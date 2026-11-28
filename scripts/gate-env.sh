@@ -78,4 +78,13 @@ for n in PATH USER LOGNAME LANG LC_ALL TZ TMPDIR CARGO_TARGET_DIR CARGO_BUILD_JO
     set -- "$n=$v" "$@"
   fi
 done
+# **mise's installed tools live under the real HOME, and the clean XDG_DATA_HOME above hides
+# them.** `check-fmt` runs shfmt through `mise exec`, and a mise that cannot see its installs
+# downloads the tool on every gate — which is a red tip whenever GitHub's unauthenticated rate
+# limit is spent (MEASURED 2026-11-28: `0/60 (core)`, `403 Forbidden`, and step 1 failed with
+# nothing wrong in the tree). The data dir is read-only here: the gate looks tools up, it does not
+# install them, and a missing one still fails by name.
+if [ -d "$real/.local/share/mise" ]; then
+  set -- "MISE_DATA_DIR=$real/.local/share/mise" "$@"
+fi
 exec env -i "$@"
