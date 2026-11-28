@@ -25,7 +25,11 @@ fi
 # check is cheap. One pinned version through mise, so every host formats alike; a missing one fails,
 # because a skipped check reads as a pass.
 SHFMT_VERSION=3.14.1
-if command -v mise >/dev/null 2>&1; then
+# The pinned version already on PATH is used as it is: `mise exec` under a gate's scratch HOME
+# resolves another backend and downloads it, which a rate-limited GitHub refuses.
+if [ "$(command shfmt --version 2>/dev/null)" = "v$SHFMT_VERSION" ]; then
+  :
+elif command -v mise >/dev/null 2>&1; then
   shfmt() { mise exec "shfmt@$SHFMT_VERSION" -- shfmt "$@"; }
 elif ! command -v shfmt >/dev/null 2>&1; then
   echo "check-fmt: neither mise nor shfmt found; install shfmt $SHFMT_VERSION" >&2
