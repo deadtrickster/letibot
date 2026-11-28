@@ -270,6 +270,7 @@ Older backlog:
 | R393 | The todo check fired every 30 minutes into a session the provider was refusing, twenty calls that could not land | Code work | done |
 | R394 | A seat cannot ask to be woken by room messages nobody addressed to it: watches by pattern, regex or meaning | Code work | filed |
 | R395 | ssh fails in the wide seat's view, and a channel seat's waiter cannot widen | Code work | filed |
+| R396 | A project folder that holds its checkout one level down (`letibot/letibot`) has no repository identity, so peering introduces none of its seats | Code work | filed |
 | R196 | Built-in guests go stale in a target shared between worktrees | Code work | built (de95bbc5d); left: the `[env]` fix, blocked while `.cargo/config.toml` is gitignored |
 | R200 | The package VM image lacks what the workspace needs | Code work | built (99166493d); left: firecode's package image: wasm32 target, a warmed cargo cache, shfmt and shellcheck, guest memory in the brief |
 | R201 | Nothing letibot starts is ever torn down | Code work | built (fc69503a0); left: G6 unjoined (`docker::seat_env` has no caller), G5 memory, compute reservations, G3's `--adopt` run (operator) |
@@ -3611,6 +3612,16 @@ Tests: a regex watch wakes on an unaddressed message and not on a non-matching o
 **3. The plugin starts its waiter beside a live channel.** `claude-plugin/.claude-plugin/plugin.json` declares the room-waiter monitor `when: always`; each run exits on the channel check and the `while :` loop restarts it, a `letibot-mcp` start every ~2 s for the session's life. The loop should stop (or sleep long) when the waiter says the channel delivers.
 
 **4. One mark per seat across attentions.** `wait_mark_path` keys the mark by handle only, so a `to_me` waiter that delivers #N makes an `all` waiter skip every unaddressed row below N. Key the mark by handle and attention. (R394's server-side watches make this moot for watches.)
+
+## R396 - A parent-folder project has no repository identity, so peering never introduces it
+
+**Status:** filed, 2026-11-28.
+
+**What happened.** The operator's projects are laid out `<org>/<repo>` with worktrees beside the checkout: `~/Projects/letibot/letibot`, `~/Projects/stroppy-io/stroppy`, `~/Projects/serenedb/serenedb`, `~/Projects/rano/rano`. Sessions and cc seats open in the parent (`~/Projects/letibot`, key `42ce9f1aae08` = sha256 of that path), so the project root is the parent. `room::peering::identity_of` (`crates/harnessd/src/room/peering.rs:135`) runs `git -C <root> rev-list --max-parents=0 HEAD` there, which is not a checkout, so the identity is empty, every seat publishes `(no branch)`, and a Mac seat on the same repository is matched with nobody: the project room on lab2x1 holds only `cc@letibot-d5d` and the operator, and a letibot session the operator started on the Mac could not be reached.
+
+**What to build.** When the root is not a checkout, find the repository it holds: the child named like the folder (`letibot/letibot`), else the only child that is a git checkout (worktrees of one repository count as one, by common dir). Use its identity for the project and its branch for the seat when the seat's own folder says nothing better. Two different repositories under one parent stay unidentified, said once. The same rule wherever a project's repository is asked for (the queue, the seat cell's branch, notes).
+
+Test: a parent holding `repo/` and two worktrees of it gets repo's identity; a parent with two unrelated repos gets none; a root that is itself a checkout is unchanged.
 
 ## R383 - A VCS command drew as nine hand edits
 
