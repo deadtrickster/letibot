@@ -58,7 +58,9 @@ set -- HOME="$S/home" XDG_DATA_HOME="$S/data" XDG_STATE_HOME="$S/state" XDG_RUNT
 for a in \
   "LETIBOT_VOCAB_GGUF=$real/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf" \
   "LETIBOT_GLM_GGUF=$real/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf" \
-  "LETIBOT_CALIBRATION=$real/.local/share/letibot/calibration"; do
+  "LETIBOT_CALIBRATION=$real/.local/share/letibot/calibration" \
+  "LETIBOT_LLAMA_DIR=$real/Projects/llama.cpp" \
+  "LETIBOT_LLAMA_LIB=$real/Projects/llama.cpp/build-glm/bin"; do
   n=${a%%=*}
   eval "v=\${$n:-}"
   [ -n "$v" ] || v=${a#*=}
