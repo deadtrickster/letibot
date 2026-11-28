@@ -271,6 +271,7 @@ Older backlog:
 | R394 | A seat cannot ask to be woken by room messages nobody addressed to it: watches by pattern, regex or meaning | Code work | filed |
 | R395 | ssh fails in the wide seat's view, and a channel seat's waiter cannot widen | Code work | filed |
 | R396 | A project folder that holds its checkout one level down (`letibot/letibot`) has no repository identity, so peering introduces none of its seats | Code work | filed |
+| R397 | `gc_plan` answers over 16 MB on a busy box and Claude Code drops the whole leticode MCP connection | Code work | filed |
 | R196 | Built-in guests go stale in a target shared between worktrees | Code work | built (de95bbc5d); left: the `[env]` fix, blocked while `.cargo/config.toml` is gitignored |
 | R200 | The package VM image lacks what the workspace needs | Code work | built (99166493d); left: firecode's package image: wasm32 target, a warmed cargo cache, shfmt and shellcheck, guest memory in the brief |
 | R201 | Nothing letibot starts is ever torn down | Code work | built (fc69503a0); left: G6 unjoined (`docker::seat_env` has no caller), G5 memory, compute reservations, G3's `--adopt` run (operator) |
@@ -3622,6 +3623,14 @@ Tests: a regex watch wakes on an unaddressed message and not on a non-matching o
 **What to build.** When the root is not a checkout, find the repository it holds: the child named like the folder (`letibot/letibot`), else the only child that is a git checkout (worktrees of one repository count as one, by common dir). Use its identity for the project and its branch for the seat when the seat's own folder says nothing better. Two different repositories under one parent stay unidentified, said once. The same rule wherever a project's repository is asked for (the queue, the seat cell's branch, notes).
 
 Test: a parent holding `repo/` and two worktrees of it gets repo's identity; a parent with two unrelated repos gets none; a root that is itself a checkout is unchanged.
+
+## R397 - `gc_plan` answers over 16 MB and Claude Code drops the leticode MCP connection
+
+**Status:** filed, 2026-11-28.
+
+**What happened.** The serenedb cc seat (`cc@serenedb-review`, session `e879e166`) lost the leticode MCP server twice, at 14:18:59 and 14:33:36. Both times Claude Code logged `wrote >16MB to stdout without a JSON-RPC message boundary ... Disconnecting to prevent unbounded memory growth` and `Closing transport (stdout overflow)`, and both times the one call in flight that was not a pane poll was `gc_plan` (failed after 52 s and 55 s). Every pending `todos` and `leticode_list` the panes poll every 5 s then failed with `Connection closed`, so the seat lost its board, its packages pane, rooms and the channel until the reconnect. `bridge::holds::gc_plan` (`crates/bridge/src/holds.rs:66`) returns the whole plan as JSON plus `plan.render()` of the same plan, unbounded; on lab2x1 (516 sessions in one daemon, /build at 99% with thousands of target and worktree dirs) that is past 16 MB.
+
+**What to build.** Every bridge tool answer is bounded below the client's line cap, by one rule in the server's writer rather than per tool: an answer over the bound is cut to a summary that says what was cut and how to ask for the rest. `gc_plan` gets a real summary (totals by class and owner, the top N by size) with `owner`/`class`/`limit` to page into detail, and sends the rendered plan or the JSON, not both. A test: a plan of 20,000 rows answers under the bound and names the rows it left out.
 
 ## R383 - A VCS command drew as nine hand edits
 
