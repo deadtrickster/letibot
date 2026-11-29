@@ -275,7 +275,12 @@ pub fn git_place(workspace: &Path) -> (String, String, String) {
         }
         at = dir.parent();
     }
-    (String::new(), String::new(), String::new())
+    // R396: the seat's own folder is in no checkout and says nothing, so it is on the repository
+    // the project root HOLDS - a session opened in `~/Projects/letibot` is on `letibot`'s branch.
+    match crate::leticode_config::workspace::repository_of(workspace) {
+        Some(repo) => (folder(&repo), branch_of(&repo.join(".git")), String::new()),
+        None => (String::new(), String::new(), String::new()),
+    }
 }
 
 fn folder(p: &Path) -> String {
@@ -534,6 +539,32 @@ mod tests {
         assert_eq!(
             git_place(&wt.join("crates")),
             ("letibot".into(), "z-r163".into(), "wt-x".into())
+        );
+        // R396: a seat opened in the PARENT of the checkout and its worktree is on the
+        // repository's branch, because its own folder says nothing better. The files are the ones
+        // above; only the folder asked about is new.
+        assert_eq!(
+            git_place(&root),
+            ("letibot".into(), "main".into(), String::new()),
+            "a parent that holds one repository is on that repository's branch"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The seat's fallback is peering's rule as well: two repositories under one parent are
+    /// nobody's, and a seat there publishes no branch rather than a child's.
+    #[test]
+    fn a_parent_holding_two_repositories_gives_the_seat_no_branch() {
+        let root = std::env::temp_dir().join(format!("letibot-seat-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for name in ["alpha", "beta"] {
+            let repo = root.join(name);
+            std::fs::create_dir_all(repo.join(".git")).unwrap();
+            std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
+        assert_eq!(
+            git_place(&root),
+            (String::new(), String::new(), String::new())
         );
         let _ = std::fs::remove_dir_all(&root);
     }

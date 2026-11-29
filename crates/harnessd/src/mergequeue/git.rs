@@ -130,29 +130,9 @@ pub fn repo_of_workspace(workspace: &Path) -> Option<PathBuf> {
     if let Ok(top) = repo_root(workspace) {
         return Some(top);
     }
-    if !leticode_config::workspace::adopts_children(workspace) {
-        return None;
-    }
-    let is_repo = |d: &Path| d.join(".git").exists();
-    if let Some(name) = workspace.file_name() {
-        let same_named = workspace.join(name);
-        if is_repo(&same_named) {
-            return Some(same_named);
-        }
-    }
-    let children: Vec<PathBuf> = workspace
-        .read_dir()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.path())
-        .filter(|p| is_repo(p))
-        .collect();
-    match children.as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
-    }
+    // The half that is not a checkout is `leticode_config::workspace`'s rule, so a folder of a
+    // repository and its worktrees answers what peering's identity and a seat's branch answer.
+    leticode_config::workspace::repository_of(workspace)
 }
 
 /// The repositories a workspace is a session of: the one [`repo_of_workspace`] reads it as

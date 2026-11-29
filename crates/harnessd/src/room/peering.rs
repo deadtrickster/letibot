@@ -104,8 +104,14 @@ pub fn publish(server: &Server, peer: &Peer) {
         .filter(|key| !key.is_empty())
         .map(|key| {
             let root = server.project_root(&key);
+            let identity = identity_of(Path::new(&root));
+            if identity.is_none()
+                && let Some(note) = several_note(Path::new(&root))
+            {
+                eprintln!("{note}");
+            }
             ProjectProfile {
-                identity: identity_of(Path::new(&root)).unwrap_or_default(),
+                identity: identity.unwrap_or_default(),
                 introduce: introduce_here(Path::new(&root)),
                 key,
             }
@@ -130,15 +136,50 @@ pub fn publish(server: &Server, peer: &Peer) {
 /// A repository by its identity: the first commit of its history and where its remote says it
 /// lives - never the path, because the other box checked it out somewhere else.
 ///
-/// `None` when the folder is not a git checkout with a commit, which is a project whose seats are
-/// matched with nobody and introduced to nobody.
+/// The repository is the project ROOT's, which need not be a checkout: `~/Projects/letibot` holds
+/// `letibot/` and the worktrees cut beside it, and its identity is that repository's (R396).
+///
+/// `None` when the folder is in no checkout and holds none or several, which is a project whose
+/// seats are matched with nobody and introduced to nobody.
 pub fn identity_of(root: &Path) -> Option<RepoIdentity> {
     if root.as_os_str().is_empty() || !root.is_dir() {
         return None;
     }
-    let commit = git(root, &["rev-list", "--max-parents=0", "HEAD"])?;
-    let remote = git(root, &["config", "--get", "remote.origin.url"]).unwrap_or_default();
+    let repo = crate::leticode_config::workspace::repository_of(root)?;
+    let commit = git(&repo, &["rev-list", "--max-parents=0", "HEAD"])?;
+    let remote = git(&repo, &["config", "--get", "remote.origin.url"]).unwrap_or_default();
     Some(RepoIdentity::of(&commit, &remote))
+}
+
+/// Why a project root has no identity, when the reason is that it holds SEVERAL repositories -
+/// said once per root, because a seat that matches nobody is otherwise a silence.
+///
+/// `None` when there is nothing to say: one repository or none, or this root was already named.
+pub fn several_note(root: &Path) -> Option<String> {
+    let found = crate::leticode_config::workspace::repositories_under(root);
+    if found.len() < 2 {
+        return None;
+    }
+    static SAID: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    {
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if said.iter().any(|said| said == root) {
+            return None;
+        }
+        said.push(root.to_path_buf());
+    }
+    let names: Vec<String> = found
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    Some(format!(
+        "harnessd: {} holds {} repositories ({}) and this box peers on none of them, so its seats \
+         are matched with nobody and introduced to nobody - a project is one repository, or a \
+         folder whose children are one",
+        root.display(),
+        found.len(),
+        names.join(", ")
+    ))
 }
 
 /// Does this project's own `leticode.toml` opt out of introductions? A file that will not parse is
@@ -174,6 +215,7 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn a_repository_is_known_by_its_first_commit_and_its_remote() {
@@ -191,6 +233,138 @@ mod tests {
         assert_eq!(identity_of(&tmp), None);
         assert_eq!(identity_of(Path::new("")), None);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// A scratch folder of this test's own, at the short root a socket path needs.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = letibot_sessionlog::testing::scratch_root()
+            .join(format!("lb-peer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        dir
+    }
+
+    fn run(at: &Path, args: &[&str]) {
+        let out = letibot_tools::testing::git(at)
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {} in {}: {}",
+            args.join(" "),
+            at.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A repository with one commit and a remote, so an identity can be read off it.
+    fn a_repository(at: &Path, remote: &str) {
+        std::fs::create_dir_all(at).expect("a folder for the repository");
+        run(at, &["init", "-q", "-b", "main"]);
+        letibot_tools::testing::repo_config(at);
+        std::fs::write(at.join("README.md"), "the work\n").expect("a file to commit");
+        run(at, &["add", "-A"]);
+        run(at, &["commit", "-q", "-m", "the first commit"]);
+        run(at, &["remote", "add", "origin", remote]);
+    }
+
+    /// A linked worktree of `repo` at `at`, on a branch of its own.
+    fn a_worktree(repo: &Path, at: &Path, branch: &str) {
+        run(
+            repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                at.to_str().expect("a utf-8 path"),
+            ],
+        );
+    }
+
+    /// R396, the operator's own layout: `~/Projects/letibot` is not a checkout and holds the
+    /// repository beside the worktrees cut from it. The identity was empty there, so every seat
+    /// published `(no branch)` and a Mac seat on the same repository matched nobody.
+    #[test]
+    fn a_parent_that_holds_one_repository_and_its_worktrees_is_that_repository() {
+        let parent = scratch("parent-worktrees");
+        let repo = parent.join("letibot");
+        a_repository(&repo, "git@github.com:deadtrickster/letibot.git");
+        for branch in ["wt-a", "wt-b"] {
+            a_worktree(&repo, &parent.join(branch), branch);
+        }
+        let own = identity_of(&repo).expect("the checkout has an identity");
+        assert_eq!(
+            identity_of(&parent),
+            Some(own.clone()),
+            "the parent holds one repository - the worktrees are that repository, by their common \
+             directory - so the project is identified as it"
+        );
+        assert_eq!(
+            identity_of(&parent.join("wt-a")),
+            Some(own),
+            "and a worktree cut beside the checkout is the same repository"
+        );
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    /// Two repositories under one parent are no project: the identity is nobody's, and not the
+    /// first child's by luck.
+    #[test]
+    fn a_parent_holding_two_unrelated_repositories_has_no_identity() {
+        let parent = scratch("parent-two");
+        a_repository(&parent.join("alpha"), "git@github.com:dead/alpha.git");
+        a_repository(&parent.join("beta"), "git@github.com:dead/beta.git");
+        assert_eq!(
+            identity_of(&parent),
+            None,
+            "which of the two is the project is not something a reader can know"
+        );
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    /// Two repositories under one parent are said once, and the sentence names them - a seat that
+    /// matches nobody is otherwise a silence.
+    #[test]
+    fn two_repositories_under_one_parent_are_said_once() {
+        let parent = scratch("parent-note");
+        a_repository(&parent.join("alpha"), "git@github.com:dead/alpha.git");
+        a_repository(&parent.join("beta"), "git@github.com:dead/beta.git");
+        let said = several_note(&parent).expect("the first publish says why");
+        assert!(said.contains("alpha") && said.contains("beta"), "{said}");
+        assert_eq!(several_note(&parent), None, "and the rest are silent");
+        // A project that is one repository has nothing to be told about.
+        let one = scratch("parent-quiet");
+        a_repository(&one.join("only"), "git@github.com:dead/only.git");
+        assert_eq!(several_note(&one), None);
+        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&one);
+    }
+
+    /// A root that is itself a checkout is unchanged: its own identity, and its subdirectories'
+    /// too, because the checkout is what a folder inside it means.
+    #[test]
+    fn a_root_that_is_itself_a_checkout_is_unchanged() {
+        let parent = scratch("checkout");
+        let repo = parent.join("letibot");
+        a_repository(&repo, "git@github.com:deadtrickster/letibot.git");
+        std::fs::create_dir_all(repo.join("crates")).expect("a subdirectory");
+        assert_eq!(
+            identity_of(&parent.join("letibot")),
+            Some(RepoIdentity::of(
+                &git(&repo, &["rev-parse", "HEAD"]).expect("the checkout has a commit"),
+                "git@github.com:deadtrickster/letibot.git",
+            )),
+            "its own first commit and remote, as before"
+        );
+        assert_eq!(
+            identity_of(&repo.join("crates")),
+            identity_of(&repo),
+            "and a folder inside it is the checkout it is in"
+        );
+        let _ = std::fs::remove_dir_all(&parent);
     }
 
     #[test]

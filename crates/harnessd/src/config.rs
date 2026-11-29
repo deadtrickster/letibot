@@ -3910,15 +3910,23 @@ pub fn now_ns() -> u128 {
 /// a daemon sets, so no test writes into the box's real notes.
 pub const NOTES_REPO_ENV: &str = "LETIBOT_NOTES_REPO";
 
-/// [`letibot_tools::notes_repo::project_key`], asked once per workspace: it runs git, and the
-/// offer reads the notes every round.
+/// The repository a project's notes, logs and spills are keyed by: the checkout the workspace is in,
+/// or the one it holds - `~/Projects/letibot` is not a checkout, and keying by its path split one
+/// project's notes in two, one folder for the parent and one for every session in the checkout.
+fn project_repository(workspace: &Path) -> std::path::PathBuf {
+    crate::leticode_config::workspace::repository_of(workspace)
+        .unwrap_or_else(|| workspace.to_path_buf())
+}
+
+/// [`letibot_tools::notes_repo::project_key`] over [`project_repository`], asked once per workspace:
+/// it asks git, and the offer reads the notes every round.
 fn project_key_cached(workspace: &Path) -> String {
     static KEYS: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
     let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, k)) = keys.iter().find(|(w, _)| w == workspace) {
         return k.clone();
     }
-    let k = letibot_tools::notes_repo::project_key(workspace);
+    let k = letibot_tools::notes_repo::project_key(&project_repository(workspace));
     keys.push((workspace.to_path_buf(), k.clone()));
     k
 }
