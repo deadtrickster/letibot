@@ -181,18 +181,25 @@ mod tests {
             Some(want.clone()),
             "the only child that is a checkout"
         );
-        // Two worktrees of it, cut beside the checkout: still one repository.
+        // Two worktrees of it, cut beside the checkout: still one repository. A worktree's `.git` is a
+        // FILE that names its gitdir - not a directory, which is the checkout's own shape.
         for wt in ["wt-a", "wt-b"] {
             let dir = parent.join(wt);
-            std::fs::create_dir_all(dir.join(".git")).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(
                 dir.join(".git"),
-                format!("gitdir: {}\n", repo.join(".git/worktrees").join(wt).display()),
+                format!(
+                    "gitdir: {}\n",
+                    repo.join(".git/worktrees").join(wt).display()
+                ),
             )
             .unwrap();
             std::fs::create_dir_all(repo.join(".git/worktrees").join(wt)).unwrap();
-            std::fs::write(repo.join(".git/worktrees").join(wt).join("commondir"), "../..\n")
-                .unwrap();
+            std::fs::write(
+                repo.join(".git/worktrees").join(wt).join("commondir"),
+                "../..\n",
+            )
+            .unwrap();
         }
         assert_eq!(
             repository_of_in(&parent, None, &none),
@@ -202,10 +209,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&parent);
     }
 
-    /// The child named like the folder wins over the others, which is the operator's layout.
+    /// The child named like the folder wins over the others, which is the operator's layout:
+    /// `~/Projects/letibot/letibot`. So the PARENT is a folder called `letibot` - `tmp` prefixes
+    /// its own name, and a parent called `lc-ws-letibot-<pid>` has no child of that name.
     #[test]
     fn the_child_named_like_the_folder_is_the_project() {
-        let parent = tmp("letibot");
+        let outer = tmp("named");
+        let parent = outer.join("letibot");
+        std::fs::create_dir_all(&parent).unwrap();
         let none = parent.join("no-leticode.toml");
         for name in ["letibot", "other"] {
             std::fs::create_dir_all(parent.join(name).join(".git")).unwrap();
@@ -214,7 +225,7 @@ mod tests {
             repository_of_in(&parent, None, &none),
             Some(std::fs::canonicalize(parent.join("letibot")).unwrap())
         );
-        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&outer);
     }
 
     /// Two repositories under one parent are no project, and so are none at all.
@@ -222,7 +233,11 @@ mod tests {
     fn two_repositories_under_one_parent_are_none() {
         let parent = tmp("two");
         let none = parent.join("no-leticode.toml");
-        assert_eq!(repository_of_in(&parent, None, &none), None, "an empty folder");
+        assert_eq!(
+            repository_of_in(&parent, None, &none),
+            None,
+            "an empty folder"
+        );
         for name in ["alpha", "beta"] {
             std::fs::create_dir_all(parent.join(name).join(".git")).unwrap();
         }

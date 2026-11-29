@@ -212,15 +212,21 @@ fn a_parent_folder_and_its_repository_share_one_notes_key() {
         project_key_cached(&repo),
         "one project, one key, whichever of its folders a session was opened in"
     );
-    // And two repositories under one parent keep their own: the rule does not merge them.
-    let other = parent.join("other");
+    // And two repositories under one parent are no one repository, so that parent keys by its own
+    // path. A SECOND parent: the key is asked once per workspace and remembered, so the first one
+    // still answers with the key it was given while it held one repository.
+    let two = std::env::temp_dir().join(format!("letibot-notes-key-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&two);
+    let other = two.join("other");
     a_repository(&other);
+    a_repository(&two.join("second"));
     assert_eq!(
-        project_key_cached(&parent),
-        letibot_tools::notes_repo::project_key(&parent),
+        project_key_cached(&two),
+        letibot_tools::notes_repo::project_key(&two),
         "and a parent that names no one repository keeps keying by its own path"
     );
     assert_ne!(project_key_cached(&other), project_key_cached(&repo));
+    let _ = std::fs::remove_dir_all(&two);
     let _ = std::fs::remove_dir_all(&parent);
 }
 
