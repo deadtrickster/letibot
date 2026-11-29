@@ -1696,19 +1696,79 @@ pub fn remote_command(argv: &[Word]) -> Option<String> {
 }
 
 /// Wrappers whose real program is a later argument: `sudo -n systemctl restart X` is a
-/// `systemctl` call, and read as `sudo` it would be privilege escalation and nothing else.
-pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
-    let takes_value: &[&str] = match program {
-        "sudo" | "doas" => &["-u", "-g", "-U", "-p", "-C", "-h", "-r", "-t"],
-        "env" => &["-u", "--unset", "-C", "--chdir", "-S"],
-        "timeout" => &["-s", "--signal", "-k", "--kill-after"],
-        "nice" | "ionice" => &["-n", "-c", "-p"],
-        "stdbuf" => &["-i", "-o", "-e"],
-        "nohup" | "setsid" | "time" | "command" | "xargs" | "watch" => {
-            &["-n", "-P", "-I", "-d", "-a", "-s"]
-        }
-        _ => return None,
+/// `systemctl` call, and read as `sudo` it would be privilege escalation and nothing else. One
+/// table, because [`runs_its_arguments`] asks the same list a different question.
+const WRAPPERS: &[(&str, &[&str])] = &[
+    ("sudo", &["-u", "-g", "-U", "-p", "-C", "-h", "-r", "-t"]),
+    ("doas", &["-u", "-g", "-U", "-p", "-C", "-h", "-r", "-t"]),
+    ("env", &["-u", "--unset", "-C", "--chdir", "-S"]),
+    ("timeout", &["-s", "--signal", "-k", "--kill-after"]),
+    ("nice", &["-n", "-c", "-p"]),
+    ("ionice", &["-n", "-c", "-p"]),
+    ("stdbuf", &["-i", "-o", "-e"]),
+    ("nohup", GENERIC_FLAGS),
+    ("setsid", GENERIC_FLAGS),
+    ("time", GENERIC_FLAGS),
+    ("command", GENERIC_FLAGS),
+    ("xargs", GENERIC_FLAGS),
+    ("watch", GENERIC_FLAGS),
+];
+
+/// The flags shared by the wrappers with no operand-shaped option of their own; each letter is one
+/// that takes a value somewhere in the group.
+const GENERIC_FLAGS: &[&str] = &["-n", "-P", "-I", "-d", "-a", "-s"];
+
+/// Programs that take a command TEXT rather than a program word, so [`WRAPPERS`] cannot hold them:
+/// `sh -c`, `eval`, `source`, a script path, `ssh host cmd`, `firecode <subcommand>`.
+pub const ARGUMENT_RUNNERS: [&str; 16] = [
+    "bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "ash", "eval", "exec", "source", ".", "su",
+    "ssh", "sftp", "firecode",
+];
+
+/// Does this program's effect live in its arguments rather than in its own name? A class grant
+/// over one is a grant over whatever the next call names - `firecode --help` and `firecode run
+/// make` share a name and a class - so [`crate::grant::Grant::covers`] refuses a call that runs one.
+pub fn runs_its_arguments(program: &str) -> bool {
+    let base = program.rsplit('/').next().unwrap_or(program);
+    WRAPPERS.iter().any(|(p, _)| *p == base) || ARGUMENT_RUNNERS.contains(&base)
+}
+
+/// The programs in this reading the classification has never heard of: `unknown` is the intent the
+/// table gives a program it has no entry for, and a card names these because they are why no
+/// session grant is offered.
+pub fn unclassified(b: &Baseline) -> Vec<String> {
+    let Some(n) = &b.command else {
+        return Vec::new();
     };
+    let mut out: Vec<String> = Vec::new();
+    for stage in &n.stages {
+        let Some(name) = stage.program_name() else {
+            continue;
+        };
+        // The wrapper and the program it wraps are read on their own words, so `env A=1 frob`
+        // names `frob` and not `env`, whose entry in the table is a real one.
+        let wrapped = unwrap_wrapper(name, &stage.argv);
+        let mut words: Vec<(&str, &[Word])> = vec![(name, &stage.argv[..])];
+        if let Some((ref inner, at)) = wrapped {
+            words.push((inner, &stage.argv[(at + 1).min(stage.argv.len())..]));
+        }
+        for (program, argv) in words {
+            if intents_of(program, argv).contains(&Intent::Unknown)
+                && !out.iter().any(|seen| seen == program)
+            {
+                out.push(program.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The word that is the program a stage really runs, and where it sits in the argv.
+pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
+    let takes_value: &[&str] = WRAPPERS
+        .iter()
+        .find(|(p, _)| *p == program)
+        .map(|(_, f)| *f)?;
     let mut i = 0;
     // `timeout DURATION cmd`: the first operand is a duration, not the program.
     let mut skip_operands = if program == "timeout" { 1 } else { 0 };

@@ -423,9 +423,31 @@ only has to key on something they change.
 
 `Grant::covers` refuses in this order, and the order is the design: an **unresolved** action first (no
 grant ever rescues one), then `Blocked`, then `AlwaysAsk` (a standing permission is the model's
-authority rather than the operator's presence), and only then coverage - `program` equal, `class`
-equal, and the call's intents a **subset** of what was granted, because two calls can share a class
-and differ in what they do, which is exactly what a vehicle flag adds.
+authority rather than the operator's presence), then a reading that holds **`unknown`** and a call
+that runs a **runner**, and only then coverage - `program` equal, `class` equal, and the call's
+intents a **subset** of what was granted, because two calls can share a class and differ in what they
+do, which is exactly what a vehicle flag adds.
+
+The last two are checked here and not at the write, on purpose: a grant is a statement about a
+reading, and a grant already kept - in the store, restored after a restart, or written before the rule
+existed - must stop covering what it never covered. Neither is deleted or rewritten; the row stays on
+`/permissions`.
+
+- **`unknown`.** `Intent::Unknown` is a member of the intent set precisely because a program the
+table has never heard of is not thereby harmless, and a card holding one wrote a grant carrying it -
+after which the next unclassifiable call's `unknown` was a subset of the grant's. The operator's own
+card (2026-11-29) was `ls …; which firecode; firecode --help | head`, offered "Allow `ls, which,
+firecode, head` (this class)". A class is a statement about a reading that could name every program;
+this one could not, so there is no session rung, and the card names the word.
+- **A runner.** Its effect is the arguments it is handed, so a class over it is a class over the
+command the next call happens to name: `firecode --help` and `firecode run make` share a name and a
+class and only the second runs anything. The table is `intent::WRAPPERS` (the same table
+`unwrap_wrapper` reads - `sudo`, `doas`, `env`, `timeout`, `nice`, `ionice`, `stdbuf`, `nohup`,
+`setsid`, `time`, `command`, `xargs`, `watch`) plus `intent::ARGUMENT_RUNNERS`, which take a command
+TEXT rather than a program word: the shells, `eval`, `exec`, `source`, `.`, `su`, `ssh`, `sftp`,
+`firecode`. The card keeps `allow_once`, keeps *Always allow* wherever one command's words can settle
+the call (`the_rule_that_admits` writes exactly that command and never `program *`), and offers no
+session rung - a grant keyed on the arguments is a grant for one call, which the card already has.
 
 The normaliser holds no table of programs, on purpose. That knowledge is a separate, small, named
 table (`intent::EXECUTION_VEHICLES`): `git` (`-c core.pager=`/`core.editor=`, `--upload-pack`,
