@@ -1838,11 +1838,139 @@ fn a_missing_helper_is_a_refusal_that_names_the_kernel_policy_too() {
     assert!(m.contains("was NOT run"), "{m}");
 }
 
-/// A directory that is there is covered with an empty filesystem of the command's own, and one
-/// that is not gets no mount: bwrap would make a missing mount point in the operator's real tree,
-/// which is the operator's `/etc` and not this view's.
+/// The row's conditional, decided from what the directory actually holds: systemd's own proxy
+/// drop-in (or nothing OpenSSH would read) is dropped in favour of an empty filesystem, and the
+/// operator's own drop-in is copied to a file this user owns instead. The copy is what OpenSSH will
+/// accept inside the view's user namespace, where the host's root is nobody.
 #[test]
-fn a_drop_in_directory_is_covered_only_when_it_is_there() {
+fn a_drop_in_directory_is_emptied_only_when_it_holds_only_systemds() {
+    let dir = std::env::temp_dir().join(format!("letibot-dropins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let systemd = dir.join("systemd");
+    let operator = dir.join("operator");
+    let empty = dir.join("empty");
+    let gone = dir.join("gone");
+    let temp = dir.join("temp");
+    for d in [&systemd, &operator, &empty, &temp] {
+        std::fs::create_dir_all(d).expect("a fixture directory");
+    }
+    std::fs::write(
+        systemd.join(SYSTEMD_SSH_PROXY_DROP_IN),
+        "Host *.host\n  ProxyCommand none\n",
+    )
+    .expect("systemd's drop-in");
+    std::fs::write(operator.join(SYSTEMD_SSH_PROXY_DROP_IN), "Host *.host\n").expect("one");
+    std::fs::write(
+        operator.join("50-lab.conf"),
+        "Host lab*\n  ProxyJump jump\n",
+    )
+    .expect("the operator's own drop-in");
+
+    assert_eq!(
+        drop_in_cover(&systemd, &temp, true),
+        DropIns::Empty,
+        "systemd's proxy drop-in is the one nothing is lost by dropping"
+    );
+    assert_eq!(
+        drop_in_cover(&empty, &temp, true),
+        DropIns::Empty,
+        "a directory with no `*.conf` in it loses nothing by being emptied"
+    );
+    assert_eq!(
+        drop_in_cover(&gone, &temp, true),
+        DropIns::Nothing,
+        "bwrap would make the mount point in the operator's real tree"
+    );
+    assert_eq!(
+        drop_in_cover(&operator, &temp, false),
+        DropIns::Nothing,
+        "an argv for another machine can bind no copy this one made"
+    );
+
+    // The operator's own stanza is kept, byte for byte, in a directory this user owns.
+    let DropIns::Copy(copy) = drop_in_cover(&operator, &temp, true) else {
+        panic!("an operator's drop-in is copied, not dropped")
+    };
+    assert_eq!(
+        std::fs::read_to_string(copy.join("50-lab.conf")).expect("the copy is readable"),
+        "Host lab*\n  ProxyJump jump\n",
+        "the copy is the operator's own words"
+    );
+    assert!(
+        copy.join(SYSTEMD_SSH_PROXY_DROP_IN).is_file(),
+        "and systemd's beside it: ssh may still read what it reads today"
+    );
+    // Readable by the user who runs ssh and not writable by anybody else, which is what OpenSSH
+    // checks; the operator's own file is 0644 here, but a 0600 or 0666 one would not do.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(copy.join("50-lab.conf"))
+        .expect("a copied file")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o022, 0, "a copy ssh will accept: {mode:o}");
+    // Rebuilt only when the originals change: a copy per spawn would be a directory per call.
+    let again = drop_in_cover(&operator, &temp, true);
+    assert_eq!(again, DropIns::Copy(copy), "the copy is reused");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The decision as the argv carries it: a `--tmpfs` for a directory that holds nothing worth
+/// reading, the user-owned copy bound over the directory when it holds the operator's own drop-in,
+/// and no mount at all when there is no directory. This is the half a Mac can prove; the other half,
+/// that `ssh -G` then parses inside the view, is the Linux test below.
+#[test]
+fn the_argv_carries_the_drop_in_mount_the_decision_chose() {
+    let dir = std::env::temp_dir().join(format!("letibot-dropin-argv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let systemd = dir.join("systemd");
+    let operator = dir.join("operator");
+    let temp = dir.join("temp");
+    for d in [&systemd, &operator, &temp] {
+        std::fs::create_dir_all(d).expect("a fixture directory");
+    }
+    std::fs::write(systemd.join(SYSTEMD_SSH_PROXY_DROP_IN), "Host *.host\n").expect("one");
+    std::fs::write(operator.join("50-lab.conf"), "Host lab*\n").expect("the operator's own");
+    let said = |a: &[Piece]| -> Vec<String> {
+        a.iter()
+            .map(|p| match p {
+                Piece::Literal(s) => s.clone(),
+                Piece::Shell(s) => s.clone(),
+            })
+            .collect()
+    };
+
+    let mut a: Vec<Piece> = Vec::new();
+    cover_drop_ins(&mut a, &systemd, &temp, true);
+    assert_eq!(
+        said(&a),
+        vec!["--tmpfs".to_string(), systemd.display().to_string()],
+        "only systemd's drop-in: an empty filesystem of the command's own"
+    );
+
+    let mut a: Vec<Piece> = Vec::new();
+    cover_drop_ins(&mut a, &operator, &temp, true);
+    let rendered = said(&a);
+    let copy = temp.join("letibot-ssh-config.d").display().to_string();
+    assert_eq!(
+        rendered,
+        vec![
+            "--ro-bind".to_string(),
+            copy,
+            operator.display().to_string()
+        ],
+        "the operator's own drop-in is bound from a copy this user owns"
+    );
+
+    let mut a: Vec<Piece> = Vec::new();
+    cover_drop_ins(&mut a, &dir.join("gone"), &temp, true);
+    assert!(a.is_empty(), "no directory, no mount: {:?}", said(&a));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Cover `dir` with an empty filesystem of the command's own, and mount nothing over one that is
+/// not there: bwrap would make the missing mount point in the operator's `/etc`.
+#[test]
+fn cover_empty_mounts_only_a_directory_that_is_there() {
     let dir = std::env::temp_dir().join(format!("letibot-cover-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("there")).expect("a directory");
@@ -1869,30 +1997,38 @@ fn a_drop_in_directory_is_covered_only_when_it_is_there() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The wide seat's own ssh: the drop-in directory the system's `ssh_config` includes is emptied in
-/// the rendered argv, after the bind of `/` that would otherwise put the host's copy back. Inside
-/// the view's user namespace the host's root is nobody, and OpenSSH refuses an included file that
-/// neither root nor the user owns - `Bad owner or permissions on
-/// /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf` - so every `ssh` from such a session failed
-/// before it reached a host.
+/// The row's acceptance test: `ssh -G` PARSES inside the wide view. The defect is the Linux user
+/// namespace's - every root-owned file shows as uid 65534 there, and OpenSSH refuses an included
+/// file owned by neither root nor the user: `Bad owner or permissions on
+/// /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`, so every `ssh` from a wide seat failed before
+/// it reached a host. This runs the argv [`pieces_of`] builds for a wide view with `ssh -G` in it,
+/// the way the operator reproduced it, and reads ssh's own answer.
 ///
-/// NOT EXECUTED on the Mac this was written on: the behaviour is the Linux user namespace's, and
-/// this box has neither `bwrap` nor `userns`. The operator's reproduction is
-/// `bwrap --unshare-user --ro-bind / / ssh -G host`, which parses once the drop-in directory is a
-/// `--tmpfs`.
+/// It is `#[cfg(target_os = "linux")]` because the behaviour is: on a box without `bwrap` or
+/// without user namespaces the skip says so and is not a pass.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_wide_view_covers_the_systems_ssh_drop_ins() {
-    let dir = std::env::temp_dir().join(format!("letibot-ssh-dropin-{}", std::process::id()));
+fn ssh_g_parses_in_the_wide_views_argv() {
+    let dir = std::env::temp_dir().join(format!("letibot-ssh-g-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("operator");
     std::fs::create_dir_all(&home).expect("a bare home");
     std::fs::create_dir_all(dir.join("project")).expect("a project");
+    // Both halves of the apparatus: the helper, and a user namespace this kernel lets it make.
+    let helper = find_helper().ok();
+    let userns = helper.as_deref().is_some_and(bwrap_can_unshare_user);
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "bwrap, a user namespace and an ssh to run inside it",
+        helper.is_some() && userns && has_ssh(),
+    ) else {
+        return;
+    };
+    let helper = helper.expect("a helper");
     let view = ViewSpec::project_only(dir.join("project"))
         .with_home(HomeView::Dir(home))
         .wide();
-    let argv = build_argv(
-        Path::new("/usr/bin/bwrap"),
+    let mut argv = build_argv(
+        &helper,
         &view,
         &Egress::Denied,
         &ConfinePlan {
@@ -1900,21 +2036,54 @@ fn a_wide_view_covers_the_systems_ssh_drop_ins() {
             env: &[],
         },
     );
-    let joined = argv.join(" ");
-    // The fleet's boxes have the directory: systemd ships the ssh proxy drop-in in it.
-    assert!(
-        Path::new(SSH_CONFIG_DROP_IN).is_dir(),
-        "this host has no {SSH_CONFIG_DROP_IN}, so the case this covers cannot be measured here: \
-         {joined}"
+    argv.extend([
+        "ssh".to_string(),
+        "-G".to_string(),
+        "example.invalid".to_string(),
+    ]);
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(&dir)
+        .output()
+        .expect("the helper runs");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
-    let covered = format!("--tmpfs {SSH_CONFIG_DROP_IN}");
-    let at = joined
-        .find(&covered)
-        .unwrap_or_else(|| panic!("the drop-ins are not covered: {joined}"));
     assert!(
-        at > joined.find("--dev-bind / /").unwrap_or(0),
-        "the cover must come after the bind of `/`, or the host's copy is what the view holds: \
-         {joined}"
+        !said.contains("Bad owner or permissions"),
+        "ssh refused an included drop-in inside the view: {said}\n\nargv: {}",
+        argv.join(" ")
+    );
+    assert!(
+        out.status.success(),
+        "`ssh -G` did not parse in the wide view: {said}"
+    );
+    assert!(
+        said.contains("hostname example.invalid"),
+        "`ssh -G` answered its own dump: {said}"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Can this kernel's `bwrap` make a user namespace? The defect the acceptance test measures IS the
+/// user namespace's, so the helper being on `PATH` is not enough: `--unshare-user` is the flag whose
+/// effect the test is about, and a host that refuses it (or an AppArmor profile that denies it) is
+/// absent apparatus rather than a red.
+#[cfg(target_os = "linux")]
+fn bwrap_can_unshare_user(helper: &Path) -> bool {
+    std::process::Command::new(helper)
+        .args(["--unshare-user", "--ro-bind", "/", "/", "true"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Is there an `ssh` to run inside the view? `-V` writes its version to stderr and exits 0.
+#[cfg(target_os = "linux")]
+fn has_ssh() -> bool {
+    std::process::Command::new("ssh")
+        .arg("-V")
+        .output()
+        .is_ok_and(|o| o.status.success())
 }

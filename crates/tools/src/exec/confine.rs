@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use super::ExecError;
 
 /// The namespaces a boundary is made of. Declaration order is the order
@@ -535,18 +538,139 @@ pub const TMPFS_HOME: &str = "/run/letibot/home";
 /// The directory the system's `ssh_config` includes, one drop-in per file. OpenSSH refuses an
 /// included file owned by neither root nor the user who runs it, and in the view's user namespace
 /// the host's root is nobody: every file here answers `Bad owner or permissions on …`, so every
-/// `ssh` from a wide seat fails before it reaches a host. An empty tmpfs over it is the command's
-/// own and holds nothing to refuse; the drop-in it hides is systemd's ssh proxy one, which matters
-/// only for the `.host`/vsock/machine names a session has none of.
+/// `ssh` from a wide seat fails before it reaches a host. See [`drop_in_cover`] for what is put in
+/// its place.
 pub const SSH_CONFIG_DROP_IN: &str = "/etc/ssh/ssh_config.d";
 
-/// Cover `dir` with an empty filesystem of the command's own, when it is there. bwrap creates a
-/// mount point that is missing in the operator's REAL tree, so a directory this host does not have
-/// gets no mount at all.
+/// The one file systemd puts in that directory, and the only one nothing is lost by dropping: it
+/// sets a `ProxyCommand` for `.host` and vsock machine names, which a session has none of. A drop-in
+/// with any other name is the operator's - their own `ProxyJump`, `Host` stanza or `IdentityFile` -
+/// and is copied instead of dropped.
+pub const SYSTEMD_SSH_PROXY_DROP_IN: &str = "20-systemd-ssh-proxy.conf";
+
+/// What goes over the drop-in directory in a wide view, and why it is not always the same mount.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropIns {
+    /// Nothing: the directory is not there, or what is there cannot be kept.
+    Nothing,
+    /// An empty filesystem of the command's own: the directory holds nothing worth reading.
+    Empty,
+    /// A copy this user owns, made under `dir`, with every drop-in byte for byte.
+    Copy(PathBuf),
+}
+
+/// The mount for [`SSH_CONFIG_DROP_IN`], decided from what the directory actually holds.
+///
+/// The row's rule: cover it with a user-owned COPY, or empty when it holds only systemd's proxy
+/// drop-in. The mount has to be the user's, because OpenSSH accepts an included file only from root
+/// or from the user running it, and inside the view's user namespace the host's root is nobody.
+///
+/// `temp` is where the copy is built (this process's own temp directory, which is the HOST's, since
+/// the argv is built outside the view), and `copy_allowed` is false for an argv that will run on
+/// another machine: a path this process made is not there.
+///
+/// bwrap creates a mount point that is missing in the operator's REAL tree, so a directory this host
+/// does not have gets no mount at all.
+pub fn drop_in_cover(dir: &Path, temp: &Path, copy_allowed: bool) -> DropIns {
+    if !dir.is_dir() {
+        return DropIns::Nothing;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return DropIns::Nothing;
+    };
+    let kept: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().ends_with(".conf"))
+        })
+        .collect();
+    // Nothing OpenSSH would read, or only systemd's proxy drop-in: an empty directory loses nothing
+    // a session can use.
+    let ours = kept.iter().any(|p| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .is_some_and(|n| n != SYSTEMD_SSH_PROXY_DROP_IN)
+    });
+    if !ours {
+        return DropIns::Empty;
+    }
+    match copy_allowed {
+        true => match copy_drop_ins(&kept, temp) {
+            Some(copy) => DropIns::Copy(copy),
+            // A copy that could not be made leaves the host's directory alone: emptying it would
+            // silently drop the operator's own stanzas, and an ssh that refuses is at least the
+            // truth about what this view holds.
+            None => DropIns::Nothing,
+        },
+        false => DropIns::Nothing,
+    }
+}
+
+/// A user-owned copy of `files` under `temp`, rebuilt when the originals change. One directory per
+/// host, not one per spawn: a session spawns a command per call, and a copy per call would be a
+/// directory per call in the operator's temp. The name a copy is filed under says which build made
+/// it, so a restart after an upgrade does not reuse an older copy's directory.
+fn copy_drop_ins(files: &[PathBuf], temp: &Path) -> Option<PathBuf> {
+    let dest = temp.join("letibot-ssh-config.d");
+    let mut want = String::new();
+    for f in files {
+        let meta = std::fs::metadata(f).ok()?;
+        let made = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        want.push_str(&format!(
+            "{} {} {made}\n",
+            f.file_name()?.to_string_lossy(),
+            meta.len()
+        ));
+    }
+    let stamp = dest.join(".letibot-copy-of");
+    if std::fs::read_to_string(&stamp).ok().as_deref() == Some(want.as_str()) {
+        return Some(dest);
+    }
+    // Built beside it and moved into place, so a command running at the same moment reads a whole
+    // copy (either the old one or the new one) and never a half-written directory.
+    let building = temp.join(format!("letibot-ssh-config.d.new.{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&building);
+    std::fs::create_dir_all(&building).ok()?;
+    for f in files {
+        let to = building.join(f.file_name()?);
+        std::fs::copy(f, &to).ok()?;
+        // Readable and not writable by anybody else: what OpenSSH asks of an included file, and
+        // what the operator's own 0600 or 0666 original cannot promise once it is ours.
+        let _ = std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o644));
+    }
+    std::fs::write(building.join(".letibot-copy-of"), &want).ok()?;
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::rename(&building, &dest).ok()?;
+    Some(dest)
+}
+
+/// Cover `dir` with an empty filesystem of the command's own, when it is there.
 fn cover_empty(a: &mut Vec<Piece>, dir: &Path) {
     if dir.is_dir() {
         a.push(Piece::literal("--tmpfs"));
         a.push(Piece::literal(dir.display().to_string()));
+    }
+}
+
+/// [`drop_in_cover`]'s answer, as the mount the argv carries: nothing at all, an empty filesystem, or
+/// the user-owned copy bound over the directory.
+fn cover_drop_ins(a: &mut Vec<Piece>, dir: &Path, temp: &Path, copy_allowed: bool) {
+    match drop_in_cover(dir, temp, copy_allowed) {
+        DropIns::Nothing => {}
+        DropIns::Empty => cover_empty(a, dir),
+        DropIns::Copy(copy) => {
+            a.push(Piece::literal("--ro-bind"));
+            a.push(Piece::literal(copy.display().to_string()));
+            a.push(Piece::literal(dir.display().to_string()));
+        }
     }
 }
 
@@ -2969,8 +3093,15 @@ fn pieces_of(
         arg(&mut a, "--proc");
         arg(&mut a, "/proc");
         // The system's ssh drop-ins, covered before any `ssh` can read them: see
-        // [`SSH_CONFIG_DROP_IN`]. After the bind of `/`, so the tmpfs is what the view holds.
-        cover_empty(&mut a, Path::new(SSH_CONFIG_DROP_IN));
+        // [`SSH_CONFIG_DROP_IN`] and [`drop_in_cover`]. After the bind of `/`, so what is mounted
+        // here is what the view holds, and the copy a drop-in needs is this process's own (a remote
+        // one is made on the machine that runs it, so no copy is offered there).
+        cover_drop_ins(
+            &mut a,
+            Path::new(SSH_CONFIG_DROP_IN),
+            &std::env::temp_dir(),
+            env == EnvSource::Process,
+        );
     } else {
         // The system roots, read-only and `-try`: a host without `/lib64` is not a failure, and a
         // merged-`/usr` host has symlinks where a split one has directories.
