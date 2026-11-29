@@ -1883,7 +1883,17 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             let bell = std::sync::Arc::clone(registry.bell());
             std::sync::Arc::new(move |session: &str| bell.ring_wake(session))
         };
-        match crate::room::coordinator::Coordinator::start(&cfg.session_id, bell) {
+        // The daemon's other door: a fact about the box rather than about one session, published to
+        // every session this daemon holds - the arbiter's and each tag agent's. A box whose beacon
+        // has been failing for minutes is exactly that, and the room's own blocker line is a chat
+        // row in a pane nobody is looking at.
+        let warn: crate::room::peering::Warn = {
+            let registry = std::sync::Arc::clone(&registry);
+            std::sync::Arc::new(move |event| {
+                registry.broadcast(event);
+            })
+        };
+        match crate::room::coordinator::Coordinator::start(&cfg.session_id, bell, Some(warn)) {
             Ok(c) => {
                 // And the tags' agents, on a thread of their own. The coordinator's server is what
                 // knows which tags have work in them, and the registry is what knows whether a tag's agent

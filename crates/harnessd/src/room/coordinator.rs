@@ -151,10 +151,12 @@ pub struct Coordinator {
 impl Coordinator {
     /// Take the lease, bind the socket, and start the tie-breaker's watch. `bell` is the
     /// daemon's - `registry.bell.ring_wake` - and it is what turns *there is a question* into a
-    /// turn of the coordinator's own session.
+    /// turn of the coordinator's own session. `warn` is the daemon's other door, `registry`'s, and
+    /// it is how a box cut off its LAN reaches a session rather than only the room's chat pane.
     pub fn start(
         session: &str,
         bell: Arc<dyn Fn(&str) + Send + Sync>,
+        warn: Option<super::peering::Warn>,
     ) -> Result<Coordinator, String> {
         let socket = super::socket_path().ok_or_else(|| "no room socket path".to_string())?;
         let lease_path = super::lease_path().ok_or_else(|| "no room lease path".to_string())?;
@@ -203,7 +205,7 @@ impl Coordinator {
         server.with_arbiter(session).with_lease(lease.clone());
         // Peering, when the operator wrote a cookie for it: a box without one is a coordinator
         // that goes on being exactly what it was, and this answers `None` without a word.
-        super::peering::start(&server);
+        super::peering::start(&server, warn);
         // How long a gone session's ask may stand before the operator is asked to restart it. Read
         // from the box's environment, so a test can make the grace seconds while the shipped box
         // runs five minutes with no config file to keep in step with the constant.
@@ -470,7 +472,7 @@ mod tests {
                 rung.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }) as Arc<dyn Fn(&str) + Send + Sync>
         };
-        let coord = Coordinator::start(&arbiter, bell).expect("a coordinator");
+        let coord = Coordinator::start(&arbiter, bell, None).expect("a coordinator");
         assert!(socket.exists(), "the socket is bound");
 
         // Two sessions: one posts and abandons three times, which raises the item.

@@ -75,7 +75,7 @@ fn a_coordinators_own_session_can_rule_through_its_room_tool() {
     // The coordinator first, exactly as `cli::run` does it: the socket has to exist when
     // `Harness::open` builds the session's room link, and the session id has to be the arbiter's
     // before an event can be routed to it.
-    let coord = Coordinator::start(&arbiter, Arc::clone(&bell)).expect("a coordinator");
+    let coord = Coordinator::start(&arbiter, Arc::clone(&bell), None).expect("a coordinator");
 
     let h = Harness::open(&parts, cfg, hub).expect("the coordinator's session opens");
 
