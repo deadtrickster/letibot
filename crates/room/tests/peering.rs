@@ -5,7 +5,7 @@
 //! what discovery adds to a link is an address, which [`letibot_room::peer::announce`]'s own test
 //! covers on the box's real multicast stack.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -66,6 +66,12 @@ impl Box {
     /// A coordinator on `host`, with a peer on loopback and nothing announced: the test dials, and
     /// the beacon is [`letibot_room::peer::announce`]'s own business.
     fn open(tag: &str, host: &str, project: &str) -> Box {
+        Box::open_naming(tag, host, project, Vec::new())
+    }
+
+    /// The same, with the boxes this one was TOLD about - `[peering] peers`, read by the
+    /// coordinator and handed to `PeerConfig` - so nothing has to find them on the LAN.
+    fn open_naming(tag: &str, host: &str, project: &str, named: Vec<SocketAddr>) -> Box {
         let dir = scratch(tag);
         let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a room");
         server.with_seat_host(host);
@@ -73,6 +79,9 @@ impl Box {
             PeerConfig::new(host, Cookie::of(COOKIE))
                 .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
                 .with_tick(Tick::new(60, 4))
+                .with_named(named)
+                // A test may not wait ten seconds for the second round.
+                .named_every(50)
                 .without_announce(),
         )
         .expect("a peer");
@@ -463,6 +472,27 @@ fn a_link_that_misses_its_ticks_marks_that_box_away_and_hearing_it_again_brings_
         "an away box holds nothing that can be delivered"
     );
     assert_eq!(a.server.mesh(), vec![("lab2".to_string(), false)]);
+}
+
+#[test]
+fn a_box_that_names_its_peer_links_with_no_beacon_and_nobody_dialling_by_hand() {
+    // The far box first, so its port is known: `[peering] peers` names addresses, and an address
+    // is the one thing a beacon would have supplied.
+    let b = Box::open("named-b", "lab2", B);
+    let a = Box::open_naming("named-a", "lab1", A, vec![b.peer.addr()]);
+    // Nothing announces (both boxes are opened `without_announce`), and nothing calls
+    // `connect_at`: the only thing that can have dialled is the configuration.
+    a.wait_link("lab2");
+    b.wait_link("lab1");
+    // A link, not a socket somebody opened: the far box files it under the name its handshake
+    // gave, which nobody configured here.
+    assert!(a.peer.alive("lab2"), "away: {:?}", a.peer.away());
+    assert!(b.peer.alive("lab1"));
+    assert!(
+        !a.peer.refusals().iter().any(|r| r.contains("cookie")),
+        "{:?}",
+        a.peer.refusals()
+    );
 }
 
 #[test]

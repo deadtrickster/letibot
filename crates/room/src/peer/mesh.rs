@@ -290,6 +290,16 @@ impl Mesh {
         self.links.get(host)
     }
 
+    /// The box holding a live link at `addr`, if any. A box an operator NAMED is redialled by its
+    /// address, and the name it answers with is the handshake's: this is how the redial knows the
+    /// link it would make is already up, rather than making a second one every round.
+    pub fn holder_of(&self, addr: SocketAddr) -> Option<&str> {
+        self.links
+            .values()
+            .find(|l| l.live() && l.addr == addr)
+            .map(|l| l.host.as_str())
+    }
+
     pub fn hosts(&self) -> Vec<String> {
         self.links.keys().cloned().collect()
     }

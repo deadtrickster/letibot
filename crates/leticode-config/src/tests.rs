@@ -2256,6 +2256,24 @@ fn a_peering_key_in_the_wrong_file_is_refused_by_name() {
             true,
             "whole number between 1 and 65535",
         ),
+        (
+            "peers_in_a_project",
+            "[peering]\npeers = [\"10.1.2.3:47100\"]\n",
+            false,
+            "is the box's, not this project's",
+        ),
+        (
+            "peers_not_a_list",
+            "[peering]\npeers = \"10.1.2.3:47100\"\n",
+            true,
+            "peers is a list of `address:port`",
+        ),
+        (
+            "peers_entry_with_no_port",
+            "[peering]\npeers = [\"10.1.2.3\"]\n",
+            true,
+            "every entry is one box's `address:port`",
+        ),
     ] {
         let path = write_file(&sub(&dir, tag), text);
         let level = if user { Level::User } else { Level::Project };
@@ -2263,6 +2281,48 @@ fn a_peering_key_in_the_wrong_file_is_refused_by_name() {
         assert!(err.contains(want), "{tag}: {err}");
         assert!(err.contains("leticode.toml:2:"), "{tag}: {err}");
     }
+}
+
+/// A box that names its peers does not wait to be found: `[peering] peers` reads into addresses,
+/// so the coordinator dials them and a beacon that cannot get out costs it nothing. The list is the
+/// USER file's - opening a socket onto the LAN is the box's, not a repository's.
+#[test]
+fn a_box_may_name_the_peers_it_dials() {
+    let dir = project_dir("peering_named");
+    let user = write_file(
+        &sub(&dir, "user"),
+        "[peering]\npeers = [\"10.1.2.3:47100\", \" 10.1.2.4:47100 \"]\n",
+    );
+    let config = LeticodeConfig::load_as(&user, Level::User).expect("a list of addresses");
+    let addrs: Vec<String> = config
+        .peering
+        .named
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        addrs,
+        vec!["10.1.2.3:47100", "10.1.2.4:47100"],
+        "a stray space is not an entry"
+    );
+    // The default is no names: a box that says nothing finds its peers the way it always did.
+    let silent = write_file(&sub(&dir, "silent"), "[peering]\nport = 47100\n");
+    assert!(
+        LeticodeConfig::load_as(&silent, Level::User)
+            .expect("a box with no names")
+            .peering
+            .named
+            .is_empty()
+    );
+    // And an empty list is the same as none.
+    let empty = write_file(&sub(&dir, "empty"), "[peering]\npeers = []\n");
+    assert!(
+        LeticodeConfig::load_as(&empty, Level::User)
+            .expect("an empty list")
+            .peering
+            .named
+            .is_empty()
+    );
 }
 
 /// A floor above the ceiling is a ladder with no room in it, refused by name.
