@@ -125,7 +125,9 @@ pub fn gc_plan(
         Some(n) => usize::try_from(n).unwrap_or(MOST_ROWS).min(MOST_ROWS),
         None => DEFAULT_LIMIT,
     };
-    let offset = offset.map(|n| usize::try_from(n).unwrap_or(usize::MAX)).unwrap_or(0);
+    let offset = offset
+        .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+        .unwrap_or(0);
     Ok(plan_answer(&plan, owner, class, limit, offset))
 }
 
@@ -145,12 +147,16 @@ fn plan_answer(
         .collect();
     // Biggest first, because a plan is acted on from the top of it. A row nobody measured sorts
     // last: `None` is below every number, and the reverse sort would otherwise put it first.
-    rows.sort_by(|a, b| b.1.bytes.cmp(&a.1.bytes).then_with(|| a.1.handle.cmp(&b.1.handle)));
+    rows.sort_by(|a, b| {
+        b.1.bytes
+            .cmp(&a.1.bytes)
+            .then_with(|| a.1.handle.cmp(&b.1.handle))
+    });
     let shown: Vec<Value> = rows
         .iter()
         .skip(offset)
         .take(limit)
-        .map(|(owner, h)| row(owner, h))
+        .map(|(owner, h)| row(*owner, *h))
         .collect();
 
     // What the answer does not carry, counted by the two things that find it again.
@@ -165,15 +171,18 @@ fn plan_answer(
         left = (left.0 + 1, left.1 + bytes);
         let of_class = by_class.entry(h.class.word()).or_default();
         *of_class = (of_class.0 + 1, of_class.1 + bytes);
-        let of_owner = by_owner.entry(owner).or_default();
+        let of_owner = by_owner.entry(*owner).or_default();
         *of_owner = (of_owner.0 + 1, of_owner.1 + bytes);
     }
-    let mut owners_left: Vec<(&&str, &(u64, u64))> = by_owner.iter().collect();
-    owners_left.sort_by_key(|(_, (_, bytes))| std::cmp::Reverse(*bytes));
+    let mut owners_left: Vec<(&str, u64, u64)> = by_owner
+        .iter()
+        .map(|(owner, (holdings, bytes))| (*owner, *holdings, *bytes))
+        .collect();
+    owners_left.sort_by_key(|(_, _, bytes)| std::cmp::Reverse(*bytes));
     let left_out_owners: Vec<Value> = owners_left
         .iter()
         .take(MOST_OWNERS)
-        .map(|(owner, (holdings, bytes))| {
+        .map(|(owner, holdings, bytes)| {
             json!({ "owner": owner, "holdings": holdings, "bytes": bytes })
         })
         .collect();
@@ -208,13 +217,19 @@ fn plan_answer(
         "offset": offset,
         "limit": limit,
     });
+    let classes: BTreeMap<String, Value> = by_class
+        .iter()
+        .map(|(word, (holdings, bytes))| {
+            (
+                word.to_string(),
+                json!({ "holdings": holdings, "bytes": bytes }),
+            )
+        })
+        .collect();
     let mut left_out = json!({
         "holdings": left.0,
         "bytes": left.1,
-        "classes": by_class
-            .iter()
-            .map(|(class, (holdings, bytes))| (class.to_string(), json!({ "holdings": holdings, "bytes": bytes })))
-            .collect::<BTreeMap<_, _>>(),
+        "classes": classes,
         "owners": left_out_owners,
         "owners_not_named": by_owner.len().saturating_sub(MOST_OWNERS),
     });
@@ -345,7 +360,10 @@ mod tests {
         let plan = gc_plan(&bridge, Some("s-42"), None, None, None).expect("the plan answers");
         assert_eq!(plan["read_only"], true);
         assert!(
-            plan["acts"].as_str().unwrap_or_default().starts_with("nothing"),
+            plan["acts"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("nothing"),
             "the read-only promise rides the answer: {plan}"
         );
         assert!(plan["plan"].is_null(), "one spelling, not two: {plan}");
@@ -358,7 +376,10 @@ mod tests {
             plan["left_out"]["holdings"], 0,
             "one row and the answer lists it: {plan}"
         );
-        assert!(plan["left_out"]["ask"].is_null(), "there is nothing to ask for");
+        assert!(
+            plan["left_out"]["ask"].is_null(),
+            "there is nothing to ask for"
+        );
         assert_eq!(plan["scope"]["owner"], "s-42");
         assert_eq!(
             std::fs::read(&path).expect("the file"),
@@ -411,7 +432,11 @@ mod tests {
             bridge,
         )
         .expect("serve");
-        let line = out.split(|b| *b == b'\n').next().expect("one answer").to_vec();
+        let line = out
+            .split(|b| *b == b'\n')
+            .next()
+            .expect("one answer")
+            .to_vec();
         assert_eq!(out.len(), line.len() + 1, "one line, one answer");
         let answer: Value = serde_json::from_slice(&line).expect("a JSON answer");
         assert_eq!(answer["id"], 1, "{answer}");
@@ -487,7 +512,10 @@ mod tests {
         // The writer's rule is the backstop for a tool with no summary of its own: `holds` in full
         // is the same store, serialized whole, and it arrives cut rather than not at all.
         let (line, text) = asked(&bridge, "holds", json!({ "full": true }));
-        assert!(line <= crate::mcp::MAX_LINE, "{line} bytes of a full holds answer");
+        assert!(
+            line <= crate::mcp::MAX_LINE,
+            "{line} bytes of a full holds answer"
+        );
         assert!(
             text.contains("[cut:") && text.contains("Ask for less"),
             "the cut says what happened and what to ask: {:.300}",

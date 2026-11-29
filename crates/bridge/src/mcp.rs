@@ -240,9 +240,7 @@ fn cut(id: Value, result: &Value, text: &str, was: usize) -> Value {
          the rest was not sent; what follows is the beginning of it. Ask for less: a smaller \
          `limit`, a narrower filter, or the summary rather than the rows.]\n"
     );
-    let mut keep = text
-        .len()
-        .min(MAX_LINE.saturating_sub(said.len() + 256));
+    let mut keep = text.len().min(MAX_LINE.saturating_sub(said.len() + 256));
     loop {
         let cut = json!({
             "jsonrpc": "2.0",
