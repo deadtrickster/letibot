@@ -478,3 +478,44 @@ fn a_sessions_unaddressed_post_reaches_the_seat_that_drives_it() {
         "an addressed line came to the driver by the default watch"
     );
 }
+
+#[test]
+fn a_watch_outlives_the_coordinator_that_was_told_it() {
+    // A watch is the seat's standing rule, so a coordinator restarted over its store must still
+    // be listening - and its regex must be built when it is replayed, not once per message.
+    let dir = Scratch::new();
+    let store = dir.0.join("room.chat");
+    let watcher;
+    {
+        let server = Server::serve(&dir.0.join("one.sock"), Room::new()).expect("a coordinator");
+        server.with_chat_store(&store);
+        watcher = seat(&server, "s-watch", Seat::Session);
+        watcher.add("triage", serde_json::json!({"regex": "#3\\d{3}"}));
+        match watcher.watch("list", "", None) {
+            Response::Watches { rows, .. } => assert_eq!(rows.len(), 1, "{rows:?}"),
+            other => panic!("{other:?}"),
+        }
+        server.stop();
+    }
+    let server = Server::serve(&dir.0.join("two.sock"), Room::new()).expect("a second coordinator");
+    server.with_chat_store(&store);
+    let again = seat(&server, "s-watch", Seat::Session);
+    match again.watch("list", "", None) {
+        Response::Watches { rows, .. } => {
+            assert_eq!(rows.len(), 1, "the watch did not come back: {rows:?}");
+            assert_eq!(rows[0].name, "triage");
+            assert!(rows[0].line.contains("regex"), "{}", rows[0].line);
+        }
+        other => panic!("{other:?}"),
+    }
+    let talker = seat(&server, "s-talk", Seat::Session);
+    let _ = again.heard();
+    talker.say("1", "see #3010 for the retriage");
+    let woke = again.wakes();
+    assert_eq!(
+        woke.len(),
+        1,
+        "a replayed regex watch did not fire: {woke:?}"
+    );
+    assert_eq!(woke[0].via, vec!["triage".to_string()]);
+}

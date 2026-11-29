@@ -548,10 +548,16 @@ impl Watches {
         moved
     }
 
-    /// Put a watch back from the log.
-    pub fn restored(&mut self, seat: &str, watch: Watch) {
+    /// Put a watch back from the log, with its regex built once here rather than once per message:
+    /// a compiled machine is not on the wire, so a replayed `Regex` arrives without one.
+    pub fn restored(&mut self, seat: &str, mut watch: Watch) {
         if watch.name.is_empty() {
             return;
+        }
+        if let Matcher::Regex { pattern, compiled } = &mut watch.matcher
+            && compiled.is_none()
+        {
+            *compiled = compile(pattern).ok().map(Box::new);
         }
         let list = self.by_seat.entry(seat.to_string()).or_default();
         match list.iter_mut().find(|w| w.name == watch.name) {
