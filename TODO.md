@@ -271,7 +271,7 @@ Older backlog:
 | R394 | A seat cannot ask to be woken by room messages nobody addressed to it: watches by pattern, regex or meaning | Code work | filed |
 | R395 | ssh fails in the wide seat's view, and a channel seat's waiter cannot widen | Code work | done |
 | R396 | A project folder that holds its checkout one level down (`letibot/letibot`) has no repository identity, so peering introduces none of its seats | Code work | filed |
-| R397 | `gc_plan` answers over 16 MB on a busy box and Claude Code drops the whole leticode MCP connection | Code work | filed |
+| R397 | `gc_plan` answers over 16 MB on a busy box and Claude Code drops the whole leticode MCP connection | Code work | done |
 | R196 | Built-in guests go stale in a target shared between worktrees | Code work | built (de95bbc5d); left: the `[env]` fix, blocked while `.cargo/config.toml` is gitignored |
 | R200 | The package VM image lacks what the workspace needs | Code work | built (99166493d); left: firecode's package image: wasm32 target, a warmed cargo cache, shfmt and shellcheck, guest memory in the brief |
 | R201 | Nothing letibot starts is ever torn down | Code work | built (fc69503a0); left: G6 unjoined (`docker::seat_env` has no caller), G5 memory, compute reservations, G3's `--adopt` run (operator) |
