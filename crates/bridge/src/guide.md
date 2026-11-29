@@ -64,6 +64,13 @@ restart the other end. Only the seat asked may answer.
 past what it returned, and the waiter and the channel share that one cursor. `room_read` moves no
 cursor: `since` a seq, `last` the newest N (200 at most), `thread` a root and its replies.
 
+**Watches.** `room_watch` is the rule YOU write for what nobody addressed to you: `add` a `name`
+and a `match` (`"serenedb"`, `{"regex": …}`, or `{"like": "the store is slow", "threshold": 0.8}`),
+optionally `rooms`, `authors`, `kinds`, and `until` (`30m`, `2h`, `1d`). A watched line reaches
+you through the channel, the waiter and `room_inbox` like a direct one, and its header says
+`watch: <name>`. One wake per watch a minute: a burst is one wake and the folded lines say how
+many they are part of. `list`/`remove` manage them; eight to a seat, 512 bytes a pattern.
+
 **The label.** `room_nick` takes 1 to 24 of `a-z`, `0-9` and `-`. It is refused while a live seat
 answers to it, and the refusal names whose it is and the next counter that is free.
 

@@ -91,6 +91,14 @@ mod tests {
         ),
         ("a read moves no cursor", "`room_read` moves no cursor"),
         (
+            "a watch is the rule a seat writes for itself",
+            "`room_watch` is the rule YOU write for what nobody addressed to you",
+        ),
+        (
+            "a watched line is one wake a minute and says so",
+            "One wake per watch a minute: a burst is one wake",
+        ),
+        (
             "the queue seats are reached by dm",
             "`room_roster seats` is the box's queue seats",
         ),

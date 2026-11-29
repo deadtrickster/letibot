@@ -2661,13 +2661,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
     }
 
-    /// Thirty-nine tools, each with a schema and a required list: the count and names the design's table fixes. Pairs
-    /// `tools/list` against `call`, so a tool added to one and not the other fails.
+    /// Forty tools, each with a schema and a required list: the count and names the design's table
+    /// fixes. Pairs `tools/list` against `call`, so a tool added to one and not the other fails.
     #[test]
-    fn the_thirty_nine_tools_are_listed_with_schemas() {
+    fn the_forty_tools_are_listed_with_schemas() {
         let listed = list();
         let tools = listed["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), 39, "{listed}");
+        assert_eq!(tools.len(), 40, "{listed}");
         let mut named: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         named.sort_unstable();
         let mut want = names();
