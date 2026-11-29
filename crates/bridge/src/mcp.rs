@@ -921,7 +921,7 @@ mod tests {
     }
 
     /// A tool result has a summary shape to be cut to. Nothing else has: a result that is not one
-    /// - a document, the tool list, the guide - is answered with an error naming its size, because
+    /// (a document, the tool list, the guide) is answered with an error naming its size, because
     /// the caller losing one call is the point, and the connection surviving is the whole rule.
     #[test]
     fn a_result_with_no_summary_shape_becomes_an_error_naming_its_size() {

@@ -156,7 +156,7 @@ fn plan_answer(
         .iter()
         .skip(offset)
         .take(limit)
-        .map(|(owner, h)| row(*owner, *h))
+        .map(|(owner, h)| row(owner, h))
         .collect();
 
     // What the answer does not carry, counted by the two things that find it again.
