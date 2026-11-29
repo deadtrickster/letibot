@@ -2905,10 +2905,8 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
         "room_watch" => {
             let verb = arg_opt_str(args, "verb")?.unwrap_or_else(|| "list".to_string());
             let mut frame = json!({ "type": "watch", "verb": verb });
-            for key in ["name"] {
-                if let Some(v) = arg_opt_str(args, key)?.filter(|v| !v.trim().is_empty()) {
-                    frame[key] = json!(v);
-                }
+            if let Some(name) = arg_opt_str(args, "name")?.filter(|v| !v.trim().is_empty()) {
+                frame["name"] = json!(name);
             }
             match args.get("match") {
                 Some(of @ (Value::String(_) | Value::Object(_))) => {
@@ -2923,7 +2921,9 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                     }
                     // The spec goes over as the caller wrote it (`2h`): the ROOM reads it against
                     // its own clock, so the expiry is one fact and not a second clock's guess.
-                    if let Some(until) = arg_opt_str(args, "until")?.filter(|v| !v.trim().is_empty()) {
+                    if let Some(until) =
+                        arg_opt_str(args, "until")?.filter(|v| !v.trim().is_empty())
+                    {
                         watch["until"] = json!(until);
                     }
                     frame["watch"] = watch;

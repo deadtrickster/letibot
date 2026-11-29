@@ -34,7 +34,9 @@ fn a_watched_row_names_its_watch_and_is_not_passing_by() {
     assert!(!folded.contains("passing by"), "{folded}");
     // The count a folded match carries is part of the clause, so ten matches read as one burst.
     let counted = a_message(json!(["serenedb (10 in this burst)"]));
-    assert!(letibot_bridge::rooms::delivered(&counted, false).contains("serenedb (10 in this burst)"));
+    assert!(
+        letibot_bridge::rooms::delivered(&counted, false).contains("serenedb (10 in this burst)")
+    );
     // Two watches on one line are two clauses, and the default watch is one of them.
     let both = a_message(json!(["serenedb", "driver"]));
     let line = letibot_bridge::rooms::delivered(&both, false);

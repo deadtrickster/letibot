@@ -2757,10 +2757,12 @@ impl Harness {
             // The seat's own standing rule, over the same link: a watch is filed by the room, so a
             // session whose coordinator has not answered yet is told that rather than believed.
             registry
-                .register(Box::new(letibot_tools::builtins::room_watch::RoomWatchTool::new(
-                    room_late.clone(),
-                )))
-                .map_err(|e| HarnessError::Setup(format!("registering the room watch tool: {e}")))?;
+                .register(Box::new(
+                    letibot_tools::builtins::room_watch::RoomWatchTool::new(room_late.clone()),
+                ))
+                .map_err(|e| {
+                    HarnessError::Setup(format!("registering the room watch tool: {e}"))
+                })?;
         }
         // The host's own changelog, written: a change to this machine's settings is done by a
         // `bash` call and recorded here, so the reason and the operator's words outlive the

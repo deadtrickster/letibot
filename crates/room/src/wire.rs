@@ -1112,26 +1112,27 @@ mod tests {
 
     /// The number is the contract: a version-11 coordinator knows no `ArchiveRoom` and would take a
     /// room put away for one it cannot see, a version-12 one may have shipped before `MayPrompt`, a
-    /// version-13 one reads no `Nick`, and a version-14 one reads no `Seen`.
+    /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, and a version-15 one reads
+    /// no `Watch`.
     #[test]
-    fn the_protocol_is_fifteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 15);
-        assert_eq!(crate::server::protocol(), 15);
+    fn the_protocol_is_sixteen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 16);
+        assert_eq!(crate::server::protocol(), 16);
         assert_eq!(
-            protocol_refusal(15),
+            protocol_refusal(16),
             None,
             "the same build speaks to itself"
         );
         assert_eq!(
             protocol_refusal(11),
             None,
-            "an 11 client sends nothing 12, 13, 14 or 15 changed"
+            "an 11 client sends nothing 12, 13, 14, 15 or 16 changed"
         );
         let older = protocol_refusal(10).expect("a version-10 client is told");
-        assert!(older.contains("this room speaks protocol 15"), "{older}");
+        assert!(older.contains("this room speaks protocol 16"), "{older}");
         assert!(older.contains("the client is the older"), "{older}");
         assert!(older.contains(CLIENT_UPGRADE), "{older}");
-        let newer = protocol_refusal(16).expect("a newer client is told");
+        let newer = protocol_refusal(17).expect("a newer client is told");
         assert!(newer.contains(ROOM_UPGRADE), "{newer}");
         // And the frames only a newer coordinator is known to read are refused below it by name.
         assert!(frame_refusal(12, "may_prompt").is_some());
@@ -1146,6 +1147,11 @@ mod tests {
             "a 14 coordinator has no `Seen`"
         );
         assert_eq!(frame_refusal(15, "seen"), None);
+        assert!(
+            frame_refusal(15, "watch").is_some(),
+            "a 15 coordinator has no `Watch`"
+        );
+        assert_eq!(frame_refusal(16, "watch"), None);
         assert_eq!(frame_refusal(11, "say"), None, "nothing else is gated");
         // And the frame's own word is the one `frame_since` knows it by.
         assert_eq!(

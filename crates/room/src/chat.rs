@@ -1420,10 +1420,16 @@ enum Record {
         watch: crate::watch::Watch,
     },
     /// A watch taken off. Written rather than left as an absence, so a replay reads the last word.
-    Unwatch { seat: String, name: String },
+    Unwatch {
+        seat: String,
+        name: String,
+    },
     /// The seat that drives a session, as its daemon declared it. Written because the default
     /// watch has to survive a restart too - the driver is often away when the child speaks.
-    Driver { session: String, driver: String },
+    Driver {
+        session: String,
+        driver: String,
+    },
 }
 
 /// The log chat is kept in. The file the caller named is its first segment; the state sits beside
@@ -2635,6 +2641,10 @@ impl Chat {
     /// `family` is the name a suffixed bridge also answers to: its mail counts under this cursor.
     /// A message the seat was NOT addressed to but whose watch caught it arrives here like a direct
     /// one - same cursor, same page - and carries the watch in its `via`, so the reader knows why.
+    /// Only the CHEAP matchers are scored here: a `{like: …}` watch is scored where the message is
+    /// said, because a page that scored one would embed a page of texts under the chat lock this
+    /// method is called with. A meaning match reaches its reader through the push it arrived on.
+    #[allow(clippy::too_many_arguments)]
     pub fn inbox(
         &self,
         id: &str,
@@ -2643,7 +2653,6 @@ impl Chat {
         attention: Attention,
         limit: usize,
         now_ms: u64,
-        meaning: Option<&dyn crate::watch::Meaning>,
         see: impl Fn(&Message) -> bool,
     ) -> (Vec<Message>, u64) {
         let cursor = self.cursor(id);
@@ -2654,7 +2663,7 @@ impl Chat {
         // an addition to attention, never a subtraction from it.
         let via = |m: &Message| -> Vec<String> {
             let mine = |a: &str| a == name || a == id || family.is_some_and(|f| a == f);
-            let mut out = self.watches.caught(id, m, mine, now_ms, meaning);
+            let mut out = self.watches.caught(id, m, mine, now_ms, None);
             if self.driven(m, id, name) {
                 out.push(DRIVER.into());
             }
@@ -2699,8 +2708,7 @@ impl Chat {
         // a read of the dm ring rather than a second table that could disagree with it.
         self.rings.get(DM_ROOM).is_some_and(|ring| {
             ring.iter().any(|d| {
-                d.to.as_deref() == Some(m.author.as_str())
-                    && (d.author == id || d.author == name)
+                d.to.as_deref() == Some(m.author.as_str()) && (d.author == id || d.author == name)
             })
         })
     }
@@ -2807,12 +2815,7 @@ impl Chat {
     /// Every seat that drives `session`: the one that started it, and any seat that gave it work
     /// by dm. Read off the dm ring rather than a table kept beside it, so the two cannot disagree.
     pub fn drivers_of(&self, session: &str) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .drivers
-            .get(session)
-            .into_iter()
-            .cloned()
-            .collect();
+        let mut out: Vec<String> = self.drivers.get(session).into_iter().cloned().collect();
         if let Some(ring) = self.rings.get(DM_ROOM) {
             for d in ring.iter() {
                 if d.to.as_deref() == Some(session) && !out.contains(&d.author) {
@@ -3871,11 +3874,11 @@ mod tests {
         c.arm("s-me");
         say(&mut c, "1", HOST_ROOM, "s-a", Seat::Session, "chatter");
         say(&mut c, "2", HOST_ROOM, "s-a", Seat::Session, "hey @s-me");
-        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::ToMe, 50, 0, None, |_| true);
+        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::ToMe, 50, 0, |_| true);
         assert_eq!((rows.len(), skipped), (1, 1));
         assert_eq!(c.cursor("s-me"), 0, "the inbox moves nothing");
         c.ack("s-me", 2);
-        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::All, 50, 0, None, |_| true);
+        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::All, 50, 0, |_| true);
         assert_eq!((rows.len(), skipped), (0, 0));
         assert_eq!(c.ack("s-me", 1), 2, "a cursor never moves back");
         assert_eq!(c.ack("s-me", 99), 2, "nor past the head");
@@ -3928,7 +3931,7 @@ mod tests {
         say(&mut c, "1", HOST_ROOM, "s-a", Seat::Session, "old");
         c.arm("s-new");
         assert_eq!(c.cursor("s-new"), 1);
-        let (rows, _) = c.inbox("s-new", "s-new", None, Attention::All, 50, 0, None, |_| true);
+        let (rows, _) = c.inbox("s-new", "s-new", None, Attention::All, 50, 0, |_| true);
         assert!(rows.is_empty());
     }
 }
