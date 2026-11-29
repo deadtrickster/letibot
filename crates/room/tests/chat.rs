@@ -985,8 +985,98 @@ fn say_to(s: &Seated, id: &str, to: &str, text: &str) -> Response {
     })
 }
 
+/// The one seat a name fits IS the address: a name, and a `host/name`, reach the seat they mean;
+/// two seats answering to one name are refused with both, and a name nobody answers to is refused
+/// as before. The full seat id keeps working exactly as it did.
+#[test]
+fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-me", A, Seat::Session);
+    let rano = seat(&server, "s-rano", A, Seat::Session);
+    tell(
+        &me,
+        vec![
+            titled("s-me", "me", "Me"),
+            titled("s-rano", "rano-session", "Rano Session"),
+            titled("s-f1", "fuzz-run", "Fuzz Run"),
+            titled("s-f2", "", "fuzz run"),
+        ],
+    );
+
+    // The title as a person writes it, and the handle: one seat answers, so it is the address.
+    let m = said(say_to(&me, "1", "Rano Session", "hi"));
+    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    let (heard, names_you) = rano.next();
+    assert!(names_you, "the seat the name fits hears it: {heard:?}");
+
+    let m = said(say_to(&me, "2", "rano-session", "again"));
+    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    assert!(rano.next().1, "the handle names the same seat");
+
+    // `host/name`: the box half a person remembers, and the name the seat is drawn by.
+    let m = said(say_to(&me, "3", "lab2x1/rano-session", "and again"));
+    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    assert!(rano.next().1, "`host/name` names it too");
+    // Another box's half names nothing here: a seat is minted where it lives.
+    match refused(say_to(&me, "4", "lab9x9/rano-session", "elsewhere")) {
+        Refused::UnknownAddressee { name, .. } => assert_eq!(name, "lab9x9/rano-session"),
+        other => panic!("another box's name is nobody here: {other:?}"),
+    }
+
+    // The full seat id is unchanged, and it is still the way to say one of two namesakes.
+    let m = said(say_to(&me, "5", "lab2x1/s-rano", "by id"));
+    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    assert!(rano.next().1, "the id resolves to the session");
+
+    // Two members fold to one name: refused as ambiguous, naming both with their handles and ids.
+    let why = refused(say_to(&me, "6", "Fuzz Run", "which?"));
+    match &why {
+        Refused::Ambiguous {
+            candidates, shown, ..
+        } => {
+            assert_eq!(
+                candidates,
+                &vec!["lab2x1/s-f1".to_string(), "lab2x1/s-f2".to_string()]
+            );
+            assert_eq!(shown.len(), 2, "{shown:?}");
+        }
+        other => panic!("two seats answer that name: {other:?}"),
+    }
+    let sentence = why.to_string();
+    for want in [
+        "`fuzz-run` (lab2x1/s-f1",
+        "lab2x1/s-f2",
+        "`roster` lists everyone",
+    ] {
+        assert!(sentence.contains(want), "`{want}` missing: {sentence}");
+    }
+
+    // Nobody answers: the closest names, the roster hint and the per-host sentence, as before.
+    let why = refused(say_to(&me, "7", "ranno", "typo"));
+    match &why {
+        Refused::UnknownAddressee { known, .. } => {
+            assert_eq!(
+                known.first().map(String::as_str),
+                Some("rano-session"),
+                "{known:?}"
+            );
+            assert!(known.len() <= 5, "a few, not all: {known:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let sentence = why.to_string();
+    for want in [
+        "nobody on this host answers to `ranno`",
+        "`roster` lists everyone here",
+        "Rooms are per host: a session on another machine is not reachable from this one",
+    ] {
+        assert!(sentence.contains(want), "`{want}` missing: {sentence}");
+    }
+}
+
 /// A session is ADDRESSED by its id and DRAWN by its handle: the log keeps the id, so a rename
-/// changes how old lines read, and a `to` written as the handle is refused with the id it means.
+/// changes how old lines read, and a `to` written as the handle reaches the one seat it names.
 #[test]
 fn a_named_session_is_addressed_by_its_id_and_drawn_by_its_handle() {
     let dir = Scratch::new();
@@ -998,14 +1088,10 @@ fn a_named_session_is_addressed_by_its_id_and_drawn_by_its_handle() {
         vec![top("s-1", "stroppy-conformity"), top("s-2", "")],
     );
 
-    // The handle is a label, and a label is not an address: the room says which id it meant.
-    match refused(say_to(&plain, "1", "@stroppy-conformity", "hi")) {
-        Refused::NameIsLabel { name, id } => {
-            assert_eq!(name, "stroppy-conformity");
-            assert_eq!(id, "lab2x1/s-1", "the seat the name would have meant");
-        }
-        other => panic!("{other:?}"),
-    }
+    // The handle is a name, and the one seat it fits is where the line goes.
+    let m = said(say_to(&plain, "1", "@stroppy-conformity", "hi"));
+    assert_eq!(m.to.as_deref(), Some("stroppy-conformity"));
+    assert!(named.next().1, "the handle reached the one seat it fits");
 
     // The id addresses it, and the line reads with the handle.
     let m = said(say_to(&plain, "2", "s-1", "hi @stroppy-conformity"));
@@ -1055,7 +1141,7 @@ fn a_named_session_is_addressed_by_its_id_and_drawn_by_its_handle() {
         refused(say_to(&plain, "4", "stroppy-conformity", "gone")),
         Refused::UnknownAddressee { .. }
     ));
-    // A rename does not change what addresses it: the id, and only the id.
+    // A rename does not change what addresses it: the id.
     said(say_to(&plain, "5", "s-1", "new name"));
 }
 
@@ -1115,89 +1201,6 @@ fn roster_lists_sessions_and_externals_with_handles_kinds_and_titles() {
         !row("s-away").connected,
         "an offline member is listed and marked"
     );
-}
-
-/// A title and a handle are NAMES: a `to` writing either is refused with the id the name would have
-/// meant, one that fits two members is refused with both, and one nobody has points at `roster`.
-#[test]
-fn a_title_or_handle_in_a_to_is_refused_with_the_id_it_means() {
-    let dir = Scratch::new();
-    let server = coordinator(&dir);
-    let me = seat(&server, "s-me", A, Seat::Session);
-    let rano = seat(&server, "s-rano", A, Seat::Session);
-    tell(
-        &me,
-        vec![
-            titled("s-me", "me", "Me"),
-            titled("s-rano", "rano-session", "Rano Session"),
-            titled("s-f1", "fuzz-run", "Fuzz Run"),
-            titled("s-f2", "", "fuzz run"),
-        ],
-    );
-
-    // The title, as a person writes it, is a name - and a name is not an address.
-    match refused(say_to(&me, "1", "Rano Session", "hi")) {
-        Refused::NameIsLabel { name, id } => {
-            assert_eq!(name, "Rano Session");
-            assert_eq!(id, "lab2x1/s-rano");
-        }
-        other => panic!("{other:?}"),
-    }
-    // And the id it means reaches the one session it names.
-    let m = said(say_to(&me, "1b", "s-rano", "hi"));
-    assert_eq!(m.to.as_deref(), Some("rano-session"));
-    let (heard, names_you) = rano.next();
-    assert!(names_you, "the id resolved to `s-rano`: {heard:?}");
-
-    // Two members fold to one name: refused as ambiguous, naming both with their handles and ids.
-    let why = refused(say_to(&me, "2", "Fuzz Run", "which?"));
-    match &why {
-        Refused::Ambiguous {
-            candidates, shown, ..
-        } => {
-            assert_eq!(
-                candidates,
-                &vec!["lab2x1/s-f1".to_string(), "lab2x1/s-f2".to_string()]
-            );
-            assert_eq!(shown.len(), 2, "{shown:?}");
-        }
-        other => panic!("{other:?}"),
-    }
-    let sentence = why.to_string();
-    for want in [
-        "`fuzz-run` (lab2x1/s-f1",
-        "lab2x1/s-f2",
-        "`roster` lists everyone",
-    ] {
-        assert!(sentence.contains(want), "`{want}` missing: {sentence}");
-    }
-    // One member's handle is a name too, so it is refused with its id rather than resolved.
-    match refused(say_to(&me, "3", "fuzz-run", "you")) {
-        Refused::NameIsLabel { id, .. } => assert_eq!(id, "lab2x1/s-f1"),
-        other => panic!("{other:?}"),
-    }
-
-    // Nobody: the closest names, the roster hint and the per-host sentence.
-    let why = refused(say_to(&me, "4", "ranno", "typo"));
-    match &why {
-        Refused::UnknownAddressee { known, .. } => {
-            assert_eq!(
-                known.first().map(String::as_str),
-                Some("rano-session"),
-                "{known:?}"
-            );
-            assert!(known.len() <= 5, "a few, not all: {known:?}");
-        }
-        other => panic!("{other:?}"),
-    }
-    let sentence = why.to_string();
-    for want in [
-        "nobody on this host answers to `ranno`",
-        "`roster` lists everyone here",
-        "Rooms are per host: a session on another machine is not reachable from this one",
-    ] {
-        assert!(sentence.contains(want), "`{want}` missing: {sentence}");
-    }
 }
 
 /// The same handle in two projects is one name for two seats, so it addresses neither: the room

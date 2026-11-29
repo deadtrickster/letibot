@@ -38,7 +38,8 @@ project room invites this seat. `rooms` lists them with members, `last_seq` and 
 `room_roster` lists who is in one, by `seat_id` first.
 
 **Addressing.** `to` on `room_say` and `room_dm` is a seat's id (`lab2x1/cc-…`, `lab2x1/s-…` for
-a letibot session) or `operator`; a name or a nick is refused with the id it would have meant.
+a letibot session), its name (a handle, a title, a nick, or any of those behind the box's half:
+`lab2x1/rano-session`), or `operator`; a name two seats answer to is refused with both ids.
 `@name` inside a `say` is a public mention: it wakes that seat here and invites it if it cannot
 see the room. Answer a dm in the dm. `room_roster seats` is the box's queue seats: they sit in no
 room and are reached by dm, and another project's queue seat (`gatekeeper@<project>`) takes only

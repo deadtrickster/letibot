@@ -1768,15 +1768,21 @@ impl Server {
             .any(|c| c.family.as_deref() == Some(name))
     }
 
-    /// The seat ids a written word is the LABEL of, when it names a seat by something other than the
-    /// name that seat speaks as: the ids a send must carry instead. Empty for an address - an id, a
-    /// `cc@` handle, a `s-…` session, the operator, the harness, a queue seat - and for a word no
-    /// seat answers to. More than one is a name that fits several, which is the room's `Ambiguous`.
+    /// The seats a written word is the LABEL of, when it names a seat by something other than the
+    /// name that seat speaks as - each with the project whose room holds it. Empty for an address.
+    /// More than one is a name that fits several, which the room refuses as `Ambiguous`.
     ///
     /// Precedence is `resolve_handle`'s: a word that IS a handle is that member's, and only when no
-    /// handle answers does a title count. Both are refused; only the count differs.
-    fn seats_behind_label(&self, written: &str) -> Vec<String> {
+    /// handle answers does a title count.
+    fn seats_behind_label(&self, project: &str, written: &str) -> Vec<(String, String)> {
         let word = written.trim().trim_start_matches('@').trim();
+        // `<box>/<name>` is a name written with the box a person expects it on: the half after the
+        // slash is the name. Another box's seats are minted there and answer nobody here.
+        let word = match word.split_once('/') {
+            Some((box_half, rest)) if box_half == self.seat_host() => rest.trim(),
+            Some(_) => return Vec::new(),
+            None => word,
+        };
         if word.is_empty()
             || crate::SeatId::parse(word).is_some()
             || word.starts_with("s-")
@@ -1790,21 +1796,24 @@ impl Server {
         let key = name_key(word);
         let want = word.to_lowercase();
         let host = self.seat_host();
-        let mut exact: Vec<String> = Vec::new();
-        let mut folded: Vec<String> = Vec::new();
+        let mut exact: Vec<(String, String)> = Vec::new();
+        let mut folded: Vec<(String, String)> = Vec::new();
         {
             let rooms = self.inner.rooms.lock().expect("the rooms lock");
-            for m in rooms.values().flat_map(|r| r.members().iter()) {
-                if m.group != crate::Group::Top || m.session == word {
-                    continue;
-                }
-                let id = crate::SeatId::of_session(&host, &m.session).to_string();
-                if !m.handle.is_empty() && m.handle == want {
-                    exact.push(id);
-                } else if (!m.handle.is_empty() && (!key.is_empty() && name_key(&m.handle) == key))
-                    || (!key.is_empty() && name_key(&m.label) == key)
-                {
-                    folded.push(id);
+            for (seat_project, r) in rooms.iter() {
+                for m in r.members().iter() {
+                    if m.group != crate::Group::Top || m.session == word {
+                        continue;
+                    }
+                    let id = crate::SeatId::of_session(&host, &m.session).to_string();
+                    if !m.handle.is_empty() && m.handle == want {
+                        exact.push((id, seat_project.clone()));
+                    } else if (!m.handle.is_empty()
+                        && (!key.is_empty() && name_key(&m.handle) == key))
+                        || (!key.is_empty() && name_key(&m.label) == key)
+                    {
+                        folded.push((id, seat_project.clone()));
+                    }
                 }
             }
         }
@@ -1814,16 +1823,48 @@ impl Server {
             if label == name || crate::SeatId::parse(&seat).is_none() {
                 continue;
             }
+            let at = self.seat_and_project_of(&name).1;
             if label == want {
-                exact.push(seat);
+                exact.push((seat, at));
             } else if !key.is_empty() && name_key(&label) == key {
-                folded.push(seat);
+                folded.push((seat, at));
             }
         }
-        let mut ids = if exact.is_empty() { folded } else { exact };
-        ids.sort();
-        ids.dedup();
-        ids
+        let mut rows = if exact.is_empty() { folded } else { exact };
+        // One seat can be a member of two rooms - a guest in another project's - and it is one
+        // seat: its own project's row sorts first, because that is the room a door keeping to its
+        // own project may address it in.
+        rows.sort_by(|a, b| (a.0.as_str(), a.1 != project).cmp(&(b.0.as_str(), b.1 != project)));
+        rows.dedup_by(|later, kept| later.0 == kept.0);
+        rows
+    }
+
+    /// What a name a sender wrote means among the seats that answer to it: the seat itself when
+    /// exactly one does, `None` when none does - the caller goes on to the handles and bridges a
+    /// word may be - and a refusal when several do. The one seat another project holds is refused
+    /// with the id it would have meant, because a door that keeps to its own project may not reach
+    /// it on a name.
+    fn by_name(&self, project: &str, written: &str, reach: Reach) -> Result<Option<String>, Miss> {
+        let behind = self.seats_behind_label(project, written);
+        match behind.as_slice() {
+            [] => Ok(None),
+            [(id, seat_project)] => {
+                if reach == Reach::OwnProject
+                    && !project.is_empty()
+                    && !seat_project.is_empty()
+                    && seat_project != project
+                {
+                    return Err(Miss::Label {
+                        name: written.trim().trim_start_matches('@').to_string(),
+                        id: id.clone(),
+                    });
+                }
+                self.name_of_id(id).map(Some).ok_or(Miss::Unknown)
+            }
+            ids => Err(Miss::Ambiguous(
+                ids.iter().map(|(id, _)| id.clone()).collect(),
+            )),
+        }
     }
 
     /// The external names holding a connection now.
@@ -1874,9 +1915,10 @@ impl Server {
     /// connected bridge a short name (`cc`, `claude-code`) stands for, else the session whose
     /// handle it is. `Err` says why the name named nobody, and what it could have been.
     ///
-    /// A seat ID is the address itself and is resolved first; a word that is a seat's LABEL rather
-    /// than its address is refused with the id it would have meant when `labels` is
-    /// [`Labels::Refuse`], because routing on a label is what a rename breaks.
+    /// A seat ID is the address itself and is resolved first. When `labels` is [`Labels::Refuse`] a
+    /// word that is a seat's NAME - a handle, a title, a bridge's nick, or any of those behind
+    /// `<box>/` - is that seat when exactly one answers to it, and a refusal naming the candidates
+    /// when several do.
     fn resolve_name(
         &self,
         project: &str,
@@ -1885,18 +1927,20 @@ impl Server {
         labels: Labels,
     ) -> Result<String, Miss> {
         if crate::SeatId::parse(name).is_some() {
-            return self.name_of_id(name).ok_or(Miss::Unknown);
+            if let Some(found) = self.name_of_id(name) {
+                return Ok(found);
+            }
+            // An id nobody here speaks, so it is a name carrying the box it is expected on:
+            // `lab2x1/rano-session`. Another box's seat is minted there, so it is nobody's here.
+            return match labels {
+                Labels::Rewrite => Err(Miss::Unknown),
+                Labels::Refuse => self.by_name(project, name, reach)?.ok_or(Miss::Unknown),
+            };
         }
         if labels == Labels::Refuse {
-            match self.seats_behind_label(name).as_slice() {
-                [] => {}
-                [id] => {
-                    return Err(Miss::Label {
-                        name: name.trim().trim_start_matches('@').to_string(),
-                        id: id.clone(),
-                    });
-                }
-                ids => return Err(Miss::Ambiguous(ids.to_vec())),
+            match self.by_name(project, name, reach)? {
+                Some(found) => return Ok(found),
+                None => {}
             }
         }
         let collapsed = Self::collapse_bridge(name);
@@ -6254,10 +6298,11 @@ enum Reach {
     Host,
 }
 
-/// What a word that turns out to be a seat's LABEL means. A `to`, a dm and an ask are addresses, and
-/// an address is an id: the label is refused with the id it would have meant, so routing never
-/// depends on a name a rename can change. A mention inside a sentence is REWRITTEN instead - that line
-/// is the sender's, and throwing it back over a label would lose what they said.
+/// What a word that turns out to be a seat's NAME means. A `to`, a dm and an ask are addresses, and
+/// a name that fits one seat IS that seat: what a person types is what the room draws. A name two
+/// seats answer to is refused with both ids, so no send ever picks one of two. A mention inside a
+/// sentence is REWRITTEN instead - that line is the sender's, and throwing it back over a name would
+/// lose what they said.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Labels {
     Refuse,

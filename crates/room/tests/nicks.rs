@@ -472,11 +472,10 @@ fn a_seat_renames_only_itself_and_only_to_a_label() {
     server.stop();
 }
 
-/// A named seat is addressed by its ID, and a `to` written as its nick is refused with that id:
-/// the label is what the operator reads, the id is what a send is keyed on, so a rename never
-/// un-addresses a seat.
+/// A nick is the name the operator reads, so a `to` written as one reaches the seat it names; the
+/// id keeps reaching it too, and the view still draws the nick.
 #[test]
-fn a_nick_in_a_to_is_refused_with_the_seat_id_it_means() {
+fn a_nick_in_a_to_reaches_the_seat_it_names() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
     let a = seated(&server, "s-a", "", "", Seat::Session, A);
@@ -497,41 +496,35 @@ fn a_nick_in_a_to_is_refused_with_the_seat_id_it_means() {
         other => panic!("a free nick is granted: {other:?}"),
     }
 
-    let dm = |id: &str, to: &str| {
+    let dm = |id: &str, to: &str, text: &str| {
         a.call(Request::Dm {
             id: id.into(),
             to: to.into(),
-            text: "the cache key is warm".into(),
+            text: text.into(),
             thread: None,
             attachments: Vec::new(),
         })
     };
-    // The brief's own sentence: a name is refused with the id it would have meant.
-    match dm("1", "db-fuzz-fable") {
-        Response::Refused {
-            why: Refused::NameIsLabel { name, id },
-            ..
-        } => {
-            assert_eq!(name, "db-fuzz-fable");
-            assert_eq!(id, "lab2x1/cc-897b5a90", "the seat the nick is drawn by");
-            let said = Refused::NameIsLabel { name, id }.to_string();
-            assert!(
-                said.contains("is a name; address `lab2x1/cc-897b5a90`"),
-                "{said}"
-            );
-        }
-        other => panic!("a nick is not an address: {other:?}"),
+    // The name a reader sees is the name a person types, and it reaches the connection drawn by it.
+    match dm("1", "db-fuzz-fable", "the cache key is warm") {
+        Response::Said { message, .. } => assert_eq!(
+            message.to.as_deref(),
+            Some("cc@app"),
+            "the seat behind the nick"
+        ),
+        other => panic!("a nick names the seat it is drawn on: {other:?}"),
     }
-    // A session's handle is a name too, and the id it means is the id of the box that minted it.
-    match dm("2", "mac") {
+    // A session's handle is a name too. This one is the sender's own, so it reaches a dm to
+    // itself, which the room refuses like any other dm to yourself.
+    match dm("2", "mac", "and the key is cold") {
         Response::Refused {
-            why: Refused::NameIsLabel { id, .. },
+            why: Refused::UnknownAddressee { name, .. },
             ..
-        } => assert_eq!(id, "lab2x1/s-a"),
-        other => panic!("a handle is not an address either: {other:?}"),
+        } => assert_eq!(name, "s-a"),
+        other => panic!("a handle names a seat like any other: {other:?}"),
     }
     // The id itself reaches the seat, and what the operator reads is still the nick.
-    match dm("3", "lab2x1/cc-897b5a90") {
+    match dm("3", "lab2x1/cc-897b5a90", "the key is rotated") {
         Response::Said { .. } => {}
         other => panic!("an id addresses it: {other:?}"),
     }
