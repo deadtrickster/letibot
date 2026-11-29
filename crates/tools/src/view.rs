@@ -182,6 +182,53 @@ pub fn folder_for(path: &Path) -> Option<PathBuf> {
     (found != key).then_some(found)
 }
 
+/// The directory a set of READ targets names, when they name one place: each target counts as
+/// itself when it is a directory and as its parent when it is a file, and the answer is the
+/// deepest directory that holds them all. `None` when they do not meet at one place below the
+/// filesystem root - `~/Logs/a` and `/etc/hosts` meet only at `/` - or when a target is not
+/// really there, because a grant binds something that has to exist to be read.
+pub fn read_root(targets: &[PathBuf]) -> Option<PathBuf> {
+    let mut root: Option<PathBuf> = None;
+    for t in targets {
+        let key = key(t);
+        if !key.is_absolute() {
+            return None;
+        }
+        let at = if key.is_dir() {
+            key
+        } else {
+            key.parent()?.to_path_buf()
+        };
+        if !at.is_dir() {
+            return None;
+        }
+        root = Some(match root {
+            None => at,
+            Some(had) => deepest_common(&had, &at)?,
+        });
+    }
+    root
+}
+
+/// The deeper of two directories when one holds the other, else the nearest ancestor of `a` that
+/// holds `b`. `None` only at the filesystem root, which no card may grant.
+fn deepest_common(a: &Path, b: &Path) -> Option<PathBuf> {
+    if b.starts_with(a) {
+        return Some(a.to_path_buf());
+    }
+    if a.starts_with(b) {
+        return Some(b.to_path_buf());
+    }
+    let mut at = a.parent();
+    while let Some(p) = at {
+        if b.starts_with(p) {
+            return Some(p.to_path_buf());
+        }
+        at = p.parent();
+    }
+    None
+}
+
 /// The grant record: what was granted, and which paths have a card open right now.
 #[derive(Debug, Default)]
 pub struct ViewGrants {

@@ -6476,6 +6476,133 @@ mod no_boundary_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The operator's row, end to end: a card whose every construct only reads offers the
+    /// DIRECTORY, and taking it puts that directory in the next open's view READ-ONLY - the row
+    /// `confined_grants` renders as `Grant::ReadOnly`, which `confine` writes as `--ro-bind-try`,
+    /// the same door a `--grant-ro` on the command line takes.
+    #[test]
+    fn a_read_only_card_grants_its_directory_read_only_into_the_next_opens_view() {
+        use letibot_tools::Gate as _;
+        use letibot_tools::exec::confine::Grant;
+        let dir = std::env::temp_dir().join(format!("letibot-readgrant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let logs = dir.join("home/Library/Logs/letibot");
+        std::fs::create_dir_all(&logs).expect("the log directory");
+        std::fs::create_dir_all(dir.join("work")).expect("a workspace beside the home");
+        std::fs::write(logs.join("run.log"), "one line\n").expect("a log file");
+        let at = crate::config::StoreAt::File(dir.join("store.db"));
+        let store = at.open().expect("a store");
+        let hub = Hub::new("s-logs");
+        let registry = Arc::new(letibot_sessionlog::registry::Registry::new());
+        let base = tree_base(&dir, "s-logs");
+
+        // The session's gate, over this machine and the store every open reads its grants from.
+        let cards = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut gate = letibot_tools::AdjudicatedGate::new(Box::new(ReadCard {
+            count: cards.clone(),
+        }))
+        .with_identity("s-logs", "agent")
+        // A person at the cards: automode admits a call whose every effect lands in what the
+        // session owns - and a fixture under `$TMPDIR` owns its own temp - without asking.
+        .with_mode(letibot_tools::mode::Mode::WRITES_ALLOWED)
+        .with_tree_root("s-logs")
+        .with_surroundings(letibot_tools::intent::Surroundings {
+            home: Some(dir.join("home").display().to_string()),
+            // Beside the home and not above it: a workspace that held `home/` would make every
+            // read in it a read of the session's own tree, which is a different card entirely.
+            workspace: Some(dir.join("work").display().to_string()),
+            shell: letibot_tools::intent::ShellTrust::Pinned {
+                how: "test fixture".into(),
+            },
+            ..Default::default()
+        })
+        .with_grant_ledger(
+            std::sync::Arc::new(crate::grants::StoreLedger::new(at.clone())),
+            None,
+        );
+        let args = serde_json::json!({
+            "command": "ls ~/Library/Logs/letibot && tail -n 5 ~/Library/Logs/letibot/run.log"
+        });
+        let ws = dir.display().to_string();
+        let call = letibot_tools::GateCall {
+            name: "bash",
+            access: letibot_tools::Access::Exec,
+            args: &args,
+            turn_id: "t1",
+            call_id: "c1",
+            workspace: &ws,
+            target_exists: None,
+            scripts: &[],
+            preview: &[],
+        };
+        let ladder = gate.request_for(&call).options;
+        assert!(
+            ladder.iter().any(|o| o.id == "grant_read"),
+            "the card offers `grant read of <dir>`: {ladder:?}"
+        );
+        assert_eq!(gate.admit(&call), letibot_tools::GateDecision::Admit);
+        assert_eq!(
+            cards.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "one card"
+        );
+        // What the runtime takes, to bind before the call runs: the directory, once.
+        let (granted, why) = gate
+            .read_grant_taken()
+            .expect("the answer names the directory");
+        assert_eq!(
+            letibot_tools::view::key(&granted),
+            letibot_tools::view::key(&logs),
+            "the directory the reads named, not the file - at its canonical key, because that is \
+             what the record and the mount are keyed on (`/var` and `/private/var` are one path)"
+        );
+        assert!(why.contains("granted READ"), "{why}");
+        assert_eq!(
+            gate.read_grant_taken(),
+            None,
+            "one answer widens one view once"
+        );
+        drop(gate);
+
+        // The next open, from the store alone: the mount the boundary builds holds it READ-ONLY.
+        let after = open_a_session(&base, "s-logs", None, &store, &hub, &registry);
+        let key = letibot_tools::view::key(&logs);
+        let held = confined_grants(&after, None)
+            .into_iter()
+            .find(|g| g.path() == key.as_path())
+            .unwrap_or_else(|| panic!("the next open binds `{}`", key.display()));
+        assert!(
+            matches!(held, Grant::ReadOnly { .. }),
+            "granted READ, so the mount is `--ro-bind-try` and never a write: {held:?}"
+        );
+        hub.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Answers a read-only command card by granting the directory, and counts the cards.
+    struct ReadCard {
+        count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl letibot_tools::adjudicate::Adjudicator for ReadCard {
+        fn decide(
+            &self,
+            req: &letibot_tools::adjudicate::AdjudicationRequest,
+        ) -> letibot_tools::adjudicate::AdjudicationDecision {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            letibot_tools::adjudicate::AdjudicationDecision::selected(
+                req,
+                "grant_read",
+                "human:dead",
+                "one log directory is what the reads named",
+            )
+        }
+
+        fn describe(&self) -> String {
+            "asked at the head: a test".into()
+        }
+    }
+
     /// The other half: a card answered INSIDE a child keeps its row at the tree's root, which is
     /// what every session of the tree reads. The asker's own id is not where that row belongs.
     #[test]
