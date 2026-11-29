@@ -560,6 +560,40 @@ fn the_same_question_asked_twice_is_one_ask() {
     let _ = b;
 }
 
+/// An ask's `to` is an address like a `say`'s: the one seat a name fits is that seat, so a question
+/// asked of the name the room draws reaches the session behind it. A full seat id is unchanged.
+#[test]
+fn an_ask_to_a_name_reaches_the_one_seat_it_fits() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let b = seat(&server, "s-b", A, Seat::Session);
+    let titled = Member {
+        label: "SereneDB".into(),
+        ..top("s-b", "db-fuzz")
+    };
+    tell(&a, vec![top("s-a", "arango"), titled]);
+
+    let one = asked(a.ask("q1", "db-fuzz", "which port?"));
+    assert_eq!(
+        one.target, "s-b",
+        "the handle names the seat it is drawn on"
+    );
+    assert_eq!(
+        b.next().text,
+        "which port?",
+        "the seat behind the name hears it"
+    );
+
+    let two = asked(a.ask("q2", "SereneDB", "and the host?"));
+    assert_eq!(two.target, "s-b", "the title is the same name, folded");
+    assert_eq!(b.next().text, "and the host?");
+
+    let three = asked(a.ask("q3", "s-b", "and the user?"));
+    assert_eq!(three.target, "s-b", "a full seat id is unchanged");
+    assert_eq!(b.next().text, "and the user?");
+}
+
 /// Every target the design refuses, refused by name before anything is written.
 #[test]
 fn self_operator_subagent_and_ambiguous_targets_are_refused() {

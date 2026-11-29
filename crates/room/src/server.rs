@@ -1937,11 +1937,10 @@ impl Server {
                 Labels::Refuse => self.by_name(project, name, reach)?.ok_or(Miss::Unknown),
             };
         }
-        if labels == Labels::Refuse {
-            match self.by_name(project, name, reach)? {
-                Some(found) => return Ok(found),
-                None => {}
-            }
+        if labels == Labels::Refuse
+            && let Some(found) = self.by_name(project, name, reach)?
+        {
+            return Ok(found);
         }
         let collapsed = Self::collapse_bridge(name);
         if collapsed != name && self.is_known(&collapsed) {
