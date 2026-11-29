@@ -245,6 +245,7 @@ const EXERCISED: &[&str] = &[
     "process",
     "processes_of",
     "open_processes",
+    "open_processes_of",
     "check_process",
     "set_process_log_read",
     "replace_queued_prompts",
@@ -564,6 +565,10 @@ fn every_project_method_runs_on_a_split_set() {
     assert!(s.process("s1", "j7").unwrap().is_some());
     assert_eq!(s.processes_of("s1").unwrap().len(), 1);
     s.open_processes().unwrap();
+    // One session's own open rows: the read a session makes about itself on a set, where the
+    // process table lives in the project file and the routing is `place_of`'s.
+    assert_eq!(s.open_processes_of("s1").unwrap().len(), 1);
+    assert!(s.open_processes_of("nobody").unwrap().is_empty());
     s.check_process("s1", "j7", &Check::new(ProcState::Running, 1, 1, "probe"))
         .unwrap();
     s.set_process_log_read("s1", "j7", 3).unwrap();

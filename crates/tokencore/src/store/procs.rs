@@ -316,6 +316,26 @@ impl Store {
         Ok(())
     }
 
+    /// Every process this session still holds open, oldest first - the read a session makes about
+    /// ITSELF, and the one a daemon with hundreds of sessions must make. [`Store::open_processes`]
+    /// answers the whole store's, which is the supervisor's question and not a session's: a caller
+    /// that asks it per session reads every other session's rows too, and the cost of one row is
+    /// then the cost of the store.
+    pub fn open_processes_of(&self, session_id: &str) -> Result<Vec<ProcessRecord>> {
+        let conn = self.at("process");
+        let mut st = conn.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM process WHERE session_id = ?1
+               AND state IN ('starting', 'running', 'lost')
+             ORDER BY started_ms, handle"
+        ))?;
+        let rows = st.query_map(params![session_id], row)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     /// Every process still open, across every session and host: the supervisor's first read after
     /// a restart and its work list on each tick.
     pub fn open_processes(&self) -> Result<Vec<ProcessRecord>> {

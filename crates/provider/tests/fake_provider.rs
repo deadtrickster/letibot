@@ -553,7 +553,8 @@ fn a_generic_parameter_refusal_on_pictures_is_retried_once_with_half_of_them() {
     );
     // The count it dropped is the sentence's own, not something a reader has to subtract.
     assert!(
-        said.iter().any(|n| n.contains("the other 3 named instead of sent")),
+        said.iter()
+            .any(|n| n.contains("the other 3 named instead of sent")),
         "the notice says how many were dropped: {said:?}"
     );
 }
@@ -567,16 +568,19 @@ fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fift
     const REFUSAL: &str = "{\"error\":{\"code\":\"1210\",\"message\":\"Invalid API parameter\"}}";
     // The door the operator's session was refused by: anything over 25 pictures is refused, and the
     // refusal says nothing about which field it objects to.
-    let f = fake_answering(|body| match body.matches("\"type\":\"image_url\"").count() > 25 {
-        true => (400, REFUSAL.to_string()),
-        false => (200, SCRIPT.to_string()),
-    });
+    let f = fake_answering(
+        |body| match body.matches("\"type\":\"image_url\"").count() > 25 {
+            true => (400, REFUSAL.to_string()),
+            false => (200, SCRIPT.to_string()),
+        },
+    );
     let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = notices.clone();
     // ONE session, entered once: its marks are what a daemon's `Scoped` wrapper holds for a session.
     let (_marks, _held) = a_session();
-    let p = provider(&f.url)
-        .with_notes(Arc::new(move |said: String| sink.lock().unwrap().push(said)));
+    let p = provider(&f.url).with_notes(Arc::new(move |said: String| {
+        sink.lock().unwrap().push(said)
+    }));
     let items: Vec<TranscriptItem> = (0..51u32)
         .map(|i| TranscriptItem::User {
             speaker: Default::default(),

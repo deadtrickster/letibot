@@ -1643,28 +1643,59 @@ pub(crate) fn sessions_sql(filter: &str) -> String {
 /// One session's four history columns - current transcript, row count, last activity and last
 /// item - read from the file that holds its transcript, by the session id. A set fills them from
 /// each row's OWN project file, so a resume and `--continue` see the rows the index cannot.
-pub(crate) const HISTORY_SQL: &str = "SELECT
+///
+/// Written as a batch because a listing of a daemon's whole store is one call with one id per
+/// session: the per-row spelling was one prepared statement and one round trip per session, all of
+/// them inside one retry and holding the store's single connection - the lock every other thread in
+/// the daemon queues on. [`HISTORY_BATCH`] ids per statement, and `at` is the caller's index into
+/// its own rows, so nothing searches for an id afterwards.
+pub(crate) fn history_batch_sql(n: usize) -> String {
+    let mut values = String::new();
+    for i in 0..n.max(1) {
+        if i > 0 {
+            values.push_str("\nUNION ALL ");
+        }
+        values.push_str(&format!(
+            "SELECT ?{} AS at, ?{} AS id",
+            2 * i + 1,
+            2 * i + 2
+        ));
+    }
+    format!(
+        "SELECT q.at,
         (SELECT t.id FROM transcript t
-          WHERE t.session_id = ?1
+          WHERE t.session_id = q.id
           ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1),
         (SELECT COALESCE(MAX(i.seq) + 1, 0) FROM transcript_item i
           WHERE i.transcript_id = (SELECT t.id FROM transcript t
-              WHERE t.session_id = ?1
+              WHERE t.session_id = q.id
               ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1)),
         (SELECT MAX((SELECT i.created_at FROM transcript_item i
                       WHERE i.transcript_id = t.id
                       ORDER BY i.seq DESC LIMIT 1))
-           FROM transcript t WHERE t.session_id = ?1),
+           FROM transcript t WHERE t.session_id = q.id),
         (SELECT i.item_json FROM transcript_item i
           WHERE i.transcript_id = (SELECT t.id FROM transcript t
-              WHERE t.session_id = ?1
+              WHERE t.session_id = q.id
               ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1)
             AND i.kind <> 'offer'
-          ORDER BY i.seq DESC LIMIT 1)";
+          ORDER BY i.seq DESC LIMIT 1)
+        FROM ({values}) q"
+    )
+}
+
+/// One row a batched history read answered: the caller's index, then the four columns
+/// [`history_batch_sql`] names - current transcript, row count, last activity, last item.
+type HistoryRead = (usize, Option<String>, i64, Option<i64>, Option<String>);
+
+/// The most ids one [`history_batch_sql`] statement asks about. SQLite's own bound is 32,766
+/// variables, and a page this size keeps the statement short enough to prepare cheaply while
+/// covering a store of hundreds of sessions in a handful of statements.
+pub(crate) const HISTORY_BATCH: usize = 256;
 
 /// The session list for a split set: same columns and order, with the four transcript columns
 /// `NULL`/`0` because the index cannot read a project file, and `project` last - the key of the
-/// file [`HISTORY_SQL`] fills them from. Appended like every column before it, because the row is
+/// file [`history_batch_sql`] fills them from. Appended like every column before it, because the row is
 /// read BY POSITION.
 pub(crate) fn sessions_index_sql(filter: &str) -> String {
     format!(
@@ -1758,23 +1789,47 @@ fn stored_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredSession> {
     })
 }
 
-/// Fill `rows` from one project file, by [`HISTORY_SQL`]: a session the file has no transcript
-/// for keeps what the index said. One prepared statement, one query per row.
+/// Fill `rows` from one project file, by [`history_batch_sql`]: a session the file has no transcript
+/// for keeps what the index said. One statement per [`HISTORY_BATCH`] ids, so a listing of a whole
+/// store is a handful of queries rather than one per session.
 fn history_into(conn: &Connection, rows: &mut [StoredSession], idxs: &[usize]) -> Result<()> {
     busy::retry_store(|| {
-        let mut hist = conn.prepare_cached(HISTORY_SQL)?;
-        for &at in idxs {
-            let (tid, items, last, item): (Option<String>, i64, Option<i64>, Option<String>) = hist
-                .query_row([&rows[at].id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })?;
-            if tid.is_none() {
-                continue;
+        for chunk in idxs.chunks(HISTORY_BATCH) {
+            let mut hist = conn.prepare_cached(&history_batch_sql(chunk.len()))?;
+            // Owned first, then borrowed: the rows are written below, and a query that borrowed
+            // their ids would hold the slice while it does.
+            let ids: Vec<String> = chunk.iter().map(|&at| rows[at].id.clone()).collect();
+            let ats: Vec<i64> = chunk.iter().map(|&at| at as i64).collect();
+            let mut args: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() * 2);
+            for (at, id) in ats.iter().zip(&ids) {
+                args.push(at);
+                args.push(id);
             }
-            rows[at].transcript_id = tid;
-            rows[at].items = items as u32;
-            rows[at].last_activity_ms = last.unwrap_or(rows[at].created_ms);
-            rows[at].last_item = item.and_then(|j| serde_json::from_str(&j).ok());
+            let mut st = hist.query(args.as_slice())?;
+            // Collected before anything is written: the statement borrows the connection.
+            let mut got: Vec<HistoryRead> = Vec::new();
+            while let Some(r) = st.next()? {
+                got.push((
+                    r.get::<_, i64>(0)? as usize,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                ));
+            }
+            drop(st);
+            for (at, tid, items, last, item) in got {
+                if tid.is_none() {
+                    continue;
+                }
+                let Some(row) = rows.get_mut(at) else {
+                    continue;
+                };
+                row.transcript_id = tid;
+                row.items = items as u32;
+                row.last_activity_ms = last.unwrap_or(row.created_ms);
+                row.last_item = item.and_then(|j| serde_json::from_str(&j).ok());
+            }
         }
         Ok(())
     })

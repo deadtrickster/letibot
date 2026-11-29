@@ -443,12 +443,10 @@ impl MessagesBackend for OpenAiProvider {
         // What this request may carry: the operator's cap (`[provider] max_images`), narrowed to the
         // ceiling this session has already learned this door answers at. Without that, every turn
         // met the same refusal with the same 51 pictures and only the retry dropped to 25.
-        let budget = self
-            .budget
-            .tightened(crate::messages::learned_picture_cap(
-                self.preset.name,
-                &self.model,
-            ));
+        let budget = self.budget.tightened(crate::messages::learned_picture_cap(
+            self.preset.name,
+            &self.model,
+        ));
         let first = self.round(
             req,
             on_delta,

@@ -1358,15 +1358,11 @@ impl Harness {
                 // detail: the turn appends its instruction and its answer to this session, and a tail that could reach
                 // those would put the question and its answer into the record that replaces them.
                 let items: Vec<TranscriptItem> = self.session.items.clone();
-                // The work in hand, scored against the old half. With the second tier on, an
-                // old exchange that is about a row on the board is kept whole instead of
-                // summarised; mode `off` scores nothing and both plans below stay as they were.
-                let tier = self.cfg.tier();
-                let relevant = crate::compaction_relevance::scores(
-                    &items,
-                    &self.todos.snapshot(),
-                    tier.as_ref(),
-                );
+                // Whether a verbatim tail is worth asking for at all: a local model gets the
+                // template and nothing else, because a tail here would be resident tokens competing
+                // with the KV pressure that called this compaction. Asked once - three plans below
+                // read the same fact.
+                let remote = self.provider.is_some();
                 // The room a fold's verbatim tail may spend: the number `plan_fold` plans against
                 // itself, halved where the smaller-tail fold halves its budget.
                 let fold_room = {
@@ -1377,7 +1373,7 @@ impl Harness {
                 // The first choice when a remote backend can afford it: the fold is the cleanest of the three
                 // strategies, and what it costs is the cache. Asked with the door's own reserve and not the window's, so
                 // a resumed session does not have the whole history summarised down to a 15,000-token tail.
-                let folded = self
+                let raw_fold = self
                     .provider
                     .is_some()
                     .then(|| plan_fold(&per_item, prefix_tokens, window, self.cfg.headroom()))
@@ -1388,7 +1384,33 @@ impl Harness {
                         } else {
                             split
                         }
-                    })
+                    });
+                // The tail the ordinary path would carry, planned BEFORE the scores: where it starts
+                // is the bound they are asked for. `keep` only ever moves a start earlier, so a score
+                // at or past the newest of these two is never read - and scoring it is one forward
+                // pass per item on this box, with no provider call anywhere in it.
+                let tail_plan = if smaller && remote {
+                    plan_tail(&items, &per_item, tail_budget(window) / 2)
+                } else {
+                    plan_compaction_tail(&items, &per_item, window, remote)
+                };
+                // The work in hand, scored against the old half. With the second tier on, an
+                // old exchange that is about a row on the board is kept whole instead of
+                // summarised; mode `off` scores nothing and both plans below stay as they were.
+                let tier = self.cfg.tier();
+                // Nothing either plan could keep verbatim means no score is ever read: a local
+                // model carries no tail, and a fold that will not run keeps nothing.
+                let upto = match (raw_fold, tail_plan.from()) {
+                    (None, None) => 0,
+                    (fold, tail) => fold.into_iter().chain(tail).max().unwrap_or(items.len()),
+                };
+                let relevant = crate::compaction_relevance::scores(
+                    &items,
+                    &self.todos.snapshot(),
+                    tier.as_ref(),
+                    upto,
+                );
+                let folded = raw_fold
                     .map(|split| match &relevant {
                         Some(scores) => crate::compaction_relevance::keep(
                             &items, &per_item, split, fold_room, scores,
@@ -1451,16 +1473,7 @@ impl Harness {
                 let mut ladder = letibot_http::retry::Ladder::new(
                     letibot_http::retry::Policy::new(self.cfg.http_retries),
                 );
-                // Summary plus verbatim recent turns, on the remote path only: a local model gets the template and
-                // nothing else, because a tail here would be resident tokens competing with the KV pressure that called
-                // this compaction.
-                let remote = self.provider.is_some();
                 // The smaller-tail fold halves the budget; the rest of the plan is the same.
-                let tail_plan = if smaller && remote {
-                    plan_tail(&items, &per_item, tail_budget(window) / 2)
-                } else {
-                    plan_compaction_tail(&items, &per_item, window, remote)
-                };
                 let tail: Vec<TranscriptItem> = match tail_plan.from() {
                     // A WHOLE-exchange tail may take in an old exchange that is about the plan; a
                     // split one already starts inside the newest exchange, and its `dropped` count
