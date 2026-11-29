@@ -358,6 +358,30 @@ impl std::fmt::Debug for FirecodeBackend {
     }
 }
 
+/// This box's cargo dependency sources that are there: `<cargo home>/git` and `<cargo home>/registry`.
+/// A guest's cargo home is its image's, so a git-dependency checkout - rano is one - exists nowhere in
+/// it, and a child that wanted one asked the operator. `~/.cargo` is not bound: it holds the credentials.
+pub fn dep_sources() -> Vec<PathBuf> {
+    let home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
+    dep_sources_in(home.as_deref())
+}
+
+/// [`dep_sources`] for a cargo home the caller names, so a test never sets `$CARGO_HOME` under
+/// every other reader of it in the binary. A directory that is not here is not bound: an
+/// `--add-dir` naming nothing is a boot firecode refuses.
+pub fn dep_sources_in(cargo_home: Option<&Path>) -> Vec<PathBuf> {
+    let Some(home) = cargo_home else {
+        return Vec::new();
+    };
+    [home.join("git"), home.join("registry")]
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
 /// Whether a VM placement on `source` mounts it rather than copying it: a git worktree on a Mac
 /// is shared into the guest read-write, so the child works in the real worktree. Anything else is
 /// copied. A worktree, not a submodule: only a worktree's `.git` names a `worktrees/` directory.
@@ -440,6 +464,10 @@ pub struct FirecodeSpec {
     /// Handed to `firecode up` after `--project`: `--mem`, `--vcpu`, `--add-dir`, `--host-port`.
     /// The operator's, verbatim: this backend does not know firecode's option table.
     pub up_args: Vec<String>,
+    /// The cargo dependency sources this box has, bound into the guest read-only at the paths they
+    /// have here ([`dep_sources`]). A field rather than a call in [`FirecodeBackend::up`], so a test
+    /// names its own directories instead of `$CARGO_HOME`, which its siblings would see set.
+    pub dep_sources: Vec<PathBuf>,
     /// `write` refused (a read-only downgrade).
     pub writable: bool,
     /// `processes()` present (an exec downgrade removes it).
@@ -527,6 +555,7 @@ impl FirecodeSpec {
                 ".git/worktrees".into(),
             ],
             up_args: Vec::new(),
+            dep_sources: dep_sources(),
             writable: true,
             exec: true,
             bin: None,
@@ -761,6 +790,13 @@ impl FirecodeBackend {
             "--project".to_string(),
             project.display().to_string(),
         ];
+        // The dependency sources the guest has not got: read-only at their own paths, so a
+        // `~/.cargo/git/checkouts/...` read resolves inside the VM as it does out here. Before
+        // the caller's own words, which are the operator's and may repeat a flag.
+        for dir in &spec.dep_sources {
+            args.push("--add-dir".to_string());
+            args.push(dir.display().to_string());
+        }
         args.extend(spec.up_args.iter().cloned());
         // Item 1: every run letibot starts says who owns it, in which project, and what for - the
         // flags a firecode that has them reads, and the pairs beside them for one that has not.
