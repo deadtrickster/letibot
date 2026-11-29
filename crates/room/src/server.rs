@@ -3164,7 +3164,7 @@ impl Server {
                 by_seat
                     .entry(seat.to_string())
                     .or_default()
-                    .push(crate::watch::line(watch));
+                    .push(crate::watch::line(watch, now));
             }
             by_seat
         };
@@ -4118,7 +4118,7 @@ impl Server {
                     .into_iter()
                     .map(|w| crate::watch::Row {
                         name: w.name.clone(),
-                        line: crate::watch::line(w),
+                        line: crate::watch::line(w, now),
                     })
                     .collect();
                 Response::Watches { rows, note }

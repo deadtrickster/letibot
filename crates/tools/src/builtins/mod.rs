@@ -45,6 +45,7 @@ pub mod retrieval;
 /// `rg`: the one-command half of `grep`, where the machine the backend reads already has it.
 pub mod rg;
 pub mod room;
+pub mod room_watch;
 pub mod scenario;
 pub mod screen;
 pub mod session_self;

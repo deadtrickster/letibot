@@ -273,6 +273,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
         project: "aaaaaaaaaaaa".into(),
         label: label.into(),
         seat: None,
+        watches: Vec::new(),
     };
     let said = answer_sentence(
         &Response::Roster {
@@ -298,6 +299,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
                     project: "aaaaaaaaaaaa".into(),
                     label: String::new(),
                     seat: None,
+                    watches: Vec::new(),
                 },
             ],
         },
@@ -391,6 +393,7 @@ fn a_say_that_names_nobody_says_it_asked_nobody() {
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),
+            via: Vec::new(),
         },
         note: String::new(),
     };

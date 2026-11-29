@@ -87,6 +87,7 @@ mod tests {
                 .unwrap_or_default(),
             attachments: Vec::new(),
             text: text.into(),
+            via: Vec::new(),
         }
     }
 

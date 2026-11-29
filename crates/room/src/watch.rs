@@ -308,9 +308,48 @@ pub struct Ask {
     pub authors: Vec<String>,
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// When it stops, in milliseconds from the room's epoch, or `None` for the seat's life.
+    /// How long it stands, as a caller writes it: `30m`, `2h`, `1d`, `90s`, or a bare number of
+    /// minutes. `None` is the seat's life. Read against the ROOM's clock, so two boxes with two
+    /// clocks file one expiry.
     #[serde(default)]
-    pub until: Option<u64>,
+    pub until: Option<String>,
+}
+
+/// The longest a watch may be asked to stand: thirty days. A watch is a session's rule for while
+/// it works, and one that outlives the work is a seat nobody can account for.
+pub const MAX_LIFE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Read an `until` against `now`: `90s`, `30m`, `2h`, `1d`, `500ms`, or a bare number of minutes.
+/// A spec this build cannot read is refused with the shapes it does read rather than guessed at.
+pub fn until_ms(now: u64, spec: &str) -> Result<u64, String> {
+    let spec = spec.trim().to_lowercase();
+    if spec.is_empty() {
+        return Err("`until` is empty: leave it out for the seat's life".into());
+    }
+    let (digits, unit) = match spec.strip_suffix("ms") {
+        Some(d) => (d, 1u64),
+        None => match spec.chars().last() {
+            Some('s') => (&spec[..spec.len() - 1], 1_000),
+            Some('m') => (&spec[..spec.len() - 1], 60_000),
+            Some('h') => (&spec[..spec.len() - 1], 60 * 60_000),
+            Some('d') => (&spec[..spec.len() - 1], 24 * 60 * 60_000),
+            // A bare number is minutes: the unit a person reaches for first.
+            _ => (spec.as_str(), 60_000),
+        },
+    };
+    let n: u64 = digits.trim().parse().map_err(|_| {
+        format!("`{spec}` is not a length of time: `90s`, `30m`, `2h` or `1d`")
+    })?;
+    let ms = n.saturating_mul(unit);
+    if ms == 0 {
+        return Err("a watch that ends the moment it is filed matches nothing".into());
+    }
+    if ms > MAX_LIFE_MS {
+        return Err(format!(
+            "`{spec}` is longer than the {MAX_LIFE_MS} ms a watch may stand (30 days)"
+        ));
+    }
+    Ok(now.saturating_add(ms))
 }
 
 /// One seat's watches, and what a message is matched against.
@@ -368,13 +407,12 @@ impl Watches {
                 ));
             }
         }
-        if let Some(until) = ask.until
-            && until <= now_ms
-        {
-            return Err(
-                "`until` is in the past: a watch that has already ended matches nothing".into(),
-            );
-        }
+        // The expiry, read against the room's own clock: `2h` is a fact about when this room is
+        // asked, not about the clock on the box the caller runs on.
+        let until = match ask.until.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(spec) => Some(until_ms(now_ms, spec)?),
+            None => None,
+        };
         let matcher = Matcher::parse(&ask.of)?;
         let watch = Watch {
             name,
@@ -382,7 +420,7 @@ impl Watches {
             rooms: clean(ask.rooms),
             authors: clean(ask.authors),
             kinds: clean(ask.kinds),
-            until: ask.until,
+            until,
             added_ms: now_ms,
             renewed_ms: now_ms,
         };
@@ -542,8 +580,9 @@ pub struct Row {
     pub line: String,
 }
 
-/// One line per watch, as `room_watch list` and the roster print it: what a person reads.
-pub fn line(w: &Watch) -> String {
+/// One line per watch, as `room_watch list` and the roster print it: what a person reads. `now` is
+/// the room's clock, so an expiry reads as a length of time and not as a number nobody can place.
+pub fn line(w: &Watch, now: u64) -> String {
     let mut out = format!("{}: {}", w.name, describe(&w.matcher));
     if !w.rooms.is_empty() {
         out.push_str(&format!(" · rooms {}", w.rooms.join(",")));
@@ -555,10 +594,20 @@ pub fn line(w: &Watch) -> String {
         out.push_str(&format!(" · kinds {}", w.kinds.join(",")));
     }
     out.push_str(&match w.until {
-        Some(until) => format!(" · until {until}"),
+        Some(until) => format!(" · ends in {}", spelled(until.saturating_sub(now))),
         None => " · while this seat is here".to_string(),
     });
     out
+}
+
+/// A length of time as a person says it: `45s`, `12m`, `2h`, `3d`.
+fn spelled(ms: u64) -> String {
+    for (unit, name) in [(86_400_000u64, "d"), (3_600_000, "h"), (60_000, "m")] {
+        if ms >= unit {
+            return format!("{}{name}", ms / unit);
+        }
+    }
+    format!("{}s", ms / 1_000)
 }
 
 /// The seat word a watcher's own text can be filtered by: `operator` for a person, `session` for
@@ -737,14 +786,21 @@ mod tests {
         );
         // A name already held, an expiry already past, and a name that is not one.
         assert!(watches.add("s-a", ask("W0", serde_json::json!("x")), 1_000).is_err());
-        assert!(watches.add("s-c", Ask { until: Some(10), ..ask("late", serde_json::json!("x")) }, 1_000).is_err());
+        assert!(watches.add("s-c", Ask { until: Some("".into()), ..ask("late", serde_json::json!("x")) }, 1_000).is_err());
+        // A length of time this build cannot read, and one past the month a watch may stand.
+        assert!(watches.add("s-c", Ask { until: Some("soon".into()), ..ask("soon", serde_json::json!("x")) }, 1_000).is_err());
+        assert!(watches.add("s-c", Ask { until: Some("40d".into()), ..ask("long", serde_json::json!("x")) }, 1_000).is_err());
+        assert_eq!(until_ms(1_000, "30m"), Ok(1_000 + 30 * 60_000));
+        assert_eq!(until_ms(0, "2h"), Ok(2 * 60 * 60_000));
+        assert_eq!(until_ms(0, "90s"), Ok(90_000));
+        assert_eq!(until_ms(0, "5"), Ok(5 * 60_000), "a bare number is minutes");
         assert!(watches.add("s-c", ask("has space", serde_json::json!("x")), 1_000).is_err());
         assert!(watches.remove("s-a", "nothing").is_err());
         // An expired watch is gone: it is not listed, does not count against the cap, and does
         // not catch a message said after it ended.
         assert!(watches.remove("s-a", "w0").is_ok());
         let ended = watches
-            .add("s-a", Ask { until: Some(2_000), ..ask("soon", serde_json::json!("x")) }, 1_000)
+            .add("s-a", Ask { until: Some("1s".into()), ..ask("soon", serde_json::json!("x")) }, 1_000)
             .expect("a watch that ends later");
         assert!(ended.live(1_500) && !ended.live(2_500));
         assert!(watches.prune(2_500));
@@ -768,7 +824,7 @@ mod tests {
         watches
             .add(
                 seat,
-                Ask { until: Some(50_000), ..ask("for-a-while", serde_json::json!("x")) },
+                Ask { until: Some("49s".into()), ..ask("for-a-while", serde_json::json!("x")) },
                 1_000,
             )
             .expect("a watch");

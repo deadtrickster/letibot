@@ -542,6 +542,7 @@ mod tests {
             refs: Vec::new(),
             attachments: Vec::new(),
             text: "hello".into(),
+            via: Vec::new(),
         });
         let value = feed(snap);
         assert_eq!(value["chat"][0]["text"], json!("hello"));

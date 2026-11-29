@@ -247,6 +247,13 @@ pub fn with_session_tools(
             std::sync::Arc::new(builtins::room::NoRoom),
         )))?;
     }
+    // And a watch, the same shape: the rule it files lives in the coordinator, so a seat with no
+    // coordinator behind it is told that rather than being believed.
+    if reg.get(builtins::room_watch::TOOL).is_none() {
+        reg.register(Box::new(builtins::room_watch::RoomWatchTool::new(
+            std::sync::Arc::new(builtins::room::NoRoom),
+        )))?;
+    }
     // The host's own changelog, the same shape as `room` one arm up: with no config dir
     // behind it the tool says so rather than guessing one and writing into the operator's
     // real one. The daemon replaces it with the session's own scope.
