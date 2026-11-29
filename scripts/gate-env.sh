@@ -54,13 +54,14 @@ set -- HOME="$S/home" XDG_DATA_HOME="$S/data" XDG_STATE_HOME="$S/state" XDG_RUNT
   LETIBOT_GATE_LOCK="$S/gate.lock" TMUX_TMPDIR="$S/run" \
   CARGO_HOME="${CARGO_HOME:-$real/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$real/.rustup}" "$@"
 # The read-only apparatus the tests measure against, by the variables they read: the caller's
-# value, else the box's file under the real HOME, and only when it is there.
+# value, else the box's file under the real HOME, and only when it is there. The llama pair is the
+# operator's own build recipe, and `build/bin` is the directory that recipe names.
 for a in \
   "LETIBOT_VOCAB_GGUF=$real/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf" \
   "LETIBOT_GLM_GGUF=$real/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf" \
   "LETIBOT_CALIBRATION=$real/.local/share/letibot/calibration" \
   "LETIBOT_LLAMA_DIR=$real/Projects/llama.cpp" \
-  "LETIBOT_LLAMA_LIB=$real/Projects/llama.cpp/build-glm/bin"; do
+  "LETIBOT_LLAMA_LIB=$real/Projects/llama.cpp/build/bin"; do
   n=${a%%=*}
   eval "v=\${$n:-}"
   [ -n "$v" ] || v=${a#*=}
@@ -89,4 +90,10 @@ done
 if [ -d "$real/.local/share/mise" ]; then
   set -- "MISE_DATA_DIR=$real/.local/share/mise" "$@"
 fi
+# **Not here, and measured: `DYLD_FALLBACK_LIBRARY_PATH` cannot carry the llama library to a test
+# binary.** A binary with no rpath into llama.cpp has to load it some other way, and this was the
+# obvious way (MEASURED 2026-11-29, macOS: it does load with the variable set one hop later). But
+# the step never sees it through `exec env -i`: SIP strips `DYLD_*` when the next program is
+# Apple's, and both `/usr/bin/env` and the step's own `/bin/sh` are. The step printed it `unset`.
+# The cure is the rpath itself, on every package that links the library - `crates/tui/build.rs`.
 exec env -i "$@"
