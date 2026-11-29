@@ -159,7 +159,13 @@ it is. The facts come from the kernel and the filesystem, so a seat in a sandbox
 leftovers; a job's pid it cannot see is not evidence of anything. Counts per owner by default,
 `full: true` for the rows. `gc_plan` is what `letibot gc` would reap and why, read-only: nothing
 here removes, stops or writes anything, and a directory that names no owner the store knows is
-reported under `looks_like_ours` rather than reaped by pattern.
+reported under `looks_like_ours` rather than reaped by pattern. `gc_plan` answers COUNTS and the
+biggest rows rather than the plan itself, which on a busy box is tens of megabytes: `totals` by
+class, every owner's counts, the biggest `limit` rows, and `left_out` saying how many rows it did
+not send and which owners and classes they are under. `owner`, `class`, `limit` and `offset` page
+through them, so nothing is left out without being counted. And no answer of any tool arrives
+longer than a megabyte: a client reads one message per line and drops the whole connection past
+sixteen, so an answer that would is cut to its beginning, with a sentence saying what happened.
 
 ## The documents
 

@@ -151,10 +151,126 @@ fn read_loop<R: BufRead, W: Write>(
     }
 }
 
+/// The most bytes one line may be, its newline included. Claude Code reads one JSON-RPC message
+/// per stdout line and kills the whole CONNECTION when a line passes 16 MB - "wrote >16MB to stdout
+/// without a JSON-RPC message boundary", every pending call lost with it (R397) - so the cap is the
+/// client's and this is a sixteenth of it. The margin is the point: the cost of being wrong is a
+/// seat's whole board, and 1 MiB is already more prose than a 200k-token context holds, so no
+/// answer a model could have used whole is cut for it.
+pub const MAX_LINE: usize = 1024 * 1024;
+
+/// One message, one line, bounded: the message itself when it fits, the cut summary of it when it
+/// does not, and nothing at all for a notification, which may not be answered.
 fn write_message<W: Write>(out: &mut W, message: &Value) -> std::io::Result<()> {
-    serde_json::to_writer(&mut *out, message)?;
+    let was = wire_len(message)?;
+    if was <= MAX_LINE {
+        serde_json::to_writer(&mut *out, message)?;
+        out.write_all(b"\n")?;
+        return out.flush();
+    }
+    let Some(line) = shorter(message, was) else {
+        // The client keeps its connection, and the sentence about the line goes where a stdout
+        // writer's own diagnostics go.
+        eprintln!(
+            "letibot-mcp: a {was}-byte message is over the {MAX_LINE}-byte line and was dropped"
+        );
+        return Ok(());
+    };
+    serde_json::to_writer(&mut *out, &line)?;
     out.write_all(b"\n")?;
     out.flush()
+}
+
+/// The bytes one message takes on the wire, its newline included: the number the client's cap is
+/// about, measured with no buffer of the answer anywhere. This process has to hold an answer to
+/// count it; it must not hold the one too big to send.
+pub(crate) fn wire_len(message: &Value) -> std::io::Result<usize> {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, message)?;
+    Ok(count.0 + 1)
+}
+
+/// What to send in a message's place, or `None` for a notification: there is no answer to cut, and
+/// a notification that has no answer is not one to answer with an error either.
+fn shorter(message: &Value, was: usize) -> Option<Value> {
+    let id = message.get("id")?;
+    let result = message.get("result")?;
+    Some(match answer_text(result) {
+        Some(text) => cut(id.clone(), result, text, was),
+        // The guide, a document, the tool list: no text block, so no summary shape to cut to. The
+        // caller loses this one call and is told why, instead of the connection.
+        None => error(
+            id.clone(),
+            -32603,
+            &format!(
+                "this answer was {was} bytes and this server puts at most {MAX_LINE} on one line; \
+                 it is not a tool result, so there is no summary to cut it to"
+            ),
+        ),
+    })
+}
+
+/// The one text block an MCP tool result carries, when this result is one.
+fn answer_text(result: &Value) -> Option<&str> {
+    result
+        .get("content")?
+        .as_array()?
+        .first()?
+        .get("text")?
+        .as_str()
+}
+
+/// The rule's answer: the head of the answer, led by a sentence saying how big it was, what the
+/// bound is and how to ask for less, and carrying the numbers. The head shrinks until the line fits,
+/// because escaping inflates a head nobody measured; the id and `isError` are the caller's own, so
+/// a cut is not a failure.
+fn cut(id: Value, result: &Value, text: &str, was: usize) -> Value {
+    let said = format!(
+        "[cut: this answer was {was} bytes and this server puts at most {MAX_LINE} on one line, so \
+         the rest was not sent; what follows is the beginning of it. Ask for less: a smaller \
+         `limit`, a narrower filter, or the summary rather than the rows.]\n"
+    );
+    let mut keep = text
+        .len()
+        .min(MAX_LINE.saturating_sub(said.len() + 256));
+    loop {
+        let cut = json!({
+            "jsonrpc": "2.0",
+            "id": id.clone(),
+            "result": {
+                "content": [{ "type": "text", "text": format!("{said}{}", head(text, keep)) }],
+                "isError": result.get("isError").cloned().unwrap_or(json!(false)),
+                "cut": { "bytes": was, "bound": MAX_LINE, "kept": keep },
+            },
+        });
+        if keep == 0 || wire_len(&cut).is_ok_and(|n| n <= MAX_LINE) {
+            return cut;
+        }
+        keep /= 2;
+    }
+}
+
+/// The first `keep` bytes of `text`, on a character boundary: a cut through the middle of a
+/// multi-byte character is not a string.
+fn head(text: &str, keep: usize) -> &str {
+    if text.len() <= keep {
+        return text;
+    }
+    let mut at = keep;
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    &text[..at]
 }
 
 /// What `initialize` offers under `capabilities.experimental`: the channel, always, and the
@@ -767,7 +883,7 @@ mod tests {
         let wanted = serde_json::to_vec(&message).expect("json").len() + 1;
         write_message(&mut out, &message).expect("a line");
         assert!(
-            out.len() <= 1024 * 1024,
+            out.len() <= MAX_LINE,
             "{} bytes on one line, and the client drops the connection past 16 MB",
             out.len()
         );
@@ -814,11 +930,30 @@ mod tests {
         let big = json!({ "text": "x".repeat(2 * 1024 * 1024) });
         let message = json!({ "jsonrpc": "2.0", "id": 4, "result": big });
         let mut out: Vec<u8> = Vec::new();
+        let wanted = wire_len(&message).expect("a size");
         write_message(&mut out, &message).expect("a line");
-        assert!(out.len() <= 1024 * 1024, "{} bytes", out.len());
+        assert!(out.len() <= MAX_LINE, "{} bytes", out.len());
         let answer: Value = serde_json::from_slice(out.trim_ascii()).expect("one JSON line");
         assert_eq!(answer["id"], 4);
-        assert!(answer["error"]["message"].as_str().unwrap().contains("2097152"));
+        let said = answer["error"]["message"].as_str().expect("a sentence");
+        assert!(
+            said.contains(&wanted.to_string()),
+            "the size it would have been, {wanted}: {said}"
+        );
+    }
+
+    /// A NOTIFICATION over the bound is dropped, not answered and not sent: JSON-RPC has no answer
+    /// to a notification, and an over-long line is the one thing that costs the connection.
+    #[test]
+    fn a_notification_over_the_bound_is_dropped_rather_than_answered() {
+        let message = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/claude/channel",
+            "params": { "content": "x".repeat(2 * 1024 * 1024) },
+        });
+        let mut out: Vec<u8> = Vec::new();
+        write_message(&mut out, &message).expect("no line");
+        assert!(out.is_empty(), "{} bytes were written", out.len());
     }
 
     /// A read loop that PANICS must end the server, not leave it waiting on its writer: `done` is a
