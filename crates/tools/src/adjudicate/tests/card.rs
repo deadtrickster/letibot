@@ -436,6 +436,13 @@ fn the_operators_card_holding_an_unclassified_program_offers_no_session_rung() {
             req.options.iter().any(|o| o.id == "allow_once"),
             "the call itself is still decidable: {command}"
         );
+        // Neither does a durable rule derive: several segments are missing, and
+        // `permission::the_rule_that_admits` answers one command's words or nothing at all.
+        assert!(
+            !req.options.iter().any(|o| o.id == "allow_always"),
+            "a rule was offered that no single command's words could settle: {command}: {:?}",
+            req.options
+        );
         let note = req
             .options_note
             .as_deref()
