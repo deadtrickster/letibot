@@ -997,14 +997,19 @@ the seat is in. A session's default label is the slug of its title, which is als
 addressed by; a bridge's is what its session calls itself - the nick it was given, else the title
 `/rename` gave it - and when it has neither, the handle `cc@<folder>:<name>` it speaks as.
 
-**What is still a name.** A `to`, a dm and an ask are ADDRESSES and take the seat's id: a word that is
-another seat's label (a session's handle, a title, a bridge's nick) is refused with the id it would
-have meant (`refused: name_is_label`, "`db-fuzz-fable` is a name; address `lab2x1/cc-897b5a90`"), and
-a label no seat holds is `unknown_addressee`. An id is resolved first, by the connection that says it
-or the map a bridge's id was greeted into, so `lab2x1/s-42` and `lab2x1/cc-<session>` reach their
-seats. A `@mention` in a sentence is REWRITTEN to the name it resolves to instead of refused - the
-line is the sender's. What a stored row still holds is the name a connection spoke as (`to`, an ask's
-`by_me`/`of_me`), so a send is resolved to one when it is written and a rename does not re-route it.
+**What a name means.** A `to`, a dm and an ask take the seat's id (`lab2x1/s-42`, `lab2x1/cc-<session>`)
+and also the name a reader sees: a session's handle, a title, a bridge's nick, and any of those
+written behind the box's half (`lab2x1/rano-session`). The name is looked up as it is typed - the
+exact spelling first, then the folded one, so `Rano Session` and `rano-session` are one name - among
+the seats the roster holds and the bridges connected. One seat answering to it IS that seat; a word
+two seats answer to is refused with both ids (`refused: ambiguous`, each with the label it is drawn
+by), and a word no seat answers to is `unknown_addressee` with the closest names. The one seat
+another project holds is refused with its id (`refused: name_is_label`) by a dm or a `to`, which are
+addressed within a project: the id is what crosses. An id is resolved first, by the connection that
+says it or the map a bridge's id was greeted into. A `@mention` in a sentence is REWRITTEN to the
+name it resolves to instead of refused - the line is the sender's. What a stored row still holds is
+the name a connection spoke as (`to`, an ask's `by_me`/`of_me`), so a send is resolved to one when it
+is written and a rename does not re-route it.
 The head draws a message's author through the roster's identity (`Presence.id`, the name it
 is addressed by) to the label the roster holds now, and appends the label the post recorded in its
 `nick` ref only where the two differ - `db-fuzz-fable (was cc@app)`. A message written before the

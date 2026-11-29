@@ -136,7 +136,7 @@ impl Tool for RoomTool {
                     },
                     "to": {
                         "type": "string",
-                        "description": "`say`/`ask`: the seat's id (`lab2x1/cc-…`); a name is refused with its id. `rule`/`hand`: the holder."
+                        "description": "`say`/`ask`: a seat's id (`lab2x1/cc-…`) or its name (`rano-session`, `lab2x1/rano-session`); a name two seats answer to is refused with both. `rule`/`hand`: the holder."
                     },
                     "path": {
                         "type": "string",
