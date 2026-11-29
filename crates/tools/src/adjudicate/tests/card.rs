@@ -103,7 +103,7 @@ fn a_session_rung_is_offered_only_where_a_grant_could_be_kept() {
         .with_mode(crate::mode::Mode::WRITES_ALLOWED);
     for (command, offered) in [
         ("cat a.txt > $(mktemp)", false),
-        ("sed -n 1p /w/a.rs", true),
+        ("awk '{print}' /w/a.rs", true),
     ] {
         let req = g.request_for(&bash_at(&json!({"command": command}), "s#1"));
         let has = req.options.iter().any(|o| o.id == "allow_session");
@@ -132,7 +132,7 @@ fn a_readable_command_is_offered_the_session_grant_and_the_card_is_silent() {
         .with_surroundings(pinned())
         .with_mode(crate::mode::Mode::WRITES_ALLOWED);
     // Exec, so that the ladder is the exec one and not a read admitted by the mode.
-    let args = json!({"command": "sed -n 1p /w/a.rs"});
+    let args = json!({"command": "awk '{print}' /w/a.rs"});
     let req = g.request_for(&bash_at(&args, "s#1"));
     assert!(req.resolved);
     assert!(matches!(req.tier, Tier::MayApprove), "{:?}", req.tier);

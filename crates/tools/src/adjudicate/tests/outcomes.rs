@@ -233,7 +233,7 @@ fn a_shell_that_only_reads_is_judged_on_the_work() {
         ),
         ("cat /etc/passwd", "a read outside the boundary"),
         (
-            "cd /w && sed -n 1p src/lib.rs",
+            "cd /w && awk '{print}' src/lib.rs",
             "a program that can execute",
         ),
         ("cd /w && rm -f src/lib.rs", "a deletion"),
@@ -405,9 +405,9 @@ fn exec_class_calls_ask_and_the_ladder_offers_both_standing_options() {
     .with_mode(crate::mode::Mode::WRITES_ALLOWED)
     .with_surroundings(pinned())
     .with_trail_source(|_| crate::authorise::AuthorisationTrail::from_messages(vec![], 1));
-    // `sed -n` and not `cat`: the command has to be an exec-class call that still asks, and a
+    // `awk` and not `cat`: the command has to be an exec-class call that still asks, and a
     // shell that only reads is clause 4 (see `Baseline::reads_only`).
-    let args = json!({"command": "/bin/sed -n 1p /w/src/lib.rs"});
+    let args = json!({"command": "/usr/bin/awk '{print}' /w/src/lib.rs"});
     assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
     assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
     assert_eq!(
@@ -435,7 +435,7 @@ fn exec_class_calls_ask_and_the_ladder_offers_both_standing_options() {
     );
     // The grant is scoped to the program it was taken over, so a different exec program asks
     // again; a read would be admitted without reaching a ladder at all.
-    let other = json!({"command": "/usr/bin/awk {print} /w/src/lib.rs"});
+    let other = json!({"command": "/usr/bin/sed s/a/b/ /w/src/lib.rs"});
     assert_eq!(g.admit(&bash(&other)), GateDecision::Admit);
     assert_eq!(
         asked.load(std::sync::atomic::Ordering::Relaxed),
