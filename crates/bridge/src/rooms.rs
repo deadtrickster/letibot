@@ -1033,8 +1033,19 @@ pub fn delivered(m: &Value, names_you: bool) -> String {
         ));
     }
     head.push_str(&claim_flags(m));
-    if kind != "operator" && !names_you {
+    // A line the seat's own WATCH caught is not passing by: the watch is why it was pushed to
+    // this channel, and a reader told `passing by` would stay quiet on what it asked for.
+    let via: Vec<&str> = m["via"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .collect();
+    if via.is_empty() && kind != "operator" && !names_you {
         head.push_str(", passing by");
+    }
+    if !via.is_empty() {
+        head.push_str(&format!(", watch: {}", via.join(", ")));
     }
     // An agent's DM is meant whole for this seat, and still stops at a cap: one agent cannot
     // fill another's context. The operator's text is never cut.
@@ -2694,6 +2705,27 @@ fn with_lines(mut reply: Value) -> Value {
             .filter(|n| !n.is_empty())
             .map(|n| vec![n.to_string()])
             .unwrap_or_default(),
+        // A watch is a rule a person reads, not a message: its own line is the room's (`name: what
+        // it matches`), and the note says what the verb did.
+        Some("watches") => {
+            let mut lines: Vec<String> = reply["note"]
+                .as_str()
+                .filter(|n| !n.is_empty())
+                .map(|n| vec![n.to_string()])
+                .unwrap_or_default();
+            for row in reply["rows"].as_array().into_iter().flatten() {
+                lines.push(
+                    row["line"]
+                        .as_str()
+                        .map(str::to_string)
+                        .unwrap_or_else(|| row["name"].as_str().unwrap_or("?").to_string()),
+                );
+            }
+            if lines.is_empty() {
+                lines.push("no watches".to_string());
+            }
+            lines
+        }
         _ => reply["rows"]
             .as_array()
             .map(|rows| rows.iter().map(line).collect())
@@ -2701,7 +2733,7 @@ fn with_lines(mut reply: Value) -> Value {
     };
     if matches!(
         reply["type"].as_str(),
-        Some("history" | "inbox" | "asked" | "asks" | "said")
+        Some("history" | "inbox" | "asked" | "asks" | "said" | "watches")
     ) {
         reply["lines"] = json!(described);
     }

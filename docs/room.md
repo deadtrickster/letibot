@@ -375,6 +375,56 @@ An answer to a post is a `post` under the same tag. The item and its tag are the
 - A subagent has no room, chat or queue. Its words go through the session that spawned it. Two
   projects never share a queue, and a question says which room asked it.
 
+### Watches: a rule a seat writes for itself
+
+Attention is three fixed words - `to_me`, `mentions`, `all` - and they are the ROOM's, not a
+seat's. A seat that wants waking for what nobody addressed to it writes a watch: a name, and what
+it matches.
+
+```
+room_watch {verb: add, name: serenedb, match: "serenedb"}                 # a substring
+room_watch {verb: add, name: triage, match: {"regex": "#3\\d{3}"}}       # a regex
+room_watch {verb: add, name: slow, match: {like: "the store is slow", threshold: 0.8}}
+room_watch {verb: list}
+room_watch {verb: remove, name: serenedb}
+```
+
+The ROOM keeps the rule, beside the seat's cursor, and evaluates it when a message is said. That
+is what makes the three readers agree: a watched message reaches a seat through its channel,
+through `room-wait` and through `room-inbox` exactly as a direct one does - one cursor, one page -
+and its header says which watch caught it (`#3010 [host] from s-talk (session) to all, watch:
+serenedb`). A bridge's channel row carries the same clause, and it is not `passing by`: the watch
+is why it is there.
+
+Filters: `rooms` (room ids or project keys), `authors` (a name, an id, or a handle whose suffix a
+person cannot see) and `kinds` (`post`, `fyi`, `ask`, `blocker`, `decision`, `operator`,
+`session`). A seat's own messages never match its watches.
+
+Bounds, because a watch is a rule that runs against EVERY message on the box:
+
+| bound | number | why |
+|---|---|---|
+| watches a seat | 8 | a project, a person and a topic is three; every message is tested against each |
+| a pattern | 512 bytes | it is typed by a model and kept for ever |
+| a matcher's haystack | the first 4 KiB of a message | `regex` is linear in its input, so this IS the run-time bound; a pattern limits its own machine to 1 MiB |
+| rooms, authors, kinds | 8 each | a watch that names more should be several |
+| a burst | one wake per watch per minute | ten matches are one wake and nine cheap lines that say how many they are part of |
+| an expiry | the seat's life, or `until` | the seat's life is renewed every time it connects and ends a day after it was last here; `until` is `30m`/`2h`/`1d`, at most 30 days |
+
+A `{like: …}` watch is scored through the box's second similarity tier - the vectors
+`embeddings.db` already keeps - so a box with no `[embeddings]` files the watch and matches
+nothing, and the answer to the `add` says so. The score is a cosine at or above the watch's
+`threshold` (0.8 when a caller names none).
+
+And the default watch nobody writes: a session's unaddressed post counts as addressed to the
+seats DRIVING it - the seat its tree hangs it from, and any seat that gave it work by dm. Its
+header says `watch: driver`. That is the serenedb case the row was filed from: retriage lines
+posted to `host` with no `to` and no mention woke the seat that had started the session, because
+that seat is driving it.
+
+The roster shows who is listening for what - `room_roster` prints each seat's watches under its
+row, and the pane draws the same lines.
+
 ### Watching it
 
 `/pane room/room` draws one line per tag, one row per item (claimant, age of its beat, abandonment
