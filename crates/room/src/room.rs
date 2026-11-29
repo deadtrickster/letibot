@@ -303,8 +303,8 @@ pub enum Refused {
     },
     /// A seat's NAME where a door that keeps to its own project may not reach on a name: `id` is the
     /// seat the name means, and what the sender writes instead. A name that fits one seat is that
-    /// seat; this is said only when that seat is another project's, because a dm and a `to` are
-    /// addressed within a project and the id is what crosses.
+    /// seat; this is said only when that seat is another project's, because a dm, a `to`, an ask and
+    /// a `hand` are addressed within a project and the id is what crosses.
     NameIsLabel {
         name: String,
         id: String,
