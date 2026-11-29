@@ -1198,6 +1198,17 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("ask the operator to allow it"),
     ),
+    // A mac whose coordinator is not granted Local Network, or any box whose route to 224.0.0.0/4
+    // is gone: the box still runs, and every seat on another box is unreachable from it. Measured
+    // with 2 848 failed sends over an hour and a half and no link at all, which is why the move is
+    // spelt out rather than left to the reader.
+    (
+        "beacon_cut",
+        Class::Failure,
+        Action::Do("allow Local Network, or restart the coordinator"),
+    ),
+    // The other half: the beacon is getting out again. A report, and nothing is asked.
+    ("beacon_back", Class::Routine, Action::Nothing),
     // Codes that exist only in fixtures in this tree: the guard reads every `code:` literal
     // under `crates/`, which is where the tests that use them live.
     ("gate", Class::Failure, Action::Nothing),
