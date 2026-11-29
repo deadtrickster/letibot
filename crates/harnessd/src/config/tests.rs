@@ -199,6 +199,31 @@ fn a_repository(at: &Path) {
     letibot_tools::testing::repo_config(at);
 }
 
+/// R396: a project's notes are keyed by the REPOSITORY it holds, so the same project opened in the
+/// parent folder and in the checkout shares one folder of notes rather than two.
+#[test]
+fn a_parent_folder_and_its_repository_share_one_notes_key() {
+    let parent = std::env::temp_dir().join(format!("letibot-notes-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&parent);
+    let repo = parent.join("letibot");
+    a_repository(&repo);
+    assert_eq!(
+        project_key_cached(&parent),
+        project_key_cached(&repo),
+        "one project, one key, whichever of its folders a session was opened in"
+    );
+    // And two repositories under one parent keep their own: the rule does not merge them.
+    let other = parent.join("other");
+    a_repository(&other);
+    assert_eq!(
+        project_key_cached(&parent),
+        letibot_tools::notes_repo::project_key(&parent),
+        "and a parent that names no one repository keeps keying by its own path"
+    );
+    assert_ne!(project_key_cached(&other), project_key_cached(&repo));
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
 /// Every declared local model reaches the picker's row. `/models dense78` worked and bare
 /// `/models` - which draws THIS row's `choices` - showed only the compiled-in presets. It passes
 /// vacuously on a box that declares nothing, and fails loudly on every box the feature is for.
