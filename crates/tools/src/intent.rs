@@ -2975,6 +2975,11 @@ pub struct Baseline {
     /// already moves; it adds the names a card needs. Empty means no write was FOUND, not that the
     /// call writes nothing.
     pub write_targets: Vec<WriteTarget>,
+    /// Every ANCHORED path a read verb landed on, placed and with `~` expanded, without repeats:
+    /// `ls ~/Logs/a && tail ~/Logs/a/b` names two paths in one directory. A card reads this to
+    /// offer the DIRECTORY rather than the command, which is the answer that settles the next read
+    /// too; which words a read verb lands on is this module's table and nobody else's.
+    pub read_targets: Vec<String>,
     /// The stage that names a grant over this command: the program doing the work, which is not the
     /// last program in the line, since a grant keyed on a trailing `export` is one nobody can read.
     pub grant_program: Option<String>,
@@ -3076,6 +3081,7 @@ impl Baseline {
         let resolved = resolved_by_rule(&n, env);
         let mut b = Baseline {
             write_targets: Vec::new(),
+            read_targets: Vec::new(),
             command: None,
             resolved: !n.partial && resolved.len() == n.unresolved.len(),
             grant_program: None,
@@ -3493,6 +3499,9 @@ impl Baseline {
             .collect();
         let mut b = Baseline {
             write_targets: if writes { named } else { Vec::new() },
+            // A path-shaped call is not a command: what it reads is the `path` the caller names,
+            // and that already has a view ask of its own.
+            read_targets: Vec::new(),
             command: None,
             // A path-shaped call has no command, so there is no stage to name: the grant
             // is keyed on `crate::adjudicate::NO_PROGRAM`, which matches nothing a
@@ -4061,6 +4070,20 @@ impl Baseline {
                         });
                     }
                 }
+                // And what a READ verb landed on, for the card that offers the directory rather
+                // than the command. Anchored only, which is the tree's own rule for "a path that
+                // names a place": a relative one is inside the session's own tree and needs no
+                // grant, and a bare word of a filter is not a file.
+                if (text.starts_with('/') || text.starts_with('~'))
+                    && verbs
+                        .iter()
+                        .any(|v| matches!(v, Intent::Inspect | Intent::ReadFile))
+                {
+                    let read = collapse(&env.expand(&placed));
+                    if !self.read_targets.contains(&read) {
+                        self.read_targets.push(read);
+                    }
+                }
                 self.regions.insert(region);
             }
         }
@@ -4248,6 +4271,13 @@ impl Baseline {
     fn fold(&mut self, inner: Baseline, where_: &str, propagate_not_run: bool) {
         self.intents.extend(inner.intents.iter().copied());
         self.regions.extend(inner.regions.iter().cloned());
+        // A body's reads are this call's reads: `bash -c 'cat ~/x/y'` names the directory a card
+        // could grant, and a fold that dropped them would offer nothing for a wrapper.
+        for p in inner.read_targets {
+            if !self.read_targets.contains(&p) {
+                self.read_targets.push(p);
+            }
+        }
         self.flows.extend(inner.flows.iter().cloned());
         self.tier = std::mem::replace(&mut self.tier, Tier::MayApprove).strictest(inner.tier);
         self.scoped.extend(inner.scoped.iter().cloned());

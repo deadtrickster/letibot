@@ -871,6 +871,15 @@ pub trait Gate: Send + Sync {
         None
     }
 
+    /// The directory a card just granted READ of, and the sentence saying why: the card offered
+    /// `grant read of <dir>` because every construct in it only read, and the operator took it.
+    /// The runtime binds it read-only into this session's view - the door `--grant-ro` takes - so
+    /// the call that was admitted runs with the path already there. Taken, not read, so one answer
+    /// widens one view once; the default is none, for a gate with nothing to grant.
+    fn read_grant_taken(&mut self) -> Option<(std::path::PathBuf, String)> {
+        None
+    }
+
     /// A path this session's own command CREATED, and the runtime has just bound into its view.
     /// Not a decision by anybody: the record holds it so a later ask for the same path raises no
     /// card, and the ledger holds it so the session's children inherit it. The default keeps
@@ -2240,6 +2249,27 @@ impl ToolRuntime {
         self.run(turn_id, call, sink, false)
     }
 
+    /// Bind a directory a `grant read` answer gave into this session's view, and the line the
+    /// call's result carries. Read-only, through the one door `--grant-ro` takes: the boundary's
+    /// argv is re-probed and the file tools' fence is told in the same step, so `read`, `ls` and
+    /// `cat` reach it by the next call.
+    fn bind_read_grant(&self, dir: &std::path::Path, why: &str) -> String {
+        match self.backend.grant_into_view(dir, false, why) {
+            Ok(view) => format!(
+                "`{}` is in this session's view READ-ONLY, by your answer: `read`, `ls` and `cat` \
+                 reach it without another card. The view is now: {view}",
+                dir.display()
+            ),
+            // A session with no boundary, or none whose view can be widened: the grant is kept and
+            // the mount is not, and saying so is the difference between the two.
+            Err(e) => format!(
+                "`{}` was granted READ, and this session's backend could not bind it into the \
+                 view, so nothing changed for this call: {e}",
+                dir.display()
+            ),
+        }
+    }
+
     /// Whether a call may run beside its neighbours in the round. Declared `Read` only: a
     /// narrowed class is read off salvaged arguments, and a guess before salvage could let a
     /// write run concurrently. And never when `[tools] parallel` is off, which is the whole of
@@ -2543,6 +2573,9 @@ impl ToolRuntime {
                         && declared == crate::schema::Access::Network)
             })
             .unwrap_or(declared);
+        // The line a `grant read` answer leaves on this call's result: the directory was bound
+        // into this session's view before the call ran, and the model is owed that fact.
+        let mut bind_note: Option<String> = None;
         if gated && !effective.is_unattended() {
             // The workspace, not the root: unconfined means `/`, which answers "is this inside
             // the boundary" and not "where is this session working", and this string is what the
@@ -2582,17 +2615,24 @@ impl ToolRuntime {
             };
             // The lock is the gate's and is held across the decision on purpose: a `/mode` typed
             // while a card is up must not move the gate out from under it. The ungated path
-            // never reaches this line.
-            if let GateDecision::Refuse { outcome, tell } = self
-                .gate
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .admit(&gate_call)
-            {
+            // never reaches this line. The grant the answer bought is taken under the same lock,
+            // so a second call's answer cannot be read as this one's.
+            let (decision, read_grant) = {
+                let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+                let decision = gate.admit(&gate_call);
+                (decision, gate.read_grant_taken())
+            };
+            if let GateDecision::Refuse { outcome, tell } = decision {
                 let r =
                     ToolResult::new(call.id.clone(), call.name.clone(), outcome).with_payload(tell);
                 sink.emit(finished_event(turn_id, &r));
                 return r;
+            }
+            // A directory the answer granted READ of goes into the view BEFORE the call runs, so
+            // this command sees it; the same door a `--grant-ro` takes, so the argv and the file
+            // tools' fence move together.
+            if let Some((dir, why)) = read_grant {
+                bind_note = Some(self.bind_read_grant(&dir, &why));
             }
             // The file can change while the gate is answering, so it is checked at the last
             // moment before the command starts. Only bodies that were read are re-read, and a
@@ -2682,6 +2722,11 @@ impl ToolRuntime {
             {
                 invocation = invocation.with_note(nudge);
             }
+        }
+        // What the answer granted, beside the near-miss nudge and after it: the directory is
+        // already in the view this call ran in, so it is a fact about the result, not advice.
+        if let Some(note) = bind_note {
+            invocation = invocation.with_note(note);
         }
         // What this command left on the host that was not there before it: the session's own
         // work, bound into the view without a card. Before the view asks below, so a path it

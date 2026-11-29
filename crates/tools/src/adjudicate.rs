@@ -486,6 +486,80 @@ fn folder_rung(option_id: &str) -> Option<bool> {
     }
 }
 
+/// The rung a permission card offers when every construct in it only READS: the directory the
+/// reads named, bound into this session's view read-only, instead of the command. The id is the
+/// whole of what a head sends back, and [`read_grant_dir`] re-derives the path from the same
+/// reading the card was built from, so an answer cannot widen a tree the card did not offer.
+pub const GRANT_READ: &str = "grant_read";
+
+/// What a card says beside that rung, because its label is one line: the grant is the directory,
+/// it is read-only, and it lasts as long as the card's other session grants do.
+pub const READ_GRANT_NOTE: &str = "`grant read` binds the directory into this session's view \
+     READ-ONLY: every read under it then needs no card, and a write there still asks";
+
+/// The directory a card's reads name, when every construct only reads and they all name one place
+/// below the operator's home: the answer that settles the NEXT read, which a command grant cannot.
+///
+/// `None` when the reading is not read-only, when the reads meet only at the home or above it (a
+/// grant of `~` answers every later question for ever, which is not what two log files asked for),
+/// or when the place they meet is a secret store. The other half of the refusal - a target that is
+/// not really there - is [`crate::view::read_root`]'s, because it reads the filesystem.
+pub fn read_grant_dir(
+    baseline: &crate::intent::Baseline,
+    home: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    use crate::intent::{BaselineVerdict, Intent};
+    let reads_only = !baseline.intents.is_empty()
+        && baseline
+            .intents
+            .iter()
+            .all(|i| matches!(i, Intent::Inspect | Intent::ReadFile))
+        && !matches!(baseline.verdict, BaselineVerdict::NotRun { .. })
+        // An unread construct could do anything, and "it only reads" is not a claim to make
+        // about a command whose words nobody recovered.
+        && baseline.resolved;
+    if !reads_only {
+        return None;
+    }
+    let targets: Vec<std::path::PathBuf> = baseline
+        .read_targets
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect();
+    let at = crate::view::read_root(&targets)?;
+    // The filesystem root is not a directory a card grants, with or without a home to compare it
+    // to: it is every question for ever. `?` on a parent: the root has none.
+    at.parent()?;
+    // Above the home is the machine: `/Users`, an operator's whole tree of everything.
+    if let Some(home) = home {
+        let home = crate::view::key(std::path::Path::new(home));
+        if home.starts_with(&at) {
+            return None;
+        }
+    }
+    // A secret store is asked about however the answer is spelled; every other grant rung in this
+    // gate is absent for one, and so is this one.
+    crate::intent::Surroundings::secret_store_of(&at.display().to_string(), home)
+        .is_none()
+        .then_some(at)
+}
+
+/// The rungs that take [`read_grant_dir`]'s answer. `grant read of <dir>` is the operator's own
+/// wording; the scope on it is the card's own session register, which `queue_scoped` rewrites for
+/// a relayed queue card and `keep_grant` keeps where the answer said.
+pub fn read_grant_rungs(dir: &std::path::Path) -> Vec<DecisionOption> {
+    vec![DecisionOption {
+        id: GRANT_READ.into(),
+        label: format!(
+            "Grant read of `{}` (for the rest of the session)",
+            short(dir)
+        ),
+        // A session rung, as the two view grants beside it are: the label promised a session and
+        // this is the kind a head reads to know that its answer is kept.
+        kind: OptionKind::AllowSession,
+    }]
+}
+
 /// A folder as a button's label names it: the last two components, which is the part that tells two
 /// trees apart, because a label is one line and a deep path is a paragraph. Capped, so a card's
 /// rungs stay inside the one line the head draws.
@@ -1561,6 +1635,10 @@ pub struct AdjudicatedGate {
     /// The folder the last view card's answer granted, when the operator took the whole-tree rung:
     /// the record, the ledger and the model's note name it rather than the file that asked.
     view_root: Option<std::path::PathBuf>,
+    /// The directory a permission card's `grant read` answer granted, and the sentence saying why.
+    /// Taken once by [`Gate::read_grant_taken`], which is the runtime's door to binding it into
+    /// this session's view before the call that was just admitted runs.
+    read_granted: Option<(std::path::PathBuf, String)>,
     /// The branch this session's worktree has checked out, handed in at open: `ik/*` and `wt-*`
     /// are the operator's patterns for a session's own work, and only the caller can read one.
     own_branch: Option<String>,
@@ -1718,6 +1796,7 @@ impl AdjudicatedGate {
             view_by: Default::default(),
             view_answered_by: None,
             view_root: None,
+            read_granted: None,
             own_branch: None,
             own_roots: Vec::new(),
             host: None,
@@ -1895,6 +1974,37 @@ impl AdjudicatedGate {
         }
         self.view_loaded.clear();
         self.loaded_at = 0;
+    }
+
+    /// The directory a `grant read` answer gave, kept: the tree's record (so a later read under it
+    /// is covered rather than asked) and the ledger at the scope the answer named, which is the
+    /// same pair every other view grant is written to. The runtime binds it into this session's
+    /// view before the call that was just admitted runs - see [`Gate::read_grant_taken`].
+    fn keep_read_grant(
+        &mut self,
+        dir: &std::path::Path,
+        req: &AdjudicationRequest,
+        decision: &mut AdjudicationDecision,
+    ) {
+        let why = format!(
+            "granted READ of `{}` by an answer to {}: {}",
+            dir.display(),
+            req.id,
+            decision.basis
+        );
+        if let Some(view) = &self.view {
+            view.record(dir, false);
+        }
+        self.keep_grant(
+            crate::grant_ledger::Kept::View {
+                path: crate::view::key(dir),
+                writable: false,
+            },
+            decision.grant_at,
+            &why,
+            &decision.by,
+        );
+        self.read_granted = Some((dir.to_path_buf(), why));
     }
 
     /// A view grant the operator just answered, kept.
@@ -2647,6 +2757,14 @@ impl AdjudicatedGate {
         // the note that explains a missing one are the same fact, and computing it twice is two
         // chances for a card to say a rung was left off while offering it.
         let offer = self.offer_for(call, baseline, class);
+        // The directory this card can offer to READ instead of the command: every construct in it
+        // only reads and they all name one place, a grant already holding that place has nothing
+        // left to widen, and the point keeps session grants at all - this rung IS one, and a point
+        // whose grants are `Once` would offer a button whose effect is dropped.
+        let read_rung = (self.mode.grants == crate::mode::GrantScope::Session)
+            .then(|| read_grant_dir(baseline, self.surroundings.home.as_deref()))
+            .flatten()
+            .filter(|dir| !self.granted.covers(dir, crate::view::ViewAccess::Read));
         AdjudicationRequest {
             id: self.next_id(),
             session_id: self.session_id.clone(),
@@ -2691,12 +2809,26 @@ impl AdjudicatedGate {
                 if matches!(baseline.tier, Tier::AlwaysAsk { .. }) {
                     always_ask_options()
                 } else {
-                    options(&offer, self.mode.grants)
+                    let mut out = options(&offer, self.mode.grants);
+                    // Narrowest first, right after `allow_once` and above "allow the class": a
+                    // directory is a smaller answer than a program, and one that lasts longer than
+                    // one call. Nothing else in the ladder moves.
+                    if let Some(dir) = &read_rung {
+                        out.splice(1..1, read_grant_rungs(dir));
+                    }
+                    out
                 }
             },
             // `None` when nothing was left off, so a complete ladder says nothing rather than
             // saying "nothing".
-            options_note: offer.note_line().map(str::to_string),
+            options_note: {
+                let said = offer.note_line().map(str::to_string);
+                match (&said, &read_rung) {
+                    (_, None) => said,
+                    (None, Some(_)) => Some(READ_GRANT_NOTE.to_string()),
+                    (Some(had), Some(_)) => Some(format!("{had} · {READ_GRANT_NOTE}")),
+                }
+            },
             // `Deny` for a permission, and `AgentDecides` only for a question. Nothing here is
             // a question yet.
             on_timeout: OnTimeout::Deny,
@@ -3283,6 +3415,12 @@ impl Gate for AdjudicatedGate {
 
     fn view_granted_root(&self) -> Option<std::path::PathBuf> {
         self.view_root.clone()
+    }
+
+    /// The directory a permission card's `grant read` answer granted, and why. Taken, not read: it
+    /// is the runtime's to bind once, into the view of the call it was answered for.
+    fn read_grant_taken(&mut self) -> Option<(std::path::PathBuf, String)> {
+        self.read_granted.take()
     }
 
     /// A path this session's own command created. Recorded like a granted path, so a later ask
@@ -4409,6 +4547,20 @@ impl Gate for AdjudicatedGate {
         let mut decision = self.adjudicator.decide(&req);
         self.file_exchange();
         let typed_pattern = self.adjudicator.last_pattern();
+        // The directory a `grant read` answer grants, re-derived from the same reading the card was
+        // built from - which is what stops an answer naming a path the card did not offer - and read
+        // here because the arms below are branches of one answer.
+        let names_read_rung = matches!(&decision.outcome,
+            DecisionOutcome::Selected { option_id } if option_id == GRANT_READ);
+        let read_rung = names_read_rung
+            .then(|| {
+                // Read off the same fact the ladder is built from: a point whose grants are `Once`
+                // offered no such rung, and an answer naming one from an older head records nothing.
+                (self.mode.grants == crate::mode::GrantScope::Session)
+                    .then(|| read_grant_dir(&baseline, self.surroundings.home.as_deref()))
+                    .flatten()
+            })
+            .flatten();
 
         match &decision.outcome {
             DecisionOutcome::Selected { option_id } => {
@@ -4418,7 +4570,10 @@ impl Gate for AdjudicatedGate {
                         // The shape, remembered only from a person's "for the session" at a point
                         // whose grants are per session: "once" means once, and an
                         // always-ask shape would be the standing grant the tier exists to refuse.
+                        // Not from the read rung: that answer granted a DIRECTORY, and remembering
+                        // the command with it would be a grant nobody made.
                         if k == OptionKind::AllowSession
+                            && !names_read_rung
                             && self.mode.grants == crate::mode::GrantScope::Session
                             && matches!(req.tier, Tier::MayApprove)
                             && decision.by.starts_with("human")
@@ -4432,7 +4587,22 @@ impl Gate for AdjudicatedGate {
                         // An always-ask can be admitted by a human this turn, but never turned
                         // into a standing grant: no `Adjudicable`, no grant recorded here, and the
                         // option is not offered. *Always allow* is a rule, not a grant.
-                        if k == OptionKind::AllowAlways
+                        if names_read_rung {
+                            match read_rung.clone() {
+                                Some(dir) => self.keep_read_grant(&dir, &req, &mut decision),
+                                // An answer replayed against a reading made elsewhere, or a
+                                // directory removed between the card and the answer: the call runs,
+                                // and the row says no directory grant was kept rather than
+                                // recording the command as if the person had allowed it.
+                                None => {
+                                    decision.basis = format!(
+                                        "{}; no directory grant was kept: this answer could not \
+                                         be kept for the session",
+                                        decision.basis
+                                    )
+                                }
+                            }
+                        } else if k == OptionKind::AllowAlways
                             && !matches!(req.tier, Tier::AlwaysAsk { .. })
                             // And not for a call that runs the project's code on a host with no
                             // boundary: the ladder did not offer this rung, and an answer from an
