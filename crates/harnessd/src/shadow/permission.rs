@@ -202,6 +202,13 @@ pub struct Answering {
     configured: bool,
     at: Option<(crate::config::StoreAt, String)>,
     disagreements: AtomicU32,
+    /// The last disagreement's words, as the store keeps them: the reason a trip is a trip. Kept
+    /// here too, because the row and the brief are drawn while the breaker is off, and a trip read
+    /// back from the store has nobody to ask.
+    why: Mutex<Option<String>>,
+    /// The breaker's store would not open or would not answer, with its error. A FAULT, not a trip:
+    /// nobody disagreed, so `/shadow arm` is no remedy and the person is owed the fault instead.
+    unreadable: Mutex<Option<String>>,
     /// Blocks in a row, and in this session. The reviewer's block is not a card, so these are what
     /// stop a session that keeps hitting the same wall getting a sentence it never brings to anyone.
     block_run: AtomicU32,
@@ -220,12 +227,15 @@ impl Answering {
         Answering::open(on, None)
     }
 
-    /// The state as `at` keeps it: a tripped breaker stays tripped, its count stands, and the
-    /// shapes the shadow granted are read back from its grants. An unreadable store answers nothing.
+    /// The state as `at` keeps it: a tripped breaker stays tripped and its count stands. A store
+    /// that cannot be read is `unreadable`, with its error, and answering stays off - a breaker
+    /// nobody can check is not one to answer behind.
     pub fn open(configured: bool, at: Option<(crate::config::StoreAt, String)>) -> Arc<Answering> {
         let mut on = configured;
         let mut disagreements = 0;
         let mut granted = BTreeSet::new();
+        let mut why = None;
+        let mut unreadable = None;
         if let Some((at, session)) = &at {
             match at.open() {
                 Ok(store) => {
@@ -233,9 +243,13 @@ impl Answering {
                         Ok(Some(b)) => {
                             disagreements = b.disagreements;
                             on &= b.tripped_ms.is_none();
+                            why = (!b.why.is_empty()).then_some(b.why);
                         }
                         Ok(None) => {}
-                        Err(_) => on = false,
+                        Err(e) => {
+                            on = false;
+                            unreadable = Some(e.to_string());
+                        }
                     }
                     for g in crate::grants::shadow_grants(&store).unwrap_or_default() {
                         if let letibot_tools::grant_ledger::Kept::View { path, .. } = &g.kept {
@@ -243,7 +257,10 @@ impl Answering {
                         }
                     }
                 }
-                Err(_) => on = false,
+                Err(e) => {
+                    on = false;
+                    unreadable = Some(e.to_string());
+                }
             }
         }
         Arc::new(Answering {
@@ -251,6 +268,8 @@ impl Answering {
             configured,
             at,
             disagreements: AtomicU32::new(disagreements),
+            why: Mutex::new(why),
+            unreadable: Mutex::new(unreadable),
             block_run: AtomicU32::new(0),
             blocks: AtomicU32::new(0),
             block_limits: Mutex::new((BLOCKS_IN_A_ROW, BLOCKS_A_SESSION)),
@@ -296,12 +315,30 @@ impl Answering {
         self.block_run.store(0, Ordering::SeqCst);
     }
 
-    /// Whether the breaker is tripped, as opposed to answering never being configured.
+    /// Whether the breaker is tripped, as opposed to answering never being configured. A store
+    /// that would not open is NOT a trip: it is [`Self::unreadable`], and the two have different
+    /// remedies.
     pub fn tripped(&self) -> bool {
-        self.configured && !self.is_on()
+        self.configured && self.unreadable().is_none() && !self.is_on()
     }
 
-    /// `/shadow arm`: the operator's explicit re-arm, the only way a tripped breaker clears.
+    /// The breaker's store, when it could not be read: its error. `None` is a store that answered,
+    /// and one there is nothing to keep.
+    pub fn unreadable(&self) -> Option<String> {
+        self.unreadable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The last disagreement's words, when one was counted: why the breaker stopped.
+    pub fn why(&self) -> Option<String> {
+        self.why.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// `/shadow arm`: the operator's explicit re-arm, the only way a tripped breaker clears. It
+    /// clears an unreadable store too - the store opening is what "the fault is gone" means, and a
+    /// person who has just fixed it should not have to restart the daemon to say so.
     pub fn arm(&self) -> Result<String, String> {
         if !self.configured {
             return Err(
@@ -310,6 +347,8 @@ impl Answering {
         }
         self.persist(0, None, "")?;
         self.disagreements.store(0, Ordering::SeqCst);
+        *self.why.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.unreadable.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.on.store(true, Ordering::SeqCst);
         Ok("the shadow answers its stages again, with 0 disagreements".into())
     }
@@ -390,6 +429,7 @@ impl Answering {
     /// One disagreement, and the breaker at [`BREAKER_AT`]: answering stops, observe-only.
     fn disagree(&self, why: &str, rec: Option<&Arc<dyn Recorder>>) {
         let n = self.disagreements.fetch_add(1, Ordering::SeqCst) + 1;
+        *self.why.lock().unwrap_or_else(|e| e.into_inner()) = Some(why.to_string());
         if let Some(r) = rec {
             r.row(&format!("permission · disagreement {n}: {why}"), "");
         }

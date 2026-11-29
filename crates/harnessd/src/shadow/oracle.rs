@@ -553,12 +553,17 @@ fn target_of(req: &AdjudicationRequest) -> String {
 impl Adjudicator for ShadowAdjudicator {
     fn decide(&self, req: &AdjudicationRequest) -> AdjudicationDecision {
         if !self.answering.is_on() {
-            return self.escalate(
-                req,
-                "the shadow is observe-only: no stage is on, or its breaker tripped \
-                 (`/shadow arm` re-arms it)"
+            // A store that would not open is said as itself: nobody disagreed, so this is not a
+            // trip and `/shadow arm` is no remedy for a file that cannot be read.
+            let why = match self.answering.unreadable() {
+                Some(e) => format!(
+                    "the shadow's breaker store could not be read ({e}), so it answers nothing"
+                ),
+                None => "the shadow is observe-only: no stage is on, or its breaker tripped \
+                         (`/shadow arm` re-arms it)"
                     .into(),
-            );
+            };
+            return self.escalate(req, why);
         }
         if !self.revocable {
             return self.escalate(

@@ -843,11 +843,19 @@ impl App {
         (crate::ui::rows::row(&line, self.cfg.palette()), labels)
     }
 
-    /// `shadow: armed` while this session has a shadow running, so it is seen without ctrl-s.
+    /// `shadow: armed` while this session has a shadow running, so it is seen without ctrl-s - and
+    /// when it is not armed, WHY not and what clears it: a trip says its count, `/shadow arm` and
+    /// the last disagreement, and a breaker store that would not open says that, with the error.
     pub(crate) fn shadow_marker(&self) -> Option<(String, Role)> {
         let b = self.shadow_of(&self.session_id)?;
-        let role = if b.tripped { Role::Warning } else { Role::Info };
-        Some((format!("shadow: {}", b.breaker()), role))
+        let role = if b.unreadable.is_some() {
+            Role::Failure
+        } else if b.tripped {
+            Role::Warning
+        } else {
+            Role::Info
+        };
+        Some((format!("shadow: {}", b.breaker_why()), role))
     }
 
     /// The composer box's bottom edge, carrying the alarm, where the reader is, the rung and the queue's
