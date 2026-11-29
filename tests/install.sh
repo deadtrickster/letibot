@@ -343,6 +343,154 @@ if prebuilt_reached "$out" "stale libraries"; then
   fi
 fi
 
+# --- a rebuilt binary keeps the app macOS granted Local Network to ---------------------------------
+# **A rebuilt binary is a different app to macOS.** A linker-signed Mach-O's designated requirement
+# is a `cdhash` - the bytes - so every build loses the Local Network grant and nothing re-prompts;
+# one naming a certificate has the same requirement whatever the bytes. So the installer reads the
+# identity off the binary it REPLACES and puts that back on the new one. `codesign` is a shell
+# script here, because this suite runs where the real one cannot: the rule under test is the
+# requirement the two calls make, not the signature bytes.
+cat >"$T/stubs/codesign" <<'STUB'
+#!/bin/sh
+#   -d -r- FILE                            the requirement staged as FILE.req
+#   --force --identifier I --sign S FILE   the requirement those two words make, for FILE
+# FILE may be the installer's `x.new.<pid>` copy: a requirement is kept under the name the rename
+# lands on, which is the file a case reads.
+log=${STUB_CODESIGN_LOG:-}
+[ -n "$log" ] && printf '%s\n' "$*" >>"$log"
+force=0
+ident=""
+sign=""
+file=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --force) force=1 ;;
+    --identifier)
+      shift
+      ident=$1
+      ;;
+    --sign | -s)
+      shift
+      sign=$1
+      ;;
+    -d | -r | -r- | --*) ;;
+    *) file=$1 ;;
+  esac
+  shift
+done
+base=$(printf '%s' "$file" | sed 's/\.new\.[0-9][0-9]*$//')
+if [ "$force" = 0 ]; then
+  printf 'Executable=%s\n' "$file"
+  [ -f "$base.req" ] && printf '# designated => %s\n' "$(cat "$base.req")"
+  exit 0
+fi
+[ -n "$ident" ] && [ -n "$sign" ] || {
+  echo "codesign: no identity" >&2
+  exit 1
+}
+printf 'identifier "%s" and certificate leaf = H"%s"' "$ident" "$sign" >"$base.req"
+STUB
+chmod +x "$T/stubs/codesign"
+
+# What this box's own binaries carry: a self-signed certificate, so the requirement names the
+# certificate and the identifier and no bytes at all. And what a rebuilt, linker-signed one
+# carries: its own hash.
+SIGNED='identifier "io.letibot.harnessd" and certificate leaf = H"b8613030e7931f148d16cd334f06e05addb395aa"'
+ADHOC='cdhash H"5d5bca8569b194da8ccd1bab301807ae53f4d8e9"'
+
+# `install` builds its directory from the case name, so two installs into ONE directory - a
+# rebuild - need their own door. The source path is used because it needs no archive and says
+# which binary it copied: it is only a rebuild when the binary it replaces is there.
+checkout "$T/srcsign"
+reinstall() { # reinstall PREFIX SCRIPT
+  mkdir -p "$T/rehome"
+  env -i PATH="$T/stubs:$PATH" HOME="$T/rehome" LETIBOT_INSTALL_DIR="$1" \
+    STUB_ELF="$ELF" STUB_BUILT="$BUILT" STUB_CODESIGN_LOG="${STUB_CODESIGN_LOG:-}" \
+    ${EXTRA_ENV:-} sh "$2" 2>&1
+}
+from="$T/srcsign/install.sh"
+requirement() { printf '%s' "$3" >"$1/$2.req"; }
+signed_lines() { grep -F -- '--sign' "$1" 2>/dev/null; }
+
+mkdir -p "$T/keep/bin"
+: >"$T/keep0.log"
+out="$(STUB_CODESIGN_LOG="$T/keep0.log" reinstall "$T/keep/bin" "$from")"
+if printf '%s' "$out" | grep -q 'Local Network'; then
+  note "signing: a first install says the grant is the binary's own bytes to keep"
+else
+  fail "signing: a first install says the grant is the binary's own bytes to keep" "$out"
+fi
+requirement "$T/keep/bin" harnessd "$SIGNED"
+: >"$T/keep.log"
+STUB_CODESIGN_LOG="$T/keep.log" reinstall "$T/keep/bin" "$from" >/dev/null 2>&1
+got=$(cat "$T/keep/bin/harnessd.req" 2>/dev/null)
+if [ "$got" = "$SIGNED" ]; then
+  note "signing: a cert-signed binary is replaced by one with the same requirement"
+else
+  fail "signing: a cert-signed binary is replaced by one with the same requirement" \
+    "requirement is now: ${got:-<none>}"
+fi
+# A launcher is a script, and a script is not an app macOS keys a grant to.
+if signed_lines "$T/keep.log" | grep -qE '/(letibot|leticode)\.new\.'; then
+  fail "signing: the launchers are left alone" "$(cat "$T/keep.log")"
+else
+  note "signing: the launchers are left alone"
+fi
+if signed_lines "$T/keep.log" | grep -qF -- 'b8613030e7931f148d16cd334f06e05addb395aa' &&
+  signed_lines "$T/keep.log" | grep -qF -- 'io.letibot.harnessd'; then
+  note "signing: it signs with the identity and the identifier the old requirement names"
+else
+  fail "signing: it signs with the identity and the identifier the old requirement names" \
+    "$(cat "$T/keep.log")"
+fi
+
+# The binary it replaces is ad hoc signed: its requirement IS its bytes, so signing buys nothing
+# and the installer must not pretend otherwise.
+mkdir -p "$T/adhoc/bin"
+reinstall "$T/adhoc/bin" "$from" >/dev/null 2>&1
+requirement "$T/adhoc/bin" harnessd "$ADHOC"
+: >"$T/adhoc.log"
+out="$(STUB_CODESIGN_LOG="$T/adhoc.log" reinstall "$T/adhoc/bin" "$from")"
+got=$(cat "$T/adhoc/bin/harnessd.req" 2>/dev/null)
+if [ "$got" = "$ADHOC" ]; then
+  note "signing: an ad-hoc signed binary is left ad hoc, and not signed with something else"
+else
+  fail "signing: an ad-hoc signed binary is left ad hoc, and not signed with something else" \
+    "requirement is now: ${got:-<none>}"
+fi
+if printf '%s' "$out" | grep -qi 'ad hoc' && ! signed_lines "$T/adhoc.log" | grep -q .; then
+  note "signing: and it says why, naming the certificate that would keep the grant"
+else
+  fail "signing: and it says why, naming the certificate that would keep the grant" \
+    "codesign was called: $(cat "$T/adhoc.log"): $out"
+fi
+
+# LETIBOT_SIGN_IDENTITY is how a box with no signed binary yet gets a stable one. The identifier
+# is the FINAL name: the copy codesign sees is `harnessd.new.<pid>`, and an identifier taken from
+# that would be a new app on every install.
+mkdir -p "$T/named/bin"
+EXTRA_ENV="LETIBOT_SIGN_IDENTITY=my-signing-identity" reinstall "$T/named/bin" "$from" \
+  >/dev/null 2>&1
+got=$(cat "$T/named/bin/harnessd.req" 2>/dev/null)
+want='identifier "io.letibot.harnessd" and certificate leaf = H"my-signing-identity"'
+if [ "$got" = "$want" ]; then
+  note "signing: a named identity signs a fresh install under the binary's own name"
+else
+  fail "signing: a named identity signs a fresh install under the binary's own name" \
+    "requirement is now: ${got:-<none>}"
+fi
+
+# The two install steps carry the same function, and a fix in one that misses the other is this
+# row's own damage: the launcher execs whichever binary it finds first.
+same_body() { sed -n '/^sign_keeping_identity() {$/,/^}$/p' "$1"; }
+if [ -n "$(same_body "$ROOT/install.sh")" ] &&
+  [ "$(same_body "$ROOT/install.sh")" = "$(same_body "$ROOT/scripts/install-gate-build.sh")" ]; then
+  note "signing: install.sh and the gate's install step carry the same function"
+else
+  fail "signing: install.sh and the gate's install step carry the same function" \
+    "$(same_body "$ROOT/install.sh" | wc -l) line(s) in install.sh, $(same_body "$ROOT/scripts/install-gate-build.sh" | wc -l) in the gate's step"
+fi
+
 # --- the gate's check on a build's output -------------------------------------------------------
 # built CASE -- run check-dist-names.sh --built on $T/CASE and print its exit code and output.
 built() {

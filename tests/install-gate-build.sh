@@ -141,6 +141,76 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
+# A rebuilt binary keeps the app macOS granted Local Network to: the identity is read off the
+# binary this step replaces, so a box signed by hand keeps what it was given. `codesign` is a
+# shell script here - the rule under test is which requirement the copy ends up with.
+# ---------------------------------------------------------------------------------------
+mkdir -p "$T/sign"
+cat >"$T/sign/codesign" <<'STUB'
+#!/bin/sh
+#   -d -r- FILE                            the requirement staged as FILE.req
+#   --force --identifier I --sign S FILE   the requirement those two words make, for FILE
+# FILE may be the installer's `x.new.<pid>` copy: a requirement is kept under the name the
+# rename lands on, which is the file a case reads.
+log=${STUB_CODESIGN_LOG:-}
+[ -n "$log" ] && printf '%s\n' "$*" >>"$log"
+force=0
+ident=""
+sign=""
+file=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --force) force=1 ;;
+    --identifier)
+      shift
+      ident=$1
+      ;;
+    --sign | -s)
+      shift
+      sign=$1
+      ;;
+    -d | -r | -r- | --*) ;;
+    *) file=$1 ;;
+  esac
+  shift
+done
+base=$(printf '%s' "$file" | sed 's/\.new\.[0-9][0-9]*$//')
+if [ "$force" = 0 ]; then
+  printf 'Executable=%s\n' "$file"
+  [ -f "$base.req" ] && printf '# designated => %s\n' "$(cat "$base.req")"
+  exit 0
+fi
+[ -n "$ident" ] && [ -n "$sign" ] || {
+  echo "codesign: no identity" >&2
+  exit 1
+}
+printf 'identifier "%s" and certificate leaf = H"%s"' "$ident" "$sign" >"$base.req"
+STUB
+chmod +x "$T/sign/codesign"
+SIGNED='identifier "io.letibot.harnessd" and certificate leaf = H"b8613030e7931f148d16cd334f06e05addb395aa"'
+printf '%s' "$SIGNED" >"$dest/harnessd.req"
+# A later case installed a newer build by hand, so this one has to BE the newest to be installed
+# at all - which is the step's own guard, not this case's subject.
+touch "$build/release/harnessd"
+st=0
+out="$(cd "$gate" && PATH="$T/sign:$PATH" STUB_CODESIGN_LOG="$T/sign.log" \
+  CARGO_TARGET_DIR="$build" sh scripts/install-gate-build.sh 2>&1)" || st=$?
+got=$(cat "$dest/harnessd.req" 2>/dev/null)
+if [ "$st" = 0 ] && [ "$got" = "$SIGNED" ]; then
+  note "a rebuilt harnessd keeps the requirement the one it replaced carried"
+else
+  fail "a rebuilt harnessd keeps the requirement the one it replaced carried" \
+    "exit $st: requirement is now ${got:-<none>}: $out"
+fi
+if grep -qF -- '--identifier io.letibot.harnessd' "$T/sign.log" 2>/dev/null &&
+  grep -qF -- 'b8613030e7931f148d16cd334f06e05addb395aa' "$T/sign.log"; then
+  note "and it signs with the identity and the identifier that requirement names"
+else
+  fail "and it signs with the identity and the identifier that requirement names" \
+    "$(cat "$T/sign.log" 2>&1)"
+fi
+
+# ---------------------------------------------------------------------------------------
 [ "$fails" -eq 0 ] || {
   echo "$fails check(s) failed"
   exit 1

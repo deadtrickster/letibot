@@ -142,6 +142,63 @@ if [ -x "$dest/harnessd" ] && [ -x "$built/harnessd" ] &&
 fi
 installed=""
 skipped=""
+
+# **A rebuilt binary is a different app to the operating system, and on macOS that is the Local
+# Network permission.** A linker-signed Mach-O's designated requirement is a cdhash - the bytes -
+# so every build is an app whose permission was never given, and nothing re-prompts for it. One
+# that names a certificate has the SAME requirement whatever the bytes are. So the identity is
+# read off the binary this install replaces and put back on the new one: no variable to set, and a
+# box signed by hand keeps what it was given. `$1` is the copy about to be renamed into place, `$2`
+# the binary it replaces, `$3` the name it lands on.
+#
+# **This body is `install.sh`'s, byte for byte** - `tests/install.sh` compares them, because a gate
+# that installs an unsigned daemon does the same damage as an installer that does, and the launcher
+# execs whichever of the two binaries it finds first.
+sign_keeping_identity() {
+  command -v codesign >/dev/null 2>&1 || return 0
+  new=$1
+  old=$2
+  name=$3
+  was=""
+  if [ -f "$old" ]; then
+    was=$(codesign -d -r- "$old" 2>&1 | sed -n 's/^#\{0,1\} *designated => //p')
+  fi
+  ident=$(printf '%s\n' "$was" | sed -n 's/^identifier "\([^"]*\)".*/\1/p')
+  sign=$(printf '%s\n' "$was" | sed -n 's/.*certificate leaf = H"\([^"]*\)".*/\1/p')
+  if [ -z "$sign" ]; then sign=${LETIBOT_SIGN_IDENTITY:-}; fi
+  if [ -z "$sign" ]; then
+    case "$was" in
+      *cdhash*)
+        printf '%s\n' \
+          "Local Network: the $name this replaces is signed ad hoc, and an ad hoc signature is" \
+          "  that build's own cdhash: the operating system sees every rebuild as a new app, and" \
+          "  its permission has to be given again. A certificate is what survives a rebuild:" \
+          "  LETIBOT_SIGN_IDENTITY=<a codesigning identity>." >&2
+        ;;
+      *)
+        printf '%s\n' \
+          "Local Network: $name is not signed, so macOS keys its permission to this build's own" \
+          "  bytes: every rebuild is a new app there and the permission is asked for again." \
+          "  LETIBOT_SIGN_IDENTITY=<a codesigning identity> is what keeps it." >&2
+        ;;
+    esac
+    return 0
+  fi
+  [ -n "$ident" ] || ident=io.letibot.$name
+  if ! codesign --force --identifier "$ident" --sign "$sign" "$new"; then
+    printf '%s\n' \
+      "Local Network: signing $name with $sign failed, so the operating system will treat this" \
+      "  build as a new app and its permission has to be given again." >&2
+    return 0
+  fi
+  now=$(codesign -d -r- "$new" 2>&1 | sed -n 's/^#\{0,1\} *designated => //p')
+  if [ -n "$was" ] && [ "$now" != "$was" ]; then
+    printf '%s\n' \
+      "Local Network: $name is signed as '$now' and the build it replaces was '$was' - two" \
+      "  different apps, so its permission is asked for again." >&2
+  fi
+}
+
 for name in $bins; do
   src=$built/$name
   if [ ! -x "$src" ]; then
@@ -163,6 +220,7 @@ for name in $bins; do
   # staleness line (`daemon_stale_line` compares it with the daemon's start): when the code
   # was BUILT, not when it was copied into place.
   cp -p "$src" "$dest/$name.new.$$"
+  sign_keeping_identity "$dest/$name.new.$$" "$dest/$name" "$name"
   mv -f "$dest/$name.new.$$" "$dest/$name"
   installed="$installed $name"
 done

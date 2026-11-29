@@ -87,7 +87,8 @@
 #   LETIBOT_LOCAL         set to anything for a LOCAL install (llama.cpp, local models)
 #   LETIBOT_LLAMA_DIR     a llama.cpp checkout    (a local source build: required)
 #   LETIBOT_LLAMA_LIB     its lib directory       (a local source build: required)
-
+#   LETIBOT_SIGN_IDENTITY a codesigning identity  (macOS: keeps the Local Network permission)
+#
 set -eu
 
 REPO="deadtrickster/letibot"
@@ -503,7 +504,71 @@ put_file() { # put_file SRC NAME
   fi
   cp "$1" "$INSTALL_DIR/$2.new.$$" || die "cannot write $INSTALL_DIR/$2"
   chmod 755 "$INSTALL_DIR/$2.new.$$"
+  # A launcher is a script and a role is the multicall under another name: neither is an app the
+  # operating system keys a permission to, so neither is signed.
+  sign_this=1
+  is_launcher "$2" && sign_this=0
+  case " $ROLE_LINKS " in *" $2 "*) sign_this=0 ;; esac
+  if [ "$sign_this" = 1 ]; then
+    sign_keeping_identity "$INSTALL_DIR/$2.new.$$" "$INSTALL_DIR/$2" "$2"
+  fi
   mv -f "$INSTALL_DIR/$2.new.$$" "$INSTALL_DIR/$2" || die "cannot write $INSTALL_DIR/$2"
+}
+
+# **A rebuilt binary is a different app to the operating system, and on macOS that is the Local
+# Network permission.** A linker-signed Mach-O's designated requirement is a cdhash - the bytes -
+# so every build is an app whose permission was never given, and nothing re-prompts for it. One
+# that names a certificate has the SAME requirement whatever the bytes are. So the identity is
+# read off the binary this install replaces and put back on the new one: no variable to set, and a
+# box signed by hand keeps what it was given. `$1` is the copy about to be renamed into place, `$2`
+# the binary it replaces, `$3` the name it lands on.
+#
+# **This body is `scripts/install-gate-build.sh`'s, byte for byte** - `tests/install.sh` compares
+# them, because a gate that installs an unsigned daemon does the same damage as an installer that
+# does, and the launcher execs whichever of the two binaries it finds first.
+sign_keeping_identity() {
+  command -v codesign >/dev/null 2>&1 || return 0
+  new=$1
+  old=$2
+  name=$3
+  was=""
+  if [ -f "$old" ]; then
+    was=$(codesign -d -r- "$old" 2>&1 | sed -n 's/^#\{0,1\} *designated => //p')
+  fi
+  ident=$(printf '%s\n' "$was" | sed -n 's/^identifier "\([^"]*\)".*/\1/p')
+  sign=$(printf '%s\n' "$was" | sed -n 's/.*certificate leaf = H"\([^"]*\)".*/\1/p')
+  if [ -z "$sign" ]; then sign=${LETIBOT_SIGN_IDENTITY:-}; fi
+  if [ -z "$sign" ]; then
+    case "$was" in
+      *cdhash*)
+        printf '%s\n' \
+          "Local Network: the $name this replaces is signed ad hoc, and an ad hoc signature is" \
+          "  that build's own cdhash: the operating system sees every rebuild as a new app, and" \
+          "  its permission has to be given again. A certificate is what survives a rebuild:" \
+          "  LETIBOT_SIGN_IDENTITY=<a codesigning identity>." >&2
+        ;;
+      *)
+        printf '%s\n' \
+          "Local Network: $name is not signed, so macOS keys its permission to this build's own" \
+          "  bytes: every rebuild is a new app there and the permission is asked for again." \
+          "  LETIBOT_SIGN_IDENTITY=<a codesigning identity> is what keeps it." >&2
+        ;;
+    esac
+    return 0
+  fi
+  [ -n "$ident" ] || ident=io.letibot.$name
+  if ! codesign --force --identifier "$ident" --sign "$sign" "$new"; then
+    printf '%s\n' \
+      "Local Network: signing $name with $sign failed, so the operating system will treat this" \
+      "  build as a new app and its permission has to be given again." >&2
+    return 0
+  fi
+  now=$(codesign -d -r- "$new" 2>&1 | sed -n 's/^#\{0,1\} *designated => //p')
+  if [ -n "$was" ] && [ "$now" != "$was" ]; then
+    printf '%s\n' \
+      "Local Network: $name is signed as '$now' and the build it replaces was '$was' - two" \
+      "  different apps, so its permission is asked for again." >&2
+  fi
 }
 
 # `letibot-askpass` and the other ROLE_LINKS are `letibot-multi` under the role's name, a
