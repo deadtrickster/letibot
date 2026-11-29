@@ -252,6 +252,22 @@ pub fn known_text_only(provider: &str, model: &str) -> bool {
     crate::marks::read(|m| m.has_model(&key)).unwrap_or(false)
 }
 
+/// Record that `provider/model` ANSWERED a request carrying this many pictures, so this session sends
+/// it no more than that from now on. Only a count that came out of a halved retry is worth keeping:
+/// an ordinary turn that happens to carry two pictures is no evidence about the third. `true` when
+/// the number is new, which is what makes the notice once.
+pub fn mark_picture_cap(provider: &str, model: &str, pictures: u32) -> bool {
+    let key = text_only_key(provider, model);
+    crate::marks::update(|m| m.mark_cap(&key, pictures)).unwrap_or(false)
+}
+
+/// The most pictures this session has learned `provider/model` will take, from a refusal that named
+/// no field. `None` before such a retry has been answered, and on a thread with no session.
+pub fn learned_picture_cap(provider: &str, model: &str) -> Option<u32> {
+    let key = text_only_key(provider, model);
+    crate::marks::read(|m| m.cap_of(&key)).unwrap_or(None)
+}
+
 /// Record that this model refused a PDF. Its own set, because a model that sees fine and takes no
 /// document is the common case, and marking it text-only would withhold every picture too.
 pub fn mark_no_pdf(provider: &str, model: &str) -> bool {

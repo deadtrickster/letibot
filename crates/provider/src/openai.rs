@@ -440,8 +440,15 @@ impl MessagesBackend for OpenAiProvider {
         }
         let senses = self.senses(req);
         let eyes = senses.eyes;
-        // What this request may carry, when the operator set a cap: `[provider] max_images`.
-        let budget = self.budget;
+        // What this request may carry: the operator's cap (`[provider] max_images`), narrowed to the
+        // ceiling this session has already learned this door answers at. Without that, every turn
+        // met the same refusal with the same 51 pictures and only the retry dropped to 25.
+        let budget = self
+            .budget
+            .tightened(crate::messages::learned_picture_cap(
+                self.preset.name,
+                &self.model,
+            ));
         let first = self.round(
             req,
             on_delta,
@@ -524,30 +531,48 @@ impl MessagesBackend for OpenAiProvider {
         }
         // A code that names no field, on a request carrying pictures: the one guess left is that the
         // pictures are what it would not take. One retry at HALF of what went - the only number the
-        // refusal could be about - and nothing is remembered, because a guess that worked once is not
-        // a fact about the next turn.
+        // refusal could be about - and if that is answered, the number is KEPT for this session, so
+        // the next turn starts there instead of sending the refused count again.
         let sent = crate::messages::sent_pictures(req.items.iter().chain(req.tail.iter()), budget);
         if crate::messages::generic_parameter_refusal(why) && sent > 0 {
             let tighter = budget.half_of(sent);
+            let kept = tighter.images.unwrap_or_default();
             let said = format!(
                 "{} refused the request with a generic parameter error (the provider said: {why}), \
                  and it carried {sent} picture(s). That names no field, so this is a GUESS: it goes \
-                 again once with {} - the newest - and every older one named instead of sent. The \
+                 again once with {kept} - the newest - and the other {} named instead of sent. The \
                  refusal's own body is in this session's `model-refusals.jsonl`.",
                 self.model,
-                tighter.images.unwrap_or_default()
+                sent.saturating_sub(kept)
             );
             eprintln!("  {said}");
             if let Some(notes) = &self.notes {
                 notes(said);
             }
-            return self.round(
+            let second = self.round(
                 req,
                 on_delta,
                 senses,
                 crate::messages::Withheld::nothing(),
                 tighter,
             );
+            // Answered at the smaller number: that is the ceiling this session keeps, so the NEXT
+            // turn starts there instead of sending the refused count again and halving once more.
+            if second.is_ok()
+                && let Some(n) = tighter.images
+                && crate::messages::mark_picture_cap(self.preset.name, &self.model, n as u32)
+            {
+                let kept_said = format!(
+                    "{} answered the retry with {n} picture(s), so this session sends it at most \
+                     {n} from now on and names the rest.",
+                    self.model
+                );
+                eprintln!("  {kept_said}");
+                if let Some(notes) = &self.notes {
+                    notes(kept_said);
+                }
+            }
+            return second;
         }
         // The second refusal is a different fact: the PICTURE is what it would not take. Answering
         // it with a text-only mark would withhold every picture this model was sent, so the marks go
