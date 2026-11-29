@@ -186,6 +186,109 @@ mod tests {
         );
     }
 
+    /// A store of one owner holding `rows` build caches, each bigger than the last: the shape a
+    /// box's `/build` reaches, and the one R397 was measured on.
+    fn seed(path: &std::path::Path, rows: u64) {
+        let store = Store::open(path).expect("a store");
+        store
+            .put_owner(&OwnerRow::live(
+                "s-huge",
+                OwnerKind::Package,
+                Some("/w".into()),
+                1_000,
+            ))
+            .expect("an owner");
+        for i in 0..rows {
+            store
+                .put_holding(
+                    &letibot_tokencore::store::HoldingRow::new(
+                        "s-huge",
+                        "target",
+                        letibot_tokencore::store::HoldingClass::Cache,
+                        format!("/w/target/{i}/devel/build"),
+                        "owner.json",
+                        1_000,
+                    )
+                    .measured(Some(1024 * (i + 1))),
+                )
+                .expect("a holding");
+        }
+    }
+
+    /// One `tools/call` answered through the real wire: the answer's line, as the client reads it.
+    fn asked(bridge: &Bridge, name: &str, args: Value) -> (usize, String) {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": args },
+        });
+        let mut out: Vec<u8> = Vec::new();
+        crate::mcp::serve(
+            std::io::Cursor::new((req.to_string() + "\n").into_bytes()),
+            &mut out,
+            bridge,
+        )
+        .expect("serve");
+        let line = out.split(|b| *b == b'\n').next().expect("one answer").to_vec();
+        assert_eq!(out.len(), line.len() + 1, "one line, one answer");
+        let answer: Value = serde_json::from_slice(&line).expect("a JSON answer");
+        assert_eq!(answer["id"], 1, "{answer}");
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        (line.len(), text)
+    }
+
+    /// R397: the whole plan is tens of megabytes on a busy box, and a client that is handed one
+    /// line that big drops the connection and every call in flight with it. What answers instead
+    /// is a summary that says how many rows it left out, which owner and class they are under, and
+    /// the argument that lists the next ones.
+    #[test]
+    fn a_plan_of_twenty_thousand_rows_answers_under_the_bound_and_names_the_rows_it_left_out() {
+        let f = Fixture::new("huge");
+        let path = f.0.join("shared.db");
+        seed(&path, 20_000);
+        let bridge = Bridge::new().with_names(f.0.clone(), "/w");
+        // What the plan would have been, so the size the bound is measured against is a fact.
+        let whole = serde_json::to_vec(&plan_of(&bridge, None).expect("the plan").to_json())
+            .expect("json")
+            .len();
+
+        let (line, text) = asked(&bridge, "gc_plan", json!({}));
+        assert!(
+            line <= 1024 * 1024,
+            "{line} bytes on one line, of a plan whose rows alone are {whole} bytes"
+        );
+        // The TOOL's summary, not the writer's cut of a serialized plan: it parses.
+        let answer: Value = serde_json::from_str(&text).unwrap_or_else(|e| {
+            panic!("the answer is the plan's own summary, cut by nothing: {e}: {text}")
+        });
+        let shown = answer["holds"].as_array().map(Vec::len).unwrap_or(0);
+        assert_eq!(shown, 20, "the biggest are listed: {answer}");
+        assert_eq!(
+            answer["left_out"]["holdings"].as_u64(),
+            Some(20_000 - shown as u64),
+            "the rows left out are counted: {answer}"
+        );
+        assert_eq!(
+            answer["left_out"]["classes"]["cache"]["holdings"].as_u64(),
+            Some(20_000 - shown as u64),
+            "and named by class: {answer}"
+        );
+        assert_eq!(answer["left_out"]["owners"][0]["owner"], "s-huge");
+        let ask = answer["left_out"]["ask"].as_str().unwrap_or_default();
+        assert!(
+            ask.contains("offset") && ask.contains(&(shown.to_string())),
+            "how to ask for the rest: {ask}"
+        );
+        assert!(
+            answer["plan"].is_null(),
+            "the JSON or the rendered plan, never both: {answer}"
+        );
+    }
+
     /// A folder with no store is a refusal that says why, not an empty list.
     #[test]
     fn no_store_is_said_rather_than_answered_with_nothing() {
