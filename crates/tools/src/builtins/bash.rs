@@ -33,6 +33,9 @@ pub struct Bash {
     /// The work tree each run directory is in, remembered: a session runs nearly all of its
     /// commands in the same place, and a `rev-parse` per call would be a third git call on every one.
     trees: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>>,
+    /// Each declared host's placement root, read once: the directories the reaper owns. A file read
+    /// and an `eprintln` per call would be a cost for a check nobody asked for.
+    placement_roots: std::sync::OnceLock<Vec<(String, std::path::PathBuf)>>,
 }
 
 impl Bash {
@@ -673,7 +676,7 @@ impl Tool for Bash {
                     "command": {"type": "string", "description": "The command line, run by /bin/sh in the workspace."},
                     "cwd": {"type": "string", "description": "Directory to run in, relative to the workspace root. Defaults to the root."},
                     "timeout_ms": {"type": "integer", "description": timeout_arg(&self.foreground)},
-                    "background": {"type": "boolean", "description": "Start the command and return its job id at once instead of waiting. **It has no deadline of its own**: it runs until it ends, until `job_kill`, or until the dead check ends it — no output and no CPU for `[exec] job_dead_after_seconds` (thirty minutes by default), which is how a wedged run is told from a silent build. `job_extend` gives it a hard deadline, `job_output` reads what it has written, and its completion reaches you on its own. `letibot --restart` keeps it running, except in a VM."},
+                    "background": {"type": "boolean", "description": "Start the command and return its job id at once instead of waiting. **It has no deadline of its own**: it runs until it ends, until `job_kill`, or until the dead check ends it — no output and no CPU for `[exec] job_dead_after_seconds` (thirty minutes by default), which is how a wedged run is told from a silent build. `job_extend` gives it a hard deadline, `job_output` reads what it has written, and its completion reaches you on its own. `letibot --restart` keeps it running, except in a VM. **A `nohup …` line inside a job does not outlive the job**: the end ends the job's process tree, and `nohup` only ignores SIGHUP. Measured: `setsid nohup …` — a session of its own — does survive it, which is the way to leave a daemon running from inside a job."},
                     "wake": {"type": "string", "enum": ["now", "later"], "description": "With background: `later` says you do not need waking for it, so the result is shown at your next turn and a `wait` does not hold on it; use it for a server you leave running. `now`: the moment it ends, even mid-turn. Absent (the default): its end wakes you."},
                     "slug": {"type": "string", "description": "A short name for this job, in your own words — `release-build`, `fold-tests`. It is what the transcript calls this job (and what the jobs pane reads beside the job id), and what `job_output`, `job_kill` and `job_wait` accept in place of the id. It is your stated intent for the work and never a restatement of the command; omit it when you have no name, and no name is derived from the command line."},
                     "scope": {"type": "string", "description": "Which scope owns the process: `turn` (dies at the end of this turn), `session` (dies with the session), or `explicit` (survives the session; requires `scope_name`)."},
@@ -1083,6 +1086,12 @@ impl Tool for Bash {
         for n in host.absence_notes(&full) {
             notes.push(n);
         }
+        // Two refusals inside the wide seat read as the user's own mistake and are the boundary's:
+        // `ssh` calling a file not yours, and a shared build cache. Each names its cause and the
+        // remedy, because the workaround the last session reached for turned host-key checking off.
+        if let Some(n) = crate::exec::confine::seat_ownership_note(&full) {
+            notes.push(n);
+        }
         let outside = host.outside_paths(&full);
         // The other half: a path bound in READ-ONLY is absent from nowhere,
         // and a write to it is refused instead. Both are questions for the operator.
@@ -1324,6 +1333,30 @@ impl Tool for Bash {
                     sweep.base.skipped
                 ));
             }
+        }
+
+        // A host's placement root is the reaper's space, and a session that makes a tree there by
+        // hand has to hear it now: measured, three such trees lost `build` dirs holding 35G of
+        // objects and nothing had said the root was not scratch.
+        let mut touched: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(dir) = args.get("cwd").and_then(|v| v.as_str()) {
+            touched.push(std::path::PathBuf::from(crate::remote::expand_root(dir)));
+        }
+        for word in command.split_whitespace() {
+            if word.starts_with('/') || word.starts_with('~') {
+                touched.push(std::path::PathBuf::from(crate::remote::expand_root(
+                    word.trim_matches(['"', '\'', ';']),
+                )));
+            }
+        }
+        if !touched.is_empty()
+            && let Some(note) = crate::remote::placement_root_note(
+                self.placement_roots
+                    .get_or_init(|| crate::remote::Hosts::load().roots()),
+                &touched,
+            )
+        {
+            inv = inv.with_note(note);
         }
 
         // Clause 5's half of the bargain: the cap is stated with its denominator

@@ -211,6 +211,67 @@ fn a_job_whose_cpu_and_output_never_move_is_ended_as_dead() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A job whose work is on ANOTHER machine: it writes nothing here (its output goes to a remote
+/// file) and burns no CPU here (it is blocked in `poll`), and its one local process is the `ssh`
+/// waiting for the build. Measured on a fleet box: three builds read as idle, were ended at the
+/// window, and kept running - so the check must count the client.
+#[test]
+fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
+    let root = std::env::temp_dir().join(format!("letibot-remote-child-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let tree = Arc::new(FakeTree {
+        root: root.clone(),
+        ended: Mutex::new(Vec::new()),
+    });
+    // A process whose program name is `ssh`, so the rule is tested rather than a string: a symlink
+    // to a binary that lives long enough, under the name the session's job would hold. (A COPY of
+    // the binary is killed at exec on this box, which is why it is a link.)
+    let fake = root.join("ssh");
+    std::os::unix::fs::symlink("/bin/sleep", &fake).expect("a stand-in for ssh");
+    let mut child = std::process::Command::new(&fake)
+        .arg("60")
+        .spawn()
+        .expect("the stand-in client");
+    let scope = a_scope(&tree, "j-remote", 100);
+    std::fs::write(scope.path.join("cgroup.procs"), format!("{}\n", child.id()))
+        .expect("the job's one process");
+    let job = a_job(&scope);
+    assert!(
+        crate::exec::scope::remote_work_in(&scope).is_some(),
+        "the fixture's client is not read as one: pids {:?}, cmdline {:?}, exited {:?}",
+        crate::exec::scope::members_pids(&scope),
+        crate::exec::procs::read(child.id()).map(|p| p.cmdline),
+        child.try_wait()
+    );
+    // No tick thread: this test is the tick, and a window it makes mostly of sleeps.
+    let liveness = Liveness::unticked();
+    let window = Duration::from_millis(150);
+    liveness.watch(Arc::clone(&job));
+    // The first look only sets the baseline: a clock that has not been read has not moved.
+    liveness.scan(tree.as_ref(), window);
+    std::thread::sleep(window + Duration::from_millis(80));
+    liveness.scan(tree.as_ref(), window);
+    assert!(
+        job.state().is_running(),
+        "a job whose ssh client is alive is at work, not dead: {}",
+        job.state().word()
+    );
+    assert!(liveness.ended().is_empty(), "nothing was ended");
+    // The control, which is the half that makes the rule mean something: the same job, the same
+    // silent clock, and now no live client - it is dead.
+    child.kill().expect("the client ends");
+    let _ = child.wait();
+    std::thread::sleep(window + Duration::from_millis(80));
+    liveness.scan(tree.as_ref(), window);
+    assert!(
+        !job.state().is_running(),
+        "with no client left, a silent job is dead: {}",
+        job.state().word()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The case the rule exists for: a job that is burning CPU or printing is WORKING, and neither
 /// a window nor the end of one may end it. Two jobs, one signal each. The test drives `scan`
 /// itself, after each move, so a starved test thread cannot pass for a silent job.

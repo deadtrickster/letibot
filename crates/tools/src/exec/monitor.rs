@@ -72,6 +72,14 @@ pub trait Condition: Send + Sync {
     /// Evaluate now. `Some(why)` when the condition is met, `None` otherwise.
     fn met(&self) -> Option<String>;
 
+    /// Why the condition could not be evaluated at all, or `None` when it could be looked at.
+    /// A look that cannot happen is not the condition happening, and the two must never
+    /// collapse into one sentence: a watch whose command never ran read as news about what it
+    /// watched.
+    fn broke(&self) -> Option<String> {
+        None
+    }
+
     /// How the runner waits before the next evaluation: `Block` when the condition can signal,
     /// `Sleep` when it must poll. Defaults to polling on [`TICK`].
     fn wait(&self) -> Wait {
@@ -175,8 +183,10 @@ impl Watch {
     }
 }
 
-/// How a monitor ended. Four endings, and they never collapse: [`Fired::Expired`] is not a
-/// firing, because a monitor whose TTL passed learned nothing about the world.
+/// How a monitor ended. Five endings, and they never collapse: [`Fired::Expired`] is not a
+/// firing, because a monitor whose TTL passed learned nothing about the world, and
+/// [`Fired::Broke`] is not one either, because a command that would not run says nothing
+/// about the thing it was watching.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fired {
     /// The condition happened, and `why` says what changed rather than that something did.
@@ -194,10 +204,16 @@ pub enum Fired {
     /// of the reaping rule applied to watchers: a monitor whose owner is gone is not something
     /// anybody is coming back for.
     OwnerEnded { scope: ScopeId, after: Duration },
+    /// The condition could not be evaluated at all - the command would not start, or the shell
+    /// that ran it could not find the program. Measured: a watch on a remote build exited 127
+    /// twice and read as a firing, so the news was "your build finished" about a command that
+    /// never ran. This is that fact instead, and it ends the watch because no later look would
+    /// learn anything.
+    Broke { why: String, after: Duration },
 }
 
 impl Fired {
-    /// Did the thing being watched actually happen? Three of the four endings are ways a
+    /// Did the thing being watched actually happen? Four of the five endings are ways a
     /// monitor stopped existing, and only one of them is an answer about the world.
     pub fn happened(&self) -> bool {
         matches!(self, Fired::Fired { .. })
@@ -208,6 +224,10 @@ impl Fired {
             Fired::Fired { why, after, .. } => {
                 format!("FIRED after {:.1}s — {why}", after.as_secs_f32())
             }
+            Fired::Broke { why, after } => format!(
+                "could not be run after {:.1}s WITHOUT firing — {why}",
+                after.as_secs_f32()
+            ),
             Fired::Expired { after, last_seen } => format!(
                 "expired after {:.0}s WITHOUT firing; at the last look, {last_seen}",
                 after.as_secs_f32()
@@ -439,6 +459,16 @@ impl Monitor {
                 (now == want).then(|| format!("loopback port {port} is {}", want.as_str()))
             }
             Probe::Custom(c) => c.met(),
+        }
+    }
+
+    /// Why the probe could not be looked at at all. Only a condition that RUNS something can be
+    /// in this state; every other probe reads the machine, and a read that fails is a look that
+    /// saw nothing rather than a watch that broke.
+    fn broke(&self) -> Option<String> {
+        match &self.probe {
+            Probe::Custom(c) => c.broke(),
+            _ => None,
         }
     }
 
@@ -949,6 +979,14 @@ impl Monitors {
                     scope: m.owner.clone(),
                     after: m.age(),
                 })
+            } else if let Some(why) = m.broke() {
+                // A watch that cannot run says so and ends: no later look would learn anything
+                // about the world, and silence here is what made a broken command read as a
+                // watched one.
+                Some(Fired::Broke {
+                    why,
+                    after: m.age(),
+                })
             } else if let Some(why) = m.look() {
                 Some(Fired::Fired {
                     why,
@@ -1096,18 +1134,34 @@ pub enum CommandExpect {
 pub struct CommandCondition {
     argv: Vec<String>,
     expect: CommandExpect,
+    /// The environment the command is given: `PATH` as this session's seat pins it, and the
+    /// pairs every command of it carries. `None` is the daemon's own environment, which is a
+    /// fact about how the daemon was started and not about the seat - measured, a watch whose
+    /// command needed `ssh` inherited a `PATH` without it.
+    env: Option<Vec<(String, String)>>,
     /// The running child, spawned lazily on the first look and re-checked each look.
     /// Behind the `Mutex` so a continuous monitor's `rearm` can restart it.
     child: Mutex<Option<std::process::Child>>,
+    /// Why the command could not be run at all, once that is known. Set once and never cleared:
+    /// a program that was not there at the first look is not going to appear at the second, and
+    /// a watch that keeps polling it is one nobody hears from.
+    broke: Mutex<Option<String>>,
 }
 
 impl CommandCondition {
     /// Fire when the command exits, whatever the code.
     pub fn any(argv: Vec<String>) -> Arc<Self> {
+        Self::any_in(argv, None)
+    }
+
+    /// Fire when the command exits, run in `env` rather than in the daemon's own environment.
+    pub fn any_in(argv: Vec<String>, env: Option<Vec<(String, String)>>) -> Arc<Self> {
         Arc::new(CommandCondition {
             argv,
             expect: CommandExpect::AnyExit,
+            env,
             child: Mutex::new(None),
+            broke: Mutex::new(None),
         })
     }
 
@@ -1116,7 +1170,9 @@ impl CommandCondition {
         Arc::new(CommandCondition {
             argv,
             expect: CommandExpect::OutputContains(s.into()),
+            env: None,
             child: Mutex::new(None),
+            broke: Mutex::new(None),
         })
     }
 
@@ -1134,7 +1190,9 @@ impl CommandCondition {
         Arc::new(CommandCondition {
             argv,
             expect,
+            env: None,
             child: Mutex::new(None),
+            broke: Mutex::new(None),
         })
     }
 
@@ -1145,34 +1203,59 @@ impl CommandCondition {
             return Ok(());
         }
         let Some(prog) = self.argv.first() else {
-            return Err("the command was empty, so it cannot be run".into());
+            return Err("the command was empty, so there was nothing to run".into());
         };
-        let c = std::process::Command::new(prog)
-            .args(&self.argv[1..])
+        let mut cmd = std::process::Command::new(prog);
+        cmd.args(&self.argv[1..])
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            // Kept, so a command that could not run can quote what the shell said about it.
+            .stderr(std::process::Stdio::piped());
+        if let Some(env) = &self.env {
+            cmd.env_clear();
+            for (k, v) in env {
+                cmd.env(k, v);
+            }
+        }
+        let c = cmd
             .spawn()
-            .map_err(|e| format!("the command could not be run: {e}"))?;
+            .map_err(|e| format!("it could not be started: {e}"))?;
         *child = Some(c);
         Ok(())
     }
 }
 
 impl Condition for CommandCondition {
+    fn broke(&self) -> Option<String> {
+        self.broke.lock().expect("command broke").clone()
+    }
+
     fn met(&self) -> Option<String> {
+        if self.broke().is_some() {
+            return None;
+        }
         if let Err(e) = self.ensure_spawned() {
-            return Some(e);
+            *self.broke.lock().expect("command broke") = Some(e);
+            return None;
         }
         let mut child = self.child.lock().expect("command child");
         let c = child.as_mut()?;
         match c.try_wait() {
             Ok(Some(status)) => {
-                // The child has exited, so draining its stdout cannot block.
+                // The child has exited, so draining its pipes cannot block.
                 let mut out = Vec::new();
                 if let Some(mut so) = c.stdout.take() {
                     let _ = std::io::Read::read_to_end(&mut so, &mut out);
                 }
+                let mut err = Vec::new();
+                if let Some(mut se) = c.stderr.take() {
+                    let _ = std::io::Read::read_to_end(&mut se, &mut err);
+                }
                 let text = String::from_utf8_lossy(&out);
+                if let Some(why) = did_not_run(status.code(), &text, &String::from_utf8_lossy(&err))
+                {
+                    *self.broke.lock().expect("command broke") = Some(why);
+                    return None;
+                }
                 match &self.expect {
                     CommandExpect::AnyExit => Some(match status.code() {
                         Some(0) => "the command exited 0".into(),
@@ -1195,7 +1278,11 @@ impl Condition for CommandCondition {
     }
 
     fn rearm(&self) {
-        // A continuous command monitor restarts the command after each firing.
+        // A continuous command monitor restarts the command after each firing - unless it never
+        // ran, which is the one case where a second look would ask the same question.
+        if self.broke().is_some() {
+            return;
+        }
         *self.child.lock().expect("command child") = None;
     }
 
@@ -1219,6 +1306,31 @@ impl Condition for CommandCondition {
             }
         }
     }
+}
+
+/// Why a command that exited 126 or 127 never ran: those two are the shell's own answers about
+/// the PROGRAM (not found, or not executable), and with nothing on stdout there is no other
+/// reading. Measured on a fleet box: a watch on a remote build exited 127 twice and was reported
+/// as a firing, so the news was about a build that never started.
+fn did_not_run(code: Option<i32>, out: &str, err: &str) -> Option<String> {
+    let code = code?;
+    if !matches!(code, 126 | 127) || !out.trim().is_empty() {
+        return None;
+    }
+    let said = err
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let what = match code {
+        127 => "a shell's answer for a program it could not find on the PATH it was given",
+        _ => "a shell's answer for a program it could not execute",
+    };
+    Some(if said.is_empty() {
+        format!("it exited {code} with nothing on stdout — {what}")
+    } else {
+        format!("it exited {code} with nothing on stdout — {what}: `{said}`")
+    })
 }
 
 /// The first number in a command's stdout, for a numeric threshold. Whitespace is
@@ -1825,6 +1937,152 @@ mod tests {
         .unwrap();
         assert!(ms.tick().is_empty(), "no match, no firing");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A monitor runs in the seat's environment, not the daemon's: the `PATH` is the one the
+    /// session's own commands get, so a bare name resolves to the same binary `bash` would run.
+    /// Measured on a fleet box, a watch on a remote build inherited a `PATH` with no `ssh` in it
+    /// and exited 127 twice.
+    #[test]
+    fn a_monitors_command_runs_with_the_environment_it_was_declared_with() {
+        let dir = tmp();
+        // A stub reachable only through the PATH the monitor is given, like `ssh` on a seat whose
+        // pinned PATH names a directory the daemon's own environment does not.
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let stub = bin.join("only-here");
+        std::fs::write(&stub, "#!/bin/sh\nexit 3\n").unwrap();
+        let mut perms = std::fs::metadata(&stub).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&stub, perms).unwrap();
+        let ms = Arc::new(Monitors::new());
+        let env = vec![("PATH".to_string(), bin.display().to_string())];
+        let cond = CommandCondition::any_in(vec!["only-here".into()], Some(env));
+        ms.declare(
+            "seat",
+            scope(&dir),
+            Watch::Custom(CustomWatch(cond)),
+            None,
+            "turn-1",
+            DEFAULT_TTL,
+            false,
+        )
+        .unwrap();
+        let f = tick_until(&ms, Duration::from_secs(2));
+        assert_eq!(f.len(), 1, "the stub on the given PATH ran and exited");
+        assert!(
+            f[0].fired.happened(),
+            "a command that ran is a firing: {}",
+            f[0].fired.word()
+        );
+        assert!(
+            f[0].fired.word().contains("exited 3"),
+            "the exit is the stub's, so the PATH was the one it was given: {}",
+            f[0].fired.word()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A command that could not run is not the condition happening. It is a watch that broke,
+    /// the model is told so, and it does not read as `the command exited 127`.
+    #[test]
+    fn a_monitor_whose_command_cannot_run_says_so_and_does_not_read_as_a_firing() {
+        let dir = tmp();
+        let ms = Arc::new(Monitors::new());
+        let cond = CommandCondition::any(vec!["/nonexistent/definitely-not-a-program".into()]);
+        ms.declare(
+            "broken",
+            scope(&dir),
+            Watch::Custom(CustomWatch(cond)),
+            None,
+            "turn-1",
+            DEFAULT_TTL,
+            false,
+        )
+        .unwrap();
+        let f = tick_until(&ms, Duration::from_secs(2));
+        assert_eq!(f.len(), 1, "the watch ends with an answer");
+        assert!(
+            !f[0].fired.happened(),
+            "a command that never ran did not watch anything happen: {}",
+            f[0].fired.word()
+        );
+        assert!(
+            matches!(f[0].fired, Fired::Broke { .. }),
+            "it is the ending that says the watch broke: {:?}",
+            f[0].fired
+        );
+        let words = f[0].fired.word();
+        assert!(
+            words.contains("could not be run"),
+            "the ending says the command never ran: {words}"
+        );
+        assert!(
+            ms.live_names().is_empty(),
+            "and nothing is left polling a command that cannot run"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The measured shape: a shell that could not find the program exits 127 with nothing on
+    /// stdout. That is the same news as a spawn that failed, and it must not be reported as
+    /// `the command exited 127` - which is what made three of one session's watches lie.
+    #[test]
+    fn a_command_that_exits_127_with_nothing_to_show_is_not_a_firing() {
+        let dir = tmp();
+        let ms = Arc::new(Monitors::new());
+        let cond = CommandCondition::any(vec![
+            "sh".into(),
+            "-c".into(),
+            "definitely-not-a-program-xyz".into(),
+        ]);
+        ms.declare(
+            "missing",
+            scope(&dir),
+            Watch::Custom(CustomWatch(cond)),
+            None,
+            "turn-1",
+            DEFAULT_TTL,
+            false,
+        )
+        .unwrap();
+        let f = tick_until(&ms, Duration::from_secs(2));
+        assert_eq!(f.len(), 1);
+        assert!(
+            matches!(f[0].fired, Fired::Broke { .. }),
+            "127 with nothing on stdout is a program the shell could not find: {:?}",
+            f[0].fired
+        );
+        let words = f[0].fired.word();
+        assert!(
+            words.contains("127") && words.contains("could not find"),
+            "the ending names the code and what it means: {words}"
+        );
+        // And the converse, so the rule means something: an exit 127 WITH output is a command
+        // that ran and answered, and it still fires.
+        let dir2 = tmp();
+        let ms2 = Arc::new(Monitors::new());
+        let said =
+            CommandCondition::any(vec!["sh".into(), "-c".into(), "echo gone; exit 127".into()]);
+        ms2.declare(
+            "answered",
+            scope(&dir2),
+            Watch::Custom(CustomWatch(said)),
+            None,
+            "turn-1",
+            DEFAULT_TTL,
+            false,
+        )
+        .unwrap();
+        let f2 = tick_until(&ms2, Duration::from_secs(2));
+        assert_eq!(f2.len(), 1);
+        assert!(
+            f2[0].fired.happened(),
+            "a command that printed and then exited 127 fired: {}",
+            f2[0].fired.word()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 
     #[test]

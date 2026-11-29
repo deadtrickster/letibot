@@ -167,6 +167,47 @@ pub fn io_use_at(dir: &Path, proc_root: &Path) -> Option<IoUse> {
     sampled_at(dir, proc_root)
 }
 
+/// The same `io.stat`, kept PER DEVICE (`MAJ:MIN`): the disk floor blames a job for filling a
+/// filesystem, and a job whose cwd sits on the full filesystem while it writes to another one is
+/// not the job that filled it. Measured: a submodule fetch was frozen mid-clone because `/build`
+/// was below its floor and the fetch was writing somewhere else.
+pub fn io_stat_by_dev(dir: &Path) -> Option<std::collections::BTreeMap<String, IoStat>> {
+    let text = std::fs::read_to_string(dir.join("io.stat")).ok()?;
+    Some(parse_io_stat_by_dev(&text, is_lower))
+}
+
+/// `io.stat` as a map, one entry per device, with the devices under another left out for the same
+/// reason [`parse_io_stat`] leaves them out: one disk under dm-crypt carries the bytes twice.
+pub fn parse_io_stat_by_dev(
+    text: &str,
+    skip: impl Fn(&str) -> bool,
+) -> std::collections::BTreeMap<String, IoStat> {
+    let mut out = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let Some(dev) = words.next() else { continue };
+        if skip(dev) {
+            continue;
+        }
+        let mut one = IoStat::default();
+        for kv in words {
+            let Some((k, v)) = kv.split_once('=') else {
+                continue;
+            };
+            let v: u64 = v.parse().unwrap_or(0);
+            match k {
+                "rbytes" => one.rbytes += v,
+                "wbytes" => one.wbytes += v,
+                "rios" => one.rios += v,
+                "wios" => one.wios += v,
+                _ => {}
+            }
+        }
+        out.insert(dev.to_string(), one);
+    }
+    out
+}
+
 /// The fallback: `/proc/<pid>/io` summed over the cgroup's processes.
 pub fn sampled_at(dir: &Path, proc_root: &Path) -> Option<IoUse> {
     let mut pids = Vec::new();
@@ -558,6 +599,9 @@ pub const MIN_BLAME: u64 = 1 << 20;
 struct Watched {
     job: Arc<Job>,
     samples: VecDeque<(Instant, IoStat)>,
+    /// The same readings per device, so a filesystem's floor can ask WHO wrote to IT rather than
+    /// who wrote at all. Empty on the sampled fallback, where per-device bytes do not exist.
+    devs: VecDeque<(Instant, std::collections::BTreeMap<String, IoStat>)>,
 }
 
 impl Watched {
@@ -570,6 +614,25 @@ impl Watched {
                 t1.saturating_duration_since(*t0),
             ),
             _ => (0, 0, Duration::ZERO),
+        }
+    }
+
+    /// What this job wrote to ONE device (`MAJ:MIN`) over the window. `None` is *this host cannot
+    /// say per device* - the sampled fallback, or a reading that came and went - and a caller then
+    /// falls back to the aggregate rather than clearing a job on an absence.
+    fn wrote_to(&self, dev: &str) -> Option<u64> {
+        let (Some((_, a)), Some((_, b))) = (self.devs.front(), self.devs.back()) else {
+            return None;
+        };
+        if a.is_empty() && b.is_empty() {
+            return None;
+        }
+        match (a.get(dev), b.get(dev)) {
+            // A device in neither reading: this job wrote nothing there, which is a real answer.
+            (None, None) => Some(0),
+            (Some(x), Some(y)) => Some(y.wbytes.saturating_sub(x.wbytes)),
+            // The edge is missing on one side, so a difference would be a guess.
+            _ => None,
         }
     }
 }
@@ -642,6 +705,7 @@ impl IoGuard {
             g.push(Watched {
                 job,
                 samples: VecDeque::new(),
+                devs: VecDeque::new(),
             });
         }
     }
@@ -732,6 +796,9 @@ impl IoGuard {
             if let Some(u) = read {
                 w.job.record_io(u);
                 w.samples.push_back((now, u.stat));
+                if let Some(by_dev) = io_stat_by_dev(&dir) {
+                    w.devs.push_back((now, by_dev));
+                }
             }
             // One sample older than the window stays, as the window's baseline.
             while w.samples.len() > 2
@@ -740,6 +807,9 @@ impl IoGuard {
                     .is_some_and(|(t, _)| now.saturating_duration_since(*t) >= IO_WINDOW)
             {
                 w.samples.pop_front();
+                while w.devs.len() > 2 {
+                    w.devs.pop_front();
+                }
             }
         }
         let mut killed = Vec::new();
@@ -781,7 +851,14 @@ impl IoGuard {
             let mut blame: Vec<(&Watched, u64)> = g
                 .iter()
                 .filter(|w| w.job.io_marks().frozen.is_none() && !killed.contains(&w.job.id))
-                .map(|w| (w, w.window().0))
+                // Who wrote to THIS filesystem, not who wrote at all: a job whose cwd sits on the
+                // full disk while it writes to another one is not the job that filled it. Where
+                // per-device bytes cannot be read, the aggregate is the old, coarser rule.
+                .map(|w| {
+                    let (ma, mi) = split_dev(space.dev);
+                    (w, w.wrote_to(&format!("{ma}:{mi}")))
+                })
+                .map(|(w, on_this)| (w, on_this.unwrap_or(w.window().0)))
                 .filter(|(_, b)| *b >= MIN_BLAME)
                 .collect();
             blame.sort_by_key(|b| std::cmp::Reverse(b.1));

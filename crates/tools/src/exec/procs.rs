@@ -198,6 +198,29 @@ pub fn self_and_ancestors() -> Vec<u32> {
     out
 }
 
+/// The programs that mean a job's work is on ANOTHER machine: the client it is waiting on. A
+/// silent job holding one of these is not idle, which is the fact a dead check has to know -
+/// measured on a fleet box, three builds were ended as idle while the builds kept running.
+const REMOTE_CLIENTS: &[&str] = &[
+    "ssh",
+    "scp",
+    "sftp",
+    "rsync",
+    "autossh",
+    "mosh-client",
+    "sshfs",
+];
+
+/// Does this command line name one of those? Read from the FIRST word's basename, so
+/// `/usr/bin/ssh`, `ssh` and `~/bin/ssh` are one program and `sshfs-daemon` is not.
+pub fn remote_client(cmdline: &str) -> bool {
+    let Some(first) = cmdline.split_whitespace().next() else {
+        return false;
+    };
+    let name = first.rsplit('/').next().unwrap_or(first);
+    REMOTE_CLIENTS.contains(&name)
+}
+
 /// Every process of this user whose command line (or comm) contains `pattern`
 /// as a substring - minus this process, its ancestors, pid 1 and `exclude`.
 /// Case-sensitive: a pattern is a name, and `Sleep` is not `sleep`.
