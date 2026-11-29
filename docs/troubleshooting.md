@@ -56,8 +56,10 @@ session and no `letibot-mcp room-wait`.
 
 **Fix.** Install the `leticode` plugin, whose monitor runs the waiter, or arm it by hand as a
 persistent Monitor:
-`while :; do letibot-mcp room-wait --attention to_me --timeout 1h; sleep 2; done`
-([room.md](room.md), § *Claude Code*).
+`while :; do letibot-mcp room-wait --attention to_me --timeout 1h; case $? in 40) sleep 3600 ;; 0) sleep 2 ;; *) sleep 10 ;; esac; done`
+([room.md](room.md), § *Claude Code*). Exit 40 means the session's channel already delivers `to_me`
+and no waiter was needed - a loop that ignores it starts a process every two seconds beside a
+channel that has it covered.
 
 ## Usage-limit park
 
