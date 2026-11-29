@@ -15,7 +15,9 @@ use crate::room::{
 /// 12 with those counted, so only a 13 coordinator is known to read `may_prompt`; 14 adds `Nick`
 /// (`Hello.id`/`nick` ride an unknown field, which a 13 coordinator ignores); 15 adds `Seen` and the
 /// `seen` an inbox answer carries, which is how a bridge resumes where its channel already reached.
-pub const ROOM_PROTOCOL_VERSION: u16 = 15;
+/// 16 adds `Watch` - a seat's standing rule - and the `via` a watched message carries, which an
+/// older client ignores rather than misreads.
+pub const ROOM_PROTOCOL_VERSION: u16 = 16;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
 /// is sent unasked raises it. `may_prompt` does not, since a client chooses to send it.
@@ -28,6 +30,9 @@ pub fn frame_since(frame: &str) -> Option<u16> {
         "may_prompt" => Some(13),
         "nick" => Some(14),
         "seen" => Some(15),
+        // A watch is a frame an older coordinator cannot decode, so it is refused by name before it
+        // is written rather than costing the connection.
+        "watch" => Some(16),
         _ => None,
     }
 }
@@ -343,6 +348,20 @@ pub enum Request {
     },
     /// Move this principal's inbox cursor to `seq`.
     Ack { seq: u64 },
+    /// A seat's standing rule: what it wants woken for that was not addressed to it. `add` files
+    /// one (refused by the seat's cap, a name already held, a matcher that cannot be built), `list`
+    /// reads them and `remove` takes one off. A watch is filed by the ROOM because the channel,
+    /// `room-wait` and `room_inbox` must all deliver a watched message the same way.
+    Watch {
+        /// `add`, `list` or `remove`.
+        verb: String,
+        /// What `remove` takes.
+        #[serde(default)]
+        name: String,
+        /// What `add` files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        watch: Option<crate::watch::Ask>,
+    },
     /// `seq` reached this seat's reader - a bridge wrote it to its channel - without moving the
     /// cursor, which stands where the MODEL is. A bridge that restarts resumes at the mark, so the
     /// rows it already wrote to the channel are not written to it again.
@@ -542,6 +561,9 @@ impl Request {
             | Request::GetBlob { .. }
             | Request::Room
             | Request::Asks => None,
+            // A watch frame carries no request id: adding the same name twice is a refusal (the
+            // name is taken), not a repeat to be answered from a replay window.
+            Request::Watch { .. } => None,
             Request::Say { id, .. }
             | Request::Dm { id, .. }
             | Request::Notify { id, .. }
@@ -769,6 +791,14 @@ pub enum Response {
     },
     Acked {
         cursor: u64,
+    },
+    /// The answer to [`Request::Watch`]: the seat's standing watches after the verb, in the order
+    /// they were added, each with the line a person reads it as.
+    Watches {
+        rows: Vec<crate::watch::Row>,
+        /// What the verb did, in one sentence - `added`, `removed`, or the list's own head.
+        #[serde(default)]
+        note: String,
     },
     /// The answer to [`Request::Signals`].
     Signals {
@@ -1025,7 +1055,8 @@ impl Room {
             | Request::Release { .. }
             | Request::Leave { .. }
             | Request::ArchiveRoom { .. }
-            | Request::UnarchiveRoom { .. } => Answer::quiet(Response::Refused {
+            | Request::UnarchiveRoom { .. }
+            | Request::Watch { .. } => Answer::quiet(Response::Refused {
                 id: request.request_id().map(str::to_string),
                 why: Refused::ChatIsTheServers,
             }),

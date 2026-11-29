@@ -133,6 +133,7 @@ mod tests {
             refs: Vec::new(),
             attachments: Vec::new(),
             text: "the cache key moves with the branch".to_string(),
+            via: Vec::new(),
         }
     }
 

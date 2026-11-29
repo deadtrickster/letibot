@@ -408,6 +408,7 @@ mod tests {
                     refs: Vec::new(),
                     attachments: Vec::new(),
                     text: "too early".to_string(),
+                    via: Vec::new(),
                 },
             },
             &cookie,

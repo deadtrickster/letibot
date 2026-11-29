@@ -33,6 +33,10 @@ letibot-metrics.workspace = true
 # `getsockopt(SO_PEERCRED)` and `getpeereid`, so the server can name the USER on the other end of
 # its socket: the file mode says who may open it, and the kernel says who did.
 libc = "0.2"
+# A watch's `match` may be a regular expression, which the room builds once when the watch is added
+# and walks over a bounded haystack - `regex` is linear in its input by construction, so the bound
+# on the haystack IS the run-time bound. No store, no model, and no second clock comes with it.
+regex = "1"
 
 [dev-dependencies]
 serde_json.workspace = true
