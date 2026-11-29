@@ -20,6 +20,7 @@ pub mod server;
 pub mod signal;
 pub mod store;
 pub mod tree;
+pub mod watch;
 pub mod wire;
 
 pub use agent::{AgentLedger, TagAgent};
@@ -52,4 +53,5 @@ pub use tree::{
     DEFAULT_PROJECT, Group, Member, PROJECT_KEY_LEN, is_project_key, project_key, project_labels,
     room_name, room_of_name, tree_order,
 };
+pub use watch::{Matcher, Meaning, Watch, Watches};
 pub use wire::{Answer, ROOM_PROTOCOL_VERSION, Request, Response, SayKind};

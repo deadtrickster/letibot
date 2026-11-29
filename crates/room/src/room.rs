@@ -180,6 +180,11 @@ pub enum Refused {
     },
     EmptyTag,
     EmptyBody,
+    /// A watch that cannot be filed, in the caller's own words: the seat's cap, a name already
+    /// held, a matcher that will not build, a filter list past its bound, an expiry in the past.
+    Watch {
+        why: String,
+    },
     /// A verb with no request id cannot be answered twice, so it cannot survive a reconnect.
     EmptyRequest,
     UnknownItem {
@@ -871,6 +876,7 @@ impl fmt::Display for Refused {
                 "`{session}` is not the session this connection speaks for: `retire` is sent by a \
                  session's own daemon, for itself, when its session is deleted"
             ),
+            Refused::Watch { why } => write!(f, "{why}"),
         }
     }
 }

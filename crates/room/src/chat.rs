@@ -13,6 +13,10 @@ use crate::room::Refused;
 pub const HOST_ROOM: &str = "host";
 /// The pseudo room a principal's direct messages are read from. A DM has no room of its own.
 pub const DM_ROOM: &str = "dm";
+/// The name a delivered header gives the default watch: a session's unaddressed post counts as
+/// addressed to the seats driving it, and this is the word that says so. It is one word of the
+/// header's `watch:` clause, never a watch a seat can add.
+pub const DRIVER: &str = "driver";
 /// The operator's name, reserved: only an operator seat may author under it.
 pub const OPERATOR: &str = "operator";
 /// Messages kept per room (and for all direct messages together), in memory. The oldest goes
@@ -300,6 +304,11 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     pub text: String,
+    /// Why a reader that was NOT addressed got this: the watches of its own that caught it, in the
+    /// clauses a header prints (`serenedb`, `serenedb (10 since #3010)`, `driver`). Derived per
+    /// delivery and never stored: the log keeps what was said, not who it woke.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<String>,
 }
 
 /// Does a text name `who` in its `@` handles? The one reading of that question: the room decides
@@ -551,8 +560,13 @@ impl Message {
             head.push_str(&format!(", {} {}", r.kind, r.id));
         }
         head.push_str(&self.flags());
-        if self.reach(names_you) == Reach::Passing {
+        // A line that reached a reader by its own watch is not passing by: the watch is why it is
+        // here, and a reader that cannot see that stays quiet on a message it asked for.
+        if self.via.is_empty() && self.reach(names_you) == Reach::Passing {
             head.push_str(", passing by");
+        }
+        if !self.via.is_empty() {
+            head.push_str(&format!(", watch: {}", self.via.join(", ")));
         }
         let mut text = self.text.clone();
         if text.len() > max {
@@ -1172,6 +1186,10 @@ pub struct Presence {
     /// A session's derived presence; `None` for the operator and externals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<crate::seat::SeatView>,
+    /// The standing watches this seat keeps, one line each - so a person reading the roster can
+    /// see who is listening for what.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watches: Vec<String>,
 }
 
 /// The answer to a read.
@@ -1394,6 +1412,18 @@ enum Record {
         seats: Vec<crate::peer::SeatProfile>,
         at: u64,
     },
+    /// A seat's standing watch, as it was added. Written once per watch and replayed into
+    /// [`crate::watch::Watches`], because a watch outliving the bridge that wrote it is the whole
+    /// point: a seat that restarts must still be woken for what it asked about.
+    Watch {
+        seat: String,
+        watch: crate::watch::Watch,
+    },
+    /// A watch taken off. Written rather than left as an absence, so a replay reads the last word.
+    Unwatch { seat: String, name: String },
+    /// The seat that drives a session, as its daemon declared it. Written because the default
+    /// watch has to survive a restart too - the driver is often away when the child speaks.
+    Driver { session: String, driver: String },
 }
 
 /// The log chat is kept in. The file the caller named is its first segment; the state sits beside
@@ -1478,6 +1508,14 @@ pub struct Chat {
     held: BTreeMap<String, VecDeque<Message>>,
     /// The seats each peer box last announced, by its host: the mesh a restart has no memory of.
     peers: BTreeMap<String, PeerSeats>,
+    /// Each seat's standing watches, by seat id. The room keeps them rather than the bridge
+    /// because three readers must agree about one message - the channel, `room-wait` and
+    /// `room-inbox` - so a rule kept by one of them would leave the other two deaf.
+    watches: crate::watch::Watches,
+    /// The seat that DRIVES each session - the one that started it - as its daemon declared it
+    /// when it connected. A session's unaddressed post counts as addressed to these, which is the
+    /// default watch nobody has to write.
+    drivers: BTreeMap<String, String>,
 }
 
 /// What one peer box last said its seats were, and when: the whole list it announced, so a seat it
@@ -1626,6 +1664,11 @@ impl Chat {
                 }
             }
             Record::Peer { host, seats, at } => self.put_peer(&host, seats, at),
+            Record::Watch { seat, watch } => self.watches.restored(&seat, watch),
+            Record::Unwatch { seat, name } => self.watches.remove_quietly(&seat, &name),
+            Record::Driver { session, driver } => {
+                self.drivers.insert(session, driver);
+            }
         }
     }
 
@@ -1885,6 +1928,18 @@ impl Chat {
                 at: known.at,
             });
         }
+        for (session, driver) in &self.drivers {
+            records.push(Record::Driver {
+                session: session.clone(),
+                driver: driver.clone(),
+            });
+        }
+        for (seat, watch) in self.watches.every() {
+            records.push(Record::Watch {
+                seat: seat.to_string(),
+                watch: watch.clone(),
+            });
+        }
         let mut buf = String::new();
         for r in &records {
             if let Ok(line) = serde_json::to_string(r) {
@@ -2038,6 +2093,7 @@ impl Chat {
                 Some(whole) => record_line(seq, whole),
                 None => text.to_string(),
             },
+            via: Vec::new(),
         };
         self.rings
             .entry(room.to_string())
@@ -2125,6 +2181,7 @@ impl Chat {
             }],
             attachments: Vec::new(),
             text: question.trim().to_string(),
+            via: Vec::new(),
         };
         self.rings
             .entry(room.to_string())
@@ -2576,6 +2633,8 @@ impl Chat {
     /// it across a rename - and `name` is how that seat is addressed in the text (`to`, a mention),
     /// which is the label and moves when the seat takes another.
     /// `family` is the name a suffixed bridge also answers to: its mail counts under this cursor.
+    /// A message the seat was NOT addressed to but whose watch caught it arrives here like a direct
+    /// one - same cursor, same page - and carries the watch in its `via`, so the reader knows why.
     pub fn inbox(
         &self,
         id: &str,
@@ -2583,11 +2642,23 @@ impl Chat {
         family: Option<&str>,
         attention: Attention,
         limit: usize,
+        now_ms: u64,
+        meaning: Option<&dyn crate::watch::Meaning>,
         see: impl Fn(&Message) -> bool,
     ) -> (Vec<Message>, u64) {
         let cursor = self.cursor(id);
         let attends = |m: &Message| {
             m.attends(name, attention) || family.is_some_and(|f| m.attends(f, attention))
+        };
+        // What the seat's own rule adds, asked only for a message attention left out: a watch is
+        // an addition to attention, never a subtraction from it.
+        let via = |m: &Message| -> Vec<String> {
+            let mine = |a: &str| a == name || a == id || family.is_some_and(|f| a == f);
+            let mut out = self.watches.caught(id, m, mine, now_ms, meaning);
+            if self.driven(m, id, name) {
+                out.push(DRIVER.into());
+            }
+            out
         };
         let mut rows = Vec::new();
         let mut skipped = 0;
@@ -2599,13 +2670,162 @@ impl Chat {
             .collect();
         all.sort_by_key(|m| m.seq);
         for m in all {
-            if attends(m) && rows.len() < limit.clamp(1, MAX_READ) {
-                rows.push(m.clone());
-            } else if !attends(m) {
+            let passes = attends(m);
+            let why = if passes { Vec::new() } else { via(m) };
+            if (passes || !why.is_empty()) && rows.len() < limit.clamp(1, MAX_READ) {
+                let mut row = m.clone();
+                row.via = why;
+                rows.push(row);
+            } else if !passes && why.is_empty() {
                 skipped += 1;
             }
         }
         (rows, skipped)
+    }
+
+    /// Is `m` a line the seat `id`/`name` DRIVES the author of: the session's own parent, or a seat
+    /// that gave it work by dm? Only an unaddressed line counts - one that names somebody was
+    /// addressed, and the driver rule is about what nobody was told.
+    fn driven(&self, m: &Message, id: &str, name: &str) -> bool {
+        if m.to.is_some() || !mentions(&m.text).is_empty() || m.author == name {
+            return false;
+        }
+        if let Some(parent) = self.drivers.get(&m.author)
+            && (parent == id || parent == name)
+        {
+            return true;
+        }
+        // A seat that gave the author work by dm is driving it too. A dm is in the log, so this is
+        // a read of the dm ring rather than a second table that could disagree with it.
+        self.rings.get(DM_ROOM).is_some_and(|ring| {
+            ring.iter().any(|d| {
+                d.to.as_deref() == Some(m.author.as_str())
+                    && (d.author == id || d.author == name)
+            })
+        })
+    }
+
+    // ===== Watches =====
+
+    /// File a watch for `seat`. `Err` is a refusal in the caller's words, and nothing is filed.
+    pub fn add_watch(
+        &mut self,
+        seat: &str,
+        ask: crate::watch::Ask,
+        now_ms: u64,
+    ) -> Result<crate::watch::Watch, String> {
+        let watch = self.watches.add(seat, ask, now_ms)?;
+        self.write(&[Record::Watch {
+            seat: seat.to_string(),
+            watch: watch.clone(),
+        }]);
+        Ok(watch)
+    }
+
+    /// Take one off. `Err` names the ones the seat does keep.
+    pub fn remove_watch(&mut self, seat: &str, name: &str) -> Result<(), String> {
+        self.watches.remove(seat, name)?;
+        self.write(&[Record::Unwatch {
+            seat: seat.to_string(),
+            name: name.trim().to_lowercase(),
+        }]);
+        Ok(())
+    }
+
+    /// A seat's standing watches at `now_ms`, oldest first.
+    pub fn watches_of(&self, seat: &str, now_ms: u64) -> Vec<&crate::watch::Watch> {
+        self.watches.of(seat, now_ms)
+    }
+
+    /// Every seat's standing watches - what the roster draws, so a person can see who is
+    /// listening for what.
+    pub fn all_watches(&self, now_ms: u64) -> Vec<(&str, &crate::watch::Watch)> {
+        self.watches.all(now_ms)
+    }
+
+    /// Which of this seat's watches catch `m`, in the order they were added. `mine` resolves an
+    /// author to *is this the seat itself*, which is the room's business and not this file's.
+    pub fn caught(
+        &self,
+        seat: &str,
+        m: &Message,
+        mine: impl Fn(&str) -> bool,
+        now_ms: u64,
+        meaning: Option<&dyn crate::watch::Meaning>,
+    ) -> Vec<String> {
+        self.watches.caught(seat, m, mine, now_ms, meaning)
+    }
+
+    /// The seat is here: a watch with no `until` starts its life again.
+    pub fn renew_watches(&mut self, seat: &str, now_ms: u64) {
+        if self.watches.renew(seat, now_ms) {
+            let live: Vec<Record> = self
+                .watches
+                .of(seat, now_ms)
+                .into_iter()
+                .map(|w| Record::Watch {
+                    seat: seat.to_string(),
+                    watch: w.clone(),
+                })
+                .collect();
+            if !live.is_empty() {
+                self.write(&live);
+            }
+        }
+    }
+
+    /// Drop what has expired. `true` when the state file must be written again.
+    pub fn prune_watches(&mut self, now_ms: u64) -> bool {
+        if !self.watches.prune(now_ms) {
+            return false;
+        }
+        self.write_state();
+        true
+    }
+
+    /// Record that `driver` started `session`. `true` when this is news or a change.
+    pub fn learn_driver(&mut self, session: &str, driver: &str) -> bool {
+        if session.is_empty() || driver.is_empty() || session == driver {
+            return false;
+        }
+        if self.drivers.get(session).is_some_and(|d| d == driver) {
+            return false;
+        }
+        self.drivers.insert(session.to_string(), driver.to_string());
+        self.write(&[Record::Driver {
+            session: session.to_string(),
+            driver: driver.to_string(),
+        }]);
+        true
+    }
+
+    /// The seat that drives `session`, if the room was told.
+    pub fn driver_of(&self, session: &str) -> Option<&str> {
+        self.drivers.get(session).map(String::as_str)
+    }
+
+    /// Every seat that drives `session`: the one that started it, and any seat that gave it work
+    /// by dm. Read off the dm ring rather than a table kept beside it, so the two cannot disagree.
+    pub fn drivers_of(&self, session: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .drivers
+            .get(session)
+            .into_iter()
+            .cloned()
+            .collect();
+        if let Some(ring) = self.rings.get(DM_ROOM) {
+            for d in ring.iter() {
+                if d.to.as_deref() == Some(session) && !out.contains(&d.author) {
+                    out.push(d.author.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Is `m` a line the seat `id`/`name` drives the author of - the default watch nobody writes.
+    pub fn drives(&self, m: &Message, id: &str, name: &str) -> bool {
+        self.driven(m, id, name)
     }
 
     /// File what the store holds under `name` under the seat `id`: a bridge's cursor was written
@@ -3007,6 +3227,7 @@ mod tests {
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),
+            via: Vec::new(),
         }
     }
 
@@ -3301,6 +3522,7 @@ mod tests {
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),
+            via: Vec::new(),
         };
         let recent = vec![
             msg(11, "the gate is red on lab2x1, step 3 of the build"),
@@ -3392,6 +3614,7 @@ mod tests {
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),
+            via: Vec::new(),
         }
     }
 
@@ -3648,11 +3871,11 @@ mod tests {
         c.arm("s-me");
         say(&mut c, "1", HOST_ROOM, "s-a", Seat::Session, "chatter");
         say(&mut c, "2", HOST_ROOM, "s-a", Seat::Session, "hey @s-me");
-        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::ToMe, 50, |_| true);
+        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::ToMe, 50, 0, None, |_| true);
         assert_eq!((rows.len(), skipped), (1, 1));
         assert_eq!(c.cursor("s-me"), 0, "the inbox moves nothing");
         c.ack("s-me", 2);
-        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::All, 50, |_| true);
+        let (rows, skipped) = c.inbox("s-me", "s-me", None, Attention::All, 50, 0, None, |_| true);
         assert_eq!((rows.len(), skipped), (0, 0));
         assert_eq!(c.ack("s-me", 1), 2, "a cursor never moves back");
         assert_eq!(c.ack("s-me", 99), 2, "nor past the head");
@@ -3705,7 +3928,7 @@ mod tests {
         say(&mut c, "1", HOST_ROOM, "s-a", Seat::Session, "old");
         c.arm("s-new");
         assert_eq!(c.cursor("s-new"), 1);
-        let (rows, _) = c.inbox("s-new", "s-new", None, Attention::All, 50, |_| true);
+        let (rows, _) = c.inbox("s-new", "s-new", None, Attention::All, 50, 0, None, |_| true);
         assert!(rows.is_empty());
     }
 }

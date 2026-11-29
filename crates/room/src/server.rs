@@ -269,6 +269,24 @@ struct Inner {
     /// Has the operator been told that this box's beacons cannot get out? One line per outage, and
     /// a link coming up (or a beacon sending again) is what clears it.
     beacon_cut: AtomicBool,
+    /// The door a MEANING watch is scored through - the box's one embedder, handed in by the
+    /// daemon. `None` is a room that cannot score meaning, and a meaning watch then matches
+    /// nothing - said once when the watch is added rather than silently. Memory only, and never
+    /// held across a chat lock: a model call under it would stop every room on the box.
+    meaning: Mutex<Option<std::sync::Arc<dyn crate::watch::Meaning>>>,
+    /// The open burst of each `(seat, watch)`: one wake per watch per [`crate::watch::FOLD_MS`],
+    /// and every match inside the window folded into that one wake with its count. Memory only - a
+    /// restart begins no burst.
+    bursts: Mutex<BTreeMap<(String, String), Burst>>,
+}
+
+/// One watch's open wake window: when it started ringing, the `seq` it rang for, and how many
+/// matches have been folded into it since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Burst {
+    started_ms: u64,
+    seq: u64,
+    count: u32,
 }
 
 /// How long a session was out of earshot, and how much it missed while it was - see
@@ -438,6 +456,8 @@ impl Server {
                 seat_host: Mutex::new(crate::id::seat_host(
                     path.parent().unwrap_or(std::path::Path::new(".")),
                 )),
+                meaning: Mutex::new(None),
+                bursts: Mutex::new(BTreeMap::new()),
             }),
         };
         if inherited {
@@ -893,6 +913,24 @@ impl Server {
             );
         }
         rows.into_values().collect()
+    }
+
+    /// The door a MEANING watch is scored through: the box's one embedder, or whatever else can
+    /// say how alike two texts are. Without it a meaning watch is filed and matches nothing, and
+    /// the answer to the `add` says so - a watch that silently never fires is worse than a refusal.
+    pub fn with_meaning(&self, door: std::sync::Arc<dyn crate::watch::Meaning>) -> &Self {
+        *self.inner.meaning.lock().expect("the meaning lock") = Some(door);
+        self
+    }
+
+    /// The door, cloned out of its lock: a scoring call is a model call and is never made while
+    /// another lock is held.
+    fn meaning(&self) -> Option<std::sync::Arc<dyn crate::watch::Meaning>> {
+        self.inner
+            .meaning
+            .lock()
+            .expect("the meaning lock")
+            .clone()
     }
 
     /// Keep chat in `path`: load what it holds and append from now on. Call before the first
@@ -1499,7 +1537,21 @@ impl Server {
         // and a settle that has been kept long enough goes.
         self.sweep_asks(now);
         self.sweep_claims(now);
+        self.sweep_watches(now);
         all
+    }
+
+    /// The watches' half of the clock: an expired watch goes, and a burst window that is over is
+    /// closed so the next match rings fresh. The second half is what keeps the burst map from
+    /// holding a name for ever on a box where the watch was removed from another connection.
+    fn sweep_watches(&self, now: u64) {
+        let mut chat = self.inner.chat.lock().expect("the chat lock");
+        chat.prune_watches(now);
+        self.inner
+            .bursts
+            .lock()
+            .expect("the bursts lock")
+            .retain(|_, b| now.saturating_sub(b.started_ms) < crate::watch::FOLD_MS);
     }
 
     /// The ask half of the clock: note every absent end of an open ask, and drop settled asks past
@@ -2391,6 +2443,7 @@ impl Server {
                     refs: Vec::new(),
                     attachments: Vec::new(),
                     text,
+                    via: Vec::new(),
                 },
             });
         }
@@ -2660,6 +2713,7 @@ impl Server {
             project: queue_seat_project(id).unwrap_or_default().to_string(),
             label: "queue seat".to_string(),
             seat: None,
+            watches: Vec::new(),
         };
         {
             let rooms = self.inner.rooms.lock().expect("the rooms lock");
@@ -3014,6 +3068,7 @@ impl Server {
                             project: project.clone(),
                             label: m.label.clone(),
                             seat: None,
+                            watches: Vec::new(),
                         },
                     );
                 }
@@ -3037,6 +3092,7 @@ impl Server {
                 project: key.unwrap_or("").to_string(),
                 label: "guest".to_string(),
                 seat: None,
+                watches: Vec::new(),
             });
         }
         for c in self.conn_list() {
@@ -3062,6 +3118,7 @@ impl Server {
                 project: c.project.clone(),
                 label: String::new(),
                 seat: None,
+                watches: Vec::new(),
             });
             row.connected = true;
             row.kind = c.seat;
@@ -3110,6 +3167,7 @@ impl Server {
                         project: here.unwrap_or_default(),
                         label: seat.line(),
                         seat: None,
+                        watches: Vec::new(),
                     },
                 );
             }
@@ -3139,8 +3197,27 @@ impl Server {
     pub fn roster_of(&self, room: &str) -> Vec<chat::Presence> {
         let now = now_ms();
         let mut rows = self.roster_rows(room);
-        for row in rows.iter_mut().filter(|r| r.kind == Seat::Session) {
-            row.seat = Some(self.seat_view(&row.id, row.connected, now));
+        // Who is listening for what: a watch is the seat's own rule, and a person reading the
+        // roster is the one who has to be able to see it - otherwise the room is full of seats
+        // woken by traffic nobody can account for.
+        let watches: BTreeMap<String, Vec<String>> = {
+            let chat = self.inner.chat.lock().expect("the chat lock");
+            let mut by_seat: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for (seat, watch) in chat.all_watches(now) {
+                by_seat
+                    .entry(seat.to_string())
+                    .or_default()
+                    .push(crate::watch::line(watch));
+            }
+            by_seat
+        };
+        for row in rows.iter_mut() {
+            if row.kind == Seat::Session {
+                row.seat = Some(self.seat_view(&row.id, row.connected, now));
+            }
+            if let Some(lines) = watches.get(&self.principal_of(&row.id)) {
+                row.watches = lines.clone();
+            }
         }
         rows
     }
@@ -3927,6 +4004,7 @@ impl Server {
             } => {
                 let handles = self.handles();
                 let id = self.principal_of(name);
+                let meaning = self.meaning();
                 let chat = self.inner.chat.lock().expect("the chat lock");
                 let (rows, skipped) = chat.inbox(
                     &id,
@@ -3934,6 +4012,8 @@ impl Server {
                     self.family(name).as_deref(),
                     *attention,
                     limit.map_or(chat::MAX_READ, |n| n as usize),
+                    now,
+                    meaning.as_deref(),
                     |m| after.is_none_or(|a| m.seq > a) && self.visible(name, seat, project, m),
                 );
                 Response::Inbox {
@@ -4024,6 +4104,68 @@ impl Server {
                 }
             }
             Request::Nick { id, nick } => self.take_nick(project, seat, name, id, nick, now),
+            // A seat's standing rule. The seat is the caller's own: a watch is filed under the id
+            // its cursor, its asks and its mail are filed under, so a bridge that reconnects under
+            // a new handle keeps listening for the same thing.
+            Request::Watch { verb, name: asked, watch } => {
+                let who = self.principal_of(name);
+                let mut chat = self.inner.chat.lock().expect("the chat lock");
+                let note = match verb.trim().to_lowercase().as_str() {
+                    "add" => {
+                        let Some(ask) = watch.clone() else {
+                            return refuse(None, crate::Refused::Watch {
+                                why: "`add` needs the watch: name, and what it `match`es".into(),
+                            });
+                        };
+                        match chat.add_watch(&who, ask, now) {
+                            Ok(filed) => {
+                                let mut note = format!("added `{}`", filed.name);
+                                if matches!(filed.matcher, crate::watch::Matcher::Meaning { .. })
+                                    && self.meaning().is_none()
+                                {
+                                    note.push_str(
+                                        " - this box has no second similarity tier, so it will \
+                                         match nothing until one is configured (`[embeddings]`)",
+                                    );
+                                }
+                                note
+                            }
+                            Err(why) => return refuse(None, crate::Refused::Watch { why }),
+                        }
+                    }
+                    "remove" => match chat.remove_watch(&who, asked) {
+                        Ok(()) => {
+                            self.inner
+                                .bursts
+                                .lock()
+                                .expect("the bursts lock")
+                                .retain(|(s, _), _| s != &who);
+                            format!("removed `{}`", asked.trim().to_lowercase())
+                        }
+                        Err(why) => return refuse(None, crate::Refused::Watch { why }),
+                    },
+                    "list" => String::new(),
+                    other => {
+                        return refuse(
+                            None,
+                            crate::Refused::Watch {
+                                why: format!(
+                                    "`{other}` is not a watch verb: `add`, `list` or `remove`"
+                                ),
+                            },
+                        );
+                    }
+                };
+                let rows: Vec<crate::watch::Row> = chat
+                    .watches_of(&who, now)
+                    .into_iter()
+                    .map(|w| crate::watch::Row {
+                        name: w.name.clone(),
+                        line: crate::watch::line(w),
+                    })
+                    .collect();
+                Response::Watches { rows, note }
+            }
             Request::Signals => Response::Signals {
                 card: self.scorecard(),
             },
@@ -4946,13 +5088,38 @@ impl Server {
     fn deliver(&self, message: &chat::Message, now: u64) {
         self.note_message(message, now);
         self.note_dm(message);
-        let answered = message.thread.and_then(|t| {
+        // Who DRIVES the author, from the one place the room was told it: the project's tree, where
+        // a session hangs from the seat that started it. Learned once and kept, because the driver
+        // is usually away exactly when the child speaks.
+        if let Some(parent) = self.tree_parent_of(&message.author) {
             self.inner
                 .chat
                 .lock()
                 .expect("the chat lock")
-                .author_of(&message.room, t)
-        });
+                .learn_driver(&message.author, &parent);
+        }
+        let (answered, caught, driven) = {
+            let chat = self.inner.chat.lock().expect("the chat lock");
+            let answered = message.thread.and_then(|t| chat.author_of(&message.room, t));
+            // Every seat's every watch, once for the message and not once per connection: a seat
+            // with a bridge and a waiter is two connections and one rule. The room's own answer to
+            // *is this author that seat* is `same_seat`, which is why the predicate is handed in.
+            let mut caught: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            let meaning = self.meaning();
+            for (seat, watch) in chat.all_watches(now) {
+                let seat = seat.to_string();
+                if watch.matches(
+                    message,
+                    |author| self.same_seat(author, &seat),
+                    now,
+                    meaning.as_deref(),
+                ) {
+                    caught.entry(seat).or_default().push(watch.name.clone());
+                }
+            }
+            let driven = self.driven_seats(&chat, message);
+            (answered, caught, driven)
+        };
         let mut here: BTreeSet<String> = BTreeSet::new();
         let handles = self.handles();
         // A blocker is the operator's business whoever it names: a session that is stopped is the
@@ -4965,12 +5132,30 @@ impl Server {
                 continue;
             }
             let family = c.family.as_deref();
+            let names_you = message.names(name)
+                || family.is_some_and(|f| message.names(f) || answered.as_deref() == Some(f))
+                || answered.as_deref() == Some(name)
+                || (blocked && c.seat == Seat::Operator);
+            // What the seat's own rules add, in the clause a header prints. A caught message is NOT
+            // a wake by itself: one wake per watch per [`crate::watch::FOLD_MS`], and the ones
+            // inside the window carry the count of what was folded into it.
+            let mut via: Vec<String> = Vec::new();
+            let mut rings = false;
+            let seat = self.principal_of(name);
+            let mut mine = caught.get(&seat).cloned().unwrap_or_default();
+            if driven.contains(&seat) {
+                mine.push(chat::DRIVER.to_string());
+            }
+            for watch in mine {
+                let (rings_here, clause) = self.fold_wake(&seat, &watch, message.seq, now);
+                via.push(clause);
+                rings |= rings_here;
+            }
+            let mut pushed = message.clone();
+            pushed.via = via;
             let took = c.send(Response::Chat {
-                names_you: message.names(name)
-                    || family.is_some_and(|f| message.names(f) || answered.as_deref() == Some(f))
-                    || answered.as_deref() == Some(name)
-                    || (blocked && c.seat == Seat::Operator),
-                message: self.shown(message.clone(), &handles),
+                names_you: names_you || rings,
+                message: self.shown(pushed, &handles),
             });
             // A session's daemon marks what its model took, with `Ack`: a push it dropped, or held
             // across its own restart, was not seen, and the join digest must still tell it. An
@@ -4990,6 +5175,86 @@ impl Server {
         // kept for it and delivered when it next connects, and its inbox cursor counts it unread.
         self.remember_for_absent(message, &here);
         self.gc_blobs(now);
+    }
+
+    /// The session `session` hangs from, as the daemon described the project's tree: a session
+    /// started by a seat hangs from the seat's own session, and a subagent from its parent. `None`
+    /// for a top-level session nothing described.
+    fn tree_parent_of(&self, session: &str) -> Option<String> {
+        let rooms = self.inner.rooms.lock().expect("the rooms lock");
+        rooms
+            .values()
+            .flat_map(|r| r.members())
+            .find(|m| m.session == session)
+            .and_then(|m| m.parent.clone())
+    }
+
+    /// The seats that DRIVE `message`'s author - its parent, or a seat that gave it work by dm -
+    /// when nobody was told. The default watch: a session's unaddressed post is the one its driver
+    /// has to hear, and it is why the serenedb seat's three retriage lines woke nobody.
+    fn driven_seats(&self, chat: &Chat, message: &chat::Message) -> BTreeSet<String> {
+        if message.to.is_some()
+            || !chat::mentions(&message.text).is_empty()
+            || message.author == chat::OPERATOR
+        {
+            return BTreeSet::new();
+        }
+        match chat.driver_of(&message.author) {
+            Some(_) => chat
+                .drivers_of(&message.author)
+                .into_iter()
+                .map(|d| self.principal_of(&d))
+                .collect(),
+            None => BTreeSet::new(),
+        }
+    }
+
+    /// Take `(seat, watch)`'s wake for `seq` at `now`, and the clause a delivered header prints.
+    /// `true` when this message RINGS: one wake per watch per [`crate::watch::FOLD_MS`], and a
+    /// match inside the window is folded into it - `false`, with the count so far - so ten matches
+    /// inside one window are one wake and nine cheap lines that say how many they are part of.
+    fn fold_wake(&self, seat: &str, watch: &str, seq: u64, now: u64) -> (bool, String) {
+        let mut bursts = self.inner.bursts.lock().expect("the bursts lock");
+        let key = (seat.to_string(), watch.to_string());
+        match bursts.get(&key).copied() {
+            Some(open) if now.saturating_sub(open.started_ms) < crate::watch::FOLD_MS => {
+                let count = open.count.saturating_add(1);
+                bursts.insert(
+                    key,
+                    Burst {
+                        count,
+                        ..open
+                    },
+                );
+                (false, format!("{watch} ({count} in this burst)"))
+            }
+            // The window is over: this match rings, and says how much the last one folded.
+            Some(open) => {
+                bursts.insert(
+                    key,
+                    Burst {
+                        started_ms: now,
+                        seq,
+                        count: 1,
+                    },
+                );
+                match open.count.saturating_sub(1) {
+                    0 => (true, watch.to_string()),
+                    folded => (true, format!("{watch} ({folded} since #{})", open.seq)),
+                }
+            }
+            None => {
+                bursts.insert(
+                    key,
+                    Burst {
+                        started_ms: now,
+                        seq,
+                        count: 1,
+                    },
+                );
+                (true, watch.to_string())
+            }
+        }
     }
 
     // ===== Asks =====
@@ -5908,6 +6173,14 @@ impl Server {
                     // A store written before cursors were keyed by the seat holds this bridge's
                     // handle: the handle is the seat that is connecting now, so its cursor moves.
                     chat.adopt(&speaker.session, &principal);
+                    // The seat is HERE, so a watch with no `until` starts its life again - that is
+                    // what *the session's life* is measured from.
+                    chat.renew_watches(&principal, now_ms());
+                    // And a session that arrived declaring its parent tells the room who drives it:
+                    // its unaddressed posts are the ones that must reach the seat that started it.
+                    if let Some(parent) = speaker.parent.clone() {
+                        chat.learn_driver(&speaker.session, &parent);
+                    }
                 }
                 // What the bound in `principal_refusal` is counted over: the names this room has a
                 // cursor for. A name is added once and never twice, so the count is principals.
@@ -6423,6 +6696,7 @@ fn is_chat_frame(frame: &Request) -> bool {
             | Request::Leave { .. }
             | Request::ArchiveRoom { .. }
             | Request::UnarchiveRoom { .. }
+            | Request::Watch { .. }
     )
 }
 
