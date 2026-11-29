@@ -30,17 +30,31 @@ pub fn query(plan: &[TodoItem]) -> String {
 
 /// One score per item, blended, from the second tier - and `None` when there is no tier or no plan,
 /// which is every case in which the age-based plan stands.
+///
+/// `upto` is where the caller's plan already decides the verbatim region begins. [`keep`] only ever
+/// moves that boundary EARLIER, so a score at or past it is never read. What is left is one forward
+/// pass per summarisable item, and that is the whole of the CPU a compaction spends before its
+/// provider call: neither the newest verbatim tail nor a row with no prose is scored. The returned
+/// vector is still `items.len()` long, with zero past `upto`, so no caller can tell the shapes apart.
 pub fn scores(
     items: &[TranscriptItem],
     plan: &[TodoItem],
     tier: Option<&Tier>,
+    upto: usize,
 ) -> Option<Vec<f64>> {
     let query = query(plan);
     if query.trim().is_empty() || items.is_empty() {
         return None;
     }
     let tier = tier?;
-    let docs = keys(items);
+    // The old half, and no more: `keep` cannot reach past where the plan starts. Zero is a caller
+    // whose plans keep nothing verbatim - a local model, or a history that fits - where no score is
+    // read at all, and not even the query is worth embedding.
+    let upto = upto.min(items.len());
+    if upto == 0 {
+        return Some(vec![0.0; items.len()]);
+    }
+    let docs = keys(&items[..upto]);
     let corpus = Corpus::of_texts(&docs);
     // A fill that cannot answer empties the tier, so what is left is the words: the plan is not
     // moved by a meaning the box could not make.
@@ -48,7 +62,7 @@ pub fn scores(
     let mut out = vec![0.0; items.len()];
     for (path, score) in corpus.ranked_with(&query, docs.len(), Some(tier)) {
         if let Some(i) = path.to_str().and_then(|s| s.parse::<usize>().ok())
-            && i < out.len()
+            && i < upto
         {
             out[i] = score;
         }
@@ -147,11 +161,19 @@ pub fn text_of(item: &TranscriptItem) -> String {
 }
 
 /// The corpus keys, which are the item indices: a score comes back as the item it belongs to.
+///
+/// An item with no prose is left out. Its terms are none, its vector is the same vector for every
+/// such row - a segment mark or an offer can only be ranked as relevant by accident - and it costs a
+/// forward pass each. In a tool-heavy history those rows are a large share of the items and none of
+/// them can ever be a keep.
 pub fn keys(items: &[TranscriptItem]) -> Vec<(PathBuf, String)> {
     items
         .iter()
         .enumerate()
-        .map(|(i, item)| (PathBuf::from(format!("{i}")), text_of(item)))
+        .filter_map(|(i, item)| {
+            let text = text_of(item);
+            (!text.trim().is_empty()).then(|| (PathBuf::from(format!("{i}")), text))
+        })
         .collect()
 }
 

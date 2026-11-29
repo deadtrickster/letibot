@@ -54,7 +54,10 @@ impl Marks {
 
     /// Nothing is known, so this session's requests are the ones a fresh session sends.
     pub fn is_empty(&self) -> bool {
-        self.pictures.is_empty() && self.models.is_empty() && self.documents.is_empty() && self.caps.is_empty()
+        self.pictures.is_empty()
+            && self.models.is_empty()
+            && self.documents.is_empty()
+            && self.caps.is_empty()
     }
 
     /// The most pictures this session has learned `key` will take, `None` until one has been answered.
@@ -321,7 +324,10 @@ mod tests {
         // A row written before ceilings existed reads as none of them, not as unreadable.
         let older: Marks = serde_json::from_str(r#"{"pictures":[],"models":[]}"#).unwrap();
         assert!(older.caps().is_empty());
-        assert!(older.is_empty(), "a ceiling is knowledge, and none is empty");
+        assert!(
+            older.is_empty(),
+            "a ceiling is knowledge, and none is empty"
+        );
     }
 
     /// A ceiling is the SMALLEST count a refusal left behind: a later turn that carried fewer
@@ -331,7 +337,10 @@ mod tests {
     fn a_ceiling_only_ever_comes_down() {
         let mut m = Marks::new();
         assert!(m.mark_cap("glm/glm-5.4", 25));
-        assert!(!m.mark_cap("glm/glm-5.4", 40), "a bigger number is not news");
+        assert!(
+            !m.mark_cap("glm/glm-5.4", 40),
+            "a bigger number is not news"
+        );
         assert_eq!(m.cap_of("glm/glm-5.4"), Some(25));
         assert!(m.mark_cap("glm/glm-5.4", 12));
         assert_eq!(m.cap_of("glm/glm-5.4"), Some(12));

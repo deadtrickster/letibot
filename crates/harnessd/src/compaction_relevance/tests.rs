@@ -32,6 +32,93 @@ fn answered(text: &str) -> TranscriptItem {
     }
 }
 
+/// The CPU a compaction spends with no provider call in it is one embedding per item, and `keep`
+/// can only read scores BEFORE the plan's own start. Measured on the embedder's own census: the
+/// whole history is what went to the engine before this bound, and the old half is what goes now.
+#[test]
+fn only_the_items_a_keep_could_read_are_embedded() {
+    let (items, tokens) = history();
+    let plan = vec![row("alpha beta gamma delta")];
+    let (_m, _d, embedder) = fixture::model("bounded");
+    let tier = Tier::over(Arc::clone(&embedder));
+    // The plan's own start: the newest exchange. Nothing at or past it can be moved earlier.
+    let from = 6;
+    let before = embedder.spent();
+    let scored = scores(&items, &plan, Some(&tier), from).expect("scores");
+    let spent = embedder.spent();
+    assert_eq!(
+        spent.embedded - before.embedded,
+        from as u64,
+        "the engine was asked about {} of {} items: {spent:?}",
+        spent.embedded - before.embedded,
+        items.len()
+    );
+    assert_eq!(
+        spent.lookups - before.lookups,
+        from as u64,
+        "a cache lookup per document is the other half of the cost: {spent:?}"
+    );
+    // The answer still has one score per item, so `keep` reads the same shape: zero past the bound,
+    // and the exchange at the bound keeps its own (never-read) zero.
+    assert_eq!(scored.len(), items.len());
+    assert!(scored[from..].iter().all(|s| *s == 0.0));
+    // And the bound changes no DECISION: the same plan from the whole history scored calls the
+    // boundary in the same place, which is the property a cheaper corpus must keep.
+    let whole = scores(&items, &plan, Some(&tier), items.len()).expect("scores");
+    assert_eq!(keep(&items, &tokens, from, 600, &scored), 6);
+    assert_eq!(
+        keep(&items, &tokens, from, 600, &scored),
+        keep(&items, &tokens, from, 600, &whole),
+        "the bounded corpus moved the boundary somewhere the whole one did not"
+    );
+    // The exchange about the plan leads the one about something else, bounded or not.
+    assert!(scored[0] >= FLOOR, "{} of 1.00 is not a keep", scored[0]);
+    assert!(scored[2] < FLOOR, "{} is not silence", scored[2]);
+}
+
+/// An item with no prose - a segment mark, an offer, an assistant row that only called a tool - is
+/// not a document. It cannot be a keep, and it was a forward pass each.
+#[test]
+fn an_item_with_no_prose_is_not_embedded() {
+    let items = vec![
+        user("alpha beta"),
+        answered("one"),
+        TranscriptItem::SegmentMark {
+            segment_id: "seg-1".into(),
+            label: "".into(),
+            kind: "mark".into(),
+            edge: letibot_transcript::SegmentEdge::Open,
+        },
+        answered(""),
+        user("the newest question"),
+    ];
+    // Two rows carry no text; the other three do.
+    assert!(text_of(&items[2]).is_empty());
+    assert!(text_of(&items[3]).is_empty());
+    assert_eq!(keys(&items).len(), 3);
+    // And the indices are still the ITEMS': a score comes back against the item it belongs to.
+    let paths: Vec<String> = keys(&items)
+        .iter()
+        .map(|(p, _)| p.display().to_string())
+        .collect();
+    assert_eq!(paths, vec!["0", "1", "4"]);
+
+    let plan = vec![row("alpha beta gamma delta")];
+    let (_m, _d, embedder) = fixture::model("noprose");
+    let tier = Tier::over(Arc::clone(&embedder));
+    let before = embedder.spent();
+    let scored = scores(&items, &plan, Some(&tier), items.len()).expect("scores");
+    let spent = embedder.spent();
+    assert_eq!(
+        spent.embedded - before.embedded,
+        3,
+        "{} items, 3 with prose: {spent:?}",
+        items.len()
+    );
+    assert_eq!(scored.len(), items.len());
+    assert_eq!(scored[2], 0.0, "a segment mark has no score to move a keep");
+}
+
 /// Four exchanges of two items each, a hundred tokens apiece, and the newest exchange is where the
 /// age-based plan starts: `from = 6` of eight.
 fn history() -> (Vec<TranscriptItem>, Vec<u64>) {
@@ -95,11 +182,11 @@ fn the_room_bounds_what_is_kept() {
 fn mode_off_computes_no_scores() {
     let (items, _) = history();
     let plan = vec![row("alpha beta gamma delta")];
-    assert!(scores(&items, &plan, None).is_none());
+    assert!(scores(&items, &plan, None, items.len()).is_none());
     // And a session with no plan has nothing to be relevant to.
     let (_m, _d, embedder) = fixture::model("noplan");
     let tier = Tier::over(Arc::clone(&embedder));
-    assert!(scores(&items, &[], Some(&tier)).is_none());
+    assert!(scores(&items, &[], Some(&tier), items.len()).is_none());
 }
 
 /// With a tier the scores are per item, and the item about the plan leads: this is the number the
@@ -110,7 +197,7 @@ fn the_plan_scores_each_item() {
     let plan = vec![row("alpha beta gamma delta")];
     let (_m, _d, embedder) = fixture::model("scores");
     let tier = Tier::over(Arc::clone(&embedder));
-    let scored = scores(&items, &plan, Some(&tier)).expect("scores");
+    let scored = scores(&items, &plan, Some(&tier), items.len()).expect("scores");
     assert_eq!(scored.len(), items.len(), "{scored:?}");
     assert!(
         scored[0] > scored[2],
@@ -144,4 +231,22 @@ fn an_item_is_scored_on_its_own_text() {
         .len(),
         ITEM_CHARS
     );
+}
+
+/// A caller whose plans keep nothing verbatim - the local path, where a tail would compete with the
+/// KV pressure that called the compaction - asks for no scores at all, so not even the query is
+/// embedded. `Some` of zeros, because `None` would mean "there is no relevance pass"; the two are
+/// the same to a `keep` that is never called, and only one of them costs nothing.
+#[test]
+fn a_plan_that_keeps_nothing_embeds_nothing() {
+    let (items, _) = history();
+    let plan = vec![row("alpha beta gamma delta")];
+    let (_m, _d, embedder) = fixture::model("nothing");
+    let tier = Tier::over(Arc::clone(&embedder));
+    let before = embedder.spent();
+    let scored = scores(&items, &plan, Some(&tier), 0).expect("scores");
+    let spent = embedder.spent();
+    assert_eq!(spent.embedded, before.embedded, "a forward pass: {spent:?}");
+    assert_eq!(spent.lookups, before.lookups, "a lookup: {spent:?}");
+    assert_eq!(scored, vec![0.0; items.len()]);
 }

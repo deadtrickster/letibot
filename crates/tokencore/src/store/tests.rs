@@ -5271,3 +5271,223 @@ mod names {
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 }
+
+/// The operator's box, as a number: a daemon with **516 sessions**. A listing over it is what the
+/// head's list and the panes ask for every couple of seconds, and what the store's one connection is
+/// held by while they do - so it is bounded here, and the number is printed because a bound nobody
+/// measured is a guess. On this Mac, a set of 516 sessions with 400 rows each (an 857 MB project
+/// file) listed in 12-16 ms; 2000 sessions of 20 rows in one file in 26 ms. The bound is far above
+/// both: it exists to catch a return to per-row work, not to hold a busy box to a millisecond.
+#[test]
+fn a_listing_over_five_hundred_sessions_answers_in_the_time_a_list_should() {
+    let dir = std::env::temp_dir().join(format!("letibot-516-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = set_of(&dir, 516, 40);
+    // Warm: the first listing is the store's own open and its page reads.
+    let rows = s.list_sessions().unwrap();
+    assert_eq!(rows.len(), 516);
+    let t = std::time::Instant::now();
+    for _ in 0..3 {
+        let rows = s.list_sessions().unwrap();
+        assert_eq!(rows.len(), 516);
+    }
+    let each = t.elapsed().as_millis() / 3;
+    eprintln!("list_sessions(516 sessions x 40 rows): {each} ms each");
+    assert!(
+        each < 400,
+        "a listing over 516 sessions took {each} ms; it measured 12-16 ms at 516 x 400 rows"
+    );
+    // And it is still one statement per page of ids rather than one per session: a batch that never
+    // ran would leave every row's history columns as the index has them, which is zero rows.
+    assert!(
+        rows.iter().all(|r| r.items == 40),
+        "every row's history came from its project file"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Finding 12's rule, said as a test: a listing is the sessions that are IN the list, and
+/// `archived_ms IS NULL` is what that means. An archived session is not drawn, is still reachable by
+/// the caller that asks for it (`--archived` is `Archived::Any`, `--archived-only` is `Yes`), and
+/// nothing is deleted - the row, its transcript and its history keep answering.
+#[test]
+fn a_listing_leaves_archived_sessions_out_and_the_cli_filter_puts_them_back() {
+    let s = store();
+    let p = prefix();
+    let prefix_id = s.put_stable_prefix(&p).unwrap();
+    for id in ["s-live", "s-old", "s-ancient"] {
+        s.put_session(&SessionRecord {
+            id: id.into(),
+            title: None,
+            model_id: "qwen".into(),
+            dialect_sha: p.dialect_sha.clone(),
+            workspace_root: "/w".into(),
+            owner: "o".into(),
+            role: None,
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .unwrap();
+        s.put_transcript(&format!("tr-{id}"), id, &prefix_id)
+            .unwrap();
+    }
+    for id in ["s-old", "s-ancient"] {
+        s.set_archived(id, true, Some("settled")).unwrap();
+    }
+    let listed = |a: Archived| -> Vec<String> {
+        let mut ids: Vec<String> = s
+            .list_sessions_archived(a)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        listed(Archived::No),
+        vec!["s-live"],
+        "the default is the list itself"
+    );
+    assert_eq!(
+        listed(Archived::Yes),
+        vec!["s-ancient", "s-old"],
+        "--archived-only"
+    );
+    assert_eq!(
+        listed(Archived::Any),
+        vec!["s-ancient", "s-live", "s-old"],
+        "--archived puts them back in the list"
+    );
+    // Out of the list, never out of reach: the row still answers, history and all.
+    let one = s
+        .session("s-old")
+        .unwrap()
+        .expect("an archived session is readable");
+    assert!(one.archived_ms.is_some(), "the row keeps when it went");
+    assert_eq!(one.archived_reason.as_deref(), Some("settled"));
+    assert_eq!(one.transcript_id.as_deref(), Some("tr-s-old"));
+}
+
+/// The store's side of a daemon with many sessions: a session's own open processes are ITS rows, and
+/// `open_processes` - the supervisor's question - is every session's. A read that costs the store per
+/// session is a daemon that reads n² rows a tick, which is what a session-held read must not be.
+#[test]
+fn a_sessions_open_processes_are_its_own_rows_and_not_the_stores() {
+    let s = store();
+    let (_tr, prefix_id) = seeded(&s);
+    let mut all = 0usize;
+    for i in 0..40 {
+        let id = format!("s-{i}");
+        s.put_session(&SessionRecord {
+            id: id.clone(),
+            title: None,
+            model_id: "qwen".into(),
+            dialect_sha: "d".into(),
+            workspace_root: "/w".into(),
+            owner: "o".into(),
+            role: None,
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .unwrap();
+        s.put_transcript(&format!("hist-{i}"), &id, &prefix_id)
+            .unwrap();
+        for handle in ["j1", "j2"] {
+            let mut p = ProcessRecord::starting(id.clone(), handle, None, 900 + i as u32);
+            p.state = ProcState::Running;
+            s.put_process(&p).unwrap();
+            all += 1;
+        }
+    }
+    // One session that ended its job: an ended row is not open, and neither read reports it.
+    let mut done = ProcessRecord::starting("s-1", "j9", None, 5);
+    done.state = ProcState::Done;
+    s.put_process(&done).unwrap();
+
+    let whole = s.open_processes().unwrap();
+    assert_eq!(
+        whole.len(),
+        all,
+        "the supervisor's read is every session's rows"
+    );
+    let mine = s.open_processes_of("s-7").unwrap();
+    assert_eq!(mine.len(), 2, "one session's read is two rows, not {all}");
+    assert!(mine.iter().all(|p| p.session == "s-7"));
+    assert!(s.open_processes_of("nobody").unwrap().is_empty());
+}
+
+/// A page of ids is ONE statement: 600 sessions in a set cross three [`HISTORY_BATCH`] pages, and
+/// the row at the far side of a page break is filled from its own history - the mistake a batched
+/// read makes is pairing a page's answer with another page's rows.
+#[test]
+fn a_history_batch_fills_every_row_of_its_page() {
+    let dir = std::env::temp_dir().join(format!("letibot-batch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = set_of(&dir, 600, 3);
+    const { assert!(HISTORY_BATCH < 600, "the fixture must cross a page break") };
+    let rows = s.list_sessions().unwrap();
+    assert_eq!(rows.len(), 600);
+    for r in &rows {
+        assert_eq!(r.items, 3, "{} was not filled from its own history", r.id);
+        assert_eq!(
+            r.transcript_id.as_deref(),
+            Some(format!("tr-{}", r.id.trim_start_matches("sess-")).as_str()),
+            "{} names another session's transcript",
+            r.id
+        );
+    }
+    // Every page is covered: the first row of the second page and the last of the third.
+    for id in ["sess-0", "sess-255", "sess-256", "sess-599"] {
+        let one = s.session(id).unwrap().unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(one.items, 3, "{id} was left as the index had it");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `n` sessions of `items` rows each in a SPLIT SET, which is the shape this box's daemon has:
+/// an index file and one project file per project, so a listing fills four columns per row from
+/// the project file with one query each.
+fn set_of(dir: &std::path::Path, n: usize, items: u32) -> Store {
+    let s = Store::open_set(dir, "42ce9f1aae08").unwrap();
+    let p = prefix();
+    let prefix_id = s.put_stable_prefix(&p).unwrap();
+    let text = "y".repeat(2000);
+    for i in 0..n {
+        let id = format!("sess-{i}");
+        s.put_session(&SessionRecord {
+            id: id.clone(),
+            title: None,
+            model_id: "qwen".into(),
+            dialect_sha: p.dialect_sha.clone(),
+            workspace_root: format!("/w/{}", i % 7),
+            owner: "o".into(),
+            role: None,
+            approvers: vec![],
+            parent_session_id: (i > 0 && i % 10 == 0).then(|| "sess-0".to_string()),
+        })
+        .unwrap();
+        let tr = format!("tr-{i}");
+        s.put_transcript(&tr, &id, &prefix_id).unwrap();
+        let mut ledger = TokenLedger::new(&tr, &p.tokens).unwrap();
+        let item = TranscriptItem::Assistant {
+            text: text.clone(),
+            tool_calls: vec![],
+            truncated: false,
+        };
+        let mut rows = Vec::new();
+        for seq in 0..items {
+            let toks = vec![seq + 1; 32];
+            let row = ledger
+                .append(&format!("it-{i}-{seq}"), &toks)
+                .unwrap()
+                .clone();
+            rows.push((row, toks));
+        }
+        s.append_items(&tr, 0, rows.iter().map(|(r, t)| (&item, r, t.as_slice())))
+            .unwrap();
+    }
+    s
+}
