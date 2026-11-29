@@ -119,11 +119,9 @@ fn dispatch(link: &dyn RoomLink, args: &Value) -> Result<String, String> {
     }
     if verb == "add" {
         let Some(of) = args.get("match") else {
-            return Err(
-                "`add` needs a `match`: a substring, `{\"regex\": …}` or \
+            return Err("`add` needs a `match`: a substring, `{\"regex\": …}` or \
                  `{\"like\": …, \"threshold\": …}` - nothing was filed"
-                    .to_string(),
-            );
+                .to_string());
         };
         if !matches!(of, Value::String(_) | Value::Object(_)) {
             return Err(
@@ -202,7 +200,10 @@ mod tests {
 
         let (out, seen) = invoke(&rec, json!({"verb": "list"}));
         assert!(out.is_ok(), "{out:?}");
-        assert_eq!(seen.last().expect("a call")["args"], json!({"verb": "list"}));
+        assert_eq!(
+            seen.last().expect("a call")["args"],
+            json!({"verb": "list"})
+        );
 
         let (out, seen) = invoke(&rec, json!({"verb": "remove", "name": "serenedb"}));
         assert!(out.is_ok(), "{out:?}");
@@ -240,7 +241,10 @@ mod tests {
             "4 KiB",
             "while this seat does",
         ] {
-            assert!(s.description.contains(said), "the schema does not say `{said}`");
+            assert!(
+                s.description.contains(said),
+                "the schema does not say `{said}`"
+            );
         }
     }
 

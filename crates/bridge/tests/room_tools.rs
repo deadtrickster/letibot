@@ -591,7 +591,11 @@ fn the_tools_round_trip_against_a_coordinator() {
             .unwrap_err()
             .contains("nothing was filed")
     );
-    assert_eq!(fake.frames("watch").len(), 1, "a refused add still went out");
+    assert_eq!(
+        fake.frames("watch").len(),
+        1,
+        "a refused add still went out"
+    );
     // One connection for all of it.
     assert_eq!(fake.frames("hello").len(), 1);
 }

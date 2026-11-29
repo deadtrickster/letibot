@@ -184,7 +184,10 @@ fn a_regex_watch_wakes_on_an_unaddressed_message_and_not_on_a_non_matching_one()
     assert_eq!(woke[0].via, vec!["serenedb".to_string()]);
     let line = woke[0].delivered(true, 600);
     assert!(line.contains("watch: serenedb"), "{line}");
-    assert!(!line.contains("passing by"), "a watched line is not passing: {line}");
+    assert!(
+        !line.contains("passing by"),
+        "a watched line is not passing: {line}"
+    );
     // And the same message arrives through the seat's one cursor, under `to_me`.
     let rows = watcher.inbox(chat::Attention::ToMe);
     assert!(
@@ -239,14 +242,25 @@ fn an_expired_watch_is_gone() {
     }
     let _ = watcher.heard();
 
+    // While it stands, the line it is for DOES wake the seat - otherwise this test would pass on
+    // a room where no watch ever fires.
+    talker.say("live", "serenedb retriage is posted");
+    assert_eq!(
+        watcher.wakes().len(),
+        1,
+        "a watch that never fires proves nothing about expiry"
+    );
+
     // The clock's own pass, a minute on: the watch has ended, so it goes and it is not listed.
     server.tick(now + 60_000);
     match watcher.watch("list", "", None) {
-        Response::Watches { rows, .. } => assert!(rows.is_empty(), "an ended watch is gone: {rows:?}"),
+        Response::Watches { rows, .. } => {
+            assert!(rows.is_empty(), "an ended watch is gone: {rows:?}")
+        }
         other => panic!("{other:?}"),
     }
     // And a line it would have caught wakes nothing.
-    talker.say("1", "serenedb retriage is posted");
+    talker.say("1", "serenedb retriage is posted once more");
     assert!(
         watcher.wakes().is_empty(),
         "an expired watch still woke the seat"
@@ -276,7 +290,11 @@ fn a_burst_of_ten_matches_is_one_wake() {
     assert_eq!(wakes.len(), 1, "ten matches rang {} wakes", wakes.len());
     // Every one of the ten reached the seat as a line - the fold is a rate limit on the WAKE, not a
     // filter on the channel - and the folded ones carry the count of the burst they are part of.
-    assert_eq!(heard.len(), 10, "the channel did not get all ten: {heard:?}");
+    assert_eq!(
+        heard.len(),
+        10,
+        "the channel did not get all ten: {heard:?}"
+    );
     let counted: Vec<&Message> = heard
         .iter()
         .map(|(m, _)| m)
@@ -284,7 +302,9 @@ fn a_burst_of_ten_matches_is_one_wake() {
         .collect();
     assert_eq!(counted.len(), 9, "nine folded, one rang: {counted:?}");
     assert!(
-        counted.last().is_some_and(|m| m.via[0].contains("10 in this burst")),
+        counted
+            .last()
+            .is_some_and(|m| m.via[0].contains("10 in this burst")),
         "the last folded line does not say how many: {:?}",
         counted.last().map(|m| &m.via)
     );
@@ -328,7 +348,11 @@ fn a_meaning_watch_wakes_above_the_threshold_and_not_below() {
 
     // Above the threshold: it wakes.
     talker.say("1", "queries are taking seconds against serenedb");
-    assert_eq!(watcher.wakes().len(), 1, "a score over the threshold did not wake");
+    assert_eq!(
+        watcher.wakes().len(),
+        1,
+        "a score over the threshold did not wake"
+    );
     let _ = watcher.heard();
 
     // Below it: the same door, scoring under the threshold the watch named.
@@ -357,7 +381,11 @@ fn a_watch_is_checked_at_the_door_and_the_listing_is_a_persons() {
         Response::Watches { rows, .. } => {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].name, "serenedb");
-            assert!(rows[0].line.starts_with("serenedb: serenedb"), "{}", rows[0].line);
+            assert!(
+                rows[0].line.starts_with("serenedb: serenedb"),
+                "{}",
+                rows[0].line
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -392,7 +420,10 @@ fn a_watch_is_checked_at_the_door_and_the_listing_is_a_persons() {
                 .map(|r| (r.id.clone(), r.watches.len()))
                 .filter(|(_, n)| *n > 0)
                 .collect();
-            assert!(named.is_empty(), "a removed watch is still on the roster: {named:?}");
+            assert!(
+                named.is_empty(),
+                "a removed watch is still on the roster: {named:?}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -421,7 +452,10 @@ fn a_sessions_unaddressed_post_reaches_the_seat_that_drives_it() {
         }],
         root: String::new(),
     });
-    assert!(matches!(described, Response::Members { .. }), "{described:?}");
+    assert!(
+        matches!(described, Response::Members { .. }),
+        "{described:?}"
+    );
     let _ = driver.heard();
 
     // Nobody is named and nobody is addressed: only the driver's default watch can carry it.

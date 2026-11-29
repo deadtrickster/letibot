@@ -196,7 +196,11 @@ fn compile(pattern: &str) -> Result<regex::Regex, String> {
         .build()
         .map_err(|e| {
             let why = e.to_string();
-            let first = why.lines().next().unwrap_or("it is not a regex").to_string();
+            let first = why
+                .lines()
+                .next()
+                .unwrap_or("it is not a regex")
+                .to_string();
             format!("`{pattern}` is not a regex this room will run: {first}")
         })
 }
@@ -337,9 +341,10 @@ pub fn until_ms(now: u64, spec: &str) -> Result<u64, String> {
             _ => (spec.as_str(), 60_000),
         },
     };
-    let n: u64 = digits.trim().parse().map_err(|_| {
-        format!("`{spec}` is not a length of time: `90s`, `30m`, `2h` or `1d`")
-    })?;
+    let n: u64 = digits
+        .trim()
+        .parse()
+        .map_err(|_| format!("`{spec}` is not a length of time: `90s`, `30m`, `2h` or `1d`"))?;
     let ms = n.saturating_mul(unit);
     if ms == 0 {
         return Err("a watch that ends the moment it is filed matches nothing".into());
@@ -376,7 +381,11 @@ impl Watches {
         if name.is_empty() {
             return Err("a watch needs a `name` - it is what a delivered header says".into());
         }
-        if name.len() > 32 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        if name.len() > 32
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
             return Err(format!(
                 "`{name}` is not a watch name: letters, digits, `-` and `_`, up to 32 of them"
             ));
@@ -408,8 +417,9 @@ impl Watches {
             }
         }
         // The expiry, read against the room's own clock: `2h` is a fact about when this room is
-        // asked, not about the clock on the box the caller runs on.
-        let until = match ask.until.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        // asked, not about the clock on the box the caller runs on. An `until` written empty is a
+        // caller's mistake and is refused rather than read as *no expiry*.
+        let until = match ask.until.as_deref() {
             Some(spec) => Some(until_ms(now_ms, spec)?),
             None => None,
         };
@@ -439,7 +449,9 @@ impl Watches {
     pub fn remove(&mut self, seat: &str, name: &str) -> Result<(), String> {
         let name = name.trim().to_lowercase();
         let Some(list) = self.by_seat.get_mut(seat) else {
-            return Err(format!("this seat has no watches, so there is no `{name}` to remove"));
+            return Err(format!(
+                "this seat has no watches, so there is no `{name}` to remove"
+            ));
         };
         let before = list.len();
         list.retain(|w| w.name != name);
@@ -447,7 +459,10 @@ impl Watches {
             let known: Vec<&str> = list.iter().map(|w| w.name.as_str()).collect();
             return Err(match known.is_empty() {
                 true => format!("this seat has no watch named `{name}`"),
-                false => format!("this seat has no watch named `{name}` (it has {})", known.join(", ")),
+                false => format!(
+                    "this seat has no watch named `{name}` (it has {})",
+                    known.join(", ")
+                ),
             });
         }
         if list.is_empty() {
@@ -685,7 +700,10 @@ mod tests {
         let mut m = msg("cc@serenedb:review", "serenedb retriage #3010");
         m.room = "project/42ce9f1aae08".into();
         let not_mine = |_: &str| false;
-        assert!(w.matches(&m, not_mine, 1_000, None), "the key names the room");
+        assert!(
+            w.matches(&m, not_mine, 1_000, None),
+            "the key names the room"
+        );
         // The author's own line never matches its watch.
         assert!(!w.matches(&m, |a: &str| a == "cc@serenedb:review", 1_000, None));
         // Another room, another author, another kind, another text.
@@ -700,7 +718,10 @@ mod tests {
             kind: crate::chat::SAY.to_string(),
             id: "fyi".to_string(),
         }];
-        assert!(!w.matches(&fyi, not_mine, 1_000, None), "an fyi is not a post");
+        assert!(
+            !w.matches(&fyi, not_mine, 1_000, None),
+            "an fyi is not a post"
+        );
         // A seat word is a kind too: the operator's own line is `operator`, not `session`.
         let mut from_the_person = m.clone();
         from_the_person.kind = Seat::Operator;
@@ -764,7 +785,12 @@ mod tests {
             Some(&low)
         ));
         // No door at all is no score, and no score is no match.
-        assert!(!w.matches(&msg("s-b", "queries are taking seconds"), |_| false, 1_000, None));
+        assert!(!w.matches(
+            &msg("s-b", "queries are taking seconds"),
+            |_| false,
+            1_000,
+            None
+        ));
     }
 
     #[test]
@@ -785,22 +811,70 @@ mod tests {
                 .is_ok()
         );
         // A name already held, an expiry already past, and a name that is not one.
-        assert!(watches.add("s-a", ask("W0", serde_json::json!("x")), 1_000).is_err());
-        assert!(watches.add("s-c", Ask { until: Some("".into()), ..ask("late", serde_json::json!("x")) }, 1_000).is_err());
+        assert!(
+            watches
+                .add("s-a", ask("W0", serde_json::json!("x")), 1_000)
+                .is_err()
+        );
+        assert!(
+            watches
+                .add(
+                    "s-c",
+                    Ask {
+                        until: Some("".into()),
+                        ..ask("late", serde_json::json!("x"))
+                    },
+                    1_000
+                )
+                .is_err()
+        );
         // A length of time this build cannot read, and one past the month a watch may stand.
-        assert!(watches.add("s-c", Ask { until: Some("soon".into()), ..ask("soon", serde_json::json!("x")) }, 1_000).is_err());
-        assert!(watches.add("s-c", Ask { until: Some("40d".into()), ..ask("long", serde_json::json!("x")) }, 1_000).is_err());
+        assert!(
+            watches
+                .add(
+                    "s-c",
+                    Ask {
+                        until: Some("soon".into()),
+                        ..ask("soon", serde_json::json!("x"))
+                    },
+                    1_000
+                )
+                .is_err()
+        );
+        assert!(
+            watches
+                .add(
+                    "s-c",
+                    Ask {
+                        until: Some("40d".into()),
+                        ..ask("long", serde_json::json!("x"))
+                    },
+                    1_000
+                )
+                .is_err()
+        );
         assert_eq!(until_ms(1_000, "30m"), Ok(1_000 + 30 * 60_000));
         assert_eq!(until_ms(0, "2h"), Ok(2 * 60 * 60_000));
         assert_eq!(until_ms(0, "90s"), Ok(90_000));
         assert_eq!(until_ms(0, "5"), Ok(5 * 60_000), "a bare number is minutes");
-        assert!(watches.add("s-c", ask("has space", serde_json::json!("x")), 1_000).is_err());
+        assert!(
+            watches
+                .add("s-c", ask("has space", serde_json::json!("x")), 1_000)
+                .is_err()
+        );
         assert!(watches.remove("s-a", "nothing").is_err());
         // An expired watch is gone: it is not listed, does not count against the cap, and does
         // not catch a message said after it ended.
         assert!(watches.remove("s-a", "w0").is_ok());
         let ended = watches
-            .add("s-a", Ask { until: Some("1s".into()), ..ask("soon", serde_json::json!("x")) }, 1_000)
+            .add(
+                "s-a",
+                Ask {
+                    until: Some("1s".into()),
+                    ..ask("soon", serde_json::json!("x"))
+                },
+                1_000,
+            )
             .expect("a watch that ends later");
         assert!(ended.live(1_500) && !ended.live(2_500));
         assert!(watches.prune(2_500));
@@ -824,7 +898,10 @@ mod tests {
         watches
             .add(
                 seat,
-                Ask { until: Some("49s".into()), ..ask("for-a-while", serde_json::json!("x")) },
+                Ask {
+                    until: Some("49s".into()),
+                    ..ask("for-a-while", serde_json::json!("x"))
+                },
                 1_000,
             )
             .expect("a watch");

@@ -3589,7 +3589,7 @@ restarts over the rows above, no turn spent, one monitor row, no placeholder.
 
 ## R394 - Room watches: a seat asks to be woken by messages nobody addressed to it
 
-**Status:** filed, 2026-11-28 (operator's direction).
+**Status:** built on `agent/r394-room-watches`, 2026-11-29 (operator's direction).
 
 **What happened.** The serenedb session posted three retriage lines to `host` with no `to` and no mention (#3010, #3013, #3014). The seat driving it, `cc@serenedb-review`, waits on `to_me`, so none of them woke it; it found #3010 only when the operator said so. It then tried to watch every message naming serenedb or stroppy with `room-wait --attention all | grep`, which saw nothing for 30 minutes (R395). stroppy-conformity wanted the same: every message about serenedb, addressed or not. Attention today is three fixed words (`to_me`, `mentions`, `all`); a seat cannot say what else it cares about.
 
@@ -3602,6 +3602,22 @@ restarts over the rows above, no turn spent, one monitor row, no placeholder.
 - A session's unaddressed post also counts as addressed to the seats driving it (the ones that started it or gave it work by dm) - the default watch nobody has to write.
 
 Tests: a regex watch wakes on an unaddressed message and not on a non-matching one; a channel seat gets it through the channel; an expired watch is gone; a burst of ten matches is one wake; a meaning watch above threshold wakes and below does not.
+
+**Built.** `crates/room/src/watch.rs` is the rule and its bounds; `Chat` keeps a seat's watches beside its cursor (`Record::Watch`/`Unwatch`, so a rule outlives the bridge that wrote it and the daemon that is away), and `Server::deliver` evaluates them once per message - not once per connection, because a seat with a bridge and a waiter is two connections and one rule. `Request::Watch` (protocol 16) files, lists and removes them; `Response::Watches` answers with the line a person reads.
+
+The delivered header carries `watch: <name>` and the message's `via`, so a reader knows why it woke: the room's own header (`Message::delivered`) and the bridge's channel row (`rooms::delivered`) both print it, and neither says `passing by` for a line a watch caught. A watched message reaches the channel, `room-wait` and `room-inbox` through the seat's ONE cursor - `Chat::inbox` includes it where attention left it out.
+
+Tools: `room_watch` for a Claude Code seat (`crates/bridge/src/rooms.rs`, in `TOOLS`) and for a letibot session (`crates/tools/src/builtins/room_watch.rs`, one tool with `add`/`list`/`remove`, registered beside `room` and over the daemon's own link).
+
+Bounds, each a number: **8** watches a seat (every message is tested against each); **512** bytes a pattern; a matcher reads the first **4 KiB** of a message - `regex` is linear in its haystack, so that is the run-time bound, and the compiled machine is capped at **1 MiB**; **8** rooms/authors/kinds; a watch with no `until` is the seat's life, renewed on every connect and ended **24 h** after it was last here, and `until` is `30m`/`2h`/`1d` up to **30 days**; **one wake per watch per minute**, a burst folding into that wake with the count on the lines that follow it. The author's own messages never match.
+
+A `{like: …, threshold}` watch is scored through the box's one embedder (`crates/harnessd/src/embeddings.rs::doors`, taken by its slot so a coordinator that starts before a first-use fetch still has a door): `Embedder::vector` is cache-first, memoised and budgeted at 30 queries a minute, and a text it cannot vector scores `None` rather than zero. A room with no tier files the watch and says so in the answer to the `add`. The default threshold is **0.80**.
+
+The default watch nobody writes: `Server::driven_seats` reads the project's tree the daemon described (a session hangs from the seat that started it) plus any seat that gave it work by dm, and an unaddressed post from a session reaches those seats as `watch: driver`. The roster shows who is listening for what (`Presence.watches`, printed by `room_roster`).
+
+Tests, all through a real coordinator socket (`crates/room/tests/watch.rs`): `a_regex_watch_wakes_on_an_unaddressed_message_and_not_on_a_non_matching_one`, `a_channel_seat_gets_a_watched_message_through_the_channel`, `an_expired_watch_is_gone`, `a_burst_of_ten_matches_is_one_wake`, `a_meaning_watch_wakes_above_the_threshold_and_not_below`, `a_watch_is_checked_at_the_door_and_the_listing_is_a_persons`, `a_sessions_unaddressed_post_reaches_the_seat_that_drives_it`. Unit tests for the rule and its bounds are in `crates/room/src/watch.rs`; the tool's frame is pinned in `crates/tools/src/builtins/room_watch.rs` and `crates/bridge/tests/room_tools.rs`, and the channel header in `crates/bridge/tests/room_watch_header.rs`. With the room's evaluation disabled all five delivery tests fail for the wake they expect and pass again with it - the run is in the branch's report.
+
+**Left.** The seat's own pane draws the roster's watch lines only through the room feed (`Presence.watches` rides the roster a pane is built from); no pane was given a row of its own for them. A layer that silences `passing` channel lines silences a watched line with them: the push carries `via`, and `rooms::reach` still reads a watched line as `passing` because the fold is what keeps a burst from ringing a turn each.
 
 ## R395 - ssh fails in the wide seat's view, and a channel seat's waiter cannot widen
 

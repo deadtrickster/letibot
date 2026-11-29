@@ -926,11 +926,7 @@ impl Server {
     /// The door, cloned out of its lock: a scoring call is a model call and is never made while
     /// another lock is held.
     fn meaning(&self) -> Option<std::sync::Arc<dyn crate::watch::Meaning>> {
-        self.inner
-            .meaning
-            .lock()
-            .expect("the meaning lock")
-            .clone()
+        self.inner.meaning.lock().expect("the meaning lock").clone()
     }
 
     /// Keep chat in `path`: load what it holds and append from now on. Call before the first
@@ -4004,7 +4000,10 @@ impl Server {
             } => {
                 let handles = self.handles();
                 let id = self.principal_of(name);
-                let meaning = self.meaning();
+                // A page is scored on the CHEAP matchers only. A `{like: …}` watch is scored where
+                // the message is said, and a page that scored one would embed a page of texts
+                // under the chat lock - a model call nobody budgeted, blocking every room. The
+                // meaning match still reaches a reader through the push it arrived on.
                 let chat = self.inner.chat.lock().expect("the chat lock");
                 let (rows, skipped) = chat.inbox(
                     &id,
@@ -4013,7 +4012,6 @@ impl Server {
                     *attention,
                     limit.map_or(chat::MAX_READ, |n| n as usize),
                     now,
-                    meaning.as_deref(),
                     |m| after.is_none_or(|a| m.seq > a) && self.visible(name, seat, project, m),
                 );
                 Response::Inbox {
@@ -4107,15 +4105,23 @@ impl Server {
             // A seat's standing rule. The seat is the caller's own: a watch is filed under the id
             // its cursor, its asks and its mail are filed under, so a bridge that reconnects under
             // a new handle keeps listening for the same thing.
-            Request::Watch { verb, name: asked, watch } => {
+            Request::Watch {
+                verb,
+                name: asked,
+                watch,
+            } => {
                 let who = self.principal_of(name);
                 let mut chat = self.inner.chat.lock().expect("the chat lock");
                 let note = match verb.trim().to_lowercase().as_str() {
                     "add" => {
                         let Some(ask) = watch.clone() else {
-                            return refuse(None, crate::Refused::Watch {
-                                why: "`add` needs the watch: name, and what it `match`es".into(),
-                            });
+                            return refuse(
+                                None,
+                                crate::Refused::Watch {
+                                    why: "`add` needs the watch: name, and what it `match`es"
+                                        .into(),
+                                },
+                            );
                         };
                         match chat.add_watch(&who, ask, now) {
                             Ok(filed) => {
@@ -5098,28 +5104,46 @@ impl Server {
                 .expect("the chat lock")
                 .learn_driver(&message.author, &parent);
         }
-        let (answered, caught, driven) = {
+        let (answered, mut caught, driven, scored) = {
             let chat = self.inner.chat.lock().expect("the chat lock");
-            let answered = message.thread.and_then(|t| chat.author_of(&message.room, t));
+            let answered = message
+                .thread
+                .and_then(|t| chat.author_of(&message.room, t));
             // Every seat's every watch, once for the message and not once per connection: a seat
             // with a bridge and a waiter is two connections and one rule. The room's own answer to
             // *is this author that seat* is `same_seat`, which is why the predicate is handed in.
             let mut caught: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            let meaning = self.meaning();
+            // A `{like: …}` watch is scored OUTSIDE this lock: the door may load a model, and a
+            // model call under the chat lock stops every room on the box. Only those watches are
+            // carried out - a handful on a box - and everything else matches here for nothing.
+            let mut scored: Vec<(String, crate::watch::Watch)> = Vec::new();
             for (seat, watch) in chat.all_watches(now) {
                 let seat = seat.to_string();
-                if watch.matches(
-                    message,
-                    |author| self.same_seat(author, &seat),
-                    now,
-                    meaning.as_deref(),
-                ) {
+                if matches!(watch.matcher, crate::watch::Matcher::Meaning { .. }) {
+                    scored.push((seat, watch.clone()));
+                    continue;
+                }
+                if watch.matches(message, |author| self.same_seat(author, &seat), now, None) {
                     caught.entry(seat).or_default().push(watch.name.clone());
                 }
             }
             let driven = self.driven_seats(&chat, message);
-            (answered, caught, driven)
+            (answered, caught, driven, scored)
         };
+        if !scored.is_empty()
+            && let Some(door) = self.meaning()
+        {
+            for (seat, watch) in scored {
+                if watch.matches(
+                    message,
+                    |author| self.same_seat(author, &seat),
+                    now,
+                    Some(door.as_ref()),
+                ) {
+                    caught.entry(seat).or_default().push(watch.name.clone());
+                }
+            }
+        }
         let mut here: BTreeSet<String> = BTreeSet::new();
         let handles = self.handles();
         // A blocker is the operator's business whoever it names: a session that is stopped is the
@@ -5219,13 +5243,7 @@ impl Server {
         match bursts.get(&key).copied() {
             Some(open) if now.saturating_sub(open.started_ms) < crate::watch::FOLD_MS => {
                 let count = open.count.saturating_add(1);
-                bursts.insert(
-                    key,
-                    Burst {
-                        count,
-                        ..open
-                    },
-                );
+                bursts.insert(key, Burst { count, ..open });
                 (false, format!("{watch} ({count} in this burst)"))
             }
             // The window is over: this match rings, and says how much the last one folded.
@@ -7226,8 +7244,8 @@ mod tests {
     /// spells the number rather than the constant, so a wire change that misses a pin is a quiet lie
     /// about what two binaries share.
     #[test]
-    fn the_room_speaks_protocol_fifteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 15);
+    fn the_room_speaks_protocol_sixteen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 16);
         // And the refusal names which side is older, in both directions.
         assert_eq!(
             crate::wire::protocol_refusal(11),
@@ -7236,7 +7254,7 @@ mod tests {
         );
         let old = crate::wire::protocol_refusal(10).expect("10 is too old");
         assert!(old.contains("the client is the older"), "{old}");
-        let new = crate::wire::protocol_refusal(16).expect("16 is not 15");
+        let new = crate::wire::protocol_refusal(17).expect("17 is not 16");
         assert!(new.contains("this room is the older"), "{new}");
         assert_eq!(crate::wire::protocol_refusal(12), None, "12 is served too");
         assert!(
