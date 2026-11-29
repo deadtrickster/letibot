@@ -1837,3 +1837,84 @@ fn a_missing_helper_is_a_refusal_that_names_the_kernel_policy_too() {
     assert!(m.contains("/nonexistent/bwrap"), "{m}");
     assert!(m.contains("was NOT run"), "{m}");
 }
+
+/// A directory that is there is covered with an empty filesystem of the command's own, and one
+/// that is not gets no mount: bwrap would make a missing mount point in the operator's real tree,
+/// which is the operator's `/etc` and not this view's.
+#[test]
+fn a_drop_in_directory_is_covered_only_when_it_is_there() {
+    let dir = std::env::temp_dir().join(format!("letibot-cover-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("there")).expect("a directory");
+    let mut a: Vec<Piece> = Vec::new();
+    cover_empty(&mut a, &dir.join("there"));
+    let said: Vec<String> = a
+        .iter()
+        .map(|p| match p {
+            Piece::Literal(s) => s.clone(),
+            Piece::Shell(s) => s.clone(),
+        })
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            "--tmpfs".to_string(),
+            dir.join("there").display().to_string()
+        ],
+        "a directory that is there is emptied: {said:?}"
+    );
+    let mut a: Vec<Piece> = Vec::new();
+    cover_empty(&mut a, &dir.join("gone"));
+    assert!(a.is_empty(), "an absent one gets no mount: {a:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The wide seat's own ssh: the drop-in directory the system's `ssh_config` includes is emptied in
+/// the rendered argv, after the bind of `/` that would otherwise put the host's copy back. Inside
+/// the view's user namespace the host's root is nobody, and OpenSSH refuses an included file that
+/// neither root nor the user owns - `Bad owner or permissions on
+/// /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf` - so every `ssh` from such a session failed
+/// before it reached a host.
+///
+/// NOT EXECUTED on the Mac this was written on: the behaviour is the Linux user namespace's, and
+/// this box has neither `bwrap` nor `userns`. The operator's reproduction is
+/// `bwrap --unshare-user --ro-bind / / ssh -G host`, which parses once the drop-in directory is a
+/// `--tmpfs`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wide_view_covers_the_systems_ssh_drop_ins() {
+    let dir = std::env::temp_dir().join(format!("letibot-ssh-dropin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join("operator");
+    std::fs::create_dir_all(&home).expect("a bare home");
+    std::fs::create_dir_all(dir.join("project")).expect("a project");
+    let view = ViewSpec::project_only(dir.join("project"))
+        .with_home(HomeView::Dir(home))
+        .wide();
+    let argv = build_argv(
+        Path::new("/usr/bin/bwrap"),
+        &view,
+        &Egress::Denied,
+        &ConfinePlan {
+            cwd: &dir,
+            env: &[],
+        },
+    );
+    let joined = argv.join(" ");
+    // The fleet's boxes have the directory: systemd ships the ssh proxy drop-in in it.
+    assert!(
+        Path::new(SSH_CONFIG_DROP_IN).is_dir(),
+        "this host has no {SSH_CONFIG_DROP_IN}, so the case this covers cannot be measured here: \
+         {joined}"
+    );
+    let covered = format!("--tmpfs {SSH_CONFIG_DROP_IN}");
+    let at = joined
+        .find(&covered)
+        .unwrap_or_else(|| panic!("the drop-ins are not covered: {joined}"));
+    assert!(
+        at > joined.find("--dev-bind / /").unwrap_or(0),
+        "the cover must come after the bind of `/`, or the host's copy is what the view holds: \
+         {joined}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

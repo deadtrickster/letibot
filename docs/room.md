@@ -1091,13 +1091,20 @@ still in the inbox, so a session that polls `room_inbox`, or runs the wait below
 
 **`letibot-mcp room-wait [--attention to_me|mentions|all] [--timeout 2h]`** blocks until a message for
 this bridge arrives, prints it (`#seq [room] author -> to: text`) and exits 0. It keeps its own mark
-under the data dir's `waiters/`, one per handle and Claude Code process, and never acks: the cursor is
-the bridge's, and a waiter's ack would hide the message from the bridge that reports what the model saw. Messages already waiting past the cursor print at once. 20 is an unreachable coordinator
-(reason on stderr), 30 the timeout. It needs no channel flag, so it is the wake for any session:
+under the data dir's `waiters/`, one per handle, ATTENTION and Claude Code process, and never acks:
+the cursor is the bridge's, and a waiter's ack would hide the message from the bridge that reports
+what the model saw. Messages already waiting past the cursor print at once. 20 is an unreachable
+coordinator (reason on stderr), 30 the timeout, and 40 that the session's channel already delivers
+`to_me` - no waiter was needed, and a loop sleeps on that code rather than starting another process
+at once. It needs no channel flag, so it is the wake for any session:
 
 ```text
-Monitor(command: while :; do letibot-mcp room-wait --attention to_me --timeout 1h; sleep 2; done, persistent: true)
+Monitor(command: while :; do letibot-mcp room-wait --attention to_me --timeout 1h; case $? in 40) sleep 3600 ;; 0) sleep 2 ;; *) sleep 10 ;; esac; done, persistent: true)
 ```
+
+A widened attention is not one the channel covers: `--attention all` beside a live channel still
+connects and waits, because the channel pushes what its `push_channel` rule decides, which is
+`to_me`.
 
 A message may arrive by the stream and the wait both. Handling it twice is harmless, and `room_inbox`
 with `ack: true` settles it.

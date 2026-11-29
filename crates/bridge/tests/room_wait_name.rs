@@ -112,14 +112,20 @@ fn a_waiters_mark_is_the_name_the_room_settled_on() {
     assert_eq!(asked[1], settled, "the name the room admitted");
 
     // The mark is the settled seat's: the wait wrote it after the hello, and a waiter that filed
-    // it under the folder's own name would have left this path empty.
-    let mark = rooms::wait_mark_path();
+    // it under the folder's own name would have left this path empty. It is the `to_me` waiter's
+    // mark, because that is the attention this run asked for.
+    let mark = rooms::wait_mark_path(Attention::ToMe);
     let text = std::fs::read_to_string(&mark)
         .unwrap_or_else(|e| panic!("no mark at {}: {e}", mark.display()));
     assert_eq!(
         text.split_whitespace().nth(1),
         Some("1"),
         "the mark is past the row the waiter read: {text:?}"
+    );
+    assert_ne!(
+        mark,
+        rooms::wait_mark_path(Attention::All),
+        "and it is this attention's mark, not the seat's one mark"
     );
     let _ = std::fs::remove_dir_all(&root);
 }

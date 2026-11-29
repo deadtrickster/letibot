@@ -532,6 +532,24 @@ pub const AGENT_SOCKET: &str = "/run/letibot/agent.sock";
 /// Where a [`HomeView::Tmpfs`] `$HOME` appears inside the view.
 pub const TMPFS_HOME: &str = "/run/letibot/home";
 
+/// The directory the system's `ssh_config` includes, one drop-in per file. OpenSSH refuses an
+/// included file owned by neither root nor the user who runs it, and in the view's user namespace
+/// the host's root is nobody: every file here answers `Bad owner or permissions on …`, so every
+/// `ssh` from a wide seat fails before it reaches a host. An empty tmpfs over it is the command's
+/// own and holds nothing to refuse; the drop-in it hides is systemd's ssh proxy one, which matters
+/// only for the `.host`/vsock/machine names a session has none of.
+pub const SSH_CONFIG_DROP_IN: &str = "/etc/ssh/ssh_config.d";
+
+/// Cover `dir` with an empty filesystem of the command's own, when it is there. bwrap creates a
+/// mount point that is missing in the operator's REAL tree, so a directory this host does not have
+/// gets no mount at all.
+fn cover_empty(a: &mut Vec<Piece>, dir: &Path) {
+    if dir.is_dir() {
+        a.push(Piece::literal("--tmpfs"));
+        a.push(Piece::literal(dir.display().to_string()));
+    }
+}
+
 /// What a host path is when looked at from inside the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presence {
@@ -2950,6 +2968,9 @@ fn pieces_of(
         // show pids the namespace says are not there.
         arg(&mut a, "--proc");
         arg(&mut a, "/proc");
+        // The system's ssh drop-ins, covered before any `ssh` can read them: see
+        // [`SSH_CONFIG_DROP_IN`]. After the bind of `/`, so the tmpfs is what the view holds.
+        cover_empty(&mut a, Path::new(SSH_CONFIG_DROP_IN));
     } else {
         // The system roots, read-only and `-try`: a host without `/lib64` is not a failure, and a
         // merged-`/usr` host has symlinks where a split one has directories.
