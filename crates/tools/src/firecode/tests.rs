@@ -415,6 +415,70 @@ fn the_acceptance_check_is_handed_to_firecode_up() {
     );
 }
 
+/// The dependency sources are bound read-only at the paths they have here, so a `~/.cargo/git`
+/// checkout a child wants to read exists INSIDE the guest: a guest's cargo home is its image's,
+/// and a dependency that arrived as a git checkout has no source in it at all.
+#[test]
+fn a_boot_binds_the_cargo_dependency_sources_read_only() {
+    let root = tmp("dep-sources");
+    let src = root.join("src");
+    file(&src.join("a.txt"), 10);
+    let fc = root.join("fc");
+    let argv = root.join("up-argv");
+    let arms = format!(
+        "up) printf '%s\\n' \"$@\" > '{a}'; exit 0 ;;\n\
+             info) echo '{{\"run\":\"r1\"}}' ;;\n\
+             layer) exit 0 ;;",
+        a = argv.display()
+    );
+    let bin = stub_firecode(&fc, &arms);
+    // A cargo home of the test's own: `$HOME/.cargo` is this box's, and what is bound is
+    // whichever the spec names.
+    let cargo = root.join("cargo");
+    for name in ["git", "registry"] {
+        file(&cargo.join(name).join("marker"), 1);
+    }
+    let mut spec = spec_with(&src, &root.join("cache"), &bin);
+    spec.dep_sources = dep_sources_in(Some(&cargo));
+    let _b = FirecodeBackend::up(&spec).unwrap();
+    let said = std::fs::read_to_string(&argv).unwrap();
+    let args: Vec<&str> = said.lines().collect();
+    for name in ["git", "registry"] {
+        let dir = cargo.join(name).display().to_string();
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--add-dir" && w[1] == dir.as_str()),
+            "`{dir}` is not in the guest: {args:?}"
+        );
+    }
+}
+
+/// What is bound is this box's dependency sources and nothing else: `<cargo home>/git` and
+/// `<cargo home>/registry`, each only when it is there, and never `~/.cargo` itself - that holds
+/// `credentials.toml`, and firecode refuses a directory containing a credential instead of
+/// mounting it.
+#[test]
+fn the_dependency_sources_are_the_two_under_the_cargo_home_that_exist() {
+    let root = tmp("dep-sources-in");
+    let home = root.join("cargo");
+    std::fs::create_dir_all(home.join("git")).unwrap();
+    assert_eq!(
+        dep_sources_in(Some(&home)),
+        vec![home.join("git")],
+        "the registry is not there, so it is not bound"
+    );
+    std::fs::create_dir_all(home.join("registry")).unwrap();
+    assert_eq!(
+        dep_sources_in(Some(&home)),
+        vec![home.join("git"), home.join("registry")]
+    );
+    assert!(!dep_sources_in(Some(&home)).contains(&home));
+    // A box whose cargo home is nobody's: nothing to bind, and no boot that names a directory
+    // firecode would refuse.
+    assert!(dep_sources_in(None).is_empty());
+    assert!(dep_sources_in(Some(&root.join("absent"))).is_empty());
+}
+
 /// A failed check is the answer's headline, beside where the work is - read from
 /// firecode's record of the run, not from anything the child said.
 #[test]
