@@ -1107,11 +1107,15 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // `print | "cmd"`, and the program text arrives as the first POSITIONAL as
         // readily as via `-f`, so no flag test could catch it.
         "awk" | "gawk" | "mawk" | "nawk" => vec![ReadFile, ExecuteCode],
-        // `sed -i` edits in place and either way executes: the `e` command and the `s///e` flag
-        // run a shell command, and the script arrives as the first positional as readily as via
-        // `-e`, so reading it here would be a second parser for a second language.
+        // A `sed` script can write (`w`, `W`), edit in place (`-i`) or run a shell (`e`), and it
+        // arrives as the first positional as readily as via `-e`. One reader answers whether it only
+        // prints - `permission::sed_prints`, which the durable rules' allow-list reads too.
         "sed" => {
-            let mut v = vec![ReadFile, ExecuteCode];
+            let mut v = vec![ReadFile];
+            let words: Vec<Option<&str>> = argv.iter().map(|w| w.text()).collect();
+            if !crate::permission::sed_prints(&words) {
+                v.push(ExecuteCode);
+            }
             if argv.iter().any(|w| {
                 w.text()
                     .map(|t| t.starts_with("-i") || t == "--in-place")

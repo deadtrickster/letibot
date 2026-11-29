@@ -513,7 +513,7 @@ pub enum Writes {
 /// a second operand. One list, because two readers must agree: the seed's fixture test walks it,
 /// and layer A adds the intent its matcher finds, so the narrowing is the same on both sides.
 /// `date -s` moves the clock, which is neither, so it is in the fixtures and not here; `sed` and
-/// `git` are matched below and left out because sed is `ExecuteCode` by name and git is read per
+/// `git` are matched below, because a `sed` script is a language of its own and git is read per
 /// verb.
 pub const READS_UNTIL_A_FLAG: &[&str] =
     &["file", "less", "rg", "sort", "tree", "ugrep", "uniq", "xxd"];
@@ -795,9 +795,11 @@ fn short_or_long<'a>(
     None
 }
 
-/// `sed`'s words, read against what only prints: `-n`, `-E`, `-r`, `-s`, `-u`, `-z` and their
-/// long names, and scripts of `p`, `q` and `=` over line and regex addresses.
-fn sed_write(args: &[ShellWord]) -> Option<&ShellWord> {
+/// `sed`'s words read against what only prints: `-n`, `-E`, `-r`, `-s`, `-u`, `-z` and their long
+/// names, and scripts of `p`, `q` and `=` over line and regex addresses. `None` is the index of the
+/// first word that can do more - `w`, `W`, `r`, `e`/`s///e`, `-i`, `-f` - and two questions read it
+/// ([`write_or_exec_in`]'s and `crate::intent`'s), so the two cannot drift.
+fn sed_unreadable(args: &[Option<&str>]) -> Option<usize> {
     const READ_LONG: &[&str] = &[
         "quiet",
         "silent",
@@ -812,14 +814,19 @@ fn sed_write(args: &[ShellWord]) -> Option<&ShellWord> {
     ];
     let mut script_seen = false;
     let mut options_done = false;
-    let mut it = args.iter();
-    while let Some(w) = it.next() {
-        let t = w.text.as_str();
+    let mut i = 0usize;
+    while i < args.len() {
+        let t = args[i].unwrap_or("");
+        i += 1;
+        // A word nobody could read is not a word this reader may call a read flag.
+        if args[i - 1].is_none() {
+            return Some(i - 1);
+        }
         if options_done || !t.starts_with('-') || t == "-" {
             if !script_seen {
                 script_seen = true;
                 if !sed_prints_only(t) {
-                    return Some(w);
+                    return Some(i - 1);
                 }
             }
             continue;
@@ -834,44 +841,64 @@ fn sed_write(args: &[ShellWord]) -> Option<&ShellWord> {
                 None => (long, None),
             };
             if name == "expression" {
-                let script = value.or_else(|| it.next().map(|s| s.text.clone()));
+                let has_value = value.is_some();
+                let script = match value {
+                    Some(v) => Some(v),
+                    None => args.get(i).copied().flatten().map(str::to_string),
+                };
+                if !has_value {
+                    i += 1;
+                }
                 script_seen = true;
                 if !sed_prints_only(&script.unwrap_or_default()) {
-                    return Some(w);
+                    return Some(i - 1);
                 }
             } else if name == "line-length" {
                 if value.is_none() {
-                    it.next();
+                    i += 1;
                 }
             } else if !READ_LONG.contains(&name) {
-                return Some(w);
+                return Some(i - 1);
             }
             continue;
         }
         let group = &t[1..];
-        for (i, c) in group.char_indices() {
+        for (c_at, c) in group.char_indices() {
             match c {
                 'n' | 'E' | 'r' | 's' | 'u' | 'z' => {}
                 'e' | 'l' => {
-                    let rest = &group[i + 1..];
+                    let rest = &group[c_at + 1..];
                     let value = if rest.is_empty() {
-                        it.next().map(|s| s.text.clone()).unwrap_or_default()
+                        let next = args.get(i).copied().flatten().map(str::to_string);
+                        i += 1;
+                        next.unwrap_or_default()
                     } else {
                         rest.to_string()
                     };
                     if c == 'e' {
                         script_seen = true;
                         if !sed_prints_only(&value) {
-                            return Some(w);
+                            return Some(i - 1);
                         }
                     }
                     break;
                 }
-                _ => return Some(w),
+                _ => return Some(i - 1),
             }
         }
     }
     None
+}
+
+/// Whether a `sed` invocation's words can only print: see [`sed_unreadable`], whose answer this is
+/// the yes-side of. `None` in `args` is a word the grammar could not read, which is never a read.
+pub(crate) fn sed_prints(args: &[Option<&str>]) -> bool {
+    sed_unreadable(args).is_none()
+}
+
+fn sed_write(args: &[ShellWord]) -> Option<&ShellWord> {
+    let texts: Vec<Option<&str>> = args.iter().map(|w| Some(w.text.as_str())).collect();
+    sed_unreadable(&texts).map(|at| &args[at])
 }
 
 /// A `sed` script made only of printing commands: `p`, `q` and `=`, each behind at most a line

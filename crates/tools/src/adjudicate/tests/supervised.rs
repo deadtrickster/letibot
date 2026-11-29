@@ -342,11 +342,11 @@ fn an_exec_call_is_not_covered_by_a_grant_at_a_supervised_point() {
         .with_surroundings(pinned())
         .with_trail_source(|_| crate::authorise::AuthorisationTrail::from_messages(vec![], 1));
 
-    // Exec, and two different shapes of it. `sed -n` reads and still asks, where `cat` would be
-    // clause 4; the shapes differ because the cache settles an identical second call at a
-    // `MayApprove` tier.
+    // Exec, and two different shapes of it. A `sed` whose script does more than print runs a
+    // program, where `cat` would be clause 4; the shapes differ because the cache settles an
+    // identical second call at a `MayApprove` tier.
     for cmd in [
-        "/bin/sed -n 1p /w/src/lib.rs",
+        "/bin/sed s/a/b/ /w/src/lib.rs",
         "/usr/bin/awk {print} /w/src/lib.rs",
     ] {
         assert_eq!(
