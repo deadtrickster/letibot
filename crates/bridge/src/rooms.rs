@@ -2448,11 +2448,8 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_watch",
-            "A standing rule: what the ROOM wakes this seat for although nothing was addressed \
-             to it - `serenedb`, a regex, or a meaning. A watched message arrives through the \
-             channel, `room-wait` and `room-inbox` like a direct one, and its header says which \
-             watch caught it. One wake per watch a minute: a burst is one wake, and the lines \
-             that follow say how many they are part of.",
+            // One line, as every description is: the guide carries the rules (see `guide.md`).
+            "A rule this seat writes: what the ROOM wakes it for although nothing addressed it.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2461,15 +2458,15 @@ pub fn tool_list() -> Vec<Value> {
                         "enum": ["add", "list", "remove"],
                         "description": "`list` when absent."
                     },
-                    "name": { "type": "string", "description": "`add` and `remove` take one: letters, digits, `-`, `_`; 8 to a seat." },
+                    "name": { "type": "string", "description": "`add` and `remove` take one: letters, digits, `-`, `_`." },
                     "match": {
                         "type": ["string", "object"],
-                        "description": "A string is a case-insensitive substring; `{\"regex\": \"#3\\\\d{3}\"}` is a regex (512 bytes, walked over the first 4 KiB of a message); `{\"like\": \"the store is slow\", \"threshold\": 0.8}` is meaning, scored against the embeddings this box keeps."
+                        "description": "A string is a substring; `{\"regex\": \"#3\\\\d{3}\"}` a regex; `{\"like\": \"the store is slow\", \"threshold\": 0.8}` meaning."
                     },
                     "rooms": { "type": "array", "items": { "type": "string" }, "description": "Room ids or project keys; absent for every room this seat sees." },
                     "authors": { "type": "array", "items": { "type": "string" }, "description": "Names or ids; absent for anyone." },
                     "kinds": { "type": "array", "items": { "type": "string" }, "description": "`fyi`, `ask`, `blocker`, `decision`, `operator`, `session`; absent for all." },
-                    "until": { "type": "string", "description": "`30m`, `2h`, `1d`: when it stops. Absent is this seat's life - a day after it was last here." }
+                    "until": { "type": "string", "description": "`30m`, `2h`, `1d`; absent is this seat's life." }
                 },
                 "required": ["verb"]
             }),
