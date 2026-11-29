@@ -751,6 +751,76 @@ mod tests {
         assert_eq!(answers[0]["id"], 7);
     }
 
+    /// R397: every line this server writes is bounded, and the bound is one rule in the writer
+    /// rather than a promise each tool keeps. A client reads one JSON-RPC message per line and
+    /// drops the CONNECTION - every pending call with it - when a line passes 16 MB, so an answer
+    /// that would is cut to a summary saying what was cut and how to ask for less.
+    #[test]
+    fn an_answer_over_the_line_bound_is_cut_and_says_what_was_cut() {
+        let big = "x".repeat(20 * 1024 * 1024);
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "result": { "content": [{ "type": "text", "text": big }], "isError": false },
+        });
+        let mut out: Vec<u8> = Vec::new();
+        let wanted = serde_json::to_vec(&message).expect("json").len() + 1;
+        write_message(&mut out, &message).expect("a line");
+        assert!(
+            out.len() <= 1024 * 1024,
+            "{} bytes on one line, and the client drops the connection past 16 MB",
+            out.len()
+        );
+        let answer: Value = serde_json::from_slice(out.trim_ascii()).expect("one JSON line");
+        assert_eq!(answer["id"], 7, "the client still knows which call it was");
+        assert_eq!(answer["result"]["isError"], false, "a cut is not a failure");
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text");
+        assert!(text.contains("cut"), "it says what happened: {text:.200}");
+        assert!(
+            text.contains("limit"),
+            "and how to ask for less: {text:.200}"
+        );
+        assert_eq!(
+            answer["result"]["cut"]["bytes"].as_u64(),
+            Some(wanted as u64),
+            "the size it would have been: {}",
+            answer["result"]["cut"]
+        );
+    }
+
+    /// A message that fits is written byte for byte: the rule only spends anything on an answer
+    /// that would not have arrived at all.
+    #[test]
+    fn an_answer_under_the_bound_is_written_as_it_is() {
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": { "content": [{ "type": "text", "text": "{}" }], "isError": false },
+        });
+        let mut out: Vec<u8> = Vec::new();
+        write_message(&mut out, &message).expect("a line");
+        let mut wanted = serde_json::to_vec(&message).expect("json");
+        wanted.push(b'\n');
+        assert_eq!(out, wanted);
+    }
+
+    /// A tool result has a summary shape to be cut to. Nothing else has: a result that is not one
+    /// - a document, the tool list, the guide - is answered with an error naming its size, because
+    /// the caller losing one call is the point, and the connection surviving is the whole rule.
+    #[test]
+    fn a_result_with_no_summary_shape_becomes_an_error_naming_its_size() {
+        let big = json!({ "text": "x".repeat(2 * 1024 * 1024) });
+        let message = json!({ "jsonrpc": "2.0", "id": 4, "result": big });
+        let mut out: Vec<u8> = Vec::new();
+        write_message(&mut out, &message).expect("a line");
+        assert!(out.len() <= 1024 * 1024, "{} bytes", out.len());
+        let answer: Value = serde_json::from_slice(out.trim_ascii()).expect("one JSON line");
+        assert_eq!(answer["id"], 4);
+        assert!(answer["error"]["message"].as_str().unwrap().contains("2097152"));
+    }
+
     /// A read loop that PANICS must end the server, not leave it waiting on its writer: `done` is a
     /// line the panic never reaches, and the writer would then spin on it for ever.
     #[test]
