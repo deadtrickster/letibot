@@ -2087,3 +2087,49 @@ fn has_ssh() -> bool {
         .output()
         .is_ok_and(|o| o.status.success())
 }
+
+/// The two refusals a model met inside the wide seat, and what each sentence must carry: the cause
+/// (a user namespace maps a foreign identity to `nobody`), the remedy, and - for `ssh` - the
+/// workaround that must NOT be taken, because the last session took it and turned host-key
+/// checking off for the rest of its work.
+#[test]
+fn a_seats_ownership_refusals_name_their_cause_and_their_remedy() {
+    let ssh = "/usr/bin/ssh: Bad owner or permissions on /home/dead/.ssh/config\n";
+    let note = seat_ownership_note(ssh).expect("the ssh refusal is read");
+    assert!(note.contains("Bad owner or permissions"), "{note}");
+    assert!(
+        note.contains("user namespace") && note.contains("nobody:nogroup"),
+        "the cause is the namespace's mapping, not the file's mode: {note}"
+    );
+    assert!(
+        note.contains("StrictHostKeyChecking=no"),
+        "the workaround that must not be taken is named, so it is refused rather than found: \
+         {note}"
+    );
+    assert!(
+        note.contains("chown") || note.contains("outside the seat"),
+        "the remedy is on the box, outside the seat: {note}"
+    );
+
+    // And the other half: a shared cache, which is the same root and gets a PER-USER answer.
+    let cache =
+        "ccache: error: Failed to create temporary file in /var/cache/ccache: Permission denied\n";
+    let note = seat_ownership_note(cache).expect("the cache refusal is read");
+    assert!(
+        note.contains("CCACHE_DIR=$HOME/.cache/ccache"),
+        "a per-user cache is named: {note}"
+    );
+    assert!(
+        note.contains("nobody:nogroup") && note.contains("user namespace"),
+        "and it says why the shared one cannot be: {note}"
+    );
+    assert!(
+        note.contains("Do not `chmod 777` the shared one"),
+        "the workaround that would break every session on the box is refused by name: {note}"
+    );
+    // A command with neither sentence gets nothing said about it.
+    assert!(
+        seat_ownership_note("ok\n42 files changed\n").is_none(),
+        "no refusal, no note"
+    );
+}

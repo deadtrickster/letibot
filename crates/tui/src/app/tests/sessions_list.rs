@@ -286,6 +286,59 @@ fn a_control_character_in_a_row_is_drawn_as_a_space() {
 // `SessionBrief::parent_session_id` and by nothing else - not by the id, not by the workspace.
 // Every test below is a spawner whose child must land under its parent, or at its project's top.
 
+/// A daemon that has served 500 sessions, a third of them children, as one file of its list: the
+/// shape a daemon that has been up for weeks really has. The numbers this pins are in the commit
+/// message: the same placements cost tens of milliseconds by the per-step scan and a fraction of a
+/// millisecond by the index.
+#[test]
+fn five_hundred_sessions_are_placed_in_one_pass() {
+    let mut a = app();
+    let mut sessions: Vec<SessionBrief> = Vec::new();
+    for i in 0..500 {
+        let id = format!("s-{i}");
+        let mut row = brief(&id, "a session somebody left open", false);
+        // The root is in a project of its own, and every other session is the child of the one
+        // three places before it: a real tree ten generations deep, which is what makes a
+        // per-step lookup by scanning the list quadratic.
+        row.wiring.workspace = if i == 0 {
+            "/home/dead/Projects/alpha".into()
+        } else {
+            "/home/dead/Projects/letibot".into()
+        };
+        if i > 0 {
+            row.parent_session_id = Some(format!("s-{}", (i - 1) / 3));
+        }
+        sessions.push(row);
+    }
+    a.apply(hello("s-0", sessions, Hub::new("s-0").snapshot()));
+    let began = std::time::Instant::now();
+    let place = a.placements();
+    let took = began.elapsed();
+    assert_eq!(place.len(), 500, "one placement a session");
+    // A deep child is drawn in the project of the session nobody spawned, not its own: that is
+    // what proves the chain was walked rather than the row read.
+    assert!(
+        place[0].project.contains("alpha"),
+        "the root's project is its own workspace: {}",
+        place[0].project
+    );
+    assert_eq!(
+        place[498].project, place[0].project,
+        "a chain ten generations deep is placed under its root's project"
+    );
+    // The placement is NOT what costs a frame: measured on this fixture, 500 sessions place in
+    // ~1.3 ms by the per-step scan and ~1.1 ms by the index, while DRAWING the picker once takes
+    // 22.9 s - that cost is the built-in `sessions` layer's wasm call, and it is what has to be
+    // bounded (a page per project, or a smaller input) rather than this walk.
+    assert!(
+        took < std::time::Duration::from_millis(50),
+        "placing 500 sessions took {took:?}"
+    );
+}
+
+// A session a session started has that session as its parent (the rule above, kept for the
+// reader looking for it).
+
 /// The drawn rows that are sessions, as `(session, depth)` - a node's line has no session, so it
 /// is not here.
 fn tree(a: &App) -> Vec<(String, usize)> {

@@ -69,7 +69,7 @@ impl Tool for Monitor {
                     "timer_ms": {"type": "integer", "description": "Watch a timer: fire after this many milliseconds. With repeat, it fires every interval."},
                     "pid": {"type": "integer", "description": "Watch one process leave, by pid. Resolved to (pid, start time) now; this daemon and its ancestors are refused."},
                     "process": {"type": "string", "description": "Watch every process of this user whose command line contains this string leave. Found once, now, never including this daemon or its ancestors; then watched by handle. Fires when all are gone."},
-                    "command": {"type": "string", "description": "Watch a command: fire when it exits (any exit code). A health check, not a shell you run work in."},
+                    "command": {"type": "string", "description": "Watch a command: fire when it exits (any exit code). A health check, not a shell you run work in. It runs with THIS session's PATH and environment, so a bare `ssh` is the binary your `bash` would run. A command that could not run at all - one that will not start, or a shell's 126/127 with nothing on stdout - ends the watch saying so; it is never reported as the condition firing."},
                     "github": {"type": "object", "description": "Watch a GitHub pull request or issue through the operator's `gh`: {\"url\": \"https://github.com/OWNER/REPO/pull/N\", \"until\": \"closed\"|\"merged\"|\"checks\"|\"review\"|\"comment\"|\"coderabbit\"} (or `repo` with `pr`/`issue` instead of `url`); `until` may be a list — ONE watch per pull request, one look, for all of them: a second watch on the same one is refused — optionally `every_s` (how often it looks, default 90, at least 30). A review, comment or CodeRabbit pass counts only after the watch is armed; a state already true (merged, checks done) fires at once. Lives a day by default, up to a week; with `repeat` it fires again for the next one (the next push's checks, the next review).", "properties": {"url": {"type": "string"}, "repo": {"type": "string"}, "pr": {"type": "integer"}, "issue": {"type": "integer"}, "until": {"anyOf": [{"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}, {"type": "array", "items": {"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}}]}, "every_s": {"type": "integer"}}},
                     "plugin": {"type": "string", "description": "Watch a condition a plugin layer answers: the name after `condition_` in its export (a layer exporting `condition_coderabbit` is armed with `\"plugin\": \"coderabbit\"`). `args` is handed to its hook, and the layer decides what to look at, how often, and what a firing is — see the `plugin_hooks` tool for the contract."},
                     "args": {"type": "object", "description": "plugin: the arguments the condition's hook is handed, in its own vocabulary, e.g. {\"pr\": \"o/r#24\"}."},
@@ -345,7 +345,13 @@ impl Tool for Monitor {
                     "give a command. Nothing was declared.",
                 );
             }
-            Watch::Custom(CustomWatch(CommandCondition::any(argv)))
+            // The seat's `PATH` and the pairs every command of this session carries, not the
+            // daemon's own environment: a watch that says `ssh` must resolve the same binary a
+            // `bash` call of this session would, or it answers about a different machine.
+            Watch::Custom(CustomWatch(CommandCondition::any_in(
+                argv,
+                host.command_env(),
+            )))
         } else {
             let Some(port) = args.get("port").and_then(|v| v.as_u64()) else {
                 return Invocation::failed(

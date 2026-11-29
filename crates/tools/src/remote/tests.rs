@@ -1,3 +1,36 @@
+/// A tree a session makes by hand under a host's placement root is the reaper's, and the sentence
+/// it gets names the root, the tree, what goes and how to keep it. Measured: three such trees lost
+/// `build` dirs holding 35G of objects without a word.
+#[test]
+fn a_tree_under_a_placement_root_is_named_with_what_the_reaper_takes() {
+    let dir = std::env::temp_dir().join(format!("letibot-root-note-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let root = dir.join("letibot-remote");
+    std::fs::create_dir_all(root.join("myrepo")).expect("a tree");
+    let roots = vec![("lab2x1".to_string(), root.clone())];
+
+    let note = super::placement_root_note(&roots, &[root.join("myrepo/mytree/src")])
+        .expect("a path under the root is answered");
+    assert!(note.contains("lab2x1"), "the host is named: {note}");
+    assert!(
+        note.contains(&root.join("myrepo").display().to_string()),
+        "the tree it is in is named, not just the file: {note}"
+    );
+    for took in ["`target`", "`build`", "`tmp`", "`.cache`"] {
+        assert!(note.contains(took), "what the reaper takes: {note}");
+    }
+    assert!(
+        note.contains("owner.json") && note.contains("journalled"),
+        "how to keep one, and that a reap is recorded: {note}"
+    );
+
+    // The root itself, and a path outside it, are not answered: a note about a root nobody wrote
+    // into is noise, and noise in an answer is what makes the real note unreadable.
+    assert!(super::placement_root_note(&roots, std::slice::from_ref(&root)).is_none());
+    assert!(super::placement_root_note(&roots, &[dir.join("elsewhere/file")]).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A wait's last few milliseconds still give a status poll the floor: a poll shorter than a
 /// round trip never answers, and the job it asks about reads as running for ever.
 #[test]

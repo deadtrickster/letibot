@@ -29,12 +29,16 @@ pub const JOB_DEAD_SOON: &str = "job_dead_soon";
 pub const JOB_IO: &str = "job_io";
 
 /// What that warning says. Pure, so the words are asserted without a daemon: it names the job, both
-/// numbers, what is about to happen, and the two ways out.
+/// numbers, what is about to happen, and the ways out.
 pub fn dead_soon_note(w: &letibot_tools::exec::DeadWarning) -> String {
     format!(
         "`{}` has produced no output and used no CPU for {} of its {} dead-after window. When the \
          whole window is gone it is ended as dead and its output is partial. `job_extend` gives it \
-         a longer deadline, which also stops the dead check; `job_kill` ends it now.",
+         a longer deadline, which also stops the dead check; `job_kill` ends it now. A job whose \
+         work is somewhere else - an `ssh` to a build on another machine, a command whose output \
+         goes to a file - writes nothing here while it works: a live `ssh` child of the job is \
+         counted as progress, and anything it starts that must outlive the job needs \
+         `setsid nohup` and not `nohup`, because the job's end ends its process tree.",
         w.job.0,
         crate::restart::span(w.silent_for),
         crate::restart::span(w.window),

@@ -406,6 +406,16 @@ impl Hosts {
         self.hosts.keys().cloned().collect()
     }
 
+    /// Every declared host's placement root as THIS box can name it, `~/` expanded: the directories
+    /// the reaper owns. A tree under one that no `owner.json` explains is a tree whose build output
+    /// goes once it is idle, which is a fact a session writing there by hand has to be told.
+    pub fn roots(&self) -> Vec<(String, PathBuf)> {
+        self.hosts
+            .values()
+            .map(|h| (h.name.clone(), crate::remote::root_path(&h.root)))
+            .collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.hosts.is_empty()
     }
@@ -808,6 +818,53 @@ fn askpass_env(forward: &AskpassForward) -> String {
 /// root is the one path that WANTS the expansion, so it is spliced in as `"$HOME"/...`.
 pub fn expand_root(root: &str) -> String {
     one_entry(root)
+}
+
+/// The same path as a `PathBuf`, for a reader on THIS box: a placement root written `~/letibot-remote`
+/// is a directory here too, and a rule about what lives under it compares real paths.
+pub fn root_path(root: &str) -> PathBuf {
+    PathBuf::from(expand_root(root))
+}
+
+/// The sentence a session is owed when it writes into a host's placement root by hand, or `None`
+/// when every path it touched is somewhere else. The root is the reaper's: a tree under it that no
+/// `owner.json` explains is swept of its `target`, `build`, `tmp` and `.cache` once nothing has
+/// written it for `ORPHAN_FLOOR_S`, and nothing says so until the dirs are gone - measured, three
+/// trees made by hand lost `build` dirs holding 35G of objects.
+pub fn placement_root_note(roots: &[(String, PathBuf)], touched: &[PathBuf]) -> Option<String> {
+    for (host, root) in roots {
+        if !root.is_dir() {
+            continue;
+        }
+        for path in touched {
+            let Ok(full) = std::path::absolute(path) else {
+                continue;
+            };
+            if !full.starts_with(root) || full == *root {
+                continue;
+            }
+            let tree = full
+                .strip_prefix(root)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .map(|first| root.join(first))
+                .unwrap_or_else(|| root.clone());
+            return Some(format!(
+                "`{}` is inside `{}`, which is host `{host}`'s PLACEMENT ROOT and not scratch \
+                 space: a tree there that no `owner.json` registers is reaped once nothing has \
+                 written it - its `target`, `build`, `tmp` and `.cache` go, and the tree itself \
+                 only when this box can prove its branch is home. A tree made here by hand is \
+                 therefore not yours to keep: put it outside `{}`, or give it a placement's own \
+                 shape (`{}/.letibot-home/<session>/owner.json`) so the pass can tell whose it \
+                 is. Every path a reap frees is journalled.",
+                tree.display(),
+                root.display(),
+                root.display(),
+                root.display(),
+            ));
+        }
+    }
+    None
 }
 
 /// letibot's runtime directory - the launcher's rule, restated here because this crate is below the

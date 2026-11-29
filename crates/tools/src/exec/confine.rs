@@ -2542,12 +2542,56 @@ pub const GRANT_GLOBS: &[&str] = &[
     "$HOME/Projects/llama.cpp/build-*",
 ];
 
+/// The two refusals a command makes inside the wide seat that read as the user's own fault, and
+/// are the boundary's: `ssh` refusing a config or a key as not owned by you, and a build refusing a
+/// shared cache. Both have one cause - a user namespace maps an identity it does not carry to the
+/// overflow uid, so a file written by root (or by another namespace) reads here as `nobody` -
+/// and both have a remedy that is not "turn the check off".
+///
+/// Read off a command's OUTPUT, like [`Confinement::launcher_failure`], because that is the only
+/// channel a refused command has. `None` when neither sentence is there.
+pub fn seat_ownership_note(output: &str) -> Option<String> {
+    let refused_ssh = output.lines().find(|l| {
+        let l = l.trim();
+        l.contains("Bad owner or permissions")
+            || l.contains("bad owner or permissions")
+            || l.contains("Bad owner")
+    });
+    if let Some(line) = refused_ssh {
+        return Some(format!(
+            "`{}` is the BOUNDARY's refusal, not a mistake in the command: this seat runs in a user \
+             namespace, which maps an identity it does not carry to the overflow user, so a file \
+             created by root (or by another namespace) reads here as `nobody:nogroup` and `ssh` \
+             refuses it as not yours. Do NOT get past it by turning host-key checking off \
+             (`-F /dev/null`, `StrictHostKeyChecking=no`, `UserKnownHostsFile=/dev/null`): that is \
+             the check that stops the wrong machine answering. Fix the ownership from OUTSIDE the \
+             seat - `chown -R $(id -u):$(id -g) <path>` on the box, once, as the file's owner - or \
+             point `ssh` at a key and a config this seat owns (`-i ~/.config/letibot/keys/<host>` \
+             with `-F` naming a file inside the session's own home).",
+            line.trim()
+        ));
+    }
+    let cache = output.lines().find(|l| {
+        let l = l.to_ascii_lowercase();
+        (l.contains("permission denied") || l.contains("operation not permitted"))
+            && (l.contains("ccache") || l.contains("sccache"))
+    })?;
+    Some(format!(
+        "`{}` is the boundary's, not a build setting: a cache directory shared with the rest of the \
+         box is written by whoever else uses it, and in this seat's user namespace those files read \
+         as `nobody:nogroup` (the overflow uid), so the cache is refused. Point the build at a \
+         PER-USER cache instead - `CCACHE_DIR=$HOME/.cache/ccache` for ccache, \
+         `SCCACHE_DIR=$HOME/.cache/sccache` for sccache - which is in your own home and is yours \
+         in this namespace. Do not `chmod 777` the shared one: that is the same failure for every \
+         session on the box.",
+        cache.trim()
+    ))
+}
+
 /// The one script a remote probe runs: the same readback the local probe runs, plus the two
 /// facts a view needs (where that home is, which toolchain directories exist), the paths the caller
 /// wants asked about, and the denominator read outside the boundary. Nothing writes: a probe is a
-/// question. `also` are granted paths as the config wrote them, `~/` and all: the far shell is the
-/// only thing that can say what a `~/` means there, and a path that is a symlink is answered by its
-/// target, because that is where a bind has to land.
+/// read.
 pub fn probe_script(view: &ViewSpec, egress: &Egress, also: &[String]) -> String {
     let mut s = String::new();
     s.push_str("b=$(command -v bwrap 2>/dev/null || true)\n");

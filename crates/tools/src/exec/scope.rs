@@ -1303,6 +1303,28 @@ pub fn cpu_use_of(scope: &ScopeId) -> Option<u64> {
     cpu_usec_at(&scope.path)
 }
 
+/// The pids a scope's cgroup holds, from the tree. Empty on a host with no cgroup, which is a host
+/// whose dead check has no kill either.
+pub fn members_pids(scope: &ScopeId) -> Vec<u32> {
+    std::fs::read_to_string(scope.path.join("cgroup.procs"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .collect()
+}
+
+/// A live client of another machine inside this job's tree, by pid: `ssh`, `scp`, `sftp`, `rsync`,
+/// `autossh`, `mosh-client`, `sshfs`.
+///
+/// This is the second half of *is a silent job dead*: a build on another machine writes nothing
+/// here and burns no CPU here while it runs, and the local process is the client waiting for it.
+/// Measured on a fleet box: three builds read as idle and were ended at the dead check's window.
+pub fn remote_work_in(scope: &ScopeId) -> Option<u32> {
+    members_pids(scope).into_iter().find(|pid| {
+        super::procs::read(*pid).is_some_and(|p| super::procs::remote_client(&p.cmdline))
+    })
+}
+
 /// `cpu.stat`'s `usage_usec` for one cgroup directory.
 fn cpu_usec_at(dir: &Path) -> Option<u64> {
     let stat = std::fs::read_to_string(dir.join("cpu.stat")).ok()?;

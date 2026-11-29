@@ -1731,6 +1731,17 @@ fn the_dead_soon_warning_names_the_job_both_numbers_and_the_way_out() {
     assert!(note.contains("its output is partial"), "{note}");
     assert!(note.contains("job_extend"), "{note}");
     assert!(note.contains("job_kill"), "{note}");
+    // The two facts measured on the fleet, in the one notice that arrives before the kill: a job
+    // whose work is on another machine still counts as alive through its `ssh` child, and a
+    // `nohup` line inside a job does not outlive it while `setsid nohup` does.
+    assert!(
+        note.contains("ssh") && note.contains("counted as progress"),
+        "an ssh child is why a silent job can still be alive: {note}"
+    );
+    assert!(
+        note.contains("`setsid nohup` and not `nohup`"),
+        "the way to outlive the job is named: {note}"
+    );
     // The code is the one the `harness` tool's warnings view files it under, so a model reading its
     // own warnings finds it there rather than in prose it cannot search.
     assert_eq!(JOB_DEAD_SOON, "job_dead_soon");

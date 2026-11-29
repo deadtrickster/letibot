@@ -60,6 +60,13 @@ fn said_by(f: &Firing) -> Option<String> {
     match &f.fired {
         Fired::Fired { why, .. } => Some(format!("[monitor] `{}` fired: {why}.", f.name)),
         Fired::Expired { .. } => Some(format!("[monitor] `{}` expired without firing.", f.name)),
+        // Said with the same weight as an expiry, because it is the same kind of news about the
+        // watch: the command never ran, so nothing was learned and nothing is watching now.
+        Fired::Broke { why, .. } => Some(format!(
+            "[monitor] `{}` could not run its command: {why}. Nothing about what it was watching \
+             was learned, and nothing is watching now - declare it again when the command can run.",
+            f.name
+        )),
         Fired::Cancelled { by, .. } if by != MODEL_RETIRE => {
             Some(format!("[monitor] `{}` was retired: {by}.", f.name))
         }

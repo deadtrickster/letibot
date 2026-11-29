@@ -492,6 +492,28 @@ fn a_monitor_notice_says_which_of_the_four_endings_it_was() {
         released.as_deref(),
         Some("[monitor] `flowy` was retired: the seat was released.")
     );
+    // A watch whose command never ran is news, and it is NOT the condition: measured, a watch on a
+    // remote build read as `fired: the command exited 127` about a command that never started.
+    let broke = monitor_notice(&[firing(
+        "build",
+        Fired::Broke {
+            why: "it could not be started: No such file or directory (os error 2)".into(),
+            after,
+        },
+    )])
+    .expect("a broken watch is said, not swallowed");
+    assert!(
+        broke.starts_with("[monitor] `build` could not run its command:"),
+        "{broke}"
+    );
+    assert!(
+        broke.contains("nothing is watching now") && broke.contains("could not be started"),
+        "it says nothing is watching and why: {broke}"
+    );
+    assert!(
+        !broke.contains("fired:"),
+        "it must not read as a firing: {broke}"
+    );
 }
 
 /// The trail holds only what it reads: `trail()` takes the last `TRAIL_SCAN` and clips each to `UTTERANCE_CHARS`, while

@@ -332,6 +332,14 @@ pub trait ProcessHost: Send + Sync {
     /// disclosure that only lists the guarantees reads as a claim about the rest.
     fn describe(&self) -> String;
 
+    /// The environment a command this HARNESS runs on the session's behalf is given - a
+    /// monitor's `command`, which is nobody's `bash` call: `PATH` as the seat pins it and the
+    /// pairs every command of the session carries. `None` on a host with no such list, which
+    /// leaves the child with this daemon's own environment.
+    fn command_env(&self) -> Option<Vec<(String, String)>> {
+        None
+    }
+
     fn spawn(&self, req: &SpawnRequest) -> Result<JobId, ExecError>;
 
     /// Arm a run's deadline, so that something other than the run enforces it. Required
@@ -986,8 +994,15 @@ impl Liveness {
                 // say*, and ending a job on it is the wall clock this check exists to end.
                 // A frozen job is stopped on purpose; its silence is not death.
                 let frozen = p.job.io_marks().frozen.is_some();
-                let moved =
-                    frozen || cpu.is_none() || bytes != p.bytes || p.cpu.is_none() || cpu != p.cpu;
+                // A job whose work is on another machine burns no CPU here and writes no bytes
+                // here while that work runs: its live `ssh` child is the progress.
+                let remote = super::scope::remote_work_in(&p.job.lifetime().scope).is_some();
+                let moved = frozen
+                    || remote
+                    || cpu.is_none()
+                    || bytes != p.bytes
+                    || p.cpu.is_none()
+                    || cpu != p.cpu;
                 p.bytes = bytes;
                 p.cpu = cpu;
                 if moved {
@@ -2205,6 +2220,30 @@ impl ProcessHost for HostProcesses {
             "host processes; lifetime: {}; view: {}",
             self.tree.describe(),
             self.confinement_describe()
+        )
+    }
+
+    /// `PATH` as the seat pins it (with the daemon's shim directory in front, which is what makes
+    /// a session's `sudo` ask the head) and the pairs every command of it carries.
+    fn command_env(&self) -> Option<Vec<(String, String)>> {
+        let prefix = self
+            .path_prefix
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let path = match prefix {
+            Some(p) => format!("{p}:{}", self.pinned_path),
+            None => self.pinned_path.clone(),
+        };
+        let standing = self
+            .standing_env
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        Some(
+            std::iter::once(("PATH".to_string(), path))
+                .chain(standing)
+                .collect(),
         )
     }
 

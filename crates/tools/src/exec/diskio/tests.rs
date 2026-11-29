@@ -159,7 +159,9 @@ struct FakeDisks {
 impl Disks for FakeDisks {
     fn space(&self, _path: &Path) -> Option<Space> {
         Some(Space {
-            dev: 1,
+            // `makedev(259, 1)`: the device the jobs' `io.stat` writes to, so the floor's
+            // per-device blame has an id to match rather than falling back to the aggregate.
+            dev: 66305,
             mount: PathBuf::from("/build"),
             free: *self.free.lock().unwrap(),
             total: 100 << 30,
@@ -204,6 +206,43 @@ fn wrote(job: &Job, bytes: u64, ios: u64) {
         format!("259:1 rbytes=0 wbytes={bytes} rios=0 wios={ios} dbytes=0 dios=0\n"),
     )
     .unwrap();
+}
+
+/// The same reading on TWO devices: what a job that writes to another filesystem than the full
+/// one looks like.
+fn wrote_on(job: &Job, dev: &str, bytes: u64) {
+    let path = job.lifetime().scope.path.join("io.stat");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let line = format!("{dev} rbytes=0 wbytes={bytes} rios=0 wios=0 dbytes=0 dios=0\n");
+    let kept: String = old
+        .lines()
+        .filter(|l| !l.starts_with(&format!("{dev} ")))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&path, format!("{kept}{line}")).unwrap();
+}
+
+/// Two filesystems, one of them below its floor: `dev` is the one that is full.
+struct TwoDisks {
+    dev: u64,
+    free: u64,
+}
+
+impl Disks for TwoDisks {
+    fn space(&self, _path: &Path) -> Option<Space> {
+        Some(Space {
+            dev: self.dev,
+            mount: PathBuf::from("/build"),
+            free: self.free,
+            total: 100 << 30,
+        })
+    }
+    fn devices(&self, _path: &Path) -> Vec<String> {
+        vec!["259:1".into()]
+    }
+    fn pressure_full(&self) -> Option<f64> {
+        None
+    }
 }
 
 fn guard(root: &Path, free: u64, pressure: Option<f64>) -> (Arc<IoGuard>, Arc<Tree>) {
@@ -287,6 +326,55 @@ fn a_filesystem_under_the_floor_freezes_the_top_writer_with_a_row() {
     // Frozen once: the next tick does not freeze it again or blame it for old bytes.
     g.scan(tree.as_ref(), t0 + IO_TICK * 2);
     assert!(g.take_note(&hog.id).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The measured shape: `/build` is below its floor, and a job whose CWD is on `/build` writes
+/// only to another filesystem. It is not the job filling this disk, so it is not frozen - while
+/// the job that DID write here is.
+#[test]
+fn a_filesystem_under_the_floor_blames_only_the_jobs_that_wrote_to_it() {
+    let root = temp("floor-dev");
+    let tree = Arc::new(Tree {
+        ended: Mutex::new(Vec::new()),
+    });
+    let g = IoGuard::new(
+        tree.clone(),
+        Box::new(TwoDisks {
+            // makedev(259, 1), which is the device the full filesystem is on.
+            dev: 66305,
+            free: 1 << 30,
+        }),
+        root.join("proc"),
+        false,
+    );
+    g.set_policy(IoPolicy {
+        watch: Vec::new(),
+        ..IoPolicy::default()
+    });
+    let here = job_in(&root, "here");
+    let elsewhere = job_in(&root, "elsewhere");
+    g.watch(here.clone());
+    g.watch(elsewhere.clone());
+    wrote_on(&here, "259:1", 0);
+    wrote_on(&elsewhere, "259:2", 0);
+    let t0 = Instant::now();
+    g.scan(tree.as_ref(), t0);
+    // Both jobs are busier than the blame floor; they differ only in WHERE they wrote.
+    wrote_on(&here, "259:1", 40 << 30);
+    wrote_on(&elsewhere, "259:2", 40 << 30);
+    g.scan(tree.as_ref(), t0 + IO_TICK);
+    let frozen = |j: &Job| j.io_marks().frozen.is_some();
+    assert!(
+        frozen(&here),
+        "the job that filled this filesystem was not frozen"
+    );
+    assert!(
+        !frozen(&elsewhere),
+        "a job writing to another filesystem was frozen for this one: {:?}",
+        elsewhere.io_marks().frozen
+    );
+    assert!(elsewhere.state().is_running(), "and it was not ended");
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -1379,6 +1379,93 @@ fn an_orphan_checkouts_build_output_goes_and_its_sources_stay() {
     );
 }
 
+/// A host that answers both round trips with canned text: the listing, then what a removal said.
+/// No shell, so this measures the folding of a host's pass rather than the script's own GNU
+/// tools (`stat -c`, `touch -d`), which is what makes it runnable on a Mac as well as on the box.
+struct Canned {
+    root: PathBuf,
+    said: String,
+    scripts: Mutex<Vec<String>>,
+}
+
+impl Hands for Canned {
+    fn firecode(&self, _args: &[String]) -> Result<String, String> {
+        Err("no firecode".into())
+    }
+    fn lock_held(&self, _t: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn host_command(&self, _host: &str, script: &str) -> Result<String, String> {
+        self.scripts.lock().unwrap().push(script.to_string());
+        if script.contains("owner.json") {
+            // The host root holds one unregistered checkout and no owner home of its own.
+            Ok(format!(
+                "D checkout {}/myrepo/mytree\n",
+                self.root.display()
+            ))
+        } else {
+            Ok(self.said.clone())
+        }
+    }
+    fn host_read(&self, _host: &str, _path: &str) -> Result<Vec<u8>, String> {
+        Err("no bundle here".into())
+    }
+}
+
+/// The measured complaint: three trees made by hand under a host's placement root lost their
+/// `build/` dirs and nothing said what took them. A reap now names every path it freed, with the
+/// reason the tree was nobody's: the act's handle IS the path, so a reader can argue with it.
+#[test]
+fn a_hand_made_trees_build_output_is_reaped_by_name() {
+    let f = Fixture::new("orphan-named");
+    let dir = f.at("host");
+    let tree = dir.join("myrepo/mytree");
+    std::fs::create_dir_all(tree.join("build")).expect("the tree a person made");
+    let root = dir.clone();
+    let freed = format!("FREED 8 {}/build\n", tree.display());
+    let hands = Arc::new(Canned {
+        root,
+        said: freed,
+        scripts: Mutex::new(Vec::new()),
+    });
+    let owners = vec![f.owner(&f.places(), "s-40", OwnerState::Settled)];
+
+    let pass = crate::lifecycle::remote::host_pass(
+        "lab2x1",
+        &dir,
+        &*hands as &dyn Hands,
+        &[],
+        Some(&owners),
+        now_ms(),
+    )
+    .expect("a host that answers");
+
+    let act = pass
+        .acts
+        .iter()
+        .find(|a| a.handle.ends_with("/build"))
+        .unwrap_or_else(|| panic!("nothing named the freed build dir: {:#?}", pass.acts));
+    assert_eq!(act.kind, "build", "{act:#?}");
+    assert!(act.bytes >= 8192, "and what it was worth: {act:#?}");
+    assert!(
+        act.said.contains("no owner home"),
+        "the line says why the tree was nobody's: {act:#?}"
+    );
+    assert!(
+        act.handle.contains("mytree"),
+        "and names the tree a person made, not a session id: {act:#?}"
+    );
+    assert!(
+        hands
+            .scripts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.contains("mytree")),
+        "the removal was asked for at that path"
+    );
+}
+
 /// A checkout a live process stands in is being worked in, whatever its build output's age says: the
 /// cwd is read before the clock, and the line names the pid that kept it.
 #[test]
