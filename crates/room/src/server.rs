@@ -5103,6 +5103,24 @@ impl Server {
         }
         let mut here: BTreeSet<String> = BTreeSet::new();
         let handles = self.handles();
+        // What each seat's own rules add, worked out ONCE per seat: a seat may hold two connections
+        // (a bridge and its waiter) and the burst is the SEAT's, so asking it per connection would
+        // let the first fold the wake the second was owed.
+        let mut planned: BTreeMap<String, (Vec<String>, bool)> = BTreeMap::new();
+        for seat in caught.keys().chain(driven.iter()) {
+            let mut via: Vec<String> = Vec::new();
+            let mut rings = false;
+            let mut mine = caught.get(seat).cloned().unwrap_or_default();
+            if driven.contains(seat) {
+                mine.push(chat::DRIVER.to_string());
+            }
+            for watch in mine {
+                let (rings_here, clause) = self.fold_wake(seat, &watch, message.seq, now);
+                via.push(clause);
+                rings |= rings_here;
+            }
+            planned.insert(seat.clone(), (via, rings));
+        }
         // A blocker is the operator's business whoever it names: a session that is stopped is the
         // person's to unblock, so it arrives on their connection as if it were addressed to them.
         let blocked = message.say_kind() == crate::SayKind::Blocker;
@@ -5117,21 +5135,12 @@ impl Server {
                 || family.is_some_and(|f| message.names(f) || answered.as_deref() == Some(f))
                 || answered.as_deref() == Some(name)
                 || (blocked && c.seat == Seat::Operator);
-            // What the seat's own rules add, in the clause a header prints. A caught message is NOT
-            // a wake by itself: one wake per watch per [`crate::watch::FOLD_MS`], and the ones
-            // inside the window carry the count of what was folded into it.
-            let mut via: Vec<String> = Vec::new();
-            let mut rings = false;
+            // The clause a header prints (`watch: serenedb`), and whether this seat is woken. A
+            // caught message is NOT a wake by itself: one wake per watch per
+            // [`crate::watch::FOLD_MS`], and the ones inside the window carry the count of what was
+            // folded into it.
             let seat = self.principal_of(name);
-            let mut mine = caught.get(&seat).cloned().unwrap_or_default();
-            if driven.contains(&seat) {
-                mine.push(chat::DRIVER.to_string());
-            }
-            for watch in mine {
-                let (rings_here, clause) = self.fold_wake(&seat, &watch, message.seq, now);
-                via.push(clause);
-                rings |= rings_here;
-            }
+            let (via, rings) = planned.get(&seat).cloned().unwrap_or_default();
             let mut pushed = message.clone();
             pushed.via = via;
             let took = c.send(Response::Chat {
