@@ -1998,12 +1998,15 @@ pub fn list() -> Value {
         ),
         tool(
             "gc_plan",
-            "What `letibot gc` would reap for this folder, and why, as a plan that removes \
-             nothing.",
+            "What `letibot gc` would reap for this folder, as counts, the biggest rows and what \
+             was left out.",
             json!({
                 "type": "object",
                 "properties": {
-                    "owner": { "type": "string", "description": "One owner, `s-…`. Omitted: the whole folder." }
+                    "owner": { "type": "string", "description": "One owner, `s-…`. Omitted: the whole folder." },
+                    "class": { "type": "string", "description": "One class to count and list: `compute`, `work`, `cache` or `record`. Omitted: every class." },
+                    "limit": { "type": "integer", "minimum": 1, "description": "How many of the biggest rows to list. Default 20, at most 500." },
+                    "offset": { "type": "integer", "minimum": 0, "description": "Skip this many of the biggest rows, so `left_out.ask` names the next page." }
                 }
             }),
         ),
@@ -2352,7 +2355,13 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             arg_opt_str(args, "owner")?.as_deref(),
             arg_bool(args, "full", false)?,
         ),
-        "gc_plan" => crate::holds::gc_plan(bridge, arg_opt_str(args, "owner")?.as_deref()),
+        "gc_plan" => crate::holds::gc_plan(
+            bridge,
+            arg_opt_str(args, "owner")?.as_deref(),
+            arg_opt_str(args, "class")?.as_deref(),
+            arg_count(args, "limit")?,
+            arg_count(args, "offset")?,
+        ),
         "queue" => crate::queue_desk::call(bridge, args),
         "leticode_queue_verb" => crate::queue_desk::verb_call(bridge, args),
         "todo_write" => bridge.seat()?.write(args),

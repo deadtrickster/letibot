@@ -141,6 +141,32 @@ The contracts behind the guide are MCP resources, embedded at build time and rea
 `resources/list` and reads one with `resources/read`; nothing of them is in a context until it
 asks.
 
+### One line, one bound
+
+Claude Code reads one JSON-RPC message per stdout line and enforces a 16 MB cap on a line: past
+it, it logs `wrote >16MB to stdout without a JSON-RPC message boundary ... Disconnecting to prevent
+unbounded memory growth`, closes the transport, and every pending call in that connection fails with
+`Connection closed` (R397: a `gc_plan` on a box with 516 sessions took the seat's board, packages
+pane, rooms and channel with it, twice, and came back only on a reconnect). So the bound is ONE rule
+in the writer - `mcp::write_message`, which every answer AND every pushed notification passes
+through - and not a promise each tool keeps: `mcp::MAX_LINE` is 1 MiB, a sixteenth of the client's
+cap, because the cost of being wrong is a seat's whole board and a megabyte is already more prose
+than a 200k-token context holds.
+
+An answer over it is cut to the beginning of itself, led by a sentence saying how big it was, what
+the bound is and how to ask for less, and carrying a `cut` object with `bytes`, `bound` and `kept`;
+the id and `isError` are the caller's own, so a cut is not a failure. The size is COUNTED before
+anything is written (`wire_len`), never buffered: the answer too big to send is the one this process
+must not hold. A result with no text block to cut to - a document, the tool list, the guide - is
+answered with `-32603` naming its size instead, and a notification over the bound is dropped with a
+line on stderr: the caller losing one call is the point, and the connection surviving is the rule.
+
+The tools whose answer is a list bound themselves first, by ROWS rather than by bytes, so a caller
+gets JSON it can parse rather than a cut: `holds` counts unless `full: true`, and `gc_plan` answers
+counts by class and owner, the biggest `limit` rows, and `left_out` naming what it did not send,
+with `owner`, `class`, `limit` and `offset` to page into the rest (`the_plan_of_twenty_thousand_rows...`
+in `crates/bridge/src/holds.rs` measures a 20 000-row plan).
+
 ### Rooms: the stream and `room-wait`
 
 The bridge declares the `claude/channel` experimental capability and pushes each room message for
