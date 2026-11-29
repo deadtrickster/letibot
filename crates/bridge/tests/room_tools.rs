@@ -437,6 +437,21 @@ fn serve_one(stream: UnixStream, conn: Arc<Conn>, shared: Shared) {
                 }
                 json!({"type": "acked", "cursor": *cursor.lock().unwrap()})
             }
+            // A watch filed, listed or removed: the seat's standing rule, as the room answers it.
+            "watch" => {
+                let verb = f["verb"].as_str().unwrap_or("list");
+                let mut rows: Vec<Value> = Vec::new();
+                let mut note = String::new();
+                if verb == "add" {
+                    let name = f["watch"]["name"].as_str().unwrap_or("");
+                    note = format!("added `{name}`");
+                    rows.push(json!({"name": name,
+                        "line": format!("{name}: serenedb · while this seat is here")}));
+                } else if verb == "remove" {
+                    note = format!("removed `{}`", f["name"].as_str().unwrap_or(""));
+                }
+                json!({"type": "watches", "rows": rows, "note": note})
+            }
             // The ask the coordinator holds for this seat: one it owes, and none it asked.
             "asks" => json!({"type": "asks", "by_me": [],
                 "of_me": [{"seq": 4211, "room": "host", "asker": "s-arango",
@@ -552,6 +567,31 @@ fn the_tools_round_trip_against_a_coordinator() {
             .unwrap_err()
             .contains("text")
     );
+    // A watch: the frame is the room's own (`type: watch`, the rule under `watch`), and the answer
+    // is rendered as the line a person reads rather than as JSON.
+    let added = call(
+        &link,
+        "room_watch",
+        json!({"verb": "add", "name": "serenedb", "match": "serenedb",
+            "rooms": ["host"], "kinds": ["post"], "until": "2h"}),
+    )
+    .unwrap();
+    assert_eq!(added["rows"][0]["name"], "serenedb");
+    assert!(added["lines"][0].as_str().unwrap().contains("serenedb"));
+    let sent = fake.frames("watch");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["verb"], "add");
+    assert_eq!(sent[0]["watch"]["of"], "serenedb");
+    assert_eq!(sent[0]["watch"]["rooms"][0], "host");
+    // The expiry goes over as the caller wrote it: the ROOM reads it against its own clock.
+    assert_eq!(sent[0]["watch"]["until"], "2h");
+    // A `match` that is neither a string nor an object never reaches the room.
+    assert!(
+        call(&link, "room_watch", json!({"verb": "add", "match": 7}))
+            .unwrap_err()
+            .contains("nothing was filed")
+    );
+    assert_eq!(fake.frames("watch").len(), 1, "a refused add still went out");
     // One connection for all of it.
     assert_eq!(fake.frames("hello").len(), 1);
 }
