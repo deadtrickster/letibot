@@ -280,6 +280,15 @@ fn breaker_survives_reopen_while_grants_persist() {
     assert!(!after.is_on(), "a restart does not re-arm it");
     assert!(after.tripped());
     assert_eq!(after.disagreements(), 2);
+    // And WHY it stopped came back with the count: a row drawn after the restart has to say what
+    // happened, and there is nobody left in memory to ask.
+    assert!(
+        after
+            .why()
+            .is_some_and(|w| w.contains("operator revoked the read of")),
+        "the last disagreement's words: {:?}",
+        after.why()
+    );
     let listed = shadow(&store, None, None);
     assert_eq!(listed.lines.len(), 1, "{:?}", listed.lines);
     assert!(
@@ -288,17 +297,48 @@ fn breaker_survives_reopen_while_grants_persist() {
         listed.lines
     );
 
-    // The operator's re-arm, kept too.
+    // The operator's re-arm, kept too - and it clears the reason with the count, since the next
+    // disagreement is the one that counts.
     after.arm().unwrap();
     assert!(after.is_on());
+    assert_eq!(after.why(), None, "the reason goes with the count");
     let again = Answering::open(true, Some((f.at.clone(), MAIN.to_string())));
     assert!(again.is_on());
     assert_eq!(again.disagreements(), 0);
+    assert_eq!(again.why(), None);
     assert!(
         Answering::open(false, Some((f.at.clone(), MAIN.to_string())))
             .arm()
             .is_err(),
         "nothing to arm while no stage is on"
+    );
+}
+
+/// A breaker store that will not open is a fault of its own: nothing was decided by anybody, so
+/// nothing is tripped, and the error is what the person is told.
+#[test]
+fn an_unreadable_breaker_store_is_not_a_tripped_breaker() {
+    use crate::shadow::permission::Answering;
+    let f = Fixture::new("unreadable-breaker");
+    // The store's path is a DIRECTORY, so sqlite cannot open it: an I/O fault with no decision
+    // behind it, which is the shape `open()` used to answer as `tripped`.
+    std::fs::create_dir_all(f.dir.join("store.db")).unwrap();
+    let answering = Answering::open(true, Some((f.at.clone(), MAIN.to_string())));
+    assert!(
+        !answering.tripped(),
+        "an unreadable store is not the operator's trip"
+    );
+    assert!(!answering.is_on(), "answering does not start unread");
+    // And the fault is CARRIED, or the person is told `tripped` and handed the wrong remedy.
+    let why = answering
+        .unreadable()
+        .expect("the store's error is kept, not swallowed");
+    assert!(!why.is_empty(), "an error to name");
+    // `/shadow arm` is no remedy for a file that will not open, and it says so rather than
+    // pretending to arm.
+    assert!(
+        answering.arm().is_err(),
+        "armed a breaker nobody could read"
     );
 }
 

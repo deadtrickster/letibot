@@ -377,12 +377,49 @@ pub struct ShadowBrief {
     /// The newest verdict, e.g. `turn_end: done`, or `None` before the first.
     #[serde(default)]
     pub last_verdict: Option<String>,
+    /// How many disagreements the answering breaker counted: the number in `tripped after N`. The
+    /// count is what distinguishes the operator's trip from a job that paused itself, and a person
+    /// reading `tripped` is owed it.
+    #[serde(default)]
+    pub disagreements: u32,
+    /// The last disagreement's words, as the breaker recorded them. `/shadow arm` clears the count,
+    /// not this: it is what happened, and the reason a trip is a trip rather than a mystery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// The breaker's store, when it could not be READ: its error. Not a trip - nothing disagreed -
+    /// so `/shadow arm` is no remedy for it and the row says the fault instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
 }
 
 impl ShadowBrief {
     /// The breaker as one word: `armed` or `tripped`.
     pub fn breaker(&self) -> &'static str {
         if self.tripped { "tripped" } else { "armed" }
+    }
+
+    /// The breaker as the sentence a person reads: why it is not armed, and what clears it - a word
+    /// alone is a fact with no reason and no remedy in it. An unreadable store is said as itself,
+    /// because nobody disagreed and arming a trip is not the answer to an I/O fault.
+    pub fn breaker_why(&self) -> String {
+        if let Some(e) = &self.unreadable {
+            return format!(
+                "the breaker store could not be read: {e}; nothing answers until it can be"
+            );
+        }
+        if !self.tripped {
+            return "armed".to_string();
+        }
+        let n = self.disagreements;
+        let count = format!("after {n} disagreement{}", if n == 1 { "" } else { "s" });
+        match (&self.why, n) {
+            (Some(why), _) => format!("tripped {count} · /shadow arm · the last: {why}"),
+            // A count without the words is a store an older build wrote; the remedy still holds.
+            (None, 1..) => format!("tripped {count} · /shadow arm"),
+            // No count at all is not the answering breaker: a JOB paused itself, and which one is
+            // in `jobs` beside this word.
+            (None, 0) => "tripped".to_string(),
+        }
     }
 }
 

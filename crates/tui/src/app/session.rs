@@ -1111,13 +1111,14 @@ pub(crate) fn is_shadow_brief(b: &SessionBrief) -> bool {
     b.origin == SessionOrigin::Shadow || b.role == letibot_sessionlog::SHADOW_SEAT
 }
 
-/// A running shadow's facts as one line: jobs, model, breaker, last verdict.
+/// A running shadow's facts as one line: jobs, model, breaker, last verdict. The breaker is
+/// `breaker_why`, so a row that says `tripped` also says its count, the remedy and the reason.
 pub(crate) fn shadow_facts(b: &letibot_sessionlog::ShadowBrief) -> String {
     let mut facts = vec![b.jobs.join(", ")];
     if !b.model.is_empty() {
         facts.push(b.model.clone());
     }
-    facts.push(b.breaker().to_string());
+    facts.push(b.breaker_why());
     if let Some(v) = &b.last_verdict {
         facts.push(format!("last {v}"));
     }

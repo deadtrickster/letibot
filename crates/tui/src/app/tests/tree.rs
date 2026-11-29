@@ -395,6 +395,7 @@ fn a_running_shadow_lists_its_facts_and_the_watched_sessions_bar_says_so() {
         model: "deepseek-flash".into(),
         tripped: true,
         last_verdict: Some("turn_end: owed".into()),
+        ..Default::default()
     });
     let mut a = app();
     a.home = "/home/dead".into();
@@ -415,6 +416,80 @@ fn a_running_shadow_lists_its_facts_and_the_watched_sessions_bar_says_so() {
         "{drawn}"
     );
     assert_eq!(fold_of(&a, "s-habr-shadow"), None, "a leaf: {:?}", rows(&a));
+}
+
+/// A head whose watched session has a running shadow, as the daemon published it: the shadow's own
+/// row beside it, its brief `brief`.
+fn a_watched_session_with(brief: letibot_sessionlog::ShadowBrief) -> App {
+    let mut shadow = child("s-habr-shadow", "shadow · turn_end on", "s-habr", LETIBOT);
+    shadow.origin = SessionOrigin::Shadow;
+    shadow.role = letibot_sessionlog::SHADOW_SEAT.into();
+    let mut watched = in_tree("s-habr", "the habr article", LETIBOT);
+    watched.shadow = Some(brief);
+    let mut a = app();
+    a.home = "/home/dead".into();
+    a.apply(hello(
+        "s-habr",
+        vec![watched, shadow],
+        Hub::new("s-habr").snapshot(),
+    ));
+    a
+}
+
+/// A tripped breaker's line says how many disagreements stopped it, `/shadow arm`, and what the last
+/// one was about: the word `tripped` alone is a fact with no reason and no remedy in it.
+#[test]
+fn a_tripped_breakers_line_names_the_count_the_remedy_and_the_last_disagreement() {
+    let mut a = a_watched_session_with(letibot_sessionlog::ShadowBrief {
+        session_id: "s-habr-shadow".into(),
+        jobs: vec!["turn_end on".into()],
+        model: "deepseek-flash".into(),
+        tripped: true,
+        disagreements: 2,
+        why: Some("operator revoked the read of /build/letibot-r2".into()),
+        ..Default::default()
+    });
+    let (edge, _) = a.box_bottom(200, None);
+    assert!(
+        edge.contains("shadow: tripped after 2 disagreements"),
+        "the count: {edge}"
+    );
+    assert!(edge.contains("/shadow arm"), "the remedy: {edge}");
+    assert!(
+        edge.contains("the last: operator revoked the read of /build/letibot-r2"),
+        "the reason: {edge}"
+    );
+    // The shadow's own row reads the same sentence, so the list and the edge cannot disagree about
+    // why it stopped.
+    a.push_surface(Surface::Picker);
+    let drawn = a.picker_layout(200, 40).0.join("\n");
+    assert!(
+        drawn.contains("tripped after 2 disagreements · /shadow arm"),
+        "{drawn}"
+    );
+}
+
+/// A breaker store that could not be read is drawn as itself, with the error, and NOT as a trip:
+/// nobody disagreed, so `/shadow arm` is no remedy and the word would send a person to the wrong one.
+#[test]
+fn an_unreadable_breaker_store_is_drawn_with_its_error_and_not_as_tripped() {
+    let a = a_watched_session_with(letibot_sessionlog::ShadowBrief {
+        session_id: "s-habr-shadow".into(),
+        jobs: vec!["turn_end on".into()],
+        model: "deepseek-flash".into(),
+        unreadable: Some("unable to open database file".into()),
+        ..Default::default()
+    });
+    let (edge, _) = a.box_bottom(200, None);
+    assert!(
+        edge.contains("shadow: the breaker store could not be read: unable to open database file"),
+        "{edge}"
+    );
+    assert!(!edge.contains("shadow: tripped"), "not a trip: {edge}");
+    assert!(
+        !edge.contains("/shadow arm"),
+        "and no remedy of the wrong kind: {edge}"
+    );
 }
 
 /// No shadow, no marker: the edge says only what is true.

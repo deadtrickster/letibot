@@ -111,10 +111,13 @@ impl Harness {
         let state = |a: &crate::shadow::permission::Answering| {
             format!(
                 "answer_reads: {} · {} of {} disagreements",
-                match (a.is_on(), a.tripped()) {
-                    (true, _) => "on",
-                    (false, true) => "tripped, /shadow arm re-arms",
-                    (false, false) => "off",
+                match (a.is_on(), a.tripped(), a.unreadable()) {
+                    (true, _, _) => "on".to_string(),
+                    (false, _, Some(e)) => {
+                        format!("the breaker store could not be read: {e}")
+                    }
+                    (false, true, None) => "tripped, /shadow arm re-arms".to_string(),
+                    (false, false, None) => "off".to_string(),
                 },
                 a.disagreements(),
                 crate::shadow::permission::BREAKER_AT
@@ -206,6 +209,11 @@ impl Harness {
                 tripped: states.iter().any(|(_, st)| st.mode == Mode::Paused)
                     || self.shadow_answering.tripped(),
                 last_verdict: s.last_verdict(),
+                // Why it is not armed, so the row a person reads says the count, the remedy and the
+                // last disagreement - or the store's fault, which is not a trip at all.
+                disagreements: self.shadow_answering.disagreements(),
+                why: self.shadow_answering.why(),
+                unreadable: self.shadow_answering.unreadable(),
             }
         });
         self.session_registry
