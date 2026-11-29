@@ -656,8 +656,8 @@ impl fmt::Display for Refused {
             ),
             Refused::NameIsLabel { name, id } => write!(
                 f,
-                "`{name}` is a name; address `{id}` - a label is what the room draws, and a seat's \
-                 id is what a send, a dm and an ask are keyed on"
+                "`{name}` names `{id}`, and that seat is another project's - a dm, a `to`, an ask and \
+                 a `hand` keep to their own project, so address the id, which is what crosses"
             ),
             Refused::UnknownThread { thread } => write!(
                 f,

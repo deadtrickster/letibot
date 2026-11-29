@@ -1004,12 +1004,12 @@ exact spelling first, then the folded one, so `Rano Session` and `rano-session` 
 the seats the roster holds and the bridges connected. One seat answering to it IS that seat; a word
 two seats answer to is refused with both ids (`refused: ambiguous`, each with the label it is drawn
 by), and a word no seat answers to is `unknown_addressee` with the closest names. The one seat
-another project holds is refused with its id (`refused: name_is_label`) by a dm or a `to`, which are
-addressed within a project: the id is what crosses. An id is resolved first, by the connection that
-says it or the map a bridge's id was greeted into. A `@mention` in a sentence is REWRITTEN to the
-name it resolves to instead of refused - the line is the sender's. What a stored row still holds is
-the name a connection spoke as (`to`, an ask's `by_me`/`of_me`), so a send is resolved to one when it
-is written and a rename does not re-route it.
+another project holds is refused with its id (`refused: name_is_label`) by a dm, a `to`, an ask and
+a `hand`, which are addressed within a project: the id is what crosses. An id is resolved first, by
+the connection that says it or the map a bridge's id was greeted into. A `@mention` in a sentence is
+REWRITTEN to the name it resolves to instead of refused - the line is the sender's. What a stored row
+still holds is the name a connection spoke as (`to`, an ask's `by_me`/`of_me`), so a send is resolved
+to one when it is written and a rename does not re-route it.
 The head draws a message's author through the roster's identity (`Presence.id`, the name it
 is addressed by) to the label the roster holds now, and appends the label the post recorded in its
 `nick` ref only where the two differ - `db-fuzz-fable (was cc@app)`. A message written before the
