@@ -53,6 +53,45 @@ pub fn fault_note(embedder: Option<&Arc<Embedder>>) -> Option<String> {
     ))
 }
 
+/// The door a MEANING watch in a room is scored through: two texts as one cosine, from the box's
+/// own embedder - the same vectors `embeddings.db` already keeps. A box with no second tier gets a
+/// door that cannot score, and then a meaning watch is filed and matches nothing: the room's own
+/// answer to the `add` says so rather than leaving a rule that silently never fires.
+///
+/// The SLOT is taken rather than the embedder, because the coordinator may start before the box's
+/// embedder has finished opening (a first-use fetch runs on a thread of its own) and a door that
+/// captured `None` at start would be a tier that never came.
+///
+/// Deliberately the cheap side of the tier: `Embedder::vector` reads the cache first and embeds only
+/// what is not there, it memoises the texts it just saw, and the engine's own budget (30 queries a
+/// minute) is what bounds a busy room. A text it cannot vector scores `None` - an honest "this box
+/// cannot say", never a zero that would read as "nothing alike".
+pub fn doors(slot: crate::config::EmbedderSlot) -> Arc<dyn letibot_room::watch::Meaning> {
+    Arc::new(Means(slot))
+}
+
+/// [`doors`]' implementation: one cosine between two texts, both through the box's one embedder.
+struct Means(crate::config::EmbedderSlot);
+
+impl std::fmt::Debug for Means {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.get() {
+            Some(e) => f.debug_tuple("Means").field(&e.model()).finish(),
+            None => f.write_str("Means(no tier)"),
+        }
+    }
+}
+
+impl letibot_room::watch::Meaning for Means {
+    fn score(&self, wanted: &str, said: &str) -> Option<f32> {
+        let embedder = self.0.get()?;
+        let now = letibot_room::server::now_ms() as i64;
+        let a = embedder.vector(wanted, now).ok()?;
+        let b = embedder.vector(said, now).ok()?;
+        Some(letibot_embeddings::cosine(&a, &b))
+    }
+}
+
 /// The box's common-English list for skill offers' description words, filled once by the daemon
 /// start path on a thread. Empty is the fallback: names and keywords.
 #[derive(Debug, Clone, Default)]

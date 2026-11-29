@@ -1481,6 +1481,19 @@ fn request_of(verb: &str, args: &serde_json::Value) -> Result<Request, String> {
         "roster" => Request::Roster {
             room: chat_room(&s("room")),
         },
+        // A seat's standing rule. The expiry is read against the ROOM's own clock and the matcher
+        // is compiled there, so a spec this build cannot read is refused by the room that keeps it.
+        "watch" => Request::Watch {
+            verb: s("verb"),
+            name: s("name"),
+            watch: match args.get("watch").cloned().filter(|v| !v.is_null()) {
+                Some(v) => Some(
+                    serde_json::from_value::<letibot_room::watch::Ask>(v)
+                        .map_err(|e| format!("this watch cannot be read: {e}"))?,
+                ),
+                None => None,
+            },
+        },
         "leave" => Request::Leave {
             room: s("room"),
             session: Some(s("session")).filter(|x| !x.is_empty()),
@@ -1490,7 +1503,7 @@ fn request_of(verb: &str, args: &serde_json::Value) -> Result<Request, String> {
                 "`{other}` is not a room verb — the verbs are post, claim, claim_item, beat, \
                  waiting, done, abandon, dispute, rule, queue, item, holding, reminders, \
                  questions, say, ask, read, invite, leave, answer, decline, asks, rooms, roster, \
-                 archive, unarchive and signals"
+                 watch, archive, unarchive and signals"
             ));
         }
     })
@@ -1733,6 +1746,7 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
         Response::Inbox { rows, skipped, .. } => {
             format!("{} message(s), {skipped} left out", rows.len())
         }
+        Response::Watches { rows, note } => watch_sentence(rows, note),
         Response::Acked { cursor } => format!("read up to #{cursor}"),
         Response::Nicked { id, nick, previous } => {
             if previous.is_empty() {
@@ -1855,9 +1869,42 @@ fn roster_sentence(room: &str, rows: &[letibot_room::chat::Presence]) -> String 
         if !p.seat_id.is_empty() && p.seat_id != p.name {
             row.push_str(&format!(", seat {}", p.seat_id));
         }
+        // Who is listening for what: a watch is the seat's own rule, and a person reading the
+        // roster is the one who has to be able to see it.
+        for line in &p.watches {
+            row.push_str(&format!("\n    watches {line}"));
+        }
         s.push_str(&row);
     }
     s
+}
+
+/// The answer to a watch verb, as the model reads it: the rule as a person says it, or the note
+/// the room made - `added`, `removed`, or the line that says a meaning watch has no door.
+fn watch_sentence(rows: &[letibot_room::watch::Row], note: &str) -> String {
+    let mut s = String::new();
+    if !note.is_empty() {
+        s.push_str(note);
+        s.push('\n');
+    }
+    if rows.is_empty() {
+        if note.is_empty() {
+            s.push_str(
+                "no watches: this seat is woken only by what names it, by a person's unaddressed \
+                 broadcast and by a dm",
+            );
+        }
+    } else {
+        s.push_str(&format!(
+            "{} watch(es); each line is the name `remove` takes:\n  {}",
+            rows.len(),
+            rows.iter()
+                .map(|r| r.line.clone())
+                .collect::<Vec<_>>()
+                .join("\n  ")
+        ));
+    }
+    s.trim_end().to_string()
 }
 
 fn describe(item: &letibot_room::Item) -> String {

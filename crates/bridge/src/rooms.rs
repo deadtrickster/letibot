@@ -2287,7 +2287,7 @@ fn why(v: &Value) -> String {
 }
 
 /// The tool names this module serves.
-pub const TOOLS: [&str; 13] = [
+pub const TOOLS: [&str; 14] = [
     "rooms",
     "room_read",
     "room_say",
@@ -2295,6 +2295,7 @@ pub const TOOLS: [&str; 13] = [
     "room_dm",
     "room_roster",
     "room_inbox",
+    "room_watch",
     "room_nick",
     "room_invite",
     "room_leave",
@@ -2440,6 +2441,34 @@ pub fn tool_list() -> Vec<Value> {
                     "limit": { "type": "integer", "description": "Default 50." },
                     "ack": { "type": "boolean", "description": "Move the cursor past the returned rows." }
                 }
+            }),
+        ),
+        tool(
+            "room_watch",
+            "A standing rule: what the ROOM wakes this seat for although nothing was addressed \
+             to it - `serenedb`, a regex, or a meaning. A watched message arrives through the \
+             channel, `room-wait` and `room-inbox` like a direct one, and its header says which \
+             watch caught it. One wake per watch a minute: a burst is one wake, and the lines \
+             that follow say how many they are part of.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "verb": {
+                        "type": "string",
+                        "enum": ["add", "list", "remove"],
+                        "description": "`list` when absent."
+                    },
+                    "name": { "type": "string", "description": "`add` and `remove` take one: letters, digits, `-`, `_`; 8 to a seat." },
+                    "match": {
+                        "type": ["string", "object"],
+                        "description": "A string is a case-insensitive substring; `{\"regex\": \"#3\\\\d{3}\"}` is a regex (512 bytes, walked over the first 4 KiB of a message); `{\"like\": \"the store is slow\", \"threshold\": 0.8}` is meaning, scored against the embeddings this box keeps."
+                    },
+                    "rooms": { "type": "array", "items": { "type": "string" }, "description": "Room ids or project keys; absent for every room this seat sees." },
+                    "authors": { "type": "array", "items": { "type": "string" }, "description": "Names or ids; absent for anyone." },
+                    "kinds": { "type": "array", "items": { "type": "string" }, "description": "`fyi`, `ask`, `blocker`, `decision`, `operator`, `session`; absent for all." },
+                    "until": { "type": "string", "description": "`30m`, `2h`, `1d`: when it stops. Absent is this seat's life - a day after it was last here." }
+                },
+                "required": ["verb"]
             }),
         ),
         tool(
@@ -2847,6 +2876,45 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
             "room": arg_str(args, "room")?,
             "session": arg_str(args, "session")?,
         })),
+        // A watch is the seat's own standing rule, so it goes over this seat's own connection: the
+        // room files it under the seat the connection is, and the next reconnect keeps it.
+        "room_watch" => {
+            let verb = arg_opt_str(args, "verb")?.unwrap_or_else(|| "list".to_string());
+            let mut frame = json!({ "type": "watch", "verb": verb });
+            for key in ["name"] {
+                if let Some(v) = arg_opt_str(args, key)?.filter(|v| !v.trim().is_empty()) {
+                    frame[key] = json!(v);
+                }
+            }
+            match args.get("match") {
+                Some(of @ (Value::String(_) | Value::Object(_))) => {
+                    let mut watch = json!({
+                        "name": frame.get("name").cloned().unwrap_or(Value::Null),
+                        "of": of,
+                    });
+                    for key in ["rooms", "authors", "kinds"] {
+                        if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
+                            watch[key] = v.clone();
+                        }
+                    }
+                    // The spec goes over as the caller wrote it (`2h`): the ROOM reads it against
+                    // its own clock, so the expiry is one fact and not a second clock's guess.
+                    if let Some(until) = arg_opt_str(args, "until")?.filter(|v| !v.trim().is_empty()) {
+                        watch["until"] = json!(until);
+                    }
+                    frame["watch"] = watch;
+                }
+                Some(_) => {
+                    return Err(
+                        "`match` is a substring, `{\"regex\": …}` or `{\"like\": …, \"threshold\": …}` \
+                         - nothing was filed"
+                            .to_string(),
+                    );
+                }
+                None => {}
+            }
+            link.request(&frame).map(with_lines)
+        }
         // An ask belongs to the connection that speaks for this handle: the room refuses a reply
         // from anybody but the target, so these three go over this seat's own connection.
         "room_asks" => link.request(&json!({ "type": "asks" })).map(with_lines),

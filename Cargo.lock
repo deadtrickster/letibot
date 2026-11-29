@@ -1768,6 +1768,7 @@ dependencies = [
  "letibot-metrics",
  "letibot-transcript",
  "libc",
+ "regex",
  "serde",
  "serde_json",
  "sha2",

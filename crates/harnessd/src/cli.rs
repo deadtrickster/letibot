@@ -1890,6 +1890,12 @@ pub fn run(args: &[String]) -> Result<i32, String> {
                 // is still there - so the upkeep is handed both and no bell
                 let ledger = letibot_room::AgentLedger::new();
                 c.server().with_agents(std::sync::Arc::clone(&ledger));
+                // And the door a MEANING watch is scored through: the box's own embedder, taken by
+                // its slot rather than its value, because a first-use fetch may still be running.
+                // A box with no `[embeddings]` gets a door that scores nothing, and a meaning watch
+                // filed on it is told so in the answer to the `add`.
+                c.server()
+                    .with_meaning(crate::embeddings::doors(cfg.embedder.clone()));
                 crate::room::agents::spawn(
                     c.server().clone(),
                     std::sync::Arc::clone(&registry),

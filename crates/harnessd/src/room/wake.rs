@@ -604,6 +604,7 @@ mod tests {
             refs: Vec::new(),
             attachments: Vec::new(),
             text: text.into(),
+            via: Vec::new(),
         }
     }
 

@@ -228,7 +228,7 @@ fn an_expired_watch_is_gone() {
         "add",
         "",
         Some(Ask {
-            until: Some(now + 1_000),
+            until: Some("1s".into()),
             ..a_watch("brief", serde_json::json!("serenedb"))
         }),
     );
