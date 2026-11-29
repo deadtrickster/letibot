@@ -367,7 +367,13 @@ mod tests {
             "the read-only promise rides the answer: {plan}"
         );
         assert!(plan["plan"].is_null(), "one spelling, not two: {plan}");
-        assert_eq!(plan["totals"]["cache"], 4096);
+        // The row's 4 KiB is the OWNER's, and `totals` counts what is on this box: a row whose
+        // resource the walk did not find is `gone`, and a plan does not add up what is not there.
+        assert_eq!(plan["owners"][0]["bytes"], 4096);
+        assert!(
+            plan["totals"].as_object().is_some_and(|t| t.is_empty()),
+            "{plan}"
+        );
         assert_eq!(plan["owners"][0]["count"], 1);
         assert_eq!(plan["holds"][0]["handle"], "/w/target");
         assert_eq!(plan["holds"][0]["owner"], "s-42");
@@ -463,6 +469,11 @@ mod tests {
             .len();
 
         let (line, text) = asked(&bridge, "gc_plan", json!({}));
+        // The number the row is about, said out loud: `cargo test -- --nocapture` reads it.
+        println!(
+            "a plan of 20000 rows: {whole} bytes of JSON, answered in {line} bytes (bound {})",
+            crate::mcp::MAX_LINE
+        );
         assert!(
             line <= crate::mcp::MAX_LINE,
             "{line} bytes on one line, of a plan whose rows alone are {whole} bytes"
