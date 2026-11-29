@@ -164,6 +164,51 @@ pub fn is_oracle(cfg: &crate::config::Config) -> bool {
     cfg.shadow.answers_anything() && watches(cfg)
 }
 
+/// The shadow a session's cards are offered to, as a CHILD of that session reaches it: a shadow
+/// watches a top-level session ([`watches`]), so a subagent has none of its own. What travels is
+/// whose shadow it is; where a call LANDS stays the asking session's own ([`Self::adjudicator`]).
+#[derive(Clone)]
+pub struct TreeShadow {
+    pub cell: permission::Cell,
+    pub answering: std::sync::Arc<permission::Answering>,
+    /// The stages the owner promoted, read at its open: a child cannot promote past its tree.
+    pub stages: std::collections::BTreeSet<config::Stage>,
+}
+
+impl TreeShadow {
+    /// The tree's shadow as the root opened it: its cell, its answering state and its stages.
+    pub fn of(
+        cfg: &crate::config::Config,
+        cell: permission::Cell,
+        answering: std::sync::Arc<permission::Answering>,
+    ) -> TreeShadow {
+        TreeShadow {
+            cell,
+            answering,
+            stages: cfg.shadow.stages().collect(),
+        }
+    }
+
+    /// The adjudicator a session on `cfg` offers its cards to. `cfg` is the ASKING session's, so
+    /// the stage is worked out against the tree that asks - a child's own workspace, its own home -
+    /// while the verdict is the shadow of the session it belongs to.
+    pub fn adjudicator(
+        &self,
+        cfg: &crate::config::Config,
+        granted: letibot_tools::view::GrantedRoots,
+    ) -> std::sync::Arc<dyn letibot_tools::adjudicate::Adjudicator> {
+        std::sync::Arc::new(oracle::ShadowAdjudicator::new(
+            self.cell.clone(),
+            self.answering.clone(),
+            self.stages.clone(),
+            std::env::var_os("HOME").map(Into::into).unwrap_or_default(),
+            cfg.workspace.clone(),
+            cfg.store_at().is_some(),
+            granted,
+        ))
+    }
+}
+
 /// The shadow for a session with `cfg`, on `watched_model`. `NotYet` while its row or transcript is
 /// still to be written. `Off` for a session no job watches, which is every session by default.
 pub fn open_for(cfg: &crate::config::Config, watched_model: &str, wake: Wake) -> Slot {

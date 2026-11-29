@@ -2319,6 +2319,17 @@ impl Harness {
                 .blocks_per_session
                 .unwrap_or(crate::shadow::permission::BLOCKS_A_SESSION),
         );
+        // Whose shadow a card is offered to: this session's own when it is an oracle, else the one
+        // its tree's ROOT handed down - a child has no shadow of its own (`shadow::watches`). Read
+        // here because the point's prerequisites and the gate both ask it.
+        let tree_shadow = match crate::shadow::is_oracle(&cfg) {
+            true => Some(crate::shadow::TreeShadow::of(
+                &cfg,
+                shadow_cell.clone(),
+                shadow_answering.clone(),
+            )),
+            false => parts.tree_shadow.clone(),
+        };
         Self::say_the_embedder(&hub, &cfg);
         // The owner row and its root, before anything this session creates: a row with no resource is
         // harmless, a resource with no row is a leak. A store that refuses leaves a note rather than
@@ -2575,6 +2586,8 @@ impl Harness {
                 // Filled as this session's gate is built: a root's own answers, or the ones
                 // its tree inherited (see `HarnessTaskRunner::head_answers`).
                 head_answers: head_answers_slot.clone(),
+                // Whose shadow a child's cards are offered to, read where the gate read it.
+                tree_shadow: tree_shadow.clone(),
                 local_window: local_window_cell.clone(),
                 point: point_cell.clone(),
                 foreign_vocabs: Default::default(),
@@ -3209,9 +3222,10 @@ impl Harness {
             if has_exec_tools && backend_confined {
                 have.push(Prereq::Confinement);
             }
-            // The guard model when an endpoint is known, or the shadow once `answer_reads` is set.
-            // Reachability is not probed here, since a probe at open would wait on another box.
-            if cfg.oracle.is_some() || crate::shadow::is_oracle(&cfg) {
+            // The guard model when an endpoint is known, or the shadow once `answer_reads` is set -
+            // including a CHILD's, whose shadow is the one its tree's root opened. Reachability is
+            // not probed here, since a probe at open would wait on another box.
+            if cfg.oracle.is_some() || tree_shadow.is_some() {
                 have.push(Prereq::Oracle);
             }
             // What the role actually seated, read off the resolved schemas rather than off its
@@ -3423,20 +3437,9 @@ impl Harness {
                         })
                     };
                 let shadow_guard = || -> Option<std::sync::Arc<dyn Adjudicator>> {
-                    if !crate::shadow::is_oracle(&cfg) {
-                        return None;
-                    }
-                    Some(std::sync::Arc::new(
-                        crate::shadow::oracle::ShadowAdjudicator::new(
-                            shadow_cell.clone(),
-                            shadow_answering.clone(),
-                            cfg.shadow.stages().collect(),
-                            std::env::var_os("HOME").map(Into::into).unwrap_or_default(),
-                            cfg.workspace.clone(),
-                            cfg.store_at().is_some(),
-                            granted_roots.clone(),
-                        ),
-                    ))
+                    tree_shadow
+                        .as_ref()
+                        .map(|t| t.adjudicator(&cfg, granted_roots.clone()))
                 };
                 let advisor: Option<std::sync::Arc<dyn Adjudicator>> = match cfg.guard_via() {
                     crate::guard_via::Via::Endpoint => endpoint_guard()?.or_else(shadow_guard),
@@ -4277,6 +4280,7 @@ impl Harness {
             shadow_cell,
             shadow_answering,
             shadow_during: Default::default(),
+            tree_shadow,
         };
         h.announce_the_open(stale, stale_for_model);
         h.import_the_foreign_conversation();

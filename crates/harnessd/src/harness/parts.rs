@@ -39,6 +39,10 @@ pub struct Parts {
     /// posted to the tree's ROOT and settled by that session's `Answers`, or nothing could answer it.
     /// `None` for a root, whose own are built at open.
     pub tree_head: Option<std::sync::Arc<crate::answers::Answers>>,
+    /// The shadow of the session this one belongs to, when it is a child: a shadow watches a
+    /// top-level session, so a child's cards are offered to the ROOT's. `None` for a root, whose
+    /// own shadow is built at its open, and for every box with `[shadow]` off.
+    pub tree_shadow: Option<crate::shadow::TreeShadow>,
     /// The daemon's review desk: who is reviewing what, and what they have handed in. It rides
     /// [`Parts`] because a review has two sides in two sessions, and one `Arc` is what makes them one
     /// act. Not a store: the durable row is the queue's own.
@@ -124,6 +128,9 @@ impl Parts {
             // Nor a parent's head answers: a root's own are built as its gate is, and a
             // root with no head-wired adjudicator has none to pass down. See `tree_head`.
             tree_head: None,
+            // Nor a parent's shadow: a root is the session a shadow watches, so its own is built
+            // at its open. See `tree_shadow`.
+            tree_shadow: None,
             // The daemon's review desk, empty: the queue's session opens a review on it when it
             // starts a gatekeeper, and the child hands its verdict back through the same one.
             reviews: std::sync::Arc::new(letibot_tools::builtins::verdict::ReviewDesk::new()),
