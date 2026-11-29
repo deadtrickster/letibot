@@ -1920,6 +1920,10 @@ pub(crate) struct HarnessTaskRunner {
     /// `tree_watch`'s reason. For a root it is its own head adjudicator's; a child inherits the ROOT's, and
     /// `None` is a tree with no head-wired adjudicator, which a child refuses by name.
     pub(crate) head_answers: Arc<std::sync::Mutex<Option<Arc<crate::answers::Answers>>>>,
+    /// The shadow a child's cards are offered to: this session's own when it is an oracle, else the
+    /// one the tree handed down - a child has no shadow of its own. `None` on every box with
+    /// `[shadow]` off.
+    pub(crate) tree_shadow: Option<crate::shadow::TreeShadow>,
     /// The daemon's own server window, as this session last knew it: `None` until it first switches away
     /// from local. A cell shared with the harness because a spawn may ask for `model: "local"` while the
     /// parent is on a cloud provider, and the child must plan against THAT window.
@@ -3887,6 +3891,9 @@ impl HarnessTaskRunner {
             // has nothing to put in them, and `None` is what a root session starts with.
             tree_watch: Arc::new(std::sync::Mutex::new(None)),
             head_answers: Arc::new(std::sync::Mutex::new(None)),
+            // And the fourth - whose shadow a child's cards go to - which is the Parts' for this
+            // session: `None` when the fixture's box has `[shadow]` off.
+            tree_shadow: parts.tree_shadow.clone(),
             // No spawn runs through this constructor, so no foreign vocabulary is
             // ever loaded through it: an empty cache is the honest start.
             foreign_vocabs: Default::default(),
@@ -4658,6 +4665,10 @@ impl HarnessTaskRunner {
             // And so are the hubs: a card a child raises reaches a head attached to any session of
             // this daemon, not just its own tree's.
             hubs: self.hubs.clone(),
+            // And the tree's shadow: a child has none of its own (`shadow::watches` refuses a
+            // session with a parent), so its cards are offered to the ROOT's. `None` on every box
+            // with `[shadow]` off, and for a tree whose root is not an oracle.
+            tree_shadow: self.tree_shadow.clone(),
         };
 
         // The child's adjudicator: its asks surface at the tree's ROOT. A child does not deny every `ask` on a

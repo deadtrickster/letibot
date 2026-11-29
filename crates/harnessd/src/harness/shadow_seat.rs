@@ -40,21 +40,13 @@ impl Harness {
         self.shadow_adjudicator()
     }
 
-    /// The shadow as an adjudicator, when a stage is promoted for this session: `None` is a session
-    /// the shadow only observes, and every card is the person's.
+    /// The shadow as an adjudicator, when a stage is promoted for this session. A child's is its
+    /// TREE's, since a shadow watches a top-level session and a child has none of its own - see
+    /// [`crate::shadow::TreeShadow`].
     pub(crate) fn shadow_adjudicator(&self) -> Option<Arc<dyn letibot_tools::Adjudicator>> {
-        if !crate::shadow::is_oracle(&self.cfg) {
-            return None;
-        }
-        Some(Arc::new(crate::shadow::oracle::ShadowAdjudicator::new(
-            self.shadow_cell.clone(),
-            self.shadow_answering.clone(),
-            self.cfg.shadow.stages().collect(),
-            std::env::var_os("HOME").map(Into::into).unwrap_or_default(),
-            self.cfg.workspace.clone(),
-            self.cfg.store_at().is_some(),
-            self.granted_roots(),
-        )))
+        self.tree_shadow
+            .as_ref()
+            .map(|t| t.adjudicator(&self.cfg, self.granted_roots()))
     }
 
     /// The roots this session's view holds beyond its workspace, read at each ask: the granted

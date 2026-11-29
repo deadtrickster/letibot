@@ -554,6 +554,10 @@ pub struct Harness {
     shadow_answering: Arc<crate::shadow::permission::Answering>,
     /// What the during job's trigger has seen.
     shadow_during: crate::shadow::during::Clock,
+    /// The shadow this session's cards are offered to: its own when it is an oracle, else the one
+    /// its tree's ROOT handed down through [`Parts`] - a child has no shadow of its own. `None` is
+    /// every box with `[shadow]` off.
+    pub(crate) tree_shadow: Option<crate::shadow::TreeShadow>,
 }
 
 /// A confirmation of `allow-all` waiting for a person: the daemon's half of the card another head's ask
