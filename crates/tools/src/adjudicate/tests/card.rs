@@ -403,3 +403,107 @@ fn a_session_grant_is_marked_as_one() {
         OptionKind::AllowSession
     );
 }
+
+/// The operator's card, 2026-11-29: `ls …; which firecode; firecode --help | head` offered "Allow
+/// `ls, which, firecode, head` (this class)", and the grant it wrote admitted the next
+/// unclassifiable `firecode …`. The one-shot answers stay; only the class goes.
+#[test]
+fn the_operators_card_holding_an_unclassified_program_offers_no_session_rung() {
+    for (command, culprit) in [
+        (
+            "ls -la /w; which firecode; firecode --help | head",
+            "firecode",
+        ),
+        ("ls -la /w; frobnicate --x", "frobnicate"),
+    ] {
+        let mut g = AdjudicatedGate::closed()
+            .with_surroundings(pinned())
+            .with_boundary(Some(measured_boundary()), None)
+            .with_mode(crate::mode::Mode::WRITES_ALLOWED);
+        let args = json!({"command": command});
+        let req = g.request_for(&bash_at(&args, "s#1"));
+        let baseline = req.reading.as_ref().expect("layer A read it");
+        assert!(
+            baseline.intents.contains(&crate::intent::Intent::Unknown),
+            "the premise: a program in it is unclassified — {command}"
+        );
+        assert!(
+            !req.options.iter().any(|o| o.id == "allow_session"),
+            "the ladder offered a grant over a reading it could not make: {command}: {:?}",
+            req.options
+        );
+        assert!(
+            req.options.iter().any(|o| o.id == "allow_once"),
+            "the call itself is still decidable: {command}"
+        );
+        let note = req
+            .options_note
+            .as_deref()
+            .expect("a rung was left off with nothing said about it");
+        assert!(
+            note.starts_with("not offered for the session: "),
+            "the note has to say which rung it is about: {note}"
+        );
+        assert!(note.contains("not classified"), "and why: {note}");
+        assert!(note.contains(culprit), "and which word: {note}");
+        assert_eq!(note.lines().count(), 1, "the card has one line: {note}");
+    }
+}
+
+/// The other side, so withdrawing the rung everywhere would fail here rather than pass quietly: the
+/// operator's own words were *a `ls; which x` card still does*.
+#[test]
+fn a_card_of_classified_programs_still_offers_the_session_rung() {
+    let mut g = AdjudicatedGate::closed()
+        .with_surroundings(pinned())
+        .with_boundary(Some(measured_boundary()), None)
+        .with_mode(crate::mode::Mode::WRITES_ALLOWED);
+    for command in [
+        // The operator's `ls; which x`: a plain reading, admitted unasked at this mode and
+        // offered the rung all the same.
+        "ls -la /w; which cargo",
+        // And the same shape as a card that is really drawn, because `sed` runs a language.
+        "ls -la /w; which cargo; sed -n 1p /w/a.rs",
+    ] {
+        let req = g.request_for(&bash_at(&json!({"command": command}), "s#1"));
+        assert!(
+            req.options.iter().any(|o| o.id == "allow_session"),
+            "a reading that names every program is grantable: {command}: {:?}",
+            req.options
+        );
+        assert_eq!(req.options_note, None, "a complete ladder explains nothing");
+    }
+}
+
+/// A runner is not a program a class describes: `env FOO=1 ls` is `env` to the key, and the next
+/// call's `env` may run anything. The exact command is still offered, since a grant keyed on the
+/// arguments is a grant for one call - which the card already has, as `allow_once` and the rule.
+#[test]
+fn a_runner_card_offers_the_exact_command_and_no_session_rung() {
+    let mut g = AdjudicatedGate::closed()
+        .with_surroundings(pinned())
+        .with_boundary(Some(measured_boundary()), None)
+        .with_mode(crate::mode::Mode::WRITES_ALLOWED);
+    let args = json!({"command": "env FOO=1 ls -la /w"});
+    let req = g.request_for(&bash_at(&args, "s#1"));
+    let ids: Vec<&str> = req.options.iter().map(|o| o.id.as_str()).collect();
+    assert!(
+        !ids.contains(&"allow_session"),
+        "a grant keyed on `env` covers whatever the next `env` runs: {ids:?}"
+    );
+    let always = req
+        .options
+        .iter()
+        .find(|o| o.id == "allow_always")
+        .expect("the exact subcommand is what a person means by `this one`");
+    assert!(
+        always.label.contains("env FOO=1 ls -la /w"),
+        "the durable rung writes one command's words, not a class: {:?}",
+        always.label
+    );
+    let note = req.options_note.clone().unwrap_or_default();
+    assert!(
+        note.contains("runs a program its arguments name") && note.contains("`env`"),
+        "the card says why, and names the runner: {note}"
+    );
+}

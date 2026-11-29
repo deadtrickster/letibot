@@ -120,6 +120,12 @@ pub enum NotCovered {
     AlwaysAsk,
     /// `Tier::Blocked`. Nothing reaches this, at any mode, by any spelling.
     Blocked,
+    /// One of its programs is not classified at all: the class was taken on a reading that could
+    /// name every program, and this reading cannot.
+    Unknown,
+    /// Its effect IS its arguments - `firecode`, `sudo`, `env`, `xargs`, `nohup`, `timeout`,
+    /// `sh -c` - so the class is about the next command's words. See [`crate::intent::runs_its_arguments`].
+    RunsItsArguments,
 }
 
 impl NotCovered {
@@ -129,10 +135,12 @@ impl NotCovered {
             NotCovered::Unresolved => "unresolved",
             NotCovered::AlwaysAsk => "always_ask",
             NotCovered::Blocked => "blocked",
+            NotCovered::Unknown => "unknown",
+            NotCovered::RunsItsArguments => "runs_its_arguments",
         }
     }
 
-    /// What the operator is told. Each says which of the four it was, because a
+    /// What the operator is told. Each says which of the six it was, because a
     /// refusal that reads the same for all of them teaches nothing.
     pub fn why(&self) -> &'static str {
         match self {
@@ -160,12 +168,25 @@ impl NotCovered {
                  person who would be consenting to it and it cannot be undone \
                  afterwards."
             }
+            NotCovered::Unknown => {
+                "a program this call runs is not classified at all, so there is no class \
+                 for this grant to have been taken on and nothing for it to be compared \
+                 against. An unclassified program is ungrantable: every call that runs one \
+                 asks, and the card says which word it is."
+            }
+            NotCovered::RunsItsArguments => {
+                "this call runs a program whose effect is the arguments it is handed - \
+                 `firecode`, `sudo`, `env`, `xargs`, `nohup`, `timeout`, a shell. The class \
+                 was taken over the words the card showed, and the next call's words are a \
+                 different program, so a standing permission over one of these is a \
+                 permission for anything it could be told to run."
+            }
         }
     }
 
-    /// The same four, in the one line a card has room for: drawn under the ladder next to the rung it
+    /// The same six, in the one line a card has room for: drawn under the ladder next to the rung it
     /// explains. It belongs here rather than in a sentence the gate composes, because a card must name
-    /// the same one of the four the matcher would answer.
+    /// the same one of the six the matcher would answer.
     pub fn short(&self) -> &'static str {
         match self {
             NotCovered::ClassNotGranted => "this grant's class does not cover the call",
@@ -175,14 +196,16 @@ impl NotCovered {
                  never reaches one"
             }
             NotCovered::Blocked => "nothing a session grants reaches a blocked action",
+            NotCovered::Unknown => "a program in it is not classified",
+            NotCovered::RunsItsArguments => "it runs a program its arguments name",
         }
     }
 }
 
 impl Grant {
     /// The only way a grant can admit anything. The tier and the resolved flag are taken by value, so
-    /// no arrangement of arguments lets a blocked or unresolved action through, and the three refusals
-    /// are checked before the coverage lookup.
+    /// no arrangement of arguments lets a blocked or unresolved action through, and every refusal is
+    /// checked before the coverage lookup.
     pub fn covers(
         &self,
         tier: &Tier,
@@ -199,6 +222,12 @@ impl Grant {
             Tier::AlwaysAsk { .. } => return Err(NotCovered::AlwaysAsk),
             Tier::Auto | Tier::MayApprove => {}
         }
+        // Refused here and not at the write, so a grant already kept - restored after a restart, or
+        // taken before this rule - stops covering what it never really covered. It is not deleted:
+        // the row stays on `/permissions`. An unclassified program is ungrantable.
+        if intents.contains(&Intent::Unknown) {
+            return Err(NotCovered::Unknown);
+        }
         // Every program the call runs must be one the grant names: a grant taken while `cat`,
         // `ip` and `nmcli` were on the card covered those three, and a bare `cat` is not a hole
         // in it. Read-only helpers are the exception (see [`READ_ONLY_HELPER`]): what `head` does
@@ -206,6 +235,12 @@ impl Grant {
         // are one permission - the operator allowed `git` four times for want of this. A call that
         // names no program matches nothing, as it always did.
         let runs: Vec<&str> = programs(program).collect();
+        // A program whose effect is the arguments it is handed is not a program a class describes:
+        // `firecode --help` and `firecode run make` share a name and a class, and only the second
+        // runs anything.
+        if runs.iter().any(|p| crate::intent::runs_its_arguments(p)) {
+            return Err(NotCovered::RunsItsArguments);
+        }
         let mut its: Vec<&str> = runs
             .iter()
             .copied()
@@ -455,7 +490,7 @@ mod tests {
         );
     }
 
-    /// The refusals are four different sentences: a prompt that read the same for all of
+    /// The refusals are six different sentences: a prompt that read the same for all of
     /// them would teach the operator nothing about which wall they hit.
     #[test]
     fn each_refusal_says_which_one_it_was() {
@@ -464,6 +499,8 @@ mod tests {
             NotCovered::Unresolved,
             NotCovered::AlwaysAsk,
             NotCovered::Blocked,
+            NotCovered::Unknown,
+            NotCovered::RunsItsArguments,
         ]
         .iter()
         .map(|n| n.why())
@@ -474,6 +511,91 @@ mod tests {
                 assert_ne!(a, b, "two refusals read identically");
             }
         }
+    }
+
+    /// The operator's card, 2026-11-29: `ls …; which firecode; firecode --help | head` offered
+    /// "Allow `ls, which, firecode, head` (this class)", and the grant it wrote (carrying
+    /// `unknown`) admitted the next unclassifiable `firecode …`. This is the CHECK and not the
+    /// write, so a grant already kept in the store stops covering too.
+    #[test]
+    fn a_grant_never_covers_a_reading_that_holds_unknown() {
+        let g = Grant {
+            written: Written::Enumerated {
+                patterns: vec!["ls, which, firecode, head (exec)".into()],
+            },
+            coverage: vec![Coverage {
+                program: "ls, which, firecode, head".into(),
+                class: inspect_class(),
+                intents: intents(&[Intent::Inspect, Intent::ReadFile, Intent::Unknown]),
+            }],
+            why: "granted for this session by an answer to the card".into(),
+        };
+        // The whole card again: it covers itself as a reading and not as a grant.
+        assert_eq!(
+            g.covers(
+                &Tier::MayApprove,
+                true,
+                "ls, which, firecode, head",
+                inspect_class(),
+                &intents(&[Intent::Inspect, Intent::ReadFile, Intent::Unknown])
+            ),
+            Err(NotCovered::Unknown)
+        );
+        // And the call the report was about: a later `firecode ...`, whose intents are `unknown`
+        // alone and which the old rule admitted because `unknown` was a subset of `unknown`.
+        assert_eq!(
+            g.covers(
+                &Tier::MayApprove,
+                true,
+                "firecode",
+                inspect_class(),
+                &intents(&[Intent::Unknown])
+            ),
+            Err(NotCovered::Unknown)
+        );
+    }
+
+    /// A program whose effect is its arguments is not a program the class describes: `firecode
+    /// --help` and `firecode run make` share a name and a class, and only the second runs
+    /// anything. Refused at the check for the reason above.
+    #[test]
+    fn a_grant_never_covers_a_program_that_runs_its_arguments() {
+        let g = Grant {
+            written: Written::Enumerated {
+                patterns: vec!["env (exec)".into()],
+            },
+            coverage: vec![Coverage {
+                program: "env".into(),
+                class: inspect_class(),
+                intents: intents(&[Intent::ExecuteCode, Intent::Inspect]),
+            }],
+            why: "the operator answered `env FOO=1 ls`".into(),
+        };
+        for line in ["env", "env, ls", "bash", "sh, head", "ssh", "firecode"] {
+            assert_eq!(
+                g.covers(
+                    &Tier::MayApprove,
+                    true,
+                    line,
+                    inspect_class(),
+                    &intents(&[Intent::ExecuteCode, Intent::Inspect])
+                ),
+                Err(NotCovered::RunsItsArguments),
+                "{line}"
+            );
+        }
+        // The grant's own words, when the call is a program the class DOES describe: this is not
+        // a refusal of everything, which is what the two sides of the rule have to be pinned to.
+        assert_eq!(
+            g.covers(
+                &Tier::MayApprove,
+                true,
+                "ls",
+                inspect_class(),
+                &intents(&[Intent::ExecuteCode, Intent::Inspect])
+            ),
+            Err(NotCovered::ClassNotGranted)
+        );
     }
 
     /// A pipeline's read-only helpers ride the grant for the program that did the work: the

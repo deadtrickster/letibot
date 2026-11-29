@@ -2353,7 +2353,7 @@ impl AdjudicatedGate {
             format!(
                 "not offered for the session: {}{}",
                 why.short(),
-                unresolved_names(baseline)
+                what_the_rung_is_about(baseline, why)
             )
         });
         // On a host with no boundary a call that runs the project's code offers neither standing
@@ -4840,24 +4840,53 @@ pub fn shape_of(b: &crate::intent::Baseline) -> Option<String> {
 /// person would have to rewrite. The word as written, not the construct's name. Nothing when the
 /// parse is missing every word, so the sentence does not trail a dangling dash.
 fn unresolved_names(b: &crate::intent::Baseline) -> String {
-    const SHOWN: usize = 3;
     let Some(n) = &b.command else {
         return String::new();
     };
-    let mut names: Vec<String> = Vec::new();
-    for u in &n.unresolved {
-        let word: String = u.text.trim().chars().take(24).collect();
-        if word.is_empty() || names.contains(&word) {
+    listed(
+        n.unresolved
+            .iter()
+            .map(|u| u.text.trim().chars().take(24).collect())
+            .collect(),
+    )
+}
+
+/// The program a withheld session rung is about, appended to the reason: `sh -c` is told which word
+/// is unclassified, which is what the person would have to change for the rung to come back. Empty
+/// for the three refusals a command's own text cannot be pointed at.
+fn what_the_rung_is_about(b: &crate::intent::Baseline, why: &crate::grant::NotCovered) -> String {
+    use crate::grant::NotCovered;
+    match why {
+        NotCovered::Unresolved => unresolved_names(b),
+        NotCovered::Unknown => listed(crate::intent::unclassified(b)),
+        NotCovered::RunsItsArguments => listed(
+            b.programs
+                .iter()
+                .filter(|p| crate::intent::runs_its_arguments(p))
+                .cloned()
+                .collect(),
+        ),
+        NotCovered::ClassNotGranted | NotCovered::AlwaysAsk | NotCovered::Blocked => String::new(),
+    }
+}
+
+/// Names as a card says them - `` — `a`, `b` `` - capped at three because this is one line. Empty
+/// when nothing is named, so a sentence never trails a dangling dash.
+fn listed(names: Vec<String>) -> String {
+    const SHOWN: usize = 3;
+    let mut kept: Vec<String> = Vec::new();
+    for n in names {
+        if n.is_empty() || kept.contains(&n) {
             continue;
         }
-        names.push(word);
+        kept.push(n);
     }
-    if names.is_empty() {
+    if kept.is_empty() {
         return String::new();
     }
-    let more = names.len().saturating_sub(SHOWN);
-    names.truncate(SHOWN);
-    let list = names
+    let more = kept.len().saturating_sub(SHOWN);
+    kept.truncate(SHOWN);
+    let list = kept
         .iter()
         .map(|n| format!("`{n}`"))
         .collect::<Vec<_>>()
