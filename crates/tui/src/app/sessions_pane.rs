@@ -103,6 +103,11 @@ pub(crate) struct Host {
     /// not draw. Fail down loudly: the list the person sees may be the
     /// built-in's or the head's own, and either way the reason their layer is not drawing it is news.
     refusals: Refusals,
+    /// The same sentences, by hook, held rather than taken: a pane draws the one for ITS hook in
+    /// the pane, because a reason that lives only on the notice line is a reason a reader who
+    /// scrolled it away discovers by reading source. Cleared when that hook answers a drawable
+    /// view again, so a repaired layer is not left accused of its last answer.
+    owing: Mutex<std::collections::BTreeMap<String, String>>,
     /// The folder this host was built for; a head that moves to another one gets another stack.
     workspace: PathBuf,
     /// When this host next looks for a rebuilt layer, on the head's clock. The daemon's
@@ -121,6 +126,9 @@ struct Cached {
     /// inputs. Nothing that moves on its own belongs in it, so an idle frame asks once.
     key: String,
     answer: Option<Value>,
+    /// The layer whose answer it is, kept beside it: a sentence about an answer this head
+    /// refused names the layer that gave it, and a cache hit has no `Resolved` left to ask.
+    by: Option<String>,
     /// The size the last ask was made for, so a test can prove the pane is asked about the height
     /// it is drawn at rather than a number this file made up.
     #[cfg(test)]
@@ -165,7 +173,31 @@ impl Host {
     /// Queue a layer's failure with the sentence this caller wants read. The identity is the
     /// failure's own - layer, hook, reason - so a pane asked on every frame says this once.
     fn refuse(&self, failure: &letibot_plugins::Failure, said: String) {
-        self.refusals.push(Refusal::of(failure), said);
+        self.refusals.push(Refusal::of(failure), said.clone());
+        self.owe(failure.hook.as_deref().unwrap_or_default(), said);
+    }
+
+    /// Keep a sentence for `hook`, so the pane it is about draws it: the queue says it once, and
+    /// this holds it while the layer keeps failing - a notice the reader scrolled away is not the
+    /// same fact as a pane that says nothing.
+    fn owe(&self, hook: &str, said: String) {
+        if let Ok(mut owing) = self.owing.lock() {
+            owing.insert(hook.to_string(), said);
+        }
+    }
+
+    /// The sentence this hook owes the person now, if it owes one - what a pane draws in place of
+    /// the layer's answer when there is no answer this head can draw.
+    pub(crate) fn why(&self, hook: &str) -> Option<String> {
+        self.owing.lock().ok().and_then(|o| o.get(hook).cloned())
+    }
+
+    /// The hook answered something drawable again: the sentence it owed goes with the answer that
+    /// replaced it, or a repaired layer is drawn under the accusation of its last one.
+    fn paid(&self, hook: &str) {
+        if let Ok(mut owing) = self.owing.lock() {
+            owing.remove(hook);
+        }
     }
 
     /// What a layer owes the person, without taking it - the queue pane's refusal sentence reads it
@@ -331,6 +363,7 @@ impl Host {
             #[cfg(test)]
             list_asked: std::sync::atomic::AtomicUsize::new(0),
             refusals,
+            owing: Mutex::new(std::collections::BTreeMap::new()),
             workspace,
             next_poll: 0,
         }
@@ -375,6 +408,7 @@ impl Host {
             #[cfg(test)]
             list_asked: std::sync::atomic::AtomicUsize::new(0),
             refusals,
+            owing: Mutex::new(std::collections::BTreeMap::new()),
             workspace: workspace.to_path_buf(),
             next_poll: 0,
         }
@@ -406,6 +440,7 @@ impl Host {
             if let Ok(mut cache) = self.cache.lock() {
                 cache.key.clear();
                 cache.answer = None;
+                cache.by = None;
             }
             // A rebuilt layer is a NEW layer answering: whatever `state` the old one left behind
             // was its own, and handing it to a different module is handing it an answer to a
@@ -517,11 +552,9 @@ impl Host {
         if let Ok(cache) = self.cache.lock()
             && cache.key == key
         {
+            let view = self.drawable(cache.answer.as_ref(), cache.by.as_deref(), hook, pane);
             return Answered {
-                view: cache
-                    .answer
-                    .as_ref()
-                    .and_then(|a| serde_json::from_value(a.clone()).ok()),
+                view,
                 answer: cache.answer.clone(),
                 // A cache hit measured nothing: a caller that wants the fuel asks [`Host::call`],
                 // which is uncached for exactly that reason.
@@ -535,13 +568,16 @@ impl Host {
         let resolved = self.stack.call(hook, &value);
         // Fail down, loudly: a layer that traps is skipped by the stack and
         // the one below answers; the sentence is kept for the person whose layer it was.
-        let view = resolved
-            .answer
-            .as_ref()
-            .and_then(|a| serde_json::from_value::<pv::View>(a.clone()).ok());
+        let view = self.drawable(
+            resolved.answer.as_ref(),
+            resolved.by.as_deref(),
+            hook,
+            pane,
+        );
         if let Ok(mut cache) = self.cache.lock() {
             cache.key = key;
             cache.answer = resolved.answer.clone();
+            cache.by = resolved.by.clone();
             #[cfg(test)]
             {
                 cache.size = Some((input.size.w, input.size.h));
@@ -562,15 +598,54 @@ impl Host {
         }
     }
 
+    /// The answer a hook gave, as the pane's view - and a sentence KEPT when it is not one.
+    ///
+    /// A layer that answers a document this head cannot read is not a layer that answered
+    /// nothing: the stack parsed it, so no failure names it and the walk below finds nobody at
+    /// fault. Dropping the answer here is therefore the one refusal that has no other voice, and a
+    /// pane drawn from it looks exactly like a daemon with nothing in it - which is how an empty
+    /// session list has twice been read as an empty daemon.
+    fn drawable(
+        &self,
+        answer: Option<&Value>,
+        by: Option<&str>,
+        hook: &str,
+        pane: &str,
+    ) -> Option<pv::View> {
+        let answer = answer?;
+        match serde_json::from_value::<pv::View>(answer.clone()) {
+            Ok(view) => {
+                self.paid(hook);
+                Some(view)
+            }
+            Err(why) => {
+                let layer = by.unwrap_or_default();
+                let said = format!(
+                    "the plugin layer `{layer}` answered `{hook}` with something this head will \
+                     not draw, so {pane} was drawn without it: {why}"
+                );
+                // The pane draws the SECOND sentence, cut to one row at its own width: the reason
+                // leads it, because the end of a sentence is the half a narrow pane never shows.
+                let drawn = format!("the layer answered a shape this head will not draw: {why}");
+                self.refusals
+                    .push(Refusal::new(layer, Some(hook), why.to_string()), said);
+                self.owe(hook, drawn);
+                None
+            }
+        }
+    }
+
     /// One hook call through this host's stack, UNCACHED, with the fuel the answering module burned.
     /// A pane whose feed changes at its own pace (the chat, asked once per generation) or a hook
     /// that answers a keystroke (`complete_`) would spend the one-slot cache above on every frame.
     pub(crate) fn call(&self, hook: &str, pane: &str, input: &Value) -> Answered {
         let resolved = self.stack.call(hook, input);
-        let view = resolved
-            .answer
-            .as_ref()
-            .and_then(|a| serde_json::from_value::<pv::View>(a.clone()).ok());
+        let view = self.drawable(
+            resolved.answer.as_ref(),
+            resolved.by.as_deref(),
+            hook,
+            pane,
+        );
         if let Some(failure) = resolved.failures.first() {
             self.refuse(
                 failure,
@@ -634,7 +709,8 @@ impl Host {
     /// answered, so a frame that draws the row again does not say it again.
     pub(crate) fn complain(&self, hook: &str, why: String) {
         self.refusals
-            .push(Refusal::new("", Some(hook), why.clone()), why);
+            .push(Refusal::new("", Some(hook), why.clone()), why.clone());
+        self.owe(hook, why);
     }
 
     /// The state a hook's layer answered with last time - per hook, because two panes share
@@ -1294,7 +1370,13 @@ impl App {
             Some(list) => list,
             // Building or unanswered: one line about the LIST, never a second list of it.
             None if self.host_build.borrow().is_some() => self.saying(sdk::BUILDING, w),
-            None => self.saying(sdk::UNANSWERED, w),
+            // And when the layer has a reason, the reason: *no layer answered* printed over a
+            // layer whose answer this head refused is the sentence that made an empty pane read
+            // as an empty daemon.
+            None => match self.plugin_host().as_ref().and_then(|h| h.why(HOOK)) {
+                Some(why) => self.saying(&why, w),
+                None => self.saying(sdk::UNANSWERED, w),
+            },
         }
     }
 
