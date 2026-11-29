@@ -84,6 +84,30 @@ coming up, or a beacon that gets out again, clears it with one line. The loop ne
 
 Those numbers are `crates/room/src/peer/beacon.rs`'s `Cadence`, which a test shrinks to milliseconds.
 
+And the room is not the only place that line goes. A chat row is in a pane nobody has open while
+they work in a session, so the same fact is published as the warning `beacon_cut` on every session
+the coordinator's daemon holds - a failure row, drawn red, whose move is *allow Local Network, or
+restart the coordinator* - and `beacon_back` closes it. The two are one pair: one per outage.
+
+## Naming the peers instead of finding them
+
+A beacon is a hint, and a box that does not need one can say where its peers are:
+
+```toml
+[peering]
+peers = ["10.1.2.3:47100", "10.1.2.4:47100"]
+```
+
+Each entry is one box's address and the TCP port its coordinator listens on (its log says which, and
+`[peering] port` pins it). A named box is dialled at once and again every ten seconds while its link
+is down, and it is filed under the name its own handshake gives, so the operator never has to write
+a host name. This is what a box that cannot get a beacon out - a Mac whose Local Network grant was
+lost - uses to keep its links: nothing on the LAN has to be found, and a failed dial is said once
+per run rather than every ten seconds.
+
+It is the USER file's key, like the port: a repository must not be able to make the box dial a
+stranger. If both boxes name each other both dial, and the mesh keeps one link per host.
+
 ## Introductions
 
 When a link comes up and the other box says what its seats are on, a seat whose repository identity
@@ -178,6 +202,7 @@ Eight things the first link between lab2x1 and a Mac found, and what each is now
 | `port` | user | the kernel's choice | the TCP port links arrive at |
 | `group` | user | `239.255.41.7` | the multicast group the beacons go to |
 | `group_port` | user | `47311` | the UDP port every box on one LAN shares |
+| `peers` | user | `[]` | boxes this box dials by `address:port`, without waiting for a beacon |
 | `introduce` | project | `true` | `false` opts a project out of introductions |
 
 A key in the wrong file is refused by name: a project file may not choose a port, because a

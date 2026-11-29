@@ -2834,6 +2834,10 @@ pub struct PeeringKeys {
     pub group_port: Option<u16>,
     /// `false` opts THIS project out of introductions, in both directions. `None` is in.
     pub introduce: Option<bool>,
+    /// The boxes this one dials by address, without waiting for a beacon to find them: the file's
+    /// `peers`, `"10.1.2.3:47100"` each, read into the addresses themselves. Empty is a box that
+    /// finds its peers the way it always did.
+    pub named: Vec<std::net::SocketAddr>,
 }
 
 impl PeeringKeys {
@@ -3076,7 +3080,8 @@ fn peering_keys(
 ) -> Result<PeeringKeys, String> {
     let keys = if user {
         "the keys are `enabled` (true or false), `port` (the TCP port links arrive at), `group` \
-         (an IPv4 multicast address) and `group_port` (the UDP port the beacons go to)"
+         (an IPv4 multicast address), `group_port` (the UDP port the beacons go to) and `peers` (a \
+         list of `address:port` boxes to dial without waiting for a beacon)"
     } else {
         "the key is `introduce` (true or false): whether this project is introduced to the same \
          repository on another box"
@@ -3120,6 +3125,26 @@ fn peering_keys(
                 out.group = Some(text.to_string());
             }
             ("introduce", false) => out.introduce = Some(bool_at(v, "introduce")?),
+            ("peers", true) => {
+                let Some(items) = v.as_array() else {
+                    return Err(format!(
+                        "{from}: [peering] peers is a list of `address:port` boxes this one dials \
+                         without waiting for a beacon (\"10.1.2.3:47100\"), not {}",
+                        kind_of(v)
+                    ));
+                };
+                for item in items {
+                    let text = item.as_str().map(str::trim).unwrap_or("");
+                    let addr = text.parse::<std::net::SocketAddr>().map_err(|_| {
+                        format!(
+                            "{from}: [peering] peers holds {item} - every entry is one box's \
+                             `address:port` (\"10.1.2.3:47100\"), and the port is the one its \
+                             coordinator listens on"
+                        )
+                    })?;
+                    out.named.push(addr);
+                }
+            }
             // The levels own different keys, and a key in the wrong file is refused by name
             // rather than read: a project file that could open a port is a repository deciding
             // what this box does on its LAN.
@@ -3130,11 +3155,11 @@ fn peering_keys(
                      project's own leticode.toml"
                 ));
             }
-            (other @ ("enabled" | "port" | "group" | "group_port"), false) => {
+            (other @ ("enabled" | "port" | "group" | "group_port" | "peers"), false) => {
                 return Err(format!(
                     "{from}: [peering] `{other}` is the box's, not this project's: whether this box \
-                     peers and on what port is the user file's to say. The project's key is \
-                     `introduce`"
+                     peers, on what port, and which boxes it dials are the user file's to say. The \
+                     project's key is `introduce`"
                 ));
             }
             (other, _) => return Err(format!("{from}: [peering] `{other}` is not a key; {keys}")),
@@ -4010,6 +4035,7 @@ impl LeticodeConfig {
                 group: self.peering.group.clone(),
                 group_port: self.peering.group_port,
                 introduce: other.peering.introduce,
+                named: self.peering.named.clone(),
             },
             ui: UiKeys {
                 rooms_sidebar: other.ui.rooms_sidebar.or(self.ui.rooms_sidebar),

@@ -328,6 +328,7 @@ pub const LETICODE: File = File {
                 k("port", "int 1..65535", "the kernel's choice", U, "TCP port links between coordinators arrive at", "47100"),
                 k("group", "IPv4 address", "239.255.41.7", U, "multicast group the beacons go to", "\"239.255.41.7\""),
                 k("group_port", "int 1..65535", "47311", U, "UDP port the beacons go to, shared by every box on the LAN", "47311"),
+                k("peers", "list of `address:port`", "[]", U, "boxes this one dials by address, so a beacon that cannot get out (a Mac with no Local Network grant) costs it no link", "[\"10.1.2.3:47100\"]"),
                 k("introduce", "bool", "true", P, "false keeps this project's seats from being introduced to the same repository on another box", "false"),
             ],
         },

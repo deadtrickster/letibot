@@ -36,6 +36,10 @@ pub const MAX_CONSENTS: usize = 512;
 /// How many events may wait for the coordinator. Past it the oldest is dropped: a mesh whose
 /// reader stopped is a link to end, not memory to spend.
 pub const QUEUE: usize = 1_024;
+/// How often a box an operator NAMED is dialled again while its link is down. The beacon finds a
+/// box that appeared; a named box is one this box already knows the address of, so the wait is only
+/// about not dialling a box that is off every second.
+pub const NAMED_EVERY_MS: u64 = 10_000;
 /// How many refusals a box keeps to show an operator: a link is refused for one of a few reasons,
 /// and a list that grew would be a log with a lock on it.
 pub const REFUSALS_KEPT: usize = 8;
@@ -59,6 +63,13 @@ pub struct PeerConfig {
     pub group_port: u16,
     /// Say who this box is on the LAN. Off is a box that dials only the peers it was told to.
     pub announce: bool,
+    /// The boxes this one was TOLD about, by address: `[peering] peers` in the box's own
+    /// `leticode.toml`. They are dialled at open and redialled while their link is down, so a box
+    /// that names its peers needs no beacon to find them.
+    pub named: Vec<SocketAddr>,
+    /// How often a named peer whose link is down is dialled again. A value rather than a constant
+    /// so a test does not wait ten seconds to see the second attempt.
+    pub named_every_ms: u64,
     /// How the beacon loop paces itself: when it stops believing its socket, and when it says so.
     pub beacon: Cadence,
     /// How the beacon socket is made - [`Sockets::real`] on every box, a test's own for an outage.
@@ -76,6 +87,8 @@ impl PeerConfig {
             group: announce::GROUP.parse().expect("the group is a literal"),
             group_port: announce::PORT,
             announce: true,
+            named: Vec::new(),
+            named_every_ms: NAMED_EVERY_MS,
             beacon: Cadence::default(),
             sockets: Sockets::real(),
             tick: Tick::default(),
@@ -100,6 +113,17 @@ impl PeerConfig {
 
     pub fn without_announce(mut self) -> PeerConfig {
         self.announce = false;
+        self
+    }
+
+    /// The boxes an operator named: dialled at open, and again whenever their link is down.
+    pub fn with_named(mut self, named: Vec<SocketAddr>) -> PeerConfig {
+        self.named = named;
+        self
+    }
+
+    pub fn named_every(mut self, every_ms: u64) -> PeerConfig {
+        self.named_every_ms = every_ms.max(1);
         self
     }
 
@@ -161,6 +185,9 @@ struct Inner {
     /// What keeps a peer's seat list: called with the frame's own list BEFORE the mesh answers that
     /// it holds them, so a coordinator stopped in between does not know a seat it had admitted.
     keep_seats: Mutex<Option<SeatsSink>>,
+    /// The addresses an operator named, and how often one whose link is down is dialled again.
+    named: Vec<SocketAddr>,
+    named_every_ms: u64,
 }
 
 /// Where a peer's seat list is written down, the moment it arrives.
@@ -411,6 +438,8 @@ impl Peer {
                 refusals: Mutex::new(Vec::new()),
                 refused: Mutex::new(Refused::default()),
                 keep_seats: Mutex::new(None),
+                named: cfg.named,
+                named_every_ms: cfg.named_every_ms,
             }),
         };
         peer.spawn_accept(listener);
@@ -418,6 +447,7 @@ impl Peer {
         if cfg.announce {
             peer.spawn_announce(cfg.group, cfg.group_port);
         }
+        peer.spawn_named();
         Ok((peer, rx))
     }
 
@@ -779,6 +809,75 @@ impl Peer {
                 });
             }
         });
+    }
+
+    /// Dial the boxes an operator NAMED, and keep doing it while their link is down. This is the
+    /// half of peering that does not need a beacon at all: a box whose `[peering] peers` names the
+    /// address of the other has it before anything is heard on the LAN, and a beacon that cannot
+    /// get out (a Mac whose Local Network permission was never granted) costs it nothing.
+    ///
+    /// It is a thread of its own rather than a round of the announce loop, because that loop exits
+    /// when it cannot open its socket - which is exactly the box that has named peers.
+    fn spawn_named(&self) {
+        if self.inner.named.is_empty() {
+            return;
+        }
+        let peer = self.clone();
+        std::thread::spawn(move || {
+            while !peer.inner.stop.load(Ordering::SeqCst) {
+                peer.dial_named();
+                // The wait is the flag's, so a stop does not sit out ten seconds in a sleeping
+                // thread nobody joins.
+                let until = peer.inner.now().saturating_add(peer.inner.named_every_ms);
+                while !peer.inner.stop.load(Ordering::SeqCst) && peer.inner.now() < until {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
+    }
+
+    /// One round: every named address with no live link is dialled, once. `holder_of` is what makes
+    /// a link already up not dialled again - the name it is filed under is the handshake's, so an
+    /// operator does not have to know it.
+    fn dial_named(&self) {
+        for addr in self.inner.named.clone() {
+            let up = self
+                .inner
+                .mesh
+                .lock()
+                .expect("the mesh lock")
+                .holder_of(addr)
+                .is_some();
+            if up {
+                continue;
+            }
+            let key = addr.to_string();
+            if !self
+                .inner
+                .dialing
+                .lock()
+                .expect("the dialing lock")
+                .insert(key.clone())
+            {
+                continue;
+            }
+            let inner = Arc::clone(&self.inner);
+            std::thread::spawn(move || {
+                // A named box's handshake is keyed by its address: the operator named no name, and
+                // the refusal a wrong cookie earns names the address that would not answer. Only a
+                // dial that FAILS to connect is said here - the handshake says its own refusal,
+                // once - and it is said once per run, because this thread tries every ten seconds
+                // and a box that is off is not news ten seconds later.
+                if let Err(e) = dial(&inner, addr, None) {
+                    inner.refused_link(
+                        &key,
+                        None,
+                        &format!("dialling the named peer at {addr} failed ({e})"),
+                    );
+                }
+                inner.dialing.lock().expect("the dialing lock").remove(&key);
+            });
+        }
     }
 }
 
