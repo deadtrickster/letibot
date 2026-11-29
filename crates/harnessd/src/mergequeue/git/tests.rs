@@ -1049,7 +1049,13 @@ fn home_adopts_no_child_repository() {
         }
     }
     let other = folder("other-one", &["proj"]);
-    assert_eq!(repo_of_workspace(&other), Some(other.join("proj")));
+    // The adopted child is answered in its canonical form, as a checkout is named everywhere else;
+    // `/var` is a link to `private/var` on a Mac, so the two spellings differ under a
+    // `/var/folders` TMPDIR - which is every Mac's.
+    assert_eq!(
+        repo_of_workspace(&other),
+        Some(std::fs::canonicalize(other.join("proj")).unwrap())
+    );
     std::fs::write(
         other.join("leticode.toml"),
         "[project]\nrepository = false\n",
