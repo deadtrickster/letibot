@@ -3904,6 +3904,31 @@ impl HarnessTaskRunner {
         *self.point.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The seat an unplaced child of this session takes `[seat] default` as: headless, unless this
+    /// session runs at `allow-all` with nothing confining it on this box - then the child sits where
+    /// its parent sits, under the same person's eyes, and the default places a person's seat on the
+    /// host. `pub(super)` so the test in `tests/seat_inherits` reads the rule apart from the machine.
+    ///
+    /// **The operator's standing decision: *"allow-all must reach children: no VM, no asks."*** A
+    /// child always inherited the POINT; what it did not inherit was WHERE it runs. An allow-all
+    /// session's unplaced child went to the default's VM all the same (MEASURED 2026-11-29: the
+    /// test read `Firecode` where it now reads `Host`), and a VM child that needs a file on this box
+    /// asks for it with a `host` card - so an allow-all session's child put cards to the operator
+    /// (`ls`/`tail` of `~/Library/Logs/letibot`, from `beacon-survives-a-rebuilt-binary`).
+    ///
+    /// Only a parent that is itself unconfined HERE: a VM's `allow-all` is a statement about its
+    /// guest, and must not lift a child onto this box.
+    pub(super) fn seat_of_an_unplaced_child(&self) -> crate::seat_default::Seat {
+        use letibot_tools::mode::Mode;
+        let point = self.point();
+        let at_allow_all = point == Mode::ALLOW_ALL || point == Mode::ALLOW_ALL_HERE;
+        if at_allow_all && !self.base.placement.is_vm() {
+            crate::seat_default::Seat::Interactive
+        } else {
+            crate::seat_default::Seat::Headless
+        }
+    }
+
     /// The child has finished: enqueue its branch and say so where a person is looking. Infallible from the
     /// child's side, because a queue that could not be reached must not turn a finished subagent into a failed
     /// one; unprompted, because a queue nothing announces is one nobody watches. The `QueueMoved` is broadcast.
@@ -4035,8 +4060,9 @@ impl HarnessTaskRunner {
     }
 
     /// Where the child's tools run, and the tree a VM copies - the two answers a `task`
-    /// gives before anything is minted or opened.
-    fn child_placement(
+    /// gives before anything is minted or opened. `pub(super)` so the test in `tests/seat_inherits`
+    /// reaches it, as `watch_step` and `step_guard` reach the desk's.
+    pub(super) fn child_placement(
         &self,
         spec: &letibot_tools::builtins::task::TaskSpec,
     ) -> Result<(letibot_tools::builtins::task::Placement, Option<PathBuf>), String> {
@@ -4055,9 +4081,11 @@ impl HarnessTaskRunner {
                 }
             }
             // A child nobody placed is a seat with no head, so `[seat] default` places it: a VM
-            // unless the file says otherwise, and this box with one line when it cannot. A tool's
-            // own HELPER is not that kind of child - it is one read whose answer is used in place,
-            // and a boot per part of a digest would cost more than the work.
+            // unless the file says otherwise, and this box with one line when it cannot - UNLESS its
+            // parent runs at `allow-all` on this box, whose child sits where its parent sits
+            // ([`Self::seat_of_an_unplaced_child`]). A tool's own HELPER is not that kind of
+            // child - it is one read whose answer is used in place, and a boot per part of a
+            // digest would cost more than the work.
             (Placement::Host, false) if !spec.helper && self.base.seat_default_applies => {
                 let (default, unreadable) = crate::seat_default::default_for(
                     &self.base.workspace,
@@ -4065,7 +4093,7 @@ impl HarnessTaskRunner {
                 );
                 let decided = crate::seat_default::decide(
                     None,
-                    crate::seat_default::Seat::Headless,
+                    self.seat_of_an_unplaced_child(),
                     default,
                     &crate::seat_default::Doctor,
                 );
