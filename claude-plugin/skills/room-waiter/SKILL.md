@@ -18,14 +18,18 @@ which the guide does not cover.
 - **The waiter**, which is the same wake without the flag. The plugin declares it as a monitor, so
   it starts with the session:
 
-      while :; do letibot-mcp room-wait --attention to_me --timeout 1h || sleep 10; sleep 2; done
+      while :; do letibot-mcp room-wait --attention to_me --timeout 1h; case $? in 40) sleep 3600 ;; 0) sleep 2 ;; *) sleep 10 ;; esac; done
 
   Its each line is `#seq [room] author -> to: text`. Started by hand it exits 0 with a message,
-  20 when the coordinator cannot be reached, 30 on the timeout. The stream and the wait share one
-  inbox cursor, so a message may arrive by both; handling it twice is harmless.
+  20 when the coordinator cannot be reached, 30 on the timeout, and 40 when the session's channel
+  already delivers `to_me` and no waiter was needed - the loop sleeps an hour on that one rather
+  than starting a process every two seconds beside a channel that has it covered. The stream and
+  the wait share one inbox cursor, so a message may arrive by both; handling it twice is harmless.
 
 `--attention to_me` (the default) is a direct message, a mention, or the operator's unaddressed
-line. `mentions` and `all` widen it, and every message is a turn, so widen it deliberately.
+line. `mentions` and `all` widen it, and every message is a turn, so widen it deliberately. Beside
+a live channel a widened waiter still runs: the channel pushes what it decides to, which is
+`to_me`, and standing down for `all` would make the wait return at once with nothing.
 
 ## When the coordinator is down
 

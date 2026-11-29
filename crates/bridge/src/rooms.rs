@@ -842,6 +842,14 @@ impl Attention {
         }
     }
 
+    /// Does a live channel already deliver this attention? It pushes what the bridge's own rule
+    /// passes, which is `to_me` and nothing wider - so a waiter asking for `mentions` or `all` is
+    /// NOT made redundant by it, and stepping aside for one leaves the seat deaf to what it asked
+    /// for. The rule the channel applies is `push::room_push`'s `native`.
+    pub fn delivered_by_the_channel(self) -> bool {
+        matches!(self, Attention::ToMe)
+    }
+
     /// Does a pushed message pass? `names_you` is the coordinator's word that it addresses or
     /// mentions this seat.
     pub fn passes(self, message: &Value, names_you: bool) -> bool {
@@ -2889,9 +2897,23 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
     }
 }
 
+/// `room-wait`'s answers, for the loop that restarts it: a message is on stdout and the code is
+/// 0, and every answer that is not a message has a code of its own.
+pub const MESSAGE: i32 = 0;
+/// The coordinator could not be reached.
+pub const UNREACHABLE: i32 = 20;
+/// The deadline passed with nothing for this attention.
+pub const TIMEOUT: i32 = 30;
+/// The channel pushes this seat's room messages already, so this waiter was not needed and did not
+/// connect. Distinct from [`MESSAGE`] because the plugin's `while :` loop restarts the binary for
+/// every run: told only "no message, try again", it starts a process every two seconds for the
+/// session's life.
+pub const CHANNEL_DELIVERS: i32 = 40;
+
 /// `room-wait`: block until a message passes `attention` and print it. Keeps its own mark and never
 /// acks, since the cursor is the bridge's and an ack would hide the message from its session. Exit
-/// 0 a message on stdout, 20 coordinator unreachable, 30 deadline passed.
+/// 0 a message on stdout, 20 coordinator unreachable, 30 deadline passed, 40 the channel delivers
+/// this attention and no waiter was needed.
 pub fn wait(link: &RoomLink, attention: Attention, deadline: Instant) -> (i32, String) {
     wait_marked(link, attention, deadline, None)
 }
@@ -2913,14 +2935,17 @@ pub fn wait_marked(
     // A session started with the development-channels flag already has every room message pushed
     // into it as a channel frame. The waiter would then be a second wake for the same message on a
     // second connection of the same seat, so it steps aside: the bridge marks the session when it
-    // finds the flag on its `claude` ancestor's command line.
-    if crate::channel::is_live(&data_dir(), &handle()) {
+    // finds the flag on its `claude` ancestor's command line. Only for the attention the channel
+    // actually delivers - a seat asking for `mentions` or `all` is not served by `to_me` frames,
+    // and standing down for it would make `room-wait --attention all` return at once, empty, for
+    // ever, which is a monitor that spins and sees nothing.
+    if attention.delivered_by_the_channel() && crate::channel::is_live(&data_dir(), &handle()) {
         eprintln!(
             "letibot-mcp: the channel delivers this session's room messages, so the waiter is not \
              needed - see `{}`",
             crate::channel::marker(&data_dir(), &handle()).display()
         );
-        return (0, String::new());
+        return (CHANNEL_DELIVERS, String::new());
     }
     let (tx, rx) = mpsc::channel::<Value>();
     link.on_chat(Arc::new(move |m, names_you| {
@@ -2931,7 +2956,7 @@ pub fn wait_marked(
     loop {
         // After a drop the cursor still holds what was missed, so a reopen replays it.
         if let Err(e) = link.ensure() {
-            return (20, e);
+            return (UNREACHABLE, e);
         }
         // The mark is asked for AFTER the hello and never before: a second bridge in one folder is
         // renamed on it, and the folder's own name would file this waiter's seat under that one's.
@@ -2939,20 +2964,20 @@ pub fn wait_marked(
         let mark = match mark {
             Some(given) => given,
             None => {
-                settled = wait_mark_path();
+                settled = wait_mark_path(attention);
                 settled.as_path()
             }
         };
         match replay(link, attention, mark) {
-            Ok(Some(found)) => return (0, found),
+            Ok(Some(found)) => return (MESSAGE, found),
             Ok(None) => {}
-            Err(e) => return (20, e),
+            Err(e) => return (UNREACHABLE, e),
         }
         // The live window: until the connection drops or something arrives.
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return (30, String::new());
+                return (TIMEOUT, String::new());
             }
             match rx.recv_timeout(left.min(Duration::from_secs(1))) {
                 Ok(m) => {
@@ -2962,7 +2987,7 @@ pub fn wait_marked(
                         continue;
                     }
                     write_mark(mark, link.instance(), seq);
-                    return (0, line(&m));
+                    return (MESSAGE, line(&m));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if link.connected() => {}
                 Err(_) => break,
@@ -2989,13 +3014,16 @@ fn replay(link: &RoomLink, attention: Attention, mark: &Path) -> Result<Option<S
     Ok(Some(rows.iter().map(line).collect::<Vec<_>>().join("\n")))
 }
 
-/// One mark per SEAT: the waiter loop restarts this binary for every message, so a mark filed
-/// under the process that wrote it is a new mark every time and the same message is printed again
-/// on every pass. The handle is the seat's own name, which every restart of one session shares -
-/// and it is the name the room keys the cursor by, so the mark and the ack agree. Public because a
+/// One mark per SEAT and ATTENTION: the waiter loop restarts this binary for every message, so a
+/// mark filed under the process that wrote it is a new mark every time and the same message is
+/// printed again on every pass. The handle is the seat's own name, which every restart of one
+/// session shares - and it is the name the room keys the cursor by, so the mark and the ack agree.
+/// The attention is part of the key because the marks are cursors, not furniture: a `to_me` waiter
+/// that delivered #3013 has not delivered the unaddressed row below it, and an `all` waiter sharing
+/// its mark would skip every row under the seq the other one happened to read. Public because a
 /// test proves WHICH name the mark is under, and that is a fact about this path and no other.
-pub fn wait_mark_path() -> PathBuf {
-    let key = handle();
+pub fn wait_mark_path(attention: Attention) -> PathBuf {
+    let key = format!("{} {}", handle(), attention.word());
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in key.as_bytes() {
         h ^= u64::from(*b);

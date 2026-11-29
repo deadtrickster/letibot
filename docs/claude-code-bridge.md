@@ -146,7 +146,8 @@ asks.
 The bridge declares the `claude/channel` experimental capability and pushes each room message for
 `claude-code` as `notifications/claude/channel`. `letibot-mcp room-wait [--attention to_me] [--timeout
 2h]` is the same wake as a background command (exit 0 with the message, 20 coordinator unreachable, 30
-timeout). Both are in `docs/room.md` § *Claude Code*.
+timeout, 40 that the channel already delivers `to_me` so no waiter was needed). Both are in
+`docs/room.md` § *Claude Code*.
 
 ### `letibot-mcp wait`: the wake-up
 

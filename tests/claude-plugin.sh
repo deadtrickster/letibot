@@ -115,6 +115,13 @@ has "$monitor" "--attention to_me" && note "  ...on messages for this seat" ||
   fail "  ...on messages for this seat" "'$monitor'"
 has "$(field "$MANIFEST" 'd.get("experimental", {}).get("monitors", [{}])[0].get("name", "")')" "room-waiter" &&
   note "  ...named room-waiter" || fail "  ...named room-waiter" "unnamed or renamed"
+# **A live channel makes the waiter redundant, and the loop must not start one every two seconds.**
+# 40 is the waiter's answer for that (rooms.rs CHANNEL_DELIVERS), so a loop that does not read it is
+# a `letibot-mcp` process every ~2 s for the session's life - measured on a serenedb seat.
+has "$monitor" "40)" && note "  ...and it says what exit 40 means" ||
+  fail "  ...and it says what exit 40 means" "'$monitor'"
+has "$monitor" "sleep 3600" && note "  ...sleeping long instead of restarting on it" ||
+  fail "  ...sleeping long instead of restarting on it" "'$monitor'"
 
 # The todo nag: a channel frame is delivered only from a server named in the development flag, so
 # the plan check reaches the session as a monitor of the same notice. A manifest that lost it would

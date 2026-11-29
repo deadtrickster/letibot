@@ -12,7 +12,7 @@ It carries ten pieces:
 | the guide | the server's `instructions`: one page on how a seat behaves, handed at `initialize`. A tool's description is one line, because the rules are here |
 | the documents | three MCP resources read on demand: `letibot://rooms`, `letibot://peering` and `letibot://leticode` |
 | the channel | `capabilities.experimental["claude/channel"]`, which the server declares; each turn end, ask, failure and provider trouble of a held session is pushed as `notifications/claude/channel` |
-| the room waiter | a plugin monitor: `letibot-mcp room-wait --attention to_me` in a loop, so a message for this seat reaches the session without the channel flag |
+| the room waiter | a plugin monitor: `letibot-mcp room-wait --attention to_me` in a loop, so a message for this seat reaches the session without the channel flag — and the loop sleeps an hour when the waiter answers 40, which means the channel has it covered |
 | the todo nag | a plugin monitor: `letibot-mcp todo-wait` in a loop, so the seat's plan check reaches the session without the channel flag |
 | the `leticode` skill | brief a child, wait for it, read it, answer its asks, stop or collect it |
 | the `room-waiter` skill | what arrives, and the waiter that wakes the session; the rules are the guide's |

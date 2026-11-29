@@ -51,6 +51,9 @@ letibot-mcp — the Claude Code bridge to leticode
                                   stdout; the inbox cursor is moved past them)
         20  the coordinator could not be reached (why is on stderr)
         30  the timeout passed    (nothing on stdout)
+        40  this session's channel already delivers `to_me`, so no waiter was needed and
+                                  none connected: the loop that starts one sleeps on this
+                                  code instead of starting another in two seconds
 
   letibot-mcp todo-wait [--timeout 2h]
       Block until this seat's plan check comes due and print its notice - the text the channel
@@ -110,8 +113,11 @@ fn main() {
                 let link = letibot_bridge::rooms::RoomLink::default();
                 let (code, said) = letibot_bridge::rooms::wait(&link, attention, deadline);
                 match code {
-                    0 => println!("{said}"),
-                    20 => eprintln!("letibot-mcp: {said}"),
+                    letibot_bridge::rooms::MESSAGE => println!("{said}"),
+                    letibot_bridge::rooms::UNREACHABLE => eprintln!("letibot-mcp: {said}"),
+                    // The waiter said what happened on stderr already; the loop's business is the
+                    // code, which tells it not to start another one in two seconds.
+                    letibot_bridge::rooms::CHANNEL_DELIVERS => {}
                     _ => eprintln!("letibot-mcp: no room message before the timeout"),
                 }
                 code
