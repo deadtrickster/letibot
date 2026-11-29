@@ -57,13 +57,19 @@ fn coordinator(path: &Path) -> std::thread::JoinHandle<()> {
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "bridge-wait-once-{tag}-{}-{}",
+    // A short root: a socket path has a length limit and a Mac's temp dir is a long one.
+    let root = match Path::new("/tmp").is_dir() {
+        true => PathBuf::from("/tmp"),
+        false => std::env::temp_dir(),
+    };
+    let root = root.join(format!(
+        "bos-wait-once-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
+            % 100_000
     ));
     std::fs::create_dir_all(&root).expect("a scratch root");
     root

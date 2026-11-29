@@ -68,13 +68,19 @@ fn coordinator(path: &Path) -> std::thread::JoinHandle<()> {
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "bridge-wait-marks-{tag}-{}-{}",
+    // A short root: a socket path has a length limit and a Mac's temp dir is a long one.
+    let root = match Path::new("/tmp").is_dir() {
+        true => PathBuf::from("/tmp"),
+        false => std::env::temp_dir(),
+    };
+    let root = root.join(format!(
+        "bos-wait-marks-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
+            % 100_000
     ));
     std::fs::create_dir_all(&root).expect("a scratch root");
     root
@@ -123,7 +129,10 @@ fn a_to_me_waiter_does_not_move_the_all_waiters_mark() {
     let room = coordinator(&socket);
 
     let (code, said) = run(&socket, &data, &folder, "to_me", "10s");
-    assert_eq!(code, 0, "the addressed line wakes the `to_me` waiter: {said:?}");
+    assert_eq!(
+        code, 0,
+        "the addressed line wakes the `to_me` waiter: {said:?}"
+    );
     assert!(said.contains("the retriage of #3013"), "{said}");
 
     let (code, said) = run(&socket, &data, &folder, "all", "10s");
