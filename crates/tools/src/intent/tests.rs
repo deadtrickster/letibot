@@ -182,12 +182,95 @@ fn a_shell_that_only_reads_is_a_read_and_the_four_ways_it_is_not() {
     );
     assert!(outside.intents.contains(&Intent::ReadFile));
 
-    // 5. And the classifier is not re-judged: `sed -n` reads and stays exec, because
-    //    GNU sed can run a shell and write files.
+    // 5. `sed -n 'N,Mp' FILE` is a read: its script is printing commands over a line range, which
+    //    is a file the gate can place. A script that can write, edit in place or run a shell is
+    //    not - see [`a_sed_that_only_prints_reads_and_one_that_can_do_more_does_not`].
     let sed = b("sed -n '640,656p' crates/tui/src/app.rs");
-    assert!(!sed.reads_only());
-    assert!(sed.intents.contains(&Intent::ExecuteCode));
+    assert!(sed.reads_only(), "{:?} {:?}", sed.intents, sed.regions);
+    assert!(
+        !sed.intents.contains(&Intent::ExecuteCode),
+        "{:?}",
+        sed.intents
+    );
     assert!(sed.intents.contains(&Intent::ReadFile));
+}
+
+/// A `sed` whose whole script prints is the reader it looks like: `-n` and a range with `p`, `q`
+/// or `=`, and nothing that can write a file (`w`, `W`, `s///w`), edit one in place (`-i`) or
+/// run a command (`e`, `s///e`). Everything else keeps `ExecuteCode`, which is what it was.
+#[test]
+fn a_sed_that_only_prints_reads_and_one_that_can_do_more_does_not() {
+    for cmd in [
+        "sed -n '440,520p' crates/tools/src/intent.rs",
+        "sed -n 5p f.rs",
+        "sed -n '5,7p' f.rs",
+        "sed -n '/fn main/,/^}/p' f.rs",
+        // The same script spelled through the flags sed also takes it through.
+        "sed -n -e '5,7p' f.rs",
+        "sed -nE '5,7p' f.rs",
+        "sed --quiet --expression='5,7p' -- f.rs",
+        // `q` and `=` are printing commands too: a read that stops early, and one that numbers
+        // the lines it read.
+        "sed '5q' f.rs",
+        "sed -n '5=' f.rs",
+    ] {
+        let x = b(cmd);
+        assert!(
+            !x.intents.contains(&Intent::ExecuteCode),
+            "{cmd} stayed exec: {:?}",
+            x.intents
+        );
+        assert!(
+            x.intents.contains(&Intent::ReadFile),
+            "{cmd}: {:?}",
+            x.intents
+        );
+        assert!(
+            !x.intents.contains(&Intent::WriteFile),
+            "{cmd}: {:?}",
+            x.intents
+        );
+    }
+
+    // Every way a `sed` script is not only printing keeps the vehicle, and the write too where
+    // there is one. This is the half that must not be traded away for the read above.
+    for cmd in [
+        // writes a file
+        "sed -n '1,5w out.txt' f.rs",
+        "sed -n '1,5W out.txt' f.rs",
+        "sed 's/a/b/w out.txt' f.rs",
+        // edits in place
+        "sed -i 's/a/b/' f.rs",
+        "sed -i.bak 's/a/b/' f.rs",
+        "sed --in-place 's/a/b/' f.rs",
+        // runs a command
+        "sed '5e id' f.rs",
+        "sed 's/a/`id`/e' f.rs",
+        // reads a file into the output, and is still not a read of ONE file this gate can place
+        "sed -n '1r other.txt' f.rs",
+        // the script is behind `-f`, which nobody read
+        "sed -n -f script.sed f.rs",
+    ] {
+        let x = b(cmd);
+        assert!(
+            x.intents.contains(&Intent::ExecuteCode),
+            "{cmd} was read as a plain read: {:?}",
+            x.intents
+        );
+    }
+    // `sed -i` also records the write; the scripts that write through `w` keep the vehicle, which
+    // is what forces the ask, and this change adds no `WriteFile` the old reading did not make.
+    for cmd in [
+        "sed -i 's/a/b/' f.rs",
+        "sed -i.bak 's/a/b/' f.rs",
+        "sed --in-place 's/a/b/' f.rs",
+    ] {
+        assert!(
+            b(cmd).intents.contains(&Intent::WriteFile),
+            "{cmd}: {:?}",
+            b(cmd).intents
+        );
+    }
 }
 
 /// A python heredoc that only writes is an EDIT, so the five ways it is not are asserted
@@ -1855,6 +1938,66 @@ fn home_and_an_earlier_assignment_resolve_and_nothing_else_does() {
     assert!(spliced("echo \"p=$PWD\""));
     assert!(spliced("export PATH=/w/bin; cat $PATH"));
     assert!(!spliced("export F=-DFOO=1; cat $F"));
+}
+
+/// A value written with a leading `~` is a path the shell expanded before the program saw it, so
+/// the line that uses it is one reading: the operator's own case, a git-dependency checkout read
+/// through a variable. What "simple" means is the value being in the text - one word, no
+/// substitution and nothing that runs - and one expansion of a leading `~`, which is what makes it
+/// a path at all. So `R=/a/b`, `R=~/a/b` and `R=$OTHER/x` resolve where `OTHER` does; `R=$(…)` and
+/// a name nobody assigned read as they always did.
+#[test]
+fn an_assignment_whose_value_is_a_home_path_resolves_the_line_after_it() {
+    for sep in [";", "&&"] {
+        let x = b(&format!(
+            "R=~/.cargo/git/checkouts/rano-1a2b/3c4d{sep} sed -n '440,520p' $R/src/plugin.rs"
+        ));
+        let text = x
+            .command
+            .as_ref()
+            .map(|n| n.source.clone())
+            .unwrap_or_default();
+        assert!(
+            text.contains("/home/dead/.cargo/git/checkouts/rano-1a2b/3c4d/src/plugin.rs"),
+            "`{sep}`: the value was not written into the line: {text}"
+        );
+        assert!(!text.contains('$'), "`{sep}`: still unresolved: {text}");
+        assert!(x.resolved, "`{sep}`: unread - {:?}", x.findings);
+        assert!(
+            x.regions.contains(&Region::Home) && !x.regions.contains(&Region::Unbounded),
+            "`{sep}`: the file was not placed: {:?}",
+            x.regions
+        );
+        assert_eq!(
+            x.intents,
+            BTreeSet::from([Intent::ReadFile]),
+            "`{sep}`: {:?}",
+            x.intents
+        );
+    }
+    // `export` is the same statement with a word in front of it.
+    assert!(
+        b("export R=~/.cargo/registry/src/x; sed -n '1,2p' $R/lib.rs").resolved,
+        "`export` did not set the value"
+    );
+    // And the bare `~` is the home itself rather than a directory called `~`.
+    assert!(b("R=~; sed -n '1,2p' $R/x.rs").resolved);
+    // A chain needs the round after the one that read its value, as it always did.
+    assert!(b("A=/w; R=$A/x; sed -n '1,2p' $R/f.rs").resolved);
+
+    // What is NOT this text's value, and so still reads as it did.
+    for cmd in [
+        "R=$(dirname /x); sed -n '440,520p' $R/src/plugin.rs",
+        "R=$UNSET; sed -n '440,520p' $R/src/plugin.rs",
+        "sed -n '440,520p' $R/src/plugin.rs; R=~/.cargo/git/x",
+    ] {
+        let y = b(cmd);
+        assert!(
+            !y.resolved,
+            "{cmd} was read as if its value were in the text: {:?}",
+            y.command
+        );
+    }
 }
 
 /// `$(pwd)` is `$PWD`, and nothing else inside a substitution is touched: `$(pwd -P)`,
