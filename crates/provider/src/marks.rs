@@ -28,6 +28,12 @@ pub struct Marks {
     /// in every row written before documents existed, and `serde(default)` is what reads those.
     #[serde(default)]
     documents: Vec<String>,
+    /// `(provider/model, the most pictures it would take)` - learned by HALVING a request it refused
+    /// with a code that names no field, once the halved request was answered. The next turn starts
+    /// at the smaller number instead of meeting the same refusal with the same 51 pictures again.
+    /// Absent in every row written before this existed, and `serde(default)` reads those as none.
+    #[serde(default)]
+    caps: Vec<(String, u32)>,
 }
 
 impl Marks {
@@ -48,7 +54,35 @@ impl Marks {
 
     /// Nothing is known, so this session's requests are the ones a fresh session sends.
     pub fn is_empty(&self) -> bool {
-        self.pictures.is_empty() && self.models.is_empty() && self.documents.is_empty()
+        self.pictures.is_empty() && self.models.is_empty() && self.documents.is_empty() && self.caps.is_empty()
+    }
+
+    /// The most pictures this session has learned `key` will take, `None` until one has been answered.
+    pub fn cap_of(&self, key: &str) -> Option<u32> {
+        self.caps.iter().find(|(k, _)| k == key).map(|(_, n)| *n)
+    }
+
+    /// Record that `key` answered a request carrying this many pictures, and `true` when the number
+    /// is NEW. The smaller of the two wins: a refusal is evidence about a ceiling, and a later turn
+    /// that happens to carry fewer pictures is not evidence that the ceiling moved up.
+    pub fn mark_cap(&mut self, key: &str, pictures: u32) -> bool {
+        if let Some((_, held)) = self.caps.iter_mut().find(|(k, _)| k == key) {
+            if pictures >= *held {
+                return false;
+            }
+            *held = pictures;
+            return true;
+        }
+        if self.caps.len() >= MARKS_MAX {
+            self.caps.remove(0);
+        }
+        self.caps.push((key.to_string(), pictures));
+        true
+    }
+
+    /// Every model whose picture ceiling this session has learned, oldest first.
+    pub fn caps(&self) -> &[(String, u32)] {
+        &self.caps
     }
 
     /// Record that this model refused a PDF, and `true` when it is new.
@@ -279,9 +313,30 @@ mod tests {
         let mut m = Marks::new();
         m.mark_picture("k", "unsupported image");
         m.mark_model("glm/glm-5.3");
+        assert!(m.mark_cap("glm/glm-5.4", 25));
         let back = Marks::from_json(&m.to_json()).expect("its own text parses");
         assert_eq!(back, m);
+        assert_eq!(back.cap_of("glm/glm-5.4"), Some(25));
         assert!(Marks::from_json("not json").is_none());
+        // A row written before ceilings existed reads as none of them, not as unreadable.
+        let older: Marks = serde_json::from_str(r#"{"pictures":[],"models":[]}"#).unwrap();
+        assert!(older.caps().is_empty());
+        assert!(older.is_empty(), "a ceiling is knowledge, and none is empty");
+    }
+
+    /// A ceiling is the SMALLEST count a refusal left behind: a later turn that carried fewer
+    /// pictures is no evidence the door would take them again, so a bigger number never replaces a
+    /// smaller one - and only a smaller one is news enough to say.
+    #[test]
+    fn a_ceiling_only_ever_comes_down() {
+        let mut m = Marks::new();
+        assert!(m.mark_cap("glm/glm-5.4", 25));
+        assert!(!m.mark_cap("glm/glm-5.4", 40), "a bigger number is not news");
+        assert_eq!(m.cap_of("glm/glm-5.4"), Some(25));
+        assert!(m.mark_cap("glm/glm-5.4", 12));
+        assert_eq!(m.cap_of("glm/glm-5.4"), Some(12));
+        assert!(!m.is_empty());
+        assert_eq!(m.cap_of("glm/other"), None);
     }
 
     /// The scope is what a session owns: a mark made under one session's guard is invisible under

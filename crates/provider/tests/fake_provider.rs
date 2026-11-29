@@ -551,6 +551,88 @@ fn a_generic_parameter_refusal_on_pictures_is_retried_once_with_half_of_them() {
             .any(|n| n.contains("GUESS") && n.contains("1210") && n.contains("6 picture(s)")),
         "the operator is told the budget used and that it is a guess: {said:?}"
     );
+    // The count it dropped is the sentence's own, not something a reader has to subtract.
+    assert!(
+        said.iter().any(|n| n.contains("the other 3 named instead of sent")),
+        "the notice says how many were dropped: {said:?}"
+    );
+}
+
+/// The operator's report, as a test: the retry halves the pictures, and the NEXT turn must start at
+/// the halved number instead of sending 51 again and paying the same refusal - and the same halving -
+/// on every turn of the session. The ceiling is the session's own, learned from the one retry that
+/// was answered, and it travels in the marks a session keeps.
+#[test]
+fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fifty_one() {
+    const REFUSAL: &str = "{\"error\":{\"code\":\"1210\",\"message\":\"Invalid API parameter\"}}";
+    // The door the operator's session was refused by: anything over 25 pictures is refused, and the
+    // refusal says nothing about which field it objects to.
+    let f = fake_answering(|body| match body.matches("\"type\":\"image_url\"").count() > 25 {
+        true => (400, REFUSAL.to_string()),
+        false => (200, SCRIPT.to_string()),
+    });
+    let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = notices.clone();
+    // ONE session, entered once: its marks are what a daemon's `Scoped` wrapper holds for a session.
+    let (_marks, _held) = a_session();
+    let p = provider(&f.url)
+        .with_notes(Arc::new(move |said: String| sink.lock().unwrap().push(said)));
+    let items: Vec<TranscriptItem> = (0..51u32)
+        .map(|i| TranscriptItem::User {
+            speaker: Default::default(),
+            parts: vec![UserPart::Image {
+                media_type: "image/png".into(),
+                data_ref: picture_ref(8, 8 + i),
+            }],
+        })
+        .collect();
+    let req = TurnRequest {
+        system: "",
+        tools_json: &[],
+        items: &items,
+        tail: &[],
+        max_output_tokens: None,
+        thinking: None,
+        json: false,
+    };
+    let pictures = |body: &str| body.matches("\"type\":\"image_url\"").count();
+    // The turn that meets the refusal: 51 go, 25 go again, and that is answered.
+    p.complete(&req, &mut |_| StreamFlow::Continue)
+        .expect("the halved retry is answered");
+    {
+        let seen = f.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "one retry, never a ladder");
+        assert_eq!(pictures(&seen[0].1), 51);
+        assert_eq!(pictures(&seen[1].1), 25, "half of 51, the newest");
+    }
+    // The next turn of the SAME session must not send 51 again. Before this ceiling was kept it did,
+    // and the session paid the refusal plus a second request on every turn.
+    p.complete(&req, &mut |_| StreamFlow::Continue)
+        .expect("the next turn is answered at the learned ceiling");
+    {
+        let seen = f.seen.lock().unwrap();
+        assert_eq!(
+            seen.len(),
+            3,
+            "the next turn sent one request and met no refusal: {}",
+            seen.len()
+        );
+        assert_eq!(
+            pictures(&seen[2].1),
+            25,
+            "the learned ceiling, not the 51 the transcript carries"
+        );
+        assert!(
+            !seen[2].1.is_empty(),
+            "the request that went was the transcript's"
+        );
+    }
+    let said = notices.lock().unwrap();
+    assert!(
+        said.iter()
+            .any(|n| n.contains("answered the retry with 25 picture(s)")),
+        "the operator is told the ceiling is now kept: {said:?}"
+    );
 }
 
 /// A `1210` on a request carrying no picture is not this guess: there is nothing to halve, and the

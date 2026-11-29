@@ -62,6 +62,20 @@ impl Budget {
         keep
     }
 
+    /// The same budget, with a count cap learned from a refusal this session already met: the
+    /// SMALLER of the two numbers wins, so a learned ceiling can only narrow what a request carries
+    /// and never widen the operator's own cap. `None` leaves the budget as it is.
+    pub fn tightened(&self, learned: Option<u32>) -> Budget {
+        let Some(n) = learned else {
+            return *self;
+        };
+        let n = n as usize;
+        Budget {
+            images: Some(self.images.map_or(n, |o| o.min(n))),
+            bytes: self.bytes,
+        }
+    }
+
     /// The reason a dropped picture's placeholder carries: what this request's budget is, and how
     /// much of the conversation it kept. Deterministic, like every other reason a picture is not
     /// sent, because these words are prompt prefix.
@@ -119,6 +133,17 @@ mod tests {
             Budget::NONE.keeps(&[Some(1), Some(2), None]),
             vec![true, true, true]
         );
+    }
+
+    /// A learned ceiling narrows and never widens: it does not touch a byte cap, and the operator's
+    /// own count survives when it is the smaller of the two.
+    #[test]
+    fn a_learned_ceiling_only_narrows_the_budget() {
+        assert_eq!(Budget::NONE.tightened(Some(25)).images, Some(25));
+        assert_eq!(budget(40, 8_000).tightened(Some(25)).images, Some(25));
+        assert_eq!(budget(20, 8_000).tightened(Some(25)).images, Some(20));
+        assert_eq!(budget(20, 8_000).tightened(Some(25)).bytes, Some(8_000));
+        assert_eq!(Budget::NONE.tightened(None), Budget::NONE);
     }
 
     /// The cap keeps the NEWEST pictures: the conversation's tail is what the model is looking at.
