@@ -68,13 +68,19 @@ fn coordinator(path: &Path) -> std::thread::JoinHandle<Vec<String>> {
 
 /// A scratch data dir of this test's own, before anything reads the bridge's name.
 fn scratch(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "bridge-wait-name-{tag}-{}-{}",
+    // A short root: a socket path has a length limit and a Mac's temp dir is a long one.
+    let root = match Path::new("/tmp").is_dir() {
+        true => PathBuf::from("/tmp"),
+        false => std::env::temp_dir(),
+    };
+    let root = root.join(format!(
+        "bos-wait-name-{tag}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
+            % 100_000
     ));
     std::fs::create_dir_all(&root).expect("a scratch root");
     // SAFETY: this test binary has one test, and it sets these before the bridge reads a name.
