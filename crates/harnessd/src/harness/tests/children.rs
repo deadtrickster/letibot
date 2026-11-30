@@ -520,6 +520,129 @@ fn a_child_with_no_model_named_runs_on_its_parents_model() {
     assert!(l.provider.is_none());
 }
 
+/// A child with no model named runs on the model its parent is RUNNING on, not the one the parent
+/// opened on. The runner's `base` is a clone taken at open, so after a fallback moved the parent off
+/// a dead account, every child it spawned still inherited the dead account and failed on its first
+/// call - the first child dispatched for this very fix. The live model is a slot the harness writes
+/// where the fact changes (`Harness::set_provider_now`), and the spawn reads it before `base`.
+#[test]
+fn a_child_inherits_the_model_its_parent_is_running_on_not_the_one_it_opened_on() {
+    use crate::harness::children::HarnessTaskRunner;
+    let on = |name: &str, model: &str| {
+        Some(crate::config::ProviderConfig {
+            name: name.into(),
+            model: Some(model.into()),
+            api_key: Some("sk-only-in-memory".into()),
+            thinking: false,
+        })
+    };
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("child-live-model-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-live-model".into();
+    base.provider = on("deepseek", "deepseek-flash");
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    let runner = HarnessTaskRunner::for_enqueue(&parts, base, registry, Vec::new());
+    // Opened on deepseek: that is what a child gets while nothing has moved the parent.
+    let m = inherited_spawn_model(&runner.the_parents_model(), Some(None))
+        .expect("the parent's own model needs no lookup");
+    assert_eq!(m.label, "deepseek/deepseek-flash");
+    // The parent's 402 moved it to glm-coding: `set_provider_now` writes the slot, and the
+    // child follows the parent there rather than back onto the dead account.
+    *runner.live_model.lock().unwrap_or_else(|e| e.into_inner()) = on("glm-coding", "glm-5.4");
+    let m = inherited_spawn_model(&runner.the_parents_model(), Some(None))
+        .expect("still its parent's own");
+    assert_eq!(
+        m.label, "glm-coding/glm-5.4",
+        "THE DEFECT: a child inherited the model the parent OPENED on, not the one it runs on"
+    );
+    let pc = m.provider.as_ref().expect("a provider child");
+    assert_eq!(
+        pc.api_key.as_deref(),
+        Some("sk-only-in-memory"),
+        "key and all"
+    );
+    // And `/models local` after that: the slot's `None` IS the server, never `base`'s opening
+    // cloud door - which is the model this session left twice over now.
+    *runner.live_model.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let m = inherited_spawn_model(&runner.the_parents_model(), Some(Some(32768)))
+        .expect("local needs no key");
+    assert_eq!(
+        m.label, "local",
+        "THE DEFECT, the other way: a child fell back to the model the parent OPENED on"
+    );
+    assert!(m.provider.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The other half: the harness writes that slot where the fact changes. A `/models` switch - which
+/// is what a fallback's move goes through, once the turn ends - puts the new choice in the slot
+/// before it says so, and `/models local` clears it; a child spawned after either reads the new
+/// answer, not the opening one. The provider is built here and never called.
+#[test]
+fn a_switch_writes_the_slot_a_child_reads() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("live-model-write-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        "[deepseek]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\n\
+         [glm-coding]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
+    )
+    .unwrap();
+    let mut cfg = Config::for_this_box(&dir);
+    at_always_ask(&mut cfg);
+    cfg.session_id = "s-live-model-write".into();
+    cfg.providers_file = Some(file);
+    let on = |name: &str, model: &str| crate::config::ProviderConfig {
+        name: name.into(),
+        model: Some(model.into()),
+        api_key: Some("sk-only-in-memory".into()),
+        thinking: false,
+    };
+    // Opened on local, so the slot starts empty, and every write below is the switch's own.
+    cfg.provider = None;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h =
+        Harness::open(&parts, cfg, Hub::new("s-live-model-write")).expect("the session opens");
+    assert!(
+        h.live_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none(),
+        "opened on the server: nothing to inherit but `local`"
+    );
+    h.set_provider(Some(on("deepseek", "deepseek-flash")))
+        .expect("the switch");
+    assert_eq!(
+        h.live_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|p| p.name.as_str()),
+        Some("deepseek"),
+        "THE DEFECT: a switch that never reached the slot leaves every later child on the model the \
+                 session opened on"
+    );
+    h.set_provider(Some(on("glm-coding", "glm-5.4")))
+        .expect("the fallback's move");
+    let live = h
+        .live_model
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    assert_eq!(
+        live.as_ref().map(|p| (p.name.as_str(), p.model.as_deref())),
+        Some(("glm-coding", Some("glm-5.4"))),
+        "the slot follows the move, model and all"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A child whose thread ends in failure leaves its worktree reaped: the one exit every refused,
 /// failed and killed child takes is `finish_child_thread`, and nothing else removed the trees those
 /// children left. The branch keeps its commits, and a tree with uncommitted work is kept.

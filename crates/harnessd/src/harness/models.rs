@@ -557,6 +557,13 @@ impl Harness {
         self.set_provider_now(choice)
     }
 
+    /// The model a child with none named inherits, kept current with `cfg.provider` by every arm of
+    /// [`Self::set_provider_now`]: the runner's `base` is a clone from open, and this is the only way
+    /// a later move reaches a spawn.
+    fn note_the_live_model(&self) {
+        *self.live_model.lock().unwrap_or_else(|e| e.into_inner()) = self.cfg.provider.clone();
+    }
+
     /// Record a switch for the end of this turn and say so: the sentence is both the return value and a
     /// `model_switch_pending` warning, so a head that did not type it has it on the status line. The provider is not
     /// built here, since building it would either refuse a request the turn cannot act on or build it twice.
@@ -631,6 +638,10 @@ impl Harness {
                     )),
                 ));
                 self.cfg.provider = Some(pc);
+                // And the children's copy of the fact: a child with no model named reads the
+                // slot, not `base`, so it follows this move - a fallback's off a dead account most
+                // of all.
+                self.note_the_live_model();
                 // Say it, or the head goes on drawing the old name: the header reads the model
                 // from the daemon's word, and that word was sent once at attach.
                 self.publish_settings();
@@ -845,6 +856,7 @@ impl Harness {
         // measured by a cloud model would convert a count that needs no conversion.
         self.cfg.carried_scale = None;
         self.cfg.provider = None;
+        self.note_the_live_model();
         // The return itself: every field a fleet switch overwrote, given back the value the daemon
         // started with. Half a return is a line that names the wrong box, which is the provenance
         // defect in report form.

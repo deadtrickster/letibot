@@ -2557,6 +2557,12 @@ impl Harness {
         // runner that holds it, `tree_watch_slot`'s reason.
         let plugin_slot: Arc<std::sync::Mutex<Option<Arc<crate::plugins::PluginHost>>>> =
             Default::default();
+        // The model this session is RUNNING on, for a child that names none of its own: the same
+        // slot shape, for the runner's `base` reason - `base` is a clone from here, and a fallback
+        // that moves the session later never reaches it. Seeded with the opening choice; the
+        // harness writes it where the fact changes (`set_provider_now`), a restored switch included.
+        let live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>> =
+            Arc::new(std::sync::Mutex::new(cfg.provider.clone()));
         // This session's handle list, in one place: the runner is what `task` and `task_result`
         // ask, and the tree entry is what the daemon's worker asks when it runs a parked child's
         // turn - see `crates::trees`. One map, or the two would hand out different children.
@@ -2594,6 +2600,7 @@ impl Harness {
                 placed: Arc::new(std::sync::Mutex::new(Vec::new())),
                 merge_store: Arc::new(std::sync::Mutex::new(None)),
                 plugin_slot: plugin_slot.clone(),
+                live_model: live_model.clone(),
                 hubs: parts.hubs.clone(),
             });
         // Cloned before `with_session_tools` takes it: `digest` folds its findings through the same
@@ -4264,6 +4271,7 @@ impl Harness {
             // Filled by `Sessions::open_plugins` for a session the daemon serves; `None` reads
             // `plugin scaffold`/`build` only, and says so by name (see the field).
             plugin_slot: plugin_slot.clone(),
+            live_model: live_model.clone(),
             // Nothing has asked for a confirmation yet - and a request outlives no restart by
             // design: a card is about now, and the head that was waiting for the answer is a
             // process that stopped with the daemon.
