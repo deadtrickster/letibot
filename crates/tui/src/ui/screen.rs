@@ -803,7 +803,7 @@ fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usiz
 /// Where a drawn row carries `words`, in the row's own columns, or `None` when this frame did not draw them
 /// whole. The edge is truncated from the right on a narrow terminal and the standings are the last thing on it,
 /// so the cut eats them first, and a target for words the frame cut is a click nobody can see land.
-fn drawn_span(line: &str, words: &str) -> Option<(usize, usize)> {
+pub(crate) fn drawn_span(line: &str, words: &str) -> Option<(usize, usize)> {
     let cells = crate::app::keyhints::cells(line);
     let want: Vec<char> = words.chars().collect();
     let at = (0..=cells.len().checked_sub(want.len())?)
@@ -823,7 +823,12 @@ impl App {
         // built from - *"an agent is alive from spawn until it has finished"*.
         let top = BoxTop {
             subagents_running: self.subagents.iter().filter(|s| !s.is_finished()).count(),
-            subagents_problem: false,
+            // Yellowish only if there is a problem: a live child parked on the `[subagents]` cap is not making progress.
+            subagents_problem: self
+                .subagents
+                .iter()
+                .filter(|s| !s.is_finished())
+                .any(|s| s.is_queued()),
             jobs_running: self.jobs.iter().filter(|j| j.running).count(),
             jobs_to_a_file: self
                 .jobs
