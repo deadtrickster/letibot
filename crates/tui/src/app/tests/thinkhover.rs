@@ -1,6 +1,6 @@
 //! The pointer over the model's thinking changes nothing on the screen. A thought is text to
-//! follow, not a door: an open run's rows light because a click folds its TOOL rows, which a
-//! thinking lift does not draw. A card with a rest under it and a link still light under it.
+//! follow, not a door: an open run's rows light because a click folds its TOOL rows, and the
+//! thought's rows are none of that. A card with a rest under it and a link still light under it.
 
 use super::*;
 
