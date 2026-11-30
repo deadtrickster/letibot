@@ -258,14 +258,18 @@ pub struct App {
     /// A fixed clock for the session list's ages, so a picture does not move with the run's
     /// length. `None` everywhere but a test.
     pub(crate) frozen_now_ms: Option<u64>,
-    /// The head's stack: the built-in layers and whatever a project put above them. Built on
-    /// the first draw of the session list or the first `/todo`, whichever asks first, and kept
+    /// The head's stack: the built-in layers and whatever a project put above them. The first pane
+    /// that needs it asks, or the head's own warming does ([`App::warm_plugin_layers`]). Kept,
     /// because discovering layers reads the disk and the modules compile.
     pub(crate) sessions_host: std::cell::RefCell<Option<crate::app::sessions_pane::Host>>,
-    /// A stack being built on a thread of its own. Discovery reads the disk and the binary's own
-    /// thirteen built-ins compile, which on the drawing thread freezes the first picture; the
-    /// frame that asks draws the head's own list and a later one draws the layer's.
+    /// A stack being built on a thread of its own, in two stages: the built-ins compile, which on
+    /// the drawing thread would freeze the first picture. The frame that asks draws the loading
+    /// line, a later one the panes' layers, and the rest of the table lands after.
     pub(crate) host_build: std::cell::RefCell<Option<crate::app::sessions_pane::HostBuild>>,
+    /// Whether this head asks for its plugin stack before a pane needs it, so the first `ctrl-s`
+    /// does not wait on the compiles ([`App::warm_plugin_layers`]). Off for a head with one frame
+    /// to draw and for a test's: neither has a later frame to warm for.
+    pub(crate) preload_layers: std::cell::Cell<bool>,
     /// Build the stack where the frame stands instead of on a thread. A head never does - that wait
     /// is the freeze this field exists to keep out - and a test sets it, because a test has no
     /// second frame: the two in `tests::host_build` leave it alone and drive the thread instead.
@@ -1433,6 +1437,7 @@ impl App {
             frozen_now_ms: None,
             sessions_host: std::cell::RefCell::new(None),
             host_build: std::cell::RefCell::new(None),
+            preload_layers: std::cell::Cell::new(false),
             #[cfg(test)]
             host_inline: std::cell::Cell::new(false),
             picker_folds: std::collections::BTreeMap::new(),
@@ -1805,6 +1810,17 @@ impl App {
             // A document's page is being rendered: the card says `rendering p N…` until the frame
             // that collects the answer, and nothing else would wake this head to draw it.
             || self.pdf_busy()
+            // A pane waiting on its layer's compile draws how long it has waited, and the frame that
+            // collects the build is the one that draws the list: without this an idle head left the
+            // loading line on the glass until the next key.
+            || self.loading_a_pane()
+    }
+
+    /// Whether a pane that draws from the head's plugin layers is open while they are still being
+    /// built: the session list and the queue are the two that say so while they wait.
+    fn loading_a_pane(&self) -> bool {
+        self.host_build.borrow().is_some()
+            && (self.is_open(Surface::Picker) || self.is_open(Surface::Queue))
     }
 
     /// Tell the head what time it is. The driver calls this once a tick; nothing
@@ -1832,6 +1848,9 @@ impl App {
         // A document's page is collected or asked for here, never on a frame: a rasterizer is a
         // process that can take ten seconds. See `app::pdf`.
         self.pump_pdf();
+        // The plugin layers, asked for before a pane needs them: the build is seconds, and the
+        // first frame that wants one must not be the one that starts it.
+        self.warm_plugin_layers();
     }
 
     /// The session list is pull-only, and the header's `2/5` and the picker are drawn from it, so a

@@ -25,11 +25,16 @@ pub const NOTE: &str = "switching does not stop anything: a turn keeps running i
 pub const EMPTY: &str = "none listed yet — the daemon has not answered, or this head is replaying \
                          a recorded log and has no daemon to ask.";
 
-/// What the pane draws while the head's stack is being built, which is the one frame it spends
-/// before the layer answers. It is a sentence about the LIST, not a second drawing of it: the
-/// native tree this replaced was a list that then changed shape under the reader.
-pub const BUILDING: &str =
-    "building the session list — this head's plugin layers are being loaded.";
+/// What the pane draws while the layer that answers it is still compiling - the frames it spends
+/// before the answer. A sentence about the LIST, not a second drawing of it: the native tree this
+/// replaced was a list that then changed shape under the reader. The head adds its clock.
+pub const LOADING: &str = "the session list's layer is still loading";
+
+/// [`LOADING`] for any pane the head draws from a layer, with how long the layer has been compiling:
+/// a wait of seconds with no clock reads as a hang.
+pub fn loading(pane: &str, for_ms: u128) -> String {
+    format!("{pane}'s layer is still loading ({for_ms} ms)")
+}
 
 /// What the pane draws when no layer answered the hook, or answered a document this head will not
 /// draw. The built-in `sessions` layer ships in the binary, so this is a defect. It is one pane row,
@@ -133,5 +138,16 @@ mod tests {
     fn the_counter_is_the_title_and_the_position() {
         assert_eq!(counter(3, 14), format!("{TITLE} (3/14)"));
         assert_eq!(counter(1, 1), format!("{TITLE} (1/1)"));
+    }
+
+    /// The loading line is one sentence with a clock on it, and the session list's is the fixed
+    /// part a reader and a test both look for.
+    #[test]
+    fn the_loading_line_is_one_sentence_with_a_clock() {
+        assert_eq!(loading("the session list", 7), format!("{LOADING} (7 ms)"));
+        assert_eq!(
+            loading("the queue pane", 1_250),
+            "the queue pane's layer is still loading (1250 ms)"
+        );
     }
 }

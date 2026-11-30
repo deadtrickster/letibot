@@ -52,8 +52,8 @@ fn a_head_with(n: usize, depth: usize) -> App {
 /// pane's own is the fuel: it is what the guest did, counted by the engine.
 ///
 /// A fresh process's FIRST draw is not in this bound either: a head compiles its built-in layers
-/// there, on a thread of its own (`App::start_host_build`), and the first frame draws `sdk::BUILDING`
-/// - never on the frame. A test's `host_inline` door pays it where it stands.
+/// there, on a thread of its own (`App::start_host_build`), and a pane opened before its layer is
+/// in draws `sdk::LOADING` - never on the frame. A test's `host_inline` door pays it where it stands.
 #[test]
 fn five_hundred_sessions_are_one_ask_inside_the_fuel_budget() {
     let a = a_head_with(500, 1);

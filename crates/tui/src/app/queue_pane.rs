@@ -398,9 +398,13 @@ impl App {
     fn queue_answered(&self) -> (Option<letibot_sessionlog::pane::View>, Option<String>) {
         let slot = self.plugin_host();
         let Some(host) = slot.as_ref() else {
+            // While the build is in flight the pane is owed its wait, with how long - not a sentence
+            // about a head that has no stack, which reads as a defect and is a few seconds old.
             return (
                 None,
-                Some("this head has no plugin stack for this folder".to_string()),
+                Some(self.still_loading(PANE).unwrap_or_else(|| {
+                    "this head has no plugin stack for this folder".to_string()
+                })),
             );
         };
         if host.reader(HOOK, FEED).is_none() {

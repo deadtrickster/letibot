@@ -1,6 +1,6 @@
 //! The session list, drawn from the built-in `sessions` layer through rano's tree. The layer runs
-//! in process, because the list is the way out of a broken session. While the stack builds, the
-//! pane shows one line ([`letibot_plugin::sessions::BUILDING`]) rather than a list of its own.
+//! in process, because the list is the way out of a broken session. While its layer is compiling
+//! the pane shows one line ([`letibot_plugin::sessions::LOADING`]), never a list of its own.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -118,11 +118,20 @@ pub(crate) struct Host {
     /// `plugin load` cannot refresh a pane the HEAD draws, so the head watches its own scopes with
     /// `Stack::poll_changes` and a rebuild redraws with no restart. See `Host::reload_if_due`.
     next_poll: u64,
+    /// The rest of the built-in table, still compiling on the thread that built this host and
+    /// taken at the next ask after it lands ([`Host::collect_the_rest`]). `None` once it has, and
+    /// on a host built whole.
+    rest: Option<std::sync::mpsc::Receiver<Rest>>,
 }
 
 /// How often the head looks for a rebuilt layer - the daemon's own `POLL_EVERY`, for the same
 /// reason: a stat per layer is free, and two seconds is the longest a person waits after saving.
 const POLL_MS: u64 = 2_000;
+
+/// The built-ins a person reaches from the first key - the two panes - compiled before the rest of
+/// the table: the build hands the host over as soon as they are in, and the other eleven land at
+/// the next ask after. No two built-ins answer one hook, so the order they land in is not read.
+pub(crate) const FIRST: [&str; 2] = ["sessions", "queue"];
 
 /// The archived group's share of the feed, on top of [`letibot_plugin::pane::SESSION_FEED_ROWS`]:
 /// the two are ONE allowance, and what the live list does not spend, a put-away row may.
@@ -372,7 +381,7 @@ impl Host {
     /// The failures owed, taken - the seam [`App::take_sessions_failure`] reads through, and the one
     /// a test uses to see that a broken layer was SEEN rather than skipped.
     #[cfg(test)]
-    fn take_problem(&self) -> Option<String> {
+    pub(crate) fn take_problem(&self) -> Option<String> {
         let owed = self.refusals.drain();
         (!owed.is_empty()).then(|| owed.join(" · "))
     }
@@ -401,13 +410,20 @@ impl Host {
             older: Mutex::new(None),
             workspace,
             next_poll: 0,
+            rest: None,
         }
     }
 
-    /// A host for this session's folder, the binary's own layers at the bottom. Crate-visible so a
-    /// test can stand it in. Admission is `letibot_plugins::admit`'s, and a trust pin taken here is
-    /// read by the daemon's stack at its next poll.
-    pub(crate) fn build(session: &str, workspace: &Path) -> Host {
+    /// Stage one of a host for this session's folder: every placed layer, and of the binary's own
+    /// the ones a person reaches first ([`FIRST`]) - with the rest of the table answered beside it,
+    /// to compile after ([`compile_the_rest`]). Crate-visible so a test can time the stages.
+    /// Admission is `letibot_plugins::admit`'s, and a trust pin taken here is read by the daemon's
+    /// stack at its next poll.
+    pub(crate) fn open(
+        session: &str,
+        workspace: &Path,
+        loader: Arc<dyn letibot_plugins::Loader>,
+    ) -> (Host, Vec<&'static letibot_builtins::Builtin>) {
         let session_dir = session_plugins_dir(session);
         let admitted = letibot_plugins::admit(
             letibot_plugins::Scopes {
@@ -415,7 +431,7 @@ impl Host {
                 workspace,
                 user: user_config_dir().as_deref(),
             },
-            Arc::new(RanoLoader),
+            loader,
             Some(letibot_plugins::Trust::open_default()),
         );
         let mut broke = admitted.sentences();
@@ -423,7 +439,8 @@ impl Host {
         // The built-in scope at the bottom of the stack, and a failure here is SAYABLE: the head
         // still falls back to its own list, but a binary whose own layer is broken is a defect and
         // the person is owed the sentence. Recorded once, at build time - it is never asked.
-        if let Some(builtin) = install_builtins(&mut stack) {
+        let (first, rest) = the_table_in_two_stages();
+        if let Some(builtin) = install(&mut stack, first) {
             broke.push(builtin);
         }
         // Admission's news has no failure record this host can key on, so each sentence is its own
@@ -432,7 +449,7 @@ impl Host {
         for said in broke {
             refusals.push_said(said);
         }
-        Host {
+        let host = Host {
             stack,
             cache: Mutex::new(Cached::default()),
             state: Mutex::new(std::collections::BTreeMap::new()),
@@ -447,6 +464,94 @@ impl Host {
             older: Mutex::new(None),
             workspace: workspace.to_path_buf(),
             next_poll: 0,
+            rest: None,
+        };
+        (host, rest)
+    }
+
+    /// A host for this session's folder with the binary's whole table in it, built where it stands:
+    /// what a head with no later frame asks for, and what a test's does. Both stages, one thread.
+    pub(crate) fn build(session: &str, workspace: &Path) -> Host {
+        let loader: Arc<dyn letibot_plugins::Loader> = Arc::new(RanoLoader);
+        let (mut host, rest) = Host::open(session, workspace, loader.clone());
+        host.finish(compile_the_rest(&rest, &loader));
+        host
+    }
+
+    /// Stage two: stack the rest of the table as the build thread compiled it. What would not go is
+    /// said once, in the sentence every door uses; and the one answer the cache keeps and every card
+    /// kept by row are dropped, because a hook nobody answered a moment ago has a layer now.
+    /// Crate-visible so a test can time the two stages.
+    pub(crate) fn finish(&mut self, rest: Rest) {
+        let failed: Vec<String> = rest
+            .into_iter()
+            .filter_map(|(name, prepared)| match prepared {
+                Ok(prepared) => self
+                    .stack
+                    .register_prepared(prepared)
+                    .err()
+                    .map(|why| format!("{name}: {why}")),
+                Err(why) => Some(format!("{name}: {why}")),
+            })
+            .collect();
+        if let Some(said) = the_builtin_sentence(failed) {
+            self.refusals.push_said(said);
+        }
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.key.clear();
+            cache.answer = None;
+            cache.by = None;
+        }
+        if let Ok(mut cards) = self.cards.lock() {
+            *cards = CardCache::default();
+        }
+    }
+
+    /// Take the rest of the table when the build thread has it - at the next ask after it lands.
+    /// A thread that ended before it arrived says so once: the layers it had are simply not on the
+    /// stack, and a pane that needs one says so as it does for any missing layer.
+    fn collect_the_rest(&mut self) {
+        let Some(rest) = self.rest.as_ref() else {
+            return;
+        };
+        let taken = match rest.try_recv() {
+            Ok(rest) => Some(rest),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.refusals.push_said(
+                    "this binary's built-in layers did not all finish loading — the thread compiling \
+                     them ended — so whatever the rest of them answer is answered without them"
+                        .to_string(),
+                );
+                Some(Vec::new())
+            }
+        };
+        if let Some(rest) = taken {
+            self.rest = None;
+            self.finish(rest);
+        }
+    }
+
+    /// The layers on the stack, topmost first: what a test reads to see which stage has landed.
+    #[cfg(test)]
+    pub(crate) fn stacked(&self) -> Vec<String> {
+        self.stack.layers().iter().map(|l| l.id.clone()).collect()
+    }
+
+    /// Wait for the rest of the table and stack it - a test's door, the same shape as
+    /// [`App::wait_for_host_build`]. `false` when nothing is coming or none landed in time.
+    #[cfg(test)]
+    pub(crate) fn wait_for_the_rest(&mut self, timeout: std::time::Duration) -> bool {
+        let Some(rest) = self.rest.as_ref() else {
+            return false;
+        };
+        match rest.recv_timeout(timeout) {
+            Ok(rest) => {
+                self.rest = None;
+                self.finish(rest);
+                true
+            }
+            Err(_) => false,
         }
     }
 
@@ -829,19 +934,64 @@ impl Host {
     }
 }
 
-/// Put the binary's own layers at the bottom of `stack`, and answer one sentence naming the layer
-/// and the reason when one will not go; `None` when the whole table installed. The sentence names
-/// no particular question, because it now reaches the session list and a slash command both.
-fn install_builtins(stack: &mut Stack) -> Option<String> {
-    let failed = letibot_builtins::install(stack);
-    if failed.is_empty() {
-        return None;
+/// The table in the order the head reaches it: [`FIRST`], then everything else.
+fn the_table_in_two_stages() -> (
+    Vec<&'static letibot_builtins::Builtin>,
+    Vec<&'static letibot_builtins::Builtin>,
+) {
+    let mut first = Vec::new();
+    let mut rest = Vec::new();
+    for builtin in letibot_builtins::table() {
+        if FIRST.contains(&builtin.name) {
+            first.push(builtin);
+        } else {
+            rest.push(builtin);
+        }
     }
-    Some(format!(
-        "this binary's built-in plugin layer could not be loaded — {} — so whatever it answers is \
-         answered by the head itself",
-        failed.join("; ")
-    ))
+    (first, rest)
+}
+
+/// Put these of the binary's own layers at the bottom of `stack`, and answer one sentence naming
+/// each that would not go; `None` when they all went. The sentence names no particular question,
+/// because it now reaches the session list and a slash command both.
+fn install<'a>(
+    stack: &mut Stack,
+    builtins: impl IntoIterator<Item = &'a letibot_builtins::Builtin>,
+) -> Option<String> {
+    let failed: Vec<String> = builtins
+        .into_iter()
+        .filter_map(|b| {
+            stack
+                .register_builtin_bytes(b.name, b.manifest, b.wasm)
+                .err()
+                .map(|why| format!("{}: {why}", b.name))
+        })
+        .collect();
+    the_builtin_sentence(failed)
+}
+
+/// The sentence for built-ins that would not go, in the shape every door says it.
+fn the_builtin_sentence(failed: Vec<String>) -> Option<String> {
+    (!failed.is_empty()).then(|| {
+        format!(
+            "this binary's built-in plugin layer could not be loaded — {} — so whatever it answers \
+             is answered by the head itself",
+            failed.join("; ")
+        )
+    })
+}
+
+/// Stage two of the build, for the thread that handed the host over: the rest of the table compiled
+/// and NOT stacked - the host stacks it at its next ask ([`Host::finish`]). `prepare_builtin` is the
+/// stack's and needs nothing but the loader, so an empty stack of the same one stands in.
+pub(crate) fn compile_the_rest(
+    rest: &[&'static letibot_builtins::Builtin],
+    loader: &Arc<dyn letibot_plugins::Loader>,
+) -> Rest {
+    let scratch = Stack::discover(None, None, None, loader.clone());
+    rest.iter()
+        .map(|b| (b.name, scratch.prepare_builtin(b.name, b.manifest, b.wasm)))
+        .collect()
 }
 
 /// A view the layer answered and this head will not draw as a list: said on the notice line once,
@@ -904,7 +1054,7 @@ fn one_line(why: &str) -> String {
 }
 
 /// The layers that never reached a call, in one sentence: only the host that built the stack can
-/// say it. Built-ins are left out, [`install_builtins`] said those. This is the path for a test's
+/// say it. Built-ins are left out, [`install`] said those. This is the path for a test's
 /// stack.
 #[cfg(test)]
 fn would_not_load(stack: &Stack) -> Option<String> {
@@ -931,12 +1081,25 @@ fn user_config_dir() -> Option<PathBuf> {
 }
 
 /// A stack being built on its own thread: discovery and compiling the built-ins take seconds, which
-/// would freeze the first frame. Frames draw the building line until it is done.
+/// would freeze the first frame. Frames draw the loading line until the panes' layers are in.
 pub(crate) struct HostBuild {
     /// The folder the build is for. A head that has moved on since discards the answer.
     pub(crate) workspace: PathBuf,
+    /// Stage one: the host, once the panes' layers are compiled.
     pub(crate) settled: std::sync::mpsc::Receiver<Host>,
+    /// Stage two's answer, kept for the host once it is seated ([`App::seat_host_build`]). `None`
+    /// for a build with one stage.
+    pub(crate) rest: Option<std::sync::mpsc::Receiver<Rest>>,
+    /// When the build was asked for: the clock in the loading line.
+    pub(crate) asked_at: std::time::Instant,
 }
+
+/// The rest of the built-in table as the build thread leaves it: each layer's name and what its
+/// compile came to, stacked by the host at its next ask ([`Host::finish`]).
+pub(crate) type Rest = Vec<(
+    &'static str,
+    Result<letibot_plugins::PreparedBuiltin, String>,
+)>;
 
 impl App {
     /// The head's plugin stack for this session's folder, so the picker and slash commands ask the
@@ -974,12 +1137,44 @@ impl App {
                 self.start_host_build(&workspace);
             }
         } else if let Some(host) = self.sessions_host.borrow_mut().as_mut() {
-            // A layer rebuilt on disk is a pane that redraws - the live loop, and the
-            // reason this pane is a plugin at all. See [`Host::reload_if_due`].
+            // The rest of the table first: a hook asked a moment ago with nobody below it may have
+            // its layer now. Then a layer rebuilt on disk is a pane that redraws - the live loop,
+            // and the reason this pane is a plugin at all. See [`Host::reload_if_due`].
+            host.collect_the_rest();
             host.reload_if_due(self.now_ms);
         }
         self.note_head_older();
         self.sessions_host.borrow()
+    }
+
+    /// Ask for this folder's stack before any pane needs it. A head with a loop calls this when it
+    /// opens ([`App::preload_layers`]) and on every tick after ([`App::clock`]), so the build starts
+    /// with the head and the first `ctrl-s` finds the panes' layers compiled. It is the pane's own
+    /// door - it collects a landed build and starts one when none is in flight - so one place
+    /// decides what is built and when.
+    pub(crate) fn warm_plugin_layers(&self) {
+        if self.preload_layers.get() {
+            let _ = self.plugin_host();
+        }
+    }
+
+    /// The line a pane draws while the layer that answers it is still compiling: how long it has
+    /// been, because a wait with no clock reads as a hang. `None` when no build is in flight.
+    pub(crate) fn still_loading(&self, pane: &str) -> Option<String> {
+        let build = self.host_build.borrow();
+        let build = build.as_ref()?;
+        Some(letibot_plugin::sessions::loading(
+            pane,
+            build.asked_at.elapsed().as_millis(),
+        ))
+    }
+
+    /// The one line the session list owes while it has no list: how long its layer has been loading
+    /// while a build is in flight, else the reason the layer gave for not answering. `None` when no
+    /// layer claims the hook at all, which is what the pane's own *no layer answered* line means.
+    fn the_list_owed(&self) -> Option<String> {
+        self.still_loading("the session list")
+            .or_else(|| self.plugin_host().as_ref().and_then(|h| h.why(HOOK)))
     }
 
     /// Tell the seated host, if one is, whether this head is older than its daemon. Every ask is
@@ -992,23 +1187,42 @@ impl App {
         }
     }
 
-    /// Start this folder's stack on a thread of its own. A thread this process cannot start is not
-    /// a reason to lose the layer: the frame builds it where it stands and pays what the thread
+    /// Start this folder's stack on a thread of its own, in two stages: the host once the panes'
+    /// layers are in, the rest of the table after it. A thread this process cannot start is not a
+    /// reason to lose the layer: the frame builds it where it stands and pays what the thread
     /// would have taken.
     fn start_host_build(&self, workspace: &Path) {
+        self.start_host_build_with(workspace, Arc::new(RanoLoader));
+    }
+
+    /// [`App::start_host_build`] behind a loader of the caller's - the door a test stands a slow one
+    /// in, so a build stays in its second stage for as long as the test needs one to.
+    pub(crate) fn start_host_build_with(
+        &self,
+        workspace: &Path,
+        loader: Arc<dyn letibot_plugins::Loader>,
+    ) {
         let session = self.session_id.clone();
         let folder = workspace.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
+        let (rest_tx, rest_rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("plugin-host".into())
             .spawn(move || {
-                let _ = tx.send(Host::build(&session, &folder));
+                let (host, rest) = Host::open(&session, &folder, loader.clone());
+                // Only a head still waiting for this folder is handed the rest: one that moved on
+                // dropped the receiver, and the modules compiled are the process's anyway.
+                if tx.send(host).is_ok() {
+                    let _ = rest_tx.send(compile_the_rest(&rest, &loader));
+                }
             });
         match spawned {
             Ok(_) => {
                 *self.host_build.borrow_mut() = Some(HostBuild {
                     workspace: workspace.to_path_buf(),
                     settled: rx,
+                    rest: Some(rest_rx),
+                    asked_at: std::time::Instant::now(),
                 });
             }
             Err(_) => {
@@ -1037,10 +1251,15 @@ impl App {
     }
 
     /// Seat a finished build, and let go of the build: the two are one act, because a stack whose
-    /// folder the head has left is dropped here rather than seated as this one's.
-    fn seat_host_build(&self, host: Host) {
+    /// folder the head has left is dropped here rather than seated as this one's. The rest of the
+    /// table stays the thread's to compile: the host takes it at its next ask.
+    fn seat_host_build(&self, mut host: Host) {
         let built = self.host_build.borrow_mut().take();
-        if built.is_some_and(|b| b.workspace == host.workspace) {
+        if built
+            .as_ref()
+            .is_some_and(|b| b.workspace == host.workspace)
+        {
+            host.rest = built.and_then(|b| b.rest);
             *self.sessions_host.borrow_mut() = Some(host);
         }
     }
@@ -1545,13 +1764,12 @@ impl App {
         self.picker_size.set((w, h));
         match self.sessions_list(w, h) {
             Some(list) => list,
-            // Building or unanswered: one line about the LIST, never a second list of it.
-            None if self.host_build.borrow().is_some() => self.saying(sdk::BUILDING, w),
+            // Still compiling, or unanswered: one line about the LIST, never a second list of it.
             // And when the layer has a reason, the reason: *no layer answered* printed over a
             // layer whose answer this head refused is the sentence that made an empty pane read
             // as an empty daemon.
-            None => match self.plugin_host().as_ref().and_then(|h| h.why(HOOK)) {
-                Some(why) => self.saying(&why, w),
+            None => match self.the_list_owed() {
+                Some(line) => self.saying(&line, w),
                 None => self.saying(sdk::UNANSWERED, w),
             },
         }
@@ -2087,7 +2305,7 @@ mod tests {
     }
 
     /// The built-in `todo` layer is installed and answers the head's command, which is the one a
-    /// person actually types. `install_builtins` is under test as much as the module: the table is
+    /// person actually types. `install` is under test as much as the module: the table is
     /// generated at build time, so a layer in the tree and not in the binary fails HERE, named.
     #[test]
     fn the_builtin_todo_layer_is_installed_and_answers_the_heads_command() {
@@ -2162,7 +2380,8 @@ mod tests {
             }
         }
         let mut stack = Stack::discover(None, None, None, Arc::new(Refuses));
-        let said = install_builtins(&mut stack).expect("a refusal is a sentence");
+        let said =
+            install(&mut stack, letibot_builtins::table().iter()).expect("a refusal is a sentence");
         assert!(said.contains("built-in plugin layer"), "{said}");
         assert!(said.contains("sessions"), "the layer is named: {said}");
         assert!(
@@ -2171,7 +2390,7 @@ mod tests {
         );
         // And a stack whose built-ins DID install says nothing at all.
         let mut good = Stack::discover(None, None, None, Arc::new(RanoLoader));
-        assert_eq!(install_builtins(&mut good), None);
+        assert_eq!(install(&mut good, letibot_builtins::table().iter()), None);
     }
 
     /// A store that has held thousands of sessions hands the head's list a capped feed, and the
