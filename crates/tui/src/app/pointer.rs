@@ -316,10 +316,23 @@ impl App {
         if let Some(k) = hit.stop_at(usize::from(y)) {
             return Some(ConvAct::File(k));
         }
-        if self.run_row_at(y) {
+        // The model's thinking is text to follow, not a door: the run's click folds its TOOL rows,
+        // which a thinking lift does not draw, so a lit thought promised a click that did nothing.
+        if self.run_row_at(y) && !self.thought_row_at(y) {
             return Some(ConvAct::Run);
         }
         self.row_window_at(y).map(ConvAct::Row)
+    }
+
+    /// Is the row drawn at terminal row `y` the model's thinking - a `Reasoning` row, its header
+    /// and its body alike? Asked of the last frame's spans, as the act above it is.
+    fn thought_row_at(&self, y: u16) -> bool {
+        self.item_row_at(y).is_some_and(|r| {
+            matches!(
+                self.items.get(r).and_then(|it| it.item.as_ref()),
+                Some(letibot_transcript::TranscriptItem::Reasoning { .. })
+            )
+        })
     }
 
     /// Whether two acts are one door: two stops of one file open the same change.

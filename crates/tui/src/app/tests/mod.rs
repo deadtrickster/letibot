@@ -1484,6 +1484,7 @@ mod statusrow;
 mod subagents;
 mod surfaces;
 mod taskcard;
+mod thinkhover;
 mod thinkindent;
 mod thinkrail;
 mod todo_layer;
