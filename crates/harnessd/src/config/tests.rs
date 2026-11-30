@@ -2235,6 +2235,25 @@ fn the_banner_says_whether_a_subagent_can_be_placed_in_a_vm() {
     let line = detail(&found, "firecode");
     assert!(line.contains("/opt/homebrew/bin/firecode"), "{line}");
     assert!(line.contains("no layer inheritance"), "{line}");
+    // A boundary is what the guest CANNOT reach, so the line states what it can: a VM child reads
+    // this box's cargo dependency sources, and `git/db` there is a bare clone of every
+    // git-dependency repository. The guard is the box's own answer, so a host with no cargo home
+    // is not asked to claim a mount it does not make.
+    assert!(
+        !line.contains("nothing else of the host"),
+        "the VM line claims the guest holds nothing of this box: {line}"
+    );
+    let sources = letibot_tools::firecode::dep_sources();
+    if !sources.is_empty() {
+        assert!(
+            line.contains("bare clone"),
+            "the VM line does not say what a guest can read: {line}"
+        );
+        assert!(
+            line.contains("read-only"),
+            "and not that the sources go in read-only: {line}"
+        );
+    }
     let missing = detail(&base, "firecode");
     assert!(missing.contains("refused"), "{missing}");
     assert!(missing.contains("FIRECODE_BIN"), "{missing}");

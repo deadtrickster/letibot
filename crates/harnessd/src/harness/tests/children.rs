@@ -187,11 +187,11 @@ fn a_childs_row_says_where_its_point_came_from() {
 
 /// A child whose tools run in a VM is told, in its brief, that cargo is the guest's: the rounds
 /// this saves are the ones a child spent probing `firecode` from inside the guest and
-/// backgrounding a host job. A child on this box is told nothing about it, so a host brief is the
-/// brief it was.
+/// backgrounding a host job. A child on this box is told nothing about it.
 #[test]
 fn a_vm_childs_brief_says_how_to_build_inside_its_vm() {
-    use crate::harness::children::vm_build_note;
+    use crate::harness::children::{VM_BUILD_BRIEF, brief_rows, vm_build_note};
+    use crate::harness::deliverable::Deliverable;
     use letibot_tools::builtins::task::Placement;
     let cfg = |placement: Placement, vm_attach: Option<PathBuf>| {
         let mut c = Config::for_this_box(std::path::Path::new("/w"));
@@ -199,8 +199,8 @@ fn a_vm_childs_brief_says_how_to_build_inside_its_vm() {
         c.vm_attach = vm_attach;
         c
     };
-    let note =
-        vm_build_note(&cfg(Placement::Firecode, None)).expect("a VM child is told how to build");
+    let guest = cfg(Placement::Firecode, None);
+    let note = vm_build_note(&guest).expect("a VM child is told how to build");
     // The fixed part, asserted whole: this is the line the row asked for.
     assert!(note.starts_with("[how to build here]"), "{note}");
     assert!(note.contains("cargo"), "{note}");
@@ -214,23 +214,69 @@ fn a_vm_childs_brief_says_how_to_build_inside_its_vm() {
             "`{not_the_way}` is not named: {note}"
         );
     }
-    // A child inside the VM its parent already holds is in the same machine, and a VM on a
-    // declared host is a guest too: the same line, once.
+
+    // It reaches the BRIEF: these rows are what the spawn hands the child's first turn, so this is
+    // the assertion that goes red if the note stops being composed - not a test of a function the
+    // spawn does not call.
+    let d = Deliverable {
+        path: "/w/wt".into(),
+        branch: "agent/x".into(),
+    };
+    let rows = brief_rows(std::slice::from_ref(&d), None, &guest);
     assert_eq!(
-        vm_build_note(&cfg(Placement::Host, Some(PathBuf::from("/w")))),
-        Some(note)
+        rows.len(),
+        2,
+        "the deliverable and the build line, and nothing else: {rows:?}"
     );
+    assert!(rows[0].starts_with("[the deliverable]"), "{rows:?}");
     assert_eq!(
-        vm_build_note(&cfg(Placement::RemoteVm("lab2x1".into()), None)),
-        Some(note)
+        rows[1], VM_BUILD_BRIEF,
+        "the build line is not in the brief"
     );
-    // And a child on this box - or on a host of the operator's, which is not a boundary either -
-    // is told nothing about a machine that is not a guest.
-    assert_eq!(vm_build_note(&cfg(Placement::Host, None)), None);
+    // A plain `task` in a VM has no deliverable row and still gets the line.
     assert_eq!(
-        vm_build_note(&cfg(Placement::Remote("lab2x1".into()), None)),
-        None
+        brief_rows(&[], None, &guest),
+        vec![VM_BUILD_BRIEF.to_string()]
     );
+    // A child on this box gets the deliverable and nothing about a machine that is not a guest.
+    let host = cfg(Placement::Host, None);
+    let rows = brief_rows(std::slice::from_ref(&d), None, &host);
+    assert_eq!(rows.len(), 1, "a host brief gained a row: {rows:?}");
+    assert!(!rows.iter().any(|r| r == VM_BUILD_BRIEF), "{rows:?}");
+}
+
+/// The note follows the ONE spelling of "is this a guest" (`Config::in_a_guest`), so a placement
+/// added later gets it without a second list to remember. The match below refuses to compile until
+/// such a placement is named here, and every case is compared against `in_a_guest()` rather than
+/// against four hand-written answers.
+#[test]
+fn the_build_note_follows_the_one_spelling_of_a_guest() {
+    use crate::harness::children::{VM_BUILD_BRIEF, vm_build_note};
+    use letibot_tools::builtins::task::Placement;
+    for p in [
+        Placement::Host,
+        Placement::Firecode,
+        Placement::Remote("lab2x1".into()),
+        Placement::RemoteVm("lab2x1".into()),
+    ] {
+        // Exhaustive on purpose: a new `Placement` is a compile error on this line.
+        match p {
+            Placement::Host
+            | Placement::Firecode
+            | Placement::Remote(_)
+            | Placement::RemoteVm(_) => {}
+        }
+        for vm_attach in [None, Some(PathBuf::from("/w"))] {
+            let mut cfg = Config::for_this_box(std::path::Path::new("/w"));
+            cfg.placement = p.clone();
+            cfg.vm_attach = vm_attach.clone();
+            assert_eq!(
+                vm_build_note(&cfg),
+                cfg.in_a_guest().then_some(VM_BUILD_BRIEF),
+                "{p:?} with vm_attach {vm_attach:?} disagrees with `in_a_guest`"
+            );
+        }
+    }
 }
 
 /// Three children minted at one instant get three ids: the id is the handle `task_result` collects by and it finds the

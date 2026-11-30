@@ -2180,10 +2180,28 @@ pub(crate) const VM_BUILD_BRIEF: &str = "[how to build here] This session's tool
      `nohup`.";
 
 /// The line a child's brief carries about the machine its tools run on, or `None` for a child on
-/// this box: [`VM_BUILD_BRIEF`] when its commands run in a guest - a VM of its own, or the one its
-/// parent holds (`vm_attach`). A function so a test reads the rule without booting a VM.
+/// this box. [`Config::in_a_guest`] is the one spelling of that question - a placement added later
+/// answers it there rather than needing a second list here.
 pub(super) fn vm_build_note(cfg: &Config) -> Option<&'static str> {
-    (cfg.placement.is_vm() || cfg.vm_attach.is_some()).then_some(VM_BUILD_BRIEF)
+    cfg.in_a_guest().then_some(VM_BUILD_BRIEF)
+}
+
+/// The rows a child's brief carries beside the parent's words: the tree each deliverable is worked
+/// in, and - in a guest - how to build there. The ONE place that composes them, so a test of "does
+/// the line reach the brief" measures the code the spawn runs and not a copy of it.
+pub(super) fn brief_rows(
+    deliverables: &[deliverable::Deliverable],
+    brief_add: Option<&str>,
+    cfg: &Config,
+) -> Vec<String> {
+    let mut rows: Vec<String> = deliverables
+        .iter()
+        .map(|d| letibot_tools::builtins::task::worktree_brief_with(&d.path, &d.branch, brief_add))
+        .collect();
+    if let Some(note) = vm_build_note(cfg) {
+        rows.push(note.to_string());
+    }
+    rows
 }
 
 /// A running child of `me` already given this objective, named, so the parent collects or steers
@@ -4764,21 +4782,11 @@ impl HarnessTaskRunner {
         sub.set_deliverable(the_deliverable.clone());
         // The task is the parent's words and the worktree facts the harness's, each its own row: the
         // parent model's text is not the operator's, so it can never be cited as their consent.
-        let mut worktree: Vec<String> = the_deliverable
-            .iter()
-            .map(|d| {
-                letibot_tools::builtins::task::worktree_brief_with(
-                    &d.path,
-                    &d.branch,
-                    shaped.as_ref().and_then(|s| s.brief_add.as_deref()),
-                )
-            })
-            .collect();
-        // And the machine its tools run on, which no worktree brief says: a VM child's cargo is the
-        // guest's, and reaching for a host job instead is the round this line saves.
-        if let Some(note) = vm_build_note(sub.config()) {
-            worktree.push(note.to_string());
-        }
+        let worktree = brief_rows(
+            the_deliverable.as_slice(),
+            shaped.as_ref().and_then(|s| s.brief_add.as_deref()),
+            sub.config(),
+        );
         // A RESUMED child carries on; a fresh one is asked. `restart` is the notice a child brought back reads:
         // its session was reopened from the store under the same id, so the conversation it continues is its own.
         // A child whose daemon died before its first row has nothing to continue and is asked its task.

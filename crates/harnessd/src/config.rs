@@ -3517,21 +3517,24 @@ impl Config {
                     "firecode",
                     format!(
                         "a subagent can be placed in a VM: firecode at {}{}. Inside, the guest sees \
-                         a copy of this workspace and nothing else of the host — no host filesystem, \
-                         no host processes, no credentials — so permission checks are off there: \
-                         nothing is asked and there is nothing to approve. The guest root is a layer \
-                         stack, so what a VM installs and saves is still there next run rather than \
-                         reinstalled per call, and a project's toolchains live in its own layer. Use \
-                         it for work that must not spend the operator's attention — a reviewer, a \
-                         long build, a probe — and for anything you want to be unable to reach this \
-                         box.",
+                         a copy of this workspace.{} Apart from that, nothing else of this box \
+                         reaches it — no host processes, no credentials — so permission checks are \
+                         off there: nothing is asked and there is nothing to approve. The guest root \
+                         is a layer stack, so what a VM installs and saves is still there next run \
+                         rather than reinstalled per call, and a project's toolchains live in its \
+                         own layer. Use it for work that must not spend the operator's attention — \
+                         a reviewer, a long build, a probe — and for anything you want to be unable \
+                         to reach this box.",
                         fc.path.display(),
                         if fc.inherit {
                             ", and a VM's copy inherits its source's layers"
                         } else {
                             " — no layer inheritance (this firecode has no `layer inherit`): \
                              a VM boots on base-image toolchains"
-                        }
+                        },
+                        letibot_tools::firecode::dep_sources_disclosure(
+                            &letibot_tools::firecode::dep_sources()
+                        )
                     ),
                 )),
                 None => out.push(Disclosure::off(
@@ -3549,8 +3552,11 @@ impl Config {
                 format!(
                     "a firecode VM holding a copy of {}: the VM is the boundary, the mode inside \
                      is allow-all, and what this session writes lands in a sibling directory when \
-                     it ends",
-                    self.vm_copy_source().display()
+                     it ends.{}",
+                    self.vm_copy_source().display(),
+                    letibot_tools::firecode::dep_sources_disclosure(
+                        &letibot_tools::firecode::dep_sources()
+                    )
                 ),
             ));
         }
