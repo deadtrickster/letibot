@@ -67,6 +67,16 @@ for a in \
   [ -n "$v" ] || v=${a#*=}
   [ -e "$v" ] && set -- "$n=$v" "$@"
 done
+# **The gate's cargo is cargo.** MEASURED 2026-11-30: `cargo` first on PATH is `~/.local/bin/cargo`
+# (scratch-wrap), which sets `RUSTC_WRAPPER=sccache` - and the first compile of a gate run then
+# STARTS the sccache server, a process that lives for hours and inherits this run's `TMPDIR`
+# (`/var/tmp/letibot-gate/<run>`), which the gate removes when the run ends. Every later compile
+# on the box died with `sccache: Failed to create temp dir ... No such file or directory` (main
+# red at c2376d386, the clippy step; the server had been started at 09:33 by a run whose directory
+# a daemon restart removed). The gate's landing tree has a warm target of its own, so it loses
+# nothing by calling cargo itself; the wrapper stays what every build outside the gate uses.
+PATH="${CARGO_HOME:-$real/.cargo}/bin:$PATH"
+export PATH
 # Kept from the caller by name: the gate's own refusals file and, above, the apparatus paths, the
 # two facts that say what the run is compared against (`LETIBOT_GATE_BASE`, and the file of changed
 # paths `LETIBOT_GATE_CHANGED` names), and nothing else of LETIBOT_*. No keys, sockets,
