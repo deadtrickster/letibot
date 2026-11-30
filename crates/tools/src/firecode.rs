@@ -242,11 +242,18 @@ impl Drop for Unwind<'_> {
 pub struct FirecodeConfinement {
     bin: PathBuf,
     project: PathBuf,
+    /// The cargo dependency sources this VM's guest can read ([`dep_sources_disclosure`]): a job's
+    /// account of its boundary has to say what the guest reaches, or it says less than the truth.
+    dep_sources: Vec<PathBuf>,
 }
 
 impl FirecodeConfinement {
-    pub fn new(bin: PathBuf, project: PathBuf) -> Self {
-        FirecodeConfinement { bin, project }
+    pub fn new(bin: PathBuf, project: PathBuf, dep_sources: Vec<PathBuf>) -> Self {
+        FirecodeConfinement {
+            bin,
+            project,
+            dep_sources,
+        }
     }
 
     /// The argv in front of the command, for a listing or a test.
@@ -265,12 +272,13 @@ impl FirecodeConfinement {
 impl Confinement for FirecodeConfinement {
     fn describe(&self) -> String {
         format!(
-            "a firecode VM holding a copy of {}: no host filesystem, no host processes, no \
-             host devices. NOT confined: the guest's network (unless firecode was told \
-             --no-net), and whatever firecode.layer installed. Killing a job kills the \
-             `firecode in` client on the host; the guest command may run on until the VM \
-             is brought down",
-            self.project.display()
+            "a firecode VM holding a copy of {}: that filesystem is the guest's and not this \
+             box's - no host processes, no host devices.{} NOT confined: the guest's network \
+             (unless firecode was told --no-net), and whatever firecode.layer installed. Killing \
+             a job kills the `firecode in` client on the host; the guest command may run on \
+             until the VM is brought down",
+            self.project.display(),
+            dep_sources_disclosure(&self.dep_sources)
         )
     }
 
@@ -345,6 +353,10 @@ pub struct FirecodeBackend {
     /// What this VM is for, which decides what a `pool return` refusal may do about it: a
     /// reviewer's VM is killed when its guest still runs, because its work is a verdict.
     purpose: cli::Purpose,
+    /// The cargo dependency sources this VM was booted with ([`FirecodeSpec::dep_sources`]), which
+    /// the guest can read: [`ExecBackend::describe`] states them, because a boundary is what the
+    /// guest CANNOT reach and a sentence that left them out would be a false one.
+    dep_sources: Vec<PathBuf>,
 }
 
 impl std::fmt::Debug for FirecodeBackend {
@@ -380,6 +392,26 @@ pub fn dep_sources_in(cargo_home: Option<&Path>) -> Vec<PathBuf> {
         .into_iter()
         .filter(|p| p.is_dir())
         .collect()
+}
+
+/// The sentence every account of a guest carries about the ONE thing it reads beyond its project,
+/// so a boundary is never described as narrower than it is. Empty when nothing is bound, because a
+/// host with no `~/.cargo` must not be described as though it had one.
+pub fn dep_sources_disclosure<S: AsRef<Path>>(dirs: &[S]) -> String {
+    if dirs.is_empty() {
+        return String::new();
+    }
+    let list = dirs
+        .iter()
+        .map(|d| format!("`{}`", d.as_ref().display()))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    format!(
+        " It also reads the cargo dependency sources of the machine it was booted on, {list}, \
+         read-only at the paths they have there: `<cargo home>/git/db` is a bare clone of EVERY \
+         git-dependency repository built on that machine, so a private dependency's source is \
+         readable inside, and so is any URL a `Cargo.toml` put in one of their configs."
+    )
 }
 
 /// Whether a VM placement on `source` mounts it rather than copying it: a git worktree on a Mac
@@ -847,7 +879,8 @@ impl FirecodeBackend {
         }
 
         let processes = if spec.exec {
-            let confine = FirecodeConfinement::new(bin.clone(), project.clone());
+            let confine =
+                FirecodeConfinement::new(bin.clone(), project.clone(), spec.dep_sources.clone());
             let host = HostProcesses::confined(project.clone(), Box::new(confine))
                 .map_err(|e| BackendError::Io(format!("process host for the VM: {e}")))?
                 // The command string goes to `firecode in` as ONE argument, which the guest runs
@@ -892,6 +925,7 @@ impl FirecodeBackend {
             kept: std::sync::Mutex::new(None),
             pool: None,
             purpose: spec.purpose,
+            dep_sources: spec.dep_sources.clone(),
         };
         if !mounted {
             b.base = keep::git_head(&spec.source);
@@ -931,7 +965,9 @@ impl FirecodeBackend {
         };
         let run = run_id(&bin, &project).unwrap_or_default();
         let processes = if exec {
-            let confine = FirecodeConfinement::new(bin.clone(), project.clone());
+            // The parent's VM, booted with whatever this box binds: this process answers for the
+            // same box, so the job's account names the same sources the boot did.
+            let confine = FirecodeConfinement::new(bin.clone(), project.clone(), dep_sources());
             let host = HostProcesses::confined(project.clone(), Box::new(confine))
                 .map_err(|e| BackendError::Io(format!("process host for the VM: {e}")))?
                 .with_shell(Vec::new())
@@ -964,6 +1000,9 @@ impl FirecodeBackend {
             kept: std::sync::Mutex::new(None),
             pool: None,
             purpose: cli::Purpose::Session,
+            // The VM is the parent's, booted with whatever that session's box binds; this process
+            // answers for the same box, and is the only account a child can give.
+            dep_sources: dep_sources(),
         };
         // The parent's VM has to be up and taking commands, or there is nothing to run in.
         b.guest("true").map_err(|e| {
@@ -1001,6 +1040,9 @@ impl FirecodeBackend {
             kept: std::sync::Mutex::new(None),
             pool: None,
             purpose: cli::Purpose::Session,
+            // This record is a close's door, not an account: it describes nothing, so it names
+            // what this box binds rather than carrying a second copy of the boot's answer.
+            dep_sources: dep_sources(),
         }
     }
 
@@ -1924,8 +1966,9 @@ impl ExecBackend for FirecodeBackend {
             return format!(
                 "firecode VM (run {}{}) with {} mounted read-write: every repository in it can be \
                  read and changed, new worktrees beside a repository included, and all of it \
-                 lands on the host as it is made. Nothing else of the host is reachable - no other \
-                 files, processes or devices. Everything is allowed inside{}",
+                 lands on the host as it is made.{} Apart from the project and what is named \
+                 there, no other file, process or device of this box is reachable. Everything is \
+                 allowed inside{}",
                 if self.run.is_empty() { "?" } else { &self.run },
                 if self.joined.is_some() {
                     ", joined - started by another session"
@@ -1933,6 +1976,7 @@ impl ExecBackend for FirecodeBackend {
                     ""
                 },
                 self.project.display(),
+                dep_sources_disclosure(&self.dep_sources),
                 if self.processes.is_some() {
                     ", exec through `firecode in`"
                 } else {
@@ -1944,10 +1988,12 @@ impl ExecBackend for FirecodeBackend {
             return format!(
                 "firecode VM (run {}) with the worktree {} mounted read-write: edits land in it \
                  as they are made, and commits go to its branch in the real repository. The \
-                 main checkout is mounted read-only, the repository's .git read-write; nothing \
-                 else of the host is reachable - no other files, processes or devices. {}{}",
+                 main checkout is mounted read-only, the repository's .git read-write.{} Apart \
+                 from the project and what is named there, no other file, process or device of \
+                 this box is reachable. {}{}",
                 if self.run.is_empty() { "?" } else { &self.run },
                 self.project.display(),
+                dep_sources_disclosure(&self.dep_sources),
                 if self.writable {
                     "Writable"
                 } else {
@@ -1961,13 +2007,15 @@ impl ExecBackend for FirecodeBackend {
             );
         }
         format!(
-            "firecode VM (run {}) holding a copy of {} at {}: the VM is the boundary — \
-             no host filesystem, processes or devices; the network is the guest's. \
+            "firecode VM (run {}) holding a copy of {} at {}: the VM is the boundary, and the \
+             guest holds that project.{} Apart from the project and what is named there, no \
+             other file, process or device of this box is reachable; the network is the guest's. \
              {}{}. Files are the guest's and reach the host as a sibling of the copy at \
              down",
             if self.run.is_empty() { "?" } else { &self.run },
             self.source.display(),
             self.project.display(),
+            dep_sources_disclosure(&self.dep_sources),
             if self.writable {
                 "writable"
             } else {
