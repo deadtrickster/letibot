@@ -5,6 +5,9 @@
 //! daemon does to a box nobody is looking after. Everything it could kill is a fixture's own: a
 //! `sleep` standing in for a job, a script named `firecracker` standing in for a VM.
 
+// The VM half of this file is Linux only.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
+
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -131,7 +134,7 @@ impl Fixture {
 
     /// A stand-in firecracker: a script NAMED `firecracker`, run with `--id` and the fixture's run,
     /// that ignores SIGTERM the way a jailed VM does.
-    fn firecracker(&self) -> std::process::Child {
+    fn firecracker(&self) -> Reaped {
         let script = self.at("bin/firecracker");
         let body = "#!/bin/sh\n[ \"$1\" = \"--id\" ] || exit 0\ntrap '' TERM\nwhile :; do sleep 0.2; done\n";
         std::fs::write(&script, body).expect("the stand-in");
@@ -154,7 +157,7 @@ impl Fixture {
         {
             std::thread::sleep(TICK);
         }
-        child
+        Reaped(child)
     }
 
     /// firecode's CLI, whose `down` does nothing: the ladder under it is what takes the VM.
@@ -225,6 +228,8 @@ fn wait_dead(pid: u32) -> bool {
 /// run by a process that never talks to a daemon. The job is found by the `process` row's
 /// `(pid, start)`, as on a box with no cgroup, and both are proved gone by `/proc` and by
 /// firecode's own records rather than by what the verb printed.
+/// Firecracker and the `/proc` it is found by are Linux only.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_dead_daemons_job_and_vm_are_ended_by_one_gc_now() {
     let f = Fixture::new("dead");
@@ -279,6 +284,8 @@ fn a_dead_daemons_job_and_vm_are_ended_by_one_gc_now() {
 }
 
 /// `letibot hold` on that owner makes the same pass keep everything and say why.
+/// Firecracker and the `/proc` it is found by are Linux only.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_hold_stops_the_pass_and_says_why() {
     let f = Fixture::new("held");
