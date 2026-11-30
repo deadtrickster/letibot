@@ -2024,6 +2024,7 @@ mod note_accept;
 pub(crate) mod open;
 mod opshell;
 mod parts;
+mod prefill_watch;
 mod prefix_repair;
 mod queue;
 mod refusal;

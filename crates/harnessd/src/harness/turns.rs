@@ -86,6 +86,8 @@ pub(crate) struct CapturingSink {
     /// The flag the round's silence watch reads: a delta on this sink is the round speaking, and
     /// the watch's only other clock is the round's start.
     spoke: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Where the round's `turn_id` is left for the prefill watch, which runs on its own thread.
+    started: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
 }
 
 impl CapturingSink {
@@ -99,7 +101,13 @@ impl CapturingSink {
             hold_end: false,
             finish: None,
             spoke: None,
+            started: None,
         }
+    }
+
+    /// Leave each round's `turn_id` in `slot` as the round starts.
+    pub(crate) fn note_turn_to(&mut self, slot: std::sync::Arc<std::sync::Mutex<Option<String>>>) {
+        self.started = Some(slot);
     }
 
     /// Arm the flag the silence watch reads for this round. Set by the round loop, since it is the
@@ -137,7 +145,14 @@ impl EventSink for CapturingSink {
     fn emit(&mut self, event: TurnEvent) {
         match &event {
             TurnEvent::TranscriptAppended { item_id, .. } => self.ids.push(item_id.clone()),
-            TurnEvent::TurnStarted { turn_id, .. } => self.turn_id = Some(turn_id.clone()),
+            TurnEvent::TurnStarted { turn_id, .. } => {
+                self.turn_id = Some(turn_id.clone());
+                if let Some(slot) = &self.started
+                    && let Ok(mut t) = slot.lock()
+                {
+                    *t = Some(turn_id.clone());
+                }
+            }
             TurnEvent::Delta { .. } => {
                 if let Some(flag) = &self.spoke {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3071,6 +3086,18 @@ impl Harness {
             };
             let spoke = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             sink.note_speech_to(spoke.clone());
+            let started = std::sync::Arc::new(std::sync::Mutex::new(None));
+            sink.note_turn_to(started.clone());
+            // First: a reading it takes sets `spoke`, which the silence watch reads.
+            let prefill = super::prefill_watch::PrefillWatch::start(
+                self.hub.clone(),
+                cloud_host.clone(),
+                started,
+                spoke.clone(),
+                self.cfg
+                    .deadlines_for(self.cfg.provider.as_ref())
+                    .prefill_poll,
+            );
             let watch = SilenceWatch::start(
                 self.hub.clone(),
                 cloud_host,
@@ -3103,6 +3130,7 @@ impl Harness {
             };
             // The round has produced something or failed, either way the silence
             // is over and the watchdog has nothing left to say.
+            prefill.finish();
             if watch.finish() {
                 self.trouble_kind = "stall".into();
                 self.trouble_count = stalls + 1;
@@ -5932,6 +5960,7 @@ mod endpoint_retry {
                 slow_notice: std::time::Duration::from_secs(15),
                 first_byte: std::time::Duration::from_secs(60),
                 answer: std::time::Duration::from_secs(600),
+                prefill_poll: std::time::Duration::from_secs(1),
             },
             None,
             None,

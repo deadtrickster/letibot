@@ -231,6 +231,9 @@ pub fn build_timed(
             slow_notice: deadline,
             first_byte: deadline,
             answer: deadline,
+            prefill_poll: std::time::Duration::from_secs(
+                crate::leticode_config::DEFAULT_PREFILL_POLL_SECS,
+            ),
         };
         // A judge's refusal is the judge's answer, not the session's log: it is said where the
         // judge's verdict is read.

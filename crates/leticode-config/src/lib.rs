@@ -630,6 +630,8 @@ pub struct DeadlineKeys {
     pub first_byte_seconds: Option<u64>,
     /// The whole answer's budget.
     pub answer_seconds: Option<u64>,
+    /// How often a server on this box is asked for its prefill progress.
+    pub prefill_poll_seconds: Option<u64>,
 }
 
 impl DeadlineKeys {
@@ -639,6 +641,7 @@ impl DeadlineKeys {
             slow_notice_seconds: other.slow_notice_seconds.or(self.slow_notice_seconds),
             first_byte_seconds: other.first_byte_seconds.or(self.first_byte_seconds),
             answer_seconds: other.answer_seconds.or(self.answer_seconds),
+            prefill_poll_seconds: other.prefill_poll_seconds.or(self.prefill_poll_seconds),
         }
     }
 }
@@ -670,6 +673,7 @@ pub struct Deadlines {
     pub slow_notice: std::time::Duration,
     pub first_byte: std::time::Duration,
     pub answer: std::time::Duration,
+    pub prefill_poll: std::time::Duration,
 }
 
 /// The picture caps one `[provider]` table sets: `max_images` and `max_image_bytes`, each absent
@@ -695,6 +699,7 @@ pub struct TableKeys {
 /// Today's numbers, for a key no level sets. They mirror `letibot_provider::openai::DEFAULT_*`
 /// (60 s, 600 s) and the daemon's silence notice (15 s).
 pub const DEFAULT_SLOW_NOTICE_SECS: u64 = 15;
+pub const DEFAULT_PREFILL_POLL_SECS: u64 = 1;
 pub const DEFAULT_FIRST_BYTE_SECS: u64 = 60;
 pub const DEFAULT_ANSWER_SECS: u64 = 600;
 
@@ -710,6 +715,7 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// slow_notice_seconds = 15                       # silence before the "model slow" notice
 /// first_byte_seconds = 60                        # silence before the round fails
 /// answer_seconds = 600                           # the whole answer's budget
+/// prefill_poll_seconds = 1                       # a local server's prefill progress is read this often
 /// max_images = 40                                # the most pictures one request may carry
 /// max_image_bytes = "8M"                         # the most picture bytes one request may carry
 ///
@@ -861,6 +867,7 @@ fn table_keys(
         "slow_notice_seconds",
         "first_byte_seconds",
         "answer_seconds",
+        "prefill_poll_seconds",
         "max_images",
         "max_image_bytes",
     ] {
@@ -878,6 +885,7 @@ fn table_keys(
                 match key {
                     "slow_notice_seconds" => out.deadlines.slow_notice_seconds = Some(n),
                     "first_byte_seconds" => out.deadlines.first_byte_seconds = Some(n),
+                    "prefill_poll_seconds" => out.deadlines.prefill_poll_seconds = Some(n),
                     _ => out.deadlines.answer_seconds = Some(n),
                 }
             }
@@ -965,9 +973,9 @@ fn provider_keys(
 ) -> Result<ProviderKeys, String> {
     let keys = "the keys are `on_limit` (\"wait\" or \"switch\"), `wait_if_within` (\"45m\"), \
                 `limit_probe` ([\"2m\", \"5m\"]), `offline_budget` (\"1h\"), `fallback`, \
-                `slow_notice_seconds`, `first_byte_seconds`, `answer_seconds`, `max_images`, \
-                `max_image_bytes`, `[provider.usage_warn]`, \
-                and `[provider.NAME]` tables (a preset or `provider/model`) holding the last five \
+                `slow_notice_seconds`, `first_byte_seconds`, `answer_seconds`, \
+                `prefill_poll_seconds`, `max_images`, `max_image_bytes`, `[provider.usage_warn]`, \
+                and `[provider.NAME]` tables (a preset or `provider/model`) holding the last six \
                 and a preset's `usage_warn`";
     let table = table_at(value, path, text, "provider", keys)?;
     let mut out = ProviderKeys::default();
@@ -1037,6 +1045,7 @@ fn provider_keys(
             "slow_notice_seconds"
             | "first_byte_seconds"
             | "answer_seconds"
+            | "prefill_poll_seconds"
             | "max_images"
             | "max_image_bytes" => {}
             "usage_warn" => {
@@ -1053,6 +1062,7 @@ fn provider_keys(
                         "slow_notice_seconds"
                             | "first_byte_seconds"
                             | "answer_seconds"
+                            | "prefill_poll_seconds"
                             | "max_images"
                             | "max_image_bytes"
                             | "usage_warn"
@@ -1060,7 +1070,7 @@ fn provider_keys(
                         return Err(format!(
                             "{}:{}: [provider.{name}] `{k}` is not a key here; a preset or model \
                              table holds `slow_notice_seconds`, `first_byte_seconds`, \
-                             `answer_seconds`, `max_images`, `max_image_bytes` and a preset's \
+                             `answer_seconds`, `prefill_poll_seconds`, `max_images`, `max_image_bytes` and a preset's \
                              `usage_warn`",
                             path.display(),
                             line_after(text, name, k)
@@ -4207,6 +4217,7 @@ impl LeticodeConfig {
             slow_notice: secs(pick(|k| k.slow_notice_seconds, DEFAULT_SLOW_NOTICE_SECS)),
             first_byte: secs(pick(|k| k.first_byte_seconds, DEFAULT_FIRST_BYTE_SECS)).min(answer),
             answer,
+            prefill_poll: secs(pick(|k| k.prefill_poll_seconds, DEFAULT_PREFILL_POLL_SECS)),
         }
     }
 
