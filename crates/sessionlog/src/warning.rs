@@ -1891,19 +1891,19 @@ mod the_register_census {
     /// without a thought fails here rather than silently changing what a reader is taught by
     /// the colour of the screen.
     #[test]
-    fn the_table_is_105_routine_16_refused_and_121_failures() {
+    fn the_table_is_106_routine_16_refused_and_122_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The census, kept where it cannot drift. Each assert below is a register's count;
         // a code moved or added without a thought fails here rather than silently changing what
         // a reader is taught by the colour of the screen.
-        assert_eq!(TABLE.len(), 242, "the table's size");
+        assert_eq!(TABLE.len(), 244, "the table's size");
         // 101, plus the shadow's two: a job that stopped answering, and the one that says it is
         // back.
-        assert_eq!(count(Class::Routine), 105, "the seven limits are routine");
+        assert_eq!(count(Class::Routine), 106, "the seven limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
         // 120 and the fork whose name could not be written: a fork with no name is reached by id
         // only, so somebody has to be told.
-        assert_eq!(count(Class::Failure), 121);
+        assert_eq!(count(Class::Failure), 122);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
