@@ -823,6 +823,7 @@ impl App {
         // built from - *"an agent is alive from spawn until it has finished"*.
         let top = BoxTop {
             subagents_running: self.subagents.iter().filter(|s| !s.is_finished()).count(),
+            subagents_problem: false,
             jobs_running: self.jobs.iter().filter(|j| j.running).count(),
             jobs_to_a_file: self
                 .jobs
