@@ -180,14 +180,23 @@ fn a_project_command_is_sent_expanded_and_listed_and_a_missing_one_is_refused() 
         vec!["PATH - review a change", "Write the standup."]
     );
 
-    sessions.dispatch(&f.id, &command("nonesuch x"));
-    let refused = warnings(&hub, "slash_refused");
+    let refused = sessions.dispatch(&f.id, &command("nonesuch x"));
+    let letibot_harnessd::sessions::Outcome::Failed(why) = refused else {
+        panic!("a verb with no command file behind it is refused, not ignored");
+    };
+    // The reason is what the operator can act on. It was always filed as a warning, and a warning
+    // is one row in a wall that scrolls - `/nonesuch was refused` alone does not say where to look.
     assert!(
-        refused.iter().any(
+        why.contains("unknown command `/nonesuch`") && why.contains("nonesuch.md"),
+        "the refusal the asker reads carries the reason: {why}"
+    );
+    let said = warnings(&hub, "slash_refused");
+    assert!(
+        said.iter().any(
             |w| w.contains("unknown command `/nonesuch` - /help lists them")
                 && w.contains("nonesuch.md")
         ),
-        "a missing file is refused naming where it was looked for: {refused:?}"
+        "a missing file is refused naming where it was looked for: {said:?}"
     );
 }
 

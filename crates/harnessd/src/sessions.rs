@@ -1299,22 +1299,29 @@ impl<'a> Sessions<'a> {
             return Some(if reply.ok {
                 Outcome::Ignored
             } else {
-                Outcome::Failed(format!("/{line} was refused"))
+                Outcome::Failed(format!(
+                    "/{line} was refused{}",
+                    crate::slash::refusal_reason(&reply.lines.join(" "))
+                ))
             });
         }
         let (ws, user) = self.command_dirs(session_id)?;
         let cmd = match crate::commands::find(&ws, &user, verb) {
             Ok(Some(c)) => c,
             Ok(None) => {
-                said(
-                    "slash_refused",
-                    crate::commands::not_found(verb, &ws, &user),
-                );
-                return Some(Outcome::Failed(format!("/{line} was refused")));
+                let why = crate::commands::not_found(verb, &ws, &user);
+                said("slash_refused", why.clone());
+                return Some(Outcome::Failed(format!(
+                    "/{line} was refused{}",
+                    crate::slash::refusal_reason(&why)
+                )));
             }
             Err(why) => {
-                said("slash_refused", why);
-                return Some(Outcome::Failed(format!("/{line} was refused")));
+                said("slash_refused", why.clone());
+                return Some(Outcome::Failed(format!(
+                    "/{line} was refused{}",
+                    crate::slash::refusal_reason(&why)
+                )));
             }
         };
         let mut note = format!("{} command {}", cmd.scope.word(), cmd.path.display());
@@ -5137,7 +5144,15 @@ impl<'a> Sessions<'a> {
                 if reply.ok {
                     Outcome::Ignored
                 } else {
-                    Outcome::Failed(format!("/{} was refused", crate::slash::echo(&line)))
+                    // The reason the door gave travels with the refusal: `hub.warn` filed it, but a
+                    // warning is one row in a wall that scrolls, and a bare `was refused` is nothing
+                    // to act on - a switch refused for a conversation too big for the target and one
+                    // refused for a server that is not answering read the same from the chair.
+                    Outcome::Failed(format!(
+                        "/{} was refused{}",
+                        crate::slash::echo(&line),
+                        crate::slash::refusal_reason(&reply.lines.join(" "))
+                    ))
                 }
             }
             // A read of a job's output, for the pane that asked. The same read `/job ID` does

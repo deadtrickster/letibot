@@ -46,6 +46,25 @@ pub fn echo(line: &str) -> String {
     letibot_sessionlog::hub::redact_key_args(line)
 }
 
+/// The tail a refusal sentence carries: the reason the door just gave, which was also filed as a
+/// warning. A warning is one row in a wall that scrolls, so a caller that answers only `was
+/// refused` leaves the operator with nothing to act on. Empty stays empty, so a door that gave no
+/// reason keeps the sentence it has always said.
+pub fn refusal_reason(why: &str) -> String {
+    let why = echo(why.trim()).replace('\n', " ");
+    let why = why.trim();
+    if why.is_empty() {
+        return String::new();
+    }
+    // A refusal is one line in a log, and a verb that answers with a listing (`/help`, a `/queue`
+    // report, the model table) answers `ok: false` - so the tail is cut rather than unrolled.
+    const LONGEST: usize = 400;
+    match why.chars().count() > LONGEST {
+        true => format!(": {}…", why.chars().take(LONGEST).collect::<String>()),
+        false => format!(": {why}"),
+    }
+}
+
 /// The verbs this daemon answers - the first word of every arm of [`Slash::parse`]. A head
 /// completes `/`-commands from a table and forwards a verb it does not recognise here, so
 /// this is the authority for the daemon's half of the namespace.
@@ -1244,6 +1263,27 @@ pub fn default_model(want: Option<&str>, file: Option<&std::path::Path>) -> Slas
 
 #[cfg(test)]
 mod tests {
+    /// A refusal carries its reason to whoever asked, masked and on one line - and no reason, no
+    /// tail, so the sentence a door has always said still stands.
+    #[test]
+    fn a_refusal_names_the_reason_it_gave() {
+        assert_eq!(
+            refusal_reason("  the conversation is 3 548 352 tokens, the target holds 262 144 "),
+            ": the conversation is 3 548 352 tokens, the target holds 262 144"
+        );
+        // A door's reason is several lines; what the operator reads is one.
+        assert_eq!(
+            refusal_reason("no key for `glm` after three tries\nsecond line"),
+            ": no key for `glm` after three tries second line"
+        );
+        assert!(!refusal_reason("refused with --key sk-SECRET").contains("SECRET"));
+        assert_eq!(refusal_reason("   \n  "), "");
+        // A listing verb answers `ok: false` with pages; the refusal stays one line.
+        let tail = refusal_reason(&"x".repeat(900));
+        assert!(tail.starts_with(": xxx") && tail.ends_with('…'), "{tail}");
+        assert_eq!(tail.chars().count(), 403, "{tail}");
+    }
+
     /// A reply is published under its kind, and the echo never carries a secret.
     #[test]
     fn a_reply_is_typed_by_its_verb_and_its_echo_masks_the_key() {
