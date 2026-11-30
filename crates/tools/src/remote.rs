@@ -1438,10 +1438,14 @@ pub const HOME_DIR: &str = ".letibot-home";
 /// Where a placement's and a fanout call's jobs ledgers sit under a host's root.
 pub const JOBS_DIR: &str = ".letibot-jobs";
 
-/// What a host answered about its own firecode: the program, absolute on that machine.
+/// What a host answered about its own firecode: the program, absolute on that machine, and the
+/// cargo dependency sources a guest there cannot otherwise read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VmHost {
     pub firecode: String,
+    /// `<that host's cargo home>/git` and `/registry`, each only when it is there: the far guest's
+    /// images carry no source for a git dependency, so the boot binds them read-only.
+    pub dep_sources: Vec<String>,
 }
 
 /// The guest a session's commands run in: `firecode in` on the far side is the boundary. The project is
@@ -1453,6 +1457,9 @@ pub struct RemoteVm {
     pub firecode: String,
     /// The guest path the VM was booted on.
     pub project: String,
+    /// That host's cargo dependency sources, bound into its guest read-only: what the guest can read
+    /// beyond the project, so its boundary account names them.
+    pub dep_sources: Vec<String>,
 }
 
 impl RemoteVm {
@@ -2051,7 +2058,11 @@ impl Ssh {
                       printf 'firecode=%s\\n' \"$p\"\n\
                       k=${LETIBOT_KVM_DEVICE:-/dev/kvm}\n\
                       if [ -r \"$k\" ] && [ -w \"$k\" ]; then echo kvm=yes; \
-                      else echo kvm=no; fi";
+                      else echo kvm=no; fi\n\
+                      h=${CARGO_HOME:-$HOME/.cargo}\n\
+                      for d in \"$h/git\" \"$h/registry\"; do \
+                        [ -d \"$d\" ] && printf 'dep=%s\\n' \"$d\"; done\n\
+                      exit 0";
         let command = format!("bash -lc {}", quote(&self.host.with_path(script)));
         let within = self.bound.min(STEP_BOUND);
         let said = match self.raw("asking the host for its firecode", &command, within) {
@@ -2061,6 +2072,7 @@ impl Ssh {
         let mut program = String::new();
         let mut kvm = false;
         let mut answered = false;
+        let mut dep_sources: Vec<String> = Vec::new();
         for line in said.lines() {
             match line.trim().split_once('=') {
                 Some(("firecode", v)) => {
@@ -2068,6 +2080,12 @@ impl Ssh {
                     answered = true;
                 }
                 Some(("kvm", v)) => kvm = v.trim() == "yes",
+                // That machine's own cargo dependency sources, which its guest cannot otherwise
+                // read: a directory that is not there is not named, because `--add-dir` of one
+                // is a boot firecode refuses.
+                Some(("dep", v)) if !v.trim().is_empty() => {
+                    dep_sources.push(v.trim().to_string());
+                }
                 _ => {}
             }
         }
@@ -2087,7 +2105,10 @@ impl Ssh {
                  $LETIBOT_KVM_DEVICE names another node, and is a test's door)",
             ))
         } else {
-            Ok(VmHost { firecode: program })
+            Ok(VmHost {
+                firecode: program,
+                dep_sources,
+            })
         };
         FIRECODE
             .lock()
@@ -5648,13 +5669,21 @@ fn vm_up(plain: &Ssh, host: &str, project: &str, found: VmHost) -> Result<Remote
     let vm = RemoteVm {
         firecode: found.firecode,
         project: project.to_string(),
+        dep_sources: found.dep_sources.clone(),
     };
-    // The same layer a VM booted here gets: firecode reads its size from the environment, and a
-    // debug build of this workspace's test binaries fills the image's own 16 GiB.
+    // The same layer a VM booted here gets, and the same dependency sources: firecode reads the
+    // layer's size from the environment, and that machine's `<cargo home>/git` and `/registry` go
+    // in read-only, or its guest has no source for a git dependency at all.
+    let mut up = vec!["--project".to_string(), project.to_string()];
+    for dir in &found.dep_sources {
+        up.push("--add-dir".to_string());
+        up.push(dir.clone());
+    }
+    let as_str: Vec<&str> = up.iter().map(String::as_str).collect();
     let boot = format!(
         "FIRECODE_LAYER_SIZE={} {}",
         crate::firecode::LAYER_SIZE_BYTES,
-        vm.host_command("up", &["--project", project])
+        vm.host_command("up", &as_str)
     );
     plain
         .must_within("booting the firecode VM", &boot, Retry::Never, VM_BOUND)
@@ -6301,10 +6330,17 @@ impl ExecBackend for SshBackend {
             // says which it is instead of borrowing `bwrap`'s.
             _ if self.vm.is_some() => format!(
                 "CONFINED by a firecode VM booted on that machine, holding a copy of {} at the \
-                 same path: no host filesystem, no host process, no host device. What the session \
-                 changes is collected from the guest when the VM comes down, and that is what \
-                 comes home.",
-                self.vm.as_ref().map(|v| v.project.as_str()).unwrap_or("")
+                 same path.{} Apart from that, no host filesystem, no host process, no host device. \
+                 What the session changes is collected from the guest when the VM comes down, and \
+                 that is what comes home.",
+                self.vm.as_ref().map(|v| v.project.as_str()).unwrap_or(""),
+                crate::firecode::dep_sources_disclosure(
+                    &self
+                        .vm
+                        .as_ref()
+                        .map(|v| v.dep_sources.clone())
+                        .unwrap_or_default()
+                )
             ),
             (Some(b), _) => format!(
                 "CONFINED, and measured on that machine — {}. Every command and every job runs \

@@ -212,7 +212,8 @@ pub struct Adjudicable(());
 /// Where an action's effect lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EffectScope {
-    /// Inside a firecode run: a copy of one project and nothing else of the host.
+    /// Inside a firecode run: a copy of one project and of the cargo sources its guest is given
+    /// read-only, and nothing else of the host.
     InRun,
     /// The host's project directory: the session's own workspace.
     HostProject,

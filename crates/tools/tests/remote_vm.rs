@@ -77,6 +77,7 @@ impl Rig {
                  export PATH='{bin}':$PATH\n\
                  export HOME='{home}'\n\
                  export LETIBOT_KVM_DEVICE='{kvm}'\n\
+                 \x20unset CARGO_HOME RUSTC_WRAPPER SCCACHE_DIR CARGO_TARGET_DIR\n\
                  for last; do :; done\n\
                  exec bash -lc \"$last\"\n",
                 bin = bin.display(),
@@ -286,6 +287,45 @@ fn a_vm_placement_boots_the_guest_and_runs_every_call_in_it() {
         up < inside && inside < down,
         "booted, used, brought down: {asked:?}"
     );
+}
+
+/// A guest on a declared host gets that HOST's cargo dependency sources, read-only, the way a VM on
+/// this box does: its images carry no source for a git dependency either, and the paths are the
+/// far machine's own - this box's home is not on it.
+#[test]
+fn a_remote_guest_is_booted_with_the_hosts_cargo_dependency_sources() {
+    let _turn = turns();
+    let rig = Rig::new("guest-deps", true);
+    // The far home the fake ssh exports, so the probe answers with these two.
+    let cargo = rig.dir.join("home").join(".cargo");
+    for name in ["git", "registry"] {
+        std::fs::create_dir_all(cargo.join(name)).expect("a dependency source on the far host");
+    }
+    let _b = SshBackend::place(&rig.spec(true)).expect("the placement is arranged");
+    let asked = rig.asked();
+    assert_eq!(asked.len(), 1, "the boot is one call: {asked:?}");
+    let up = &asked[0];
+    assert_eq!(
+        up.matches("--add-dir").count(),
+        2,
+        "the guest cannot read the host's dependency sources: {up}"
+    );
+    for name in ["git", "registry"] {
+        let dir = cargo.join(name).display().to_string();
+        assert!(
+            up.contains(&dir),
+            "`{dir}` is not bound into the guest: {up}"
+        );
+    }
+    // And nothing of this box's own home, which the guest could not read anyway.
+    for dir in letibot_tools::firecode::dep_sources() {
+        assert!(
+            !up.contains(&dir.display().to_string()),
+            "the boot names THIS box's `{}` for a guest on {}",
+            dir.display(),
+            rig.host.name
+        );
+    }
 }
 
 /// A commit made inside the guest comes home: the guest holds a copy, so its work reaches the branch

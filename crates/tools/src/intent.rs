@@ -2254,9 +2254,10 @@ impl Surroundings {
     }
 
     /// For a session whose tools run in a GUEST - a firecode VM - where `workspace` is that machine's
-    /// path and `home` is its own, not this box's. Nothing of this box's is reachable from there, so
-    /// the store table has nothing to say about a path ([`Surroundings::guest`]), and `~` is not
-    /// expanded at all: the host's home is not a directory the guest has.
+    /// path and `home` is its own, not this box's. Nothing of this box's is reachable from there but
+    /// the cargo sources a VM binds read-only, so the store table has nothing to say about a path
+    /// ([`Surroundings::guest`]), and `~` is not expanded at all: the host's home is not a directory
+    /// the guest has.
     pub fn in_a_guest(workspace: impl Into<String>) -> Self {
         Surroundings {
             home: None,

@@ -415,9 +415,10 @@ fn the_acceptance_check_is_handed_to_firecode_up() {
     );
 }
 
-/// The dependency sources are bound read-only at the paths they have here, so a `~/.cargo/git`
-/// checkout a child wants to read exists INSIDE the guest: a guest's cargo home is its image's,
-/// and a dependency that arrived as a git checkout has no source in it at all.
+/// The dependency sources are bound READ-ONLY at the paths they have here, so a `~/.cargo/git`
+/// checkout a child wants to read exists INSIDE the guest. Read-only is what firecode's flag IS
+/// ("extra host dir, read-only at the same path it has out here"), so the assertion is that it is
+/// the ONLY door these paths take: no `--disk`, which attaches writable blocks, no `--mount-rw`.
 #[test]
 fn a_boot_binds_the_cargo_dependency_sources_read_only() {
     let root = tmp("dep-sources");
@@ -450,7 +451,22 @@ fn a_boot_binds_the_cargo_dependency_sources_read_only() {
                 .any(|w| w[0] == "--add-dir" && w[1] == dir.as_str()),
             "`{dir}` is not in the guest: {args:?}"
         );
+        // And that is the only door it takes: a writable one is a different flag, and none of them
+        // names a dependency source.
+        for pair in args.windows(2) {
+            if pair[1] == dir.as_str() {
+                assert_eq!(
+                    pair[0], "--add-dir",
+                    "`{dir}` is named by `{}`, which is not the read-only door: {args:?}",
+                    pair[0]
+                );
+            }
+        }
     }
+    assert!(
+        !args.contains(&"--disk") && !args.contains(&"--mount-rw"),
+        "a writable door is in a boot asked for neither: {args:?}"
+    );
 }
 
 /// What is bound is this box's dependency sources and nothing else: `<cargo home>/git` and
@@ -477,6 +493,49 @@ fn the_dependency_sources_are_the_two_under_the_cargo_home_that_exist() {
     // firecode would refuse.
     assert!(dep_sources_in(None).is_empty());
     assert!(dep_sources_in(Some(&root.join("absent"))).is_empty());
+}
+
+/// A boundary is what the guest CANNOT reach, so the sentence that states it says what this one can:
+/// the cargo dependency sources bound in read-only, and that `git/db` there is a bare clone of
+/// every git-dependency repository built here. Both arms of the account, mounted and copied.
+#[test]
+fn a_vms_account_of_itself_says_what_the_guest_can_read() {
+    let root = tmp("describe-dep-sources");
+    let cargo = root.join("cargo");
+    for name in ["git", "registry"] {
+        file(&cargo.join(name).join("marker"), 1);
+    }
+    for mounted in [true, false] {
+        let src = root.join(if mounted { "wk" } else { "copy-src" });
+        file(&src.join("a.txt"), 10);
+        let bin = stub_firecode(&root.join(format!("fc-{mounted}")), HAPPY);
+        let mut spec = spec_with(&src, &root.join(format!("cache-{mounted}")), &bin);
+        spec.mount_rw = mounted;
+        spec.dep_sources = dep_sources_in(Some(&cargo));
+        let vm = FirecodeBackend::up(&spec).expect("the VM is placed");
+        let said = vm.describe();
+        for dir in dep_sources_in(Some(&cargo)) {
+            assert!(
+                said.contains(&dir.display().to_string()),
+                "a VM whose guest can read `{}` says it does not ({mounted}): {said}",
+                dir.display()
+            );
+        }
+        assert!(
+            said.contains("read-only"),
+            "the account does not say the sources are bound read-only ({mounted}): {said}"
+        );
+        assert!(
+            said.contains("bare clone"),
+            "nothing says `git/db` is a bare clone of every git-dependency repository, and that \
+             is the fact a private dependency's source is read through ({mounted}): {said}"
+        );
+        assert!(
+            !said.contains("no host filesystem") && !said.contains("nothing else of the host"),
+            "the account still claims the guest holds nothing of the host ({mounted}): {said}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A failed check is the answer's headline, beside where the work is - read from
@@ -850,7 +909,11 @@ fn a_lost_slot_fails_the_call_and_a_short_slot_fails_only_its_file() {
 
 #[test]
 fn the_confinement_wraps_a_job_as_firecode_in_with_the_cwd() {
-    let c = FirecodeConfinement::new(PathBuf::from("/usr/bin/firecode"), PathBuf::from("/w/copy"));
+    let mut c = FirecodeConfinement::new(
+        PathBuf::from("/usr/bin/firecode"),
+        PathBuf::from("/w/copy"),
+        vec![PathBuf::from("/box/.cargo/git")],
+    );
     let plan = ConfinePlan {
         cwd: Path::new("/w/copy/sub"),
         env: &[],
@@ -867,6 +930,25 @@ fn the_confinement_wraps_a_job_as_firecode_in_with_the_cwd() {
         ]
     );
     assert!(c.describe().contains("NOT confined"));
+    // A job's account of its boundary names what the guest can READ, as the VM's own does: the
+    // sources are bound into this guest, so a sentence without them is a narrower boundary than
+    // the one the job runs in.
+    let said = c.describe();
+    assert!(
+        said.contains("/box/.cargo/git") && said.contains("bare clone"),
+        "a job's boundary account leaves out what the guest can read: {said}"
+    );
+    assert!(
+        !said.contains("no host filesystem"),
+        "and it still claims the guest holds nothing of this box's disk: {said}"
+    );
+    // Nothing bound, nothing claimed: a box with no `~/.cargo` says so by saying nothing.
+    c = FirecodeConfinement::new(
+        PathBuf::from("/usr/bin/firecode"),
+        PathBuf::from("/w"),
+        vec![],
+    );
+    assert!(!c.describe().contains("cargo dependency sources"));
     assert!(c.boundary().is_none());
     assert!(c.memory_is_elsewhere(), "the guest's RAM bounds a VM job");
 }
