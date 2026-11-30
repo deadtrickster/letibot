@@ -145,7 +145,7 @@ fn a_terminal_without_pictures_draws_the_chip_alone() {
 }
 
 #[test]
-fn enter_opens_the_picture_larger_and_esc_deletes_it() {
+fn enter_opens_the_picture_larger_and_esc_gives_it_back() {
     let mut a = a_prompt_with_a_picture();
     a.set_proto(rano::term::Proto::Kitty);
     a.screen(100, 30);
@@ -183,16 +183,22 @@ fn enter_opens_the_picture_larger_and_esc_deletes_it() {
         "the picture was uploaded again rather than placed: {:?}",
         String::from_utf8_lossy(&uploads[0])
     );
-    // Esc closes it, and the terminal is told to free the bytes - a picture nothing draws is
-    // memory with no owner.
+    // Esc closes it, and the picture goes back where the conversation draws it: nothing is freed
+    // under the row that still shows it (see `tests::picture_viewer`).
     a.key(Key::Esc);
     assert!(a.diff_popup.is_none(), "esc left the picture open");
     let after = a.take_image_uploads();
     assert!(
         after
             .iter()
-            .any(|b| String::from_utf8_lossy(b).contains("a=d,d=I")),
-        "nothing was deleted: {after:?}"
+            .any(|b| String::from_utf8_lossy(b).contains("a=p,U=1")),
+        "the thumbnail's box was not placed again: {after:?}"
+    );
+    assert!(
+        after
+            .iter()
+            .all(|b| !String::from_utf8_lossy(b).contains("a=d,d=I")),
+        "the picture's bytes were freed under the row that draws them: {after:?}"
     );
 }
 

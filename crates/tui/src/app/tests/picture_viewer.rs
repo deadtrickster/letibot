@@ -3,6 +3,7 @@
 //! hidden under it, and a thumbnail blank afterwards.
 
 use super::*;
+use crate::app::diff_popup::PopupBody;
 
 /// The placeholder a kitty terminal replaces with a slice of the picture.
 const PLACEHOLDER: char = '\u{10EEEE}';
@@ -370,5 +371,119 @@ fn a_selection_under_the_viewer_does_not_take_the_first_esc() {
     assert!(
         a.selection.is_some(),
         "the selection was not the reader's to keep"
+    );
+}
+
+/// The bytes that place image `id` in a `cols` by `rows` box, as this head writes them.
+fn place(id: u32, cols: u32, rows: u32) -> String {
+    String::from_utf8_lossy(
+        &rano::term::Proto::Kitty.wrap(&rano::term::graphics::image_place(id, cols, rows)),
+    )
+    .into_owned()
+}
+
+/// The bytes that free image `id`, as this head writes them.
+fn free(id: u32) -> String {
+    String::from_utf8_lossy(&rano::term::Proto::Kitty.wrap(&rano::term::graphics::image_delete(id)))
+        .into_owned()
+}
+
+/// Closing the viewer leaves the picture in the terminal under the row it came from. The close
+/// deleted the picture's bytes - bytes the thumbnail still drew - so the row was blank space, and
+/// opening it again placed a picture the terminal no longer held.
+#[test]
+fn closing_the_viewer_leaves_the_rows_picture_where_it_was() {
+    let (w, h) = (100, 30);
+    let mut a = a_kitty_terminal_with_the_screenshot(w, h);
+    let thumb = thumbnail_rows(&a.screen(w, h));
+    assert!(!thumb.is_empty(), "no thumbnail to open");
+    let _ = click_the_thumbnail(&mut a, w, h);
+    let _ = words(&mut a);
+    a.key(Key::Esc);
+    assert!(a.diff_popup.is_none(), "esc left the picture open");
+    let told = words(&mut a);
+    assert!(
+        told.iter().all(|b| !b.contains("a=d,d=I")),
+        "the picture's bytes were freed under the row that draws them: {told:?}"
+    );
+    let (id, cols, rows, _) =
+        crate::ui::render::user_picture_box("viewer.0", 1, a.cfg.width).expect("the row's picture");
+    assert_eq!(
+        told,
+        vec![place(id, cols, rows)],
+        "the thumbnail's box was not placed again"
+    );
+    // The row draws what it drew, and the viewer opens from it again: a placement, never an upload.
+    assert_eq!(
+        thumbnail_rows(&a.screen(w, h)),
+        thumb,
+        "the row's picture rows moved"
+    );
+    a.key(Key::Enter);
+    assert!(a.diff_popup.is_some(), "the row's picture no longer opens");
+    let _ = a.screen(w, h);
+    let again = words(&mut a);
+    assert!(
+        again.len() == 1 && again[0].contains("a=p,U=1") && !again[0].contains("a=t,"),
+        "opening the picture again was not a placement: {again:?}"
+    );
+}
+
+/// A picture the chat rows placed and the viewer never adopted - a room's - goes back the same
+/// way: what decides is the id a row still draws, adopted or not.
+#[test]
+fn a_rooms_picture_goes_back_to_its_row_too() {
+    let (w, h) = (100, 30);
+    let mut a = app();
+    a.set_proto(rano::term::Proto::Kitty);
+    let id = rano::term::graphics::image_id("blob:3");
+    a.images_sent.insert(id, (Some(320), Some(200)));
+    a.open_popup(PopupBody::Picture {
+        id,
+        png: "eA==".into(),
+        media_type: "image/png".into(),
+        px: (Some(320), Some(200)),
+        bytes: 1,
+    });
+    let _ = a.screen(w, h);
+    let told = words(&mut a);
+    assert!(
+        told.iter().any(|b| b.contains("a=t,")),
+        "a picture the book does not hold is uploaded: {told:?}"
+    );
+    a.key(Key::Esc);
+    let (cols, rows) = rano::term::graphics::image_cells(
+        Some(320),
+        Some(200),
+        rano::term::graphics::image_box(a.cfg.width),
+    );
+    assert_eq!(
+        words(&mut a),
+        vec![place(id, cols, rows)],
+        "the room's picture was not placed back at its row's box"
+    );
+}
+
+/// A picture no row draws is still the viewer's to free: once the view that asked for its bytes
+/// is gone, they are memory with no owner.
+#[test]
+fn a_picture_no_row_draws_is_freed_when_the_viewer_closes() {
+    let (w, h) = (100, 30);
+    let mut a = app();
+    a.set_proto(rano::term::Proto::Kitty);
+    a.open_popup(PopupBody::Picture {
+        id: 7,
+        png: "eA==".into(),
+        media_type: "image/png".into(),
+        px: (Some(320), Some(200)),
+        bytes: 1,
+    });
+    let _ = a.screen(w, h);
+    let _ = words(&mut a);
+    a.key(Key::Esc);
+    assert_eq!(
+        words(&mut a),
+        vec![free(7)],
+        "a picture no row draws was not freed"
     );
 }

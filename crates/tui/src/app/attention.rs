@@ -198,11 +198,13 @@ impl App {
             // A picture the open viewer holds is the viewer's to place: this would put it back at
             // its thumbnail's box under the viewer's own rows, and the viewer fits it to its pane.
             let viewed = self.pictures.held();
-            for (id, (w, h)) in &self.images_sent {
+            for id in self.images_sent.keys() {
                 if viewed.iter().any(|(held, _)| *held == *id) {
                     continue;
                 }
-                let (cols, rows) = rano::term::graphics::image_cells(*w, *h, box_cols);
+                let Some((cols, rows)) = self.thumbnail_cells(*id) else {
+                    continue;
+                };
                 let place = rano::term::graphics::image_place(*id, cols, rows);
                 self.image_uploads.push(self.proto.wrap(&place));
             }
@@ -289,7 +291,9 @@ impl App {
         }
         for (id, w, h, b64) in found {
             if self.images_sent.insert(id, (w, h)).is_none() {
-                let (cols, rows) = rano::term::graphics::image_cells(w, h, box_cols);
+                let Some((cols, rows)) = self.thumbnail_cells(id) else {
+                    continue;
+                };
                 // Wrapped for the multiplexer at the one place every upload passes through: inside
                 // tmux a kitty sequence crosses only as a DCS payload with its escapes doubled,
                 // and an unwrapped one is swallowed with nothing said.
@@ -299,6 +303,18 @@ impl App {
                 self.image_uploads.push(self.proto.wrap(&place));
             }
         }
+    }
+
+    /// The box the conversation draws image `id` in at this frame's width - the renderer's own
+    /// arithmetic (`ui::render::user_picture_box`), read by the upload that first places it, by a
+    /// resize that places it again and by the viewer that hands it back.
+    pub(crate) fn thumbnail_cells(&self, id: u32) -> Option<(u32, u32)> {
+        let (w, h) = *self.images_sent.get(&id)?;
+        Some(rano::term::graphics::image_cells(
+            w,
+            h,
+            rano::term::graphics::image_box(self.cfg.width),
+        ))
     }
 
     /// A PNG a reply named, read by the head: absolute, `~/`, or relative to the session's

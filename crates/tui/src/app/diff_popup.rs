@@ -149,14 +149,24 @@ impl App {
             .is_some_and(|p| matches!(p.body, PopupBody::Picture { .. }))
     }
 
-    /// Close the popup, and let go of what it drew - a change's rows need nothing, a picture's
-    /// bytes do: they are deleted in the terminal's own terms (see
-    /// [`Pictures`](rano::term::Pictures)).
+    /// Close the popup, and settle what it drew with the terminal. A picture a row still draws is
+    /// the row's, not the view's: the viewer only moved its placement, so the thumbnail's box is
+    /// placed again and the bytes stay. A picture no row draws is deleted - memory with no owner.
     pub(crate) fn close_popup(&mut self) {
-        self.diff_popup = None;
-        for bytes in self.pictures.forget() {
+        let back = match self.diff_popup.as_ref().map(|p| &p.body) {
+            Some(PopupBody::Picture { id, png, .. }) if self.cfg.images => self
+                .thumbnail_cells(*id)
+                .map(|cells| rano::term::Picture::from_base64(*id, png, cells)),
+            _ => None,
+        };
+        let want: Vec<rano::term::Picture> = back.into_iter().collect();
+        for bytes in self.pictures.sync(&want) {
             self.image_uploads.push(bytes);
         }
+        // The book goes with the view: `sync` keeps the id it just placed, and a thumbnail left in
+        // the book would be deleted by the next close. rano has no way to let an id go quietly.
+        self.pictures = rano::term::Pictures::new(self.proto);
+        self.diff_popup = None;
     }
 
     /// The bytes a picture popup needs, for the box the frame drew - the rano widget's own
