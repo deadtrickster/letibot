@@ -2441,10 +2441,25 @@ impl Tool for TaskResultTool {
                         .unwrap_or_default()
                 ),
             ),
-            TaskStatus::Unknown => Invocation::failed(
-                format!("no subagent called `{handle}` was started here"),
-                "call `task_result` with no `task` to list the ones that were.".to_string(),
-            ),
+            TaskStatus::Unknown => {
+                // The names in the refusal itself: a guessed name otherwise costs a listing call.
+                let names: Vec<String> = self.runner.children().iter().map(|c| c.label()).collect();
+                const SHOWN: usize = 20;
+                let hint = match names.len() {
+                    0 => "this session has started no subagents.".to_string(),
+                    n if n <= SHOWN => format!("the ones that were: {}.", names.join(", ")),
+                    n => format!(
+                        "the ones that were: {}, and {} more - `task_result` with no `task` \
+                         lists them all.",
+                        names[n - SHOWN..].join(", "),
+                        n - SHOWN
+                    ),
+                };
+                Invocation::failed(
+                    format!("no subagent called `{handle}` was started here"),
+                    hint,
+                )
+            }
         }
     }
 }

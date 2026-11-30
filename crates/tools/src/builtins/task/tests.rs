@@ -2983,3 +2983,41 @@ fn the_roles_this_seat_may_start_are_listed_and_anything_else_is_refused_with_th
         runner.answers.lock().unwrap()
     );
 }
+
+#[test]
+fn task_result_on_a_guessed_name_names_the_children_there_are() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use std::time::Duration;
+
+    struct Two;
+    impl TaskRunner for Two {
+        fn start(&self, _p: &str, _s: &TaskSpec) -> Result<String, String> {
+            Ok("sub-a".into())
+        }
+        fn collect(&self, _h: &str, _t: Duration) -> TaskStatus {
+            TaskStatus::Unknown
+        }
+        fn started(&self) -> Vec<String> {
+            vec!["sub-a".into(), "sub-b".into()]
+        }
+    }
+
+    let runner: Arc<dyn TaskRunner> = Arc::new(Two);
+    let d = crate::backend::tempdir::TempDir::new();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let mut reg = Registry::new();
+    reg.register(Box::new(TaskResultTool::new(runner))).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(backend));
+    let r = rt.invoke(
+        "t1",
+        &letibot_transcript::ToolCall {
+            id: "c0".into(),
+            name: "task_result".into(),
+            arguments: r#"{"task": "queue-layer-error"}"#.into(),
+        },
+        &mut crate::NullToolSink,
+    );
+    let text = format!("{:?} {}", r.outcome, r.payload);
+    assert!(text.contains("no subagent called `queue-layer-error`"), "{text}");
+    assert!(text.contains("sub-a") && text.contains("sub-b"), "{text}");
+}
