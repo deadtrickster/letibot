@@ -5639,9 +5639,9 @@ pub(crate) fn whole_host_brief() -> String {
 
 pub fn surroundings_for(cfg: &Config) -> letibot_tools::Surroundings {
     // WHICH MACHINE the tools run on decides what a path means. In a VM the filesystem is the
-    // guest's: nothing of this box's is on it, `~` is the guest's home, and the store table has
-    // nothing to say - see `Surroundings::guest`. The placement is what chose the backend, so this
-    // is read from it and from nowhere else.
+    // guest's: nothing of this box's is on it but the cargo sources a VM binds read-only, `~` is
+    // the guest's home, and the store table has nothing to say - see `Surroundings::guest`. The
+    // placement is what chose the backend, so this is read from it and from nowhere else.
     let mut env = if cfg.placement.is_vm() {
         letibot_tools::Surroundings::in_a_guest(cfg.workspace.display().to_string())
     } else {
