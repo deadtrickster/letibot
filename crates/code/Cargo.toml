@@ -28,6 +28,6 @@ repository.workspace = true
 # twenty-two more, and one engine. Same deliberate absolute path as the other two
 # consumers, for the same reason: rano is an operator-local project, not a
 # published crate.
-rano = { git = "https://github.com/deadtrickster/rano", rev = "28f5146404df0ab009033f0dc1abe8aa6fb66669" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "fd5b46910bae0617b680c724ff6d52a25b2dcf19" }
 # One truncation helper for a header it prints, from the crate that owns the text helpers.
 letibot-transcript.workspace = true

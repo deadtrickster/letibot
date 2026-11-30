@@ -822,13 +822,13 @@ impl App {
         // lifecycle predicate ([`SubagentState::is_finished`]) the pane's own active group is
         // built from - *"an agent is alive from spawn until it has finished"*.
         let top = BoxTop {
-            subagents_running: self.subagents.iter().filter(|s| !s.is_finished()).count(),
-            // Yellowish only if there is a problem: a live child parked on the `[subagents]` cap is not making progress.
-            subagents_problem: self
+            // A live child is one or the other: running, or parked on the `[subagents]` cap.
+            subagents_running: self
                 .subagents
                 .iter()
-                .filter(|s| !s.is_finished())
-                .any(|s| s.is_queued()),
+                .filter(|s| !s.is_finished() && !s.is_queued())
+                .count(),
+            subagents_queued: self.subagents.iter().filter(|s| s.is_queued()).count(),
             jobs_running: self.jobs.iter().filter(|j| j.running).count(),
             jobs_to_a_file: self
                 .jobs
@@ -842,7 +842,9 @@ impl App {
         // beside it could have them instead. See `App::composer_frame`.
         line.style = rano::render::Style::of(self.composer_frame());
         let labels = BoxTopLabels {
-            subagents: box_top_label(&line, "subagent"),
+            // The running count is the label; with nothing running and a child parked, the parked count
+            // stands in for it, so the edge keeps its door to the pane while the session has live children.
+            subagents: box_top_label(&line, "subagent").or_else(|| box_top_label(&line, " queued")),
             jobs: box_top_label(&line, "job"),
             monitors: box_top_label(&line, "monitor"),
         };

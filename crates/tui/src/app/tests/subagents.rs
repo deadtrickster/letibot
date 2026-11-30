@@ -1843,7 +1843,8 @@ fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
         },
     )));
 
-    // Live work: not finished, and counted as such.
+    // Live work: not finished, and still spoken of on the composer's edge - as the parked count, which is
+    // its own fact and not the running one.
     let i = a
         .subagents
         .iter()
@@ -1851,10 +1852,14 @@ fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
         .expect("the queued child's row");
     assert!(a.subagents[i].is_queued(), "{:?}", a.subagents[i]);
     assert!(!a.subagents[i].is_finished(), "{:?}", a.subagents[i]);
-    let row = count_row(&mut a);
+    let (row, _) = top_edge(&mut a);
     assert!(
-        row.contains("1 subagent running"),
-        "a queued child is this session's work: {row}"
+        row.contains("1 queued"),
+        "a queued child is this session's work, as its own fact: {row:?}"
+    );
+    assert!(
+        !row.contains("running"),
+        "a parked child is counted as running: {row:?}"
     );
 
     // The mark is the pending register's, and it is the queued mark rather than the running one. The
@@ -1976,11 +1981,11 @@ fn the_labels_are_where_the_frame_recorded_them(
     }
 }
 
-/// The count on the composer's top edge is green while the live children are getting somewhere, and yellow only
-/// when there is a problem - a child parked on the `[subagents]` cap, which is waiting rather than working. It
-/// used to be yellow for every child, which read as something being the matter whenever one was merely running.
+/// The count on the composer's top edge splits the live children in two: running is progress and green, and a
+/// child parked on the `[subagents]` cap is its own yellow fact. The two add up to the live children there
+/// are, the label stays where a click expects it, and with nothing parked the line names the running ones only.
 #[test]
-fn the_count_is_green_while_the_children_run_and_yellow_while_one_is_parked() {
+fn the_count_splits_the_running_children_from_the_parked_ones() {
     let mut a = app();
     a.cfg.color = true;
     a.apply(hello(
@@ -1994,16 +1999,19 @@ fn the_count_is_green_while_the_children_run_and_yellow_while_one_is_parked() {
         child_event("s-sub-1", "running", None),
     )));
 
-    // A child running and a job running, nothing the matter: the count is green, and the job beside it keeps
-    // the yellow of work in progress - the colour is the subagents' own now, not the whole legend's.
+    // A child running and a job running, nothing parked: exactly the line there was, in green.
     let (green, hits) = top_edge(&mut a);
     assert!(
         green.contains(&format!("{}1 subagent running{}", sgr::GREEN, sgr::RESET)),
-        "a working child is drawn as a problem: {green:?}"
+        "a working child is not drawn as progress: {green:?}"
     );
     assert!(
         green.contains(&format!("{}1 job running{}", sgr::YELLOW, sgr::RESET)),
         "a running job is not drawn as work in progress: {green:?}"
+    );
+    assert!(
+        !green.contains("queued"),
+        "a parked count with nothing parked: {green:?}"
     );
     the_labels_are_where_the_frame_recorded_them(
         &green,
@@ -2012,29 +2020,34 @@ fn the_count_is_green_while_the_children_run_and_yellow_while_one_is_parked() {
         "1 job running",
     );
 
-    // A second child, parked on the cap: still two live children, so still a count - and something is the
-    // matter now. One parked child is enough; the one running beside it does not average out.
+    // A second child, parked on the cap. The running count stays green and does not swallow it: the parked
+    // one is its own fact, in yellow, and the two still add up to the live children there are.
     a.apply(ServerFrame::Event(env(
         2,
         child_event("s-sub-2", "queued", None),
     )));
-    let (yellow, hits) = top_edge(&mut a);
+    let (split, hits) = top_edge(&mut a);
     assert!(
-        yellow.contains(&format!("{}2 subagents running{}", sgr::YELLOW, sgr::RESET)),
-        "a parked child is not drawn as a problem: {yellow:?}"
+        split.contains(&format!("{}1 subagent running{}", sgr::GREEN, sgr::RESET)),
+        "the running count is not green beside a parked child: {split:?}"
     );
     assert!(
-        !yellow.contains(sgr::GREEN),
-        "green with a child parked: {yellow:?}"
+        split.contains(&format!("{}1 queued{}", sgr::YELLOW, sgr::RESET)),
+        "a parked child is not its own fact: {split:?}"
+    );
+    assert_eq!(
+        a.subagents.iter().filter(|s| !s.is_finished()).count(),
+        2,
+        "two live children: one running, one parked"
     );
     the_labels_are_where_the_frame_recorded_them(
-        &yellow,
+        &split,
         &hits,
-        "2 subagents running",
+        "1 subagent running",
         "1 job running",
     );
 
-    // The count is the count: with the colour off, the same row escape for escape dropped.
+    // The words are the same with the colour off, escape for escape dropped.
     a.cfg.color = false;
     let (plain, _) = top_edge(&mut a);
     let words = |row: &str| {
@@ -2043,28 +2056,116 @@ fn the_count_is_green_while_the_children_run_and_yellow_while_one_is_parked() {
             .filter(|c| *c != '\0')
             .collect::<String>()
     };
-    assert_eq!(
-        words(&yellow),
-        plain,
-        "the colour changed the count's words"
-    );
+    assert_eq!(words(&split), plain, "the colour changed the count's words");
 
-    // The parked child is given its place and opens: nothing is the matter any more, and the count comes off
-    // yellow - the colour follows the children, it is not latched.
+    // The running child finishes: nothing runs and one is parked, so the parked count is the label - the
+    // edge's subagent fact stays where a click expects it.
     a.cfg.color = true;
     a.apply(ServerFrame::Event(env(
         3,
+        child_event("s-sub-1", "done", Some("3529 files")),
+    )));
+    let (parked, hits) = top_edge(&mut a);
+    assert!(
+        parked.contains(&format!("{}1 queued{}", sgr::YELLOW, sgr::RESET)),
+        "the parked count alone: {parked:?}"
+    );
+    assert!(
+        !parked.contains("subagent running"),
+        "a running count with nothing running: {parked:?}"
+    );
+    the_labels_are_where_the_frame_recorded_them(&parked, &hits, "1 queued", "1 job running");
+
+    // And it is the door the running count is: a click on it opens the pane.
+    let (col, w) = hits
+        .subagents
+        .expect("the parked count is recorded as the label");
+    a.key(Key::Click {
+        x: (col + w / 2) as u16,
+        y: hits.row as u16,
+    });
+    assert!(
+        a.is_open(Surface::Subagents),
+        "a click on the parked count did not open the pane"
+    );
+    a.key(Key::CtrlG);
+    assert!(
+        !a.is_open(Surface::Subagents),
+        "ctrl-g did not close the pane the click opened"
+    );
+
+    // The parked child is given its place and opens: it runs, the parked fact goes, and the count is the line
+    // it was.
+    a.apply(ServerFrame::Event(env(
+        4,
         child_event("s-sub-2", "opening", None),
     )));
     let (back, hits) = top_edge(&mut a);
     assert!(
-        back.contains(&format!("{}2 subagents running{}", sgr::GREEN, sgr::RESET)),
-        "a child that got its place is still drawn as a problem: {back:?}"
+        back.contains(&format!("{}1 subagent running{}", sgr::GREEN, sgr::RESET)),
+        "a child that got its place: {back:?}"
+    );
+    assert!(
+        !back.contains("queued"),
+        "a parked count with nothing parked: {back:?}"
     );
     the_labels_are_where_the_frame_recorded_them(
         &back,
         &hits,
-        "2 subagents running",
+        "1 subagent running",
+        "1 job running",
+    );
+}
+
+/// Five live children, two of them parked on the cap: `3 subagents running · 2 queued` - the running count
+/// green and ahead, the parked one yellow behind it - and the two are the live children there are. The job
+/// beside them keeps its own fact and its look.
+#[test]
+fn five_live_children_are_three_running_and_two_queued_on_the_edge() {
+    let mut a = app();
+    a.cfg.color = true;
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(jobs_frame("s", vec![daemon_job("j1", "cargo build", true)]));
+    // An `opening` child has its place and is still getting there, so it runs: only the cap parks.
+    for (seq, id, state) in [
+        (1, "s-sub-1", "running"),
+        (2, "s-sub-2", "queued"),
+        (3, "s-sub-3", "running"),
+        (4, "s-sub-4", "queued"),
+        (5, "s-sub-5", "opening"),
+    ] {
+        a.apply(ServerFrame::Event(env(seq, child_event(id, state, None))));
+    }
+    let (row, hits) = top_edge(&mut a);
+    let running = format!("{}3 subagents running{}", sgr::GREEN, sgr::RESET);
+    let queued = format!("{}2 queued{}", sgr::YELLOW, sgr::RESET);
+    assert!(row.contains(&running), "three running, in green: {row:?}");
+    assert!(row.contains(&queued), "two parked, in yellow: {row:?}");
+    assert!(
+        row.find(&running) < row.find(&queued),
+        "the parked count does not follow the running one: {row:?}"
+    );
+    assert!(
+        !row.contains("5 subagent"),
+        "the parked ones are counted as running: {row:?}"
+    );
+    assert!(
+        row.contains(&format!("{}1 job running{}", sgr::YELLOW, sgr::RESET)),
+        "the job's fact moved: {row:?}"
+    );
+    assert_eq!(
+        a.subagents.iter().filter(|s| !s.is_finished()).count(),
+        5,
+        "five live children"
+    );
+    the_labels_are_where_the_frame_recorded_them(
+        &row,
+        &hits,
+        "3 subagents running",
         "1 job running",
     );
 }
