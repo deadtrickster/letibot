@@ -22,11 +22,17 @@ impl App {
         // With a decision open the card has ↑↓ and Home/End (`key_diff_popup` yields them),
         // so the edge offers only the keys that still scroll the popup.
         let deciding = !self.open.is_empty();
-        let stale = self
-            .diff_popup
-            .as_ref()
-            .and_then(|p| p.laid.as_ref())
-            .is_none_or(|l| l.width != inner || l.split != split);
+        let laid_before = self.diff_popup.as_ref().and_then(|p| p.laid.as_ref());
+        // A picture is cut to the pane's HEIGHT as well as its width (`App::picture_cells`), so a
+        // frame whose room moved lays it out again.
+        let outgrown = match (&what, laid_before) {
+            (PopupBody::Picture { px, .. }, Some(l)) if !l.rows.is_empty() => {
+                App::picture_cells(*px, inner, room.saturating_sub(2))
+                    != (l.rows[0].width() as u32, l.rows.len() as u32)
+            }
+            _ => false,
+        };
+        let stale = laid_before.is_none_or(|l| l.width != inner || l.split != split) || outgrown;
         if stale {
             let laid = match &what {
                 PopupBody::Change(file) => self.diff_popup_layout(file, inner),
@@ -34,7 +40,8 @@ impl App {
                     text, jobs, answer, ..
                 } => self.notice_popup_layout(text, jobs, answer.as_deref(), inner),
                 PopupBody::Picture { id, png, px, .. } => {
-                    let laid = self.picture_popup_layout(*id, png, *px, inner);
+                    let laid =
+                        self.picture_popup_layout(*id, png, *px, inner, room.saturating_sub(2));
                     // The bytes, for the box this frame gives it - the widget's own decision
                     // (upload once, place when the box moves, delete when the view closes), so a
                     // resize under an open picture costs a placement and not the megabytes.
@@ -139,7 +146,8 @@ impl App {
                     "esc closes · ↑↓ pgup/pgdn home/end".to_string()
                 },
             ),
-            // A picture names itself: what it is, how big it is in pixels and in cells.
+            // A picture names itself: what it is, how big it is in pixels and in KiB. Nothing to
+            // page: `App::picture_cells` cut it to the pane.
             PopupBody::Picture {
                 media_type,
                 px,
@@ -155,11 +163,7 @@ impl App {
                         Span::styled(media_type.clone(), Style::of(Role::Strong)),
                         Span::raw(format!(" · {size}")),
                     ]),
-                    if deciding {
-                        "esc closes · pgup/pgdn".to_string()
-                    } else {
-                        "esc closes · ↑↓ pgup/pgdn home/end".to_string()
-                    },
+                    "esc closes".to_string(),
                 )
             }
         };

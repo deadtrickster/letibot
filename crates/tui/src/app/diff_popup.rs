@@ -683,15 +683,16 @@ impl App {
         }
     }
 
-    /// The popup's rows for a picture at `width`: its placeholders in a box cut to the frame,
-    /// and nothing where the terminal cannot draw one - the edge says why. The box is the
-    /// frame's, not the thumbnail's, since the point of opening is to see more of it.
+    /// The popup's rows for a picture in a pane `width` by `body` cells: its placeholders in the box
+    /// that fits the pane ([`App::picture_cells`]), and nothing where the terminal cannot draw one
+    /// - the edge says why. The box is the pane's, not the thumbnail's: opening is to see more of it.
     pub(crate) fn picture_popup_layout(
         &self,
         id: u32,
         png: &str,
         px: (Option<u32>, Option<u32>),
         width: usize,
+        body: usize,
     ) -> Layout {
         let proto = self.proto;
         let split = self.diff_split;
@@ -707,10 +708,7 @@ impl App {
                 ),
             };
         }
-        // Four fifths of the frame - `image_box` halves what it is given, so it is handed the
-        // width a box of 4/5 would have been cut at.
-        let box_cols = rano::term::graphics::image_box(width.saturating_mul(8) / 5);
-        let (cols, rows) = rano::term::graphics::image_cells(px.0, px.1, box_cols);
+        let (cols, rows) = Self::picture_cells(px, width, body);
         let picture = rano::term::Picture::from_base64(id, png, (cols, rows));
         Layout {
             width,

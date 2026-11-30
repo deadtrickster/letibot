@@ -195,7 +195,13 @@ impl App {
         let box_cols = rano::term::graphics::image_box(self.cfg.width);
         if box_cols != self.images_box {
             self.images_box = box_cols;
+            // A picture the open viewer holds is the viewer's to place: this would put it back at
+            // its thumbnail's box under the viewer's own rows, and the viewer fits it to its pane.
+            let viewed = self.pictures.held();
             for (id, (w, h)) in &self.images_sent {
+                if viewed.iter().any(|(held, _)| *held == *id) {
+                    continue;
+                }
                 let (cols, rows) = rano::term::graphics::image_cells(*w, *h, box_cols);
                 let place = rano::term::graphics::image_place(*id, cols, rows);
                 self.image_uploads.push(self.proto.wrap(&place));

@@ -1441,6 +1441,7 @@ mod paste;
 mod payloadwindow;
 mod pdf;
 mod pendingrow;
+mod picture_viewer;
 mod pictures;
 mod plugin_pane;
 mod plugin_trust;

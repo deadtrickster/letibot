@@ -146,6 +146,42 @@ impl App {
             .and_then(|(_, k)| self.picture_refs.get(*k))
             .cloned()
     }
+
+    /// The box a picture fills in a pane `cols` by `rows` cells - rano's box for the width, narrowed
+    /// to the height, the shape kept to within a cell. A picture smaller than the pane fills the box
+    /// too: a cell's size in pixels is not a number this head has, so there is no native size to keep.
+    pub(crate) fn picture_cells(
+        px: (Option<u32>, Option<u32>),
+        cols: usize,
+        rows: usize,
+    ) -> (u32, u32) {
+        use rano::term::graphics::{IMAGE_MAX_ROWS, image_box, image_cells};
+        let (cols, rows) = (cols as u32, (rows as u32).min(IMAGE_MAX_ROWS));
+        if cols == 0 || rows == 0 {
+            return (0, 0);
+        }
+        // Four fifths of the width: `image_box` halves what it is given, so it is handed the width a
+        // box of 4/5 would have been cut at - and it is never left wider than the pane.
+        let box_cols = image_box(cols as usize * 8 / 5).min(cols);
+        let (c, r) = image_cells(px.0, px.1, box_cols);
+        if r <= rows {
+            return (c, r);
+        }
+        // Taller than the pane: as many columns as its rows leave the picture, and the rows those
+        // take - a cell is twice as tall as wide, so `cols` to `2·rows` is the width to the height.
+        let (w, h) = (px.0.filter(|w| *w > 0), px.1.filter(|h| *h > 0));
+        let c = match (w, h) {
+            (Some(w), Some(h)) => 2 * rows as u64 * w as u64 / h as u64,
+            // A size the header did not give: rano's guess is ten columns to three rows.
+            _ => c as u64 * rows as u64 / r as u64,
+        }
+        .clamp(1, c as u64) as u32;
+        let r = match (w, h) {
+            (Some(w), Some(h)) => (c as u64 * h as u64).div_ceil(2 * w as u64),
+            _ => (c as u64 * r as u64).div_ceil(box_cols as u64),
+        } as u32;
+        (c, r.min(rows))
+    }
 }
 
 /// A picture's size in bytes, out of its `data:` reference: the base64's own arithmetic and no
