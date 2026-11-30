@@ -361,3 +361,66 @@ fn a_layer_that_spends_its_whole_budget_is_said_with_the_time() {
     assert!(said.contains("50000000"), "and the budget itself: {said}");
     std::fs::remove_dir_all(&tmp).ok();
 }
+
+/// The accusation is not permanent: a layer that answers a drawable view again pays its sentence back,
+/// or a repaired layer is drawn under the reason for its last answer. The second frame asks again
+/// because the pane's size moved, which is a different input - the one-slot cache would otherwise
+/// hand back the old answer and prove nothing.
+#[test]
+fn a_layer_that_answers_a_view_again_pays_its_sentence_back() {
+    /// `bad` the first time, a tree after that.
+    struct Fickle {
+        bad: std::sync::atomic::AtomicBool,
+    }
+    impl Module for Fickle {
+        fn hooks(&self) -> Vec<String> {
+            vec!["pane_sessions".to_string()]
+        }
+        fn call(&self, _hook: &str, _input: &str) -> Result<Option<String>, String> {
+            if self.bad.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Ok(Some("\"a string, not a pane\"".to_string()));
+            }
+            let view = serde_json::json!({
+                "title": "the list",
+                "panels": [{"id": "sessions", "summary": [{"tree": {
+                    "rows": [{"id": "s-x", "number": 1, "cells": ["a row it drew itself"]}],
+                    "empty": "nothing here",
+                }}]}],
+            });
+            Ok(Some(view.to_string()))
+        }
+        fn fuel(&self) -> u64 {
+            7
+        }
+    }
+    struct Layers;
+    impl Loader for Layers {
+        fn load(&self, _wasm: &Path, _caps: &[Capability]) -> Result<Box<dyn Module>, String> {
+            Ok(Box::new(Fickle {
+                bad: std::sync::atomic::AtomicBool::new(true),
+            }))
+        }
+    }
+    let tmp = tempdir("fickle");
+    project_layer(&tmp);
+    let stack = Stack::discover(None, Some(&tmp), None, Arc::new(Layers));
+    let mut a = a_head_with_two_sessions();
+    let workspace = a.workspace_path();
+    *a.sessions_host.get_mut() = Some(crate::app::sessions_pane::Host::with_stack(
+        stack, workspace,
+    ));
+    assert!(
+        a.picker_lines(100).join("\n").contains("will not draw"),
+        "the first answer is refused, and said"
+    );
+    let drawn = a.picker_layout(96, 17).0.join("\n");
+    assert!(
+        drawn.contains("a row it drew itself"),
+        "the layer answered a tree, and it is what a person sees: {drawn}"
+    );
+    assert!(
+        !drawn.contains("will not draw"),
+        "and the sentence it owed is paid back, not left over the drawing: {drawn}"
+    );
+    std::fs::remove_dir_all(&tmp).ok();
+}
