@@ -29,17 +29,24 @@ impl Drop for Scratch {
 
 /// Kills a kept job's tree when the test ends, a failed assertion included: a kept job outlives
 /// its daemon by design, so nothing else ends it.
-struct EndsTree(std::path::PathBuf);
+/// Ends through the host's tree, since `cgroup.kill` does not exist on macOS.
+struct EndsTree(letibot_tools::exec::ScopeId);
 
 impl EndsTree {
     fn of(cgroup: &str) -> Self {
-        EndsTree(std::path::Path::new(cgroup).join("cgroup.kill"))
+        EndsTree(letibot_tools::exec::ScopeId {
+            kind: ScopeKind::Session,
+            name: "kept-job".into(),
+            path: cgroup.into(),
+        })
     }
 }
 
 impl Drop for EndsTree {
     fn drop(&mut self) {
-        let _ = std::fs::write(&self.0, "1");
+        if let Ok(tree) = letibot_tools::host_tree() {
+            let _ = tree.end(&self.0);
+        }
     }
 }
 
