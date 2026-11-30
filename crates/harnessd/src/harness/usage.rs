@@ -57,7 +57,7 @@ impl Harness {
 
 impl Harness {
     /// This session's preset and key when the preset declares a usage endpoint.
-    fn usage_door(
+    pub(super) fn usage_door(
         &self,
     ) -> Option<(
         &'static letibot_provider::Preset,
@@ -546,5 +546,32 @@ mod tests {
         assert!(s.pending.is_empty(), "85% is under the preset's 90");
         s.hear("kimi-code", &five_h(0.91, 1), &th, 0);
         assert_eq!(s.pending.len(), 1);
+    }
+}
+
+/// Whether a usage reading says the plan has room: some window reported, none of them spent. A
+/// reading with no windows says nothing.
+pub(super) fn has_room(windows: &[letibot_provider::usage_poll::Window]) -> bool {
+    !windows.is_empty() && windows.iter().all(|w| w.used < 1.0)
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::has_room;
+    use letibot_provider::usage_poll::Window;
+
+    fn w(used: f64) -> Window {
+        Window {
+            name: "7d".into(),
+            used,
+            reset_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_plan_has_room_only_when_every_window_is_under_its_limit() {
+        assert!(has_room(&[w(0.0), w(0.4)]));
+        assert!(!has_room(&[w(0.0), w(1.0)]));
+        assert!(!has_room(&[]));
     }
 }

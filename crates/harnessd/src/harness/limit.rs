@@ -685,6 +685,7 @@ impl Harness {
         self.limit_return = state.way_back;
         self.limit_probing = state.probing;
         self.limit_park = state.park;
+        self.ask_a_restored_park_early(now);
         match self.limit_park.clone() {
             Some(park) => {
                 let words = park_words(now, park.until_ms, park.reset_ms);
@@ -708,6 +709,32 @@ impl Harness {
             None => self.set_limit_row(None),
         }
         self.save_limit_state();
+    }
+
+    /// A park restored at start is asked again now when the provider's usage endpoint shows the
+    /// plan has room: a reset by hand or an early lift is otherwise unseen until the stored reset.
+    fn ask_a_restored_park_early(&mut self, now: u64) {
+        let Some(park) = self.limit_park.as_ref() else {
+            return;
+        };
+        if park.until_ms <= now || park.model != self.model_name() {
+            return;
+        }
+        let Some((preset, creds)) = self.usage_door() else {
+            return;
+        };
+        let Some(url) = letibot_provider::usage::url(preset, &creds) else {
+            return;
+        };
+        let Some(windows) = letibot_provider::usage_poll::fetch(&url, &creds) else {
+            return;
+        };
+        if !super::usage::has_room(&windows) {
+            return;
+        }
+        if let Some(park) = self.limit_park.as_mut() {
+            park.until_ms = now;
+        }
     }
 
     /// The status row's own words for a limit, or `None` when nothing is limited: `paused until
