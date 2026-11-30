@@ -401,6 +401,9 @@ fn probe(args: &Args) -> i32 {
 fn replay(args: &Args, cfg: RenderConfig) {
     let mut app = App::new(cfg);
     app.load_prefs();
+    // The same warming a live head does: a replay a person reads is a head with a loop too.
+    app.preload_layers.set(!args.no_tty);
+    app.warm_plugin_layers();
     let envelopes: Vec<Envelope> = if args.demo {
         testing::recorded_session()
             .into_iter()
@@ -931,6 +934,9 @@ fn live(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let mut app = App::new(cfg);
     app.load_prefs();
+    // A head with a loop warms its plugin layers from its first tick, so the session list is
+    // compiled before anybody opens it. One frame to a pipe has no later frame to warm for.
+    app.preload_layers.set(!args.no_tty);
     if let Some(reader) = fleet {
         app.set_fleet_reader(reader);
     }
@@ -1033,6 +1039,9 @@ fn live(
     app.set_daemon_pid(link.daemon_pid());
 
     app.apply(hello);
+    // And the plugin layers are asked for now, for the folder the head has just learned it is in:
+    // the panes' layers are two wasm compiles, and the first `ctrl-s` must not be what starts them.
+    app.warm_plugin_layers();
     // After the `Hello`, so the head knows what the daemon holds before it asks for
     // something else - a resume of a session that is already live is then a switch
     // rather than a round trip through the store.

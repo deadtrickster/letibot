@@ -10,7 +10,7 @@ use std::time::Duration;
 
 /// A head with one session of the operator's, and nothing on its stack yet. This file's head is
 /// the one that does NOT build where it stands: the thread is what these two tests are about.
-fn a_head_with_a_session() -> App {
+pub(super) fn a_head_with_a_session() -> App {
     let mut a = app();
     a.host_inline.set(false);
     a.apply(hello(
@@ -32,11 +32,13 @@ fn the_head_draws_one_line_before_the_host_is_built() {
     *a.host_build.get_mut() = Some(HostBuild {
         workspace: workspace.clone(),
         settled: rx,
+        rest: None,
+        asked_at: std::time::Instant::now(),
     });
 
     let first = a.picker_lines(100).join("\n");
     assert!(
-        first.contains(letibot_plugin::sessions::BUILDING),
+        first.contains(letibot_plugin::sessions::LOADING),
         "the first frame says the list is being built:\n{first}"
     );
     assert!(
@@ -72,7 +74,7 @@ fn the_head_draws_one_line_before_the_host_is_built() {
         "which names the session:\n{second}"
     );
     assert!(
-        !second.contains(letibot_plugin::sessions::BUILDING),
+        !second.contains(letibot_plugin::sessions::LOADING),
         "and no longer says it is building:\n{second}"
     );
 }

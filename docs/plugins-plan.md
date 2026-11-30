@@ -848,8 +848,10 @@ of FEEDS rather than one sessions-shaped input, with the acts declared beside th
 
 Three decisions a reader should see. The session list's pane is answered by the HEAD, not the daemon, because
 the list is the way out of a broken session. And the built-in `sessions` layer is the ONE drawing: the head
-keeps no tree of its own, and while its stack is being built it says so in one line
-(`letibot_plugin::sessions::BUILDING`) rather than drawing a list that then changes shape. A binary whose own
+keeps no tree of its own, and while its layer is still compiling it says so in one line, with how long
+(`letibot_plugin::sessions::LOADING`) rather than drawing a list that then changes shape. The stack is built on a
+thread of its own, the two pane layers first and the rest of the table after, and a head with a loop asks for it when it
+opens (`App::warm_plugin_layers`), so the first `ctrl-s` usually finds the list compiled. A binary whose own
 layer is broken says that too, by name. And a built-in is a layer, so a project's `sessions` may `mask` the hook
 as any layer may; a built-in whose manifest declares `[[tools]]` is also installed into the daemon's stack,
 because `tool_` is a hook only the daemon dispatches.
