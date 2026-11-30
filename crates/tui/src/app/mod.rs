@@ -39,8 +39,8 @@ pub(crate) struct BoxTopLabels {
 pub(crate) struct BoxTopHits {
     /// The screen row the edge sat on, counting the header when the frame drew one.
     pub(crate) row: usize,
-    /// The `N subagent(s) running` label, or `K queued` when nothing runs and a child is parked; `None`
-    /// when the frame drew neither.
+    /// The subagent facts as one label - `N subagent(s) running`, the `K subagent(s) queued` beside it, or the
+    /// parked count alone - or `None` when the frame drew none of them.
     pub(crate) subagents: Option<(usize, usize)>,
     /// The `N job(s) running · M to a file` label, the tail included: it names no pane.
     pub(crate) jobs: Option<(usize, usize)>,
