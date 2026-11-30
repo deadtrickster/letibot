@@ -637,8 +637,8 @@ fn a_feed_the_host_cut_says_how_many_are_not_shown() {
     assert_eq!(drawn.last().expect("the list is not empty").id, "");
     assert_eq!(
         drawn.last().expect("a last row").cells[0].text,
-        "42 more sessions not shown — the list carries 250 at a time",
-        "the number is the feed's, and the cap is the SDK's"
+        "42 more sessions not shown",
+        "the number is the feed's, and what the list carries is the host's"
     );
     // And a feed that was not cut says nothing about it - not a row with a zero on it.
     assert_eq!(

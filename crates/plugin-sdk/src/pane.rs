@@ -20,13 +20,21 @@ pub const SESSION_FEED_ROWS: usize = 250;
 /// Cut `rows` to [`SESSION_FEED_ROWS`], keeping the ones a person is in, then the ones that moved
 /// last. `key` is `(wanted regardless, last moved ms)`; the order of what is kept is unchanged.
 pub fn cap_session_rows<T>(rows: Vec<T>, key: impl Fn(&T) -> (bool, u64)) -> Vec<T> {
-    if rows.len() <= SESSION_FEED_ROWS {
+    cap_rows(rows, SESSION_FEED_ROWS, key)
+}
+
+/// [`cap_session_rows`] for a host that has already spent part of the feed's budget on rows of its
+/// own: keep at most `most` of `rows`, by the same rule, in the same order. A host that cuts a feed
+/// in two groups - the sessions a person is in, and the ones put away - spends one allowance and
+/// must be able to say how much of it is left.
+pub fn cap_rows<T>(rows: Vec<T>, most: usize, key: impl Fn(&T) -> (bool, u64)) -> Vec<T> {
+    if rows.len() <= most {
         return rows;
     }
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(key(&rows[i])));
     let mut keep = vec![false; rows.len()];
-    for &i in order.iter().take(SESSION_FEED_ROWS) {
+    for &i in order.iter().take(most) {
         keep[i] = true;
     }
     rows.into_iter()
@@ -672,6 +680,25 @@ mod tests {
             Some(SESSION_FEED_ROWS as u32 + 49)
         );
         assert!(cap_session_rows(vec![1, 2], |_| (false, 0)).len() == 2);
+    }
+
+    /// [`cap_rows`] is the same rule under a bound the caller spends: a host cutting a feed in two
+    /// groups keeps the wanted rows of the low one and the newest of the high one, in order.
+    #[test]
+    fn a_cut_the_caller_bounds_spends_the_one_allowance_the_same_way() {
+        // The live half, all of its room spent: every one of them is wanted, the oldest included.
+        let live: Vec<(u32, bool, u64)> = vec![(0, true, 1), (1, true, 2), (2, true, 3)];
+        let kept = cap_rows(live, 3, |r| (r.1, r.2));
+        assert_eq!(kept.len(), 3);
+        // The put-away half, handed the ONE row the live list left: none of them is wanted, so the
+        // newest survives and the two older ones are what `more` counts.
+        let archived: Vec<(u32, bool, u64)> =
+            vec![(10, false, 100), (11, false, 300), (12, false, 200)];
+        let kept = cap_rows(archived, 1, |r| (r.1, r.2));
+        assert_eq!(kept, vec![(11, false, 300)]);
+        // Nothing is cut when the room is enough, and a room of none keeps none.
+        assert_eq!(cap_rows(vec![1, 2], 5, |_| (false, 0)), vec![1, 2]);
+        assert!(cap_rows(vec![1, 2], 0, |_| (false, 0)).is_empty());
     }
 
     #[test]

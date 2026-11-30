@@ -120,6 +120,18 @@ pub(crate) struct Host {
 /// reason: a stat per layer is free, and two seconds is the longest a person waits after saving.
 const POLL_MS: u64 = 2_000;
 
+/// The archived group's share of the feed, on top of [`letibot_plugin::pane::SESSION_FEED_ROWS`]:
+/// the two are ONE allowance, and what the live list does not spend, a put-away row may.
+///
+/// The guest is paid for by BYTES, not by rows: MEASURED at ~154 fuel a byte (250 rows, 119 658
+/// bytes, 18.4M of the hook's 50M). The archived group is the half of this feed that grows without
+/// end and it used to ride uncapped - this Mac's store holds 462 live sessions and **1708 archived
+/// ones**, so one ask was handed 1958 rows and 808 692 bytes, burned `fuel 50000000` in 30.7 ms and
+/// trapped with no answer at all. That is the empty session pane on a box with a long history: not a
+/// parse, not a wait, a budget. 350 rows of a real row (~600 bytes) is ~210 KB, ~32M, with room for
+/// the wall clock of a slow box.
+pub(crate) const ARCHIVED_FEED_ROWS: usize = 100;
+
 #[derive(Default)]
 struct Cached {
     /// `"<hook>\n<the input's JSON>"`: the hook is in the key because two panes can send identical
@@ -1202,7 +1214,6 @@ impl App {
                 s.moved_ms,
             )
         });
-        let more = total.saturating_sub(kept.len());
         // A fork hangs under the session it came from - and when that session is out of sight, the
         // archived group would hide the link. So the head puts a dim line for the source back in the
         // FIRST fork's project: one line per source, so two forks of one session hang under one line.
@@ -1226,6 +1237,27 @@ impl App {
                 ));
             }
         }
+        // The archived group is the half of this feed that grows without end, and it rides the same
+        // ask as the live list: a store with a long history has thousands of put-away sessions and
+        // no more live ones. It is cut against the SAME allowance, so one ask's cost does not follow
+        // the store's age - see [`ARCHIVED_FEED_ROWS`] for what an uncapped one costs.
+        let asked_archived: Vec<&SessionBrief> = self
+            .archived
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| hit.archived.get(*i).copied().unwrap_or(true))
+            .map(|(_, s)| s)
+            .collect();
+        let seen = asked_archived.len();
+        // What the live list and the fork sources have not spent. Rows a person put away are all
+        // wanted-or-not the same way - none of them is *here* - so the rule on them is recency.
+        let room = letibot_plugin::pane::SESSION_FEED_ROWS + ARCHIVED_FEED_ROWS;
+        let archived = letibot_plugin::pane::cap_rows(
+            asked_archived,
+            room.saturating_sub(kept.len() + sources.len()),
+            |s| (false, s.moved_ms),
+        );
+        let more = total.saturating_sub(kept.len()) + seen.saturating_sub(archived.len());
         let sessions: Vec<Value> = kept
             .into_iter()
             .map(|(i, s)| {
@@ -1273,15 +1305,11 @@ impl App {
                 })
             })
             .chain(
-                self.archived
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| hit.archived.get(*i).copied().unwrap_or(true))
-                    .map(|(_, s)| {
-                        // The rows put out of sight ride the same feed with a bucket of their own and no
-                        // project: the layer draws them flat under `archived`, and a project line for them
-                        // would be a tree of one group that is not a tree.
-                        json!({
+                archived.into_iter().map(|s| {
+                    // The rows put out of sight ride the same feed with a bucket of their own and no
+                    // project: the layer draws them flat under `archived`, and a project line for them
+                    // would be a tree of one group that is not a tree.
+                    json!({
                             "id": s.session_id,
                             "fork_of": s.forked_from,
                             "title": s.title,
@@ -1304,8 +1332,8 @@ impl App {
                             "project_name": "",
                             "bucket": sdk::ARCHIVED_BUCKET,
                             "system": null,
-                        })
-                    }),
+                    })
+                }),
             )
             // The lines a fork hangs under when its source is out of sight: dim, unnumbered, and in
             // the tree rather than in the archived group, so the nesting a person reads survives.

@@ -3,6 +3,7 @@
 //! above, and every test here stands a failure in and then presses the keys.
 
 use super::*;
+use crate::app::sessions_pane::{self, RanoLoader};
 use letibot_plugins::{Capability, Loader, Module, Stack};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -360,6 +361,62 @@ fn a_layer_that_spends_its_whole_budget_is_said_with_the_time() {
     assert!(said.contains("ran out of fuel/time ("), "{said}");
     assert!(said.contains("50000000"), "and the budget itself: {said}");
     std::fs::remove_dir_all(&tmp).ok();
+}
+
+/// The same sentence, built from a REAL spent budget: the binary's own `sessions` layer, handed the
+/// feed a box with a long history used to hand it (1958 rows - 462 live and 1708 put away, MEASURED on
+/// this Mac). The engine traps at `fuel 50000000` in ~30 ms, and what the person reads has to be the
+/// budget and the milliseconds - the same words the fake above draws in the pane.
+///
+/// This is also the one test that keeps the SENTENCE honest against the engine rather than against a
+/// fixture of it: `spent` needs `Module::fuel() >= Module::budget()` on a real rano module, which is
+/// the only witness a spent budget has (the trap text names no fuel).
+#[test]
+fn the_real_layer_spending_its_budget_is_said_with_its_milliseconds() {
+    let workspace = tempdir("spent-real");
+    let mut stack = Stack::discover(None, Some(workspace.as_path()), None, Arc::new(RanoLoader));
+    assert!(
+        letibot_builtins::install(&mut stack).is_empty(),
+        "the binary's own layers load"
+    );
+    let host = crate::app::sessions_pane::Host::with_stack(stack, workspace.clone());
+    let row = |i: usize| {
+        serde_json::json!({
+            "id": format!("s-{i:04}-aaaaaaaa"),
+            "title": format!("the habr article, part {i}, and what it cost"),
+            "slug": "x", "parent": null, "origin": "operator", "live": false,
+            "running": false, "heads": 0, "items": 0, "stored": 0,
+            "model": "qwen-3.8-flash-next", "workspace": "/home/dead/Projects/letibot",
+            "waits_on": 0, "nags_paused": false, "moved_ms": 1_000 + i,
+            "age": "1m", "project": "", "project_name": "",
+            "bucket": letibot_plugin::sessions::ARCHIVED_BUCKET, "system": null,
+        })
+    };
+    // 1958 rows is what the feed was before the archived group was cut; a put-away row is the light
+    // one, and at ~400 bytes a row the budget is gone well before the last of them.
+    let rows: Vec<serde_json::Value> = (0..1958).map(row).collect();
+    let input = letibot_plugin::pane::Input {
+        v: letibot_plugin::pane::V,
+        size: letibot_plugin::pane::Size { w: 100, h: 40 },
+        feeds: [(
+            String::from("sessions"),
+            serde_json::json!({"sessions": rows, "here": "s-0001-aaaaaaaa", "home": "/home/dead"}),
+        )]
+        .into_iter()
+        .collect(),
+        ..letibot_plugin::pane::Input::default()
+    };
+    let answered = host.ask(sessions_pane::HOOK, "the session list", &input);
+    assert!(answered.view.is_none(), "a spent budget answers nothing");
+    let owed = host
+        .why(sessions_pane::HOOK)
+        .expect("the pane owes the reason");
+    assert!(owed.contains("ran out of fuel/time ("), "{owed}");
+    assert!(owed.contains(" ms"), "and how long it took: {owed}");
+    assert!(owed.contains("50000000"), "and the budget it spent: {owed}");
+    let said = host.peek_problem().expect("and the notice line carries it");
+    assert!(said.contains("b-sessions"), "naming the layer: {said}");
+    std::fs::remove_dir_all(&workspace).ok();
 }
 
 /// The accusation is not permanent: a layer that answers a drawable view again pays its sentence back,

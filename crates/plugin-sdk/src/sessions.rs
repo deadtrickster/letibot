@@ -44,12 +44,14 @@ pub const ARCHIVED_BUCKET: &str = "archived";
 pub const ARCHIVED_KEY: &str = "groups/archived";
 
 /// The last line of a capped list: how many sessions the feed could not hold. A number a reader
-/// can act on is not the same fact as a list that silently stops.
+/// can act on is not the same fact as a list that silently stops. The count is the WHOLE feed's - the
+/// session a person is in and the ones put away are cut separately against ONE allowance - so the
+/// sentence does not also name how many rows the list carries: that arithmetic is the host's, and a
+/// number repeated here is a second copy of it.
 pub fn more(count: usize) -> String {
     format!(
-        "{count} more session{} not shown — the list carries {} at a time",
-        if count == 1 { "" } else { "s" },
-        crate::pane::SESSION_FEED_ROWS
+        "{count} more session{} not shown",
+        if count == 1 { "" } else { "s" }
     )
 }
 
