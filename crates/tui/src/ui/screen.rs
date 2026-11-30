@@ -778,11 +778,12 @@ impl App {
 /// follows the rule for a disclosure: it carries the act that ends it.
 pub const HOLD_MARKER: &str = "⏸ the view is held — ctrl-p follows again";
 
-/// One count label's columns in the drawn edge, in the row's own columns. The facts are rano's wording, joined
-/// and inlaid at the edge's right end, so this walks the spans rano built and finds the fact's boundaries around
-/// the `needle` it is known by, which makes the label the whole fact and its tail with it.
+/// One count label's columns in the drawn edge, in the row's own columns: the spans rano built, walked for the
+/// fact the `needle` knows and bounded by the ` · ` on either side of it. The facts one needle knows are one
+/// run, and the label is all of them, first column to last - one door, whichever of them is clicked.
 fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usize)> {
     let mut col = 0usize;
+    let mut label = None;
     for span in &line.spans {
         let text = span.content.as_str();
         if let Some(at) = text.find(needle) {
@@ -790,14 +791,16 @@ fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usiz
             let end = text[start..]
                 .find(" · ")
                 .map_or(text.len(), |next| start + next);
-            return Some((
-                col + visible_width(&text[..start]),
-                visible_width(&text[start..end]),
-            ));
+            let x = col + visible_width(&text[..start]);
+            let w = visible_width(&text[start..end]);
+            label = Some(match label {
+                Some((first, _)) => (first, x + w - first),
+                None => (x, w),
+            });
         }
         col += visible_width(text);
     }
-    None
+    label
 }
 
 /// Where a drawn row carries `words`, in the row's own columns, or `None` when this frame did not draw them
@@ -842,9 +845,9 @@ impl App {
         // beside it could have them instead. See `App::composer_frame`.
         line.style = rano::render::Style::of(self.composer_frame());
         let labels = BoxTopLabels {
-            // The running count is the label; with nothing running and a child parked, the parked count
-            // stands in for it, so the edge keeps its door to the pane while the session has live children.
-            subagents: box_top_label(&line, "subagent").or_else(|| box_top_label(&line, " queued")),
+            // Both subagent facts say `subagent`: the one needle is the running count, the parked count beside
+            // it or the parked count alone, so the edge keeps its door to the pane while children are live.
+            subagents: box_top_label(&line, "subagent"),
             jobs: box_top_label(&line, "job"),
             monitors: box_top_label(&line, "monitor"),
         };

@@ -1854,7 +1854,7 @@ fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
     assert!(!a.subagents[i].is_finished(), "{:?}", a.subagents[i]);
     let (row, _) = top_edge(&mut a);
     assert!(
-        row.contains("1 queued"),
+        row.contains("1 subagent queued"),
         "a queued child is this session's work, as its own fact: {row:?}"
     );
     assert!(
@@ -2032,7 +2032,7 @@ fn the_count_splits_the_running_children_from_the_parked_ones() {
         "the running count is not green beside a parked child: {split:?}"
     );
     assert!(
-        split.contains(&format!("{}1 queued{}", sgr::YELLOW, sgr::RESET)),
+        split.contains(&format!("{}1 subagent queued{}", sgr::YELLOW, sgr::RESET)),
         "a parked child is not its own fact: {split:?}"
     );
     assert_eq!(
@@ -2043,7 +2043,7 @@ fn the_count_splits_the_running_children_from_the_parked_ones() {
     the_labels_are_where_the_frame_recorded_them(
         &split,
         &hits,
-        "1 subagent running",
+        "1 subagent running · 1 subagent queued",
         "1 job running",
     );
 
@@ -2067,14 +2067,19 @@ fn the_count_splits_the_running_children_from_the_parked_ones() {
     )));
     let (parked, hits) = top_edge(&mut a);
     assert!(
-        parked.contains(&format!("{}1 queued{}", sgr::YELLOW, sgr::RESET)),
+        parked.contains(&format!("{}1 subagent queued{}", sgr::YELLOW, sgr::RESET)),
         "the parked count alone: {parked:?}"
     );
     assert!(
         !parked.contains("subagent running"),
         "a running count with nothing running: {parked:?}"
     );
-    the_labels_are_where_the_frame_recorded_them(&parked, &hits, "1 queued", "1 job running");
+    the_labels_are_where_the_frame_recorded_them(
+        &parked,
+        &hits,
+        "1 subagent queued",
+        "1 job running",
+    );
 
     // And it is the door the running count is: a click on it opens the pane.
     let (col, w) = hits
@@ -2117,8 +2122,51 @@ fn the_count_splits_the_running_children_from_the_parked_ones() {
     );
 }
 
-/// Five live children, two of them parked on the cap: `3 subagents running · 2 queued` - the running count
-/// green and ahead, the parked one yellow behind it - and the two are the live children there are. The job
+/// With one child running and one parked, the click target is the whole run of subagent facts - the running
+/// count, the ` · ` and the parked count - so a click on the parked half opens the pane as one on the running
+/// half does: the label is not the running count alone, with a half beside it that opens nothing.
+#[test]
+fn a_click_on_the_parked_count_beside_a_running_one_opens_the_pane() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(
+        1,
+        child_event("s-sub-1", "running", None),
+    )));
+    a.apply(ServerFrame::Event(env(
+        2,
+        child_event("s-sub-2", "queued", None),
+    )));
+    let (row, hits) = top_edge(&mut a);
+    let parked = crate::ui::screen::drawn_span(&row, "1 subagent queued")
+        .unwrap_or_else(|| panic!("the parked count is not drawn whole on the edge: {row:?}"));
+
+    a.key(Key::Click {
+        x: (parked.0 + parked.1 / 2) as u16,
+        y: hits.row as u16,
+    });
+    assert!(
+        a.is_open(Surface::Subagents),
+        "a click on the parked count opened nothing: the label is {:?}, the parked count at {parked:?} on {row:?}",
+        hits.subagents
+    );
+
+    // The label is the run: from the running count's first column to the parked count's last.
+    let running = crate::ui::screen::drawn_span(&row, "1 subagent running")
+        .unwrap_or_else(|| panic!("the running count is not drawn whole on the edge: {row:?}"));
+    assert_eq!(
+        hits.subagents,
+        Some((running.0, parked.0 + parked.1 - running.0)),
+        "the label is not the two facts as one run on {row:?}"
+    );
+}
+
+/// Five live children, two of them parked on the cap: `3 subagents running · 2 subagents queued` - the running
+/// count green and ahead, the parked one yellow behind it - and the two are the live children there are. The job
 /// beside them keeps its own fact and its look.
 #[test]
 fn five_live_children_are_three_running_and_two_queued_on_the_edge() {
@@ -2142,7 +2190,7 @@ fn five_live_children_are_three_running_and_two_queued_on_the_edge() {
     }
     let (row, hits) = top_edge(&mut a);
     let running = format!("{}3 subagents running{}", sgr::GREEN, sgr::RESET);
-    let queued = format!("{}2 queued{}", sgr::YELLOW, sgr::RESET);
+    let queued = format!("{}2 subagents queued{}", sgr::YELLOW, sgr::RESET);
     assert!(row.contains(&running), "three running, in green: {row:?}");
     assert!(row.contains(&queued), "two parked, in yellow: {row:?}");
     assert!(
@@ -2165,7 +2213,7 @@ fn five_live_children_are_three_running_and_two_queued_on_the_edge() {
     the_labels_are_where_the_frame_recorded_them(
         &row,
         &hits,
-        "3 subagents running",
+        "3 subagents running · 2 subagents queued",
         "1 job running",
     );
 }
@@ -2238,7 +2286,7 @@ fn a_running_childs_mark_is_green_and_a_queued_childs_mark_stays_yellow() {
     let (edge, _) = top_edge(&mut a);
     assert!(
         edge.contains(&format!("{}1 subagent running{}", sgr::GREEN, sgr::RESET))
-            && edge.contains(&format!("{}1 queued{}", sgr::YELLOW, sgr::RESET)),
+            && edge.contains(&format!("{}1 subagent queued{}", sgr::YELLOW, sgr::RESET)),
         "the count beside a parked child: {edge:?}"
     );
 }
