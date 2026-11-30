@@ -1484,6 +1484,7 @@ mod subagents;
 mod surfaces;
 mod taskcard;
 mod thinkindent;
+mod thinkrail;
 mod todo_layer;
 mod todos;
 mod tools;

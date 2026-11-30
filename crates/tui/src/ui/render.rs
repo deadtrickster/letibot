@@ -389,9 +389,9 @@ impl BlockCache {
         }
     }
 
-    /// Total lines for the document: the cached prefix plus a freshly rendered tail. Convenience
-    /// over [`BlockCache::split`] that copies the prefix, so it is for a one-shot render of a
-    /// finished document, not the per-frame path where that copy is O(accumulated output).
+    /// Total lines for the document: the cached prefix plus a freshly rendered tail, and no blank
+    /// row at the end (`split` hands both halves back that way). Convenience over `split` that
+    /// copies the prefix: for a one-shot render of a finished document, not the per-frame path.
     pub fn lines(
         &mut self,
         md: &IncrementalMarkdown,
@@ -401,15 +401,12 @@ impl BlockCache {
         let (stable, tail) = self.split(md, cfg, limit);
         let mut out = stable.to_vec();
         out.extend(tail.iter().cloned());
-        while out.last().is_some_and(|l| l.is_empty()) {
-            out.pop();
-        }
         out
     }
 
     /// The frozen prefix by reference and the live tail, rendered afresh when the document has
     /// moved. This is the per-frame form: the prefix grows without bound, and borrowing it keeps a
-    /// frame proportional to the tail and the window.
+    /// frame proportional to the tail and the window. Neither half ends in a blank row (`in_view`).
     pub fn split(
         &mut self,
         md: &IncrementalMarkdown,
@@ -448,7 +445,7 @@ impl BlockCache {
         self.drawn = Some((head.to_string(), raw.len()));
         let now = Some((md.lex_calls(), md.raw().len()));
         if self.tail_of == now {
-            return (&self.stable_rows, &self.tail_rows);
+            return self.in_view();
         }
         let (stable, tail) = self.view.split(md, cfg.width, &md_options(cfg, limit));
         // The view only ever appends to its prefix while the key holds; it starts again
@@ -458,11 +455,10 @@ impl BlockCache {
         }
         let decor = &self.decor;
         let row = |l: &Line| {
-            // The row between two blocks is the view's blank and carries no rail: the
-            // rail marks text, and a gap with a rail in it is a row of nothing.
-            if l.is_empty() {
-                String::new()
-            } else if !links && l.spans.iter().any(|s| s.style.link.is_some()) {
+            // The blank between two blocks is a line of the document too - a thought's paragraph
+            // gap - so it carries the rail like every other line; without it the gap read as the
+            // block ending there. The document's LAST blank is not content: `in_view` drops it.
+            if !links && l.spans.iter().any(|s| s.style.link.is_some()) {
                 let mut l = l.clone();
                 for s in &mut l.spans {
                     s.style.link = None;
@@ -476,7 +472,19 @@ impl BlockCache {
         self.stable_rows.extend(stable[have..].iter().map(row));
         self.tail_rows = tail.iter().map(row).collect();
         self.tail_of = now;
-        (&self.stable_rows, &self.tail_rows)
+        self.in_view()
+    }
+
+    /// The two halves as a frame draws them. The prefix ends with a blank row so the halves
+    /// concatenate, and when the tail is empty that blank is the document's LAST row: the view
+    /// stops before it, decorated or not - a decorated blank is no longer the empty string.
+    fn in_view(&self) -> (&[String], &[String]) {
+        let blank = self.decor.apply("");
+        let mut kept = self.stable_rows.len();
+        while self.tail_rows.is_empty() && kept > 0 && self.stable_rows[kept - 1] == blank {
+            kept -= 1;
+        }
+        (&self.stable_rows[..kept], &self.tail_rows)
     }
 
     /// Blocks handed to rano's renderer over this cache's life.
@@ -725,16 +733,8 @@ mod tests {
         assert_eq!(lines.len(), 1, "escapes must not consume width: {lines:?}");
     }
 
-    #[test]
-    fn a_decorated_cache_puts_the_rail_on_every_line_including_the_frozen_ones() {
-        let d = Decor {
-            prefix: "┃ ".into(),
-            open: String::new(),
-        };
-        let mut md = IncrementalMarkdown::new();
-        md.push("one paragraph\n\nanother paragraph\n\nand a third that is still open");
-        let mut cache = BlockCache::decorated(d);
-        let cfg = RenderConfig {
+    fn narrow() -> RenderConfig {
+        RenderConfig {
             width: 40,
             color: false,
             budget: Budget::default(),
@@ -743,12 +743,49 @@ mod tests {
             light: false,
             exact: false,
             images: false,
-        };
-        let lines = cache.lines(&md, &cfg, 40);
+        }
+    }
+
+    fn railed() -> Decor {
+        Decor {
+            prefix: "┃ ".into(),
+            open: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_decorated_cache_puts_the_rail_on_every_line_including_the_frozen_ones() {
+        let mut md = IncrementalMarkdown::new();
+        md.push("one paragraph\n\nanother paragraph\n\nand a third that is still open");
+        let mut cache = BlockCache::decorated(railed());
+        let lines = cache.lines(&md, &narrow(), 40);
         assert!(md.stable_count() > 0, "some of it must be frozen");
-        for l in lines.iter().filter(|l| !l.is_empty()) {
+        for l in &lines {
             assert!(l.starts_with("┃ "), "{l:?}");
         }
+        // The row between two blocks is a line of the document too - a thought's paragraph gap -
+        // so it carries the rail and nothing else: one per gap.
+        let gaps = lines.iter().filter(|l| l.as_str() == "┃ ").count();
+        assert_eq!(gaps, 2, "{lines:?}");
+    }
+
+    /// The prefix ends with a blank row so the halves concatenate, and when nothing is left in the
+    /// tail that blank is the document's LAST: dropped undecorated, so it is dropped decorated.
+    #[test]
+    fn a_decorated_cache_drops_the_documents_own_last_blank() {
+        let mut md = IncrementalMarkdown::with_max_unfrozen(24);
+        md.push(&format!("{}\n\n", "x".repeat(23)));
+        let mut cache = BlockCache::decorated(railed());
+        let lines = cache.lines(&md, &narrow(), 40);
+        assert!(md.stable_count() > 0, "the paragraph must have settled");
+        assert!(
+            md.tail().is_empty(),
+            "the blank after it must have nothing after it"
+        );
+        assert_eq!(lines, vec![format!("┃ {}", "x".repeat(23))], "{lines:?}");
+        let (stable, tail) = cache.split(&md, &narrow(), 40);
+        assert!(stable.last().is_some_and(|l| l.contains('x')), "{stable:?}");
+        assert!(tail.is_empty(), "{tail:?}");
     }
 
     #[test]
