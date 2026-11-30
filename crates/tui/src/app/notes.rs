@@ -28,6 +28,10 @@ impl App {
     /// take the input line's place, since a head that did left nowhere to see what you were typing for the rest of
     /// the session.
     pub(crate) fn say(&mut self, text: &str) {
+        #[cfg(test)]
+        {
+            self.said += 1;
+        }
         self.notice = Some(text.to_string());
         self.notice_until = Some(self.now_ms.saturating_add(NOTICE_MS));
     }

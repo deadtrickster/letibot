@@ -3,8 +3,11 @@
 //! reads the real clipboard; a test that wants a picture sets one on the fake.
 
 use super::*;
-use crate::app::attachments::{FakeClipboard, chip_text};
+use crate::app::attachments::{FakeClipboard, Read, chip_text};
 use letibot_sessionlog::protocol::AttachmentKind;
+
+/// How long a test gives the read a press started to answer: the real wait is under two seconds.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A directory of this test's own, named for the case so a rerun does not read the last one's
 /// files.
@@ -39,16 +42,18 @@ fn png_header_only() -> Vec<u8> {
 fn a_picture_with_clipboard(tag: &str) -> App {
     let mut a = app();
     a.set_attachments_dir(dir(tag));
-    a.set_clipboard(FakeClipboard(Ok(Some(png()))));
+    a.set_clipboard(FakeClipboard::one(Ok(Read::Png(png()))).shared());
     a
 }
 
 /// `cmd-v` takes the picture off the clipboard and puts a chip in the composer - the key of its own,
-/// because `ctrl-v` is the reader's window and one press cannot mean both.
+/// because `ctrl-v` is the reader's window and one press cannot mean both. The read lands when the
+/// loop collects it, which here is the test's own call.
 #[test]
 fn the_paste_key_takes_the_picture_off_the_clipboard() {
     let mut a = a_picture_with_clipboard("ctrl-v");
     a.key(Key::PasteImage);
+    assert!(a.clipboard_settled(SETTLED), "the press started no read");
     let input = a.input().to_string();
     assert!(
         input.starts_with("[image 1 · png · "),
@@ -72,6 +77,7 @@ fn the_paste_key_takes_the_picture_off_the_clipboard() {
 fn an_empty_paste_with_an_image_on_the_clipboard_makes_a_chip() {
     let mut a = a_picture_with_clipboard("empty-paste");
     a.key(Key::Paste(String::new()));
+    assert!(a.clipboard_settled(SETTLED), "the paste started no read");
     assert_eq!(a.chips.len(), 1, "{:?}", a.input());
     assert!(
         a.input().starts_with("[image 1 · png · "),
@@ -88,8 +94,9 @@ fn the_paste_key_with_a_png_header_attaches_nothing_and_says_so() {
     let mut a = app();
     let where_it_would_go = dir("header-only");
     a.set_attachments_dir(where_it_would_go.clone());
-    a.set_clipboard(FakeClipboard(Ok(Some(png_header_only()))));
+    a.set_clipboard(FakeClipboard::one(Ok(Read::Png(png_header_only()))).shared());
     a.key(Key::PasteImage);
+    assert!(a.clipboard_settled(SETTLED), "the press started no read");
     assert!(a.chips.is_empty(), "a header was chipped: {:?}", a.input());
     assert_eq!(a.input(), "", "something went into the composer");
     let said = a.notice.clone().unwrap_or_default();
@@ -146,6 +153,158 @@ fn ctrl_v_with_an_image_on_the_clipboard_still_opens_the_payload_window() {
         "ctrl-v attached a picture instead of opening the row: {:?}",
         a.input()
     );
+}
+
+/// ctrl-v with TEXT on the clipboard is the window it always was, and a press with the window open
+/// closes it. Neither press reads the clipboard: the key never did, and the read it never started
+/// cannot say anything later.
+#[test]
+fn ctrl_v_with_text_on_the_clipboard_opens_the_window_and_a_second_press_closes_it() {
+    let mut a = app();
+    a.set_clipboard(FakeClipboard::one(Ok(Read::Text)).shared());
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    let long: String = (0..40).map(|i| format!("line {i}\n")).collect();
+    bang_rows(&mut a, 2, "i1", "! cat the-log", &long);
+    a.screen(100, 30);
+    a.key(Key::CtrlV);
+    assert!(a.payload_sel.is_some(), "ctrl-v did not open the window");
+    assert!(a.clipboard_job.is_none(), "ctrl-v read the clipboard");
+    a.key(Key::CtrlV);
+    assert!(
+        a.payload_sel.is_none(),
+        "the press did not close the window"
+    );
+    assert!(
+        a.clipboard_job.is_none(),
+        "the closing press read the clipboard"
+    );
+    a.poll_clipboard();
+    assert_eq!(a.said, 0, "ctrl-v said something: {:?}", a.notice);
+    assert!(a.chips.is_empty(), "{:?}", a.input());
+}
+
+/// A picture that becomes readable 600 ms after the press - three reads with nothing on the
+/// clipboard, then the bytes - is attached by ONE press, which keeps asking until it is there.
+#[test]
+fn one_press_attaches_a_picture_that_becomes_readable_600ms_later() {
+    let mut a = app();
+    let where_it_goes = dir("late");
+    a.set_attachments_dir(where_it_goes.clone());
+    let clipboard = FakeClipboard::over(vec![
+        Ok(Read::Empty),
+        Ok(Read::Empty),
+        Ok(Read::Empty),
+        Ok(Read::Png(png())),
+    ])
+    .shared();
+    a.set_clipboard(std::sync::Arc::clone(&clipboard));
+    a.key(Key::PasteImage);
+    assert!(a.clipboard_settled(SETTLED), "the press started no read");
+    assert_eq!(
+        clipboard.reads(),
+        4,
+        "the press did not keep asking until the picture was there"
+    );
+    assert_eq!(a.chips.len(), 1, "nothing was attached: {:?}", a.input());
+    assert!(
+        a.input().starts_with("[image 1 · png · "),
+        "{:?}",
+        a.input()
+    );
+    assert_eq!(a.said, 1, "one sentence for one press: {:?}", a.notice);
+    assert!(
+        a.notice
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("attached [image 1"),
+        "{:?}",
+        a.notice
+    );
+    assert!(a.clipboard_job.is_none(), "the read was collected");
+    let _ = std::fs::remove_dir_all(&where_it_goes);
+}
+
+/// A clipboard with nothing this head can take, for the whole wait, gets exactly ONE sentence -
+/// naming what it held, so the next press is an informed one.
+#[test]
+fn a_clipboard_unreadable_for_the_whole_wait_gets_one_sentence_naming_it() {
+    let mut a = app();
+    a.set_attachments_dir(dir("unreadable"));
+    let clipboard = FakeClipboard::one(Ok(Read::Picture("public.jpeg-2000".into()))).shared();
+    a.set_clipboard(std::sync::Arc::clone(&clipboard));
+    a.key(Key::Paste(String::new()));
+    assert!(a.clipboard_settled(SETTLED), "the paste started no read");
+    assert!(a.chips.is_empty(), "{:?}", a.input());
+    assert_eq!(
+        a.said, 1,
+        "exactly one sentence for one press, and it was {:?}",
+        a.notice
+    );
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("public.jpeg-2000"),
+        "the sentence does not name what the clipboard held: {said}"
+    );
+    assert!(
+        clipboard.reads() >= 4,
+        "one read is not a wait: {} reads",
+        clipboard.reads()
+    );
+    // And the loop that collects it does not say it a second time.
+    for _ in 0..3 {
+        a.poll_clipboard();
+    }
+    assert_eq!(a.said, 1, "said again by the loop: {:?}", a.notice);
+    assert!(a.clipboard_job.is_none());
+}
+
+/// A second press while the first is still being answered is the same press: one read, one chip,
+/// one sentence - not a second reader against the same clipboard.
+#[test]
+fn a_second_press_while_the_first_is_being_answered_is_the_same_press() {
+    let mut a = app();
+    let where_it_goes = dir("twice");
+    a.set_attachments_dir(where_it_goes.clone());
+    let clipboard = FakeClipboard::one(Ok(Read::Png(png())))
+        .stalling(std::time::Duration::from_millis(300))
+        .shared();
+    a.set_clipboard(std::sync::Arc::clone(&clipboard));
+    a.key(Key::PasteImage);
+    a.key(Key::PasteImage);
+    assert!(a.clipboard_settled(SETTLED), "the press started no read");
+    assert_eq!(clipboard.reads(), 1, "two readers were started");
+    assert_eq!(a.chips.len(), 1, "{:?}", a.input());
+    assert_eq!(a.said, 1, "{:?}", a.notice);
+    let _ = std::fs::remove_dir_all(&where_it_goes);
+}
+
+/// Text on the clipboard is news from one door only. An empty bracketed paste is the terminal
+/// saying there is no text, so text found there is said; a `cmd-v` the terminal FORWARDED as a key
+/// keeps quiet, because the terminal's own paste is the answer there.
+#[test]
+fn text_on_the_clipboard_is_named_by_an_empty_paste_and_not_by_the_forwarded_key() {
+    let mut a = app();
+    a.set_clipboard(FakeClipboard::one(Ok(Read::Text)).shared());
+    a.key(Key::PasteImage);
+    assert!(a.clipboard_settled(SETTLED));
+    assert_eq!(
+        a.said, 0,
+        "the forwarded key spoke about text: {:?}",
+        a.notice
+    );
+    a.key(Key::Paste(String::new()));
+    assert!(a.clipboard_settled(SETTLED));
+    assert_eq!(
+        a.said, 1,
+        "the empty paste said nothing about the text it found: {:?}",
+        a.notice
+    );
+    assert!(
+        a.notice.as_deref().unwrap_or_default().contains("text"),
+        "{:?}",
+        a.notice
+    );
+    assert!(a.chips.is_empty());
 }
 
 /// A bracketed paste that is exactly a file path becomes a chip - the drag-and-drop door.

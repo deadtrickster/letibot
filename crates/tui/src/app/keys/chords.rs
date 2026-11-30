@@ -49,9 +49,10 @@ impl App {
             // reader asking for the newest result silently attached a screenshot instead - one press
             // standing for two acts, and the act nobody asked for made the paper trail.
             Key::PasteImage => {
-                // Silent when there is no picture: `cmd-v` on text is the terminal's own paste, and
-                // this key has already answered for it.
-                self.attach_from_clipboard();
+                // The read runs off the loop and lands when it answers (`App::poll_clipboard`). The
+                // door is named so that TEXT stays quiet here: `cmd-v` on text is the terminal's own
+                // paste, and this key has already answered for it.
+                self.ask_clipboard(crate::app::attachments::Ask::Key);
                 return ControlFlow::Break(None);
             }
             Key::CtrlL => {
