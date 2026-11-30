@@ -61,25 +61,45 @@ impl Read {
         if has(&["file-url", "filenamespboardtype"]) {
             return Read::File;
         }
-        let pictures: Vec<&str> = types
+        let pictures: Vec<&str> = types.iter().filter(|t| is_picture(t)).copied().collect();
+        if pictures.is_empty() {
+            return Read::Other(types.join(", "));
+        }
+        // The UTI when there is one: the legacy name beside it is a sentence, with spaces.
+        let utis: Vec<&str> = pictures
             .iter()
-            .filter(|t| {
-                let t = t.to_ascii_lowercase();
-                [
-                    "png", "tiff", "jpeg", "jp2", "heic", "heif", "gif", "bmp", "webp", "avif",
-                    "icns",
-                ]
-                .iter()
-                .any(|w| t.contains(w))
-            })
+            .filter(|t| !t.contains(' '))
             .copied()
             .collect();
-        if pictures.is_empty() {
-            Read::Other(types.join(", "))
-        } else {
+        if utis.is_empty() {
             Read::Picture(pictures.join(", "))
+        } else {
+            Read::Picture(utis.join(", "))
         }
     }
+
+    /// The one sentence for a press that found this instead of a picture.
+    fn said(&self) -> Option<String> {
+        Some(match self {
+            Read::Png(_) => return None,
+            Read::Text => "the clipboard holds text, not a picture — nothing was pasted".to_string(),
+            Read::File => "the clipboard holds a file, not a picture — paste its path instead (in Finder: Edit, Copy as Pathname)".to_string(),
+            Read::Picture(t) => format!("the clipboard holds a picture as {t}, which this head cannot read — save it as PNG and paste the file's path instead"),
+            Read::Empty => "the clipboard is empty — nothing was pasted".to_string(),
+            Read::Other(t) => format!("the clipboard holds {t}, not a picture — nothing was pasted"),
+        })
+    }
+}
+
+/// Whether a declared type is a picture's - by word, since a UTI and the legacy name beside it
+/// both count.
+fn is_picture(t: &str) -> bool {
+    let t = t.to_ascii_lowercase();
+    [
+        "png", "tiff", "jpeg", "jp2", "heic", "heif", "gif", "bmp", "webp", "avif", "icns",
+    ]
+    .iter()
+    .any(|w| t.contains(w))
 }
 
 /// What the terminal's clipboard holds as far as this head is concerned. `Err` is *the reader could
@@ -122,85 +142,63 @@ pub(crate) fn default_clipboard() -> std::sync::Arc<dyn Clipboard> {
     }
 }
 
-/// macOS: the two types a picture is put on the clipboard as - `PNGf` from a screenshot, `TIFF` from
-/// Preview or Safari - and a head asking for one would work on half the copies this box makes.
-/// `sips` converts, because this tree reaches for system tools rather than linking a decoder.
-///
-/// The intermediate is written where the caller says: the files are named after this PROCESS, so a
-/// head a test built would write the operator's own path. Nothing in a test build may name that
-/// directory; see [`attachments_dir`].
+/// The flavours a picture is taken as, in the order they are asked for: PNG as it is, then the
+/// ones `sips` converts - TIFF from Preview or Safari, and the rest. `type=extension`: the
+/// extension is what the flavour is written as, and `sips` reads by it.
+#[cfg(target_os = "macos")]
+const WANTED: &[&str] = &[
+    "public.png=png",
+    "public.tiff=tiff",
+    "public.jpeg=jpg",
+    "public.heic=heic",
+    "com.compuserve.gif=gif",
+    "com.microsoft.bmp=bmp",
+];
+
+/// The one program that reads the pasteboard: `argv[0]` is [`WANTED`] joined, `argv[1]` the path
+/// stem to write under. It answers `data:<type> <path>` for the first flavour that is there, or
+/// `types:<list>` with none of them. JavaScript for Automation and not AppleScript's `the
+/// clipboard`: that command coerces the picture into every standard type before answering, and
+/// this asks for the one type.
+#[cfg(target_os = "macos")]
+const CLIPBOARD_JS: &str = r#"function run(argv) {
+	ObjC.import("AppKit");
+	var pb = $.NSPasteboard.generalPasteboard;
+	var wanted = argv[0].split(",");
+	for (var i = 0; i < wanted.length; i++) {
+		var pair = wanted[i].split("=");
+		var d = pb.dataForType($(pair[0]));
+		if (!d.isNil()) {
+			var path = argv[1] + "." + pair[1];
+			return d.writeToFileAtomically($(path), true) ? "data:" + pair[0] + " " + path : "nowhere:" + path;
+		}
+	}
+	return "types:" + ObjC.unwrap(pb.types.componentsJoinedByString($(",")));
+}"#;
+
+/// Numbers the intermediates, so two reads never share a name.
+#[cfg(target_os = "macos")]
+static INTERMEDIATES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// macOS: the pasteboard by [`CLIPBOARD_JS`]. The intermediate is written under the directory the
+/// caller names - a test build's own, never the operator's ([`attachments_dir`]).
 #[cfg(target_os = "macos")]
 #[cfg_attr(test, allow(dead_code))]
 fn macos_image_in(dir: &Path) -> Result<Read, String> {
-    if let Some(png) = applescript_data("«class PNGf»")? {
-        return Ok(Read::Png(png));
-    }
-    let Some(tiff) = applescript_data("«class TIFF»")? else {
-        return Ok(Read::Empty);
-    };
-    // A scratch path of this head's own, so two pastes in one session cannot cross and the
-    // intermediate is not left in `/tmp`.
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("nowhere to put the picture ({}): {e}", dir.display()))?;
-    let stamp = std::process::id();
-    let tiff_path = dir.join(format!("clipboard-{stamp}.tiff"));
-    let png_path = dir.join(format!("clipboard-{stamp}.png"));
-    std::fs::write(&tiff_path, &tiff).map_err(|e| {
-        format!(
-            "the picture could not be written to {}: {e}",
-            tiff_path.display()
-        )
-    })?;
-    let converted = Command::new("sips")
-        .args(["-s", "format", "png"])
-        .arg(&tiff_path)
-        .arg("--out")
-        .arg(&png_path)
-        .output();
-    let out = std::fs::read(&png_path).ok();
-    let _ = std::fs::remove_file(&tiff_path);
-    match converted {
-        Ok(o) if !o.status.success() => Err(format!(
-            "the clipboard holds a TIFF and `sips` could not convert it: {}",
-            String::from_utf8_lossy(&o.stderr).trim()
-        )),
-        _ => Ok(out.map(Read::Png).unwrap_or(Read::Empty)),
-    }
-}
-
-/// Linux: `wl-paste` on Wayland, `xclip` on X11, and a sentence naming what to install when
-/// neither is there - the only useful answer a head can give on a box that has neither.
-#[cfg(not(target_os = "macos"))]
-#[cfg_attr(test, allow(dead_code))]
-fn linux_image() -> Result<Read, String> {
-    for (program, args) in [
-        ("wl-paste", vec!["--type", "image/png", "--no-newline"]),
-        (
-            "xclip",
-            vec!["-selection", "clipboard", "-t", "image/png", "-o"],
-        ),
-    ] {
-        match run(program, &args) {
-            Ok(Some(bytes)) => return Ok(Read::Png(bytes)),
-            Ok(None) => continue,
-            Err(Missing::Tool) => continue,
-            Err(Missing::Other(e)) => return Err(e),
-        }
-    }
-    Err(
-        "no clipboard reader on this box: install `wl-clipboard` (wl-paste) for Wayland or \
-         `xclip` for X11, then paste again"
-            .to_string(),
-    )
-}
-
-/// macOS: `osascript -e 'the clipboard as «class PNGf»'` answers `«data PNGf89504E47…»`, or the
-/// string `missing value` when the clipboard holds no picture of that type.
-#[cfg(target_os = "macos")]
-#[cfg_attr(test, allow(dead_code))]
-fn applescript_data(class: &str) -> Result<Option<Vec<u8>>, String> {
+    let stem = dir.join(format!(
+        "clipboard-{}-{}",
+        std::process::id(),
+        INTERMEDIATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let mut cmd = Command::new("osascript");
-    cmd.arg("-e").arg(format!("the clipboard as {class}"));
+    cmd.arg("-l")
+        .arg("JavaScript")
+        .arg("-e")
+        .arg(CLIPBOARD_JS)
+        .arg(WANTED.join(","))
+        .arg(&stem);
     let out = crate::gitfield::output_until(cmd, CLIPBOARD_DEADLINE).map_err(|e| match e {
         Some(e) if e.kind() == std::io::ErrorKind::NotFound => {
             "no `osascript` on this box, so the clipboard cannot be read — copy the file's \
@@ -215,25 +213,152 @@ fn applescript_data(class: &str) -> Result<Option<Vec<u8>>, String> {
         ),
     })?;
     if !out.status.success() {
-        // A refusal is not an empty clipboard: `missing value` with exit 0 means no picture, and a
-        // non-zero exit is `osascript` saying why it could not read. Answering `Ok(None)` to that
-        // made the two indistinguishable and said nothing at all.
-        if let Some(Missing::Other(why)) = refused(
-            &out,
-            &format!("`osascript` could not read the clipboard as {class}"),
-        ) {
-            return Err(why);
-        }
-        return Ok(None);
+        return Err(
+            match refused(&out, "`osascript` could not read the clipboard") {
+                Some(Missing::Other(why)) => why,
+                _ => "`osascript` could not read the clipboard, and said nothing".to_string(),
+            },
+        );
     }
-    Ok(parse_applescript_data(&String::from_utf8_lossy(
-        &out.stdout,
-    )))
+    match parse_clipboard_answer(&String::from_utf8_lossy(&out.stdout))? {
+        Answered::Data { kind, path } => {
+            if kind == "public.png" {
+                return read_png(&path);
+            }
+            convert(&path, &kind, &stem)
+        }
+        Answered::Types(types) => {
+            let names: Vec<&str> = types.iter().map(String::as_str).collect();
+            Ok(Read::of_types(&names))
+        }
+    }
+}
+
+/// The PNG the script wrote, as bytes; the file goes.
+#[cfg(target_os = "macos")]
+fn read_png(path: &Path) -> Result<Read, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("the picture could not be read from {}: {e}", path.display()))?;
+    let _ = std::fs::remove_file(path);
+    Ok(Read::Png(bytes))
+}
+
+/// `sips` turns the flavour `from` holds into a PNG beside it; both files go.
+#[cfg(target_os = "macos")]
+fn convert(from: &Path, kind: &str, stem: &Path) -> Result<Read, String> {
+    let png = PathBuf::from(format!("{}.png", stem.display()));
+    let mut cmd = Command::new("sips");
+    cmd.args(["-s", "format", "png"])
+        .arg(from)
+        .arg("--out")
+        .arg(&png);
+    let out = crate::gitfield::output_until(cmd, SIPS_DEADLINE).map_err(|e| match e {
+        Some(e) => format!("`sips` could not be started for the clipboard's {kind}: {e}"),
+        None => format!(
+            "`sips` did not convert the clipboard's {kind} within {}s",
+            SIPS_DEADLINE.as_secs()
+        ),
+    })?;
+    let _ = std::fs::remove_file(from);
+    if !out.status.success() {
+        return Err(format!(
+            "the clipboard holds a picture as {kind} and `sips` could not convert it: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    read_png(&png)
+}
+
+/// What [`CLIPBOARD_JS`] answered.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum Answered {
+    /// The flavour it wrote, and where.
+    Data { kind: String, path: PathBuf },
+    /// The types the clipboard declares, with none of the wanted ones there.
+    Types(Vec<String>),
+}
+
+/// The script's one line, read. Anything else is a refusal to say which.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_clipboard_answer(said: &str) -> Result<Answered, String> {
+    let said = said.trim();
+    let unknown = || format!("`osascript` answered `{said}`, which this head cannot read");
+    if let Some(rest) = said.strip_prefix("data:") {
+        let Some((kind, path)) = rest.split_once(' ') else {
+            return Err(unknown());
+        };
+        return Ok(Answered::Data {
+            kind: kind.to_string(),
+            path: PathBuf::from(path),
+        });
+    }
+    if let Some(types) = said.strip_prefix("types:") {
+        let types = types
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect();
+        return Ok(Answered::Types(types));
+    }
+    if let Some(path) = said.strip_prefix("nowhere:") {
+        return Err(format!(
+            "the picture could not be written to {path}: nowhere to put it"
+        ));
+    }
+    Err(unknown())
+}
+
+/// Linux: `wl-paste` on Wayland, `xclip` on X11. With no PNG, the types either one lists name
+/// what the clipboard holds instead; with neither installed, a sentence says what to install.
+#[cfg(not(target_os = "macos"))]
+#[cfg_attr(test, allow(dead_code))]
+fn linux_image() -> Result<Read, String> {
+    let readers: [(&str, &[&str]); 2] = [
+        ("wl-paste", &["--type", "image/png", "--no-newline"]),
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-o"],
+        ),
+    ];
+    let listings: [(&str, &[&str]); 2] = [
+        ("wl-paste", &["--list-types"]),
+        ("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"]),
+    ];
+    let mut ran = false;
+    for (program, args) in readers {
+        match run(program, args) {
+            Ok(Some(bytes)) => return Ok(Read::Png(bytes)),
+            Ok(None) => ran = true,
+            Err(Missing::Tool) => {}
+            Err(Missing::Other(e)) => return Err(e),
+        }
+    }
+    for (program, args) in listings {
+        match run(program, args) {
+            Ok(Some(out)) => {
+                let text = String::from_utf8_lossy(&out);
+                let types: Vec<&str> = text.split_whitespace().collect();
+                return Ok(Read::of_types(&types));
+            }
+            Ok(None) => {}
+            Err(Missing::Tool) => {}
+            Err(Missing::Other(e)) => return Err(e),
+        }
+    }
+    if ran {
+        return Ok(Read::Empty);
+    }
+    Err(
+        "no clipboard reader on this box: install `wl-clipboard` (wl-paste) for Wayland or \
+         `xclip` for X11, then paste again"
+            .to_string(),
+    )
 }
 
 /// A reader that ran and said why it failed - the answer between *install it* and *there is no
-/// picture*. A non-zero exit with a sentence is not an empty clipboard, and answering `Ok(None)` to
-/// it leaves the operator pressing the chord again; an empty stderr has no sentence to show.
+/// picture*. An empty stderr has no sentence to show.
 #[cfg(target_os = "macos")]
 fn refused(out: &std::process::Output, what: &str) -> Option<Missing> {
     if out.status.success() {
@@ -247,28 +372,6 @@ fn refused(out: &std::process::Output, what: &str) -> Option<Missing> {
     Some(Missing::Other(format!("{what}: {said}")))
 }
 
-/// `«data PNGf89504E47…»` as bytes, or `None` for anything else - `missing value`, an empty
-/// clipboard, a type this build does not ask for. Split from the subprocess so the parse is
-/// testable where there is no clipboard: the half that goes wrong is the hex.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn parse_applescript_data(out: &str) -> Option<Vec<u8>> {
-    let body = out.trim();
-    let body = body.strip_prefix("«data ")?;
-    let body = body.strip_suffix('»')?;
-    // The four-byte type tag, then hex.
-    let hex = body.get(4..)?;
-    if hex.is_empty() || hex.len() % 2 != 0 {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(hex.len() / 2);
-    let digits = hex.as_bytes();
-    for pair in digits.chunks(2) {
-        let s = std::str::from_utf8(pair).ok()?;
-        bytes.push(u8::from_str_radix(s, 16).ok()?);
-    }
-    Some(bytes)
-}
-
 /// A subprocess's stdout, with the two answers worth telling apart: [`Missing::Tool`] is *install
 /// it*, and `Ok(None)` from [`run`] is *it ran and had nothing*.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -279,9 +382,17 @@ enum Missing {
     Other(String),
 }
 
-/// How long a clipboard reader may take. It runs on the head's event loop, and a reader whose
-/// clipboard owner never answers would otherwise freeze the head, keys included.
-const CLIPBOARD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long one press keeps asking a clipboard that has no picture yet - a writer still putting
+/// the flavours up, a paste key that arrived first - before one sentence says what it held.
+const CLIPBOARD_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How the wait asks again.
+const CLIPBOARD_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+/// How long one reader (`osascript`) may take. It runs on its own thread, so this bounds a reader
+/// whose clipboard owner never answers and freezes nothing.
+const CLIPBOARD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+/// The same for `sips`, converting a flavour nothing else can take.
+#[cfg(target_os = "macos")]
+const SIPS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Run a program and take its stdout, or say which of the two failures it was.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -618,13 +729,28 @@ pub(crate) enum Answer {
     Refused(String),
 }
 
-/// Read the clipboard for the thread a press starts. Off the head's thread, because the read is a
-/// subprocess against the desktop and the loop must not wait on one.
+/// Read the clipboard for the thread a press starts, until there is a picture, the reader refuses,
+/// or [`CLIPBOARD_WAIT`] has passed. Off the head's thread, because the read is a subprocess against
+/// the desktop and the loop must not wait on one.
 fn wait_for(clipboard: &dyn Clipboard, dir: &Path) -> Answer {
-    match clipboard.read(dir) {
-        Ok(Read::Png(png)) => Answer::Picture(png),
-        Ok(found) => Answer::Nothing(found),
-        Err(why) => Answer::Refused(why),
+    wait_for_within(clipboard, dir, CLIPBOARD_WAIT, CLIPBOARD_POLL)
+}
+
+/// [`wait_for`] with the patience named, so a test does not sit through the real one.
+fn wait_for_within(
+    clipboard: &dyn Clipboard,
+    dir: &Path,
+    wait: std::time::Duration,
+    poll: std::time::Duration,
+) -> Answer {
+    let began = std::time::Instant::now();
+    loop {
+        match clipboard.read(dir) {
+            Ok(Read::Png(png)) => return Answer::Picture(png),
+            Err(why) => return Answer::Refused(why),
+            Ok(found) if began.elapsed() >= wait => return Answer::Nothing(found),
+            Ok(_) => std::thread::sleep(poll),
+        }
     }
 }
 
@@ -744,12 +870,18 @@ impl crate::app::App {
         true
     }
 
-    /// What one read came to.
-    fn clipboard_answered(&mut self, answer: Answer, _ask: Ask) {
+    /// What one read came to: the chip, the reader's refusal, or - once - what the clipboard held.
+    fn clipboard_answered(&mut self, answer: Answer, ask: Ask) {
         match answer {
             Answer::Picture(png) => self.attach_png(&png),
             Answer::Refused(why) => self.say(&why),
-            Answer::Nothing(_) => {}
+            // The forwarded key keeps quiet about text: the terminal's own paste answers there.
+            Answer::Nothing(Read::Text) if ask == Ask::Key => {}
+            Answer::Nothing(found) => {
+                if let Some(said) = found.said() {
+                    self.say(&said);
+                }
+            }
         }
     }
 
@@ -1075,19 +1207,117 @@ mod tests {
         assert_eq!(chip_text(2, &file), "[file 2 · report.csv · 12 KiB]");
     }
 
-    /// `osascript`'s answer as bytes, and every shape that is not one as `None` - measured
-    /// against the string the real one prints.
+    /// What the script answers, read: the flavour and its file, the types, and nothing else.
     #[test]
-    fn the_applescript_data_is_hex_between_the_guillemets() {
-        let out = "«data PNGf89504E470D0A1A0A»\n";
+    fn the_clipboard_scripts_answer_is_the_flavour_it_wrote_or_the_types_it_found() {
         assert_eq!(
-            parse_applescript_data(out),
-            Some(vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a])
+            parse_clipboard_answer("data:public.png /tmp/x/clipboard-1-0.png\n"),
+            Ok(Answered::Data {
+                kind: "public.png".to_string(),
+                path: PathBuf::from("/tmp/x/clipboard-1-0.png"),
+            })
         );
-        assert_eq!(parse_applescript_data("missing value\n"), None);
-        assert_eq!(parse_applescript_data(""), None);
-        assert_eq!(parse_applescript_data("«data PNGf»"), None);
-        assert_eq!(parse_applescript_data("«data PNGfXYZ»"), None);
+        assert_eq!(
+            parse_clipboard_answer("types:public.png, Apple PNG pasteboard type,"),
+            Ok(Answered::Types(vec![
+                "public.png".to_string(),
+                "Apple PNG pasteboard type".to_string()
+            ]))
+        );
+        assert_eq!(
+            parse_clipboard_answer("types:"),
+            Ok(Answered::Types(Vec::new()))
+        );
+        let nowhere = parse_clipboard_answer("nowhere:/tmp/x.png").unwrap_err();
+        assert!(nowhere.contains("/tmp/x.png"), "{nowhere}");
+        for odd in ["data:public.png", "", "missing value"] {
+            assert!(
+                parse_clipboard_answer(odd)
+                    .unwrap_err()
+                    .contains("cannot read"),
+                "{odd}"
+            );
+        }
+    }
+
+    /// The types a pasteboard declares, named - what it holds, in the words the sentence uses.
+    #[test]
+    fn the_types_a_pasteboard_declares_say_what_it_holds() {
+        assert_eq!(Read::of_types(&[]), Read::Empty);
+        assert_eq!(
+            Read::of_types(&["public.utf8-plain-text", "NSStringPboardType"]),
+            Read::Text
+        );
+        assert_eq!(Read::of_types(&["public.file-url"]), Read::File);
+        // A screenshot's four: the UTIs, without the legacy names beside them.
+        assert_eq!(
+            Read::of_types(&[
+                "public.png",
+                "Apple PNG pasteboard type",
+                "public.tiff",
+                "NeXT TIFF v5.0 pasteboard type",
+            ]),
+            Read::Picture("public.png, public.tiff".to_string())
+        );
+        assert_eq!(
+            Read::of_types(&["public.jpeg-2000"]),
+            Read::Picture("public.jpeg-2000".to_string())
+        );
+        assert_eq!(
+            Read::of_types(&["public.vcard"]),
+            Read::Other("public.vcard".to_string())
+        );
+        // And each has its one sentence, naming it.
+        for found in [
+            Read::Text,
+            Read::File,
+            Read::Empty,
+            Read::Picture("public.jpeg-2000".into()),
+            Read::Other("public.vcard".into()),
+        ] {
+            let said = found.said().expect("a sentence");
+            assert!(said.starts_with("the clipboard"), "{said}");
+        }
+        assert!(
+            Read::Picture("public.jpeg-2000".into())
+                .said()
+                .unwrap()
+                .contains("public.jpeg-2000")
+        );
+        assert!(Read::File.said().unwrap().contains("path"));
+        assert_eq!(Read::Png(Vec::new()).said(), None);
+    }
+
+    /// The wait asks until the picture is there, and says what it held once the patience is gone.
+    #[test]
+    fn the_wait_asks_until_the_picture_is_there_and_then_says_what_it_held() {
+        let d = dir("wait");
+        let tick = std::time::Duration::from_millis(1);
+        let late = FakeClipboard::over(vec![
+            Ok(Read::Empty),
+            Ok(Read::Empty),
+            Ok(Read::Empty),
+            Ok(Read::Png(png())),
+        ]);
+        assert_eq!(
+            wait_for_within(&late, &d, std::time::Duration::from_millis(600), tick),
+            Answer::Picture(png())
+        );
+        assert_eq!(late.reads(), 4, "three empty reads, then the picture");
+        let stubborn = FakeClipboard::one(Ok(Read::Picture("public.jpeg-2000".into())));
+        assert_eq!(
+            wait_for_within(&stubborn, &d, std::time::Duration::from_millis(50), tick),
+            Answer::Nothing(Read::Picture("public.jpeg-2000".into()))
+        );
+        assert!(stubborn.reads() >= 2, "one read is not a wait");
+        // A reader that could not be asked ends the wait at once.
+        let broken = FakeClipboard::one(Err("no `osascript` on this box".to_string()));
+        assert_eq!(
+            wait_for_within(&broken, &d, std::time::Duration::from_secs(10), tick),
+            Answer::Refused("no `osascript` on this box".to_string())
+        );
+        assert_eq!(broken.reads(), 1);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A refusal is not an empty clipboard. `osascript` exits non-zero when the automation permission
