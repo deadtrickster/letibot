@@ -1442,3 +1442,95 @@ fn native_copy_naming_a_hook_the_layer_does_not_answer_is_refused() {
     assert!(why.contains("native_copy"), "{why}");
     assert!(why.contains("nag_other"), "{why}");
 }
+
+// -----------------------------------------------------------------------------------------
+// Burning the budget: the one failure an engine reports in the same words as any trap
+// -----------------------------------------------------------------------------------------
+
+/// A module that answers a hook and burns whatever it likes, as an engine with a budget reports it.
+struct Burner {
+    why: String,
+    fuel: u64,
+    budget: Option<u64>,
+}
+
+impl Module for Burner {
+    fn hooks(&self) -> Vec<String> {
+        vec!["pane_x".to_string()]
+    }
+
+    fn call(&self, _hook: &str, _input: &str) -> Result<Option<String>, String> {
+        Err(self.why.clone())
+    }
+
+    fn fuel(&self) -> u64 {
+        self.fuel
+    }
+
+    fn budget(&self) -> Option<u64> {
+        self.budget
+    }
+}
+
+fn a_builtin_burning(fuel: u64, budget: Option<u64>) -> Resolved {
+    let t = TempDir::new("budget");
+    let mut s = stack(&t);
+    let manifest =
+        "name = \"x\"\npurpose = \"p\"\nhooks = [\"pane_x\"]\ncapabilities = []\ncontract = 1\n";
+    let parsed = Manifest::parse(manifest).expect("a manifest");
+    let layer = Layer {
+        id: String::new(),
+        scope: Scope::BuiltIn,
+        dir: PathBuf::new(),
+        manifest: parsed,
+        sha256: String::new(),
+        manifest_sha256: String::new(),
+        disabled: false,
+        trusted: true,
+        pin: None,
+    };
+    s.register_builtin_shared(
+        layer,
+        std::sync::Arc::new(Burner {
+            // rano's own words for a trap: no fuel, no budget, nothing a reader could act on.
+            why: "trapped: error while executing at wasm backtrace:\n    0:  0x1b626".to_string(),
+            fuel,
+            budget,
+        }),
+    );
+    s.call("pane_x", &json!({"v": 3}))
+}
+
+/// The fuel a failed call burned is the only witness that it ran out of budget: the engine's message
+/// is a trap like any other. Reached, and the resolution says so, with the layer's id and the budget,
+/// which is what a host builds *ran out of fuel/time* from.
+#[test]
+fn a_call_that_burns_its_whole_budget_is_recorded_as_spent() {
+    let r = a_builtin_burning(50_000_000, Some(50_000_000));
+    assert_eq!(r.answer, None, "nothing answered: {r:?}");
+    assert_eq!(
+        r.spent,
+        Some(("b-x".to_string(), 50_000_000)),
+        "the layer that ran out, and its budget"
+    );
+    assert_eq!(r.failures.len(), 1, "and the failure is still recorded");
+    assert!(
+        r.failures[0].why.contains("trapped"),
+        "in the engine's own words, which name no fuel: {}",
+        r.failures[0].why
+    );
+}
+
+/// The control: a trap that did NOT burn the whole budget is a trap, and nothing may say *ran out of
+/// fuel* about it - and a module with no budget at all cannot run out of one.
+#[test]
+fn a_trap_inside_the_budget_is_not_spent() {
+    let r = a_builtin_burning(1_000, Some(50_000_000));
+    assert_eq!(r.failures.len(), 1, "it trapped");
+    assert_eq!(r.spent, None, "and nobody may call that a spent budget");
+    let r = a_builtin_burning(1_000, None);
+    assert_eq!(
+        r.spent, None,
+        "an engine with no budget has nothing to spend"
+    );
+}

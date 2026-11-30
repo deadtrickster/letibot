@@ -181,6 +181,10 @@ impl Module for Shared {
     fn fuel(&self) -> u64 {
         self.0.fuel()
     }
+
+    fn budget(&self) -> Option<u64> {
+        self.0.budget()
+    }
 }
 
 /// A module, as the stack sees it. The `Plugin` this wraps is `Send + Sync`, which is what lets one
@@ -221,6 +225,13 @@ impl Module for RanoModule {
                 .copied()
                 .unwrap_or(0)
         })
+    }
+
+    /// rano's own budget, per call. A hook that burns all of it is the one failure this host can
+    /// name as *too much to chew* rather than as *it trapped*: the engine's error text is the same
+    /// for both.
+    fn budget(&self) -> Option<u64> {
+        Some(rano::plugin::HOOK_FUEL)
     }
 }
 

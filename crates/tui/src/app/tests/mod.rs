@@ -1472,6 +1472,7 @@ mod session_search;
 mod sessions_feed;
 mod sessions_list;
 mod sessions_override;
+mod sessions_scale;
 mod sessions_way_out;
 mod settings;
 mod sidebar;

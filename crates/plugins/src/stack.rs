@@ -132,6 +132,12 @@ pub struct Resolved {
     /// Set for a guard hook (`on_tool_call`) when a layer failed or the resolution gave up:
     /// the layer's id and why. The caller refuses the call; a failed guard never reads as a pass.
     pub refused: Option<(String, String)>,
+    /// The layer whose module burned the whole budget one call is allowed, and how much that was,
+    /// when the resolution ended that way. A spent budget is not a distinguishable trap: the engine
+    /// reports it as one with no word about fuel anywhere in it, so the only honest witness is
+    /// [`Module::fuel`] having reached [`Module::budget`] - and a caller that wants to say *ran out
+    /// of fuel* has to be told which layer did it.
+    pub spent: Option<(String, u64)>,
 }
 
 /// Hooks whose failure must stop what they guard rather than let it through. The gate's floor is
@@ -758,6 +764,7 @@ impl Stack {
             spent: false,
             closed: FAIL_CLOSED.contains(&hook),
             broke: None,
+            budget: None,
         };
         let (answer, by, refused) = match self.run(0, input, &mut walk) {
             Step::Answer { value, by } => (Some(value), Some(by), None),
@@ -769,6 +776,7 @@ impl Stack {
             by,
             failures: walk.failures,
             refused,
+            spent: walk.budget,
         }
     }
 
@@ -1156,6 +1164,15 @@ impl Stack {
             Ok(None) => return Step::Passed,
             Err(why) => {
                 walk.fail(layer, why);
+                // A module that failed having burned its whole budget did not trap: it was asked for
+                // more than one call may do. The engine's words cannot tell the two apart, so the
+                // fuel it reports is the witness, and it is read here because the next call on the
+                // same shared module overwrites it.
+                if let Some(budget) = module.budget()
+                    && module.fuel() >= budget
+                {
+                    walk.budget = Some((layer.id.clone(), budget));
+                }
                 return walk.step_after_failure();
             }
         };
@@ -1245,6 +1262,9 @@ struct Walk<'a> {
     closed: bool,
     /// The layer and reason of the last failure.
     broke: Option<(String, String)>,
+    /// The layer whose module burned its whole budget, and the budget it burned - see
+    /// [`Resolved::spent`].
+    budget: Option<(String, u64)>,
 }
 
 impl Walk<'_> {

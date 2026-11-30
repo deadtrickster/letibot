@@ -171,16 +171,19 @@ impl Host {
     }
 
     /// Queue a layer's failure with the sentence this caller wants read. The identity is the
-    /// failure's own - layer, hook, reason - so a pane asked on every frame says this once.
+    /// failure's own - layer, hook, reason - so a pane asked on every frame says this once. This
+    /// does NOT touch what a pane draws: a layer that failed may still have a drawing (the one below
+    /// it answered), and a pane row is only ever spent on a pane that has none.
     fn refuse(&self, failure: &letibot_plugins::Failure, said: String) {
-        self.refusals.push(Refusal::of(failure), said.clone());
-        self.owe(failure.hook.as_deref().unwrap_or_default(), said);
+        self.refusals.push(Refusal::of(failure), said);
     }
 
-    /// Keep a sentence for `hook`, so the pane it is about draws it: the queue says it once, and
-    /// this holds it while the layer keeps failing - a notice the reader scrolled away is not the
-    /// same fact as a pane that says nothing.
-    fn owe(&self, hook: &str, said: String) {
+    /// Keep a sentence for `hook`, so the pane it is about draws it. The one thing this slot means is
+    /// *this pane has no drawing, and here is why* - the queue says it once and this holds it while
+    /// the layer keeps failing, because a notice the reader scrolled away is not the same fact as a
+    /// pane that says nothing. Two writers and no others: [`Host::drawable`]'s nothing-answered arm,
+    /// and [`App::sessions_list`]'s two refusals of a view it cannot turn into a list.
+    pub(crate) fn owes(&self, hook: &str, said: String) {
         if let Ok(mut owing) = self.owing.lock() {
             owing.insert(hook.to_string(), said);
         }
@@ -552,7 +555,7 @@ impl Host {
         if let Ok(cache) = self.cache.lock()
             && cache.key == key
         {
-            let view = self.drawable(cache.answer.as_ref(), cache.by.as_deref(), hook, pane);
+            let view = self.drawable(cache.answer.as_ref(), cache.by.as_deref(), hook, pane, None);
             return Answered {
                 view,
                 answer: cache.answer.clone(),
@@ -565,7 +568,12 @@ impl Host {
         self.list_asked
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let value = serde_json::to_value(input).unwrap_or(Value::Null);
+        // One hook call's wall clock, for the one sentence a host can add that the layer cannot
+        // know: how long the layer took to fail. A budget that ran out is a duration before it is a
+        // number of instructions, and a person reading *ran out of fuel* asks *for how long*.
+        let started = std::time::Instant::now();
         let resolved = self.stack.call(hook, &value);
+        let took = started.elapsed();
         // Fail down, loudly: a layer that traps is skipped by the stack and
         // the one below answers; the sentence is kept for the person whose layer it was.
         let view = self.drawable(
@@ -573,6 +581,7 @@ impl Host {
             resolved.by.as_deref(),
             hook,
             pane,
+            Some((&resolved, took)),
         );
         if let Ok(mut cache) = self.cache.lock() {
             cache.key = key;
@@ -583,7 +592,12 @@ impl Host {
                 cache.size = Some((input.size.w, input.size.h));
             }
         }
-        if let Some(failure) = resolved.failures.first() {
+        // Said only when there IS an answer for the person to look at: a layer that failed and left
+        // the pane with nothing has already said its reason in the pane, and two sentences about one
+        // answer is a reader sent to two places.
+        if view.is_some()
+            && let Some(failure) = resolved.failures.first()
+        {
             self.refuse(
                 failure,
                 format!(
@@ -605,14 +619,38 @@ impl Host {
     /// fault. Dropping the answer here is therefore the one refusal that has no other voice, and a
     /// pane drawn from it looks exactly like a daemon with nothing in it - which is how an empty
     /// session list has twice been read as an empty daemon.
+    ///
+    /// `fresh` is the resolution this head has just made and how long it took; `None` is a cache
+    /// hit, which measured nothing and has no reason of its own to give.
     fn drawable(
         &self,
         answer: Option<&Value>,
         by: Option<&str>,
         hook: &str,
         pane: &str,
+        fresh: Option<(&letibot_plugins::Resolved, std::time::Duration)>,
     ) -> Option<pv::View> {
-        let answer = answer?;
+        let Some(answer) = answer else {
+            // Nothing to draw. A layer that failed owes the pane the reason it gave, in the pane's
+            // own row: *no layer answered* printed over a layer that said exactly what was wrong is
+            // the sentence that made an empty list read as an empty daemon.
+            if let Some((resolved, took)) = fresh
+                && let Some((layer, why)) = no_answer(pane, resolved, took)
+            {
+                // The identity is the FAULT, not the sentence: a spent budget's sentence carries how
+                // long the call took, and a queue keyed on that would say it again every time the
+                // millisecond moved.
+                let fault = match &resolved.spent {
+                    Some((_, fuel)) => format!("ran out of fuel/time on its {fuel} budget"),
+                    None => why.clone(),
+                };
+                let said = format!("{why}: {layer}");
+                self.refusals
+                    .push(Refusal::new(layer.as_str(), Some(hook), fault), said);
+                self.owes(hook, why);
+            }
+            return None;
+        };
         match serde_json::from_value::<pv::View>(answer.clone()) {
             Ok(view) => {
                 self.paid(hook);
@@ -629,7 +667,7 @@ impl Host {
                 let drawn = format!("the layer answered a shape this head will not draw: {why}");
                 self.refusals
                     .push(Refusal::new(layer, Some(hook), why.to_string()), said);
-                self.owe(hook, drawn);
+                self.owes(hook, drawn);
                 None
             }
         }
@@ -639,14 +677,19 @@ impl Host {
     /// A pane whose feed changes at its own pace (the chat, asked once per generation) or a hook
     /// that answers a keystroke (`complete_`) would spend the one-slot cache above on every frame.
     pub(crate) fn call(&self, hook: &str, pane: &str, input: &Value) -> Answered {
+        let started = std::time::Instant::now();
         let resolved = self.stack.call(hook, input);
+        let took = started.elapsed();
         let view = self.drawable(
             resolved.answer.as_ref(),
             resolved.by.as_deref(),
             hook,
             pane,
+            Some((&resolved, took)),
         );
-        if let Some(failure) = resolved.failures.first() {
+        if view.is_some()
+            && let Some(failure) = resolved.failures.first()
+        {
             self.refuse(
                 failure,
                 format!(
@@ -699,6 +742,13 @@ impl Host {
         self.list_asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// The fuel the layer `id` burned on its newest call - the number a pane's sentence about a
+    /// spent budget is made of, and the one a test asserts a ceiling on.
+    #[cfg(test)]
+    pub(crate) fn burned(&self, id: &str) -> Option<u64> {
+        self.stack.fuel(id)
+    }
+
     /// The size the last `pane_` ask was made for: `(w, h)`.
     #[cfg(test)]
     pub(crate) fn asked_size(&self) -> Option<(u32, u32)> {
@@ -706,11 +756,12 @@ impl Host {
     }
 
     /// Say why a row was drawn the head's way rather than a layer's: queued under the hook it
-    /// answered, so a frame that draws the row again does not say it again.
+    /// answered, so a frame that draws the row again does not say it again. A card layer's refusal
+    /// is not a pane with no list - the head's own readers draw the row - so nothing is owed to a
+    /// pane here.
     pub(crate) fn complain(&self, hook: &str, why: String) {
         self.refusals
-            .push(Refusal::new("", Some(hook), why.clone()), why.clone());
-        self.owe(hook, why);
+            .push(Refusal::new("", Some(hook), why.clone()), why);
     }
 
     /// The state a hook's layer answered with last time - per hook, because two panes share
@@ -748,6 +799,65 @@ fn install_builtins(stack: &mut Stack) -> Option<String> {
          answered by the head itself",
         failed.join("; ")
     ))
+}
+
+/// A view the layer answered and this head will not draw as a list: said on the notice line once,
+/// and KEPT for the pane - which otherwise has nothing to draw and would print *no layer answered*
+/// about a layer that answered.
+fn refuse_the_list(host: &Host, what: &str, why: &str) {
+    host.complain(HOOK, format!("the session list's layer {what}: {why}"));
+    host.owes(
+        HOOK,
+        format!("the session list's layer {what}: {}", one_line(why)),
+    );
+}
+
+/// The sentence a pane owes its reader when a hook answered nothing, and `None` when there is
+/// nothing to say - no layer claims the hook at all, which is what the pane's own *no layer
+/// answered* line means, or a layer masked it on purpose.
+///
+/// Two things it can say, and the first is the one no other door in the head can say: a module that
+/// burned the whole budget one call is allowed. The engine reports that as a trap, in the same words
+/// it reports any trap, and `Resolved::spent` is the only witness - so the sentence has to be built
+/// here, with the duration the caller measured, because that is what makes it actionable.
+fn no_answer(
+    pane: &str,
+    resolved: &letibot_plugins::Resolved,
+    took: std::time::Duration,
+) -> Option<(String, String)> {
+    let (layer, why) = match &resolved.spent {
+        Some((layer, fuel)) => (
+            layer.clone(),
+            format!(
+                "{pane}'s layer ran out of fuel/time ({} ms of its {fuel} fuel budget, \
+                 so it was not drawn)",
+                took.as_millis()
+            ),
+        ),
+        None => {
+            let failure = resolved.failures.first()?;
+            (
+                failure.layer.clone(),
+                format!(
+                    "{pane}'s layer could not draw it ({}), so it was not drawn",
+                    one_line(&failure.why)
+                ),
+            )
+        }
+    };
+    Some((layer, why))
+}
+
+/// A reason as ONE line: a module's trap arrives as a ten-line wasm backtrace, and both a pane's row
+/// and a notice are one line - the head of the reason is the half that names the fault.
+fn one_line(why: &str) -> String {
+    let first = why.lines().next().unwrap_or_default().trim();
+    let cut = trim_to(first, 120);
+    if cut == first {
+        cut
+    } else {
+        format!("{cut}…")
+    }
 }
 
 /// The layers that never reached a call, in one sentence: only the host that built the stack can
@@ -913,19 +1023,15 @@ impl App {
         let view = answered.view?;
         // The host's rules, and the acts the layer declared (C3).
         if let Err(why) = view.validate_for(&declared) {
-            host.complain(
-                HOOK,
-                format!("the session list's layer answered a view this head will not draw: {why}"),
-            );
+            refuse_the_list(host, "answered a view this head will not draw", &why);
             return None;
         }
         // A view with no tree is valid as a document and still not a list this pane can draw.
         let Some((mut rows, empty)) = tree_of(&view, &self.picker_folds, self.picker_sel) else {
-            host.complain(
-                HOOK,
-                "the session list's layer answered a view this head will not draw: it holds no \
-                 tree block"
-                    .to_string(),
+            refuse_the_list(
+                host,
+                "answered a view this head will not draw",
+                "it holds no tree block",
             );
             return None;
         };

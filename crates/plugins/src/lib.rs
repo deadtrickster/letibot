@@ -41,6 +41,15 @@ pub trait Module: Send + Sync {
 
     /// The fuel the last `call` burned - the gate's cost per hook.
     fn fuel(&self) -> u64;
+
+    /// The fuel one `call` may burn, when the engine has a budget at all. A call that fails having
+    /// burned this much ran out of it, and that is the only witness there is: the engine's own error
+    /// is a trap whose text names no fuel, so a host that reads the words says *it trapped* about a
+    /// layer that was merely given too much to chew. `None` is an engine with no budget (a table in
+    /// a test, an interpreter), where nothing can run out.
+    fn budget(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// How a module is compiled and admitted, so the engine is one dependency and not a design.

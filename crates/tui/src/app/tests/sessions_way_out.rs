@@ -197,8 +197,14 @@ fn a_broken_builtin_says_so_and_draws_no_second_list() {
 }
 
 /// A layer that answers something the host will not draw is no answer, and it is SAID: the pane
-/// draws the one line, and the sentence naming the view goes to the head's notice line. A refusal
-/// that hid behind a second drawing is exactly what this pane no longer has.
+/// draws the one line naming the refusal, and the whole sentence goes to the head's notice line. A
+/// refusal that hid behind a second drawing is exactly what this pane no longer has.
+///
+/// The pane's line is the REASON and not `sdk::UNANSWERED`: that line says *no layer answered, which
+/// is a defect*, and a layer that answered a document this head refused is not the same fact - the
+/// reader who filed the bug behind this row read *no layer answered* over a layer that had answered,
+/// and concluded the daemon had no sessions. The reason leads the row because a narrow pane cuts its
+/// end.
 #[test]
 fn an_answer_that_is_not_a_list_is_said_and_draws_no_second_list() {
     /// A layer that answers a document with no tree in it: a view, but not one this pane can use.
@@ -231,11 +237,14 @@ fn an_answer_that_is_not_a_list_is_said_and_draws_no_second_list() {
         stack, workspace,
     ));
     assert!(a.sessions_list(100, 40).is_none(), "no tree, so no list");
+    let drawn = a.picker_lines(100).join("\n");
     assert!(
-        a.picker_lines(100)
-            .iter()
-            .any(|l| l.contains(letibot_plugin::sessions::UNANSWERED)),
-        "and the pane says no layer answered"
+        drawn.contains("will not draw"),
+        "and the pane says why, in the pane: {drawn}"
+    );
+    assert!(
+        !drawn.contains(letibot_plugin::sessions::UNANSWERED),
+        "not the line that reads as a daemon with nothing in it: {drawn}"
     );
     let said = a
         .take_sessions_failure()
@@ -245,5 +254,110 @@ fn an_answer_that_is_not_a_list_is_said_and_draws_no_second_list() {
         "naming what the layer answered: {said}"
     );
     assert!(a.take_sessions_failure().is_none(), "and only once");
+    std::fs::remove_dir_all(&tmp).ok();
+}
+
+/// The answer that is not a pane at all - a JSON string where a view was expected - is the one refusal
+/// with no other voice: the stack parsed it, so no `Failure` names it, and the walk below finds nobody
+/// at fault. It is said in the pane and on the notice line, once.
+#[test]
+fn an_answer_that_is_not_a_pane_at_all_is_said_and_drawn() {
+    struct AString;
+    impl Module for AString {
+        fn hooks(&self) -> Vec<String> {
+            vec!["pane_sessions".to_string()]
+        }
+        fn call(&self, _hook: &str, _input: &str) -> Result<Option<String>, String> {
+            Ok(Some("\"a string, not a pane\"".to_string()))
+        }
+        fn fuel(&self) -> u64 {
+            0
+        }
+    }
+    struct Layers;
+    impl Loader for Layers {
+        fn load(&self, _wasm: &Path, _caps: &[Capability]) -> Result<Box<dyn Module>, String> {
+            Ok(Box::new(AString))
+        }
+    }
+    let tmp = tempdir("a-string");
+    project_layer(&tmp);
+    let stack = Stack::discover(None, Some(&tmp), None, Arc::new(Layers));
+    let mut a = a_head_with_two_sessions();
+    let workspace = a.workspace_path();
+    *a.sessions_host.get_mut() = Some(crate::app::sessions_pane::Host::with_stack(
+        stack, workspace,
+    ));
+    assert!(a.sessions_list(100, 40).is_none(), "a string is no list");
+    let drawn = a.picker_lines(100).join("\n");
+    assert!(
+        drawn.contains("will not draw"),
+        "and the pane says the layer's answer was not drawable: {drawn}"
+    );
+    let said = a
+        .take_sessions_failure()
+        .expect("a refused answer is news the person is owed");
+    assert!(said.contains("a string, not a pane"), "{said}");
+    assert!(a.take_sessions_failure().is_none(), "and only once");
+    std::fs::remove_dir_all(&tmp).ok();
+}
+
+/// A layer that burns the whole budget one call may have is not a layer that trapped, and the person
+/// is owed the difference: what ran out, and for how long. The engine's own error text names no fuel
+/// at all, because it is a wasm backtrace, the same words any trap arrives in; so the witness is
+/// `fuel()` having reached `budget()`, and the sentence is the head's to build.
+#[test]
+fn a_layer_that_spends_its_whole_budget_is_said_with_the_time() {
+    /// The budget, spent: `fuel()` at the cap, and the failure exactly as rano words it.
+    struct Spender;
+    impl Module for Spender {
+        fn hooks(&self) -> Vec<String> {
+            vec!["pane_sessions".to_string()]
+        }
+        fn call(&self, _hook: &str, _input: &str) -> Result<Option<String>, String> {
+            Err(
+                "trapped: error while executing at wasm backtrace:\n    0:  0x1b626 - \
+                 <unknown>!<wasm function 328>"
+                    .to_string(),
+            )
+        }
+        fn fuel(&self) -> u64 {
+            50_000_000
+        }
+        fn budget(&self) -> Option<u64> {
+            Some(50_000_000)
+        }
+    }
+    struct Layers;
+    impl Loader for Layers {
+        fn load(&self, _wasm: &Path, _caps: &[Capability]) -> Result<Box<dyn Module>, String> {
+            Ok(Box::new(Spender))
+        }
+    }
+    let tmp = tempdir("spent");
+    project_layer(&tmp);
+    let stack = Stack::discover(None, Some(&tmp), None, Arc::new(Layers));
+    let mut a = a_head_with_two_sessions();
+    let workspace = a.workspace_path();
+    *a.sessions_host.get_mut() = Some(crate::app::sessions_pane::Host::with_stack(
+        stack, workspace,
+    ));
+    assert!(a.sessions_list(100, 40).is_none(), "nothing answered");
+    let drawn = a.picker_lines(100).join("\n");
+    assert!(
+        drawn.contains("ran out of fuel/time ("),
+        "the pane names the budget it ran out of: {drawn}"
+    );
+    assert!(drawn.contains(" ms"), "and how long it took: {drawn}");
+    assert!(
+        !drawn.contains(letibot_plugin::sessions::UNANSWERED),
+        "not the generic line, which is what an empty pane was read through: {drawn}"
+    );
+    // The notice carries the whole sentence, the layer's id included: the pane is one row wide.
+    let said = a
+        .take_sessions_failure()
+        .expect("a spent budget is news the person is owed");
+    assert!(said.contains("ran out of fuel/time ("), "{said}");
+    assert!(said.contains("50000000"), "and the budget itself: {said}");
     std::fs::remove_dir_all(&tmp).ok();
 }

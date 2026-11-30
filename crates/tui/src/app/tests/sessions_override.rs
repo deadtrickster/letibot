@@ -150,6 +150,10 @@ fn a_projects_sessions_layer_renames_a_branch_and_hides_its_rows() {
 /// A project layer that names a verb it did not declare is refused, and the pane says so - the
 /// manifest is what a reviewer reads, and a view that reaches past it is not drawn. It is not
 /// quietly replaced by a second drawing either: the refusal is the whole answer.
+///
+/// And the pane says WHICH refusal: `sdk::UNANSWERED` used to be drawn here, which reads as *no layer
+/// answered, which is a defect* - false, and the reason the reader of this pane's bug report believed
+/// the daemon listed nothing.
 #[test]
 fn a_layer_that_uses_an_undeclared_act_is_refused_and_said() {
     let project = the_project_with_the_override();
@@ -178,8 +182,12 @@ fn a_layer_that_uses_an_undeclared_act_is_refused_and_said() {
     ));
     let text = a.picker_lines(100).join("\n");
     assert!(
-        text.contains(letibot_plugin::sessions::UNANSWERED),
-        "the pane says no layer answered:\n{text}"
+        text.contains("will not draw"),
+        "the pane says why it has no list:\n{text}"
+    );
+    assert!(
+        !text.contains(letibot_plugin::sessions::UNANSWERED),
+        "and not that no layer answered:\n{text}"
     );
     assert!(
         !text.contains("the harness's own (0)"),
