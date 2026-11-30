@@ -108,6 +108,10 @@ pub(crate) struct Host {
     /// scrolled it away discovers by reading source. Cleared when that hook answers a drawable
     /// view again, so a repaired layer is not left accused of its last answer.
     owing: Mutex<std::collections::BTreeMap<String, String>>,
+    /// [`App::head_older_sentence`] when this head is the older one, noted at every ask by the one
+    /// door a caller reaches this host through ([`App::plugin_host`]). An answer such a head cannot
+    /// read is its build's fault and not its layer's: [`Host::drawable`] says which the pane is owed.
+    older: Mutex<Option<String>>,
     /// The folder this host was built for; a head that moves to another one gets another stack.
     workspace: PathBuf,
     /// When this host next looks for a rebuilt layer, on the head's clock. The daemon's
@@ -193,8 +197,9 @@ impl Host {
     /// Keep a sentence for `hook`, so the pane it is about draws it. The one thing this slot means is
     /// *this pane has no drawing, and here is why* - the queue says it once and this holds it while
     /// the layer keeps failing, because a notice the reader scrolled away is not the same fact as a
-    /// pane that says nothing. Two writers and no others: [`Host::drawable`]'s nothing-answered arm,
-    /// and [`App::sessions_list`]'s two refusals of a view it cannot turn into a list.
+    /// pane that says nothing. Three writers and no others: [`Host::drawable`]'s two arms - nothing
+    /// answered, and an answer this head cannot read - and [`App::sessions_list`]'s two refusals of
+    /// a view it cannot turn into a list.
     pub(crate) fn owes(&self, hook: &str, said: String) {
         if let Ok(mut owing) = self.owing.lock() {
             owing.insert(hook.to_string(), said);
@@ -213,6 +218,20 @@ impl Host {
         if let Ok(mut owing) = self.owing.lock() {
             owing.remove(hook);
         }
+    }
+
+    /// Note whether this head is older than the daemon it is attached to: the sentence
+    /// [`App::head_older_sentence`] answers, or `None` for a head at its daemon's own build. Said
+    /// at every ask, because a head that attaches again may land on another build.
+    pub(crate) fn note_head_older(&self, said: Option<String>) {
+        if let Ok(mut older) = self.older.lock() {
+            *older = said;
+        }
+    }
+
+    /// The sentence for a head older than its daemon, when this head is one.
+    fn head_older(&self) -> Option<String> {
+        self.older.lock().ok().and_then(|older| older.clone())
     }
 
     /// What a layer owes the person, without taking it - the queue pane's refusal sentence reads it
@@ -379,6 +398,7 @@ impl Host {
             list_asked: std::sync::atomic::AtomicUsize::new(0),
             refusals,
             owing: Mutex::new(std::collections::BTreeMap::new()),
+            older: Mutex::new(None),
             workspace,
             next_poll: 0,
         }
@@ -424,6 +444,7 @@ impl Host {
             list_asked: std::sync::atomic::AtomicUsize::new(0),
             refusals,
             owing: Mutex::new(std::collections::BTreeMap::new()),
+            older: Mutex::new(None),
             workspace: workspace.to_path_buf(),
             next_poll: 0,
         }
@@ -632,6 +653,11 @@ impl Host {
     /// pane drawn from it looks exactly like a daemon with nothing in it - which is how an empty
     /// session list has twice been read as an empty daemon.
     ///
+    /// Which sentence is decided here, once, for every pane this host asks: a head older than its
+    /// daemon cannot read a newer build's document, and no layer is at fault for answering one, so
+    /// the pane is owed the BUILD's sentence and the layer is not named. A shape at the head's own
+    /// build is the layer's.
+    ///
     /// `fresh` is the resolution this head has just made and how long it took; `None` is a cache
     /// hit, which measured nothing and has no reason of its own to give.
     fn drawable(
@@ -669,6 +695,11 @@ impl Host {
                 Some(view)
             }
             Err(why) => {
+                // The build's sentence, and no layer named: the doc above.
+                if let Some(older) = self.head_older() {
+                    self.owes(hook, older);
+                    return None;
+                }
                 let layer = by.unwrap_or_default();
                 let said = format!(
                     "the plugin layer `{layer}` answered `{hook}` with something this head will \
@@ -930,6 +961,7 @@ impl App {
                 if self.host_inline.get() {
                     *self.sessions_host.borrow_mut() =
                         Some(Host::build(&self.session_id, &workspace));
+                    self.note_head_older();
                     return self.sessions_host.borrow();
                 }
             }
@@ -946,7 +978,18 @@ impl App {
             // reason this pane is a plugin at all. See [`Host::reload_if_due`].
             host.reload_if_due(self.now_ms);
         }
+        self.note_head_older();
         self.sessions_host.borrow()
+    }
+
+    /// Tell the seated host, if one is, whether this head is older than its daemon. Every ask is
+    /// told afresh, because a head that attaches again may land on another build - and which of
+    /// the two an unreadable answer blames is the host's one decision ([`Host::drawable`]).
+    fn note_head_older(&self) {
+        let older = self.head_older_sentence();
+        if let Some(host) = self.sessions_host.borrow_mut().as_mut() {
+            host.note_head_older(older);
+        }
     }
 
     /// Start this folder's stack on a thread of its own. A thread this process cannot start is not

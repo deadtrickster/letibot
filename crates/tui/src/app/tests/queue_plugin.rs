@@ -1206,3 +1206,70 @@ fn a_head_older_than_the_daemon_says_so_instead_of_blaming_the_layer() {
     );
     std::fs::remove_dir_all(&project).ok();
 }
+
+/// The other half of the one above: a layer at the head's OWN build that answers a shape this head
+/// cannot read is the layer's, and the pane says so - on every frame, not only the first, because
+/// the sentence is the pane's ([`crate::app::sessions_pane::Host::why`]) and not the notice
+/// queue's, which is empty the moment the notice line has said its copy. The layer is named there,
+/// once; the pane's row carries the reason.
+#[test]
+fn a_layer_at_the_heads_own_build_that_answers_an_undrawable_shape_is_blamed_on_every_frame() {
+    let seen = Seen::default();
+    let project = a_project("shape", &a_manifest("\"approve\""));
+    let mut stack = Stack::discover(
+        None,
+        Some(&project),
+        None,
+        Arc::new(ScriptedLoader {
+            seen: seen.clone(),
+            answer: Some("{\"title\":\"a queue\",\"panels\":\"not a list\"}".into()),
+        }),
+    );
+    let failed = letibot_builtins::install(&mut stack);
+    assert!(failed.is_empty(), "{failed:?}");
+
+    let mut a = a_head_with_a_queue();
+    // The daemon is this head's own build, so no build is older and nothing but the layer's
+    // answer can be at fault.
+    a.daemon_protocol = Some(letibot_sessionlog::protocol::PROTOCOL_VERSION);
+    let workspace = a.workspace_path();
+    *a.sessions_host.get_mut() = Some(crate::app::sessions_pane::Host::with_stack(
+        stack, workspace,
+    ));
+    assert!(
+        a.queue_plugin_view().is_none(),
+        "a shape is not a view, whatever the build"
+    );
+    let said = a
+        .take_sessions_failure()
+        .expect("the refusal is news the person is owed");
+    assert!(
+        said.contains(
+            "the plugin layer `p1` answered `pane_queue` with something this head will not draw"
+        ),
+        "the layer is named, on the notice line: {said}"
+    );
+    assert!(a.take_sessions_failure().is_none(), "and only once");
+    for frame in 1..=2 {
+        let screen = a.screen(160, 30).join("\n");
+        let Some(pane) = screen
+            .lines()
+            .find(|l| l.contains("the queue layer did not draw the pane"))
+        else {
+            panic!("the pane says why, on frame {frame}:\n{screen}");
+        };
+        assert!(
+            pane.contains("the layer answered a shape this head will not draw"),
+            "the shape is the layer's, on frame {frame}:\n{pane}"
+        );
+        assert!(
+            !pane.contains("its answer was not a pane this head can read"),
+            "and not the fallback the pane fell back to once the notice line had said its copy:\n{pane}"
+        );
+        assert!(
+            !screen.contains("this head is OLDER than the daemon"),
+            "a build that is not older is not blamed, on frame {frame}:\n{screen}"
+        );
+    }
+    std::fs::remove_dir_all(&project).ok();
+}

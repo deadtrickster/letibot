@@ -303,6 +303,65 @@ fn an_answer_that_is_not_a_pane_at_all_is_said_and_drawn() {
     std::fs::remove_dir_all(&tmp).ok();
 }
 
+/// A head older than its daemon cannot read a newer build's list either, and that is not its
+/// layer's fault: the pane names the build and the way out, and does not send the reader after a
+/// layer that answered a document a head from the daemon's install would draw. The same answer at
+/// the daemon's own build is the layer's, as the test above says.
+#[test]
+fn a_head_older_than_the_daemon_does_not_blame_the_sessions_layer_for_an_unreadable_answer() {
+    struct AString;
+    impl Module for AString {
+        fn hooks(&self) -> Vec<String> {
+            vec!["pane_sessions".to_string()]
+        }
+        fn call(&self, _hook: &str, _input: &str) -> Result<Option<String>, String> {
+            Ok(Some("\"a string, not a pane\"".to_string()))
+        }
+        fn fuel(&self) -> u64 {
+            0
+        }
+    }
+    struct Layers;
+    impl Loader for Layers {
+        fn load(&self, _wasm: &Path, _caps: &[Capability]) -> Result<Box<dyn Module>, String> {
+            Ok(Box::new(AString))
+        }
+    }
+    let tmp = tempdir("older-head");
+    project_layer(&tmp);
+    let stack = Stack::discover(None, Some(&tmp), None, Arc::new(Layers));
+    let mut a = a_head_with_two_sessions();
+    // The daemon attached is from a NEWER build: its `Hello` said so.
+    a.daemon_protocol = Some(letibot_sessionlog::protocol::PROTOCOL_VERSION + 1);
+    let workspace = a.workspace_path();
+    *a.sessions_host.get_mut() = Some(crate::app::sessions_pane::Host::with_stack(
+        stack, workspace,
+    ));
+    assert!(
+        a.sessions_list(100, 40).is_none(),
+        "a string is no list, whatever the build"
+    );
+    let drawn = a.picker_lines(100).join("\n");
+    assert!(
+        drawn.contains("this head is OLDER than the daemon"),
+        "the build is named, not the layer:\n{drawn}"
+    );
+    assert!(
+        !drawn.contains("will not draw"),
+        "and the layer is not accused:\n{drawn}"
+    );
+
+    let mut same = a;
+    same.daemon_protocol = Some(letibot_sessionlog::protocol::PROTOCOL_VERSION);
+    assert!(same.sessions_list(100, 40).is_none(), "and still no list");
+    let drawn = same.picker_lines(100).join("\n");
+    assert!(
+        drawn.contains("will not draw") && !drawn.contains("OLDER than the daemon"),
+        "at the daemon's own build the shape is the layer's:\n{drawn}"
+    );
+    std::fs::remove_dir_all(&tmp).ok();
+}
+
 /// A layer that burns the whole budget one call may have is not a layer that trapped, and the person
 /// is owed the difference: what ran out, and for how long. The engine's own error text names no fuel
 /// at all, because it is a wasm backtrace, the same words any trap arrives in; so the witness is

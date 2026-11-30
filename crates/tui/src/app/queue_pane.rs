@@ -413,15 +413,13 @@ impl App {
         let input = self.queue_input(host.state_of(HOOK));
         let answered = host.ask(HOOK, PANE, &input);
         let Some(view) = answered.view else {
-            let mut why = host
-                .peek_problem()
+            // The host's sentence for THIS hook leads - the build's or the layer's, `Host::drawable`
+            // decides - and it is the pane's on every frame, where the notice queue's copy is gone
+            // once the notice line has said it. Whatever else that queue holds comes next.
+            let why = host
+                .why(HOOK)
+                .or_else(|| host.peek_problem())
                 .unwrap_or_else(|| "its answer was not a pane this head can read".into());
-            // A newer daemon's answer is not a broken layer: it is a document this build cannot
-            // read, and saying "the layer did not draw" sends the operator after the wrong thing.
-            if let Some(older) = self.head_older_sentence() {
-                why.push_str("; ");
-                why.push_str(&older);
-            }
             return (None, Some(why));
         };
         host.remember(HOOK, view.state.clone());
