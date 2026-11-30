@@ -51,7 +51,7 @@ letibot-config-ref.workspace = true
 # **And the terminal** (`rano::term`): raw mode, the row-diffing painter, the input decoder,
 # the kitty graphics and OSC 8 protocols. rano reads the bytes into what was *pressed*; what a
 # key *means* stays here, in `app::key_of`.
-rano = { git = "https://github.com/deadtrickster/rano", rev = "fd5b46910bae0617b680c724ff6d52a25b2dcf19" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "6d206c3ab8e092653297536fd546502791aeafab" }
 # **The layer stack, the plugin SDK and the layers this binary carries** — for ONE pane: the
 # session list, whose policy is a plugin now (`docs/plugins-plan.md` §7 step 10,
 # `src/app/sessions_pane.rs`). The stack carries no engine, the SDK is serde, and `builtins` is the
