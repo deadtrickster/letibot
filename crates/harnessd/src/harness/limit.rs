@@ -302,6 +302,27 @@ impl Harness {
             .is_some_and(|r| r.at_ms <= now_ms)
     }
 
+    /// When the next limit clock falls due, from now: the park that resumes the parked turn, and
+    /// the switch back a limit owes. `None` when nothing is limited - the common case, which arms
+    /// no deadline. The one instant every reader of this harness waits on: a session the daemon
+    /// holds ([`crate::sessions::Sessions::next_idle_at`]) and a child's own thread alike.
+    pub fn limit_due_at(&self) -> Option<std::time::Instant> {
+        let clock = self.limit_now_ms();
+        let due = [self.limit_park_until(), self.limit_return_at()]
+            .into_iter()
+            .flatten()
+            .min()?;
+        Some(
+            std::time::Instant::now() + std::time::Duration::from_millis(due.saturating_sub(clock)),
+        )
+    }
+
+    /// Is a limit clock due now - the cheap question an idle loop asks before it takes up anything.
+    pub fn limit_due(&self) -> bool {
+        let now = self.limit_now_ms();
+        self.limit_park_due(now) || self.limit_return_due(now)
+    }
+
     /// Is this model limited, as of the clock? Kept per session: a model one session was refused
     /// on says nothing about another session's key.
     pub fn limited_until(&self, model: &str) -> Option<u64> {
@@ -599,6 +620,44 @@ impl Harness {
                 self.model_name()
             )),
         }
+    }
+
+    /// Take up what the limit clocks owe this session, in order: the parked turn - asked again at
+    /// the reset, or now on the model a switch chose - then the way back with the turn it owed, once.
+    /// One body for both threads that may drive a harness ([`crate::sessions::Sessions::resume_due_limits`],
+    /// and a child's own in `harness::serve_child_with`); `turn` is the caller's own `Door::Limit` door.
+    pub fn resume_due_limits_with(
+        &mut self,
+        mut turn: impl FnMut(&mut Harness, String) -> Option<Result<Reply, HarnessError>>,
+    ) -> usize {
+        let sid = self.cfg.session_id.clone();
+        let mut taken = 0;
+        if let Some(notice) = self.take_a_due_park() {
+            match turn(self, notice) {
+                Some(Ok(_)) => taken += 1,
+                Some(Err(e)) => eprintln!("  {sid} · the turn a limit parked -> {e}"),
+                None => {}
+            }
+        }
+        // And the way back, asked after the first turn ended: an answer spends the turn the move
+        // owed, so a park and an owed turn are never both taken up for one refusal.
+        if self.limit_return_due(self.limit_now_ms()) {
+            let owed = self.take_the_turn_a_limit_owed();
+            if let Some(said) = self.return_from_a_limit() {
+                self.hub().warn("limit_returned", said);
+                taken += 1;
+            }
+            if let Some(notice) = owed {
+                match turn(self, notice) {
+                    Some(Ok(_)) => taken += 1,
+                    Some(Err(e)) => eprintln!(
+                        "  {sid} · the turn a limit's move owed, taken up at the lift -> {e}"
+                    ),
+                    None => {}
+                }
+            }
+        }
+        taken
     }
 
     /// Write the limit state to the session row when it changed. A failed write is said and the
