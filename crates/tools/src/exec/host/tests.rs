@@ -252,10 +252,24 @@ fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
     liveness.scan(tree.as_ref(), window);
     std::thread::sleep(window + Duration::from_millis(80));
     liveness.scan(tree.as_ref(), window);
+    // The facts a red run needs, read at the moment of the question and not remembered from the
+    // fixture: this test is green on a Mac and was red 3 of 3 on a Linux gate host, with the
+    // fixture's own check green and the scan's end still arriving - so whatever differs is in one
+    // of these four readings, and the failure message carries all of them.
+    let remote_now = crate::exec::scope::remote_work_in(&scope);
+    let members_now = crate::exec::scope::members_pids(&scope);
+    let child_now = child.try_wait();
+    let read_now = crate::exec::procs::read(child.id()).map(|p| (p.cmdline, p.state));
     assert!(
         job.state().is_running(),
-        "a job whose ssh client is alive is at work, not dead: {}",
-        job.state().word()
+        "a job whose ssh client is alive is at work, not dead: {} — remote now {:?}, members {:?}, \
+         child {:?}, read {:?}, the job's scope is the fixture's {}",
+        job.state().word(),
+        remote_now,
+        members_now,
+        child_now,
+        read_now,
+        job.lifetime().scope.path == scope.path,
     );
     assert!(liveness.ended().is_empty(), "nothing was ended");
     // The control, which is the half that makes the rule mean something: the same job, the same
