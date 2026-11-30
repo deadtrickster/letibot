@@ -682,21 +682,24 @@ fn capabilities_of(dir: &Path) -> Option<Vec<String>> {
         .map(|m| m.capabilities.iter().map(|c| c.to_string()).collect())
 }
 
-/// A path as the book spells it: absolute where it can be, so a pin taken in the head and a layer
-/// discovered by the daemon are the same key.
+/// A path as the book spells it: absolute, and keyed by the tree's one rule (`letibot_paths::key`,
+/// what `letibot_tools::view` compares grants by), so a pin taken in the head and a layer discovered
+/// by the daemon are the same key.
 fn key_of(path: &Path) -> String {
-    std::fs::canonicalize(path)
-        .unwrap_or_else(|_| {
-            if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                std::env::current_dir()
-                    .map(|cwd| cwd.join(path))
-                    .unwrap_or_else(|_| path.to_path_buf())
-            }
-        })
-        .display()
-        .to_string()
+    // Absolute first, because the book's keys are compared by prefix. Then the shared rule, which
+    // canonicalises the deepest ancestor that EXISTS and joins the rest on: the book used to
+    // canonicalise the path itself, so a write that CREATES a file - a layer's `src/lib.rs`, which
+    // is not there until the write lands - was keyed by the literal spelling while the layer's own
+    // directory was keyed by the resolved one. On a Mac those are two spellings of one place
+    // (`/var/folders/...` and `/private/var/folders/...`), and `writes_for` missed the record.
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    letibot_paths::key(&absolute).display().to_string()
 }
 
 /// `(mtime, len)` - cheap enough to take on every poll, and enough to notice a rewrite of the same
