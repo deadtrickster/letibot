@@ -87,14 +87,13 @@ fn clauses(cells: &[char]) -> Vec<(usize, usize, Option<Show>)> {
     out
 }
 
-/// A row an open run leaves out, because the click asked for the other kind: the reasoning when it
-/// asked for the calls, the tool rows and empty assistant rows when it asked for the thinking. The
-/// rung ladder cannot express thinking without tools, so the lift plus this filter is what does.
+/// A row an open run leaves out because the click asked for the other kind: the reasoning when it
+/// asked for the calls alone. A thinking lift draws the calls too, each thought followed by the
+/// calls it announced - the transcript's own order. The empty assistant rows stay out either way.
 pub(crate) fn run_skips(only: Option<Show>, it: &letibot_sessionlog::view::SnapshotItem) -> bool {
     use letibot_transcript::TranscriptItem as T;
     match (only, it.item.as_ref()) {
         (Some(Show::Tools | Show::Edits), Some(T::Reasoning { .. })) => true,
-        (Some(Show::Thinking), Some(T::ToolResult { .. })) => true,
         (Some(Show::Thinking), Some(T::Assistant { text, .. })) => text.trim().is_empty(),
         _ => false,
     }
@@ -262,9 +261,9 @@ impl App {
                 return None;
             }
             return match self.newest_run_id() {
-                // A run with no thinking in it is not opened on the thinking: `run_skips` would drop
-                // its tool rows and draw nothing in their place. The honest answer is the sentence plus
-                // the way out, not a press that eats the screen.
+                // A run with no thinking in it is not opened on the thinking: `ctrl-r` is the
+                // thinking's key, and that run's calls are its own clause's. The honest answer is
+                // the sentence plus the way out, not a press that opens what it was not asked for.
                 Some(run) if self.run_holds_thinking(&run) => {
                     self.set_lift(Some(Show::Thinking), &run);
                     None

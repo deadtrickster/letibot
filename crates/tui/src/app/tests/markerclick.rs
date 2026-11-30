@@ -181,9 +181,136 @@ fn a_click_on_the_thinking_lines_opens_them() {
         "the thinking is open:\n{open}"
     );
     assert!(
-        !open.contains("CONTENTS-0"),
-        "and only the thinking:\n{open}"
+        open.contains("CONTENTS-0"),
+        "and the calls it announced are under it, not folded into the header:\n{open}"
     );
+}
+
+/// Two steps of one turn in the order the engine writes them: a thought, the calls it announced
+/// and their results, the next thought - at the rung that hides the working.
+fn two_steps() -> App {
+    let thought = |text: &str| TranscriptItem::Reasoning {
+        text: text.into(),
+        field: letibot_transcript::ReasoningField::ReasoningContent,
+        truncated: false,
+    };
+    let call = |id: &str, path: &str| letibot_transcript::ToolCall {
+        id: id.into(),
+        name: "read".into(),
+        arguments: format!("{{\"path\": \"{path}\"}}"),
+    };
+    let said = |text: &str, calls: Vec<letibot_transcript::ToolCall>| TranscriptItem::Assistant {
+        text: text.into(),
+        tool_calls: calls,
+        truncated: false,
+    };
+    let result = |call: &str| TranscriptItem::ToolResult {
+        call_id: call.into(),
+        name: "read".into(),
+        outcome: letibot_transcript::ToolOutcome::Ok,
+        payload: format!("RESULT-{call}"),
+        edits: Vec::new(),
+        origin: None,
+        media: None,
+        ran_ms: None,
+        decision: None,
+    };
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    shell_row(
+        &mut a,
+        1,
+        "s.0",
+        "reasoning",
+        thought("THOUGHT-A let me look at these two"),
+    );
+    shell_row(
+        &mut a,
+        3,
+        "s.1",
+        "assistant",
+        said("", vec![call("c0", "a.rs"), call("c1", "b.rs")]),
+    );
+    shell_row(&mut a, 5, "s.2", "tool_result", result("c0"));
+    shell_row(&mut a, 7, "s.3", "tool_result", result("c1"));
+    shell_row(
+        &mut a,
+        9,
+        "s.4",
+        "reasoning",
+        thought("THOUGHT-B now the third one"),
+    );
+    shell_row(
+        &mut a,
+        11,
+        "s.5",
+        "assistant",
+        said("", vec![call("c2", "c.rs")]),
+    );
+    shell_row(&mut a, 13, "s.6", "tool_result", result("c2"));
+    shell_row(
+        &mut a,
+        15,
+        "s.7",
+        "assistant",
+        said("all done.", Vec::new()),
+    );
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    a.invalidate_history();
+    a
+}
+
+/// A run lifted on its thinking draws the calls too, each thought followed by the calls it
+/// announced - the transcript's own order, which is the order the model worked in. A thought that
+/// ends "let me look here:" used to have the NEXT thought under it. Collapsed is one header still.
+#[test]
+fn a_thinking_lift_draws_each_thought_and_then_the_calls_it_announced() {
+    let mut a = two_steps();
+    let closed = a.screen(200, 40).join("\n");
+    assert!(
+        closed.contains("[3 tool calls, 2 thinking lines]"),
+        "the premise: one marker, collapsed:\n{closed}"
+    );
+    for hidden in [
+        "THOUGHT-A",
+        "THOUGHT-B",
+        "RESULT-c0",
+        "RESULT-c1",
+        "RESULT-c2",
+    ] {
+        assert!(
+            !closed.contains(hidden),
+            "{hidden} is drawn while the run is folded:\n{closed}"
+        );
+    }
+    let (x, y) = find(&a.screen(200, 40), "2 thinking lines");
+    a.key(Key::Click { x: x + 1, y });
+    let open = a.screen(200, 40);
+    let frame = open.join("\n");
+    assert!(
+        frame.contains("[3 tool calls, 2 thinking lines]"),
+        "the header still counts the whole run:\n{frame}"
+    );
+    let mut above = find(&open, "[3 tool calls").1;
+    for needle in [
+        "THOUGHT-A",
+        "RESULT-c0",
+        "RESULT-c1",
+        "THOUGHT-B",
+        "RESULT-c2",
+        "all done.",
+    ] {
+        let row = find(&open, needle).1;
+        assert!(
+            row > above,
+            "{needle:?} is not under what precedes it:\n{frame}"
+        );
+        above = row;
+    }
 }
 
 /// The pointer over a part lights that part, as over any other clickable thing.
@@ -252,11 +379,9 @@ fn opened_run_scrolls(clause: &str, shown: &str) {
     );
     let (wx, wy) = find(&a.screen(w, h), shown);
     let top = "here is what I am about to do";
-    let bottom = if shown.starts_with("THINK") {
-        "THINK-131"
-    } else {
-        "CONTENTS-3"
-    };
+    // The run's last row is its last call's card, whichever clause opened it: a thinking lift
+    // draws the calls too.
+    let bottom = "CONTENTS-3";
     let mut keys: Vec<Chord> = vec![
         (
             "the wheel",
@@ -341,7 +466,7 @@ fn the_rows_of_an_open_run_show_the_hand() {
 
 #[test]
 fn a_run_opened_on_its_thinking_scrolls_to_both_ends() {
-    opened_run_scrolls("thinking lines", "THINK-131");
+    opened_run_scrolls("thinking lines", "CONTENTS-3");
 }
 
 #[test]
@@ -439,6 +564,45 @@ fn a_click_on_thinking_and_ctrl_r_are_one_verb() {
         frame(&mut a).contains("thinking line"),
         "the marker the reader clicks is not on the screen:\n{}",
         frame(&mut a)
+    );
+}
+
+/// The pane's half of the same rule: a turn in flight lifted on its thinking draws the call it is
+/// running under the thought, not folded into the marker - each thought, then the calls it made.
+#[test]
+fn a_live_thinking_lift_draws_the_running_call_under_the_thought() {
+    const THOUGHT: &str = "THINK-LIVE-CALL the round's thinking, no row yet";
+    let mut a = a_live_thought(THOUGHT);
+    // The round's first call, proposed and started, with no result row yet.
+    a.apply(ServerFrame::Event(env_at(
+        3,
+        1_150,
+        testing::proposed("r1", "c9", "read"),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        4,
+        1_160,
+        SessionEvent::ToolStarted {
+            turn_id: "r1".into(),
+            call_id: "c9".into(),
+            name: "read".into(),
+            access: Default::default(),
+        },
+    )));
+    let closed = frame(&mut a);
+    assert!(
+        !closed.contains(THOUGHT) && !closed.contains("Reading"),
+        "the premise: the thought and the call are both behind the marker:\n{closed}"
+    );
+    let (x, y) = find(&a.screen(100, 30), "thinking line");
+    a.key(Key::Click { x: x + 1, y });
+    let open = a.screen(100, 30);
+    let thought = find(&open, THOUGHT).1;
+    let call = find(&open, "Reading").1;
+    assert!(
+        call > thought,
+        "the running call is not under the thought it announced:\n{}",
+        open.join("\n")
     );
 }
 
@@ -566,9 +730,8 @@ fn esc_on_a_window_does_not_fold_the_thinking() {
     assert!(!a.thinking_open(), "the second esc did not close the fold");
 }
 
-/// `ctrl-r` will not open a run that holds no thinking: `run_skips` hides every `ToolResult` and
-/// empty-text `Assistant` row when the kind asked for is the thinking, so lifting a CALLS-ONLY run
-/// would hide the calls it holds and draw nothing in their place. The press is refused, with words.
+/// `ctrl-r` will not open a run that holds no thinking: it is the thinking's key, and a CALLS-ONLY
+/// run is what its own `tool calls` clause opens. The press is refused, with words.
 #[test]
 fn ctrl_r_will_not_open_a_run_that_holds_no_thinking() {
     let mut a = app();

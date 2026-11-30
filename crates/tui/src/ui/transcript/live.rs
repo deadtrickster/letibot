@@ -30,7 +30,9 @@ pub(crate) fn push_turn_pane<'a>(
     // What a click on the live marker lifted (`App::live_open`): that kind is drawn open while
     // the turn runs, whatever the rung hides.
     let show_thinking = lifted == Some(Show::Thinking);
-    let show_calls = lifted == Some(Show::Tools);
+    // A thinking lift draws the calls too, as the landed rows do (`run_skips`): the order the
+    // model worked in, each thought followed by the calls it announced.
+    let show_calls = lifted == Some(Show::Tools) || show_thinking;
     let think = if show_thinking { Fold::Open } else { think };
     let running = matches!(t.state, Some(TurnState::Running));
     let think_elapsed = if t.think_started_ms == 0 {
