@@ -270,6 +270,29 @@ mod tests {
         assert!(adopts_children_in(&other, Some(&home), &none));
     }
 
+    /// **A home holding ONE checkout is still no project.** The single-child arm would otherwise take
+    /// it (MEASURED: a fixture's "home" held a repository and a worktree of it, R396 folded the
+    /// worktree into the repository, and the home session was identified with it).
+    #[test]
+    fn a_home_holding_one_checkout_adopts_no_repository() {
+        let home = tmp("home-one");
+        let none = home.join("none.toml");
+        let repo = home.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(
+            repository_of_in(&home, Some(&home), &none),
+            None,
+            "a user's home is never the project of a checkout it happens to hold"
+        );
+        // And the same folder, when it is nobody's home, is that repository's project.
+        assert_eq!(
+            repository_of_in(&home, None, &none),
+            Some(std::fs::canonicalize(&repo).unwrap())
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[test]
     fn project_key_turns_it_off() {
         let dir = tmp("key");

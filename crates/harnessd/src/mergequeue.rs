@@ -866,8 +866,16 @@ pub fn serves(workspace: &Path, repo: &Path) -> bool {
 }
 
 /// The hubs a repository's queue alert goes to: the sessions this registry holds whose
-/// workspace is a session of `repository`, and the review queue's own session, whose board
-/// IS the queue. Never every hub - a red `main` is news to those and noise everywhere else.
+/// workspace is INSIDE `repository` - the checkout, a folder under it, or one of its worktrees -
+/// and the review queue's own session, whose board IS the queue. Never every hub - a red `main` is
+/// news to those and noise everywhere else.
+///
+/// **Inside, not identified with.** Since R396 a folder that HOLDS a repository (`~/Projects/letibot`)
+/// is identified with it - for peering, for notes, for a seat's branch - and the alert's audience
+/// read that identity, so a session seated above the repository began hearing its alerts
+/// (`a_repositorys_alert_reaches_its_sessions_and_the_board_and_not_the_home_session`: reached 4,
+/// not 3). A session above the tree is not in it: this asks git where the session stands
+/// (`repository_key` answers only for a path inside a checkout), not what the folder is the project of.
 pub fn hubs_of_repository(
     registry: &letibot_sessionlog::registry::Registry,
     store: Option<&Store>,
@@ -880,13 +888,15 @@ pub fn hubs_of_repository(
             letibot_sessionlog::is_gatekeeper_session(id)
                 || store
                     .and_then(|s| s.session_workspace(id).ok().flatten())
-                    .is_some_and(|w| {
-                        repositories_of_workspace(Path::new(&w))
-                            .iter()
-                            .any(|r| r == repository)
-                    })
+                    .is_some_and(|w| seated_in_repository(Path::new(&w), repository))
         })
         .collect()
+}
+
+/// Whether `workspace` stands inside the repository named by `repository` - the checkout itself, a
+/// folder under it, or a worktree of it. `None` from git - not inside any checkout - is no.
+fn seated_in_repository(workspace: &Path, repository: &str) -> bool {
+    git::repository_key(workspace).is_some_and(|key| key == repository)
 }
 
 /// Publish `event` on [`hubs_of_repository`]'s hubs only. Answers how many it reached.
