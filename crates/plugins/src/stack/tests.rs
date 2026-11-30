@@ -1473,6 +1473,13 @@ impl Module for Burner {
 }
 
 fn a_builtin_burning(fuel: u64, budget: Option<u64>) -> Resolved {
+    // rano's own words for a trap: no fuel, no budget, nothing a reader could act on.
+    let why = "trapped: error while executing at wasm backtrace:\n    0:  0x1b626".to_string();
+    a_stack_with(Burner { why, fuel, budget }).call("pane_x", &json!({"v": 3}))
+}
+
+/// A stack whose one layer is `module`, answering `pane_x` as a built-in.
+fn a_stack_with(module: impl Module + 'static) -> Stack {
     let t = TempDir::new("budget");
     let mut s = stack(&t);
     let manifest =
@@ -1489,35 +1496,106 @@ fn a_builtin_burning(fuel: u64, budget: Option<u64>) -> Resolved {
         trusted: true,
         pin: None,
     };
-    s.register_builtin_shared(
-        layer,
-        std::sync::Arc::new(Burner {
-            // rano's own words for a trap: no fuel, no budget, nothing a reader could act on.
-            why: "trapped: error while executing at wasm backtrace:\n    0:  0x1b626".to_string(),
-            fuel,
-            budget,
-        }),
-    );
-    s.call("pane_x", &json!({"v": 3}))
+    s.register_builtin_shared(layer, std::sync::Arc::new(module));
+    s
+}
+
+/// A module that fails on every call and reports a fuel for each, as an engine reports one call's
+/// at a time. The nth call answers the nth line and, until the next call, reports the nth fuel.
+struct PerCall {
+    why: Vec<&'static str>,
+    fuel: Vec<u64>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Module for PerCall {
+    fn hooks(&self) -> Vec<String> {
+        vec!["pane_x".to_string()]
+    }
+
+    fn call(&self, _hook: &str, _input: &str) -> Result<Option<String>, String> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(self.why[n].to_string())
+    }
+
+    fn fuel(&self) -> u64 {
+        let n = self
+            .calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+            .saturating_sub(1);
+        self.fuel[n]
+    }
+
+    fn budget(&self) -> Option<u64> {
+        Some(50_000_000)
+    }
 }
 
 /// The fuel a failed call burned is the only witness that it ran out of budget: the engine's message
-/// is a trap like any other. Reached, and the resolution says so, with the layer's id and the budget,
-/// which is what a host builds *ran out of fuel/time* from.
+/// is a trap like any other. Reached, and the resolution says so, with the layer's id, the budget and
+/// what was burned - which is what a host builds *ran out of fuel* from.
 #[test]
 fn a_call_that_burns_its_whole_budget_is_recorded_as_spent() {
     let r = a_builtin_burning(50_000_000, Some(50_000_000));
     assert_eq!(r.answer, None, "nothing answered: {r:?}");
     assert_eq!(
         r.spent,
-        Some(("b-x".to_string(), 50_000_000)),
-        "the layer that ran out, and its budget"
+        Some((
+            "b-x".to_string(),
+            Spent {
+                burnt: 50_000_000,
+                budget: 50_000_000
+            }
+        )),
+        "the layer that ran out, what it burned and its budget"
     );
     assert_eq!(r.failures.len(), 1, "and the failure is still recorded");
     assert!(
         r.failures[0].why.contains("trapped"),
         "in the engine's own words, which name no fuel: {}",
         r.failures[0].why
+    );
+}
+
+/// A module may report more than its budget - an engine counts what it burned past the line. What is
+/// recorded is what it BURNED, beside the budget: the resolution used to carry the budget alone, and
+/// the head printed that number as though it were the spend.
+#[test]
+fn a_call_that_burns_past_its_budget_is_recorded_with_what_it_burned() {
+    let r = a_builtin_burning(60_000_000, Some(50_000_000));
+    assert_eq!(
+        r.spent.map(|(_, s)| (s.burnt, s.budget)),
+        Some((60_000_000, 50_000_000)),
+        "the spend is the module's number; the budget is the budget"
+    );
+}
+
+/// The verdict is about THIS call. `Module::fuel` is what the call just made burned - an engine that
+/// keeps an earlier call's reading across one that never ran its guest reports that earlier burn for
+/// it, and rano does not (`self.fuel.store(0)` opens every call). So a module that spent its whole
+/// budget on one call and fails the next before running anything reads zero for the second, and the
+/// second is a failure in its own words, never a second spent budget.
+#[test]
+fn a_quick_error_after_a_spent_call_is_not_spent_and_keeps_its_words() {
+    let s = a_stack_with(PerCall {
+        why: vec![
+            "trapped: error while executing at wasm backtrace:\n    0:  0x3696f",
+            "pane_x: 17 MiB is above the 16 MiB cap",
+        ],
+        fuel: vec![50_000_000, 0],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let first = s.call("pane_x", &json!({"v": 3}));
+    assert_eq!(
+        first.spent.map(|(_, s)| s.burnt),
+        Some(50_000_000),
+        "the first call spent its budget"
+    );
+    let second = s.call("pane_x", &json!({"v": 4}));
+    assert_eq!(second.spent, None, "the second burned nothing");
+    assert_eq!(
+        second.failures[0].why, "pane_x: 17 MiB is above the 16 MiB cap",
+        "and it is recorded in its own words"
     );
 }
 

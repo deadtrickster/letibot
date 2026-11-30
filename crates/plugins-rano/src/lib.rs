@@ -213,7 +213,7 @@ impl Module for RanoModule {
         // records against the layer and answers from below.
         let _one = self.calling.lock().unwrap_or_else(|e| e.into_inner());
         let answer = self.plugin.call(hook, input);
-        let burnt = self.plugin.last_fuel();
+        let burnt = self.burnt();
         FUEL.with(|f| f.borrow_mut().insert(self as *const Self as usize, burnt));
         answer
     }
@@ -232,6 +232,21 @@ impl Module for RanoModule {
     /// for both.
     fn budget(&self) -> Option<u64> {
         Some(rano::plugin::HOOK_FUEL)
+    }
+}
+
+impl RanoModule {
+    /// What the call just made burned, as rano reports it: fuel CONSUMED, and this call's own.
+    ///
+    /// `Plugin::last_fuel` is *HOOK_FUEL minus what the store had left, so an out-of-fuel hook reads
+    /// as the whole budget* (rano `src/plugin.rs`) - wasmtime's `get_fuel` being what the store has
+    /// left - and `call_bytes` stores zero before anything else: *A call that never ran a guest must
+    /// not report the previous call's fuel as its own.* So a call refused before its guest ran reads
+    /// zero however much the one before it burned, and the stack's *spent* verdict (the fuel at the
+    /// budget) is always this call's own doing - a layer that runs out in five milliseconds really
+    /// did, which is what the operator's queue pane did on 2026-11-30.
+    fn burnt(&self) -> u64 {
+        self.plugin.last_fuel()
     }
 }
 

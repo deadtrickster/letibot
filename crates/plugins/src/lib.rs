@@ -25,7 +25,8 @@ pub use manifest::{Capability, Manifest, Scope, ToolDecl};
 pub use recorder::Recorder;
 pub use refusals::{KEEP as REFUSALS_KEEP, Refusal, Refusals};
 pub use stack::{
-    BrokenPin, Candidate, DeclaredTool, Failure, Layer, PreparedBuiltin, Resolved, Stack, decides,
+    BrokenPin, Candidate, DeclaredTool, Failure, Layer, PreparedBuiltin, Resolved, Spent, Stack,
+    decides,
 };
 pub use trust::{Pin, Rebuilt, Standing, Trust, Written};
 
@@ -39,7 +40,10 @@ pub trait Module: Send + Sync {
     /// Answer one hook with the JSON text of the input.
     fn call(&self, hook: &str, input: &str) -> Result<Option<String>, String>;
 
-    /// The fuel the last `call` burned - the gate's cost per hook.
+    /// The fuel the last `call` burned - the gate's cost per hook. THIS call's, as its engine reports
+    /// it: the stack reads it on the thread that made the call, straight after it, before a later
+    /// call on the shared module can answer for another. An engine that keeps a reading from an
+    /// earlier call across one that never ran its guest reports that call as having burned it.
     fn fuel(&self) -> u64;
 
     /// The fuel one `call` may burn, when the engine has a budget at all. A call that fails having

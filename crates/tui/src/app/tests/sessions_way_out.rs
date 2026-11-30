@@ -362,14 +362,70 @@ fn a_head_older_than_the_daemon_does_not_blame_the_sessions_layer_for_an_unreada
     std::fs::remove_dir_all(&tmp).ok();
 }
 
-/// A layer that burns the whole budget one call may have is not a layer that trapped, and the person
-/// is owed the difference: what ran out, and for how long. The engine's own error text names no fuel
-/// at all, because it is a wasm backtrace, the same words any trap arrives in; so the witness is
-/// `fuel()` having reached `budget()`, and the sentence is the head's to build.
+/// A layer that burns the whole budget one call may have is not a layer that trapped for nothing, and
+/// the person is owed both halves: what the engine said, and that the fuel ran out. The engine's own
+/// error text names no fuel at all, because it is a wasm backtrace, the same words any trap arrives
+/// in; so the witness is `fuel()` having reached `budget()`, and the spent half is the head's to build
+/// - BESIDE the words, after them, never in their place.
 #[test]
-fn a_layer_that_spends_its_whole_budget_is_said_with_the_time() {
-    /// The budget, spent: `fuel()` at the cap, and the failure exactly as rano words it.
-    struct Spender;
+fn a_layer_that_spends_its_whole_budget_is_said_with_what_the_engine_said() {
+    let mut a = a_head_with_a_spender(50_000_000);
+    assert!(a.sessions_list(100, 40).is_none(), "nothing answered");
+    let drawn = a.picker_lines(100).join("\n");
+    assert!(
+        drawn.contains("could not draw it (trapped: error while executing at wasm backtrace:"),
+        "the pane's one row leads with the engine's words, which are the reason there is a sentence: {drawn}"
+    );
+    assert!(
+        !drawn.contains(letibot_plugin::sessions::UNANSWERED),
+        "not the generic line, which is what an empty pane was read through: {drawn}"
+    );
+    // The notice carries the whole sentence, the layer's id included: the pane is one row wide.
+    let said = a
+        .take_sessions_failure()
+        .expect("a spent budget is news the person is owed");
+    assert!(
+        said.contains("could not draw it (trapped: error while executing at wasm backtrace: 0:"),
+        "the engine's words, and the first frame - where it trapped: {said}"
+    );
+    assert!(
+        said.contains("after spending its whole fuel budget (50000000 of 50000000, in ")
+            && said.ends_with(" ms), so it was not drawn: p1"),
+        "and then what it spent, beside what it had, and for how long: {said}"
+    );
+    assert!(
+        !said.contains("fuel/time"),
+        "a call has no clock on it - only the fuel is measured: {said}"
+    );
+}
+
+/// The number the sentence prints is what the call SPENT, never its budget standing in for it. A
+/// module may report more than its budget (an engine counts what it burned past the line, a table
+/// says what it likes): the old sentence printed the budget and called that the spend - *5 ms of its
+/// 50000000 fuel budget* about a call nobody had measured.
+#[test]
+fn the_number_in_the_sentence_is_the_spend_and_never_the_budget() {
+    let a = a_head_with_a_spender(60_000_000);
+    let owed = a
+        .sessions_host
+        .borrow()
+        .as_ref()
+        .and_then(|h| h.why(sessions_pane::HOOK))
+        .expect("the pane owes the reason");
+    assert!(
+        owed.contains("after spending its whole fuel budget (60000000 of 50000000, in "),
+        "the spend first, the budget second: {owed}"
+    );
+    assert!(
+        owed.contains("could not draw it (trapped:"),
+        "and still the engine's words, leading: {owed}"
+    );
+}
+
+/// A head whose session list's layer is [`Spender`], having burned `burnt` on its one call.
+fn a_head_with_a_spender(burnt: u64) -> App {
+    /// The budget, spent: `fuel()` at `burnt`, and the failure exactly as rano words it.
+    struct Spender(u64);
     impl Module for Spender {
         fn hooks(&self) -> Vec<String> {
             vec!["pane_sessions".to_string()]
@@ -382,63 +438,67 @@ fn a_layer_that_spends_its_whole_budget_is_said_with_the_time() {
             )
         }
         fn fuel(&self) -> u64 {
-            50_000_000
+            self.0
         }
         fn budget(&self) -> Option<u64> {
             Some(50_000_000)
         }
     }
-    struct Layers;
+    /// The loader that puts that module behind the project layer.
+    struct Layers(u64);
     impl Loader for Layers {
         fn load(&self, _wasm: &Path, _caps: &[Capability]) -> Result<Box<dyn Module>, String> {
-            Ok(Box::new(Spender))
+            Ok(Box::new(Spender(self.0)))
         }
     }
     let tmp = tempdir("spent");
     project_layer(&tmp);
-    let stack = Stack::discover(None, Some(&tmp), None, Arc::new(Layers));
+    let stack = Stack::discover(None, Some(&tmp), None, Arc::new(Layers(burnt)));
     let mut a = a_head_with_two_sessions();
     let workspace = a.workspace_path();
     *a.sessions_host.get_mut() = Some(crate::app::sessions_pane::Host::with_stack(
         stack, workspace,
     ));
-    assert!(a.sessions_list(100, 40).is_none(), "nothing answered");
-    let drawn = a.picker_lines(100).join("\n");
-    assert!(
-        drawn.contains("ran out of fuel/time ("),
-        "the pane names the budget it ran out of: {drawn}"
-    );
-    assert!(drawn.contains(" ms"), "and how long it took: {drawn}");
-    assert!(
-        !drawn.contains(letibot_plugin::sessions::UNANSWERED),
-        "not the generic line, which is what an empty pane was read through: {drawn}"
-    );
-    // The notice carries the whole sentence, the layer's id included: the pane is one row wide.
-    let said = a
-        .take_sessions_failure()
-        .expect("a spent budget is news the person is owed");
-    assert!(said.contains("ran out of fuel/time ("), "{said}");
-    assert!(said.contains("50000000"), "and the budget itself: {said}");
-    std::fs::remove_dir_all(&tmp).ok();
+    // The ask: the pane drawn once, the sentence kept.
+    let _ = a.sessions_list(100, 40);
+    a
 }
 
-/// The same sentence, built from a REAL spent budget: the binary's own `sessions` layer, handed the
-/// feed a box with a long history used to hand it (1958 rows - 462 live and 1708 put away, MEASURED on
-/// this Mac). The engine traps at `fuel 50000000` in ~30 ms, and what the person reads has to be the
-/// budget and the milliseconds - the same words the fake above draws in the pane.
+/// The same sentence, built from a REAL spent budget: the binary's own `sessions` layer, handed
+/// [`the_sessions_feed_that_spends_the_budget`]. The engine traps at `fuel 50000000` in ~30 ms, and
+/// what the person reads has to be the spend, the milliseconds and the engine's words - the same
+/// words the fake above draws in the pane.
 ///
 /// This is also the one test that keeps the SENTENCE honest against the engine rather than against a
 /// fixture of it: `spent` needs `Module::fuel() >= Module::budget()` on a real rano module, which is
 /// the only witness a spent budget has (the trap text names no fuel).
 #[test]
 fn the_real_layer_spending_its_budget_is_said_with_its_milliseconds() {
-    let workspace = tempdir("spent-real");
-    let mut stack = Stack::discover(None, Some(workspace.as_path()), None, Arc::new(RanoLoader));
-    assert!(
-        letibot_builtins::install(&mut stack).is_empty(),
-        "the binary's own layers load"
-    );
+    let (stack, workspace) = the_builtins_through_the_real_engine("spent-real");
     let host = crate::app::sessions_pane::Host::with_stack(stack, workspace.clone());
+    let input = the_sessions_feed_that_spends_the_budget();
+    let answered = host.ask(sessions_pane::HOOK, "the session list", &input);
+    assert!(answered.view.is_none(), "a spent budget answers nothing");
+    let owed = host
+        .why(sessions_pane::HOOK)
+        .expect("the pane owes the reason");
+    assert!(
+        owed.contains("could not draw it (trapped: error while executing at wasm backtrace:"),
+        "the engine's words, from the engine, leading: {owed}"
+    );
+    assert!(
+        owed.contains("after spending its whole fuel budget (50000000 of 50000000, in ")
+            && owed.ends_with(" ms), so it was not drawn"),
+        "what it spent, beside its budget, and for how long: {owed}"
+    );
+    let said = host.peek_problem().expect("and the notice line carries it");
+    assert!(said.contains("b-sessions"), "naming the layer: {said}");
+    std::fs::remove_dir_all(&workspace).ok();
+}
+
+/// The sessions feed a box with a long history used to hand its layer: 1958 rows - 462 live and 1708
+/// put away, MEASURED on this Mac - which spends the layer's whole fuel budget before the last of them.
+fn the_sessions_feed_that_spends_the_budget() -> letibot_plugin::pane::Input {
     let row = |i: usize| {
         serde_json::json!({
             "id": format!("s-{i:04}-aaaaaaaa"),
@@ -451,10 +511,10 @@ fn the_real_layer_spending_its_budget_is_said_with_its_milliseconds() {
             "bucket": letibot_plugin::sessions::ARCHIVED_BUCKET, "system": null,
         })
     };
-    // 1958 rows is what the feed was before the archived group was cut; a put-away row is the light
-    // one, and at ~400 bytes a row the budget is gone well before the last of them.
+    // A put-away row is the light one, and at ~400 bytes a row the budget is gone well before the
+    // last of them.
     let rows: Vec<serde_json::Value> = (0..1958).map(row).collect();
-    let input = letibot_plugin::pane::Input {
+    letibot_plugin::pane::Input {
         v: letibot_plugin::pane::V,
         size: letibot_plugin::pane::Size { w: 100, h: 40 },
         feeds: [(
@@ -464,17 +524,49 @@ fn the_real_layer_spending_its_budget_is_said_with_its_milliseconds() {
         .into_iter()
         .collect(),
         ..letibot_plugin::pane::Input::default()
-    };
-    let answered = host.ask(sessions_pane::HOOK, "the session list", &input);
-    assert!(answered.view.is_none(), "a spent budget answers nothing");
-    let owed = host
-        .why(sessions_pane::HOOK)
-        .expect("the pane owes the reason");
-    assert!(owed.contains("ran out of fuel/time ("), "{owed}");
-    assert!(owed.contains(" ms"), "and how long it took: {owed}");
-    assert!(owed.contains("50000000"), "and the budget it spent: {owed}");
-    let said = host.peek_problem().expect("and the notice line carries it");
-    assert!(said.contains("b-sessions"), "naming the layer: {said}");
+    }
+}
+
+/// A stack of the binary's own layers through the real engine, and the directory it keeps its state in.
+fn the_builtins_through_the_real_engine(tag: &str) -> (Stack, PathBuf) {
+    let workspace = tempdir(tag);
+    let mut stack = Stack::discover(None, Some(workspace.as_path()), None, Arc::new(RanoLoader));
+    assert!(
+        letibot_builtins::install(&mut stack).is_empty(),
+        "the binary's own layers load"
+    );
+    (stack, workspace)
+}
+
+/// The verdict is about THIS call, on the real engine. The same `b-sessions` module that spent its
+/// whole budget on one call reads ZERO for the next one, refused by rano before any guest ran, and the
+/// stack records that second call as a failure in rano's own words - never as a second spent budget.
+/// rano zeroes its reading at the top of every call (`self.fuel.store(0)` in `call_bytes`: *A call
+/// that never ran a guest must not report the previous call's fuel as its own*), and the stack reads
+/// the number straight after the call it judges. The operator's pane read *5 ms* and was taken for a
+/// stale reading; it was this call's, and it was real.
+#[test]
+fn a_quick_error_after_a_spent_call_is_not_spent_on_the_real_engine() {
+    let (stack, workspace) = the_builtins_through_the_real_engine("per-call");
+    let input = the_sessions_feed_that_spends_the_budget();
+    let value = serde_json::to_value(&input).expect("the feed is JSON");
+    let first = stack.call(sessions_pane::HOOK, &value);
+    assert_eq!(
+        first.spent.map(|(_, s)| s.burnt),
+        Some(50_000_000),
+        "the first call spent the whole budget"
+    );
+    assert_eq!(stack.fuel("b-sessions"), Some(50_000_000));
+
+    let too_big = "x".repeat(rano::plugin::MAX_HOOK_BYTES + 1);
+    let second = stack.call(sessions_pane::HOOK, &serde_json::json!(too_big));
+    assert_eq!(second.spent, None, "the second call is not a spent budget");
+    assert_eq!(stack.fuel("b-sessions"), Some(0), "and its reading is zero");
+    let why = &second.failures[0].why;
+    assert!(
+        why.starts_with("pane_sessions: 16 MiB is above the 16 MiB cap"),
+        "it is recorded in rano's words: {why}"
+    );
     std::fs::remove_dir_all(&workspace).ok();
 }
 
