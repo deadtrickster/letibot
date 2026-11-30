@@ -185,6 +185,54 @@ fn a_childs_row_says_where_its_point_came_from() {
     assert!(said.contains("`writes allowed`"), "where it landed: {said}");
 }
 
+/// A child whose tools run in a VM is told, in its brief, that cargo is the guest's: the rounds
+/// this saves are the ones a child spent probing `firecode` from inside the guest and
+/// backgrounding a host job. A child on this box is told nothing about it, so a host brief is the
+/// brief it was.
+#[test]
+fn a_vm_childs_brief_says_how_to_build_inside_its_vm() {
+    use crate::harness::children::vm_build_note;
+    use letibot_tools::builtins::task::Placement;
+    let cfg = |placement: Placement, vm_attach: Option<PathBuf>| {
+        let mut c = Config::for_this_box(std::path::Path::new("/w"));
+        c.placement = placement;
+        c.vm_attach = vm_attach;
+        c
+    };
+    let note =
+        vm_build_note(&cfg(Placement::Firecode, None)).expect("a VM child is told how to build");
+    // The fixed part, asserted whole: this is the line the row asked for.
+    assert!(note.starts_with("[how to build here]"), "{note}");
+    assert!(note.contains("cargo"), "{note}");
+    assert!(note.contains("target directory"), "{note}");
+    assert!(note.contains("cargo test -p <crate> --lib"), "{note}");
+    // The three ways round a build that are not the way, each named so the child can recognise
+    // the thing it was about to reach for.
+    for not_the_way in ["host", "firecode", "nohup"] {
+        assert!(
+            note.contains(not_the_way),
+            "`{not_the_way}` is not named: {note}"
+        );
+    }
+    // A child inside the VM its parent already holds is in the same machine, and a VM on a
+    // declared host is a guest too: the same line, once.
+    assert_eq!(
+        vm_build_note(&cfg(Placement::Host, Some(PathBuf::from("/w")))),
+        Some(note)
+    );
+    assert_eq!(
+        vm_build_note(&cfg(Placement::RemoteVm("lab2x1".into()), None)),
+        Some(note)
+    );
+    // And a child on this box - or on a host of the operator's, which is not a boundary either -
+    // is told nothing about a machine that is not a guest.
+    assert_eq!(vm_build_note(&cfg(Placement::Host, None)), None);
+    assert_eq!(
+        vm_build_note(&cfg(Placement::Remote("lab2x1".into()), None)),
+        None
+    );
+}
+
 /// Three children minted at one instant get three ids: the id is the handle `task_result` collects by and it finds the
 /// FIRST slot, so the other replies would exist, settle and be unreachable. The defect was a millisecond clock, so this
 /// drives the same instant to a nanosecond, and both halves of the guard are exercised because either alone misses it.

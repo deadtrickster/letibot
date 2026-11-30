@@ -2169,6 +2169,23 @@ pub(crate) const WORKTREE_DOTENV: &str = "worktree_dotenv";
 pub(crate) const QUEUED_STOP: &str =
     "stopped while queued for a `[subagents]` place; it never started";
 
+/// What a child whose tools run in a VM is told about building, in the brief rather than in a
+/// disclosure nobody opens. MEASURED 2026-11-29: children spent their first rounds probing
+/// `firecode` from inside the guest and backgrounding host jobs instead of building there.
+pub(crate) const VM_BUILD_BRIEF: &str = "[how to build here] This session's tools run inside a VM, \
+     so cargo is the guest's: build and test with `cargo` there, into the target directory in the \
+     tree you were given, one crate at a time (`cargo test -p <crate> --lib <filter>`) - the \
+     guest's memory holds a crate's test binaries and not the whole workspace's. A host job is not \
+     the way round a build: not through `host`, not `firecode` from inside the guest, and not \
+     `nohup`.";
+
+/// The line a child's brief carries about the machine its tools run on, or `None` for a child on
+/// this box: [`VM_BUILD_BRIEF`] when its commands run in a guest - a VM of its own, or the one its
+/// parent holds (`vm_attach`). A function so a test reads the rule without booting a VM.
+pub(super) fn vm_build_note(cfg: &Config) -> Option<&'static str> {
+    (cfg.placement.is_vm() || cfg.vm_attach.is_some()).then_some(VM_BUILD_BRIEF)
+}
+
 /// A running child of `me` already given this objective, named, so the parent collects or steers
 /// it instead of starting a second copy of the same work.
 pub(crate) fn same_objective_refusal(
@@ -4747,7 +4764,7 @@ impl HarnessTaskRunner {
         sub.set_deliverable(the_deliverable.clone());
         // The task is the parent's words and the worktree facts the harness's, each its own row: the
         // parent model's text is not the operator's, so it can never be cited as their consent.
-        let worktree: Vec<String> = the_deliverable
+        let mut worktree: Vec<String> = the_deliverable
             .iter()
             .map(|d| {
                 letibot_tools::builtins::task::worktree_brief_with(
@@ -4757,6 +4774,11 @@ impl HarnessTaskRunner {
                 )
             })
             .collect();
+        // And the machine its tools run on, which no worktree brief says: a VM child's cargo is the
+        // guest's, and reaching for a host job instead is the round this line saves.
+        if let Some(note) = vm_build_note(sub.config()) {
+            worktree.push(note.to_string());
+        }
         // A RESUMED child carries on; a fresh one is asked. `restart` is the notice a child brought back reads:
         // its session was reopened from the store under the same id, so the conversation it continues is its own.
         // A child whose daemon died before its first row has nothing to continue and is asked its task.
