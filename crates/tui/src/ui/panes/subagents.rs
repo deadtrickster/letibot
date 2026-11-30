@@ -80,7 +80,7 @@ impl App {
             if let Some(line) = content.lines.get_mut(detail) {
                 for span in &mut line.spans {
                     if let Some(head) = span.content.strip_suffix(" · waiting") {
-                        span.content = format!("{head} · {QUEUED_WORDS}").into();
+                        span.content = format!("{head} · {QUEUED_WORDS}");
                     }
                 }
             }
