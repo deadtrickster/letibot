@@ -224,15 +224,33 @@ fn a_job_waiting_on_a_live_ssh_child_is_not_dead() {
         root: root.clone(),
         ended: Mutex::new(Vec::new()),
     });
-    // A process whose program name is `ssh`, so the rule is tested rather than a string: a symlink
-    // to a binary that lives long enough, under the name the session's job would hold. (A COPY of
-    // the binary is killed at exec on this box, which is why it is a link.)
-    let fake = root.join("ssh");
-    std::os::unix::fs::symlink("/bin/sleep", &fake).expect("a stand-in for ssh");
-    let mut child = std::process::Command::new(&fake)
-        .arg("60")
+    // A process whose command line NAMES `ssh`, so the rule is tested rather than a string: `/bin/sh`
+    // carrying argv[0] `ssh` (`CommandExt::arg0`) and sleeping for a minute. NOT a symlink to a
+    // coreutils binary: on a box whose `/bin/sleep` is uutils (a multicall binary), a link named
+    // `ssh` is refused - "Security violation: Requested utility `ssh` does not match executable
+    // name" - and exits 1 at once. MEASURED on lab2x1 (2026-11-30, the diagnostics this test now
+    // prints): `remote now None, members [pid], child Ok(Some(256)), read None`. The rule was never
+    // at fault; the stand-in was dead before the scan. `sh` does not care what it is called, and its
+    // `sleep` child keeps it alive for as long as the test needs. Two commands, not one: a shell
+    // given `-c` and a single simple command execs it (dash and newer bash do), and the process
+    // would then be `sleep`, named `sleep`. The `:` after it makes the shell fork and wait.
+    use std::os::unix::process::CommandExt as _;
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("sleep 5; :")
+        .arg0("ssh")
         .spawn()
         .expect("the stand-in client");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(
+        child
+            .try_wait()
+            .expect("the stand-in can be asked")
+            .is_none(),
+        "the fixture's stand-in client is dead on arrival - the fixture's fault, never the rule's: \
+         it would be read as {:?}",
+        crate::exec::procs::read(child.id()).map(|p| p.cmdline),
+    );
     let scope = a_scope(&tree, "j-remote", 100);
     std::fs::write(scope.path.join("cgroup.procs"), format!("{}\n", child.id()))
         .expect("the job's one process");
