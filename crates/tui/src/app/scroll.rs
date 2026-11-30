@@ -620,14 +620,20 @@ impl App {
     /// Read off the last frame's spans, the rule [`App::run_row_at`] follows, so a click and the rows on
     /// the screen cannot disagree.
     pub(crate) fn item_at(&self, y: u16) -> Option<&str> {
+        self.items
+            .get(self.item_row_at(y)?)
+            .map(|it| it.item_id.as_str())
+    }
+
+    /// The row the frame drew at terminal row `y`, as an index into `items`: `item_at` without the
+    /// id, for a caller that wants the item itself and would otherwise scan the transcript for it.
+    pub(crate) fn item_row_at(&self, y: u16) -> Option<usize> {
         let line = self.line_at(y)?;
         let i = self
             .spans
             .partition_point(|sp| sp.at <= line)
             .checked_sub(1)?;
-        self.items
-            .get(self.spans[i].row)
-            .map(|it| it.item_id.as_str())
+        Some(self.spans[i].row)
     }
 
     /// The body line drawn at terminal row `y`, as the last frame numbered it. The click handlers ask

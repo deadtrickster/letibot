@@ -220,17 +220,18 @@ impl App {
         let Some(line) = usize::from(y).checked_sub(top).map(|r| self.view_top + r) else {
             return false;
         };
-        // Past the history is the live pane, which is the open run when the sentinel names it.
+        // Past the history is the live pane, and its rows are the pane's, not the run's: the
+        // sentinel names no row, and the click this table answers folds nothing the pane draws.
         let Some(i) = self
             .spans
             .partition_point(|sp| sp.at <= line)
             .checked_sub(1)
         else {
-            return id == LIVE_RUN;
+            return false;
         };
         let sp = self.spans[i];
         if line >= self.hist_lines.len() || line >= sp.at + sp.lines {
-            return id == LIVE_RUN;
+            return false;
         }
         crate::ui::transcript::markers::run_open_at(
             &self.runs_index(),
