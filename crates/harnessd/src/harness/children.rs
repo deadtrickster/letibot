@@ -23,6 +23,14 @@ impl Harness {
     }
 
     pub fn park_refusal(&self) -> Option<&'static str> {
+        // A limit clock is one more such fact: the turn it owes is taken up by the thread that holds
+        // the harness (`serve_child_with`), and a child parked as store-only has none until something
+        // reopens it.
+        if self.limit_due_at().is_some() {
+            return Some(
+                "it is waiting on a usage limit, and the turn it owes goes on by itself at the reset",
+            );
+        }
         if self.subagents.live_children() > 0 {
             return Some("a subagent it started is still alive");
         }
@@ -1402,10 +1410,15 @@ pub(crate) fn serve_child_with(
             sub.stop_children();
             return ChildExit::Stopped;
         }
-        let deadline = [turns.nag.due_at(), park_at, turns.sweep_at]
-            .into_iter()
-            .flatten()
-            .min();
+        let deadline = [
+            turns.nag.due_at(),
+            park_at,
+            turns.sweep_at,
+            sub.limit_due_at(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let work = hub.take_own_work_until(deadline);
         let now_after = std::time::Instant::now();
         // The sweep, on the thread that owns the harness - `Sessions::sweep_abandoned_calls`
@@ -1414,6 +1427,20 @@ pub(crate) fn serve_child_with(
         if matches!(work, OwnWork::TimedOut) && turns.sweep_at.is_some_and(|at| at <= now_after) {
             turns.sweep_at = None;
             sub.sweep_abandoned_calls();
+            continue;
+        }
+        // The provider's own clock, on the one thread that may drive this harness - the check the
+        // daemon's idle pass makes for a session it holds (`Sessions::resume_due_limits`). A turn
+        // ran or a switch was made, so the park clock starts over and every deadline is re-read.
+        if matches!(work, OwnWork::TimedOut) && sub.limit_due() {
+            let taken = sub.resume_due_limits_with(|h, notice| {
+                later_turn(h, turns, Door::Limit, |h| {
+                    h.resume_after_limit(notice).map(Some)
+                })
+            });
+            if taken > 0 {
+                park_at = park_after.map(|d| std::time::Instant::now() + d);
+            }
             continue;
         }
         // Is this the park clock's deadline, and may the child go? Only when nothing else is

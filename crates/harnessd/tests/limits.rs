@@ -9,10 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use letibot_harnessd::config::Config;
-use letibot_harnessd::harness::Parts;
-use letibot_harnessd::sessions::{NagHold, Sessions};
+use letibot_harnessd::harness::{Harness, Parts, serve_child_under};
+use letibot_harnessd::sessions::{NagHold, Sessions, TodoNagClock};
+use letibot_sessionlog::hub::{CommandKind, DAEMON_SUBMITTER};
 use letibot_sessionlog::registry::Registry;
+use letibot_tools::authorise::Speaker;
 use letibot_transcript::TranscriptItem;
+
+mod support;
 
 /// The answer a stub gives when it answers at all. A marker, so the row can be found.
 const ANSWER: &str = "the-turn-went-through";
@@ -2541,6 +2545,302 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     assert!(!said(&hub, "turn_failed").is_empty());
     assert_eq!(s.resume_due_limits(), 0, "nothing is owed for a 400");
     assert_eq!(glm.completions(), 1, "and the model was not asked again");
+}
+
+/// How long a finished child keeps its thread in these scenarios - the idle-child policy's own
+/// window ([`Config::child_park_after`]), short enough that an idle park would land inside a test
+/// if one were allowed. The default is ten minutes: under any real reset, and over any test.
+const CHILD_PARK_WINDOW: Duration = Duration::from_millis(250);
+
+/// A child served the way the daemon serves one (`harness::serve_child_under` on a thread of its
+/// own), with the clock of its limit in the test's hand.
+struct Child {
+    hub: Arc<letibot_sessionlog::Hub>,
+    serving: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Child {
+    /// Whether the thread is still serving the child - the fact an idle park takes away, and
+    /// with it the only reader of the provider's clock.
+    fn served(&self) -> bool {
+        self.serving.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// End the thread the way the daemon would: close its hub, then join.
+    fn release(mut self) {
+        self.hub.close();
+        if let Some(j) = self.serving.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+/// [`Child`], parked or moved by the limit its parent's message meets. The shape is
+/// `run_to_completion`'s: hub, harness, registry adoption naming the parent, the task's turn run
+/// on THIS thread as the runner runs a first turn, then the parent's message queued BEFORE the
+/// thread starts - so the thread's first act is the turn that meets the limit, and no park window
+/// can close under it first. `ports` are the `glm`, `glm-coding` and `deepseek` stubs. The clock is
+/// the scenario's fixed one, moved through the handed-back handle - or the box's own, when `wall`
+/// is set: for a reset the thread must reach by itself, with nothing moved and nobody poking.
+fn a_child_that_meets_a_limit(
+    scratch: &std::path::Path,
+    tag: &str,
+    here: (&str, &str),
+    fallback: Vec<String>,
+    switch: bool,
+    ports: (u16, u16, u16),
+    wall: bool,
+) -> (Child, Arc<std::sync::atomic::AtomicU64>) {
+    let child = format!("s-child-{tag}");
+    let parent = format!("s-parent-{tag}");
+    providers3(scratch, ports.0, ports.1, ports.2);
+    let (mut cfg, handle) = byte_config(scratch, tag, here, fallback);
+    cfg.session_id = child.clone();
+    cfg.child_park_after = Some(CHILD_PARK_WINDOW);
+    if wall {
+        cfg.limit_clock = letibot_harnessd::config::LimitClock::Wall;
+    }
+    if switch {
+        cfg.on_limit = leticode_on_limit_switch();
+        cfg.wait_if_within = Duration::ZERO;
+    }
+    let wiring = Sessions::wiring(&cfg);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    let registry = Registry::new();
+    let hub = registry.new_hub(child.clone());
+    hub.owned_by_its_own_thread();
+    let mut sub =
+        Harness::open_with_registry(&parts, cfg, hub.clone(), None, None, registry.clone())
+            .expect("the child opens");
+    registry
+        .adopt(hub.clone(), child.clone(), wiring, Some(parent.clone()))
+        .expect("the child is in the registry");
+    sub.submit_as_a_normal_session(Speaker::Operator, "the task; then wait for the parent")
+        .expect("the task answers");
+    hub.submit(
+        DAEMON_SUBMITTER,
+        "task-message-1",
+        0,
+        CommandKind::Message {
+            from: parent,
+            text: "and now the second half of it".into(),
+        },
+    );
+    let served_as = child;
+    let served = hub.clone();
+    let serving = std::thread::Builder::new()
+        .name(format!("serve-{served_as}"))
+        .spawn(move || {
+            serve_child_under(&mut sub, &served, &served_as, TodoNagClock::new());
+        })
+        .expect("the child's thread starts");
+    (
+        Child {
+            hub,
+            serving: Some(serving),
+        },
+        handle,
+    )
+}
+
+/// How many of the stub's answers are rows: the task's, and one per turn since.
+fn answers(hub: &letibot_sessionlog::Hub) -> usize {
+    hub.snapshot()
+        .items
+        .iter()
+        .filter_map(|i| i.item.as_ref())
+        .filter(|i| matches!(i, TranscriptItem::Assistant { text, .. } if text.contains(ANSWER)))
+        .count()
+}
+
+/// Wait for `what` on the child's hub, and panic with everything the hub said if it never comes:
+/// the log is the diagnosis, and a bare timeout would hide which half did not run.
+fn wait_for(
+    hub: &letibot_sessionlog::Hub,
+    about: &str,
+    what: impl Fn(&letibot_sessionlog::Hub) -> bool,
+) {
+    if !support::wait::wait_until(support::wait::PATIENCE, || what(hub)) {
+        let said: Vec<(String, String)> = hub
+            .snapshot()
+            .warnings
+            .into_iter()
+            .map(|w| (w.code, w.detail))
+            .collect();
+        panic!(
+            "{about} did not happen within {:?}; the child's log says: {said:#?}",
+            support::wait::PATIENCE
+        );
+    }
+}
+
+/// THE ONE THIS IS FOR: a child parked on a limit is asked again at the reset, on the thread that
+/// serves it. Before, only a session the daemon held was in `Sessions::resume_due_limits`' walk,
+/// and a child's own loop never read the provider's clock: the parked turn sat until the session
+/// closed. The reset is a second out, on the box's own clock, and nothing pokes the thread or moves
+/// a hand-set clock: the thread's own deadline is the whole of the mechanism, as it is for a session
+/// the daemon holds.
+#[test]
+fn a_child_parked_on_a_limit_is_asked_again_at_the_reset_on_its_own_thread() {
+    let _alone = alone();
+    let scratch = scratch_home("child-park");
+    let glm = model(&[Act::Answer, Act::Refuse(1), Act::Answer]);
+    let deepseek = model(&[Act::Answer]);
+    let (kid, _clock) = a_child_that_meets_a_limit(
+        &scratch,
+        "child-park",
+        ("glm", "glm-5.3"),
+        Vec::new(),
+        false,
+        (glm.port, glm.port, deepseek.port),
+        true,
+    );
+    wait_for(&kid.hub, "the message's turn met the limit", |h| {
+        said(h, "limit_park").len() == 1
+    });
+    assert_eq!(
+        glm.count(),
+        2,
+        "the task's round, and the message's that was refused"
+    );
+
+    // The reset comes, and the thread takes the turn up by itself. The lift is said before the
+    // round is sent, so the count is read once the answer is a row.
+    wait_for(
+        &kid.hub,
+        "the reset lifted and the parked turn was taken up",
+        |h| said(h, "limit_resumed").len() == 1,
+    );
+    wait_for(&kid.hub, "the resumed turn's answer is a row", |h| {
+        answers(h) == 2
+    });
+    assert_eq!(glm.count(), 3, "the model was asked again, exactly once");
+
+    // And not twice: with the turn answered the child is a finished child again, and it idles
+    // out as one - several park windows pass, and nothing more is asked.
+    wait_for(&kid.hub, "the child, its turn answered, idled out", |_| {
+        !kid.served()
+    });
+    assert_eq!(
+        glm.count(),
+        3,
+        "nothing asked the model a second time: the park was spent once"
+    );
+    assert_eq!(said(&kid.hub, "limit_resumed").len(), 1);
+    kid.release();
+}
+
+/// The other half: with no lift in sight nothing asks the model, and the child is NOT parked as
+/// idle. A limit park is not idleness - it is a turn owed to the clock - so the idle-child park
+/// stands down for it as the daemon's idle exit does for a session it holds, and the thread that
+/// owes the turn is there when the reset comes.
+#[test]
+fn a_child_parked_with_no_lift_in_sight_is_not_asked_and_keeps_its_thread() {
+    let _alone = alone();
+    let scratch = scratch_home("child-no-lift");
+    let glm = model(&[Act::Answer, Act::Refuse(3600), Act::Answer]);
+    let deepseek = model(&[Act::Answer]);
+    let (kid, _clock) = a_child_that_meets_a_limit(
+        &scratch,
+        "child-no-lift",
+        ("glm", "glm-5.3"),
+        Vec::new(),
+        false,
+        (glm.port, glm.port, deepseek.port),
+        true,
+    );
+    wait_for(&kid.hub, "the message's turn met the limit", |h| {
+        said(h, "limit_park").len() == 1
+    });
+    // Several park windows pass. An idle child would be store-only by now.
+    std::thread::sleep(CHILD_PARK_WINDOW * 8);
+    assert!(
+        kid.served(),
+        "a limit-parked child was parked as idle: its thread ended, so nothing is left to take \
+         the turn up at the reset"
+    );
+    assert_eq!(glm.count(), 2, "nothing asked the model before the reset");
+    assert!(
+        said(&kid.hub, "limit_resumed").is_empty(),
+        "{:?}",
+        said(&kid.hub, "limit_resumed")
+    );
+    kid.release();
+}
+
+/// The landed rule, on a child's thread: a turn that FAILED after a limit moved it is taken up
+/// ONCE when the limit lifts, with the way back. The lift is the clock's, and what makes the
+/// thread re-read the clock is any wake - here the one a settlement or a command would ring.
+#[test]
+fn a_childs_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_at_the_lift() {
+    let _alone = alone();
+    let scratch = scratch_home("child-owed");
+    let glm = model(&[Act::BadRequest]);
+    let coding = model(Box::leak(
+        vec![Act::Answer, Act::RefuseWith(GLM_1308_FAR), Act::Answer].into_boxed_slice(),
+    ));
+    let deepseek = model(&[Act::RefuseBalance]);
+    let (kid, clock) = a_child_that_meets_a_limit(
+        &scratch,
+        "child-owed",
+        ("glm-coding", "glm-5.4"),
+        vec!["deepseek/deepseek-flash".into()],
+        true,
+        (glm.port, coding.port, deepseek.port),
+        false,
+    );
+    // The message's turn met the limit, moved to the fallback, and failed there: owed, not parked.
+    // Its own refusal is said first; the fallback's 402 is the one to wait for.
+    wait_for(
+        &kid.hub,
+        "the move's round was refused by a dead account",
+        |h| said(h, "turn_failed").iter().any(|d| d.contains("402")),
+    );
+    assert_eq!(
+        coding.completions(),
+        2,
+        "the task's round, and the message's that met the limit"
+    );
+    assert_eq!(
+        deepseek.completions(),
+        1,
+        "the move's round, refused by a dead account"
+    );
+    assert_eq!(
+        answers(&kid.hub),
+        1,
+        "only the task answered; the work is owed"
+    );
+
+    // The limit lifts. The thread takes the turn up when it next reads the clock.
+    clock.store(T0 + 4 * 3_600_000 + 10_000, Ordering::SeqCst);
+    kid.hub.wake_its_own_reader();
+    wait_for(
+        &kid.hub,
+        "the way back, and the turn it owed, were taken up",
+        |h| answers(h) == 2,
+    );
+    assert_eq!(
+        coding.completions(),
+        3,
+        "the lifted model was asked again - once"
+    );
+    assert!(
+        said(&kid.hub, "limit_returned")
+            .iter()
+            .any(|d| d.contains("glm-coding/glm-5.4 lifted")),
+        "{:?}",
+        said(&kid.hub, "limit_returned")
+    );
+
+    // Exactly once: the child is a finished child again, idles out, and a wake takes nothing up.
+    kid.hub.wake_its_own_reader();
+    wait_for(&kid.hub, "the child, its turn answered, idled out", |_| {
+        !kid.served()
+    });
+    assert_eq!(coding.completions(), 3, "a second wake took nothing up");
+    kid.release();
 }
 
 /// The operator's prompt on a parked session asks the model again now: a plan reset by hand is

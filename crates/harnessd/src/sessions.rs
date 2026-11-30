@@ -945,62 +945,28 @@ impl<'a> Sessions<'a> {
 
     /// Every parked session whose reset has come, and every switch back a limit owes, on the worker's
     /// idle arm. A park resumes the same turn: the refused prompt is still the last thing said, so
-    /// the door opens a turn carrying the park's notice.
+    /// the door opens a turn carrying the park's notice. The body is `Harness::resume_due_limits_with`,
+    /// which a child's own thread runs too: this walk reaches only what `open` holds.
     pub fn resume_due_limits(&mut self) -> usize {
         let mut resumed = self.ask_courts(|s| s.resume_due_limits());
         let due: Vec<String> = self
             .open
             .iter()
-            .filter(|(_, h)| h.limit_park_due(h.limit_now_ms()))
+            .filter(|(_, h)| h.limit_due())
             .map(|(id, _)| id.clone())
             .collect();
         for session_id in due {
-            let out = self.turn(&session_id, Door::Limit, |h| match h.take_a_due_park() {
-                Some(notice) => h.resume_after_limit(notice).map(Some),
-                None => Ok(None),
-            });
-            match out {
-                Some(Ok(_)) => resumed += 1,
-                Some(Err(e)) => eprintln!("  {session_id} · the turn a limit parked -> {e}"),
-                None => {}
-            }
-        }
-        // And the way back: a switch a limit forced is undone once that model answers again, which
-        // is not a turn at all - `/models` between turns is the same act. Unless the move still
-        // owes one: the continuation it armed failed on the model it moved to, nothing re-ran the
-        // turn, and the session sat on its dead fallback until now. Taken up ONCE, here, with the
-        // harness's notice - the same door a park's resume takes, because the prompt that was
-        // refused is still the last thing the operator said.
-        let back: Vec<String> = self
-            .open
-            .iter()
-            .filter(|(_, h)| h.limit_return_due(h.limit_now_ms()))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for session_id in back {
-            let Some(h) = self.open.get_mut(&session_id) else {
+            // Held out of `open` for the whole sequence, as every turn holds it: the door puts it
+            // back after each turn, so a second one finds the same harness.
+            let Some(mut h) = self.open.remove(&session_id) else {
                 continue;
             };
-            // Asked before the way back is taken, which clears the record both ride on.
-            let owed = h.take_the_turn_a_limit_owed();
-            if let Some(said) = h.return_from_a_limit() {
-                if let Some(hub) = self.registry.get(&session_id) {
-                    hub.warn("limit_returned", said);
-                }
-                resumed += 1;
-            }
-            if let Some(notice) = owed {
-                let out = self.turn(&session_id, Door::Limit, |h| {
+            resumed += h.resume_due_limits_with(|h, notice| {
+                self.turn_held(h, &session_id, Door::Limit, |h| {
                     h.resume_after_limit(notice).map(Some)
-                });
-                match out {
-                    Some(Ok(_)) => resumed += 1,
-                    Some(Err(e)) => eprintln!(
-                        "  {session_id} · the turn a limit's move owed, taken up at the lift -> {e}"
-                    ),
-                    None => {}
-                }
-            }
+                })
+            });
+            self.open.insert(session_id, h);
         }
         resumed
     }
@@ -2756,6 +2722,20 @@ impl<'a> Sessions<'a> {
                 "session {session_id} is not open, so nothing could be run in it"
             ))));
         };
+        let out = self.turn_held(&mut h, session_id, door, f);
+        self.open.insert(session_id.to_string(), h);
+        out
+    }
+
+    /// [`Sessions::turn`]'s body for a harness the caller holds out of `open` and puts back itself:
+    /// a sequence of turns over one harness, which is what a limit's resume is.
+    fn turn_held(
+        &mut self,
+        h: &mut Harness,
+        session_id: &str,
+        door: Door,
+        f: impl FnOnce(&mut Harness) -> Result<Option<Reply>, HarnessError>,
+    ) -> Option<Result<Reply, HarnessError>> {
         // A turn is a USE of the session, and a session another process archived (`letibot gc`, a
         // second daemon's verb) is brought back by it: the open that would have cleared the row is
         // behind us. Said where the head reads it, or a session works out of sight unseen.
@@ -2800,7 +2780,7 @@ impl<'a> Sessions<'a> {
                 | crate::turn_tail::Door::Wake
         );
         let out = run_turn(
-            &mut h,
+            h,
             &mut DaemonTurn {
                 sessions: self,
                 session_id,
@@ -2838,7 +2818,6 @@ impl<'a> Sessions<'a> {
         if let Some(store) = h.store() {
             let _ = store.touch_owner(session_id, letibot_metrics::now_ms() as i64);
         }
-        self.open.insert(session_id.to_string(), h);
         out
     }
 
@@ -3000,22 +2979,11 @@ impl<'a> Sessions<'a> {
         self.idle_exit_refusal().is_none().then_some(path)
     }
 
-    /// When the earliest limit clock falls due, as an `Instant` from the harnesses' own clocks: the
+    /// When the earliest limit clock falls due, as an `Instant` from the harnesses' own clocks - the
     /// park that resumes a session, and the switch back a limit owes. `None` when nothing is
     /// limited, which is the common case and the one that arms no deadline at all.
     fn next_limit_at(&self) -> Option<Instant> {
-        let now = Instant::now();
-        self.open
-            .values()
-            .filter_map(|h| {
-                let clock = h.limit_now_ms();
-                let due = [h.limit_park_until(), h.limit_return_at()]
-                    .into_iter()
-                    .flatten()
-                    .min()?;
-                Some(now + Duration::from_millis(due.saturating_sub(clock)))
-            })
-            .min()
+        self.open.values().filter_map(|h| h.limit_due_at()).min()
     }
 
     /// Whether any session this `Sessions` holds speaks in the box's room - the one question
