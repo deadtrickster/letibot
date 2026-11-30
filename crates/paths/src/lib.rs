@@ -2,7 +2,7 @@
 //! daemon, the head and the bridge cannot read different files.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The variables the rule reads, taken once so a test names its own instead of setting the
 /// process's, which is global.
@@ -148,6 +148,54 @@ fn resolve(path: &Path) -> PathBuf {
     }
 }
 
+/// The canonical key of a path, for every comparison between paths the caller may not have created
+/// yet: `..` resolved, `.` and a trailing slash dropped, and a symlink followed as far as the path
+/// exists - so a file a command wants to CREATE is keyed where it will really live. Two spellings of
+/// one path share a key, and a path that only STARTS with another name - `/build-other` against
+/// `/build` - does not.
+///
+/// One rule for every book in the tree that compares paths: `letibot_tools::view` re-exports it for
+/// its grants and the plugin trust book keys its write records by it. The tail that does not exist
+/// yet is the whole point: on a Mac `/var/folders/...` and `/private/var/folders/...` are one place,
+/// and a caller that canonicalised only what is already there writes one file down twice.
+pub fn key(path: &Path) -> PathBuf {
+    let flat = lexical(path);
+    // The deepest ancestor that is really there, so the tail that is not (yet) is joined onto the
+    // resolved prefix rather than compared as the literal a caller spelled.
+    let mut probe = flat.clone();
+    let mut tail: Vec<OsString> = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&probe) {
+            return tail.iter().rev().fold(real, |at, seg| at.join(seg));
+        }
+        match (probe.file_name().map(|n| n.to_os_string()), probe.parent()) {
+            (Some(name), Some(parent)) => {
+                tail.push(name);
+                probe = parent.to_path_buf();
+            }
+            // Nothing of it is there: the lexical key is the honest answer.
+            _ => return flat,
+        }
+    }
+}
+
+/// [`key`] without touching the filesystem: a grant is often made before the path exists.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            // `pop` on the root answers `false` and leaves it, which is what `..` at the top
+            // of an absolute path means.
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +206,38 @@ mod tests {
             xdg_data_home: None,
             home: home.map(OsString::from),
         }
+    }
+
+    /// The rule exists for the file a command is about to CREATE: it has no inode to canonicalise,
+    /// so a key that fell back to the literal spelling held two records for one place on a Mac
+    /// (`/var/folders/...` and `/private/var/folders/...`). `key` resolves the deepest ancestor that
+    /// is really there and joins the rest on, which is the same key the path takes once it exists.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_there_yet_is_keyed_under_its_real_directory() {
+        let root = std::env::temp_dir().join(format!("letibot-key-{}", std::process::id()));
+        let real = root.join("real");
+        let link = root.join("link");
+        std::fs::create_dir_all(&real).unwrap();
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        // `key` of the directory is what the resolved prefix is: on a Mac this is the `/private/var`
+        // spelling of the temp dir, which is the whole point.
+        let at = key(&real);
+        let through = link.join("src/lib.rs");
+        assert_eq!(
+            key(&through),
+            at.join("src/lib.rs"),
+            "the symlink is followed as far as the path exists"
+        );
+        // `..`, a `.` and a trailing slash are the same file, and none of them is on disk.
+        assert_eq!(key(&real.join("src/../src/./lib.rs/")), key(&through));
+        // Nothing of it is there: the root plus the literal tail, never a guess at a cwd.
+        assert_eq!(
+            key(Path::new("/no/such/place/at/all")),
+            PathBuf::from("/no/such/place/at/all")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

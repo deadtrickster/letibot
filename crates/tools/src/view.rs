@@ -8,7 +8,7 @@
 //! card: the asker that finds one open waits for its answer instead.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -108,48 +108,12 @@ impl GrantedRoots {
     }
 }
 
-/// The canonical key of a path, for every comparison made here: `..` resolved, `.` and a
-/// trailing slash dropped, and a symbol link followed as far as the path exists - so a file a
-/// command wanted to CREATE is still compared at its real place. Two spellings of one path share
-/// a key, and a path that only STARTS with a granted name - `/build-other` against `/build` -
-/// does not.
-pub fn key(path: &Path) -> PathBuf {
-    let lexical = lexical(path);
-    // The deepest ancestor that is really there, so the tail that is not (yet) is joined onto the
-    // resolved prefix rather than compared as the literal a caller spelled.
-    let mut probe = lexical.clone();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        if let Ok(real) = std::fs::canonicalize(&probe) {
-            return tail.iter().rev().fold(real, |at, seg| at.join(seg));
-        }
-        match (probe.file_name().map(|n| n.to_os_string()), probe.parent()) {
-            (Some(name), Some(parent)) => {
-                tail.push(name);
-                probe = parent.to_path_buf();
-            }
-            // Nothing of it is there: the lexical key is the honest answer.
-            _ => return lexical,
-        }
-    }
-}
-
-/// [`key`] without touching the filesystem: a grant is often made before the path exists.
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            // `pop` on the root answers `false` and leaves it, which is what `..` at the top
-            // of an absolute path means.
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
+/// The canonical key of a path: the tree's one rule, kept in `letibot_paths` so the plugin trust
+/// book keys its write records the same way, and re-exported here because every comparison made in
+/// this file (and `letibot_harnessd`'s shadow guard) reads it as `view::key`. A grant is compared
+/// against a path a command may be about to CREATE, so the tail that does not exist yet is keyed
+/// under its deepest existing ancestor rather than as the literal a caller spelled.
+pub use letibot_paths::key;
 
 /// The folder a card offers beside the path itself: a path inside a git worktree offers the
 /// worktree's root, and anything else the nearest existing parent directory. `None` when there is
