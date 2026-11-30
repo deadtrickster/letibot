@@ -268,7 +268,7 @@ Older backlog:
 | R391 | A parked plan was nagged as stuck, and a seat's operator question was not a card | Code work | built (4dbbb7d52, 34cf6888c, 09f9113d5); left: a seat's board written between the answer and its adopt re-asks, and a wait on a seat's BOARD is still refused |
 | R392 | A restart woke a finished session at every restart, and the monitor's notice about an old action was always the last row | Code work | built (see the section); left: a notice-only wake is not an owed turn, the monitor's digest still starts at the last operator prompt, a model's finding is keyed by its evidence line |
 | R393 | The todo check fired every 30 minutes into a session the provider was refusing, twenty calls that could not land | Code work | done |
-| R394 | A seat cannot ask to be woken by room messages nobody addressed to it: watches by pattern, regex or meaning | Code work | filed |
+| R394 | A seat cannot ask to be woken by room messages nobody addressed to it: watches by pattern, regex or meaning | Code work | done |
 | R395 | ssh fails in the wide seat's view, and a channel seat's waiter cannot widen | Code work | done |
 | R396 | A project folder that holds its checkout one level down (`letibot/letibot`) has no repository identity, so peering introduces none of its seats | Code work | done |
 | R397 | `gc_plan` answers over 16 MB on a busy box and Claude Code drops the whole leticode MCP connection | Code work | done |
