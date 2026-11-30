@@ -85,8 +85,9 @@ impl App {
                 };
             }
             // Esc drops a selection first, and that Esc is spent on it: a pane, a popup, a
-            // running turn stay as they were.
-            Key::Esc if self.selection.is_some() => {
+            // running turn stay as they were. Not under the picture viewer, which is the whole
+            // rectangle: the selection is not on the screen, and the press leaves the picture.
+            Key::Esc if self.selection.is_some() && !self.picture_viewer_open() => {
                 self.drop_selection();
                 return None;
             }

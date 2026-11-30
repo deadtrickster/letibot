@@ -250,3 +250,125 @@ fn a_wider_terminal_leaves_the_viewers_picture_to_the_viewer() {
         "the thumbnail's box was placed under the viewer: {told:?}"
     );
 }
+
+/// A settled result longer than the screen, under the picture: what `ctrl-v` opens a window on.
+fn a_long_result_under(a: &mut App) {
+    shell_row(
+        a,
+        3,
+        "s.t1",
+        "tool_result",
+        TranscriptItem::ToolResult {
+            call_id: "c0".into(),
+            name: "bash".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: (0..80).map(|i| format!("LINE-{i}\n")).collect(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        },
+    );
+}
+
+/// What the conversation had open, as one value a test can hold on to: the payload window and the
+/// page it was on, the popup, a lift, a held view, and whether the view follows the stream.
+type Open = (
+    Option<String>,
+    usize,
+    bool,
+    Option<crate::app::visibility::Show>,
+    bool,
+    bool,
+);
+
+fn what_was_open(a: &App) -> Open {
+    (
+        a.payload_sel.clone(),
+        a.payload_page,
+        a.diff_popup.is_some(),
+        a.lift,
+        a.hold,
+        a.following(),
+    )
+}
+
+/// Press Esc until the popup and anything under it are gone, a frame after each as the head draws
+/// it: how many presses that took is the answer.
+fn escs_to_leave(a: &mut App, w: usize, h: usize) -> usize {
+    let mut presses = 0;
+    while (a.diff_popup.is_some() || a.payload_sel.is_some()) && presses < 12 {
+        a.key(Key::Esc);
+        presses += 1;
+        let _ = a.screen(w, h);
+    }
+    presses
+}
+
+/// A picture opened over a payload window. The popup is the whole rectangle, so the window under
+/// it was not on the screen, and leaving took two presses: the picture, then a window that looked
+/// already closed. One press leaves both, and the conversation is as it was before ctrl-v.
+#[test]
+fn one_esc_leaves_the_picture_and_the_window_under_it() {
+    let (w, h) = (100, 50);
+    let mut a = a_prompt_with_a_picture();
+    a_long_result_under(&mut a);
+    a.set_proto(rano::term::Proto::Kitty);
+    let _ = a.screen(w, h);
+    let _ = a.take_image_uploads();
+    let before = what_was_open(&a);
+    a.key(Key::CtrlV);
+    assert!(a.payload_window_open(), "ctrl-v opened no window");
+    let _ = a.screen(w, h);
+    a.key(Key::Enter);
+    assert!(
+        a.diff_popup.is_some(),
+        "enter opened no picture over the window"
+    );
+    let _ = a.screen(w, h);
+    assert_eq!(
+        escs_to_leave(&mut a, w, h),
+        1,
+        "leaving the picture took more than one esc"
+    );
+    assert_eq!(
+        what_was_open(&a),
+        before,
+        "the conversation is not as it was before ctrl-v"
+    );
+}
+
+/// A selection made before the viewer opened is under the viewer too, and took the first press:
+/// the picture stayed. The press that leaves the picture leaves it, and the selection is the
+/// conversation's own again once the picture is gone.
+#[test]
+fn a_selection_under_the_viewer_does_not_take_the_first_esc() {
+    let (w, h) = (100, 30);
+    let mut a = a_kitty_terminal_with_the_screenshot(w, h);
+    let first = *thumbnail_rows(&a.screen(w, h))
+        .first()
+        .expect("a thumbnail on the screen") as u16;
+    // A selection with its hold released: a drag, then ctrl-p.
+    a.key(Key::Press { x: 3, y: first });
+    a.key(Key::Drag { x: 6, y: first });
+    a.key(Key::Release { x: 6, y: first });
+    a.key(Key::CtrlP);
+    assert!(
+        a.selection.is_some() && !a.hold,
+        "no selection standing: {:?}, hold {}",
+        a.selection,
+        a.hold
+    );
+    a.key(Key::Enter);
+    assert!(a.diff_popup.is_some(), "enter opened no picture");
+    a.key(Key::Esc);
+    assert!(
+        a.diff_popup.is_none(),
+        "the first esc was spent on the selection under the picture"
+    );
+    assert!(
+        a.selection.is_some(),
+        "the selection was not the reader's to keep"
+    );
+}

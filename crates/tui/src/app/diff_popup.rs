@@ -141,6 +141,14 @@ impl App {
         });
     }
 
+    /// Whether the picture viewer is the popup that is open - the whole rectangle, whatever the
+    /// conversation had under it.
+    pub(crate) fn picture_viewer_open(&self) -> bool {
+        self.diff_popup
+            .as_ref()
+            .is_some_and(|p| matches!(p.body, PopupBody::Picture { .. }))
+    }
+
     /// Close the popup, and let go of what it drew - a change's rows need nothing, a picture's
     /// bytes do: they are deleted in the terminal's own terms (see
     /// [`Pictures`](rano::term::Pictures)).
@@ -769,7 +777,14 @@ impl App {
         let max = len.saturating_sub(page);
         match k {
             Key::Esc | Key::CtrlC => {
+                // The viewer is the whole rectangle, so a payload window open under it was not on
+                // the screen: the press that leaves the picture leaves the window too, and the
+                // conversation is what the reader had before ctrl-v.
+                let picture = self.picture_viewer_open();
                 self.close_popup();
+                if picture && self.payload_window_open() {
+                    self.close_payload_window();
+                }
             }
             // `ctrl-]` edits a change; a notice has no file behind it, so the key is the
             // popup's and does nothing.
