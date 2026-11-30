@@ -241,6 +241,29 @@ impl Harness {
         Some(park)
     }
 
+    /// The operator's own prompt on a parked session asks the parked model again now, as an early
+    /// re-try: they may have reset the plan, and only the provider can say. A refusal parks again.
+    pub fn ask_a_park_now(&mut self) -> bool {
+        if self.park_moved() {
+            return false;
+        }
+        let Some(park) = self.lift_the_park() else {
+            return false;
+        };
+        self.limit_probing.asked = Some((park.model.clone(), park.reset_ms));
+        self.save_limit_state();
+        self.hub.warn(
+            "limit_resumed",
+            format!(
+                "{} is asked again now, before its reset at {}, because the operator sent a \
+                 prompt; a refusal parks the turn again",
+                park.model,
+                clock_words_from(self.limit_now_ms(), park.reset_ms)
+            ),
+        );
+        true
+    }
+
     /// Esc on a parked session: the parked turn ends here, its rows stay, and the record says so
     /// in the harness's voice, so neither the model nor a restart reads the turn as still owed.
     pub fn interrupt_a_park(&mut self, reason: &str) -> Option<String> {

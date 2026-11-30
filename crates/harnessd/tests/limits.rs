@@ -410,18 +410,6 @@ fn a_limit_with_a_reset_parks_the_session_and_the_same_turn_resumes_at_the_reset
         "nothing resumes before the provider's instant"
     );
 
-    // A prompt that arrives while parked is QUEUED, not sent: nothing reaches the provider, and the
-    // ending says what the prompt is waiting for. The row is already in the conversation, so the
-    // turn the reset opens answers it.
-    let queued = sessions
-        .submit_operator(&id, "and one more thing")
-        .expect_err("a parked session sends nothing");
-    assert!(
-        queued.to_string().contains("paused until"),
-        "the queued prompt says what it waits for: {queued}"
-    );
-    assert_eq!(glm.count(), 1, "nothing was sent while parked");
-
     // The reset comes. The clock says so and nothing else does.
     handle.store(T0 + 400_000, Ordering::SeqCst);
     assert_eq!(sessions.resume_due_limits(), 1, "the park resumed");
@@ -2553,4 +2541,66 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     assert!(!said(&hub, "turn_failed").is_empty());
     assert_eq!(s.resume_due_limits(), 0, "nothing is owed for a 400");
     assert_eq!(glm.completions(), 1, "and the model was not asked again");
+}
+
+/// The operator's prompt on a parked session asks the model again now: a plan reset by hand is
+/// only seen by asking. An answer clears the park and the limit, a refusal parks the turn again.
+#[test]
+fn an_operator_prompt_on_a_parked_session_asks_again_now() {
+    let _alone = alone();
+    let scratch = scratch_home("asknow");
+    let glm = model(&[Act::Refuse(300), Act::Refuse(300), Act::Answer]);
+    let deepseek = model(&[Act::Answer]);
+    providers(&scratch, glm.port, deepseek.port);
+    let mut cfg = config(
+        &scratch,
+        std::path::Path::new("/nonexistent"),
+        "asknow",
+        ("glm", "glm-5.3"),
+        Vec::new(),
+    );
+    cfg.vocab_gguf = None;
+    let (clock, _handle) = letibot_harnessd::config::LimitClock::fixed(T0);
+    cfg.limit_clock = clock;
+    let parts = Parts::load(&cfg).expect("the vocabulary loads");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    let (mut sessions, hub, id) = open(&parts, cfg);
+
+    sessions.submit_operator(&id, PROMPT).expect_err("parked");
+    assert!(
+        sessions
+            .harness_of(&id)
+            .expect("open")
+            .limit_park()
+            .is_some()
+    );
+
+    sessions
+        .submit_operator(&id, "continue")
+        .expect_err("asked again and refused again");
+    assert_eq!(
+        glm.count(),
+        2,
+        "the prompt was sent, not held for the reset"
+    );
+    assert!(
+        sessions
+            .harness_of(&id)
+            .expect("open")
+            .limit_park()
+            .is_some(),
+        "a refusal parks the turn again"
+    );
+
+    sessions
+        .submit_operator(&id, "continue")
+        .expect("the reset plan answers");
+    assert_eq!(glm.count(), 3);
+    let h = sessions.harness_of(&id).expect("open");
+    assert!(h.limit_park().is_none(), "the answer lifted the park");
+    assert!(h.limited_until("glm/glm-5.3").is_none(), "and the limit");
+    assert!(
+        !said(&hub, "limit_cleared_early").is_empty(),
+        "the early clear is said"
+    );
 }

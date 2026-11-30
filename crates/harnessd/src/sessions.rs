@@ -2718,6 +2718,10 @@ impl<'a> Sessions<'a> {
             Door::Message
         };
         self.turn(session_id, door, |h| {
+            // The operator's prompt is the one thing that asks a parked model before its time.
+            if voice.is_operator() {
+                h.ask_a_park_now();
+            }
             h.submit_with_context_from(text, attachments, context, voice, beside)
                 .map(Some)
         })

@@ -461,7 +461,8 @@ impl App {
                 // Busy, not generating: the gate read the state name, so it was dead for the whole of every
                 // command, which is the only time anybody reaches for it. A turn whose only work is a running call
                 // is exactly the turn a person wants to interrupt.
-                if self.turn_busy() {
+                // A parked turn is still owed, and Esc is one of the two ways out the park line names.
+                if self.turn_busy() || self.turn_parked() {
                     // Interrupt is not quit. A shared session's interrupt is
                     // announced with the issuer, so it must be a deliberate act  -
                     // and two presses of Esc inside five seconds is one.

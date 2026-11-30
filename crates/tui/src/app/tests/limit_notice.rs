@@ -209,3 +209,19 @@ fn a_park_on_a_limit_reads_as_one_line() {
         "glm/glm-5.3 is out - now on deepseek/x"
     );
 }
+
+/// The park line says "esc ends the turn", so two Esc presses over a park send the interrupt the
+/// daemon ends a park on, instead of "nothing is running".
+#[test]
+fn esc_twice_over_a_park_interrupts_it() {
+    let (mut a, _hub) = attached();
+    parked_turn(&mut a);
+    assert!(a.turn_parked());
+    let first = a.key(Key::Esc);
+    let second = a.key(Key::Esc);
+    assert!(
+        matches!(first, Some(Action::Interrupt(_))) || matches!(second, Some(Action::Interrupt(_))),
+        "esc over a park sent {first:?} then {second:?}; notice {:?}",
+        a.notice
+    );
+}
