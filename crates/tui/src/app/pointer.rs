@@ -316,8 +316,8 @@ impl App {
         if let Some(k) = hit.stop_at(usize::from(y)) {
             return Some(ConvAct::File(k));
         }
-        // The model's thinking is text to follow, not a door: the run's click folds its TOOL rows,
-        // which a thinking lift does not draw, so a lit thought promised a click that did nothing.
+        // The model's thinking is text to follow, not a door, whatever the run's click would fold:
+        // the operator asked that a pointer over it change nothing, so its rows are none of the run's.
         if self.run_row_at(y) && !self.thought_row_at(y) {
             return Some(ConvAct::Run);
         }
