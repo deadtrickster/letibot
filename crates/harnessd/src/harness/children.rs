@@ -2488,6 +2488,14 @@ impl HarnessTaskRunner {
             .clone()
     }
 
+    /// Whether the store holds `handle` as a child of this session with no live hub: what a
+    /// message may reopen after the child's thread or its daemon has gone.
+    fn stored_child_of_mine(&self, handle: &str) -> bool {
+        self.registry
+            .resumable(handle)
+            .is_some_and(|b| b.parent_session_id.as_deref() == Some(self.base.session_id.as_str()))
+    }
+
     fn slot(&self, handle: &str) -> Option<Arc<TaskSlot>> {
         self.slots
             .lock()
@@ -3417,7 +3425,11 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         let own_thread = live
             .as_ref()
             .is_none_or(|h| h.owner() == letibot_sessionlog::hub::Owner::OwnThread);
+        // A child of this session whose thread ended or whose daemon restarted is still in the
+        // store, and a message reopens it there as it reopens a parked one.
+        let stored_child = live.is_none() && self.stored_child_of_mine(handle);
         if own_thread
+            && !stored_child
             && self
                 .slot(handle)
                 .is_some_and(|s| s.has_exited() && !s.is_parked())
@@ -3429,7 +3441,8 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                  answered, and a new subagent is how to say something more."
             ));
         }
-        let reopened = live.is_none() && self.slot(handle).is_some_and(|s| s.is_parked());
+        let reopened =
+            live.is_none() && (self.slot(handle).is_some_and(|s| s.is_parked()) || stored_child);
         let hub = match reopened {
             true => Some(self.reopen_parked(handle)?),
             false => live,

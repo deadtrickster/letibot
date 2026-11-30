@@ -525,8 +525,8 @@ fn fifty_finished_subagents_leave_no_thread_and_no_registry_entry() {
     d.registry.close();
 }
 
-/// A stopped child is gone, and a wake or a message to it is answered as gone - not
-/// `HandedOn` into a hub nobody reads. Before the guard, a child that left `serve_child` on
+/// A stopped child's hub is gone: a wake is answered as gone, not `HandedOn` into a hub nobody
+/// reads, and the parent's message reopens it from the store. Before the guard, a child that left `serve_child` on
 /// a stop kept its hub registered
 #[test]
 fn a_wake_or_a_message_to_a_closed_child_is_answered_gone() {
@@ -566,17 +566,15 @@ fn a_wake_or_a_message_to_a_closed_child_is_answered_gone() {
         "task_message",
         serde_json::json!({"task": handle, "text": "are you there?"}),
     );
-    assert_ne!(
+    // The parent's own message is not a wake into nothing: the child's session is in the store, so
+    // the message reopens it there, the way a parked child is reopened.
+    assert_eq!(
         said.outcome,
         letibot_transcript::ToolOutcome::Ok,
-        "a message to a stopped child was reported delivered: {}",
+        "a message to a stopped child of this session was refused: {}",
         said.payload
     );
-    assert!(
-        said.payload.contains("Nothing was sent"),
-        "the refusal says nothing was sent: {}",
-        said.payload
-    );
+    assert!(said.payload.contains("reopened"), "{}", said.payload);
     d.registry.close();
 }
 
