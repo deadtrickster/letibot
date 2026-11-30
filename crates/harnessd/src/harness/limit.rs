@@ -33,12 +33,20 @@ impl LimitPark {
     }
 }
 
-/// A switch back to the model a limit moved this session off, and when it may be made.
+/// A switch back to the model a limit moved this session off, when it may be made, and the turn
+/// the move owes while no model has answered it.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LimitReturn {
     /// The model that was limited, in `/models` spelling.
     pub model: String,
     pub at_ms: u64,
+    /// The model the limit moved this session to, while the work it carried is still owed: the
+    /// continuation failed there - a dead account, another limit, anything - and nothing re-ran
+    /// the turn. The operator's 11:41: the limit lifted, the session was put back on its model, and
+    /// it sat idle. `None` once any model answered, which is what the operator typing on does
+    /// too. At the lift this is the turn taken up ONCE ([`Harness::take_the_turn_a_limit_owed`]).
+    #[serde(default)]
+    pub owed: Option<String>,
 }
 
 /// Early re-tries of a park ([`crate::config::Config::limit_probe`]): a park comes due at the next
@@ -182,6 +190,22 @@ impl Harness {
         self.limit_probing.jitter = None;
         if let Some(pc) = &self.cfg.provider {
             super::door_limits::answered(&pc.name);
+            // And the account behind the door is back in, if one was ever out: a call on it just
+            // succeeded. Resolved only then - the lookup reads the providers file, and an ordinary
+            // answered round must not.
+            if super::door_limits::any_account_out()
+                && let Some(account) = self.account_of(&pc.name)
+            {
+                super::door_limits::account_answered(&account);
+            }
+        }
+        // And the turn a limit's move owed is owed no more: a model answered, the work went on.
+        if self
+            .limit_return
+            .as_mut()
+            .is_some_and(|r| r.owed.take().is_some())
+        {
+            self.save_limit_state();
         }
         let Some((model, reset_ms)) = self.limit_probing.asked.take() else {
             if was_refused {
@@ -467,14 +491,37 @@ impl Harness {
     }
 
     /// Record the way back a switch earns: the model the limit moved this session off, and when
-    /// its limit lifts. Called where the switch is RECORDED, so the return can never point at a
-    /// move that did not happen.
-    pub(crate) fn note_the_way_back_from_a_limit(&mut self, model: &str, at_ms: u64) {
+    /// its limit lifts - and `owed`, the model it moved to, which owes the turn until one answers.
+    /// Called where the switch is RECORDED, so the return can never point at a move that did not
+    /// happen.
+    pub(crate) fn note_the_way_back_from_a_limit(
+        &mut self,
+        model: &str,
+        at_ms: u64,
+        owed: Option<String>,
+    ) {
         self.limit_return = Some(LimitReturn {
             model: model.to_string(),
             at_ms,
+            owed,
         });
         self.save_limit_state();
+    }
+
+    /// The turn a limit's move owed and no model answered, as the notice the lift opens a turn
+    /// with - taken, so the lift spends it once. `None` when nothing is owed: the move's
+    /// continuation answered, the operator typed on, or this is the second ask.
+    pub(crate) fn take_the_turn_a_limit_owed(&mut self) -> Option<String> {
+        let back = self.limit_return.as_mut()?;
+        let on = back.owed.take()?;
+        let model = back.model.clone();
+        self.save_limit_state();
+        Some(format!(
+            "[limit] the limit on {model} lifted at {}, and the turn it moved to {on} failed there \
+             - nothing took the work up until now. Pick the work up where it stopped and carry on; \
+             do not repeat what is already done.",
+            clock_words(self.limit_now_ms())
+        ))
     }
 
     /// The switch back, owed once and made here: `/models`' own door, so a session that moved for a
@@ -686,7 +733,10 @@ impl Harness {
                     }
                     if let Some(next) = self.fall_back_from(e, tried) {
                         let back_ms = reset_ms.saturating_add(self.limit_probing.jitter_ms());
-                        self.note_the_way_back_from_a_limit(&here, back_ms);
+                        // The move owes the turn until a model answers it: the continuation it
+                        // arms runs on `next`, and if THAT fails too - a dead account, another
+                        // limit - the lift is what takes the work up, once.
+                        self.note_the_way_back_from_a_limit(&here, back_ms, Some(next.clone()));
                         let why = switch_words(&here, now, back_ms, within, &next);
                         self.write_limit_row(Some(why.clone()));
                         return AfterTheLadder::Moved { next, why };

@@ -1945,6 +1945,13 @@ pub(crate) struct HarnessTaskRunner {
     /// before the daemon opens the session's layers (`tree_watch`'s reason). `None` is a session nobody
     /// gave a host, and then a child inherits nothing and answers no hook.
     pub(crate) plugin_slot: Arc<std::sync::Mutex<Option<Arc<crate::plugins::PluginHost>>>>,
+    /// The model its parent is RUNNING on, written by the harness where the fact changes
+    /// ([`Harness::set_provider_now`](crate::harness::Harness::set_provider_now)) and read by every
+    /// spawn that names no model. A slot for `plugin_slot`'s reason: `base` is a clone taken at open,
+    /// and a fallback that moved the parent - off a dead account, say - never reaches it. The first
+    /// child dispatched for this fix inherited the dead account that way and failed on its first
+    /// call. `None` until the harness is opened; then the parent's own choice, `None` included.
+    pub(crate) live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>>,
     /// The daemon's hubs, so a child's card reaches a head attached to any session of this daemon -
     /// `tree_watch`'s shape, one level over.
     pub(crate) hubs:
@@ -2428,6 +2435,18 @@ impl HarnessTaskRunner {
 
     fn heir(&self) -> Option<Arc<dyn letibot_tools::exec::ProcessHost>> {
         self.heir.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The model a child with none named runs on: the one its parent is running on NOW, as the
+    /// harness last wrote it - a fallback's move included. Seeded with the opening choice where
+    /// the runner is built, so it is never unwritten: `None` IS the daemon's own server, and
+    /// `base` is never read for a model - a session that went back to `local` after opening on a
+    /// cloud door has `base.provider` still set, and that is the model it just left.
+    pub(crate) fn the_parents_model(&self) -> Option<crate::config::ProviderConfig> {
+        self.live_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn slot(&self, handle: &str) -> Option<Arc<TaskSlot>> {
@@ -3833,6 +3852,9 @@ impl HarnessTaskRunner {
         placed: Vec<PlacedChild>,
     ) -> Self {
         let point = base.mode;
+        // The opening choice, as the real builder seeds it: a spawn through this constructor
+        // would read the model `base` says, and from the one place every spawn reads.
+        let opening = base.provider.clone();
         Self {
             vocab: parts.vocab.clone(),
             wiring: parts.wiring.clone(),
@@ -3862,6 +3884,7 @@ impl HarnessTaskRunner {
             // No spawn runs through this constructor, so nothing ever asks what a child would
             // inherit: an empty slot is the same answer a session with no layers gives.
             plugin_slot: Default::default(),
+            live_model: Arc::new(std::sync::Mutex::new(opening)),
             // And the daemon's hub list: a test that starts no child needs no other session's.
             hubs: parts.hubs.clone(),
             // No spawn runs through this constructor, so no child's estate is ever settled
@@ -4309,11 +4332,13 @@ impl HarnessTaskRunner {
                 None => Some(letibot_turn::serving::served_ctx(&self.base.endpoint)),
             }
         };
-        // No model named is the parent's model, and a NAMED one goes through the same door `/models` uses.
-        // Both produce the four facts a spawn needs and neither is allowed to guess.
+        // No model named is the parent's model - the one it is RUNNING on, not the one it opened
+        // on - and a NAMED one goes through the same door `/models` uses. Both produce the four
+        // facts a spawn needs and neither is allowed to guess.
+        let parents = self.the_parents_model();
         let chosen = match named {
             Some(want) => subagent_model(want, local_window),
-            None => inherited_spawn_model(&self.base.provider, local_window),
+            None => inherited_spawn_model(&parents, local_window),
         };
         let (sub_model, sub_provider, sub_window, sub_local) = match chosen {
             Ok(m) => (m.label, m.provider, Some(m.window), m.local),
@@ -4355,7 +4380,7 @@ impl HarnessTaskRunner {
         // model never inherits it, which is the defect being fixed.
         let sub_window = match sub_window {
             Some(Some(w)) => Some(Some(w)),
-            _ if runs_on_the_parents_model(&sub_provider, &self.base.provider) => {
+            _ if runs_on_the_parents_model(&sub_provider, &parents) => {
                 Some(self.base.context_window)
             }
             _ => sub_window,

@@ -966,7 +966,11 @@ impl<'a> Sessions<'a> {
             }
         }
         // And the way back: a switch a limit forced is undone once that model answers again, which
-        // is not a turn at all - `/models` between turns is the same act.
+        // is not a turn at all - `/models` between turns is the same act. Unless the move still
+        // owes one: the continuation it armed failed on the model it moved to, nothing re-ran the
+        // turn, and the session sat on its dead fallback until now. Taken up ONCE, here, with the
+        // harness's notice - the same door a park's resume takes, because the prompt that was
+        // refused is still the last thing the operator said.
         let back: Vec<String> = self
             .open
             .iter()
@@ -974,13 +978,28 @@ impl<'a> Sessions<'a> {
             .map(|(id, _)| id.clone())
             .collect();
         for session_id in back {
-            if let Some(h) = self.open.get_mut(&session_id)
-                && let Some(said) = h.return_from_a_limit()
-            {
+            let Some(h) = self.open.get_mut(&session_id) else {
+                continue;
+            };
+            // Asked before the way back is taken, which clears the record both ride on.
+            let owed = h.take_the_turn_a_limit_owed();
+            if let Some(said) = h.return_from_a_limit() {
                 if let Some(hub) = self.registry.get(&session_id) {
                     hub.warn("limit_returned", said);
                 }
                 resumed += 1;
+            }
+            if let Some(notice) = owed {
+                let out = self.turn(&session_id, Door::Limit, |h| {
+                    h.resume_after_limit(notice).map(Some)
+                });
+                match out {
+                    Some(Ok(_)) => resumed += 1,
+                    Some(Err(e)) => eprintln!(
+                        "  {session_id} · the turn a limit's move owed, taken up at the lift -> {e}"
+                    ),
+                    None => {}
+                }
             }
         }
         resumed

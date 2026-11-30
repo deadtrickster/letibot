@@ -3589,7 +3589,16 @@ impl Harness {
                 letibot_turn::HttpError::Status { body, .. } => letibot_http::zai::code(body),
                 _ => None,
             };
-            super::door_limits::note_refused(&pc.name, code, letibot_sessionlog::event::now_ms());
+            let now = letibot_sessionlog::event::now_ms();
+            super::door_limits::note_refused(&pc.name, code, now);
+            // And the ACCOUNT, when it is the account's: a `402` is the key's, not one model's, so
+            // every preset that routes to it is out until a call on it succeeds. This is the fact
+            // `fall_back_from` filters by, and it is written before the chooser runs.
+            if letibot_http::retry::Policy::is_out_of_money(e)
+                && let Some(account) = self.account_of(&pc.name)
+            {
+                super::door_limits::note_account_out(&account, code, now);
+            }
         }
         let worth = letibot_http::retry::Policy::trouble(e).is_some()
             || !letibot_http::retry::Policy::standard().class(e).retryable();
@@ -3702,6 +3711,14 @@ impl Harness {
                 );
                 continue;
             }
+            // And one behind a key that cannot pay. A `402` is the ACCOUNT's: the operator's
+            // `deepseek-flash` answered it, the list went on to `deepseek-v4-flash`, and that is
+            // the same empty account. Every preset that routes to it is out, daemon-wide, until a
+            // call on it succeeds.
+            if let Some(why) = self.account_out_of(&name) {
+                self.fallback_skip(&name, &why);
+                continue;
+            }
             tried.push(name.clone());
             match self.switch_on_a_refusal(&name, e) {
                 Ok(target) => return Some(target),
@@ -3709,6 +3726,33 @@ impl Harness {
             }
         }
         None
+    }
+
+    /// The account behind a switch name - `deepseek` of `deepseek/deepseek-v4-flash`, then
+    /// [`letibot_provider::registry::lookup`] for the door's host and key variable. `None` for a
+    /// name that resolves to no door, which the switch below refuses by name anyway. Reads the
+    /// providers file, so it is asked only of a refusal, of a fallback's candidates, and of an
+    /// answered round while some account is out (`limit::a_round_answered`).
+    pub(super) fn account_of(&self, door: &str) -> Option<String> {
+        letibot_provider::registry::lookup(door, self.cfg.providers_file.as_deref())
+            .ok()
+            .map(|p| p.account())
+    }
+
+    /// Why `name` is no fallback: the key behind its door cannot pay. `None` when the account can.
+    fn account_out_of(&self, name: &str) -> Option<String> {
+        if !super::door_limits::any_account_out() {
+            return None;
+        }
+        let door = super::door_limits::door_of(name);
+        let account = self.account_of(door)?;
+        let (code, at) = super::door_limits::account_out(&account)?;
+        Some(super::door_limits::account_out_words(
+            door,
+            code,
+            at,
+            letibot_sessionlog::event::now_ms(),
+        ))
     }
 
     /// Move this session to `name` after a refusal, and arm the continuation that carries the

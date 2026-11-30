@@ -267,6 +267,41 @@ impl Policy {
         crate::zai::limit(body) == Some(crate::zai::Limit::Transient)
     }
 
+    /// A `429` the provider put its reset ON: GLM's spent-window codes (`1308`, `1310`,
+    /// `1316`-`1321`), or prose that names a wall clock (`will reset at 2026-11-07 09:20:00`).
+    /// This is the limit rule's on the FIRST call and never a rung of the ladder: with the standard
+    /// ladder on, a `1308` was asked six times inside 31 s of a reset four hours away, and then
+    /// switched. The unnamed `1302`/`1305` are the ladder's, and so is a `429` that carries only a
+    /// `Retry-After` - that is a wait of seconds, which the rungs already are. Needs no clock: the
+    /// code and the prose's shape are the whole question, and [`Self::reset_unbounded_ms`] answers
+    /// WHEN once the limit rule has it.
+    pub fn names_its_reset(e: &HttpError) -> bool {
+        let HttpError::Status { code, body, .. } = e else {
+            return false;
+        };
+        if *code != 429 {
+            return false;
+        }
+        crate::zai::limit(body) == Some(crate::zai::Limit::Window)
+            || crate::reset::names_a_wall_clock(body)
+    }
+
+    /// The ACCOUNT behind the key cannot pay, as opposed to one model refusing: a quota whose
+    /// refusal is money - a `402` saying so (the operator's `Insufficient Balance`), Anthropic's
+    /// `400`, the OpenAI-shaped `429 insufficient_quota` - or GLM's `1113`, `1309`, `1314`, `1315`.
+    /// Every model behind the key fails alike, which is what a fallback has to know to skip the
+    /// whole account rather than land on a sibling that fails the same way. GLM's `1311` - model
+    /// not in the plan - is the one quota refusal that is the MODEL's, and is not this.
+    pub fn is_out_of_money(e: &HttpError) -> bool {
+        if !matches!(Self::trouble(e), Some(Trouble::Quota)) {
+            return false;
+        }
+        match e {
+            HttpError::Status { body, .. } => crate::zai::code(body) != Some(1311),
+            _ => false,
+        }
+    }
+
     /// [`Policy::reset_ms`] without the prose's six-hour ceiling: the instant the provider really
     /// named, so a weekly limit reads as the day it lifts and not as the park's bound.
     pub fn reset_unbounded_ms(e: &HttpError, now_ms: u64) -> Option<u64> {
@@ -443,12 +478,21 @@ impl Ladder {
     }
 
     /// One call failed. Returns the wait before the next one, or `None` when the
-    /// ladder has nothing left - the answer for a refusal on the very first call. The
-    /// wait is added to what this ladder reports, because the caller sleeps it next.
+    /// ladder has nothing left - the answer for a refusal on the very first call, and for a
+    /// window the provider put a clock on ([`Policy::names_its_reset`]), which is the limit
+    /// rule's at once. The wait is added to what this ladder reports, because the caller sleeps
+    /// it next.
     pub fn failed(&mut self, e: &HttpError) -> Option<Duration> {
         let budget = self.policy.offline_budget();
         if !budget.is_zero() && Policy::is_offline(e) {
             return self.offline(budget);
+        }
+        // A window the provider put a clock on is not a rung: the call was made and counted, and
+        // the ladder hands the failure over at once to whoever can switch or wait - the limit rule
+        // answers a named reset, and five more calls before it would only spend the turn's time.
+        if Policy::names_its_reset(e) {
+            self.failed += 1;
+            return None;
         }
         let base = self.policy.after(e, self.failed);
         self.failed += 1;
@@ -660,6 +704,101 @@ mod tests {
             )),
             Some(Trouble::Quota)
         );
+    }
+
+    /// A spent window the provider put a clock on is the limit rule's on the FIRST call and never
+    /// a rung: GLM's `1308` was six calls inside 31 s of a reset hours away. The unnamed `1302`,
+    /// and a `429` that names only a `Retry-After`, keep the ladder - the rungs are what they are for.
+    #[test]
+    fn a_429_naming_its_reset_is_not_a_rung_and_an_unnamed_one_keeps_the_ladder() {
+        let glm =
+            "Usage limit reached for 5 hour. Your limit will reset at 2026-11-07 09:20:00 (1308)";
+        assert!(Policy::names_its_reset(&said(429, glm)), "the code says it");
+        assert!(
+            Policy::names_its_reset(&said(429, LIMIT_PROSE)),
+            "and so does a clock in the prose, with no code at all"
+        );
+        assert!(
+            !Policy::names_its_reset(&said(429, "Rate limit reached for requests (1302)")),
+            "1302 is the ladder's own"
+        );
+        let bare = HttpError::Status {
+            code: 429,
+            body: "Rate limit reached".into(),
+            retry_after: Some(3),
+        };
+        assert!(
+            !Policy::names_its_reset(&bare),
+            "a Retry-After alone is a wait, not a window"
+        );
+        let bare = HttpError::Status {
+            code: 429,
+            body: "Rate limit reached".into(),
+            retry_after: None,
+        };
+        assert!(!Policy::names_its_reset(&bare));
+        assert!(
+            !Policy::names_its_reset(&status(503)),
+            "a server fault is never the limit rule's"
+        );
+
+        let mut ladder = Ladder::new(Policy::standard());
+        assert_eq!(
+            ladder.failed(&said(429, glm)),
+            None,
+            "the ladder hands a named window over at once"
+        );
+        assert_eq!(
+            ladder.attempts(),
+            1,
+            "and counts the one call that was made"
+        );
+        let mut ladder_bare = Ladder::new(Policy::standard());
+        for rung in 0..STANDARD_RETRIES {
+            let waited = ladder_bare.failed(&bare).expect("the unnamed one climbs");
+            // The rung, moved by up to [`JITTER_PERCENT`] either way.
+            let rung_s = (1u64 << rung) * (100 - JITTER_PERCENT) / 100;
+            assert!(waited >= Duration::from_secs(rung_s), "{waited:?}");
+        }
+        assert_eq!(ladder_bare.failed(&bare), None, "and spends out");
+        assert_eq!(ladder_bare.attempts(), STANDARD_RETRIES + 1);
+        let mut ladder_code = Ladder::new(Policy::standard());
+        assert!(
+            ladder_code
+                .failed(&said(429, "Rate limit reached for requests (1302)"))
+                .is_some(),
+            "1302 is retried"
+        );
+    }
+
+    const LIMIT_PROSE: &str =
+        "Usage limit reached for 5 hour. Your limit will reset at 2026-11-07 21:02:27";
+
+    /// The account cannot pay, as opposed to one model refusing: a money status whose body says so,
+    /// GLM's `1113`, and never `1311` - model not in the plan - which is the model's own.
+    #[test]
+    fn out_of_money_is_the_account_and_1311_is_the_models() {
+        let balance =
+            "{\"error\":{\"message\":\"Insufficient Balance\",\"type\":\"invalid_request_error\"}}";
+        assert!(
+            Policy::is_out_of_money(&said(402, balance)),
+            "the operator's own"
+        );
+        assert!(Policy::is_out_of_money(&said(429, "insufficient_quota")));
+        assert!(Policy::is_out_of_money(&said(
+            400,
+            "Your credit balance is too low"
+        )));
+        // The provider crate appends the code in parentheses; that is the form read here.
+        assert!(Policy::is_out_of_money(&said(429, "no balance (1113)")));
+        assert!(Policy::is_out_of_money(&said(429, "plan expired (1309)")));
+        assert!(
+            !Policy::is_out_of_money(&said(429, "model not in the plan (1311)")),
+            "one model's refusal does not condemn the account"
+        );
+        assert!(!Policy::is_out_of_money(&said(429, "Rate limit reached")));
+        assert!(!Policy::is_out_of_money(&status(500)));
+        assert!(!Policy::is_out_of_money(&dns()));
     }
 
     /// The four troubles, and the failures that are none of them. A 500 is an outage the ladder

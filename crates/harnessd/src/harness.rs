@@ -505,6 +505,11 @@ pub struct Harness {
     /// through, handed over because the tool is seated at open and the host when the daemon opens the
     /// session. `None` in a session the daemon did not open, where scaffold and build still work.
     plugin_slot: Arc<std::sync::Mutex<Option<Arc<crate::plugins::PluginHost>>>>,
+    /// The model this session is running on, as its children read it: the one slot the runner
+    /// holds (`HarnessTaskRunner::live_model`), written by `set_provider_now` on every switch so a
+    /// child with no model named follows a fallback's move instead of inheriting the model the
+    /// session opened on - which, when that was a dead account, is the model it just left.
+    live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>>,
     /// The mode confirmation a head asked for and nobody has answered
     /// (`PROTOCOL_VERSION` 54, B8). One per session: a second ask supersedes it.
     mode_confirm: Option<PendingModeConfirm>,

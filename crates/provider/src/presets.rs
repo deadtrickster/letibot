@@ -519,6 +519,23 @@ pub const ALL: &[&Preset] = &[
 ];
 
 impl Preset {
+    /// The account behind this door: the host it calls (port included) and the variable its key
+    /// is read from. Every preset that routes to one account gives the same string - `deepseek`
+    /// and `deepseek-anthropic`, `glm-coding` and `glm-anthropic` - and two accounts give two: one
+    /// key on two hosts (`glm` on bigmodel.cn, `glm-coding` on z.ai) bills apart. This is what a
+    /// `402` is about (the daemon's fallback rules the whole account out), and the door's NAME is
+    /// not: two doors may share an account, and the account outlives a rename. The one over-grouping
+    /// is `glm` with `glm-coding-cn` - one key and host, two wallets - and a success on either
+    /// lets both back in.
+    pub fn account(&self) -> String {
+        let after_scheme = self
+            .url
+            .split_once("://")
+            .map_or(self.url, |(_, rest)| rest);
+        let host = after_scheme.split('/').next().unwrap_or(after_scheme);
+        format!("{host}#{}", self.key_env)
+    }
+
     /// The context window to plan compaction against, from the catalogue; `None` when it
     /// has no figure for this model. `None` means the caller leaves the window alone,
     /// because a window invented here would decide when a conversation is summarised.
@@ -923,5 +940,45 @@ mod tests {
         let (l, why) = GROK.effort_level(Effort::High);
         assert_eq!(l, None);
         assert!(why.unwrap().contains("no effort switch"));
+    }
+
+    /// The account behind a door is the host it calls and the variable its key comes from: every
+    /// preset that routes to one account gives the same string, and two accounts on one host - or
+    /// one key on two hosts - give two. This is what a `402` is about, and what a fallback rules
+    /// out whole.
+    ///
+    /// The one over-grouping the rule makes is known: `glm` and `glm-coding-cn` share bigmodel.cn
+    /// and the one key, so a `402` on the pay-as-you-go door rules the coding-plan door out too
+    /// until a call on either succeeds. A `wallet` field on the preset is the fix if that ever
+    /// costs a session a working fallback; until then one skip with a sentence is the cheaper lie.
+    #[test]
+    fn an_account_is_the_host_and_the_key_not_the_door() {
+        assert_eq!(DEEPSEEK.account(), DEEPSEEK_ANTHROPIC.account());
+        assert_eq!(GLM_CODING.account(), GLM_ANTHROPIC.account());
+        assert_eq!(
+            DEEPSEEK.account(),
+            "api.deepseek.com#DEEPSEEK_API_KEY",
+            "the operator's dead account, as the fallback knows it"
+        );
+        assert_ne!(
+            GLM.account(),
+            GLM_CODING.account(),
+            "one key on two hosts is two accounts: bigmodel.cn and z.ai bill apart"
+        );
+        assert_eq!(
+            GLM.account(),
+            "open.bigmodel.cn#ZHIPUAI_API_KEY",
+            "the host, port and key - and not the door's name, which a rename outlives"
+        );
+        let loopback = Preset {
+            url: "http://127.0.0.1:41234/v1/chat/completions",
+            key_env: "DEEPSEEK_API_KEY",
+            ..DEEPSEEK
+        };
+        assert_eq!(
+            loopback.account(),
+            "127.0.0.1:41234#DEEPSEEK_API_KEY",
+            "a stub's port is part of its account, so two test stubs never share one"
+        );
     }
 }

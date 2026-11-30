@@ -51,7 +51,7 @@ fn jittered(base: u64) -> std::ops::RangeInclusive<u64> {
 }
 
 /// What a stub does with one request.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Act {
     /// A `429` naming an instant, as `Retry-After` seconds.
     Refuse(u64),
@@ -63,6 +63,12 @@ enum Act {
     RefuseWith(&'static str),
     /// A `400` refusal that names no limit: GLM's `1210`, which no retry and no park answers.
     BadRequest,
+    /// A `402` whose body says the account cannot pay - DeepSeek's own words for a spent
+    /// balance, the operator's refusal verbatim in shape.
+    RefuseBalance,
+    /// A `402` while the flag is clear and one answer once it is set: an account the test
+    /// tops up mid-scenario.
+    AnswerWhen(Arc<std::sync::atomic::AtomicBool>),
     /// One text answer, all at once.
     Answer,
 }
@@ -79,6 +85,17 @@ impl Model {
     fn count(&self) -> usize {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
+
+    /// The requests that were a chat completion. A door with a usage endpoint - `glm-coding`, and
+    /// not `glm` - is GETted once on open by the usage poll, which is not a round.
+    fn completions(&self) -> usize {
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|b| !b.is_empty())
+            .count()
+    }
 }
 
 fn model(script: &'static [Act]) -> Model {
@@ -87,11 +104,27 @@ fn model(script: &'static [Act]) -> Model {
     let seen: Arc<Mutex<Vec<String>>> = Default::default();
     let record = seen.clone();
     std::thread::spawn(move || {
-        for (n, stream) in listener.incoming().enumerate() {
+        let mut n = 0usize;
+        for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
             let body = read_request(&mut s);
-            record.lock().unwrap_or_else(|e| e.into_inner()).push(body);
-            let act = script[n.min(script.len() - 1)];
+            record
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(body.clone());
+            // A request with no body is not a round: the usage poll's GET, which `glm-coding`
+            // answers to and a scenario scripts nothing for. It spends no slot of the script.
+            if body.is_empty() {
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = s.flush();
+                continue;
+            }
+            let act = script[n.min(script.len() - 1)].clone();
+            n += 1;
+            let balance = "{\"error\":{\"message\":\"Insufficient Balance\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request_error\"}}";
             let (head, payload) = match act {
                 Act::Refuse(secs) => (
                     format!(
@@ -137,7 +170,23 @@ fn model(script: &'static [Act]) -> Model {
                         body.to_string(),
                     )
                 }
-                Act::Answer => (
+                Act::RefuseBalance => (
+                    format!(
+                        "HTTP/1.1 402 Payment Required\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        balance.len()
+                    ),
+                    balance.to_string(),
+                ),
+                Act::AnswerWhen(topped_up) if !topped_up.load(Ordering::SeqCst) => (
+                    format!(
+                        "HTTP/1.1 402 Payment Required\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        balance.len()
+                    ),
+                    balance.to_string(),
+                ),
+                Act::Answer | Act::AnswerWhen(_) => (
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
                         .to_string(),
                     format!(
@@ -2189,4 +2238,319 @@ fn a_refused_turn_holds_the_plan_check_until_a_round_lands() {
         NagHold::Running,
         "a landed round lifts the hold"
     );
+}
+
+/// A scenario's config on the byte vocabulary - these are about the provider's answer, so no
+/// model file is needed and nothing skips - with the clock the test moves by hand, handed back.
+fn byte_config(
+    scratch: &std::path::Path,
+    tag: &str,
+    here: (&str, &str),
+    fallback: Vec<String>,
+) -> (Config, Arc<std::sync::atomic::AtomicU64>) {
+    let mut cfg = config(
+        scratch,
+        std::path::Path::new("/nonexistent"),
+        tag,
+        here,
+        fallback,
+    );
+    cfg.vocab_gguf = None;
+    let (clock, handle) = letibot_harnessd::config::LimitClock::fixed(T0);
+    cfg.limit_clock = clock;
+    (cfg, handle)
+}
+
+/// The account is out, not the model: the operator's `402 Insufficient Balance` on
+/// `deepseek/deepseek-flash` left the fallback free to pick `deepseek/deepseek-v4-flash`, the same
+/// empty account, and it failed the same way. Every model behind the key refuses alike, so a
+/// fallback skips them all - and one call the account answers lets it back in.
+#[test]
+fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
+    let _alone = alone();
+    let scratch = scratch_home("dead-account");
+    let glm = model(&[Act::Answer]);
+    let coding = model(&[Act::RefuseWith(GLM_1308_FAR)]);
+    let topped_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let deepseek = model(Box::leak(
+        vec![Act::AnswerWhen(topped_up.clone())].into_boxed_slice(),
+    ));
+    providers3(&scratch, glm.port, coding.port, deepseek.port);
+    let parts = Parts::load(&byte_config(&scratch, "parts", ("glm", "glm-5.3"), Vec::new()).0)
+        .expect("the byte vocabulary needs no file");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+
+    // A session ON the dead account: refused, moved off it, and the move answered.
+    let (cfg, _) = byte_config(
+        &scratch,
+        "dead-a",
+        ("deepseek", "deepseek-flash"),
+        vec!["glm/glm-4.6".into()],
+    );
+    let (mut a, ha, ia) = open(&parts, cfg);
+    let out = a
+        .submit_operator(&ia, PROMPT)
+        .expect("the session moved off the dead account and the move answered");
+    assert!(out.text.contains(ANSWER), "{}", out.text);
+    assert_eq!(
+        deepseek.completions(),
+        1,
+        "one refusal is the whole account's"
+    );
+    assert!(
+        said(&ha, "model_fallback")
+            .iter()
+            .any(|d| d.contains("402")),
+        "the operator is told what refused: {:?}",
+        said(&ha, "model_fallback")
+    );
+
+    // A glm-coding session meets its limit, and its fallback names the dead account's two models
+    // first. Neither may be taken: the list goes on to a model on another account.
+    let (mut cfg, _) = byte_config(
+        &scratch,
+        "dead-b",
+        ("glm-coding", "glm-5.4"),
+        vec![
+            "deepseek/deepseek-flash".into(),
+            "deepseek/deepseek-v4-flash".into(),
+            "glm/glm-4.6".into(),
+        ],
+    );
+    cfg.on_limit = leticode_on_limit_switch();
+    cfg.wait_if_within = Duration::ZERO;
+    let (mut b, hb, ib) = open(&parts, cfg);
+    let out = b
+        .submit_operator(&ib, PROMPT)
+        .expect("the limit moved the session, and the move answered");
+    assert!(out.text.contains(ANSWER), "{}", out.text);
+    assert_eq!(
+        b.harness_of(&ib).expect("open").model_name(),
+        "glm/glm-4.6",
+        "the dead account's sibling is no fallback"
+    );
+    assert_eq!(
+        deepseek.completions(),
+        1,
+        "nothing went to the dead account after its 402: {:?}",
+        deepseek.seen.lock().unwrap()
+    );
+    let skipped = said(&hb, "model_fallback_skip");
+    for name in ["deepseek/deepseek-flash", "deepseek/deepseek-v4-flash"] {
+        assert!(
+            skipped
+                .iter()
+                .any(|d| d.contains(name) && d.contains("account")),
+            "{name} was skipped for the account's sake: {skipped:?}"
+        );
+    }
+
+    // The account is topped up and answers a call: that lets it back in.
+    topped_up.store(true, Ordering::SeqCst);
+    let (cfg, _) = byte_config(
+        &scratch,
+        "dead-c",
+        ("deepseek", "deepseek-v4-flash"),
+        Vec::new(),
+    );
+    let (mut c, hc, ic) = open(&parts, cfg);
+    c.submit_operator(&ic, PROMPT)
+        .expect("the account answers now");
+    assert!(answered(&hc));
+    assert_eq!(deepseek.completions(), 2);
+
+    let (mut cfg, _) = byte_config(
+        &scratch,
+        "dead-d",
+        ("glm-coding", "glm-5.4"),
+        vec!["deepseek/deepseek-flash".into(), "glm/glm-4.6".into()],
+    );
+    cfg.on_limit = leticode_on_limit_switch();
+    cfg.wait_if_within = Duration::ZERO;
+    let (mut d, _hd, id) = open(&parts, cfg);
+    let out = d
+        .submit_operator(&id, PROMPT)
+        .expect("the fallback answered this time");
+    assert_eq!(
+        d.harness_of(&id).expect("open").model_name(),
+        "deepseek/deepseek-flash",
+        "a success let the account back in"
+    );
+    assert!(out.text.contains(ANSWER), "{}", out.text);
+    assert_eq!(deepseek.completions(), 3, "and the continuation went there");
+}
+
+/// A `429` naming its reset is the limit rule's on the FIRST call, not a rung: with the standard
+/// ladder on, GLM's `1308` was asked six times over 31 s of a reset four hours away before the
+/// switch was made. The unnamed `429` keeps its ladder - the rungs are what it is for.
+#[test]
+fn a_429_naming_its_reset_is_switched_at_once_and_an_unnamed_one_keeps_its_ladder() {
+    let _alone = alone();
+    let scratch = scratch_home("1308-ladder");
+    let glm = model(&[Act::Answer]);
+    let coding = model(&[Act::RefuseWith(GLM_1308_FAR)]);
+    let bare = model(&[Act::RefuseBare, Act::RefuseBare, Act::Answer]);
+    providers3(&scratch, glm.port, coding.port, bare.port);
+    let parts = Parts::load(&byte_config(&scratch, "parts", ("glm", "glm-5.3"), Vec::new()).0)
+        .expect("the byte vocabulary needs no file");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+
+    // The named one, with the whole ladder on.
+    let (mut cfg, _) = byte_config(
+        &scratch,
+        "1308-named",
+        ("glm-coding", "glm-5.4"),
+        vec!["glm/glm-4.6".into()],
+    );
+    cfg.http_retries = 5;
+    cfg.on_limit = leticode_on_limit_switch();
+    cfg.wait_if_within = Duration::ZERO;
+    let (mut s, hub, id) = open(&parts, cfg);
+    let out = s
+        .submit_operator(&id, PROMPT)
+        .expect("the limit moved the session, and the move answered");
+    assert!(out.text.contains(ANSWER), "{}", out.text);
+    assert_eq!(
+        coding.completions(),
+        1,
+        "a 429 naming its reset is switched on at once, not asked six times over 31 s: {:?}",
+        coding.seen.lock().unwrap()
+    );
+    assert_eq!(glm.completions(), 1);
+    assert_eq!(s.harness_of(&id).expect("open").model_name(), "glm/glm-4.6");
+    assert!(
+        said(&hub, "model_fallback")
+            .iter()
+            .any(|d| d.contains("[fallback]")),
+        "the operator is told the session moved: {:?}",
+        said(&hub, "model_fallback")
+    );
+
+    // The unnamed one, the same ladder: asked on its rungs until it lifts.
+    let (mut cfg, _) = byte_config(
+        &scratch,
+        "1308-unnamed",
+        ("deepseek", "deepseek-flash"),
+        Vec::new(),
+    );
+    cfg.http_retries = 5;
+    let (mut s, hub, id) = open(&parts, cfg);
+    let out = s
+        .submit_operator(&id, PROMPT)
+        .expect("the third call lifted");
+    assert!(out.text.contains(ANSWER), "{}", out.text);
+    assert_eq!(
+        bare.completions(),
+        3,
+        "the unnamed 429 keeps its ladder: one call and two rungs, then the answer"
+    );
+    assert!(said(&hub, "turn_failed").is_empty());
+}
+
+/// The turn a limit moved is owed until a model answers it. The fallback it moved to was a dead
+/// account, so the continuation failed and nothing re-ran the turn: the limit lifted, the session
+/// was put back on its model, and it sat idle. At the lift the failed turn is taken up ONCE, with
+/// the harness's notice; a turn that failed for any other reason owes nothing.
+#[test]
+fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lifts() {
+    let _alone = alone();
+    let scratch = scratch_home("owed");
+    let glm = model(&[Act::BadRequest]);
+    let coding = model(&[Act::RefuseWith(GLM_1308_FAR), Act::Answer]);
+    let deepseek = model(&[Act::RefuseBalance]);
+    providers3(&scratch, glm.port, coding.port, deepseek.port);
+    let parts = Parts::load(&byte_config(&scratch, "parts", ("glm", "glm-5.3"), Vec::new()).0)
+        .expect("the byte vocabulary needs no file");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+
+    // The limit moves the session to the fallback, and the fallback is a dead account: the
+    // turn fails there, on the move the limit earned.
+    let (mut cfg, handle) = byte_config(
+        &scratch,
+        "owed",
+        ("glm-coding", "glm-5.4"),
+        vec!["deepseek/deepseek-flash".into()],
+    );
+    cfg.on_limit = leticode_on_limit_switch();
+    cfg.wait_if_within = Duration::ZERO;
+    let (mut s, hub, id) = open(&parts, cfg);
+    let failed = s
+        .submit_operator(&id, PROMPT)
+        .expect_err("the fallback was a dead account, so the turn failed");
+    assert!(
+        failed.to_string().contains("402"),
+        "the failure is the account's: {failed}"
+    );
+    assert_eq!(coding.completions(), 1, "the limited model was asked once");
+    assert_eq!(deepseek.completions(), 1);
+    assert!(
+        !answered(&hub),
+        "nothing answered, so the work is still owed"
+    );
+    assert_eq!(
+        s.harness_of(&id).expect("open").model_name(),
+        "deepseek/deepseek-flash"
+    );
+
+    // The limit lifts: the way back, and the turn it owes.
+    handle.store(T0 + 4 * 3_600_000 + 10_000, Ordering::SeqCst);
+    assert_eq!(
+        s.resume_due_limits(),
+        2,
+        "the way back was taken, and the turn the move owed was taken up"
+    );
+    assert_eq!(
+        s.harness_of(&id).expect("open").model_name(),
+        "glm-coding/glm-5.4",
+        "the session went back to the model the limit was on"
+    );
+    assert_eq!(
+        coding.completions(),
+        2,
+        "the lifted model was asked again - the failed turn was taken up, not left to sit"
+    );
+    assert!(answered(&hub), "and it answered");
+    let notice = items(&hub)
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Agent,
+                parts,
+                ..
+            } => parts.iter().find_map(|p| match p {
+                letibot_transcript::UserPart::Text { text } if text.starts_with("[limit]") => {
+                    Some(text.clone())
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .find(|t| t.contains("deepseek/deepseek-flash") && t.contains("failed"))
+        .expect(
+            "the turn opens with the harness's notice: what lifted, what failed, and to carry on",
+        );
+    assert!(notice.contains("glm-coding/glm-5.4"), "{notice}");
+    assert!(notice.contains("Pick the work up"), "{notice}");
+
+    // Exactly once: the lift is spent, and a second pass takes nothing up. (The way back is
+    // said by both `return_from_a_limit` and the idle loop, as it always was - the head draws
+    // it once; this is about the turn, not the row.)
+    assert_eq!(s.resume_due_limits(), 0);
+    assert_eq!(coding.completions(), 2);
+    assert!(
+        said(&hub, "limit_returned")
+            .iter()
+            .any(|d| d.contains("glm-coding/glm-5.4 lifted")),
+        "and the way back was said: {:?}",
+        said(&hub, "limit_returned")
+    );
+
+    // A turn that failed for any other reason owes nothing: no limit, no lift, no turn.
+    let (cfg, _) = byte_config(&scratch, "owed-other", ("glm", "glm-5.3"), Vec::new());
+    let (mut s, hub, id) = open(&parts, cfg);
+    s.submit_operator(&id, PROMPT)
+        .expect_err("a 400 is not an answer");
+    assert!(!said(&hub, "turn_failed").is_empty());
+    assert_eq!(s.resume_due_limits(), 0, "nothing is owed for a 400");
+    assert_eq!(glm.completions(), 1, "and the model was not asked again");
 }

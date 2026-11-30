@@ -1,6 +1,8 @@
 //! What the model picker says beside each provider: its newest usage reading, or that it is
 //! limited, or that it refuses. Daemon-wide and keyed by door, because a picker is choosing which
-//! door to take next and this box holds one key per door.
+//! door to take next and this box holds one key per door. And, keyed by ACCOUNT (`Preset::account`:
+//! the host and the key variable), the keys that cannot pay - which is what a fallback filters by,
+//! since every door behind one key refuses alike and the door's own name says nothing about that.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -42,6 +44,51 @@ pub(crate) fn note_refused(door: &str, code: Option<u16>, at_ms: u64) {
 /// A round on `door` answered: whatever it refused or was limited by has lifted.
 pub(crate) fn answered(door: &str) {
     trouble().remove(door);
+}
+
+/// The accounts whose key cannot pay, and when each last said so - keyed by
+/// [`letibot_provider::presets::Preset::account`], the host and the key variable, so every preset
+/// that routes to one account is one entry. A `402` is the ACCOUNT's, not one model's: the fallback
+/// skips every name behind that key until a call on the account succeeds ([`account_answered`]).
+/// Daemon-wide like the doors, for the same reason - the box holds one key per account.
+static OUT: Mutex<BTreeMap<String, (Option<u16>, u64)>> = Mutex::new(BTreeMap::new());
+
+fn out() -> std::sync::MutexGuard<'static, BTreeMap<String, (Option<u16>, u64)>> {
+    OUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The account behind a door refused a call for want of money, as of `at_ms`.
+pub(crate) fn note_account_out(account: &str, code: Option<u16>, at_ms: u64) {
+    out().insert(account.to_string(), (code, at_ms));
+}
+
+/// A call on `account` succeeded: it can pay again, and every door behind it is back in.
+pub(crate) fn account_answered(account: &str) {
+    out().remove(account);
+}
+
+/// Is any account out? The cheap question an answered round asks before it resolves its own
+/// account, which reads the providers file: nothing is looked up while nothing is out.
+pub(crate) fn any_account_out() -> bool {
+    !out().is_empty()
+}
+
+/// When the account behind `account` last said it cannot pay, and the GLM code it carried.
+/// `None` when that account can pay - never refused, or answered since.
+pub(crate) fn account_out(account: &str) -> Option<(Option<u16>, u64)> {
+    out().get(account).copied()
+}
+
+/// Why a fallback name on `door` is skipped for its account's sake, in the picker's own words for
+/// the refusal: `the account behind deepseek said no balance - will refuse (30m ago), and every
+/// model on that key fails the same way until a call on it succeeds`.
+pub(crate) fn account_out_words(door: &str, code: Option<u16>, at_ms: u64, now_ms: u64) -> String {
+    format!(
+        "the account behind {door} said {}{}, and every model on that key fails the same way \
+         until a call on it succeeds",
+        refusal_words(code),
+        usage_poll::age(at_ms, now_ms, usage_poll::EVERY)
+    )
 }
 
 pub(crate) fn snapshot() -> BTreeMap<String, Trouble> {
