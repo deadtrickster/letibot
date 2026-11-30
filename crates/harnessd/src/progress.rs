@@ -19,6 +19,13 @@
 //! than one extra round of a stuck one. The stop names what it saw with the denominator ("the last
 //! 5 rounds ran 7 calls and 0 of 7 returned a result this turn had not already seen"), never a
 //! round count, so an operator can contradict it.
+//!
+//! The breaker: a repeated call's NEW bytes are progress only when something else productive
+//! happened since that call's last time, or when the call itself went from failing to landing.
+//! Asked again with nothing in between, a call that landed the last time is not progress however
+//! its bytes moved - a status table carries a clock, and a note re-read beside one read as
+//! progress for 196 rounds. At [`REPEATS_BEFORE_THE_STEER`] such calls in a row the model is told
+//! once, naming the call and the count; one more round of it ends the turn.
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,12 +33,18 @@ use letibot_tools::builtins::intent::ledger::is_effect;
 use letibot_transcript::text::clip_chars_within;
 use letibot_transcript::{ToolCall, ToolOutcome};
 
+/// How many times in a row one call may be made, with no OTHER productive call between, before the
+/// model is told it is repeating itself; the next round of it ends the turn. It rides on the
+/// progress check being armed: `stall_rounds = 0` is the operator turning every check off.
+pub const REPEATS_BEFORE_THE_STEER: usize = 3;
+
 /// What one round of the tool loop did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Round {
     /// At least one call returned `Ok` with a result this turn had not seen.
     Progress,
-    /// Nothing in the round returned a result that was not already in hand.
+    /// Nothing in the round returned a result that was not already in hand - or only a call
+    /// repeating itself did, whatever bytes it brought back this time.
     /// One of these is normal. A run of them is the stop condition.
     Stalled,
     /// The round's calls returned results nothing can be judged by - a status query that timed
@@ -52,14 +65,20 @@ struct Observation {
     outcome: &'static str,
     /// This turn had already made this exact `(tool, arguments)` call.
     repeat_call: bool,
-    /// This turn had already seen these exact result bytes.
-    repeat_payload: bool,
-    /// The call was BACKGROUNDED - handed to the job watcher and still running. See
-    /// `end_round` for why this is its own field rather than a third reading of
-    /// `effect`.
-    backgrounded: bool,
-    /// `Ok`, by the ledger's predicate.
-    effect: bool,
+    /// Productive, as [`ProgressDetector::observe`] scores a result: it landed - `Ok` by the
+    /// ledger's predicate, or a job it started - the bytes are new, and the call is not simply
+    /// asking again. The round's verdict is read off this.
+    productive: bool,
+}
+
+/// One call's book: its label, how many times this turn made it, whether its last time landed,
+/// and how many productive results there were when it was last made.
+#[derive(Debug)]
+struct Call {
+    label: String,
+    count: usize,
+    landed: bool,
+    mark: usize,
 }
 
 /// The per-turn progress encoder. One per user turn: what counts as "already seen"
@@ -70,9 +89,8 @@ pub struct ProgressDetector {
     /// Consecutive stalled rounds that stop the turn. `0` disables the check and
     /// leaves only the round backstop - a declared state, not a silent default.
     stall_rounds: usize,
-    /// `args_digest(name\0arguments)` → the rendered label, and how many times this
-    /// turn has made the call.
-    calls: HashMap<String, (String, usize)>,
+    /// `args_digest(name\0arguments)` → that call's book ([`Call`]).
+    calls: HashMap<String, Call>,
     /// Every result payload digest this turn has seen.
     payloads: HashSet<String>,
     /// Results observed since the last [`ProgressDetector::end_round`].
@@ -80,6 +98,12 @@ pub struct ProgressDetector {
     /// A result since the last round could not be judged: it came from a status query nobody
     /// answered. See [`Round::Unmeasured`].
     unmeasured: bool,
+    /// How many results this turn were productive ([`ProgressDetector::observe`]): the mark a
+    /// call's last time is compared with, which tells *asked again* from *asked after news*.
+    productive: usize,
+    /// The breaker's book: per call, how many times in a row it was made with no OTHER productive
+    /// call between. Its own productivity does not break its run; any other's clears every run.
+    runs: HashMap<String, usize>,
     /// Consecutive stalled rounds, ending at the last one observed.
     run: usize,
     /// The observations that make up the current stalled run. Cleared by progress.
@@ -87,6 +111,11 @@ pub struct ProgressDetector {
     /// The mid-run nudge is once per turn, for the same reason as the first: one is
     /// the error signal, two is the harness insisting.
     nudged: bool,
+    /// The call with the longest such run as of the last round, and the run's length - kept only
+    /// once it has reached [`REPEATS_BEFORE_THE_STEER`].
+    repeat: Option<(String, usize)>,
+    /// The breaker's steer is once per turn, for the same reason as the first.
+    repeat_nudged: bool,
 }
 
 impl ProgressDetector {
@@ -97,9 +126,13 @@ impl ProgressDetector {
             payloads: HashSet::new(),
             pending: Vec::new(),
             unmeasured: false,
+            productive: 0,
+            runs: HashMap::new(),
             run: 0,
             window: Vec::new(),
             nudged: false,
+            repeat: None,
+            repeat_nudged: false,
         }
     }
 
@@ -119,24 +152,40 @@ impl ProgressDetector {
         }
         let key =
             letibot_turn::events::args_digest(&format!("{}\u{0}{}", call.name, call.arguments));
-        let entry = self
-            .calls
-            .entry(key.clone())
-            .or_insert_with(|| (label(call), 0usize));
-        let repeat_call = entry.1 > 0;
-        entry.1 += 1;
-        let label = entry.0.clone();
+        let entry = self.calls.entry(key.clone()).or_insert_with(|| Call {
+            label: label(call),
+            count: 0,
+            landed: false,
+            mark: 0,
+        });
+        let repeat_call = entry.count > 0;
+        // In a row: made before, it landed then, and nothing productive has happened since.
+        let in_a_row = repeat_call && entry.landed && entry.mark == self.productive;
+        entry.count += 1;
+        let label = entry.label.clone();
 
         let repeat_payload = !self.payloads.insert(letibot_tools::payload_digest(payload));
+        let effect = is_effect(outcome);
+        let backgrounded = matches!(outcome, ToolOutcome::Backgrounded { .. });
+        // The rule, in one line: an `Ok` carrying bytes this turn has not seen - or a call that
+        // STARTED A BACKGROUND JOB - and not the same call asked again with nothing in between,
+        // whatever bytes it brought back this time (the module doc says why).
+        let productive = (effect || backgrounded) && !repeat_payload && !in_a_row;
+        if productive {
+            self.productive += 1;
+            self.runs.clear();
+        }
+        let run = self.runs.entry(key.clone()).or_insert(0);
+        *run = if in_a_row { *run + 1 } else { 1 };
+        entry.landed = effect || backgrounded;
+        entry.mark = self.productive;
 
         self.pending.push(Observation {
             key,
             label,
             outcome: outcome_word(outcome),
             repeat_call,
-            repeat_payload,
-            effect: is_effect(outcome),
-            backgrounded: matches!(outcome, ToolOutcome::Backgrounded { .. }),
+            productive,
         });
     }
 
@@ -150,11 +199,8 @@ impl ProgressDetector {
         }
         self.unmeasured = false;
         // The rule, in one line: an `Ok` carrying bytes this turn has not seen - or a round that
-        // STARTED A BACKGROUND JOB.
-        if pending
-            .iter()
-            .any(|o| (o.effect || o.backgrounded) && !o.repeat_payload)
-        {
+        // STARTED A BACKGROUND JOB - as `observe` scored each result.
+        let verdict = if pending.iter().any(|o| o.productive) {
             self.run = 0;
             self.window.clear();
             Round::Progress
@@ -162,7 +208,19 @@ impl ProgressDetector {
             self.run += 1;
             self.window.extend(pending);
             Round::Stalled
-        }
+        };
+        // And the breaker's longest run, kept only once it has reached the bar. A tie goes to the
+        // smallest key, so one turn names one call and not two.
+        let mut top: Vec<(&String, &usize)> = self
+            .runs
+            .iter()
+            .filter(|(_, n)| **n >= REPEATS_BEFORE_THE_STEER)
+            .collect();
+        top.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        self.repeat = top
+            .first()
+            .map(|(k, n)| (self.calls[*k].label.clone(), **n));
+        verdict
     }
 
     /// Consecutive stalled rounds ending at the last one scored.
@@ -173,6 +231,49 @@ impl ProgressDetector {
     /// The turn should stop: `stall_rounds` rounds in a row produced nothing new.
     pub fn exhausted(&self) -> bool {
         self.armed() && self.run >= self.stall_rounds
+    }
+
+    /// The breaker's one correction, or `None`: the call being repeated and how many times in a
+    /// row, told once per turn, on the first round its run reaches [`REPEATS_BEFORE_THE_STEER`].
+    pub fn repeat_nudge(&mut self) -> Option<String> {
+        if !self.armed() || self.repeat_nudged {
+            return None;
+        }
+        let (label, n) = self.repeat.as_ref()?;
+        self.repeat_nudged = true;
+        Some(format!(
+            "You ran `{label}` {n} times in a row and nothing else produced anything new. It will \
+             answer the same again. Change the call, or end the turn and wait to be woken. One \
+             more round of it ends the turn."
+        ))
+    }
+
+    /// The breaker's stop: told once already, and the run one past [`REPEATS_BEFORE_THE_STEER`].
+    pub fn repeats_exhausted(&self) -> bool {
+        self.armed()
+            && self.repeat_nudged
+            && self
+                .repeat
+                .as_ref()
+                .is_some_and(|(_, n)| *n > REPEATS_BEFORE_THE_STEER)
+    }
+
+    /// The breaker's stop, as a sentence naming what it saw.
+    pub fn repeat_evidence(&self, rounds_run: usize, backstop: usize) -> String {
+        let (label, times) = self.repeat.clone().unwrap_or_default();
+        let backstop = match backstop {
+            0 => "There is no round backstop - this is the repeat check".to_string(),
+            rounds => {
+                format!("The {rounds}-round backstop was not the reason - this is the repeat check")
+            }
+        };
+        format!(
+            "stopped after {rounds_run} round{}: `{label}` was run {times} times in a row and no \
+             other call between produced anything this turn had not already seen, however its \
+             bytes moved. {backstop}. If the turn was working, `--stall-rounds 0` turns the \
+             progress check off altogether.",
+            if rounds_run == 1 { "" } else { "s" }
+        )
     }
 
     /// The one mid-run correction, or `None`. Fires one round before
@@ -228,7 +329,7 @@ impl ProgressDetector {
             if counts.iter().any(|(l, _)| *l == o.label) {
                 continue;
             }
-            let n = self.calls.get(&o.key).map(|(_, n)| *n).unwrap_or(2);
+            let n = self.calls.get(&o.key).map(|c| c.count).unwrap_or(2);
             counts.push((o.label.clone(), n));
         }
         if counts.is_empty() {
@@ -642,5 +743,140 @@ mod tests {
             Some("already called this turn: `read path=a` ×3"),
             "the count is calls this turn, and it is worded that way"
         );
+    }
+
+    /// THE ONE THIS IS FOR: the same call asked again and again, with nothing else productive
+    /// between, is not progress however its bytes move - a status table carries a clock. The model
+    /// is told once, naming the call and the count, and the next round of it ends the turn.
+    #[test]
+    fn the_same_call_in_a_row_is_told_once_and_then_ends_the_turn() {
+        let mut d = ProgressDetector::new(5);
+        d.observe(&call("ps", "{}"), &ok(), "up 4m01s");
+        assert_eq!(d.end_round(), Round::Progress, "the first read was new");
+        for n in 2..=3 {
+            d.observe(&call("ps", "{}"), &ok(), &format!("up 4m0{n}s"));
+            assert_eq!(
+                d.end_round(),
+                Round::Stalled,
+                "round {n}: the same call, a clock in its bytes"
+            );
+        }
+        let nudge = d.repeat_nudge().expect("told once, at the third in a row");
+        assert!(nudge.contains("`ps` 3 times in a row"), "{nudge}");
+        assert!(
+            !d.repeats_exhausted(),
+            "the nudge is a correction, not the stop"
+        );
+        d.observe(&call("ps", "{}"), &ok(), "up 4m04s");
+        assert_eq!(d.end_round(), Round::Stalled);
+        assert!(
+            d.repeat_nudge().is_none(),
+            "one is the error signal, two is the harness insisting"
+        );
+        assert!(d.repeats_exhausted(), "told once, and one more round of it");
+        assert!(
+            !d.exhausted(),
+            "three stalled rounds of five: the breaker is what stopped it"
+        );
+        let e = d.repeat_evidence(4, 200);
+        assert!(e.contains("`ps` was run 4 times in a row"), "{e}");
+    }
+
+    /// The same call one under the bar, then a different and productive call: a turn that is
+    /// working. Nothing is said, and the productive call starts the count again.
+    #[test]
+    fn a_repeat_broken_by_a_productive_call_is_not_a_stall() {
+        let mut d = ProgressDetector::new(5);
+        for n in 1..=2 {
+            d.observe(
+                &call("read", r#"{"path":"notes.md"}"#),
+                &ok(),
+                &format!("line {n}"),
+            );
+            d.end_round();
+        }
+        assert!(d.repeat_nudge().is_none(), "two in a row is under the bar");
+        d.observe(
+            &call("grep", r#"{"pattern":"fn main"}"#),
+            &ok(),
+            "src/main.rs:12",
+        );
+        assert_eq!(
+            d.end_round(),
+            Round::Progress,
+            "a different call, new bytes"
+        );
+        assert!(d.repeat_nudge().is_none());
+        assert!(!d.repeats_exhausted());
+        // And the note again: something productive happened since its last time, so its new bytes
+        // are news and the count starts over.
+        d.observe(&call("read", r#"{"path":"notes.md"}"#), &ok(), "line 3");
+        assert_eq!(d.end_round(), Round::Progress);
+        assert!(d.repeat_nudge().is_none());
+        assert!(!d.repeats_exhausted());
+    }
+
+    /// A poll that alternates between two reads, each bringing bytes the turn had not seen, is not
+    /// a stall: every read has the OTHER read's news between it and its last time. That is how it
+    /// is told from the loop above - not by how many times a call was made, but by whether anything
+    /// else productive happened since the time before.
+    #[test]
+    fn two_reads_alternating_with_fresh_bytes_are_a_poll_and_not_a_stall() {
+        let mut d = ProgressDetector::new(5);
+        for n in 0..8 {
+            d.observe(
+                &call("read", r#"{"path":"build.log"}"#),
+                &ok(),
+                &format!("compiled {n}"),
+            );
+            d.observe(
+                &call("read", r#"{"path":"status.json"}"#),
+                &ok(),
+                &format!("{{\"done\":{n}}}"),
+            );
+            assert_eq!(d.end_round(), Round::Progress, "round {n}");
+            assert!(d.repeat_nudge().is_none(), "round {n}");
+        }
+        assert!(!d.repeats_exhausted());
+        assert!(!d.exhausted());
+        assert_eq!(d.stalled_run(), 0);
+    }
+
+    /// The operator's preload child: a note re-read for the same bytes, beside a status table whose
+    /// only change is its clock. The table's fresh bytes made every round progress - 196 of them.
+    /// Now the round is stalled from the second, and the run is the table's.
+    #[test]
+    fn a_note_re_read_beside_a_status_clock_is_a_stall_from_the_second_round() {
+        let mut d = ProgressDetector::new(5);
+        for n in 0..4 {
+            d.observe(&call("read", r#"{"path":"NOTE.md"}"#), &ok(), "the note");
+            d.observe(&call("ps", "{}"), &ok(), &format!("up 4m0{n}s"));
+            let want = if n == 0 {
+                Round::Progress
+            } else {
+                Round::Stalled
+            };
+            assert_eq!(d.end_round(), want, "round {n}");
+            d.repeat_nudge();
+        }
+        assert!(
+            d.repeats_exhausted(),
+            "told at the third round, stopped at the fourth"
+        );
+        let e = d.repeat_evidence(4, 0);
+        assert!(e.contains("`ps` was run 4 times in a row"), "{e}");
+    }
+
+    /// `0` is the progress check off, and the breaker with it: the round backstop is then the
+    /// only stop, which is the state the operator asked for.
+    #[test]
+    fn zero_disarms_the_breaker_too() {
+        let mut d = ProgressDetector::new(0);
+        for n in 0..50 {
+            d.observe(&call("ps", "{}"), &ok(), &format!("up 4m{n:02}s"));
+            d.end_round();
+            assert!(d.repeat_nudge().is_none());
+        }
+        assert!(!d.repeats_exhausted());
     }
 }
