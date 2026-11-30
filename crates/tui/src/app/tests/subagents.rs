@@ -1942,3 +1942,129 @@ fn enter_on_a_queued_child_stays_in_the_pane_and_says_it_has_no_session() {
     let notice = a.notice.clone().unwrap_or_default();
     assert!(notice.contains("nothing to read yet"), "{notice:?}");
 }
+
+/// The composer's top edge as the last frame drew it: the row, and the frame's record of where its count
+/// labels are. The record is read off rano's line and a click is aimed by it, so it is checked against the words
+/// on the drawn row itself.
+fn top_edge(a: &mut App) -> (String, crate::app::BoxTopHits) {
+    let screen = a.screen(100, 24);
+    let hits = a
+        .box_top_hits
+        .expect("the frame drew the composer's top edge");
+    let row = screen
+        .get(hits.row)
+        .expect("the recorded edge row is in the frame")
+        .clone();
+    (row, hits)
+}
+
+/// Two readings of where a label is must agree: the frame's record, off rano's line, and the words found on the
+/// drawn row with its escapes dropped (`drawn_span`) - so a row built of several looks does not move a label.
+fn the_labels_are_where_the_frame_recorded_them(
+    row: &str,
+    hits: &crate::app::BoxTopHits,
+    subagents: &str,
+    jobs: &str,
+) {
+    for (at, label) in [(hits.subagents, subagents), (hits.jobs, jobs)] {
+        let at = at.unwrap_or_else(|| panic!("no click target for `{label}` on {row:?}"));
+        assert_eq!(
+            crate::ui::screen::drawn_span(row, label),
+            Some(at),
+            "`{label}` is not on the drawn row where the frame recorded it: {row:?}"
+        );
+    }
+}
+
+/// The count on the composer's top edge is green while the live children are getting somewhere, and yellow only
+/// when there is a problem - a child parked on the `[subagents]` cap, which is waiting rather than working. It
+/// used to be yellow for every child, which read as something being the matter whenever one was merely running.
+#[test]
+fn the_count_is_green_while_the_children_run_and_yellow_while_one_is_parked() {
+    let mut a = app();
+    a.cfg.color = true;
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(jobs_frame("s", vec![daemon_job("j1", "cargo build", true)]));
+    a.apply(ServerFrame::Event(env(
+        1,
+        child_event("s-sub-1", "running", None),
+    )));
+
+    // A child running and a job running, nothing the matter: the count is green, and the job beside it keeps
+    // the yellow of work in progress - the colour is the subagents' own now, not the whole legend's.
+    let (green, hits) = top_edge(&mut a);
+    assert!(
+        green.contains(&format!("{}1 subagent running{}", sgr::GREEN, sgr::RESET)),
+        "a working child is drawn as a problem: {green:?}"
+    );
+    assert!(
+        green.contains(&format!("{}1 job running{}", sgr::YELLOW, sgr::RESET)),
+        "a running job is not drawn as work in progress: {green:?}"
+    );
+    the_labels_are_where_the_frame_recorded_them(
+        &green,
+        &hits,
+        "1 subagent running",
+        "1 job running",
+    );
+
+    // A second child, parked on the cap: still two live children, so still a count - and something is the
+    // matter now. One parked child is enough; the one running beside it does not average out.
+    a.apply(ServerFrame::Event(env(
+        2,
+        child_event("s-sub-2", "queued", None),
+    )));
+    let (yellow, hits) = top_edge(&mut a);
+    assert!(
+        yellow.contains(&format!("{}2 subagents running{}", sgr::YELLOW, sgr::RESET)),
+        "a parked child is not drawn as a problem: {yellow:?}"
+    );
+    assert!(
+        !yellow.contains(sgr::GREEN),
+        "green with a child parked: {yellow:?}"
+    );
+    the_labels_are_where_the_frame_recorded_them(
+        &yellow,
+        &hits,
+        "2 subagents running",
+        "1 job running",
+    );
+
+    // The count is the count: with the colour off, the same row escape for escape dropped.
+    a.cfg.color = false;
+    let (plain, _) = top_edge(&mut a);
+    let words = |row: &str| {
+        crate::app::keyhints::cells(row)
+            .into_iter()
+            .filter(|c| *c != '\0')
+            .collect::<String>()
+    };
+    assert_eq!(
+        words(&yellow),
+        plain,
+        "the colour changed the count's words"
+    );
+
+    // The parked child is given its place and opens: nothing is the matter any more, and the count comes off
+    // yellow - the colour follows the children, it is not latched.
+    a.cfg.color = true;
+    a.apply(ServerFrame::Event(env(
+        3,
+        child_event("s-sub-2", "opening", None),
+    )));
+    let (back, hits) = top_edge(&mut a);
+    assert!(
+        back.contains(&format!("{}2 subagents running{}", sgr::GREEN, sgr::RESET)),
+        "a child that got its place is still drawn as a problem: {back:?}"
+    );
+    the_labels_are_where_the_frame_recorded_them(
+        &back,
+        &hits,
+        "2 subagents running",
+        "1 job running",
+    );
+}
