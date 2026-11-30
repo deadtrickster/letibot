@@ -275,6 +275,10 @@ pub struct App {
     /// second frame: the two in `tests::host_build` leave it alone and drive the thread instead.
     #[cfg(test)]
     pub(crate) host_inline: std::cell::Cell<bool>,
+    /// How many times this head has said something (`App::say`) - so a test can hold a sentence to
+    /// exactly once, which the notice alone cannot show: a second saying leaves the same text.
+    #[cfg(test)]
+    pub(crate) said: usize,
     /// Which rows the person has folded or opened, by row id: the session list's fold state,
     /// which belongs to the host and not to the layer. A fold survives a re-answer because it
     /// travels back in the pane's input.
@@ -366,8 +370,15 @@ pub struct App {
     /// because a test's directory must be its own and never the person's paste directory.
     pub(crate) attachments_dir: Option<std::path::PathBuf>,
     /// Where a pasted picture comes from. A trait object, because a test must never read the
-    /// person's real clipboard.
-    pub(crate) clipboard: Box<dyn crate::app::attachments::Clipboard>,
+    /// person's real clipboard; behind an `Arc`, because the read runs on a thread of its own
+    /// (`app::attachments::wait_for`) while the head keeps its handle.
+    pub(crate) clipboard: std::sync::Arc<dyn crate::app::attachments::Clipboard>,
+    /// The read a press started and the loop has not collected yet ([`attachments::Answer`]), with
+    /// the door that asked. `None` is no press being answered.
+    pub(crate) clipboard_job: Option<(
+        std::sync::mpsc::Receiver<crate::app::attachments::Answer>,
+        crate::app::attachments::Ask,
+    )>,
     /// How many pictures this head has taken from the clipboard, so two pastes in one session get
     /// two files rather than one overwritten.
     pub(crate) pasted_images: u64,
@@ -1440,6 +1451,8 @@ impl App {
             preload_layers: std::cell::Cell::new(false),
             #[cfg(test)]
             host_inline: std::cell::Cell::new(false),
+            #[cfg(test)]
+            said: 0,
             picker_folds: std::collections::BTreeMap::new(),
             archived: Vec::new(),
             archived_last: None,
@@ -1468,6 +1481,7 @@ impl App {
             ask_tints: Vec::new(),
             attachments_dir: None,
             clipboard: crate::app::attachments::default_clipboard(),
+            clipboard_job: None,
             pasted_images: 0,
             bound_prompts: std::collections::HashMap::new(),
             fork_pending: Vec::new(),

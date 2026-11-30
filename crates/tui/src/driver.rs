@@ -495,6 +495,9 @@ impl Link {
         // And the model check a held message waits on (`app::reach`) - collected here for the
         // same reason: a probe is a network round trip, and the loop never waits on one.
         app.poll_reach();
+        // And the clipboard a press asked for (`app::attachments`) - a subprocess against the
+        // desktop, read on its own thread; collected here so the chip lands without a keypress.
+        app.poll_clipboard();
 
         // 1. Drain. Nothing is sent in this phase.
         let mut rendered = 0u64;

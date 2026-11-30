@@ -15,12 +15,79 @@ pub(crate) struct Chip {
     pub(crate) attachment: Attachment,
 }
 
-/// What the terminal's clipboard holds as far as this head is concerned: an image, or nothing it
-/// can use. `Err` is *the reader could not be asked* - the one answer with an install to suggest -
-/// and collapsing it into `Ok(None)` would hide a missing tool behind silence.
-pub(crate) trait Clipboard {
-    /// PNG bytes, when the clipboard holds a picture.
-    fn image(&self) -> Result<Option<Vec<u8>>, String>;
+/// What one read of the clipboard found - a picture this head can take, or what the clipboard
+/// holds instead, so a press that found nothing can say what it found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Read {
+    /// A picture, as PNG bytes.
+    Png(Vec<u8>),
+    /// Text.
+    Text,
+    /// A file in Finder's hand, whose path is what to paste.
+    File,
+    /// A picture in a flavour this head cannot read, by the types it was offered as.
+    Picture(String),
+    /// Nothing at all.
+    Empty,
+    /// Something else, by the types it was offered as.
+    Other(String),
+}
+
+impl Read {
+    /// What the clipboard holds, read off the types it declares. A type is a UTI (`public.png`) or
+    /// the legacy name beside it (`Apple PNG pasteboard type`), so the match is by word.
+    pub(crate) fn of_types(types: &[&str]) -> Read {
+        if types.is_empty() {
+            return Read::Empty;
+        }
+        let has = |words: &[&str]| {
+            types.iter().any(|t| {
+                let t = t.to_ascii_lowercase();
+                words.iter().any(|w| t.contains(w))
+            })
+        };
+        // Text first: a rich copy carries both, and the terminal's own paste is the answer to it.
+        if has(&[
+            "plain-text",
+            "public.text",
+            "public.rtf",
+            "public.html",
+            "stringpboardtype",
+            "rtfpboardtype",
+            "htmlpboardtype",
+        ]) {
+            return Read::Text;
+        }
+        if has(&["file-url", "filenamespboardtype"]) {
+            return Read::File;
+        }
+        let pictures: Vec<&str> = types
+            .iter()
+            .filter(|t| {
+                let t = t.to_ascii_lowercase();
+                [
+                    "png", "tiff", "jpeg", "jp2", "heic", "heif", "gif", "bmp", "webp", "avif",
+                    "icns",
+                ]
+                .iter()
+                .any(|w| t.contains(w))
+            })
+            .copied()
+            .collect();
+        if pictures.is_empty() {
+            Read::Other(types.join(", "))
+        } else {
+            Read::Picture(pictures.join(", "))
+        }
+    }
+}
+
+/// What the terminal's clipboard holds as far as this head is concerned. `Err` is *the reader could
+/// not be asked* - the one answer with an install to suggest - and collapsing it into a quiet read
+/// would hide a missing tool behind silence.
+pub(crate) trait Clipboard: Send + Sync {
+    /// One read. `dir` is where a reader that has to convert may put its intermediate.
+    fn read(&self, dir: &Path) -> Result<Read, String>;
 }
 
 /// The real clipboard: `osascript` on macOS, `wl-paste` and then `xclip` on Linux.
@@ -28,13 +95,14 @@ pub(crate) trait Clipboard {
 pub(crate) struct SystemClipboard;
 
 impl Clipboard for SystemClipboard {
-    fn image(&self) -> Result<Option<Vec<u8>>, String> {
+    fn read(&self, dir: &Path) -> Result<Read, String> {
         #[cfg(target_os = "macos")]
         {
-            macos_image()
+            macos_image_in(dir)
         }
         #[cfg(not(target_os = "macos"))]
         {
+            let _ = dir;
             linux_image()
         }
     }
@@ -43,37 +111,32 @@ impl Clipboard for SystemClipboard {
 /// The clipboard a head starts with. A test build starts with the fake one, and the rule lives here
 /// rather than in each test's `app()`, because a real read is a subprocess against the operator's
 /// desktop: it would attach their picture to a fixture or answer about their box, not this head.
-pub(crate) fn default_clipboard() -> Box<dyn Clipboard> {
+pub(crate) fn default_clipboard() -> std::sync::Arc<dyn Clipboard> {
     #[cfg(test)]
     {
-        Box::new(FakeClipboard(Ok(None)))
+        std::sync::Arc::new(FakeClipboard::one(Ok(Read::Empty)))
     }
     #[cfg(not(test))]
     {
-        Box::new(SystemClipboard)
+        std::sync::Arc::new(SystemClipboard)
     }
 }
 
 /// macOS: the two types a picture is put on the clipboard as - `PNGf` from a screenshot, `TIFF` from
 /// Preview or Safari - and a head asking for one would work on half the copies this box makes.
 /// `sips` converts, because this tree reaches for system tools rather than linking a decoder.
+///
+/// The intermediate is written where the caller says: the files are named after this PROCESS, so a
+/// head a test built would write the operator's own path. Nothing in a test build may name that
+/// directory; see [`attachments_dir`].
 #[cfg(target_os = "macos")]
 #[cfg_attr(test, allow(dead_code))]
-fn macos_image() -> Result<Option<Vec<u8>>, String> {
-    macos_image_in(&attachments_dir())
-}
-
-/// The same read with the intermediate written where the caller says: the two files are named after
-/// this PROCESS, so a head a test built would write the operator's own path. Nothing in a test build
-/// may name that directory; see [`attachments_dir`].
-#[cfg(target_os = "macos")]
-#[cfg_attr(test, allow(dead_code))]
-fn macos_image_in(dir: &Path) -> Result<Option<Vec<u8>>, String> {
+fn macos_image_in(dir: &Path) -> Result<Read, String> {
     if let Some(png) = applescript_data("«class PNGf»")? {
-        return Ok(Some(png));
+        return Ok(Read::Png(png));
     }
     let Some(tiff) = applescript_data("«class TIFF»")? else {
-        return Ok(None);
+        return Ok(Read::Empty);
     };
     // A scratch path of this head's own, so two pastes in one session cannot cross and the
     // intermediate is not left in `/tmp`.
@@ -101,7 +164,7 @@ fn macos_image_in(dir: &Path) -> Result<Option<Vec<u8>>, String> {
             "the clipboard holds a TIFF and `sips` could not convert it: {}",
             String::from_utf8_lossy(&o.stderr).trim()
         )),
-        _ => Ok(out),
+        _ => Ok(out.map(Read::Png).unwrap_or(Read::Empty)),
     }
 }
 
@@ -109,7 +172,7 @@ fn macos_image_in(dir: &Path) -> Result<Option<Vec<u8>>, String> {
 /// neither is there - the only useful answer a head can give on a box that has neither.
 #[cfg(not(target_os = "macos"))]
 #[cfg_attr(test, allow(dead_code))]
-fn linux_image() -> Result<Option<Vec<u8>>, String> {
+fn linux_image() -> Result<Read, String> {
     for (program, args) in [
         ("wl-paste", vec!["--type", "image/png", "--no-newline"]),
         (
@@ -118,7 +181,7 @@ fn linux_image() -> Result<Option<Vec<u8>>, String> {
         ),
     ] {
         match run(program, &args) {
-            Ok(Some(bytes)) => return Ok(Some(bytes)),
+            Ok(Some(bytes)) => return Ok(Read::Png(bytes)),
             Ok(None) => continue,
             Err(Missing::Tool) => continue,
             Err(Missing::Other(e)) => return Err(e),
@@ -473,22 +536,103 @@ pub(crate) fn save_clipboard_image_under(
     Ok(path)
 }
 
-/// The tests' clipboard: whatever the test put in it, and nothing else.
+/// The tests' clipboard: the answers the test wrote down, in order, the last one for every read
+/// after it - so a test can hold a picture back for three reads and let it land on the fourth.
 #[cfg(test)]
-pub(crate) struct FakeClipboard(pub(crate) Result<Option<Vec<u8>>, String>);
+pub(crate) struct FakeClipboard {
+    answers: std::sync::Mutex<Vec<Result<Read, String>>>,
+    reads: std::sync::atomic::AtomicUsize,
+    /// How long the first read takes, as a reader on a loaded box does.
+    stall: std::time::Duration,
+}
+
+#[cfg(test)]
+impl FakeClipboard {
+    /// One answer, for every read.
+    pub(crate) fn one(answer: Result<Read, String>) -> Self {
+        FakeClipboard::over(vec![answer])
+    }
+
+    /// The answers in the order the reads will take them, the last one for ever after.
+    pub(crate) fn over(answers: Vec<Result<Read, String>>) -> Self {
+        assert!(!answers.is_empty(), "a fake clipboard needs an answer");
+        FakeClipboard {
+            answers: std::sync::Mutex::new(answers),
+            reads: std::sync::atomic::AtomicUsize::new(0),
+            stall: std::time::Duration::ZERO,
+        }
+    }
+
+    /// A fake whose first read takes this long, so a test can press again while the first press is
+    /// still being answered.
+    pub(crate) fn stalling(mut self, stall: std::time::Duration) -> Self {
+        self.stall = stall;
+        self
+    }
+
+    /// Behind the `Arc` the head holds it by, shared with the test so the test can count the reads.
+    pub(crate) fn shared(self) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(self)
+    }
+
+    /// How many reads were made.
+    pub(crate) fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 #[cfg(test)]
 impl Clipboard for FakeClipboard {
-    fn image(&self) -> Result<Option<Vec<u8>>, String> {
-        self.0.clone()
+    fn read(&self, _dir: &Path) -> Result<Read, String> {
+        let at = self
+            .reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if at == 0 {
+            std::thread::sleep(self.stall);
+        }
+        let answers = self
+            .answers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        answers[at.min(answers.len() - 1)].clone()
+    }
+}
+
+/// Which door asked. An empty bracketed paste is the terminal saying there is no text, so text
+/// found there is news; a `cmd-v` the terminal forwarded keeps quiet about it, because the
+/// terminal's own paste answers there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ask {
+    EmptyPaste,
+    Key,
+}
+
+/// The one answer a press's read comes back with.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// The picture, as PNG bytes.
+    Picture(Vec<u8>),
+    /// No picture the head can take, and what the clipboard held instead.
+    Nothing(Read),
+    /// The reader could not be asked, or said why it could not read.
+    Refused(String),
+}
+
+/// Read the clipboard for the thread a press starts. Off the head's thread, because the read is a
+/// subprocess against the desktop and the loop must not wait on one.
+fn wait_for(clipboard: &dyn Clipboard, dir: &Path) -> Answer {
+    match clipboard.read(dir) {
+        Ok(Read::Png(png)) => Answer::Picture(png),
+        Ok(found) => Answer::Nothing(found),
+        Err(why) => Answer::Refused(why),
     }
 }
 
 impl crate::app::App {
     /// A test's clipboard - the one door, so no test can reach the operator's own.
     #[cfg(test)]
-    pub(crate) fn set_clipboard(&mut self, c: FakeClipboard) {
-        self.clipboard = Box::new(c);
+    pub(crate) fn set_clipboard(&mut self, c: std::sync::Arc<FakeClipboard>) {
+        self.clipboard = c;
     }
 
     /// A test's directory for pasted pictures - the other door, and the one that keeps a
@@ -537,45 +681,102 @@ impl crate::app::App {
         }
         // An empty paste is the terminal's way of saying “no text”. A clipboard holding a
         // picture is exactly that case, and it is the one the operator's question was about.
-        pasted.trim().is_empty() && self.attach_from_clipboard()
+        if !pasted.trim().is_empty() {
+            return false;
+        }
+        self.ask_clipboard(Ask::EmptyPaste);
+        true
     }
 
-    /// Take the picture on the clipboard into the composer, if there is one. `true` means something
-    /// happened - a chip, or a sentence saying why not. `false` is silent, because ctrl-v with text
-    /// on the clipboard is the payload window it always was.
-    pub(crate) fn attach_from_clipboard(&mut self) -> bool {
-        let png = match self.clipboard.image() {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => return false,
-            Err(why) => {
-                self.say(&why);
-                return true;
+    /// Start the read a press asks for: the clipboard is read on a thread of its own ([`wait_for`])
+    /// and the loop collects the answer ([`App::poll_clipboard`]).
+    pub(crate) fn ask_clipboard(&mut self, ask: Ask) {
+        // One press at a time: a second press while the first is being answered is the same press.
+        if self.clipboard_job.is_some() {
+            return;
+        }
+        let clipboard = std::sync::Arc::clone(&self.clipboard);
+        let dir = self.attachments_dir.clone().unwrap_or_else(attachments_dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(wait_for(clipboard.as_ref(), &dir));
+        });
+        self.clipboard_job = Some((rx, ask));
+    }
+
+    /// Collect the read a press started, if it has answered: the chip, or the sentence. Called from
+    /// the loop (`Driver::tick`), never from a paint; it never waits.
+    pub(crate) fn poll_clipboard(&mut self) {
+        let Some((rx, _)) = &self.clipboard_job else {
+            return;
+        };
+        let answer = match rx.try_recv() {
+            Ok(answer) => answer,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            // A reader that died without answering leaves the silence it left; the next press asks.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.clipboard_job = None;
+                return;
             }
         };
+        let (_, ask) = self.clipboard_job.take().expect("a job was just read");
+        self.clipboard_answered(answer, ask);
+    }
+
+    /// The same collection, waiting for the answer: a test has no loop to collect it.
+    #[cfg(test)]
+    pub(crate) fn clipboard_settled(&mut self, limit: std::time::Duration) -> bool {
+        let Some((rx, _)) = &self.clipboard_job else {
+            return false;
+        };
+        let answer = match rx.recv_timeout(limit) {
+            Ok(answer) => answer,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("the clipboard's read did not answer within {limit:?}")
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.clipboard_job = None;
+                return false;
+            }
+        };
+        let (_, ask) = self.clipboard_job.take().expect("a job was just read");
+        self.clipboard_answered(answer, ask);
+        true
+    }
+
+    /// What one read came to.
+    fn clipboard_answered(&mut self, answer: Answer, _ask: Ask) {
+        match answer {
+            Answer::Picture(png) => self.attach_png(&png),
+            Answer::Refused(why) => self.say(&why),
+            Answer::Nothing(_) => {}
+        }
+    }
+
+    /// The bytes the clipboard handed over, as a chip in the composer.
+    fn attach_png(&mut self, png: &[u8]) {
         // What the clipboard hands over has to be a picture, not a claim of one: a header with no
         // body was sent and stored once, and a provider then refused every request carrying it for
         // ever. The check is the one `read` and the daemon make, at the one moment a person can re-paste.
-        if !letibot_transcript::media::complete_image("image/png", &png) {
+        if !letibot_transcript::media::complete_image("image/png", png) {
             self.say(
                 "the clipboard's picture is not a complete PNG — nothing was attached. Copy it \
                  again, or save it and paste the file's path instead.",
             );
-            return true;
+            return;
         }
         self.pasted_images += 1;
         let n = self.pasted_images;
         let session = self.session_id.clone();
         let path = match &self.attachments_dir {
-            Some(dir) => {
-                crate::app::attachments::save_clipboard_image_under(dir, &session, n, &png)
-            }
-            None => crate::app::attachments::save_clipboard_image(&session, n, &png),
+            Some(dir) => crate::app::attachments::save_clipboard_image_under(dir, &session, n, png),
+            None => crate::app::attachments::save_clipboard_image(&session, n, png),
         };
         let path = match path {
             Ok(p) => p,
             Err(why) => {
                 self.say(&why);
-                return true;
+                return;
             }
         };
         match crate::app::attachments::attachment_of(&path) {
@@ -590,7 +791,6 @@ impl crate::app::App {
                 "the clipboard picture could not be attached: {why}"
             )),
         }
-        true
     }
 
     /// Backspace inside a chip takes the whole chip. Answers whether it did: the ledger entry goes
