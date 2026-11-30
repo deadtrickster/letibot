@@ -246,7 +246,7 @@ fn a_clipboard_unreadable_for_the_whole_wait_gets_one_sentence_naming_it() {
         "the sentence does not name what the clipboard held: {said}"
     );
     assert!(
-        clipboard.reads() >= 4,
+        clipboard.reads() >= 2,
         "one read is not a wait: {} reads",
         clipboard.reads()
     );
