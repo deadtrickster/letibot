@@ -1308,6 +1308,31 @@ pub fn plan_tail(items: &[TranscriptItem], item_tokens: &[u64], budget: u64) -> 
     }
 }
 
+/// How many rows a fork on `summary` would drop with nothing standing in for them: `Some` when the
+/// summary is empty and the fork carries fewer rows than the session holds.
+pub fn dropped_for_nothing(summary: &str, carried: usize, held: usize) -> Option<usize> {
+    (summary.trim().is_empty() && carried < held).then(|| held - carried)
+}
+
+/// `at` moved back so the tail never opens on a result whose call is on the other side: a
+/// result without its call is a row the model cannot read, and some providers refuse it.
+pub fn whole_calls_from(items: &[TranscriptItem], mut at: usize) -> usize {
+    if at >= items.len() {
+        return at;
+    }
+    // Back over the results to the call that asked for them...
+    while at > 0 && matches!(items[at], TranscriptItem::ToolResult { .. }) {
+        at -= 1;
+    }
+    // ...and over the reasoning that led to the call, which is one message with it.
+    if matches!(items[at], TranscriptItem::Assistant { .. }) {
+        while at > 0 && matches!(items[at - 1], TranscriptItem::Reasoning { .. }) {
+            at -= 1;
+        }
+    }
+    at
+}
+
 /// What must be disclosed about a tail the caller placed itself, rather than one `plan_tail`
 /// chose: a placed tail has no plan behind it, and the report must say so.
 pub fn tail_split_of(items: &[TranscriptItem], from: usize) -> Option<TailSplit> {
@@ -2594,5 +2619,49 @@ mod fold_room {
             fold_tail_room(window, prefix, headroom),
             window - prefix - headroom
         );
+    }
+}
+
+#[cfg(test)]
+mod keeping_calls_whole {
+    use super::*;
+
+    fn row(json: &str) -> TranscriptItem {
+        serde_json::from_str(json).expect("a row")
+    }
+
+    #[test]
+    fn a_split_on_a_result_moves_back_to_its_call_and_its_reasoning() {
+        let user = row(r#"{"type":"user","parts":[{"kind":"text","text":"go"}]}"#);
+        let think = row(r#"{"type":"reasoning","text":"t","field":{"signed":{"signature":"s"}}}"#);
+        let call = row(
+            r#"{"type":"assistant","text":"","tool_calls":[{"id":"c","name":"bash","arguments":"{}"},{"id":"d","name":"bash","arguments":"{}"}]}"#,
+        );
+        let result = |id: &str| {
+            row(&format!(
+                r#"{{"type":"tool_result","call_id":"{id}","name":"bash","outcome":{{"outcome":"ok"}},"payload":"x"}}"#
+            ))
+        };
+        let items = vec![user, think, call, result("c"), result("d"), think_again()];
+        // On either result: back to the call, and over the reasoning that led to it.
+        assert_eq!(whole_calls_from(&items, 3), 1);
+        assert_eq!(whole_calls_from(&items, 4), 1);
+        // On a row that opens a message: unchanged.
+        assert_eq!(whole_calls_from(&items, 5), 5);
+        assert_eq!(whole_calls_from(&items, 0), 0);
+        assert_eq!(whole_calls_from(&items, 6), 6);
+    }
+
+    #[test]
+    fn an_empty_summary_that_would_drop_rows_is_caught() {
+        assert_eq!(dropped_for_nothing("", 110, 297), Some(187));
+        assert_eq!(dropped_for_nothing("  \n", 0, 3), Some(3));
+        assert_eq!(dropped_for_nothing("## Objective", 110, 297), None);
+        // A re-seat carries every row, and an empty summary there drops nothing.
+        assert_eq!(dropped_for_nothing("", 297, 297), None);
+    }
+
+    fn think_again() -> TranscriptItem {
+        row(r#"{"type":"reasoning","text":"next","field":{"signed":{"signature":"s"}}}"#)
     }
 }

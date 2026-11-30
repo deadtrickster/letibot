@@ -28,10 +28,11 @@ pub use compaction::{
     OverrunPlan, PINNED_PER_MILLE, PROGRESS_EVERY_MS, SUMMARY_FIDELITY_PER_MILLE,
     SUMMARY_INSTRUCTION, SUMMARY_SECTIONS, Section, SummaryAsk, SummaryBudget, TAIL_BECAUSE,
     TailPlan, TailSplit, Template, UNFINISHED_REASONING_NOTICE, WIRE_SECTIONS, WRITE_ROOM,
-    carried_text, fold_tail_room, instruction_with, parse_summary_sections, plan_compaction_tail,
-    plan_cut, plan_fold, plan_overrun, plan_tail, run_compaction, run_compaction_as_progress,
-    summarise_first_half, summarise_overrun, summary_budget, summary_instruction, tail_because,
-    tail_budget, tail_split_of, undo_refused_summary,
+    carried_text, dropped_for_nothing, fold_tail_room, instruction_with, parse_summary_sections,
+    plan_compaction_tail, plan_cut, plan_fold, plan_overrun, plan_tail, run_compaction,
+    run_compaction_as_progress, summarise_first_half, summarise_overrun, summary_budget,
+    summary_instruction, tail_because, tail_budget, tail_split_of, undo_refused_summary,
+    whole_calls_from,
 };
 pub use completion::{Chunk, CompletionRequest, FinalChunk, FinishReason, PromptProgress, Timings};
 pub use engine::{EngineError, Session, TurnEngine, TurnFailure, TurnOk};

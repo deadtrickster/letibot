@@ -187,3 +187,24 @@ fn a_fork_with_nothing_evicted_carries_no_map() {
         "a fork that evicted nothing must not carry a map: {note}"
     );
 }
+
+/// A summary turn that answered with no text is refused: the fork would drop every row before
+/// its tail and say nothing was summarised.
+#[test]
+fn a_fork_on_an_empty_summary_is_refused_and_keeps_the_conversation() {
+    let Some((mut h, _path)) = a_harness("s-recall-empty-summary") else {
+        return;
+    };
+    h.session.items.push(
+        serde_json::from_str(r#"{"type":"user","parts":[{"kind":"text","text":"an older row"}]}"#)
+            .expect("a row"),
+    );
+    let before = h.transcript_id.clone();
+    let refused = h.fork_to_summary(&outcome("  "), None, None, ForkTail::NONE);
+    assert!(refused.is_err(), "an empty summary must not fork");
+    assert_eq!(
+        h.transcript_id, before,
+        "the session stays on its transcript"
+    );
+    assert_eq!(h.session.items.len(), 1, "and keeps every row");
+}

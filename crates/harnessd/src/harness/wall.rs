@@ -1292,6 +1292,7 @@ impl Harness {
         split: usize,
         sink: &mut CapturingSink,
     ) -> Result<(Harvest, Vec<TranscriptItem>, Option<TailSplit>), HarnessError> {
+        let split = letibot_turn::whole_calls_from(items, split);
         let prefix = self.prefix.clone();
         let scratch = format!("{}#overrun", self.transcript_id);
         let answerer = Self::answerer(&self.provider, &self.prefix);
@@ -1755,6 +1756,24 @@ impl Harness {
         lead: Option<TranscriptItem>,
     ) -> Result<ForkReport, HarnessError> {
         let tail_items: &[TranscriptItem] = tail.items;
+        // A summary that came back empty stands in for nothing: forking on it would drop every row
+        // before the tail and say nothing was summarised.
+        if lead.is_none()
+            && let Some(dropped) = letibot_turn::dropped_for_nothing(
+                &outcome.summary,
+                tail_items.len(),
+                self.session.items.len(),
+            )
+        {
+            self.recall_map.clear();
+            let why = format!(
+                "the summary turn answered with no text, so the {dropped} older row(s) it was to \
+                 stand in for would have been dropped. The compaction is refused and the \
+                 conversation is whole; `/compact` tries again."
+            );
+            self.hub.warn("compaction_empty_summary", why.clone());
+            return Err(HarnessError::Setup(why));
+        }
         let tail_split = tail.split;
         let old_id = self.transcript_id.clone();
         let was_tokens = self.session.ledger.len();
