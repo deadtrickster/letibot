@@ -3018,6 +3018,9 @@ fn task_result_on_a_guessed_name_names_the_children_there_are() {
         &mut crate::NullToolSink,
     );
     let text = format!("{:?} {}", r.outcome, r.payload);
-    assert!(text.contains("no subagent called `queue-layer-error`"), "{text}");
+    assert!(
+        text.contains("no subagent called `queue-layer-error`"),
+        "{text}"
+    );
     assert!(text.contains("sub-a") && text.contains("sub-b"), "{text}");
 }
