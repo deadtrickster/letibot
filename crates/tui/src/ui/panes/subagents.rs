@@ -43,6 +43,7 @@ impl App {
         let stops = pane.stops();
         let content = pane.content(w);
         let content = self.with_queued_marks(content, &stops);
+        let content = self.with_progress_marks(content, &stops);
         let content = self.with_held_rows(content, &stops);
         self.subagents_stop_rows = content.stop_rows;
         row_strings(&content.lines, self.cfg.palette())
@@ -83,6 +84,33 @@ impl App {
                         span.content = format!("{head} · {QUEUED_WORDS}");
                     }
                 }
+            }
+        }
+        content
+    }
+
+    /// A running child's mark is green: running is progress, and yellow is spent on the one live state that
+    /// is not - a child parked on the cap ([`App::with_queued_marks`]) - as the count on the composer's top
+    /// edge spends it ([`App::box_top`]).
+    fn with_progress_marks(&self, mut content: PaneLines, stops: &[SubStop]) -> PaneLines {
+        let role = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Success));
+        for (k, stop) in stops.iter().enumerate() {
+            let SubStop::Agent(i) = stop else { continue };
+            let Some(s) = self.subagents.get(*i) else {
+                continue;
+            };
+            if s.is_finished() || s.is_queued() {
+                continue;
+            }
+            let Some(line) = content
+                .stop_rows
+                .get(k)
+                .and_then(|r| content.lines.get_mut(*r))
+            else {
+                continue;
+            };
+            if let Some(mark) = line.spans.iter_mut().find(|s| s.content == "[~]") {
+                *mark = Span::role("[~]", role);
             }
         }
         content

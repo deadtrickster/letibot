@@ -2169,3 +2169,76 @@ fn five_live_children_are_three_running_and_two_queued_on_the_edge() {
         "1 job running",
     );
 }
+
+/// The pane's marks follow the count's rule. A running child's `[~]` is green, because a child that is getting
+/// somewhere is not a problem to be told about; a queued child's `[ ]` stays yellow, because one parked on the
+/// `[subagents]` cap is the live state that is not progress. The count above the composer says the same.
+#[test]
+fn a_running_childs_mark_is_green_and_a_queued_childs_mark_stays_yellow() {
+    let mut a = app();
+    a.cfg.color = true;
+    let p = a.cfg.palette();
+    let green = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Success));
+    let yellow = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Pending));
+    let child = |seq: u64, id: &str, state: &str, task: &str| {
+        ServerFrame::Event(env(
+            seq,
+            SessionEvent::Subagent {
+                subagent_id: id.into(),
+                state: state.into(),
+                prompt: task.into(),
+                role: "coder".into(),
+                task: task.into(),
+                model: String::new(),
+                answer: None,
+                slug: String::new(),
+            },
+        ))
+    };
+    let row_of = |a: &mut App, task: &str| -> String {
+        let rows = a.subagents_lines(120);
+        let at = a.subagents_stop_rows.clone();
+        at.iter()
+            .filter_map(|r| rows.get(*r))
+            .find(|r| r.contains(task))
+            .cloned()
+            .unwrap_or_else(|| panic!("no row for `{task}`: {rows:#?}"))
+    };
+    a.apply(child(1, "s-sub-1", "running", "port the widgets"));
+
+    // One child, running: its mark is green and so is the count. Nothing is the matter.
+    let running = row_of(&mut a, "port the widgets");
+    assert!(
+        running.contains(&p.paint(green, "[~]")),
+        "the running mark is not green: {running:?}"
+    );
+    assert!(
+        !running.contains(&p.paint(yellow, "[~]")),
+        "the running mark is still yellow: {running:?}"
+    );
+    let (edge, _) = top_edge(&mut a);
+    assert!(
+        edge.contains(&format!("{}1 subagent running{}", sgr::GREEN, sgr::RESET)),
+        "the count beside a running child: {edge:?}"
+    );
+
+    // A second child, parked on the cap: its mark is the queued one and it stays yellow, the running child's
+    // stays green, and the count says the same - the running one green, the parked one its own yellow fact.
+    a.apply(child(2, "s-sub-2", "queued", "port the library"));
+    let queued = row_of(&mut a, "port the library");
+    assert!(
+        queued.contains(&p.paint(yellow, crate::ui::panes::subagents::QUEUED_MARK)),
+        "the queued mark is not yellow: {queued:?}"
+    );
+    let running = row_of(&mut a, "port the widgets");
+    assert!(
+        running.contains(&p.paint(green, "[~]")),
+        "the running mark is not green beside a parked child: {running:?}"
+    );
+    let (edge, _) = top_edge(&mut a);
+    assert!(
+        edge.contains(&format!("{}1 subagent running{}", sgr::GREEN, sgr::RESET))
+            && edge.contains(&format!("{}1 queued{}", sgr::YELLOW, sgr::RESET)),
+        "the count beside a parked child: {edge:?}"
+    );
+}
