@@ -2647,13 +2647,18 @@ impl Harness {
             // The stop, and it is two-stage on purpose: one round before the bound the model is told what the
             // detector sees, so a turn that was working can say so and carry on, and only the next stalled round
             // stops it. Cutting a working turn has cost two sessions; one extra round costs one round.
+            // The repeat breaker rides the same two stages, each once: told at the third call in a row, stopped
+            // at the fourth, in its own words.
             if round_verdict == crate::progress::Round::Stalled {
-                if progress.exhausted() {
-                    return Err(HarnessError::NoProgress {
-                        evidence: progress.evidence(round + 1, self.cfg.max_tool_rounds),
-                    });
+                if progress.exhausted() || progress.repeats_exhausted() {
+                    let evidence = if progress.exhausted() {
+                        progress.evidence(round + 1, self.cfg.max_tool_rounds)
+                    } else {
+                        progress.repeat_evidence(round + 1, self.cfg.max_tool_rounds)
+                    };
+                    return Err(HarnessError::NoProgress { evidence });
                 }
-                if let Some(steer) = progress.nudge() {
+                if let Some(steer) = progress.nudge().or_else(|| progress.repeat_nudge()) {
                     let facts = Facts::Stall { rounds: round + 1 };
                     self.say_mid_turn(&facts, &steer);
                 }

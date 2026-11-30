@@ -433,12 +433,18 @@ pub fn monitor_card(bullets: &[(String, String)]) -> Option<Lines> {
 
 /// `Your last 4 rounds returned nothing new. …` - the progress nudge. The sentence before
 /// once opened `The harness is watching what your tool calls return` and is still in every
-/// stored transcript.
+/// stored transcript. And the repeat breaker's steer, ``You ran `read path=a` 3 times in a row. …``.
 fn progress(text: &str) -> Option<Lines> {
+    const RAN: &str = "You ran `";
     let said = match text.strip_prefix("Your last ") {
         Some(rest) => {
             let rounds = rest.split(' ').next()?;
             format!("last {rounds} rounds: nothing new")
+        }
+        None if text.starts_with(RAN) => {
+            let (label, after) = text[RAN.len()..].split_once("` ")?;
+            let times = after.split(' ').next()?;
+            format!("`{label}` \u{d7}{times} in a row: nothing else new")
         }
         None => {
             let rest = text.strip_prefix("The harness is watching what your tool calls return")?;
@@ -656,6 +662,11 @@ pub const FIXTURES: &[(&str, &str)] = &[
         "The harness is watching what your tool calls return, not how many you make, and the last \
          4 rounds ran 8 calls and 0 of 8 returned a result this turn had not already seen (8 ok).",
         "progress · last 4 rounds: 8 calls, 0 returned anything new · click for details",
+    ),
+    (
+        "You ran `read path=NOTES.md` 3 times in a row and nothing else produced anything new. It \
+         will answer the same again. One more round of it ends the turn.",
+        "progress · `read path=NOTES.md` ×3 in a row: nothing else new · click for details",
     ),
     (
         "[the deliverable] Your worktree `/w` has uncommitted changes, so the branch `agent/x` does \
