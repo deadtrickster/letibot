@@ -18,17 +18,25 @@ use letibot_plugin::pane::Act;
 /// The hook this pane answers under: `pane_queue` (the pane's id is the layer's, `queue/queue`).
 pub(crate) const HOOK: &str = "pane_queue";
 
-/// How many finished rows the feed carries. The layer draws at most this many behind the fold,
-/// so a row beyond it is bytes the guest cannot show; the counts still say the true number.
+/// How many finished rows the feed carries at most, per queue. The layer draws at most this many
+/// behind the fold, so a row beyond it is bytes the guest cannot show; the counts still say the true
+/// number.
 const FINISHED_MAX: usize = 200;
 
-/// How many characters of a finished row's long fields the feed carries. A guest's input region
-/// is one mebibyte, so an unbounded history (the store never deletes a row) would leave a busy
-/// project with no queue pane at all.
-const FINISHED_TEXT: usize = 1_000;
+/// How many characters of a row's prose the feed carries for every row but the one being read. The
+/// layer draws a row's first line under it, and builds the detail only the host can open - and the
+/// host opens one row's, the `open` entry's, which travels whole.
+const ROW_TEXT: usize = 200;
 
-/// How many bytes of finished rows the feed carries in all - the belt under [`FINISHED_TEXT`].
-const FINISHED_BUDGET: usize = 500_000;
+/// How many bytes of finished rows the feed carries per queue, newest first. Sized to the layer's
+/// FUEL, which is the limit that bites first: rano gives a call 50 000 000 (`HOOK_FUEL`), and this
+/// layer spends about 149 units parsing a byte of this feed and about 117 000 drawing a row with its
+/// detail. MEASURED 2026-11-30 on the operator's queue (the tui's `tests/queue_fuel.rs`): 32 KiB a
+/// queue is a 109 KB feed, 16.9M with the history folded and 24.7M with it open; 48 KiB was 21.4M
+/// and 33.0M. Two allowances of 500 000 - sized to the guest's one-mebibyte input arena
+/// (`letibot_guest_abi::IN_CAP`), the limit after this one - were a megabyte that spent the whole
+/// budget inside the JSON parser, and the pane drew nothing at all.
+const FINISHED_BUDGET: usize = 32 * 1024;
 
 /// The resolution of the feed's clock - one second, because that is the finest thing a row can say.
 /// The host answers a pane once per distinct `Input`, so a millisecond clock is a cache that misses
@@ -102,22 +110,12 @@ impl App {
             merge_stuck(q, m) && (!self.queue_own_only || own.merge(m))
         };
         let running = gates_running(q, now);
-        // The entry being read whole travels whole; a finished row's long fields are cut,
-        // because the store never deletes a row and the guest's input region is one mebibyte.
+        // The entry being read travels whole; every other row carries the head of its prose, because
+        // the store never deletes a row and the layer's fuel is finite. See [`ROW_TEXT`].
         let open = self.queue_open.clone().unwrap_or_default();
-        let cut = |text: &str, whole: bool| -> String {
-            if whole || text.chars().count() <= FINISHED_TEXT {
-                text.to_string()
-            } else {
-                format!(
-                    "{} … (cut at {FINISHED_TEXT} characters)",
-                    text.chars().take(FINISHED_TEXT).collect::<String>()
-                )
-            }
-        };
         let review_of = |r: &QueueReview| {
             let stuck = review_stuck(q, r);
-            let whole = review_open(&r.state) || stuck || r.id == open;
+            let whole = r.id == open;
             json!({
                 "queue": "review",
                 "id": r.id,
@@ -146,7 +144,7 @@ impl App {
                 "verdict_by": r.verdict_by,
                 "attempts": r.attempts,
                 "failure": cut(&r.failure, whole),
-                "reasons": r.reasons,
+                "reasons": r.reasons.iter().map(|s| cut(s, whole)).collect::<Vec<String>>(),
                 "evidence": cut(&r.evidence, whole),
                 "brief": cut(&r.brief, whole),
                 "fixes": r.fixes.as_deref().map(|f| cut(f, whole)),
@@ -156,7 +154,7 @@ impl App {
         };
         let merge_of = |m: &QueueMerge| {
             let stuck = merge_stuck(q, m);
-            let whole = merge_open(&m.state) || stuck || m.id == open;
+            let whole = m.id == open;
             json!({
                 "queue": "merge",
                 "id": m.id,
@@ -200,7 +198,7 @@ impl App {
                 // without opening a file on the daemon's box.
                 "running_gate": m.running_gate.as_ref().map(|g| {
                     let key = format!("{}#{}", m.id, g.step);
-                    gate_of(g, self.gate_tails.get(&key).map(|t| t.since_ms), now)
+                    gate_of(g, self.gate_tails.get(&key).map(|t| t.since_ms), now, whole)
                 }),
                 "verbs": verbs_of(&Selected::Merge(m)),
             })
@@ -247,36 +245,57 @@ impl App {
             spent += serde_json::to_string(&v).map_or(0, |s| s.len());
             merges.push(v);
         }
-        let targets: Vec<Value> = q
-            .targets
-            .iter()
-            .map(|t| {
-                json!({
-                    "repository": repo_name(&t.repository),
-                    "repository_path": t.repository,
-                    "target": t.target,
-                    "sha": t.sha,
-                    "short_sha": short_sha(&t.sha),
-                    "state": t.state,
-                    "state_words": t.state.replace('_', " "),
-                    // The tier the run on this tip is: the full one.
-                    "gate": FULL_TIER,
-                    "since_ms": now.saturating_sub(t.checked_ms),
-                    "evidence": t.evidence,
-                    "gate_steps": t
-                        .gate_steps
-                        .iter()
-                        .map(|s| step_of(s, true))
-                        .collect::<Vec<Value>>(),
-                    // A queued landing's detail reads the TARGET's gate, which is the gate it
-                    // waits on, so the tail travels with the target too.
-                    "running_gate": t.running_gate.as_ref().map(|g| {
-                        let key = format!("{}#{}#{}", t.repository, t.target, g.step);
-                        gate_of(g, self.gate_tails.get(&key).map(|x| x.since_ms), now)
-                    }),
+        // The entry being read, wherever it sits in the history: the layer draws it even when it has
+        // left the live list, so the overlay must not vanish under the row it reads - and the budget
+        // above stops at the newest, which is exactly where an old row is not.
+        let carried = |rows: &[Value]| rows.iter().any(|v| v["id"] == open);
+        if !open.is_empty()
+            && !carried(&reviews)
+            && let Some(r) = q.reviews.iter().find(|r| r.id == open)
+        {
+            reviews.push(review_of(r));
+        }
+        if !open.is_empty()
+            && !carried(&merges)
+            && let Some(m) = q.merges.iter().find(|m| m.id == open)
+        {
+            merges.push(merge_of(m));
+        }
+        let targets: Vec<Value> =
+            q.targets
+                .iter()
+                .map(|t| {
+                    // A queued landing's detail reads the TARGET's gate, so the target the entry being read
+                    // waits on carries its gate whole; every other target carries the head of it.
+                    let whole = q.merges.iter().any(|m| {
+                        m.id == open && m.repository == t.repository && m.target == t.target
+                    });
+                    json!({
+                        "repository": repo_name(&t.repository),
+                        "repository_path": t.repository,
+                        "target": t.target,
+                        "sha": t.sha,
+                        "short_sha": short_sha(&t.sha),
+                        "state": t.state,
+                        "state_words": t.state.replace('_', " "),
+                        // The tier the run on this tip is: the full one.
+                        "gate": FULL_TIER,
+                        "since_ms": now.saturating_sub(t.checked_ms),
+                        "evidence": cut(&t.evidence, whole),
+                        "gate_steps": t
+                            .gate_steps
+                            .iter()
+                            .map(|s| step_of(s, whole))
+                            .collect::<Vec<Value>>(),
+                        // A queued landing's detail reads the TARGET's gate, which is the gate it
+                        // waits on, so the tail travels with the target too.
+                        "running_gate": t.running_gate.as_ref().map(|g| {
+                            let key = format!("{}#{}#{}", t.repository, t.target, g.step);
+                            gate_of(g, self.gate_tails.get(&key).map(|x| x.since_ms), now, whole)
+                        }),
+                    })
                 })
-            })
-            .collect();
+                .collect();
         let leases: Vec<Value> = q
             .leases
             .iter()
@@ -582,12 +601,27 @@ fn short_sha(sha: &str) -> String {
     sha.chars().take(10).collect()
 }
 
+/// A row's prose as the feed carries it: whole for the entry being read, and for every other row its
+/// first [`ROW_TEXT`] characters with a marker saying so - the head the layer draws under the row, and
+/// no more than the layer's fuel can afford.
+fn cut(text: &str, whole: bool) -> String {
+    if whole || text.chars().count() <= ROW_TEXT {
+        text.to_string()
+    } else {
+        format!(
+            "{} … (cut at {ROW_TEXT} characters)",
+            text.chars().take(ROW_TEXT).collect::<String>()
+        )
+    }
+}
+
 /// One running gate as the feed carries it: the step's facts, the tail, `still_ms` - how long since
 /// the tail last changed, the head's own two-snapshot fact - and the machine it runs on.
 fn gate_of(
     g: &letibot_sessionlog::event::QueueRunningGate,
     since_ms: Option<u64>,
     now: u64,
+    whole: bool,
 ) -> Value {
     json!({
         "command": g.command,
@@ -596,7 +630,7 @@ fn gate_of(
         "host": crate::ui::panes::queue::where_ran(&g.host),
         "running_ms": now.saturating_sub(g.started_ms),
         "bytes": g.log_bytes,
-        "tail": g.tail,
+        "tail": cut(&g.tail, whole),
         "still_ms": since_ms.map_or(0, |at| now.saturating_sub(at)),
     })
 }
@@ -608,8 +642,8 @@ const QUICK_TIER: &str = "quick";
 const FULL_TIER: &str = "full";
 
 /// One gate step, in the words a person reads - `"timed out"`, not `timed_out`; the outcome's
-/// own word rather than the Rust enum's serde spelling. `whole` is whether the row is live or
-/// being read: a finished row's output is cut, so the history cannot outgrow the guest's region.
+/// own word rather than the Rust enum's serde spelling. `whole` is whether the row is the one being
+/// read: every other row's output is cut, so the history cannot outgrow the layer's fuel.
 fn step_of(step: &MergeGateStep, whole: bool) -> Value {
     let (word, failed) = match step.outcome {
         MergeGateOutcome::Passed => ("passed", false),
@@ -619,21 +653,12 @@ fn step_of(step: &MergeGateStep, whole: bool) -> Value {
         MergeGateOutcome::TimedOut => ("timed out", true),
         MergeGateOutcome::Killed => ("killed", true),
     };
-    // A finished row's output is cut, so the history cannot outgrow the guest's region.
-    let output = if whole || step.output.chars().count() <= FINISHED_TEXT {
-        step.output.clone()
-    } else {
-        format!(
-            "{} … (cut at {FINISHED_TEXT} characters)",
-            step.output.chars().take(FINISHED_TEXT).collect::<String>()
-        )
-    };
     json!({
         "command": step.command,
         "outcome": word,
         "failed": failed,
         "elapsed_ms": step.elapsed_ms,
-        "output": output,
+        "output": cut(&step.output, whole),
     })
 }
 

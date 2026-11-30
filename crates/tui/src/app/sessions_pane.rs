@@ -784,7 +784,9 @@ impl Host {
                 // long the call took, and a queue keyed on that would say it again every time the
                 // millisecond moved.
                 let fault = match &resolved.spent {
-                    Some((_, fuel)) => format!("ran out of fuel/time on its {fuel} budget"),
+                    Some((_, spent)) => {
+                        format!("ran out of fuel: {} of its {}", spent.burnt, spent.budget)
+                    }
                     None => why.clone(),
                 };
                 let said = format!("{why}: {layer}");
@@ -1009,44 +1011,58 @@ fn refuse_the_list(host: &Host, what: &str, why: &str) {
 /// nothing to say - no layer claims the hook at all, which is what the pane's own *no layer
 /// answered* line means, or a layer masked it on purpose.
 ///
-/// Two things it can say, and the first is the one no other door in the head can say: a module that
-/// burned the whole budget one call is allowed. The engine reports that as a trap, in the same words
-/// it reports any trap, and `Resolved::spent` is the only witness - so the sentence has to be built
-/// here, with the duration the caller measured, because that is what makes it actionable.
+/// The engine's words are always the body of it, and they lead: a module that returned an error is
+/// shown with what it said, in the pane's one row, before anything the head adds. A spent budget is
+/// said BESIDE them, because the engine reports it as a trap in the same words as any other (the
+/// fuel is the only witness) - never in their place, which is how a pane came to read *ran out of
+/// fuel/time (5 ms of its 50000000 fuel budget)* about a layer that had said exactly where it
+/// trapped. Only fuel is measured on a call - there is no clock on one - and the number printed is
+/// what the call spent.
 fn no_answer(
     pane: &str,
     resolved: &letibot_plugins::Resolved,
     took: std::time::Duration,
 ) -> Option<(String, String)> {
-    let (layer, why) = match &resolved.spent {
-        Some((layer, fuel)) => (
-            layer.clone(),
-            format!(
-                "{pane}'s layer ran out of fuel/time ({} ms of its {fuel} fuel budget, \
-                 so it was not drawn)",
-                took.as_millis()
-            ),
-        ),
-        None => {
-            let failure = resolved.failures.first()?;
-            (
-                failure.layer.clone(),
-                format!(
-                    "{pane}'s layer could not draw it ({}), so it was not drawn",
-                    one_line(&failure.why)
-                ),
-            )
+    let first = resolved.failures.first()?;
+    let (layer, words, spent) = match &resolved.spent {
+        Some((layer, spent)) => {
+            // The spent layer's own words: it may not be the first failure of the resolution.
+            let why = resolved
+                .failures
+                .iter()
+                .find(|f| f.layer == *layer)
+                .map_or(first.why.as_str(), |f| f.why.as_str());
+            (layer.clone(), one_line(why), Some(*spent))
         }
+        None => (first.layer.clone(), one_line(&first.why), None),
     };
-    Some((layer, why))
+    let after = match spent {
+        Some(spent) => format!(
+            ", after spending its whole fuel budget ({} of {}, in {} ms)",
+            spent.burnt,
+            spent.budget,
+            took.as_millis()
+        ),
+        None => String::new(),
+    };
+    Some((
+        layer,
+        format!("{pane}'s layer could not draw it ({words}){after}, so it was not drawn"),
+    ))
 }
 
 /// A reason as ONE line: a module's trap arrives as a ten-line wasm backtrace, and both a pane's row
-/// and a notice are one line - the head of the reason is the half that names the fault.
+/// and a notice are one line. The first line of a backtrace names the trap and the frame under it the
+/// place, so those two travel; the rest is the same recursion counted again.
 fn one_line(why: &str) -> String {
-    let first = why.lines().next().unwrap_or_default().trim();
-    let cut = trim_to(first, 120);
-    if cut == first {
+    let mut lines = why.lines().map(str::trim).filter(|l| !l.is_empty());
+    let head = match (lines.next(), lines.next()) {
+        (Some(first), Some(second)) => format!("{first} {second}"),
+        (Some(first), None) => first.to_string(),
+        (None, _) => String::new(),
+    };
+    let cut = trim_to(&head, 120);
+    if cut == head {
         cut
     } else {
         format!("{cut}…")

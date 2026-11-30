@@ -1446,6 +1446,7 @@ mod pictures;
 mod plugin_pane;
 mod plugin_trust;
 mod queue;
+mod queue_fuel;
 mod queue_plugin;
 mod queue_rows;
 mod queue_ux;

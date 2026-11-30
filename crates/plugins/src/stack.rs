@@ -120,6 +120,18 @@ impl std::fmt::Display for Failure {
     }
 }
 
+/// A module that burned the whole budget one call is allowed: what it spent, and what it had. Both,
+/// because a sentence about it has to say the spend - the budget alone reads as *all of this was
+/// used* about a number nobody measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spent {
+    /// What the call burned, as the engine reports it. An engine answers the whole budget for a store
+    /// that reached zero; a module may report more than its budget.
+    pub burnt: u64,
+    /// What one call may burn - [`Module::budget`].
+    pub budget: u64,
+}
+
 /// What one hook resolved to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolved {
@@ -132,12 +144,12 @@ pub struct Resolved {
     /// Set for a guard hook (`on_tool_call`) when a layer failed or the resolution gave up:
     /// the layer's id and why. The caller refuses the call; a failed guard never reads as a pass.
     pub refused: Option<(String, String)>,
-    /// The layer whose module burned the whole budget one call is allowed, and how much that was,
-    /// when the resolution ended that way. A spent budget is not a distinguishable trap: the engine
-    /// reports it as one with no word about fuel anywhere in it, so the only honest witness is
+    /// The layer whose module burned the whole budget one call is allowed, and what it spent, when the
+    /// resolution ended that way. A spent budget is not a distinguishable trap: the engine reports
+    /// it as one with no word about fuel anywhere in it, so the only honest witness is
     /// [`Module::fuel`] having reached [`Module::budget`] - and a caller that wants to say *ran out
-    /// of fuel* has to be told which layer did it.
-    pub spent: Option<(String, u64)>,
+    /// of fuel* has to be told which layer did it, and how much it burned.
+    pub spent: Option<(String, Spent)>,
 }
 
 /// Hooks whose failure must stop what they guard rather than let it through. The gate's floor is
@@ -1164,14 +1176,14 @@ impl Stack {
             Ok(None) => return Step::Passed,
             Err(why) => {
                 walk.fail(layer, why);
-                // A module that failed having burned its whole budget did not trap: it was asked for
-                // more than one call may do. The engine's words cannot tell the two apart, so the
-                // fuel it reports is the witness, and it is read here because the next call on the
-                // same shared module overwrites it.
-                if let Some(budget) = module.budget()
-                    && module.fuel() >= budget
-                {
-                    walk.budget = Some((layer.id.clone(), budget));
+                // A module that failed having burned its whole budget was asked for more than one
+                // call may do; the engine's words cannot tell that from a trap, so its fuel is the
+                // witness: `Module::fuel` is what the call just made burned, read here, per call.
+                if let Some(budget) = module.budget() {
+                    let burnt = module.fuel();
+                    if burnt >= budget {
+                        walk.budget = Some((layer.id.clone(), Spent { burnt, budget }));
+                    }
                 }
                 return walk.step_after_failure();
             }
@@ -1262,9 +1274,8 @@ struct Walk<'a> {
     closed: bool,
     /// The layer and reason of the last failure.
     broke: Option<(String, String)>,
-    /// The layer whose module burned its whole budget, and the budget it burned - see
-    /// [`Resolved::spent`].
-    budget: Option<(String, u64)>,
+    /// The layer whose module burned its whole budget, and what it spent - see [`Resolved::spent`].
+    budget: Option<(String, Spent)>,
 }
 
 impl Walk<'_> {
