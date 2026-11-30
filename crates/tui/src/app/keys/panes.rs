@@ -494,10 +494,12 @@ impl App {
             }
             SubStop::Agent(i) => {
                 let row = &self.subagents[i];
-                if row.state == "opening" {
+                if let Some(why) = row.no_session_yet() {
                     // Nothing to attach to yet, and the daemon would refuse the switch by name
                     // anyway; saying it here keeps the operator in the pane they were using.
-                    self.say("that subagent is still opening — nothing to attach to yet");
+                    self.say(&format!(
+                        "that subagent is {why} - nothing to attach to yet"
+                    ));
                     return ControlFlow::Break(None);
                 }
                 let id = row.session_id.clone();
@@ -519,8 +521,8 @@ impl App {
             return ControlFlow::Continue(());
         };
         let row = &self.subagents[i];
-        if row.state == "opening" {
-            self.say("that subagent is still opening — nothing to read yet");
+        if let Some(why) = row.no_session_yet() {
+            self.say(&format!("that subagent is {why} - nothing to read yet"));
             return ControlFlow::Break(None);
         }
         let id = row.session_id.clone();

@@ -1891,3 +1891,54 @@ fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
         "a queued child is drawn with the live ones, above the finished group:\n{screen}"
     );
 }
+
+/// A queued child has a handle and no session, so Enter and `p` on its row stay in the pane and say
+/// why instead of asking the daemon for a session it refuses by id.
+#[test]
+fn enter_on_a_queued_child_stays_in_the_pane_and_says_it_has_no_session() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", true)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "queued".into(),
+            prompt: "queued: the `[subagents]` running cap is full".into(),
+            role: "coder".into(),
+            task: "port the widgets".into(),
+            model: String::new(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    a.key(Key::CtrlG);
+    let screen = a.screen(160, 24).join("\n");
+    assert!(
+        screen.contains("queued, not started") && !screen.contains("waiting"),
+        "the queued row does not say it is queued:\n{screen}"
+    );
+
+    assert_eq!(
+        a.key(Key::Enter),
+        None,
+        "Enter asked for a session that does not exist"
+    );
+    assert!(a.is_open(Surface::Subagents), "Enter left the pane");
+    let notice = a.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("queued") && notice.contains("nothing to attach to yet"),
+        "{notice:?}"
+    );
+
+    assert_eq!(
+        a.key(Key::Char('p')),
+        None,
+        "p asked to read a session that does not exist"
+    );
+    let notice = a.notice.clone().unwrap_or_default();
+    assert!(notice.contains("nothing to read yet"), "{notice:?}");
+}

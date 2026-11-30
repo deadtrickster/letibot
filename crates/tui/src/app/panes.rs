@@ -334,6 +334,18 @@ impl SubagentState {
         self.state == QUEUED_STATE
     }
 
+    /// Why this child has no session to switch into or read yet, or `None` when it has one. A queued
+    /// child is parked on the cap before its session opens, so the daemon would refuse it by id.
+    pub(crate) fn no_session_yet(&self) -> Option<&'static str> {
+        match self.state.as_str() {
+            "opening" => Some("still opening"),
+            QUEUED_STATE => Some(
+                "queued for a `[subagents]` place and has no session until a running child finishes",
+            ),
+            _ => None,
+        }
+    }
+
     /// What the daemon said when it parked this child: its sentence about the cap, which is the only
     /// place the reason is spelled. `None` for a child that has a place.
     pub(crate) fn queued_for(&self) -> Option<&str> {

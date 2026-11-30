@@ -31,6 +31,9 @@ fn held_line(said: &str) -> Line {
 /// `done` and `failed`, and every other word draws `[?]`, the mark for a daemon that said nothing.
 pub(crate) const QUEUED_MARK: &str = "[ ]";
 
+/// What a queued child's detail line says in place of rano's `waiting`.
+pub(crate) const QUEUED_WORDS: &str = "queued, not started";
+
 impl App {
     /// The subagent tree: the children this session spawned, drawn from [`App::subagent_stops`] -
     /// the list the arrows, Enter and `p` read - so the drawn mark and the key that acts cannot
@@ -71,6 +74,15 @@ impl App {
                 .unwrap_or(0);
             if let Some(mark) = line.spans.get_mut(at) {
                 *mark = Span::role(QUEUED_MARK, role);
+            }
+            // rano's word for a running child with no turn is `waiting`, which reads as started.
+            let detail = content.stop_rows[k] + 1;
+            if let Some(line) = content.lines.get_mut(detail) {
+                for span in &mut line.spans {
+                    if let Some(head) = span.content.strip_suffix(" · waiting") {
+                        span.content = format!("{head} · {QUEUED_WORDS}").into();
+                    }
+                }
             }
         }
         content

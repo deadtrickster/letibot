@@ -1107,12 +1107,13 @@ impl App {
                 None
             }
             WaitOn::Child(id) => {
-                if self
+                if let Some(why) = self
                     .subagents
                     .iter()
-                    .any(|s| s.session_id == *id && s.state == "opening")
+                    .find(|s| s.session_id == *id)
+                    .and_then(|s| s.no_session_yet())
                 {
-                    self.say("that subagent is still opening — nothing to read yet");
+                    self.say(&format!("that subagent is {why} - nothing to read yet"));
                     return None;
                 }
                 self.ask_peek(id);
