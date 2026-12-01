@@ -146,6 +146,9 @@ fn one_turn(
     if h.compact_if_at_the_wall() {
         owner.compacted(h);
     }
+    // A switch that waited for a turn which died with the daemon has nothing left to wait for: the
+    // start of this turn is its boundary, and this turn runs on the model it names.
+    h.apply_a_switch_that_waited();
     // A turn is one prompt however many rounds it takes, so the clock starts once - inside the
     // door's own act, where a turn that never speaks never starts it (see this function's doc)
     // and where every round and continuation of one prompt leaves it where it was.

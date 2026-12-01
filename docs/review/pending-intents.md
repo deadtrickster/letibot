@@ -272,3 +272,35 @@ Tests: `crates/harnessd/tests/pending_intents.rs` (the queued delivery, the with
 running child unchanged, the mid-turn message once across two reopens, the queued child across a
 restart), `harness::intents` (two), `tokencore::store::intents` (three), and
 `a_message_to_a_child_still_starting_is_kept_and_the_tool_says_so` in `crates/tools`.
+
+### A pending `/models` (D1) - was N, forgotten by the open
+
+`Harness::pend_switch` writes a `model_switch` intent in the same breath as the field
+(`Join::Replace`, group `model`: a later switch is the only one open, and the sentence names the one
+it replaced). The payload is the target in `/models`' spelling and the provider WITHOUT its key - a
+key is a secret, and the daemon resolves it where the switch is made.
+
+- **Applied at the turn's end** as before (`apply_pending_switch`): the intent is delivered there;
+  a switch the apply refuses is closed with `not applied: ...`.
+- **Called off** (the model already on chosen while one waits), **replaced between turns** (a
+  `/models` after a restart, when nothing is in flight): closed with the note naming what replaced
+  it, and the `/models` reply names it.
+- **Across a restart**: `Sessions` calls `restore_pending_switch` after `restore_provider_choice`
+  (the switch is read against the model the row holds, so a switch to `local` is not mistaken for
+  *already on it*). The open `model_switch` row becomes the pending switch again and the
+  `model_switch_pending` line is published from the store; `turn_tail::one_turn` applies it at the
+  START of the next turn (`apply_a_switch_that_waited`), so that turn runs on the new model, once.
+
+Without a store nothing changes: the field waits in memory as before, and the refusal of the row is
+said (`model_switch_not_kept`).
+
+Left alone: **the `/mode` twin (A3, D2)**. A `/mode X` typed mid-turn has no pending state in the
+harness at all: it sits on the hub's command queue (`crates/sessionlog`), the round boundary's
+`apply_queued_mode` or the worker's arm takes it and writes `session_mode` at once. Closing its
+window means journaling `Mode` commands in `CommandQueue` the way prompts are (A1's mechanism, in
+sessionlog) - a change outside this branch's crates, and not made. The `mode_switch` kind is in the
+table's enum for it and nothing writes it yet.
+
+Tests: `harness::tests::pending_switch` (three: the line drawn from the store and replaced by name,
+the next turn on the new model once, a later switch replacing the pending one in the store),
+`model_switch_cancel` (the call-off now closes the row).
