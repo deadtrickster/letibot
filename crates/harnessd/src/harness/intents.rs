@@ -88,6 +88,14 @@ fn agent_text(item: &TranscriptItem) -> Option<String> {
     }
 }
 
+/// A row the ENGINE will append, by its words, and the intents it delivers: the claim a mid-turn
+/// `Message` with an intent behind it registers, matched when the row is stored.
+pub(crate) type Claim = (String, Vec<i64>);
+
+/// The claims every [`super::HubSteering`] of one harness shares - `held`'s reason: one built per
+/// round must not own them.
+pub(crate) type Claims = Arc<Mutex<VecDeque<Claim>>>;
+
 /// Which rows of this session deliver which pending intents. Two ways in, because a row reaches
 /// the transcript by two doors: the harness appends its own rows and knows their index, and the
 /// engine appends what steering took, whose index nobody knows then - claimed by its words.
@@ -95,18 +103,17 @@ fn agent_text(item: &TranscriptItem) -> Option<String> {
 pub(crate) struct Marks {
     /// `(row index, ids)`: a row the harness appends, by its index in the session.
     exact: Vec<(usize, Vec<i64>)>,
-    /// `(words, ids)`: a row the engine appends from a `Message` taken mid-turn, shared with every
-    /// [`super::HubSteering`] this harness builds, for `held`'s reason.
-    by_text: Arc<Mutex<VecDeque<(String, Vec<i64>)>>>,
+    /// The claims a `HubSteering` registers, shared with every one this harness builds.
+    by_text: Claims,
     /// Rows the next turn appends after its words, each with the ids it delivers.
-    after: Vec<(String, Vec<i64>)>,
+    after: Vec<Claim>,
     /// The ids the next words row delivers.
     words: Vec<i64>,
 }
 
 impl Marks {
     /// The claims a `HubSteering` registers a mid-turn message under.
-    pub(crate) fn claims(&self) -> Arc<Mutex<VecDeque<(String, Vec<i64>)>>> {
+    pub(crate) fn claims(&self) -> Claims {
         self.by_text.clone()
     }
 
@@ -129,7 +136,7 @@ impl Marks {
         from: usize,
         to: usize,
         items: &[TranscriptItem],
-    ) -> (Vec<(u32, i64)>, Vec<(String, Vec<i64>)>) {
+    ) -> (Vec<(u32, i64)>, Vec<Claim>) {
         let mut marks = Vec::new();
         for (row, ids) in &self.exact {
             if *row >= from && *row < to {
@@ -139,8 +146,13 @@ impl Marks {
         let mut settled = Vec::new();
         let by_text = self.by_text.lock().unwrap_or_else(|e| e.into_inner());
         let mut taken = vec![false; by_text.len()];
-        for i in from..to.min(items.len()) {
-            let Some(text) = agent_text(&items[i]) else {
+        for (i, item) in items
+            .iter()
+            .enumerate()
+            .take(to.min(items.len()))
+            .skip(from)
+        {
+            let Some(text) = agent_text(item) else {
                 continue;
             };
             let Some(at) = by_text

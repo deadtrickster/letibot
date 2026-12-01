@@ -131,7 +131,7 @@ pub struct HubSteering {
     /// The pending intents this session's rows deliver, by the words of the row: a `Message` taken
     /// here is appended by the ENGINE at its next boundary, whose index nobody knows now, so the
     /// harness's `Marks` match the row by what it says. Shared for `held`'s reason.
-    pub(crate) claims: Arc<Mutex<VecDeque<(String, Vec<i64>)>>>,
+    pub(crate) claims: super::intents::Claims,
     /// An interrupt this turn took, shared with the harness the way `held` is: what the turn's
     /// ending is told, so a stop does not ring a wake of its own a moment after the operator's.
     pub(crate) stopped: Arc<AtomicBool>,
