@@ -72,6 +72,7 @@ mod operator_ask;
 mod package_shadow;
 mod parallel_reads;
 mod parentage;
+mod pending_switch;
 mod prefix_on_open;
 mod prompt_lanes;
 mod prune;

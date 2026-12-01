@@ -2,6 +2,7 @@
 //! endpoints, vocabularies and windows a session moves between, and what each switch owes the one
 //! before it.
 use super::*;
+use letibot_tokencore::store::{IntentKind, Join, NewIntent};
 
 /// How many models the card's recent group holds: enough to reach the last few choices, few enough
 /// that the group never costs the providers their room on a 45-line screen.
@@ -36,7 +37,13 @@ pub(crate) fn superseded(name: &str) -> String {
 /// A switch waiting for the turn in flight to end: recorded, said, and applied where the prompt span closes. A switch
 /// taken inside a failing round re-issues that round on the new model carrying the rest of the old one's turn, which
 /// the new model refuses, and a model's first request must follow a user message.
+///
+/// Durable: the same switch is a `model_switch` intent in the store, so a daemon that dies before the turn ends
+/// leaves it for the next one ([`Harness::restore_pending_switch`]). `None` without a store, or when the store
+/// refused the row - said, and the switch still waits in memory as it did before any of it was kept.
 pub(crate) struct PendingSwitch {
+    /// The `pending_intent` row this switch is, when one was written.
+    id: Option<i64>,
     /// The argument [`Harness::set_provider`] will be given when the turn ends: `Some` is a
     /// metered provider, `None` the daemon's own server.
     choice: Option<crate::config::ProviderConfig>,
@@ -44,6 +51,53 @@ pub(crate) struct PendingSwitch {
     /// when it was recorded - so the sentence that says what will happen does not have to build
     /// the provider to name it.
     model: String,
+}
+
+/// What a `model_switch` intent carries: the target in `/models`' spelling, and the provider WITHOUT
+/// its key. A one-off `--api-key` is a secret and stays out of the store; the daemon resolves the key
+/// where the switch is made, as it does for any `/models`.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SwitchPayload {
+    pub target: String,
+    pub provider: Option<SavedProvider>,
+}
+
+/// A provider as the store may keep it: name, model and thinking - never the key.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedProvider {
+    pub name: String,
+    pub model: Option<String>,
+    pub thinking: bool,
+}
+
+impl SwitchPayload {
+    fn of(choice: &Option<crate::config::ProviderConfig>, target: &str) -> SwitchPayload {
+        SwitchPayload {
+            target: target.to_string(),
+            provider: choice.as_ref().map(|pc| SavedProvider {
+                name: pc.name.clone(),
+                model: pc.model.clone(),
+                thinking: pc.thinking,
+            }),
+        }
+    }
+
+    /// The `set_provider` argument this names, its key left for the daemon to resolve.
+    fn into_choice(self) -> Option<crate::config::ProviderConfig> {
+        self.provider.map(|p| crate::config::ProviderConfig {
+            name: p.name,
+            model: p.model,
+            api_key: None,
+            thinking: p.thinking,
+        })
+    }
+}
+
+/// The target a `model_switch` row names, or `?` for a payload this build cannot read.
+fn target_of(payload: &str) -> String {
+    serde_json::from_str::<SwitchPayload>(payload)
+        .map(|p| p.target)
+        .unwrap_or_else(|_| "?".into())
 }
 
 /// The model a `set_provider` argument would land on, in [`Harness::model_name`]'s spelling
@@ -546,6 +600,7 @@ impl Harness {
             // Choosing the model already on while a switch waits is the way to call it off: the
             // turn ends on this model, and so does every turn after it.
             if let Some(gone) = self.pending_switch.take() {
+                self.switch_not_carried_out(gone.id, "called off: the model already on was chosen");
                 let said = format!(
                     "the switch to {} is called off - turns stay on {target}",
                     gone.model
@@ -554,7 +609,23 @@ impl Harness {
                 return Ok(said);
             }
         }
-        self.set_provider_now(choice)
+        // A switch made between turns replaces one that waits - one a daemon brought back from the
+        // store after a restart, when nothing is in flight to wait for. Last wins, and the one
+        // replaced is named.
+        let waiting = self.pending_switch.take();
+        let mut line = self.set_provider_now(choice)?;
+        if let Some(gone) = waiting {
+            let now = self.model_name();
+            self.switch_not_carried_out(
+                gone.id,
+                &format!("replaced by the switch to {now}, made between turns"),
+            );
+            line.push_str(&format!(
+                " The pending switch to {} is replaced by this one.",
+                gone.model
+            ));
+        }
+        Ok(line)
     }
 
     /// The model a child with none named inherits, kept current with `cfg.provider` by every arm of
@@ -567,19 +638,143 @@ impl Harness {
     /// Record a switch for the end of this turn and say so: the sentence is both the return value and a
     /// `model_switch_pending` warning, so a head that did not type it has it on the status line. The provider is not
     /// built here, since building it would either refuse a request the turn cannot act on or build it twice.
+    /// Durable first: the store's open `model_switch` row is what the next daemon finds if this one dies
+    /// before the turn ends, and a switch it replaces is named.
     pub(crate) fn pend_switch(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
         target: String,
     ) -> String {
         let now = self.model_name();
-        let said = format!("turns go to {target} when this turn ends; this one finishes on {now}");
+        let payload = SwitchPayload::of(&choice, &target);
+        let put = self.keep_the_switch(&payload);
+        let mut said =
+            format!("turns go to {target} when this turn ends; this one finishes on {now}");
+        if let Some(gone) = put.as_ref().and_then(|p| p.replaced.last()) {
+            said.push_str(&format!(
+                " It replaces the pending switch to {}.",
+                target_of(&gone.payload)
+            ));
+        }
         self.pending_switch = Some(PendingSwitch {
+            id: put.map(|p| p.id),
             choice,
             model: target,
         });
         self.hub.warn("model_switch_pending", said.clone());
         said
+    }
+
+    /// The switch as a `model_switch` intent, replacing the group's open row: `None` without a store
+    /// or when the write was refused, which is said - the switch still waits in memory.
+    fn keep_the_switch(&self, payload: &SwitchPayload) -> Option<letibot_tokencore::store::Put> {
+        let store = self.store.as_ref()?;
+        let json = serde_json::to_string(payload).ok()?;
+        let now = letibot_sessionlog::registry::now_ms();
+        match store.put_intent(
+            &NewIntent {
+                session_id: &self.cfg.session_id,
+                kind: IntentKind::ModelSwitch,
+                coalesce: "model",
+                payload: &json,
+                from_who: "models",
+                issued_ms: now,
+            },
+            Join::Replace,
+            now,
+        ) {
+            Ok(put) => Some(put),
+            Err(why) => {
+                self.hub.warn(
+                    "model_switch_not_kept",
+                    format!(
+                        "the switch to {} could not be written to the store ({why}), so a \
+                         restart before this turn ends forgets it",
+                        payload.target
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    /// The switch was made: its intent is delivered. A switch with no row (no store) has nothing to mark.
+    fn switch_carried_out(&self, id: Option<i64>) {
+        let (Some(store), Some(id)) = (self.store.as_ref(), id) else {
+            return;
+        };
+        let _ = store.deliver_intents(&[id], letibot_sessionlog::registry::now_ms());
+    }
+
+    /// The switch will not be made - called off, replaced, refused at the apply, or unreadable: the
+    /// intent (its own row, or the group's open row when only that is known) is closed with `note`,
+    /// so no later turn applies it.
+    fn switch_not_carried_out(&self, id: Option<i64>, note: &str) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let now = letibot_sessionlog::registry::now_ms();
+        let _ = match id {
+            Some(id) => store.close_intents(&[id], note, now).map(|_| ()),
+            None => store
+                .drop_open_intents(&self.cfg.session_id, IntentKind::ModelSwitch, note, now)
+                .map(|_| ()),
+        };
+    }
+
+    /// A restart brings back a switch that waited for a turn which died with the daemon: the store's
+    /// open `model_switch` row, into the field and onto the status line. Nothing is in flight now, so
+    /// the next turn's START is the boundary it applies at ([`Harness::apply_a_switch_that_waited`]).
+    /// A row naming the model the session is already on was carried out by a daemon that died before
+    /// it could mark it, and is marked here.
+    pub(crate) fn restore_pending_switch(&mut self) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Some(open) = store
+            .open_intents(&self.cfg.session_id, IntentKind::ModelSwitch)
+            .ok()
+            .and_then(|open| open.last().cloned())
+        else {
+            return;
+        };
+        let payload = serde_json::from_str::<SwitchPayload>(&open.payload);
+        let Some(payload) = payload.ok() else {
+            self.switch_not_carried_out(
+                Some(open.id),
+                "not applied: the stored switch cannot be read by this build",
+            );
+            return;
+        };
+        let choice = payload.into_choice();
+        let target = model_name_of(&choice);
+        if target == self.model_name() {
+            self.switch_carried_out(Some(open.id));
+            return;
+        }
+        self.pending_switch = Some(PendingSwitch {
+            id: Some(open.id),
+            choice,
+            model: target.clone(),
+        });
+        self.hub.warn(
+            "model_switch_pending",
+            format!(
+                "turns go to {target} from the next turn on; the daemon restarted with the switch \
+                 waiting for a turn that died with it"
+            ),
+        );
+    }
+
+    /// The start of a turn is the boundary a restored switch applies at: nothing is in flight, so
+    /// there is nothing left to wait for, and this turn runs on the model it names.
+    pub(crate) fn apply_a_switch_that_waited(&mut self) {
+        if !self.prompt_in_flight.load(Ordering::SeqCst) && self.pending_switch.is_some() {
+            self.apply_the_waiting_switch(
+                "nothing is in flight, so the switch that waited across the restart stands",
+                "for a turn that died with the daemon",
+            );
+        }
     }
 
     /// The switch itself, with no question about the turn span: `set_provider` is the door everything asks through and
@@ -1187,6 +1382,15 @@ impl Harness {
     /// The switch that was waiting for the turn to end, taken: the other half of `set_provider`'s gate. A failure
     /// leaves the session on the model it is on, which is a working session, and says so under its own code.
     pub(crate) fn apply_pending_switch(&mut self) {
+        self.apply_the_waiting_switch(
+            "the turn has ended, so the switch stands",
+            "for this turn to end",
+        );
+    }
+
+    /// [`Harness::apply_pending_switch`] and [`Harness::apply_a_switch_that_waited`]: `stands` opens
+    /// the sentence that says it was made, `waited_for` closes the one that says it was not.
+    fn apply_the_waiting_switch(&mut self, stands: &str, waited_for: &str) {
         let Some(pending) = self.pending_switch.take() else {
             return;
         };
@@ -1200,17 +1404,17 @@ impl Harness {
                         .warn("model_switch_applied", format!("{line}. {why}"));
                     return;
                 }
-                self.hub.warn(
-                    "model_switch_applied",
-                    format!("the turn has ended, so the switch stands: {line}"),
-                );
+                self.switch_carried_out(pending.id);
+                self.hub
+                    .warn("model_switch_applied", format!("{stands}: {line}"));
             }
             Err(e) => {
+                self.switch_not_carried_out(pending.id, &format!("not applied: {e}"));
                 self.hub.warn(
                     "model_switch_not_applied",
                     format!(
-                        "the switch to `{}` was waiting for this turn to end and could not be \
-                         made: {e}. This session stays on `{}`.",
+                        "the switch to `{}` was waiting {waited_for} and could not be made: {e}. \
+                         This session stays on `{}`.",
                         pending.model,
                         self.model_name()
                     ),
