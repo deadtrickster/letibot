@@ -19,6 +19,10 @@ pub struct Question {
     pub text: String,
     /// The answers offered, if any. An empty list is an open question.
     pub options: Vec<String>,
+    /// The operator's own verb an option runs when it is chosen, parallel to `options` and
+    /// empty where no option carries one. The model OFFERS it; running it is the harness's act,
+    /// under the identity of the person who chose it - see [`Questioner::take_verb_run`].
+    pub verbs: Vec<Option<String>>,
     /// Why the model is stuck, in one line. Shown to the person; never used to
     /// derive an answer.
     pub because: String,
@@ -28,6 +32,14 @@ pub struct Question {
     pub default: Option<usize>,
     /// How long to wait before the default is taken. Only with a `default`.
     pub timeout: Option<std::time::Duration>,
+}
+
+impl Question {
+    /// The verb option `i` carries. Kept behind one door so a `verbs` list shorter than
+    /// `options` - the ordinary case - is not a bounds check every caller writes.
+    pub fn verb(&self, i: usize) -> Option<&str> {
+        self.verbs.get(i).and_then(|v| v.as_deref())
+    }
 }
 
 /// What a person said, and the type that goes on the wire: four independent fields - a
@@ -170,6 +182,10 @@ pub enum AskError {
     Anonymous,
     /// The head was there and the ask itself broke.
     Transport(String),
+    /// Not an answer to a question, and not a refusal either: the ask itself was rejected
+    /// before it was posted, because an option offered the person a keystroke the operator
+    /// could not type. Nothing was asked, so nobody has answered.
+    Unaskable(String),
     /// The other vocabulary's reply arrived for this question: not [`Self::Transport`],
     /// because nothing failed to be delivered. `Hub::submit` refuses it at the door, so
     /// this is the belt to that pair of braces and the arm has to say something.
@@ -222,6 +238,9 @@ impl std::fmt::Display for AskError {
                  attribute it to and it was not accepted. NOBODY has answered this \
                  question."
             ),
+            AskError::Unaskable(w) => {
+                write!(f, "the question was refused before it was asked: {w}")
+            }
             AskError::Transport(e) => write!(
                 f,
                 "the question could not be delivered ({e}), so NOBODY was asked and \
@@ -251,6 +270,13 @@ pub trait Questioner: Send + Sync {
     /// where the operator will find it. `None` is a questioner with nowhere to write, and
     /// then the default is not taken - an unlogged auto-decision cannot be reviewed.
     fn defaulted(&self, _q: &Question, _waited: std::time::Duration) -> Option<String> {
+        None
+    }
+
+    /// The operator's verb the last answer ran, taken so it cannot be read twice, said in
+    /// the words the model is given. A questioner with no door to the operator's own verbs
+    /// answers `None`, and then nothing ran and the payload says so.
+    fn take_verb_run(&self) -> Option<String> {
         None
     }
 }
@@ -310,15 +336,29 @@ impl Tool for AskUserQuestion {
              attached or nobody answers in time, it returns no result — never a default \
              you did not give. Give `default` (one of `options`) and `timeout_s` \
              (30..3600, 300 if omitted) and your default is taken at the deadline, said \
-             to be yours and logged for review; only for a choice safe without them.",
+             to be yours and logged for review; only for a choice safe without them. An \
+              `{label, verb}` option runs that operator `/` line when they choose it — their \
+              act, not yours.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "question": {"type": "string", "description": "The question, in words, answerable without reading the transcript."},
                     "options": {
                         "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Answers to choose between. Omit for an open question. An answer naming none of these is not accepted — a person may still answer in their own words, or abstain."
+                        "items": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string", "description": "What the person reads and chooses."},
+                                        "verb": {"type": "string", "description": "Optional: the operator's own `/` line their choice of this option types and runs, as `queue approve ENTRY-ID`. You offer it; only they can cause it. Name a verb this daemon answers - a bare prompt is refused at ask time."}
+                                    },
+                                    "required": ["label"]
+                                }
+                            ]
+                        },
+                        "description": "Answers to choose between. Omit for an open question. Each is a string, or `{label, verb}` when choosing it should run an operator verb for them. An answer naming none of these is not accepted — a person may still answer in their own words, or abstain."
                     },
                     "because": {"type": "string", "description": "One line: what you are stuck on and why the answer changes what you do."},
                     "default": {"type": "string", "description": "One of `options`, exactly: the one you would take if nobody answers in time. Omit to wait for a person, however long."},
@@ -341,20 +381,28 @@ impl Tool for AskUserQuestion {
                  know, in words a person can answer without reading the transcript.",
             );
         };
-        let mut options: Vec<String> = args
-            .get("options")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str())
-                    .map(|s| s.to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (mut options, mut verbs) = match offered_options(args.get("options")) {
+            Ok(pair) => pair,
+            Err(why) => return Invocation::failed(why.clone(), why),
+        };
         let mut trimmed = None;
         if options.len() > MAX_OPTIONS {
             trimmed = Some(options.len());
             options.truncate(MAX_OPTIONS);
+            verbs.truncate(MAX_OPTIONS);
+        }
+        // Refused before anything is asked: an option whose verb the person could not type is
+        // an option that promises a keystroke no door answers.
+        if let Some((i, label, why)) = refused_verb(&options, &verbs) {
+            return Invocation::failed(
+                format!("option {i} ({label:?}) carries `{why}`"),
+                format!(
+                    "offer `{label}` without a verb, or give it a verb the person can type at \
+                     their own head - a `/` line this daemon answers, as `/queue approve \
+                     ENTRY-ID`. A bare prompt or a verb nothing answers is refused here, and \
+                     nothing was asked."
+                ),
+            );
         }
 
         let default = match args.get("default").and_then(|v| v.as_str()) {
@@ -381,6 +429,7 @@ impl Tool for AskUserQuestion {
         let q = Question {
             text: text.to_string(),
             options: options.clone(),
+            verbs,
             because: args
                 .get("because")
                 .and_then(|v| v.as_str())
@@ -420,7 +469,15 @@ impl Tool for AskUserQuestion {
                     media: None,
                 }
             }
-            Ok((a, by)) => accept(&q, a, by),
+            Ok((a, by)) => {
+                let mut inv = accept(&q, a, by);
+                // The run the person's keystroke caused, said as what it was. Read from the
+                // questioner, because the choice and the door are the daemon's, not this tool's.
+                if let Some(said) = self.questioner.take_verb_run() {
+                    inv = inv.with_note(said);
+                }
+                inv
+            }
         };
         if let Some(n) = trimmed {
             inv = inv.with_note(format!(
@@ -453,6 +510,73 @@ pub(crate) fn todo_offer(q: &Question) -> String {
         json(&q.text),
         options.join(", ")
     )
+}
+
+/// The options as the model offered them: each a bare string, or an object with a `label` and
+/// the `verb` a person's choice of it runs. The two lists come back side by side, so an option
+/// with no verb holds its place rather than shifting every index after it.
+pub(crate) fn offered_options(
+    v: Option<&Value>,
+) -> Result<(Vec<String>, Vec<Option<String>>), String> {
+    let Some(items) = v.and_then(|v| v.as_array()) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let mut labels = Vec::new();
+    let mut verbs = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        if let Some(s) = item.as_str() {
+            labels.push(s.to_string());
+            verbs.push(None);
+            continue;
+        }
+        let Some(obj) = item.as_object() else {
+            return Err(format!(
+                "option {i} is neither a string nor an object with a `label`, so it is not an \
+                 option"
+            ));
+        };
+        let Some(label) = obj.get("label").and_then(|l| l.as_str()) else {
+            return Err(format!(
+                "option {i} carries no `label`, and a verb nobody can read is not an answer \
+                 offered"
+            ));
+        };
+        let verb = obj.get("verb").and_then(|v| v.as_str()).map(str::to_string);
+        labels.push(label.to_string());
+        verbs.push(verb);
+    }
+    Ok((labels, verbs))
+}
+
+/// The first option whose verb a person could not type, with the sentence naming what is wrong:
+/// not a `/` line, a bare prompt with no verb in it, or a line with no verb word. An option
+/// with no verb at all is always fine.
+fn refused_verb(options: &[String], verbs: &[Option<String>]) -> Option<(usize, String, String)> {
+    for (i, verb) in verbs.iter().enumerate() {
+        let Some(verb) = verb.as_deref() else {
+            continue;
+        };
+        let line = verb.trim();
+        let label = options.get(i).cloned().unwrap_or_default();
+        let why = if line.is_empty() {
+            "an empty verb"
+        } else if line.contains('\n') {
+            "a verb spanning more than one line"
+        } else if !line.starts_with('/') {
+            "a verb that is not a `/` line"
+        } else if line
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            .is_none()
+        {
+            "a `/` with no verb after it"
+        } else {
+            continue;
+        };
+        return Some((i, label, why.to_string()));
+    }
+    None
 }
 
 /// The model's own default, taken - said to be the model's, never the person's.
@@ -624,7 +748,7 @@ mod scripted {
 mod tests {
     use super::*;
     use crate::result::{Envelope, Propagation, propagate};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     fn ask(q: Arc<dyn Questioner>, args: &str) -> crate::result::ToolResult {
         let mut h = crate::testing::harness();
@@ -1143,5 +1267,155 @@ mod tests {
         // most often and must not read as a default.
         assert!(d.contains("If nobody is attached"), "{d}");
         assert!(d.contains("never a default"), "{d}");
+    }
+
+    /// The question as the questioner saw it, and the run it says the answer caused. The one
+    /// fixture that can tell an option's verb from its label, and tell a run the person caused
+    /// from a default the model took.
+    struct Watched {
+        inner: ScriptedQuestioner,
+        shown: Arc<Mutex<Option<Question>>>,
+        ran: Option<String>,
+    }
+
+    impl Watched {
+        fn new(answer: Result<(QuestionAnswer, String), AskError>, ran: Option<&str>) -> Watched {
+            Watched {
+                inner: ScriptedQuestioner(answer),
+                shown: Arc::new(Mutex::new(None)),
+                ran: ran.map(str::to_string),
+            }
+        }
+
+        fn asked(&self) -> Option<Question> {
+            self.shown.lock().unwrap().clone()
+        }
+    }
+
+    impl Questioner for Watched {
+        fn ask(&self, q: &Question) -> Result<(QuestionAnswer, String), AskError> {
+            *self.shown.lock().unwrap() = Some(q.clone());
+            self.inner.ask(q)
+        }
+
+        fn describe(&self) -> String {
+            "watched".into()
+        }
+
+        /// Somewhere for a taken default to be logged, so the silence path can be taken at all:
+        /// what the test asks is whether the run is then reported.
+        fn defaulted(&self, q: &Question, waited: std::time::Duration) -> Option<String> {
+            Some(format!(
+                "LOGGED {} after {}s",
+                q.options[q.default?],
+                waited.as_secs()
+            ))
+        }
+
+        fn take_verb_run(&self) -> Option<String> {
+            self.ran.clone()
+        }
+    }
+
+    /// An option is a string or `{label, verb}`, and the verb travels beside its label: the
+    /// answer stays an index, so nothing on the wire has to know about verbs at all.
+    #[test]
+    fn an_option_carries_a_verb_beside_its_label_without_moving_the_indexes() {
+        let w = Arc::new(Watched::new(
+            Ok((QuestionAnswer::choosing(0), "deadtrickster".into())),
+            None,
+        ));
+        let r = ask(
+            w.clone(),
+            r#"{"question":"land it?","options":["Leave it parked",{"label":"Approve it now","verb":"/queue approve m-1"}]}"#,
+        );
+        assert!(matches!(r.outcome, ToolOutcome::Ok), "{}", r.render());
+        let q = w.asked().expect("the question was asked");
+        assert_eq!(q.options, vec!["Leave it parked", "Approve it now"]);
+        assert_eq!(q.verbs, vec![None, Some("/queue approve m-1".into())]);
+        assert_eq!(q.verb(0), None);
+        assert_eq!(q.verb(1), Some("/queue approve m-1"));
+        assert_eq!(
+            q.verb(7),
+            None,
+            "a verb list shorter than the options is not a panic"
+        );
+    }
+
+    /// A verb the person could not type is refused before anything is asked: an option that
+    /// promises a keystroke and does not deliver one is worse than an option with no verb.
+    #[test]
+    fn an_option_whose_verb_is_no_slash_line_is_refused_naming_the_option() {
+        for (verb, needle) in [
+            ("approve it now", "not a `/` line"),
+            ("/", "no verb after it"),
+            ("", "empty verb"),
+            ("/queue approve m-1\nand then this", "more than one line"),
+        ] {
+            let w = Arc::new(Watched::new(
+                Ok((QuestionAnswer::choosing(1), "deadtrickster".into())),
+                None,
+            ));
+            let r = ask(
+                w.clone(),
+                &format!(
+                    r#"{{"question":"land it?","options":["a",{{"label":"Approve it","verb":{}}}]}}"#,
+                    serde_json::to_string(verb).unwrap()
+                ),
+            );
+            assert!(
+                matches!(r.outcome, ToolOutcome::Failed { .. }),
+                "`{verb}`: {}",
+                r.render()
+            );
+            let text = r.render();
+            assert!(
+                text.contains("Approve it"),
+                "`{verb}` names no option: {text}"
+            );
+            assert!(text.contains(needle), "`{verb}`: {text}");
+            assert!(w.asked().is_none(), "`{verb}` was asked anyway");
+        }
+    }
+
+    /// The run the person's keystroke caused reaches the model, said as theirs: the bug was an
+    /// option that looked like a button and did nothing, and the model must not re-ask it or
+    /// claim it.
+    #[test]
+    fn the_payload_says_what_their_choice_ran() {
+        let r = ask(
+            Arc::new(Watched::new(
+                Ok((QuestionAnswer::choosing(1), "deadtrickster".into())),
+                Some(
+                    "their keystroke: `/queue approve m-1` is queued as their own command - \
+                     their act and not yours",
+                ),
+            )),
+            r#"{"question":"land it?","options":["a","Approve it now"]}"#,
+        );
+        assert!(matches!(r.outcome, ToolOutcome::Ok), "{}", r.render());
+        let text = r.render();
+        assert!(text.contains("chose option 1"), "{text}");
+        assert!(text.contains("/queue approve m-1"), "{text}");
+        assert!(text.contains("their act and not yours"), "{text}");
+    }
+
+    /// A default taken on silence is the model's own choice, so there is no keystroke and no
+    /// run: the door that would have reported one is never even read.
+    #[test]
+    fn a_default_taken_on_silence_reports_no_run() {
+        let w = Arc::new(Watched {
+            inner: ScriptedQuestioner::silent(),
+            shown: Arc::new(Mutex::new(None)),
+            ran: Some("SHOULD NOT BE SAID: `/queue approve m-1` ran".into()),
+        });
+        let r = ask(
+            w,
+            r#"{"question":"land it?","options":["a","Approve it now"],"default":"Approve it now","timeout_s":45}"#,
+        );
+        assert!(matches!(r.outcome, ToolOutcome::Ok), "{}", r.render());
+        let text = r.render();
+        assert!(text.contains("YOUR default was taken"), "{text}");
+        assert!(!text.contains("SHOULD NOT BE SAID"), "{text}");
     }
 }
