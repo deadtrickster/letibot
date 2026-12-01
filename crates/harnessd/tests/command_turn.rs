@@ -164,6 +164,12 @@ impl Fake {
             for conn in listener.incoming() {
                 let Ok(conn) = conn else { continue };
                 let (line, body) = support::stub::read_request(conn.try_clone().unwrap());
+                // The daemon's probe of the door is not a listing: a 404 ends the watch after one
+                // request, where a 200 would have it poll all round.
+                if support::stub::is_probe(&line, &body) {
+                    let _ = support::stub::answer_probe(conn);
+                    continue;
+                }
                 // The provider's model listing is asked before the first round; it is no round.
                 if !line.starts_with("POST") {
                     let _ = write_json(conn, "{\"data\":[]}");
