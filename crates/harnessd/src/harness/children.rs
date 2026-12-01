@@ -2191,6 +2191,13 @@ pub(crate) fn child_mode_source(why: Option<&str>) -> String {
     }
 }
 
+/// Whether a point is one a session hands to a child that is not its own: only `allow-all`
+/// consented on this box, the one point that says nothing confines it here. A VM's `allow-all`
+/// speaks for its guest, and a confined host's would hand down less boundary than it has.
+pub(crate) fn hands_its_point_down(point: letibot_tools::mode::Mode) -> bool {
+    point.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
+}
+
 /// What a queued child's slot says until it gets a place.
 pub(crate) const QUEUED_NOTE: &str = "queued: the `[subagents]` running cap is full; it starts \
      when a running child finishes";
@@ -3920,6 +3927,18 @@ impl HarnessTaskRunner {
             .filter(|r| r.parent_id == me)
     }
 
+    /// The session whose point a child named by `owner` takes in place of its parent's: that
+    /// session, when it is open in this daemon at a point it hands down
+    /// ([`hands_its_point_down`]). Any other, or a session not open here, is `None`: the parent's.
+    pub(super) fn inherited_point_of(
+        &self,
+        owner: Option<&str>,
+    ) -> Option<(String, letibot_tools::mode::Mode)> {
+        let owner = owner?;
+        let point = self.trees.point_of(owner)?;
+        hands_its_point_down(point).then(|| (owner.to_string(), point))
+    }
+
     /// A runner with only the ENQUEUE half wired: the seam the end-to-end test needs, since the struct is
     /// private and its one builder needs a vocabulary, a live host and a gate while the enqueue reads four
     /// facts. `#[cfg(test)]`, so a test reaches it without widening the type.
@@ -4595,6 +4614,10 @@ impl HarnessTaskRunner {
         };
 
         let point = self.point();
+        // A reviewer's point is the session that put its branch up, when that one is open here at
+        // `allow-all`: then THAT is the point handed down and the session it is held under, and the
+        // settings row says whose it is. Every other child has its parent's, as before.
+        let inherited = self.inherited_point_of(spec.point_of.as_deref());
         let mut sub_cfg = Config {
             session_id: sub_id.clone(),
             title: title.clone(),
@@ -4603,10 +4626,11 @@ impl HarnessTaskRunner {
             // minted, configured and opened before anything registers it). The rule itself is
             // `Registry::parent_for`, applied at the child's open.
             parent_session_id: Some(parent.clone()),
+            point_of: inherited.as_ref().map(|(owner, _)| owner.clone()),
             // The parent's point, read LIVE and not off `base`, which is the config as it stood at the parent's
             // open: a child built from that came up at the point its parent had OPENED at. Whether this child's
             // seat can carry the point is `Mode::inherited_by`'s, which clamps and says so.
-            mode: point,
+            mode: inherited.map(|(_, point)| point).unwrap_or(point),
             // One level down, incremented once and only here: it rides the config the child is built from,
             // the way `unconfined` does, so a grandchild's depth is 2 with no chain walk, and `start` refuses the
             // spawn at the cap before this is reached.
@@ -4772,8 +4796,13 @@ impl HarnessTaskRunner {
         )
         .map_err(|e| fail(e.to_string()))?;
         // Held under this session's live point, so a `/mode` on the child cannot widen past it and
-        // a later narrowing here narrows the child too.
-        sub.follow_parent(self.point.clone());
+        // a later narrowing here narrows the child too. A child held under ANOTHER session's point
+        // reads that one from the tree table through its own ceiling: this cell is not its parent's.
+        if sub.config().point_of.is_some() {
+            sub.narrow_to_parent();
+        } else {
+            sub.follow_parent(self.point.clone());
+        }
         // The child's own row holds what it was working under: a child reopened after a restart comes
         // back on the model it was moved to, and one whose park is still running comes back parked
         // rather than spending the same refusal again. A fresh child has no row, so both are no-ops.

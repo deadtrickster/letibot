@@ -436,6 +436,10 @@ pub struct Config {
     /// session. Recorded into the store so a subagent tree is a fact on disk, not an
     /// id convention a picker has to reverse-engineer.
     pub parent_session_id: Option<String>,
+    /// The session whose point this one takes and is held under, when that is not its parent:
+    /// a review queue's reviewer takes the point of the session that put its branch up. `None`
+    /// for every other child, whose ceiling is its parent's live point.
+    pub point_of: Option<String>,
     /// The Claude Code seat (`cc@<project>`) whose package this daemon serves. Its sessions are
     /// that seat's children, not top-level services, so they stay out of the room.
     pub parent_seat: Option<String>,
@@ -1828,6 +1832,7 @@ impl Config {
             )),
             session_id: format!("s-{}", now_ns()),
             parent_session_id: None,
+            point_of: None,
             parent_seat: None,
             session_origin: Default::default(),
             depth: 0,
