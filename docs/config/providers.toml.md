@@ -84,6 +84,7 @@ A new door, or a change to a built-in or env door (env-anthropic, env-openai). U
 | `thinking` | string | none | body field that turns thinking on |
 | `fixed` | list of sampling keys | [] | keys the endpoint refuses; dropped before sending |
 | `aliases` | list | [] | other names for a new door |
+| `hosting` | self \| remote | "remote" | self: the operator runs this server, a cache miss costs prefill time; compaction keeps the prompt warm, prefill progress is read from its /metrics.json |
 | `window` | int > 0 | catalogue's | context window when no catalogue has it |
 | `usage` | /path \| URL \| "" | none | the plan's usage endpoint |
 | `effort_field` | string \| "" | the preset's (none for a new door) | body field carrying the effort level; a dotted path (output_config.effort) on a Messages door |

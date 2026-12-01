@@ -1,4 +1,4 @@
-//! Prefill progress for a provider served on this box. A loopback server that publishes
+//! Prefill progress for a self-hosted provider (`hosting = "self"`). A server that publishes
 //! `GET /metrics.json` with prefill gauges (sushi does) is read while the round waits for its first
 //! token, and each reading goes out as the `PromptProgress` the local llama path sends.
 
@@ -20,13 +20,6 @@ pub(crate) fn reading(metrics: &serde_json::Value) -> Option<(u64, u64)> {
     (total > 0).then(|| (n("prefill_tokens_live").unwrap_or(0).min(total), total))
 }
 
-/// The authority's host and port when it is this box, since only a server here is read.
-pub(crate) fn loopback(authority: &str) -> Option<letibot_http::Endpoint> {
-    let ep = letibot_http::Endpoint::parse(authority).ok()?;
-    let host = ep.host.trim_start_matches('[').trim_end_matches(']');
-    matches!(host, "127.0.0.1" | "localhost" | "::1").then_some(ep)
-}
-
 pub(crate) struct PrefillWatch {
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
@@ -43,7 +36,10 @@ impl PrefillWatch {
         every: Duration,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let Some(ep) = authority.as_deref().and_then(loopback) else {
+        let Some(ep) = authority
+            .as_deref()
+            .and_then(|a| letibot_http::Endpoint::parse(a).ok())
+        else {
             return PrefillWatch { stop, handle: None };
         };
         let flag = stop.clone();
@@ -115,13 +111,5 @@ mod tests {
         assert_eq!(reading(&at(1, 0, 0)), None);
         assert_eq!(reading(&at(1, 9, 5)), Some((5, 5)));
         assert_eq!(reading(&serde_json::json!({"counters": {}})), None);
-    }
-
-    #[test]
-    fn only_a_server_on_this_box_is_read() {
-        assert!(loopback("127.0.0.1:12345").is_some());
-        assert!(loopback("localhost:8080").is_some());
-        assert!(loopback("api.deepseek.com:443").is_none());
-        assert!(loopback("api.deepseek.com").is_none());
     }
 }

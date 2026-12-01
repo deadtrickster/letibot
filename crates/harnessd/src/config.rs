@@ -231,6 +231,12 @@ pub struct ProviderConfig {
 }
 
 impl ProviderConfig {
+    /// A server the operator runs (`hosting = "self"` in providers.toml): a cache miss costs
+    /// prefill time on their hardware, so compaction keeps the prompt warm as for the own server.
+    pub fn self_hosted(&self, file: Option<&std::path::Path>) -> bool {
+        letibot_provider::registry::self_hosted(&self.name, file)
+    }
+
     /// This provider's context window, from the catalogue - the same models.dev number
     /// `Harness::retune_window` moves to on `/models`, so a session that STARTS on a provider plans
     /// against the same wall. `None` when the catalogue has no number, which is honest, not large.
@@ -3490,6 +3496,17 @@ impl Config {
         }
         match &self.provider {
             None => {}
+            Some(p) if p.self_hosted(self.providers_file.as_deref()) => out.push(Disclosure::on(
+                "provider",
+                format!(
+                    "turns go to {} ({}), SELF-HOSTED (`hosting = \"self\"`): a cache miss costs \
+                     prefill time on the operator's hardware, so compaction keeps the prompt warm \
+                     as for the own server. The server tokenises, so the ledger is an estimate and \
+                     the structural prefix check does not run",
+                    p.name,
+                    p.model.as_deref().unwrap_or("the preset's default model")
+                ),
+            )),
             Some(p) => out.push(Disclosure::on(
                 "provider",
                 format!(

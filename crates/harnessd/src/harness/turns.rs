@@ -3096,7 +3096,7 @@ impl Harness {
             // First: a reading it takes sets `spoke`, which the silence watch reads.
             let prefill = super::prefill_watch::PrefillWatch::start(
                 self.hub.clone(),
-                cloud_host.clone(),
+                (!self.cloud_cache()).then(|| cloud_host.clone()).flatten(),
                 started,
                 spoke.clone(),
                 self.cfg

@@ -44,6 +44,7 @@ const KEYS: &[&str] = &[
     "thinking",
     "fixed",
     "aliases",
+    "hosting",
     "window",
     "usage",
     "effort_field",
@@ -83,6 +84,9 @@ struct Entry {
     name: String,
     door: Result<&'static Preset, String>,
     aliases: Vec<String>,
+    /// `hosting = "self"`: the operator runs this server, so a cache miss costs prefill time
+    /// on their hardware rather than money, and compaction treats it like the daemon's own.
+    self_hosted: bool,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -112,7 +116,9 @@ impl Registry {
             Some(&sections[i].1)
         };
         for base in ALL {
-            let door = match entry_for(base.name) {
+            let kv = entry_for(base.name);
+            let self_hosted = kv.is_some_and(hosting_self);
+            let door = match kv {
                 Some(kv) => build(&path, base.name, Some(Spec::of(base)), kv, Origin::Changed),
                 None => Ok(*base),
             };
@@ -120,10 +126,13 @@ impl Registry {
                 name: base.name.to_string(),
                 door,
                 aliases: Vec::new(),
+                self_hosted,
             });
         }
         for (name, spec) in env_doors(env) {
-            let door = match (spec, entry_for(&name)) {
+            let kv = entry_for(&name);
+            let self_hosted = kv.is_some_and(hosting_self);
+            let door = match (spec, kv) {
                 (Ok(spec), Some(kv)) => build(&path, &name, Some(spec), kv, Origin::Changed),
                 (Ok(spec), None) => Ok(intern(spec)),
                 (Err(why), _) => Err(why),
@@ -132,6 +141,7 @@ impl Registry {
                 name,
                 door,
                 aliases: Vec::new(),
+                self_hosted,
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -145,6 +155,7 @@ impl Registry {
                     .get("aliases")
                     .map(|a| crate::keys::word_list(a))
                     .unwrap_or_default(),
+                self_hosted: hosting_self(kv),
             });
         }
         Registry { entries }
@@ -179,6 +190,19 @@ impl Registry {
         }
     }
 
+    /// Whether the door a name or alias calls is one the operator hosts (`hosting = "self"`).
+    /// Unknown and refused names are not.
+    pub fn self_hosted(&self, name: &str) -> bool {
+        let want = name.trim();
+        self.entries
+            .iter()
+            .find(|e| {
+                e.name.eq_ignore_ascii_case(want)
+                    || e.aliases.iter().any(|a| a.eq_ignore_ascii_case(want))
+            })
+            .is_some_and(|e| e.self_hosted && e.door.is_ok())
+    }
+
     /// Every door that can be used, in listing order.
     pub fn doors(&self) -> Vec<&'static Preset> {
         self.entries
@@ -199,6 +223,11 @@ impl Registry {
 /// The door `name` calls, with `file`'s entries over the built-ins.
 pub fn lookup(name: &str, file: Option<&Path>) -> Result<&'static Preset, String> {
     Registry::read(file).find(name)
+}
+
+/// Whether `name` is a door the operator hosts, by `file`'s `hosting = "self"`.
+pub fn self_hosted(name: &str, file: Option<&Path>) -> bool {
+    Registry::read(file).self_hosted(name)
 }
 
 /// Every usable door, with `file`'s entries over the built-ins.
@@ -258,6 +287,10 @@ impl Spec {
                 .collect(),
         }
     }
+}
+
+fn hosting_self(kv: &BTreeMap<String, String>) -> bool {
+    kv.get("hosting").is_some_and(|v| v.trim() == "self")
 }
 
 /// One `[provider.<name>]` entry over `base` (a built-in or env door), or a door of its own.
@@ -362,6 +395,10 @@ fn build(
             Ok(n) if n > 0 => s.window = Some(n),
             _ => return Err(at("window", format!("`{w}` is not a positive token count"))),
         }
+    }
+    match kv.get("hosting").map(|h| h.trim()) {
+        None | Some("self") | Some("remote") => {}
+        Some(h) => return Err(at("hosting", format!("`{h}` is not `self` or `remote`"))),
     }
     match kv.get("usage").map(|u| u.trim()) {
         Some("") => s.usage_url = None,

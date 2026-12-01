@@ -1503,6 +1503,17 @@ impl Harness {
         self.provider.is_some()
     }
 
+    /// Whether a cache miss is the provider's to bill: a cloud provider. The daemon's own server
+    /// and a self-hosted provider pay a miss in prefill time, so compaction keeps their prompt warm.
+    pub fn cloud_cache(&self) -> bool {
+        self.provider.is_some()
+            && !self
+                .cfg
+                .provider
+                .as_ref()
+                .is_some_and(|p| p.self_hosted(self.cfg.providers_file.as_deref()))
+    }
+
     /// The unit a printed count is in: a count with no unit beside another in a different one is how
     /// `3191928 of 3404045` came to sit on the line above `937686 of 999999`. Three answers on a metered
     /// session, because only one of the three states is a measurement.

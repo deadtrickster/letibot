@@ -1363,7 +1363,7 @@ impl Harness {
                 // template and nothing else, because a tail here would be resident tokens competing
                 // with the KV pressure that called this compaction. Asked once - three plans below
                 // read the same fact.
-                let remote = self.provider.is_some();
+                let remote = self.cloud_cache();
                 // The room a fold's verbatim tail may spend: the number `plan_fold` plans against
                 // itself, halved where the smaller-tail fold halves its budget.
                 let fold_room = {
@@ -1375,8 +1375,7 @@ impl Harness {
                 // strategies, and what it costs is the cache. Asked with the door's own reserve and not the window's, so
                 // a resumed session does not have the whole history summarised down to a 15,000-token tail.
                 let raw_fold = self
-                    .provider
-                    .is_some()
+                    .cloud_cache()
                     .then(|| plan_fold(&per_item, prefix_tokens, window, self.cfg.headroom()))
                     .flatten()
                     .map(|split| {
@@ -1588,7 +1587,7 @@ impl Harness {
                 // A cloud provider is the affordable case. `tail_split` is carried out of the arms with the tail: the
                 // fold splits halfway BY TOKENS, so it can start mid-exchange without anybody deciding that, and such a
                 // tail opens with an answer to a question that is no longer present.
-                let (harvest, tail, tail_split) = if self.provider.is_some() {
+                let (harvest, tail, tail_split) = if self.cloud_cache() {
                     // The reserve is the door's, not the window's: a history that fits only by spending `headroom()` is
                     // one this arm was asked about. The sliced fold skips the verbatim half, which is what the gentler
                     // folds were measured leaving at the wall.

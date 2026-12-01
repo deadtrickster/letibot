@@ -613,8 +613,13 @@ impl Harness {
                     self.cfg.image_budget_for(Some(&pc)),
                 )
                 .map_err(HarnessError::Setup)?;
+                let kind = if pc.self_hosted(self.cfg.providers_file.as_deref()) {
+                    "SELF-HOSTED"
+                } else {
+                    "METERED"
+                };
                 let mut line = format!(
-                    "turns go to {}/{} from the next one on — METERED; the prefix check is \
+                    "turns go to {}/{} from the next one on — {kind}; the prefix check is \
                      skipped, the ledger stays the record",
                     p.name(),
                     p.model()

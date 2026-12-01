@@ -285,3 +285,26 @@ fn the_client_gate_and_the_thinking_lock_are_keys() {
     let why = r.find("badgate").unwrap_err();
     assert!(why.contains("[provider.badgate] client_gate"), "{why}");
 }
+
+/// `hosting = "self"` marks a door the operator runs, by name or alias; a cloud door and an
+/// unknown name are not, and a value other than `self` or `remote` is refused by name.
+#[test]
+fn hosting_self_marks_a_door_the_operator_runs() {
+    let f = file(
+        "hosting",
+        "[provider.sushi]\nprotocol = \"anthropic-messages\"\nurl = \"http://127.0.0.1:12345/v1/messages\"\n\
+         model = \"m\"\naliases = [\"darwin\"]\nhosting = \"self\"\n\n\
+         [provider.proxy]\nprotocol = \"anthropic-messages\"\nurl = \"http://127.0.0.1:9/v1/messages\"\n\
+         model = \"m\"\n\n\
+         [provider.odd]\nprotocol = \"responses\"\nurl = \"https://x\"\nmodel = \"m\"\nhosting = \"home\"\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    assert!(r.self_hosted("sushi"));
+    assert!(r.self_hosted("Darwin"));
+    assert!(!r.self_hosted("proxy"), "loopback alone is not self-hosted");
+    assert!(!r.self_hosted("deepseek"));
+    assert!(!r.self_hosted("nobody"));
+    let why = r.find("odd").unwrap_err();
+    assert!(why.contains("[provider.odd] hosting"), "{why}");
+    assert!(!r.self_hosted("odd"));
+}
