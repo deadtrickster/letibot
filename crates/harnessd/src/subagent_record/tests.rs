@@ -575,6 +575,7 @@ fn the_spec_round_trips_through_its_record() {
             ),
         ],
         widen_because: Some("it removes placements".into()),
+        point_of: Some("s-owner".into()),
     };
     let back = RecordedSpec::from_json(&RecordedSpec::of(&spec).to_json())
         .unwrap()

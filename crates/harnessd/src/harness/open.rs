@@ -770,10 +770,16 @@ impl Harness {
             // A Claude Code conversation (`cc-<id>`, the caller a bridge names) has no letibot mode,
             // so it sets no ceiling: the session opens at the point it was started with.
             let known = |parent: &str| !parent.starts_with("cc-");
-            let own = match &cfg.parent_session_id {
-                Some(parent) if known(parent) => {
-                    let ceiling = parts.trees.point_of(parent).unwrap_or_else(|| {
-                        stored_point(store, session_registry, parent, cfg.mode, &cfg.workspace)
+            // Whose point it is held under: the session it was given (`Config::point_of`, a
+            // reviewer's owner) before its parent, which is every other child's.
+            let held_under = cfg
+                .point_of
+                .clone()
+                .or_else(|| cfg.parent_session_id.clone());
+            let own = match &held_under {
+                Some(whose) if known(whose) => {
+                    let ceiling = parts.trees.point_of(whose).unwrap_or_else(|| {
+                        stored_point(store, session_registry, whose, cfg.mode, &cfg.workspace)
                     });
                     parent_point = Some(ceiling);
                     cfg.mode = ceiling;
@@ -799,6 +805,8 @@ impl Harness {
                         cfg.mode.name
                     ));
                 }
+            } else if let Some(owner) = &cfg.point_of {
+                mode_source = format!("inherited from `{owner}`");
             } else if cfg.parent_session_id.is_some() {
                 mode_source = child_mode_source(None);
             } else if store.is_set(&cfg.workspace) {
@@ -1119,8 +1127,12 @@ impl Harness {
         // the file tools - because that is what the operator selected. Not inside a VM (the VM is
         // the boundary), not over ssh (that host's own probe decides), and not for a review-queue
         // seat, whose clone IS its boundary and whose gate already refuses what leaves it.
-        let unbounded =
-            cfg.mode.admits_everything() && !in_vm && remote.is_none() && !is_review_seat(cfg);
+        let unbounded = cfg.mode.admits_everything()
+            && !in_vm
+            && remote.is_none()
+            // The exception's exception: a reviewer whose point it inherited from a session at
+            // `allow-all` on this box stands as that session does. Allow-all reaches the children.
+            && (!is_review_seat(cfg) || cfg.point_of.is_some());
         // `unconfined` is "rooted at the whole host", which is exactly this. Set here rather than
         // read from the flag because a point resolved out of the store may be the one asking.
         cfg.unconfined |= unbounded;
@@ -2533,12 +2545,14 @@ impl Harness {
         // AT. Its value is written below, where the point is final.
         let point_cell: Arc<std::sync::Mutex<letibot_tools::mode::Mode>> =
             Arc::new(std::sync::Mutex::new(cfg.mode));
-        // A child's ceiling: the parent's point as `resolve_the_point` found it, followed live
-        // through the tree table for as long as the parent is open in this daemon.
+        // A child's ceiling: the point `resolve_the_point` found it under, followed live through
+        // the tree table for as long as that session is open in this daemon. Its parent's, unless
+        // it was given another's (`Config::point_of`, a reviewer under the one that put its branch up).
         // A Claude Code caller (`cc-<id>`) owns the session but has no letibot point to hold it under.
         let parent_ceiling = cfg
-            .parent_session_id
-            .as_ref()
+            .point_of
+            .clone()
+            .or_else(|| cfg.parent_session_id.clone())
             .filter(|parent| !parent.starts_with("cc-"))
             .map(|parent| {
                 crate::harness::trees::Ceiling::new(
@@ -3280,7 +3294,12 @@ impl Harness {
                     // The row says where the point came from AND that it was clamped - a
                     // child silently at a different point than its parent is the state
                     // that made this a bug hunt in the first place.
-                    mode_source = child_mode_source(Some(why));
+                    mode_source = match &cfg.point_of {
+                        Some(owner) => format!(
+                            "inherited from `{owner}`, clamped to what this seat can carry: {why}"
+                        ),
+                        None => child_mode_source(Some(why)),
+                    };
                     // And the same sentence on the open notes, which is where a reader
                     // looks when the settings row is not in front of them.
                     notes.push(why.to_string());

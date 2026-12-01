@@ -257,6 +257,11 @@ pub struct TaskSpec {
     /// gave. Empty is the ordinary case, and a spawn's own answer lands on this child alone.
     pub widen: Vec<crate::exec::perimeter::WidenItem>,
     pub widen_because: Option<String>,
+    /// The session whose point this child takes in place of its parent's: the review queue's
+    /// reviewer, whose row names the session that put the branch up. `None` is the parent's,
+    /// which is every child's rule. Whether the named one has a point to hand down is the
+    /// runner's question, asked at the spawn.
+    pub point_of: Option<String>,
 }
 
 /// What one `task_start` call asked for, beyond the prompt and the [`TaskSpec`]: the slug, the base
@@ -1321,6 +1326,9 @@ impl Tool for TaskTool {
             perimeter,
             widen,
             widen_because,
+            // A `task` call names nobody whose point the child takes: the review queue is the
+            // one caller that does, and it does not come through this door.
+            point_of: None,
             model: args
                 .get("model")
                 .and_then(|v| v.as_str())
@@ -1934,6 +1942,7 @@ impl Tool for TaskStartTool {
             perimeter,
             widen,
             widen_because,
+            point_of: None,
             model,
             // The runner fills this after the git work: the placement is a fact the
             // spawn carries, and the tool does not invent one the runner did not make.

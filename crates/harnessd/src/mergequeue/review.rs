@@ -979,6 +979,10 @@ fn start_a_session(
         // The reviewer's declared skills, from `[queue] reviewer_skills` - the one seat nobody
         // types a brief for, so its instructions are configured rather than asked for.
         skills: p.reviewer_skills.to_vec(),
+        // Whose branch this is: a reviewer takes the point of the session that put it up when
+        // that one runs at `allow-all` here, which is the runner's question. A red-target row
+        // names no session, and that reviewer keeps the queue's point.
+        point_of: (!r.session_id.is_empty()).then(|| r.session_id.clone()),
         ..Default::default()
     };
     let mut machine: Option<hosts::Machine> = None;

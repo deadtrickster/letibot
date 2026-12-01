@@ -61,6 +61,11 @@ pub struct RecordedSpec {
     pub widen: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widen_because: Option<String>,
+    /// The session whose point the child took in place of its parent's ([`TaskSpec::point_of`]).
+    /// Absent in older records and in the ordinary spawn, which takes its parent's. The runner
+    /// asks again whether that session has a point to hand down, at every reopen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_of: Option<String>,
 }
 
 /// Whether a recorded child is a tool's helper rather than the model's child - its record says
@@ -165,6 +170,7 @@ impl RecordedSpec {
             perimeter: spec.perimeter.clone(),
             widen: spec.widen.iter().map(|i| i.arg()).collect(),
             widen_because: spec.widen_because.clone(),
+            point_of: spec.point_of.clone(),
         }
     }
 
@@ -195,6 +201,7 @@ impl RecordedSpec {
                 .filter_map(|w| letibot_tools::exec::perimeter::WidenItem::parse(w).ok())
                 .collect(),
             widen_because: self.widen_because.clone(),
+            point_of: self.point_of.clone(),
         })
     }
 
