@@ -622,6 +622,29 @@ impl App {
                 stops: vec![(row, 0)],
             });
         }
+        // The pending switch's two shortcuts, on the same row and after the notice's whole-row hit
+        // (a later hit wins): each is the cells its word was drawn on, since the row truncates from
+        // the right and a target for words the frame cut is a click nobody can see land.
+        if let Some(row) = notice_at
+            .and_then(|at| at.checked_sub(drained))
+            .map(|at| body_rows + at)
+            .filter(|row| *row < out.len())
+        {
+            for w in self.model_shortcuts() {
+                if let Some((x, cols)) = drawn_span(&out[row], w.word()) {
+                    self.hits.push(Hit {
+                        rect: Rect {
+                            x: x + gutter,
+                            y: row,
+                            w: cols,
+                            h: 1,
+                        },
+                        target: Target::ModelWhen(w),
+                        stops: Vec::new(),
+                    });
+                }
+            }
+        }
         // The corner's repository as a target: the header's workspace-path span on row 0. The gutter is added
         // because `out`'s rows have none yet and a click's `x` is in terminal cells. No target when the row
         // names a folder of repositories: the queue door would open empty.

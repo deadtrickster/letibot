@@ -19,6 +19,32 @@ impl Rect {
     }
 }
 
+/// Which of a pending switch's two shortcuts a click hit. The third moment, the turn's end, is
+/// what the switch already waits for, so it is no shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelWhen {
+    NextRound,
+    AbortNow,
+}
+
+impl ModelWhen {
+    /// The words the status row draws it by, which is what the click's rectangle is read from.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            ModelWhen::NextRound => "next round",
+            ModelWhen::AbortNow => "abort now",
+        }
+    }
+
+    /// The word `/models` takes after the name for the moment, as the daemon parses it.
+    pub(crate) fn line_word(self) -> &'static str {
+        match self {
+            ModelWhen::NextRound => "next-round",
+            ModelWhen::AbortNow => "now",
+        }
+    }
+}
+
 /// A stop no choice owns: a card that draws a sentence under its choices gives that sentence a
 /// stop of its own, so the choice above cannot reach down and answer for it.
 pub(crate) const NO_CHOICE: usize = usize::MAX;
@@ -100,6 +126,10 @@ pub(crate) enum Target {
     QueueStandings,
     /// The `N stuck` word inside the standings: a click opens the pane on the stuck rows only.
     QueueStuck,
+    /// One of the two shortcuts a pending switch draws on the status row, each a click that
+    /// promotes the switch to its moment. The rectangle is the word's own cells, read off the drawn
+    /// row, because the row truncates from the right.
+    ModelWhen(ModelWhen),
     /// A link the frame drew (OSC 8), exactly the cells it covers, read off the finished row.
     /// The terminal cannot answer this one: the head takes the mouse, so the click is forwarded
     /// here and this program opens the URL itself.

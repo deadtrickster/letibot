@@ -51,7 +51,7 @@ impl App {
         if let Some(held) = self.held_label() {
             extra.push(held);
         }
-        if let Some(pending) = self.model_pending.clone() {
+        if let Some(pending) = self.pending_line().or_else(|| self.pending_fallback()) {
             extra.push(pending);
         }
         if !extra.is_empty() {
@@ -83,6 +83,40 @@ impl App {
         rano::render::text::truncate_owned(line, w)
     }
 
+    /// The switch waiting for its moment, in the head's own short words - the daemon's row names the
+    /// target and the moment - with the two shortcuts the line offers while a moment they can move
+    /// is still ahead. A daemon older than the row has its sentence drawn verbatim.
+    pub(crate) fn pending_line(&self) -> Option<String> {
+        let (target, when) = self.model_pending_when()?;
+        let mut said = match when {
+            PendingWhen::TurnEnd => format!("switching to {target} when the current turn ends"),
+            PendingWhen::NextRound => format!("switching to {target} at the next round"),
+            PendingWhen::Now => {
+                format!("switching to {target} now: the call in flight is cancelled")
+            }
+        };
+        let shortcuts = self.model_shortcuts();
+        if !shortcuts.is_empty() {
+            said.push_str(" · ");
+            said.push_str(
+                &shortcuts
+                    .iter()
+                    .map(|w| w.word())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            );
+        }
+        Some(said)
+    }
+
+    /// A daemon older than the `models.pending` row: its own sentence, verbatim, and no shortcuts.
+    pub(crate) fn pending_fallback(&self) -> Option<String> {
+        self.model_pending_when()
+            .is_none()
+            .then(|| self.model_pending.clone())
+            .flatten()
+    }
+
     /// What this session is waiting on, one muted line - `waiting on: job j8032 · monitor ci`.
     ///
     /// The daemon's own list, for a session whose turn ended but which will act again on its own because a job it depends on still runs.
@@ -94,8 +128,8 @@ impl App {
         let mut text = self.waiting_words();
         // A switch waiting for a turn reads here too, for the one idle case: a head that
         // attached mid-turn folds `model_switch_pending` out of the replayed log. Same state,
-        // same words, whichever line has the room.
-        if let Some(pending) = self.model_pending.clone() {
+        // same words, whichever line has the room. The shortcuts ride it on both.
+        if let Some(pending) = self.pending_line().or_else(|| self.pending_fallback()) {
             if text.is_empty() {
                 text = pending;
             } else {

@@ -69,6 +69,15 @@ pub(crate) const NOT_CONNECTED: &str = " not connected";
 /// costs the providers their room on a 45-line screen.
 pub(crate) const RECENT_MODELS: usize = 5;
 
+/// When the switch the daemon holds pending takes, as its row spells it. The head reads this and
+/// never the warning's sentence: one is a fact it can re-read, the other is said once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingWhen {
+    TurnEnd,
+    NextRound,
+    Now,
+}
+
 /// One line of the card. A model's or a provider's line carries its index in the card's takeable
 /// rows, so the cursor counts exactly what is drawn and a click lands on the row it named.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +125,41 @@ impl Take {
 }
 
 impl App {
+    /// The switch waiting for its moment, as the daemon's `models.pending` row states it: the target
+    /// and when it takes. `None` with nothing pending, which is also what an older daemon sends.
+    pub(crate) fn model_pending_when(&self) -> Option<(String, PendingWhen)> {
+        let r = self
+            .settings
+            .iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::MODELS_PENDING_KEY)?;
+        let when = match r.choices.first()?.as_str() {
+            "next-round" => PendingWhen::NextRound,
+            "now" => PendingWhen::Now,
+            _ => PendingWhen::TurnEnd,
+        };
+        Some((r.value.clone(), when))
+    }
+
+    /// The shortcuts the pending line offers: both while the switch waits for the turn's end, only
+    /// `abort now` once it waits for a round, and none once it is being made.
+    pub(crate) fn model_shortcuts(&self) -> Vec<ModelWhen> {
+        match self.model_pending_when().map(|(_, when)| when) {
+            Some(PendingWhen::TurnEnd) => vec![ModelWhen::NextRound, ModelWhen::AbortNow],
+            Some(PendingWhen::NextRound) => vec![ModelWhen::AbortNow],
+            Some(PendingWhen::Now) | None => Vec::new(),
+        }
+    }
+
+    /// The `/models` line a shortcut sends: the switch it promotes, with its moment. `None` when the
+    /// frame's shortcut is no longer on offer - the switch landed, or moved on.
+    pub(crate) fn model_shortcut_line(&self, w: ModelWhen) -> Option<String> {
+        if !self.model_shortcuts().contains(&w) {
+            return None;
+        }
+        let (target, _) = self.model_pending_when()?;
+        Some(format!("models {target} {}", w.line_word()))
+    }
+
     /// The doors as the daemon published them: `(door, catalogue)` in its own order. Empty for a
     /// daemon older than the row, and every provider is then its own group.
     pub(crate) fn model_doors(&self) -> Vec<(String, String)> {

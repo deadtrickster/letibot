@@ -229,7 +229,8 @@ impl App {
             | Target::GitField
             | Target::HeaderRepo
             | Target::QueueStandings
-            | Target::QueueStuck => Some(Hovered::one(
+            | Target::QueueStuck
+            | Target::ModelWhen(_) => Some(Hovered::one(
                 row,
                 Some((hit.rect.x, hit.rect.x + hit.rect.w)),
             )),
