@@ -1066,6 +1066,12 @@ pub enum Named {
     },
     /// The local binding: `local`, a fleet model, or a name no door claims.
     Local(String),
+    /// A word two or more fleet entries serve as their `model`: no address is chosen, and the
+    /// refusal names every candidate.
+    Ambiguous {
+        model: String,
+        names: Vec<String>,
+    },
 }
 
 /// [`Named`] for one string, through the tree's one rule ([`letibot_provider::name::resolve`]).
@@ -1089,6 +1095,9 @@ pub(crate) fn resolve_named(
             Named::Unknown { provider, model }
         }
         letibot_provider::name::Name::Local(alias) => Named::Local(alias),
+        letibot_provider::name::Name::Ambiguous { model, names } => {
+            Named::Ambiguous { model, names }
+        }
     }
 }
 
@@ -1105,6 +1114,11 @@ pub fn models_choice_named(
         Named::Door { name, model, said } => (name.to_string(), Some(model), said),
         Named::Unknown { provider, model } => (provider, model, None),
         Named::Local(alias) => (alias, None, None),
+        // Nothing was chosen between the addresses that answer the word, so the refusal names
+        // every one of them rather than `models_choice` refusing it as an unknown provider.
+        Named::Ambiguous { model, names } => {
+            return Err(vec![letibot_provider::name::serving_sentence(&model, &names)]);
+        }
     };
     let (choice, mut notes) = models_choice(&provider, model.as_deref(), key, file)?;
     notes.extend(said);

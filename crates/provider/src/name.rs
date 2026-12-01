@@ -26,6 +26,13 @@ pub enum Name {
         provider: String,
         model: Option<String>,
     },
+    /// A bare word that is the `model` of two or more fleet entries. Every one of them answers
+    /// it, so the word does not say which address was meant: refused, with every candidate
+    /// named, rather than a guess between two servers.
+    Ambiguous {
+        model: String,
+        names: Vec<String>,
+    },
     /// A local alias: the daemon's own server, or a `[model."…"]` block's name. Which of the two
     /// is the daemon's to say - this crate does no network and knows no endpoint.
     Local(String),
@@ -49,6 +56,9 @@ impl Name {
                 None => provider.clone(),
             },
             Name::Local(alias) => alias.clone(),
+            // The word as asked: there is no one spec to send, and an arm a caller has not
+            // handled yet must not pick an address out of the candidates.
+            Name::Ambiguous { model, .. } => model.clone(),
         }
     }
 }
@@ -90,8 +100,10 @@ pub fn default_model_why(
 /// `PROVIDER/MODEL` is that pair, unchanged. A bare word a `[model."…"]` block (or `local`)
 /// already answers to is the LOCAL alias it is today, because a name the operator's own file
 /// declares is theirs to keep; any other bare word [`Preset::parse`] knows is that door and its
-/// default model; and anything else is a local alias, today's meaning, so a name nothing here
-/// knows is judged by the door it reaches rather than refused by a guess.
+/// default model. A word that is not a name but IS the `model` exactly one entry serves is that
+/// entry; of two or more it is [`Name::Ambiguous`]. Anything else is a local alias, today's
+/// meaning, so a name nothing here knows is judged by the door it reaches rather than refused
+/// by a guess.
 pub fn resolve(spec: &str, file: Option<&Path>, cat: &Catalogue) -> Resolved {
     let asked = spec.trim();
     if let Some((provider, model)) = asked.split_once('/') {
@@ -151,9 +163,25 @@ pub fn resolve(spec: &str, file: Option<&Path>, cat: &Catalogue) -> Resolved {
             )),
             name: Name::Local(asked.to_string()),
         },
-        _ => Resolved {
-            name: Name::Local(asked.to_string()),
-            said: None,
+        _ => match fleet_entries_serving(asked, file).as_slice() {
+            // The operator named the entry by what its server answers to rather than by the
+            // block's own name: one entry serves the word, so that entry is what it means.
+            [one] => Resolved {
+                name: Name::Local(one.clone()),
+                said: Some(format!("{asked} -> {one} (the model `{one}` serves)")),
+            },
+            // Two addresses answer one name, so the word cannot say which to send.
+            many @ [_, ..] => Resolved {
+                name: Name::Ambiguous {
+                    model: asked.to_string(),
+                    names: many.to_vec(),
+                },
+                said: None,
+            },
+            [] => Resolved {
+                name: Name::Local(asked.to_string()),
+                said: None,
+            },
         },
     }
 }
@@ -167,6 +195,32 @@ pub fn is_local_alias(word: &str, file: Option<&Path>) -> bool {
     crate::keys::local_models(file)
         .iter()
         .any(|m| m.name == word)
+}
+
+/// Every `[model."…"]` entry whose `model` equals this word, by name and in file order. An
+/// operator who types what the server answers to, rather than the block's own name, is naming
+/// that entry; this is the one place that reads which entries answer to the word.
+pub fn fleet_entries_serving(word: &str, file: Option<&Path>) -> Vec<String> {
+    crate::keys::local_models(file)
+        .into_iter()
+        .filter(|m| m.model == word)
+        .map(|m| m.name)
+        .collect()
+}
+
+/// The sentence for a word that fleet entries serve as their `model` rather than by name: the
+/// one name to write, or every candidate when more than one answers it. The empty list says the
+/// word is simply not one this box declares, which is what the sentence says as well.
+pub fn serving_sentence(word: &str, names: &[String]) -> String {
+    match names {
+        [] => format!("`{word}` is no model or name this box declares"),
+        [one] => format!("`{word}` is the model `{one}` serves; write `/models {one}`"),
+        many => format!(
+            "`{word}` is the model {} serve, so the word does not say which to use; write \
+             `/models` with the one you mean",
+            many.join(", ")
+        ),
+    }
 }
 
 /// The sentence for a model a door refused that this box's catalogue does not carry: what the
@@ -356,5 +410,68 @@ mod tests {
             unknown_model(&crate::presets::OPENAI, "anything", Some(&file), &cat),
             None
         );
+    }
+
+    /// The operator named an entry by what its server answers to, not by the block's own name.
+    /// One entry serves the word, so that entry is what the word means - said, so the start line
+    /// tells them which one was picked.
+    #[test]
+    fn a_word_that_is_one_entrys_model_is_that_entry() {
+        let cat = catalogue("served");
+        let file = providers(
+            "served",
+            "[model.\"local.qwe-flash\"]\nurl = \"http://127.0.0.1:9\"\n\
+             model = \"qwen-3.8-flash-next\"\n",
+        );
+        assert_eq!(
+            fleet_entries_serving("qwen-3.8-flash-next", Some(&file)),
+            vec!["local.qwe-flash".to_string()]
+        );
+        let r = resolve("qwen-3.8-flash-next", Some(&file), &cat);
+        assert_eq!(r.name, Name::Local("local.qwe-flash".into()), "{r:?}");
+        assert_eq!(r.name.spec(), "local.qwe-flash");
+        let said = r.said.expect("the step from the word to the entry is said");
+        assert_eq!(
+            said,
+            "qwen-3.8-flash-next -> local.qwe-flash (the model `local.qwe-flash` serves)"
+        );
+        // The block's own name still resolves by name, with nothing said about it.
+        let by_name = resolve("local.qwe-flash", Some(&file), &cat);
+        assert_eq!(by_name.name, Name::Local("local.qwe-flash".into()));
+        assert_eq!(by_name.said, None, "a name is what it says it is");
+        // A word nothing serves keeps today's meaning: the local alias the door judges.
+        let other = resolve("qwen-3.9-99b", Some(&file), &cat);
+        assert_eq!(other.name, Name::Local("qwen-3.9-99b".into()));
+        assert_eq!(other.said, None);
+    }
+
+    /// Two addresses, one model name. Which server the word means is the operator's to say, so
+    /// the word is refused with both named rather than this rule settling it.
+    #[test]
+    fn a_model_two_entries_serve_is_refused_naming_both() {
+        let cat = catalogue("served-two");
+        let file = providers(
+            "served-two",
+            "[model.\"a.serve\"]\nurl = \"http://127.0.0.1:9\"\nmodel = \"one-model\"\n\n\
+             [model.\"b.serve\"]\nurl = \"http://127.0.0.1:8\"\nmodel = \"one-model\"\n",
+        );
+        let r = resolve("one-model", Some(&file), &cat);
+        match &r.name {
+            Name::Ambiguous { model, names } => {
+                assert_eq!(model, "one-model");
+                assert_eq!(
+                    names,
+                    &["a.serve".to_string(), "b.serve".to_string()],
+                    "{r:?}"
+                );
+            }
+            other => panic!("two entries serve this model, so it is refused: {other:?}"),
+        }
+        let said = serving_sentence("one-model", &["a.serve".into(), "b.serve".into()]);
+        assert!(said.contains("a.serve, b.serve"), "{said}");
+        assert!(said.contains("/models"), "{said}");
+        // One entry's sentence names it and tells the operator what to write.
+        let one = serving_sentence("one-model", &["a.serve".into()]);
+        assert_eq!(one, "`one-model` is the model `a.serve` serves; write `/models a.serve`");
     }
 }
