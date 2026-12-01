@@ -2011,6 +2011,7 @@ mod deliveries;
 mod error;
 // A subagent's per-directory `AGENTS.md`, handed over the first time a tool touches it.
 mod door_limits;
+pub use door_limits::forget_daemon_wide_limits;
 pub(crate) mod guidance;
 mod hub_io;
 mod job_window;
