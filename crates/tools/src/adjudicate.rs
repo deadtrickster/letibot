@@ -2135,7 +2135,8 @@ impl AdjudicatedGate {
         self
     }
 
-    /// A review-queue seat's exec follows the mode, narrowed to [`a_reviewers_probe`].
+    /// A review-queue seat's exec follows the mode, narrowed to [`a_reviewers_probe`], and a guard
+    /// that does not answer is refused back rather than put to a person: that seat has none.
     pub fn with_reviewer_limits(mut self, v: bool) -> Self {
         self.reviewer_limits = v;
         self
@@ -2889,6 +2890,18 @@ impl AdjudicatedGate {
             // reply that does not exist.
             unsure: None,
         }))
+    }
+
+    /// Whether the guard was asked and nothing came back: a refused connection, a timeout, a body
+    /// nothing could read. Not an unsure verdict, which is the model's answer, and not a decision
+    /// reached without consulting anybody; the daemon's `guard_via` reads the same fact to route.
+    fn the_guard_did_not_answer(&self) -> bool {
+        self.advice.as_ref().is_some_and(|a| {
+            a.consulted && a.unsure == Some(crate::authorise::UnsureKind::Unreadable)
+        }) && self
+            .advisor
+            .as_ref()
+            .is_none_or(|a| a.last_reply().is_none())
     }
 
     /// What the oracle was shown and what it answered, from whichever adjudicator actually
@@ -4543,6 +4556,39 @@ impl Gate for AdjudicatedGate {
             self.file_exchange();
             self.record(req, d, "admit", direction.key());
             return GateDecision::Admit;
+        }
+
+        // 11b. The guard was asked and nothing came back: a refused connection, a timeout, a body
+        // nothing could read. A card is for a seat with a person, and a review-queue seat has none
+        // ([`Self::with_reviewer_limits`]), so there the silence is the answer: the call is refused
+        // back with the guard's own words, and the reviewer rewrites it or asks somebody itself.
+        if self.reviewer_limits && self.the_guard_did_not_answer() {
+            let a = self.advice.clone().expect("the guard was consulted");
+            let id = req.id.clone();
+            let fact = format!("{} · {} ms", a.basis, a.latency_ms);
+            let mut tell = format!(
+                "refused, and nobody was asked: {fact}\n\nThis seat has no person to put a card \
+                 to, so a guard that does not answer is a refusal and not a question. The call did \
+                 not run and nothing on disk changed. Rewrite it as something this point admits \
+                 unasked, or, if somebody is at your head, ask the operator for it by name. The \
+                 same call reaches the same answer until the guard answers again."
+            );
+            tell.push_str("\n\n");
+            tell.push_str(&format!("It is the row `{id}`."));
+            let d = AdjudicationDecision {
+                request_id: req.id.clone(),
+                outcome: DecisionOutcome::Selected {
+                    option_id: "deny_and_tell".into(),
+                },
+                by: a.by.clone(),
+                basis: fact,
+                latency_ms: a.latency_ms,
+                grant_at: None,
+            };
+            self.breaker.refused(&direction, &d.by);
+            self.file_exchange();
+            self.record(req, d, "refuse", direction.key());
+            return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
         }
 
         let mut decision = self.adjudicator.decide(&req);
