@@ -38,6 +38,7 @@ pub use subagents::*;
 mod citations;
 mod disclosures;
 mod grants;
+mod intents;
 mod leases;
 mod marks;
 mod owners;
@@ -50,6 +51,7 @@ pub mod split;
 mod told;
 pub use disclosures::{DISCLOSURES_SQL, Disclosure};
 pub use grants::{BREAKER_SQL, BreakerRow, GRANTS_SQL, GrantRow, NewGrant};
+pub use intents::{INTENTS_SQL, Intent, IntentKind, Join, NewIntent, Put, ids_of};
 pub use leases::{Ask, FIRST_PORT, LEASES_SQL, Lease};
 pub use owners::{
     HoldingClass, HoldingRow, HoldingState, OWNERS_SQL, OwnerKind, OwnerRow, OwnerState, ReapAct,
@@ -258,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 62;
+pub const SCHEMA_VERSION: i64 = 63;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3110,6 +3112,12 @@ impl Store {
                 self.batch_for(file, crate::store::NAME_INDEX_SQL)?;
             }
         }
+        if from < 63 {
+            // v63: what a person or a model asked for and the daemon has not carried out, kept
+            // until the row its recipient reads is stored. Additive: a new table, empty, which is
+            // true - no earlier daemon kept one.
+            self.batch_for(file, intents::INTENTS_SQL)?;
+        }
         Ok(())
     }
 
@@ -3763,6 +3771,25 @@ impl Store {
     where
         I: IntoIterator<Item = (&'a TranscriptItem, &'a LedgerRow, &'a [TokenId])>,
     {
+        self.append_items_delivering(transcript_id, first_seq, rows, context, &[], 0)
+    }
+
+    /// [`Store::append_items_with_context`] plus the pending intents whose delivery these rows ARE:
+    /// each `(seq, id)` in `marks` closes intent `id` in the commit that stores row `seq`. The two
+    /// tables share the project file, so a message row is never stored without its mark nor marked
+    /// without its row. `mark_ms` is the mark's clock.
+    pub fn append_items_delivering<'a, I>(
+        &self,
+        transcript_id: &str,
+        first_seq: u32,
+        rows: I,
+        context: Option<ContextRow<'_>>,
+        marks: &[(u32, i64)],
+        mark_ms: u64,
+    ) -> Result<()>
+    where
+        I: IntoIterator<Item = (&'a TranscriptItem, &'a LedgerRow, &'a [TokenId])>,
+    {
         let rows: Vec<_> = rows.into_iter().collect();
         // The same anchor [`Store::append_item`] checks, once for the run: the rows inside a
         // chunk continue each other by the trigger's rule, and every later chunk continues
@@ -3828,6 +3855,8 @@ impl Store {
                         ],
                     )?;
                 }
+                // The intents whose row is in this chunk: the mark rides the commit that stores it.
+                Self::deliver_intents_in(tx, marks, base, base + chunk.len() as u32, mark_ms)?;
                 Ok(())
             })?;
         }
