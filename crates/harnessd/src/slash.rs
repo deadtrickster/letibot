@@ -1034,11 +1034,7 @@ pub fn models_choice(
 /// The lines that answer a name `registry::lookup` refused: the lookup's own sentence, the entry
 /// that serves the word as its MODEL when one does - which is the answer the operator would
 /// otherwise have to diff out of the fleet list - and what this fleet declares.
-fn unknown_name_refusal(
-    e: String,
-    provider: &str,
-    file: Option<&std::path::Path>,
-) -> Vec<String> {
+fn unknown_name_refusal(e: String, provider: &str, file: Option<&std::path::Path>) -> Vec<String> {
     let mut lines = vec![e];
     let serving = letibot_provider::name::fleet_entries_serving(provider, file);
     if !serving.is_empty() {
@@ -1053,6 +1049,45 @@ fn unknown_name_refusal(
         lines.push(format!("  this fleet declares: {}", fleet.join(", ")));
     }
     lines
+}
+
+/// The name the daemon's `/models` door takes for this word, or the sentence for a word this box
+/// cannot answer to at all. A missing KEY is not this function's: `models_choice` says that one,
+/// and it is a name nothing resolves to that leaves an open session with no brief behind it. A
+/// line that carries its own `--key` comes back as it came: the key is the daemon's to store, and
+/// a name chosen here could not travel with it.
+pub fn resolved_model_name(spec: &str, file: Option<&std::path::Path>) -> Result<String, String> {
+    let (word, with_key) = match spec.split_once("--key") {
+        Some((head, _)) => (head.trim_end(), Some(spec.to_string())),
+        None => (spec.trim(), None),
+    };
+    let cat = letibot_provider::catalogue::Catalogue::load();
+    let name = match resolve_named(word, file, &cat) {
+        Named::Door { name, model, .. } => format!("{name}/{model}"),
+        Named::Local(alias) if alias == "local" || fleet_model_named(&alias, file) => alias,
+        Named::Ambiguous { model, names } => {
+            return Err(letibot_provider::name::serving_sentence(&model, &names));
+        }
+        // Neither `local`, a fleet entry nor a door: the refusal the daemon's own door would have
+        // given, said here so nothing is opened first.
+        Named::Local(alias) => {
+            return Err(unknown_name_refusal(lookup_said(&alias, file), &alias, file).join("\n"));
+        }
+        Named::Unknown { provider, .. } => {
+            return Err(
+                unknown_name_refusal(lookup_said(&provider, file), &provider, file).join("\n"),
+            );
+        }
+    };
+    Ok(with_key.unwrap_or(name))
+}
+
+/// The registry's own sentence for a name it does not know, so the door that refuses early and
+/// the door that answers a `/models` line say one thing. Only an unknown name reaches it.
+fn lookup_said(name: &str, file: Option<&std::path::Path>) -> String {
+    letibot_provider::registry::lookup(name, file)
+        .err()
+        .unwrap_or_else(|| format!("`{name}` is not a name this box can answer to"))
 }
 
 /// What a model string means, without asking for a key: the shape a caller that is BUILDING an
@@ -1076,10 +1111,7 @@ pub enum Named {
     Local(String),
     /// A word two or more fleet entries serve as their `model`: no address is chosen, and the
     /// refusal names every candidate.
-    Ambiguous {
-        model: String,
-        names: Vec<String>,
-    },
+    Ambiguous { model: String, names: Vec<String> },
 }
 
 /// [`Named`] for one string, through the tree's one rule ([`letibot_provider::name::resolve`]).
@@ -1125,7 +1157,9 @@ pub fn models_choice_named(
         // Nothing was chosen between the addresses that answer the word, so the refusal names
         // every one of them rather than `models_choice` refusing it as an unknown provider.
         Named::Ambiguous { model, names } => {
-            return Err(vec![letibot_provider::name::serving_sentence(&model, &names)]);
+            return Err(vec![letibot_provider::name::serving_sentence(
+                &model, &names,
+            )]);
         }
     };
     let (choice, mut notes) = models_choice(&provider, model.as_deref(), key, file)?;
@@ -1374,6 +1408,44 @@ mod tests {
             "nothing serves this one: {none:?}"
         );
         assert!(none.iter().any(|l| l.contains("dense78")), "{none:?}");
+    }
+
+    /// The door `leticode_start` asks before it opens anything: the name the daemon's `/models`
+    /// verb takes for the word, and the refusal for a word this box cannot answer to at all.
+    #[test]
+    fn the_start_door_answers_a_model_word_with_the_entry_behind_it() {
+        let f = fleet_file("the_start_door");
+        // What the server answers to, and the block's own name, reach the same entry.
+        assert_eq!(
+            resolved_model_name("qwen-3.8-27b", Some(&f)).as_deref(),
+            Ok("dense78"),
+            "the operator named the model the entry serves"
+        );
+        assert_eq!(
+            resolved_model_name("dense78", Some(&f)).as_deref(),
+            Ok("dense78")
+        );
+        assert_eq!(
+            resolved_model_name("local", Some(&f)).as_deref(),
+            Ok("local")
+        );
+        // A door is the door and the model it sends, which is what the row is written with.
+        let door = resolved_model_name("grok", Some(&f)).expect("grok is a door");
+        assert!(door.starts_with("grok/"), "{door}");
+        // A line that brings its own key keeps it: the daemon stores the key, so what is answered
+        // here has to be a line that door can still parse.
+        assert_eq!(
+            resolved_model_name("glm --key sk-secret", Some(&f)).as_deref(),
+            Ok("glm --key sk-secret"),
+            "the key travels to the door that stores it"
+        );
+        // A word nothing answers to is refused HERE, and the sentence is the daemon's own.
+        let why = resolved_model_name("nonesuch", Some(&f)).unwrap_err();
+        assert!(
+            why.contains("`nonesuch` is not a provider this box knows")
+                && why.contains("this fleet declares: dense78"),
+            "{why}"
+        );
     }
 
     /// A key the reader does not know is reported when the choice is made, not swallowed into a

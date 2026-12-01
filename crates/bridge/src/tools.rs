@@ -459,6 +459,18 @@ impl Bridge {
         {
             return Err(format!("nothing was started: {said}"));
         }
+        // And the NAME, before any daemon or session either: a word this box cannot answer to used
+        // to open the session and only then fail to set its model, which left a session OPEN and
+        // briefless behind an id nobody asked for. `resolved_model_name` is the daemon's own
+        // `/models` door, so refusing here is refusing there - said while there is nothing to
+        // clean up. A mode needs no such check: `Mode::parse` above already knows every name.
+        let model = match model.filter(|m| !m.trim().is_empty()) {
+            Some(want) => Some(
+                letibot_harnessd::slash::resolved_model_name(want, None)
+                    .map_err(|why| format!("nothing was started and no brief was sent: {why}"))?,
+            ),
+            None => None,
+        };
         // A package is its own worktree and its own branch, made HERE and row first: the owner row
         // and its root are written before anything exists to leak, and the session is opened on
         // the id already written down.
@@ -483,7 +495,13 @@ impl Bridge {
             &Hosts::load(),
             &letibot_harnessd::seat_default::Doctor,
         )?;
-        let d = daemon::ensure_with(Path::new(&worktree), model, mode, &placement, id.as_deref())?;
+        let d = daemon::ensure_with(
+            Path::new(&worktree),
+            model.as_deref(),
+            mode,
+            &placement,
+            id.as_deref(),
+        )?;
         // WHOSE WORK THIS IS: the session that asked for it, which is this bridge's own seat - a
         // Claude Code conversation. A daemon this call STARTED opened its own first session from its
         // command line, and that one is the seat's package (`--parent-seat`), not a child; nothing
@@ -574,7 +592,7 @@ impl Bridge {
         // order, which the daemon applies in arrival order.
         let placed = placement.is_vm() || placement.host().is_some();
         let mut queued: Vec<&str> = Vec::new();
-        if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+        if let Some(m) = model.as_deref() {
             let set = if placed {
                 h.queue_model(m)
             } else {
