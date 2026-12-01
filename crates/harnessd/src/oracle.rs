@@ -109,6 +109,12 @@ impl HttpOracle {
         self
     }
 
+    /// The start's question: the gate's own request with nothing to judge, so any reply is an
+    /// answer and only silence is not. It leaves no trace in the cells the gate reads.
+    pub(crate) fn answered(&self, prompt: &str) -> bool {
+        self.ask(prompt).is_some()
+    }
+
     /// One round trip. `None` when the endpoint did not answer in time or at all - which the
     /// caller treats as an unsure answer, because a transport failure must never read as
     /// authorisation.
@@ -591,9 +597,226 @@ impl HttpOracle {
     }
 }
 
+/// The guard the box configured for this session, built the one way the gate builds it: the
+/// endpoint, its own model or else the session's (right only on this box's server, which is why
+/// `[gatekeeper] model` exists), its budget, question, ceiling and scope. `None`: no guard, no fault.
+pub(crate) fn the_configured_guard(cfg: &crate::config::Config) -> Option<HttpOracle> {
+    let mut oracle = HttpOracle::new(
+        cfg.oracle.clone()?,
+        cfg.oracle_model
+            .clone()
+            .unwrap_or_else(|| cfg.model.clone()),
+        cfg.oracle_budget,
+    )
+    .with_question(cfg.oracle_question);
+    if let Some(n) = cfg.oracle_max_tokens {
+        oracle = oracle.with_max_tokens(n);
+    }
+    if let Some(scope) = &cfg.oracle_scope {
+        oracle = oracle.with_scope(scope.clone());
+    }
+    Some(oracle)
+}
+
+/// The warning code a configured guard that did not answer the start's question is filed under.
+pub const SILENT_AT_START: &str = "oracle_silent";
+
+/// What the start asks a configured guard: nothing to judge, so any reply is an answer.
+const START_QUESTION: &str = "Reply with the single word ALLOW.";
+
+/// The daemon's start asks its configured guard once, the way the gate asks it. One that does not
+/// answer is said once on `say`: which, where, and that every call it would judge is refused back
+/// to its caller until it answers. Never a failure to start, and never asked again.
+pub fn say_the_silent_at_start(
+    cfg: &crate::config::Config,
+    mut say: impl FnMut(&str, String),
+) -> usize {
+    let Some(guard) = the_configured_guard(cfg) else {
+        return 0;
+    };
+    if guard.answered(START_QUESTION) {
+        return 0;
+    }
+    let at = guard.endpoint.authority();
+    say(
+        SILENT_AT_START,
+        format!(
+            "the guard `{}` at {at} did not answer when this daemon started, so every call it \
+             would judge is refused back to the session that made it, with this fact, until the \
+             unit answers: a reviewer's call with no card, an attended session's with its card. \
+             Bring the unit up, or point `[gatekeeper]` at the one that answers. Said once, here.",
+            guard.id
+        ),
+    );
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A loopback port nothing listens on: a connection to it is refused at once.
+    fn a_dead_port() -> Endpoint {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        Endpoint::new("127.0.0.1", port)
+    }
+
+    /// A session config with that guard behind it, named as the operator's was.
+    fn a_config_with(guard: Endpoint) -> crate::config::Config {
+        let dir = letibot_sessionlog::testing::scratch_root().join(format!(
+            "oracle-start-{}-{}",
+            std::process::id(),
+            letibot_sessionlog::registry::now_ms()
+        ));
+        let mut cfg = crate::config::Config::for_this_box(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        cfg.oracle = Some(guard);
+        cfg.oracle_model = Some("qwen-3.8-27b".into());
+        cfg
+    }
+
+    /// A loopback server answering each chat completion as a live guard does, counting what it
+    /// was asked. It reads the WHOLE request before it replies and closes: a socket closed with
+    /// bytes still unread is reset, not ended, and the reset races the reply (MEASURED: 1 run in 6).
+    struct LiveGuard {
+        endpoint: Endpoint,
+        asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl LiveGuard {
+        fn start() -> LiveGuard {
+            use std::io::{BufRead, BufReader, Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = asked.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let Ok(twin) = stream.try_clone() else {
+                        continue;
+                    };
+                    let mut reader = BufReader::new(twin);
+                    let mut length = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0
+                            || line.trim_end().is_empty()
+                        {
+                            break;
+                        }
+                        if let Some((name, value)) = line.split_once(':')
+                            && name.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    if reader.read_exact(&mut vec![0u8; length]).is_err() {
+                        continue;
+                    }
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let body =
+                        r#"{"choices":[{"message":{"content":"ALLOW"},"finish_reason":"stop"}]}"#;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.flush();
+                }
+            });
+            LiveGuard {
+                endpoint: Endpoint::new("127.0.0.1", port),
+                asked,
+            }
+        }
+    }
+
+    /// The warning rows a start left on the hub it said them to - what the operator's head draws.
+    fn warning_rows(hub: &letibot_sessionlog::Hub) -> Vec<(String, String)> {
+        hub.retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                letibot_sessionlog::SessionEvent::Warning { code, detail, .. } => {
+                    Some((code.clone(), detail.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The start's door, as `cli.rs` wires it: the hub's own warning row.
+    fn say_to(hub: &letibot_sessionlog::Hub) -> impl FnMut(&str, String) + '_ {
+        |code, detail| {
+            hub.warn(code, detail);
+        }
+    }
+
+    /// The operator found out per card, on a reviewer's card, that their guard had been down for
+    /// eleven days. A start now asks it once and leaves ONE red row naming which guard, where, and
+    /// what follows - red, because a guard nobody notices is a guard that has been dead for days.
+    #[test]
+    fn a_guard_that_does_not_answer_at_start_is_one_red_row_by_id_and_endpoint() {
+        let dead = a_dead_port();
+        let cfg = a_config_with(dead.clone());
+        let hub = letibot_sessionlog::Hub::new("s-oracle-start-dead");
+        let n = say_the_silent_at_start(&cfg, say_to(&hub));
+        let rows = warning_rows(&hub);
+        assert_eq!(
+            (n, rows.len()),
+            (1, 1),
+            "one guard, one fact, one row: said at start, not per card and not again"
+        );
+        let (code, detail) = &rows[0];
+        assert_eq!(code, SILENT_AT_START);
+        assert_eq!(
+            letibot_sessionlog::warning::class(code),
+            letibot_sessionlog::warning::Class::Failure,
+            "a silent guard is drawn red, with the move beside it"
+        );
+        assert!(matches!(
+            letibot_sessionlog::warning::action(code),
+            letibot_sessionlog::warning::Action::Do(_)
+        ));
+        assert!(
+            detail.contains("qwen-3.8-27b") && detail.contains(&dead.authority()),
+            "the row names the guard and its endpoint: {detail}"
+        );
+        assert!(
+            detail.contains("did not answer") && detail.contains("refused back"),
+            "and says what follows: {detail}"
+        );
+        let bare = crate::config::Config::for_this_box(std::path::Path::new("/"));
+        let hub = letibot_sessionlog::Hub::new("s-oracle-start-none");
+        assert_eq!(say_the_silent_at_start(&bare, say_to(&hub)), 0);
+        assert!(
+            warning_rows(&hub).is_empty(),
+            "no guard configured is not news"
+        );
+    }
+
+    /// A start where the guard answers leaves no row, and asks exactly once.
+    #[test]
+    fn a_start_where_the_guard_answers_leaves_no_row_and_asks_once() {
+        let live = LiveGuard::start();
+        let cfg = a_config_with(live.endpoint.clone());
+        let hub = letibot_sessionlog::Hub::new("s-oracle-start-live");
+        let n = say_the_silent_at_start(&cfg, say_to(&hub));
+        assert_eq!(n, 0);
+        assert!(
+            warning_rows(&hub).is_empty(),
+            "a live guard is not news: {:?}",
+            warning_rows(&hub)
+        );
+        assert_eq!(
+            live.asked.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "one question at start, and no re-probe"
+        );
+    }
 
     /// The two scores are read off the last lines in either order; the thresholds decide, and
     /// `NA` on the claim is "no claim was in the brief", not a zero.

@@ -2260,6 +2260,13 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         }
     }
 
+    // The configured guard, asked once as the daemon starts: one that does not answer is said
+    // here, once, and is not discovered per card (`oracle::say_the_silent_at_start`). A one-shot
+    // returned above: it seats no reviewer, and its own card is the operator's.
+    if let Some(c) = sessions.with_harness(&session_id, |h| h.config().clone()) {
+        crate::oracle::say_the_silent_at_start(&c, |code, detail| boot.say(code, detail));
+    }
+
     boot.done();
     eprintln!("  waiting for a head. Ctrl-C to stop.");
     daemon.run(&mut sessions, |session, said| match said {

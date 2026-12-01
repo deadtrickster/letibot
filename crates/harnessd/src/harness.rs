@@ -2140,7 +2140,8 @@ pub(crate) fn model_adjudicator(
     asked_by: &str,
     hub: Option<Arc<Hub>>,
 ) -> Result<Box<dyn Adjudicator>, HarnessError> {
-    let Some(ep) = cfg.oracle.clone() else {
+    // Built the one way, so the daemon's start asks the guard the gate asks.
+    let Some(oracle) = crate::oracle::the_configured_guard(cfg) else {
         return Err(HarnessError::Setup(format!(
             "{asked_by} needs `--oracle HOST:PORT`: ModelAdjudicator takes an \
              AuthorisationOracle and there is nothing to put behind it. This refuses \
@@ -2149,24 +2150,6 @@ pub(crate) fn model_adjudicator(
              prerequisite exists to prevent."
         )));
     };
-    // The guard's own model when the operator named one, else the session's. A
-    // guard on another box is a different model, and naming this session's to that
-    // server is both a wrong request and a wrong disclosure.
-    let guard_model = cfg
-        .oracle_model
-        .clone()
-        .unwrap_or_else(|| cfg.model.clone());
-    let mut oracle = crate::oracle::HttpOracle::new(ep, guard_model, cfg.oracle_budget)
-        .with_question(cfg.oracle_question);
-    // The ceiling, when the operator named one. The default is the measured one;
-    // what this makes possible is acting on the one reading that is a budget - a reply cut
-    // off before its verdict says so, and `--oracle-max-tokens` is the wheel it names.
-    if let Some(n) = cfg.oracle_max_tokens {
-        oracle = oracle.with_max_tokens(n);
-    }
-    if let Some(scope) = &cfg.oracle_scope {
-        oracle = oracle.with_scope(scope.clone());
-    }
     // Layer A, re-derived per request from the command as the program will receive
     // it. Not copied from the request's own `baseline` string: that is prose for a
     // human, and the adjudicator needs the classification.
