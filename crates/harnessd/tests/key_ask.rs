@@ -12,6 +12,10 @@ use letibot_sessionlog::client::HeadClient;
 use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 
+mod support;
+
+use support::stub::{answer_probe, is_probe};
+
 const GOOD: &str = "sk-right-0123";
 const BAD: &str = "sk-wrong-4567";
 
@@ -49,6 +53,11 @@ fn fake() -> (String, Arc<Mutex<Vec<String>>>) {
             }
             let mut body = vec![0u8; len];
             reader.read_exact(&mut body).unwrap();
+            // The daemon's probe of the door carries no bearer and is no round: answered, never recorded.
+            if is_probe(&line, &String::from_utf8_lossy(&body)) {
+                let _ = answer_probe(conn);
+                continue;
+            }
             seen2.lock().unwrap().push(auth.clone());
             if auth != format!("Bearer {GOOD}") {
                 let msg =

@@ -1,5 +1,5 @@
 //! The HTTP a model endpoint answers: drain one request, serve `/props`, serve a canned
-//! turn.
+//! turn, and answer the daemon's probe of the door.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -62,6 +62,20 @@ pub fn write_props(mut stream: TcpStream) -> std::io::Result<()> {
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{BODY}",
         BODY.len()
     )?;
+    stream.flush()
+}
+
+/// The daemon asking ABOUT the door, not a round: a `GET` with no body, other than the `/props` a
+/// spawn asks for. `2b9cdbcd2` made the prefill watch send `GET /metrics.json` to a loopback
+/// provider at every round's start (a usage poll's GET looks the same), so a counting stub skips it.
+pub fn is_probe(line: &str, body: &str) -> bool {
+    body.is_empty() && line.starts_with("GET ") && !line.starts_with("GET /props ")
+}
+
+/// What a server with no `/metrics.json` answers: a 404, which ends the watch after one request.
+pub fn answer_probe(mut stream: TcpStream) -> std::io::Result<()> {
+    stream
+        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
     stream.flush()
 }
 

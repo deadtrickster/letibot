@@ -107,16 +107,13 @@ fn model(script: &'static [Act]) -> Model {
         let mut n = 0usize;
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
-            let body = read_request(&mut s);
+            let (line, body) =
+                support::stub::read_request(s.try_clone().expect("clone the socket"));
             // No body, no round, no entry: it is the daemon asking about the door - the usage poll's
             // GET on open, and the prefill watch's `GET /metrics.json` at every round's start on a
             // loopback door. It spends no slot of the script.
-            if body.is_empty() {
-                let _ = write!(
-                    s,
-                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                );
-                let _ = s.flush();
+            if support::stub::is_probe(&line, &body) {
+                let _ = support::stub::answer_probe(s);
                 continue;
             }
             record.lock().unwrap_or_else(|e| e.into_inner()).push(body);
@@ -200,39 +197,6 @@ fn model(script: &'static [Act]) -> Model {
         }
     });
     Model { port, seen }
-}
-
-/// Drain one request - headers plus the body `Content-Length` names.
-fn read_request(s: &mut std::net::TcpStream) -> String {
-    let mut acc: Vec<u8> = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        match s.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => acc.extend_from_slice(&buf[..n]),
-        }
-        if let Some(head_end) = acc.windows(4).position(|w| w == b"\r\n\r\n") {
-            let have = acc.len() - (head_end + 4);
-            let want = acc[..head_end]
-                .split(|b| *b == b'\n')
-                .find_map(|line| {
-                    let line = String::from_utf8_lossy(line);
-                    let (name, value) = line.split_once(':')?;
-                    name.trim()
-                        .eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())?
-                })
-                .unwrap_or(0);
-            if have >= want {
-                return String::from_utf8_lossy(&acc[head_end + 4..head_end + 4 + want])
-                    .into_owned();
-            }
-        }
-        if acc.len() > (1 << 22) {
-            break;
-        }
-    }
-    String::new()
 }
 
 /// A scratch config home for this process, so no scenario can read or write the operator's

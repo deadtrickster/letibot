@@ -1,7 +1,7 @@
 //! A follow-up the operator typed into a round that then failed is in the retried round.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write;
+use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,6 +14,7 @@ use letibot_sessionlog::registry::Registry;
 
 mod support;
 
+use support::stub::{answer_probe, is_probe, read_request};
 use support::wait::PATIENCE;
 
 const PROMPT: &str = "say hello";
@@ -37,7 +38,12 @@ fn flaky_model(
         let mut n = 0usize;
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
-            let body = read_request(&mut s);
+            let (line, body) = read_request(s.try_clone().expect("clone the socket"));
+            // The daemon's probe of the door is no round: answered, and never one of the bodies.
+            if is_probe(&line, &body) {
+                let _ = answer_probe(s);
+                continue;
+            }
             bodies.lock().unwrap().push(body);
             n += 1;
             if n == 1 {
@@ -71,37 +77,6 @@ fn flaky_model(
         }
     });
     port
-}
-
-fn read_request(s: &mut TcpStream) -> String {
-    let mut acc: Vec<u8> = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        match s.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => acc.extend_from_slice(&buf[..n]),
-        }
-        if let Some(head_end) = acc.windows(4).position(|w| w == b"\r\n\r\n") {
-            let body_have = acc.len() - (head_end + 4);
-            let body_want = acc[..head_end]
-                .split(|b| *b == b'\n')
-                .find_map(|line| {
-                    let line = String::from_utf8_lossy(line);
-                    let (name, value) = line.split_once(':')?;
-                    name.trim()
-                        .eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())?
-                })
-                .unwrap_or(0);
-            if body_have >= body_want {
-                return String::from_utf8_lossy(&acc[head_end + 4..]).into_owned();
-            }
-        }
-        if acc.len() > (1 << 22) {
-            break;
-        }
-    }
-    String::from_utf8_lossy(&acc).into_owned()
 }
 
 #[test]

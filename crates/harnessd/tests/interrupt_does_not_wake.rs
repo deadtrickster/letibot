@@ -19,6 +19,7 @@ use letibot_sessionlog::registry::{Bell, Registry, SessionWiring, Work, WorkOrId
 
 mod support;
 
+use support::stub::{answer_probe, is_probe, read_request};
 // How long the turn runs before the test calls it a hang.
 use support::wait::PATIENCE;
 
@@ -400,7 +401,12 @@ impl Fake {
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let Ok(conn) = conn else { continue };
-                let body = read_request(&conn);
+                let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
+                // The daemon's probe of the door is no round: answered, and never an arrival.
+                if is_probe(&line, &body) {
+                    let _ = answer_probe(conn);
+                    continue;
+                }
                 if tx.send(()).is_err() {
                     return;
                 }
@@ -483,27 +489,6 @@ fn answer(mut conn: TcpStream) -> std::io::Result<()> {
         body.len()
     )?;
     conn.flush()
-}
-
-/// Drain one HTTP request off the socket: headers, then the body `content-length` names.
-fn read_request(stream: &TcpStream) -> String {
-    use std::io::{BufRead, BufReader, Read};
-    let mut reader = BufReader::new(stream.try_clone().expect("clone the socket"));
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line);
-    let mut len = 0usize;
-    loop {
-        let mut head = String::new();
-        if reader.read_line(&mut head).is_err() || head.trim_end().is_empty() {
-            break;
-        }
-        if let Some(v) = head.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap_or(0);
-        }
-    }
-    let mut body = vec![0u8; len];
-    let _ = reader.read_exact(&mut body);
-    String::from_utf8_lossy(&body).into_owned()
 }
 
 /// A directory that removes itself, because a test that leaks a store per run eventually fills the

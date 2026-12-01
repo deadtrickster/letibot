@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 use letibot_sessionlog::client::{ClientError, HeadClient};
 use letibot_sessionlog::protocol::{Caps, NOTE_SESSION_CLOSED, ServerFrame};
 
+mod support;
+
+use support::stub::{answer_probe, is_probe};
+
 /// A fake provider on loopback answering every request with one short message, counting them.
 /// A thread per connection, and a bad connection is skipped: one that stalls or resets must not
 /// stop the requests after it from being served and counted.
@@ -57,6 +61,10 @@ fn answer(mut conn: std::net::TcpStream, seen: &Mutex<usize>) -> std::io::Result
     }
     let mut body = vec![0u8; len];
     reader.read_exact(&mut body)?;
+    // The daemon's probe of the door is no round: answered, and never counted.
+    if is_probe(&line, &String::from_utf8_lossy(&body)) {
+        return answer_probe(conn);
+    }
     *seen.lock().unwrap_or_else(|e| e.into_inner()) += 1;
     let mut sse = String::new();
     for e in [
