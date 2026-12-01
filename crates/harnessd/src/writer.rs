@@ -56,6 +56,52 @@ fn alive(pid: u32) -> bool {
     letibot_tools::exec::procs::read(pid).is_some_and(|p| p.state != 'Z')
 }
 
+/// What the holder of a session is to this process, read once for the two doors that must agree:
+/// the resume door, which must not announce a restore this daemon cannot perform, and [`claim`],
+/// which refuses the open by name.
+#[derive(Debug)]
+pub(crate) enum Held {
+    /// Nobody's, or a holder this process may take over. `expired_before` is the cutoff the store's
+    /// own compare takes, under its transaction, so a holder that beats in between keeps its session.
+    Takeable { expired_before: u64 },
+    /// A live process holds it, and the open is refused naming who.
+    By(SessionWriter),
+}
+
+/// Whether `session_id` is held, by the rule [`claim`] refuses by: the same three arms, read for
+/// the door that answers a head before any open is attempted.
+pub(crate) fn held(store: &Store, session_id: &str) -> Result<Held, String> {
+    let host = crate::mergequeue::lease::this_daemon().host.clone();
+    held_at(
+        store,
+        session_id,
+        &host,
+        letibot_sessionlog::registry::now_ms(),
+    )
+}
+
+fn held_at(store: &Store, session_id: &str, host: &str, now: u64) -> Result<Held, String> {
+    Ok(
+        match store
+            .session_writer(session_id)
+            .map_err(|e| e.to_string())?
+        {
+            None => Held::Takeable { expired_before: 0 },
+            // On this host the pid is the whole fact: alive is never taken over, dead is taken over at
+            // once (`u64::MAX`).
+            Some(h) if h.host == host && alive(h.pid) => Held::By(h),
+            Some(h) if h.host == host => Held::Takeable {
+                expired_before: u64::MAX,
+            },
+            // Another host's claim cannot be asked about its pid, so it expires on the TTL alone.
+            Some(h) if h.heartbeat_ms < now.saturating_sub(TTL_MS) => Held::Takeable {
+                expired_before: now.saturating_sub(TTL_MS),
+            },
+            Some(h) => Held::By(h),
+        },
+    )
+}
+
 /// Claim this session's transcript for the harness about to open it, or refuse naming who
 /// has it. The refusal carries the four facts a person needs: which session, which process
 /// what two writers do to the store, and what to do about it.
@@ -64,14 +110,9 @@ pub fn claim(store: &Store, session_id: &str) -> Result<Claim, String> {
     let now = letibot_sessionlog::registry::now_ms();
     // The cutoff is the caller's judgement and the whole of the liveness rule: 0 is never take
     // this over, `u64::MAX` is every claim is older than this.
-    let expired_before = match store
-        .session_writer(session_id)
-        .map_err(|e| e.to_string())?
-    {
-        None => 0,
-        Some(h) if h.host == host && alive(h.pid) => 0,
-        Some(h) if h.host == host => u64::MAX,
-        Some(_) => now.saturating_sub(TTL_MS),
+    let expired_before = match held_at(store, session_id, &host, now)? {
+        Held::Takeable { expired_before } => expired_before,
+        Held::By(h) => return Err(refusal(session_id, &h, now)),
     };
     let outcome = store
         .claim_session_writer(session_id, &owner, pid, &host, now, expired_before)
@@ -125,4 +166,18 @@ fn human_age(ms: u64) -> String {
         s if s < 60 => format!("{s} s"),
         s => format!("{} min", s / 60),
     }
+}
+
+/// The workspace of the daemon `pid` is, from the runtime records the launchers write beside their
+/// sockets: what a refused resume names as the holder. `None` when no record names the pid - a
+/// one-shot, or a daemon no launcher started - and the sentence then names the process alone.
+pub(crate) fn daemon_workspace(pid: u32) -> Option<String> {
+    let entries = std::fs::read_dir(letibot_tools::lifecycle::rundir()).ok()?;
+    entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .filter_map(|text| letibot_tools::lifecycle::daemon_record(&text))
+        .find(|(_, at, _)| *at == Some(pid))
+        .map(|(workspace, _, _)| workspace)
 }

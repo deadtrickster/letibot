@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 
-use letibot_sessionlog::registry::Registry;
+use letibot_sessionlog::registry::{Registry, SessionSource};
 use letibot_tokencore::store::Store;
 
 use crate::config::Config;
 use crate::harness::Parts;
-use crate::sessions::Sessions;
+use crate::sessions::{Sessions, StoreSessions};
 
 /// A directory that removes itself.
 struct TempDir(PathBuf);
@@ -120,4 +120,45 @@ fn a_second_session_cannot_write_one_transcript() {
     );
     Sessions::open_first(&parts, cfg.clone(), a_daemon(&cfg))
         .expect("a restart opens the session it left");
+}
+
+/// The resume door's question, answered from the writer row: a session a live process holds is
+/// named as held - here by the first `Sessions`, standing where another daemon would - and the
+/// claim gone, nobody holds it. The door reads this before it announces a restore; the open
+/// refuses the same session by the same rule (`writer::held`), so the two cannot disagree.
+#[test]
+fn the_resume_door_is_told_who_holds_a_session_by_the_rule_the_open_refuses_by() {
+    let dir = TempDir::new("holder");
+    let db = dir.0.join("sessions.db");
+    let cfg = a_daemon_on(&dir.0, &db);
+    let source = StoreSessions::open(&cfg).expect("the source opens the store");
+    assert!(
+        source.holder_of("s-contended").is_none(),
+        "nobody holds a session nobody opened"
+    );
+
+    // A claim taken the way a daemon takes one, without the vocabulary the harness needs: the
+    // row is the whole of the fact the door reads.
+    let store = Store::open(&db).expect("the store opens");
+    store
+        .claim_session_writer(
+            "s-contended",
+            "elsewhere/1/1",
+            std::process::id(),
+            &crate::mergequeue::lease::this_daemon().host,
+            1_000,
+            0,
+        )
+        .expect("the claim writes");
+    let holder = source
+        .holder_of("s-contended")
+        .expect("a live process holds it");
+    assert_eq!(holder.pid, std::process::id(), "the holder by pid");
+    assert_eq!(holder.host, crate::mergequeue::lease::this_daemon().host);
+
+    // The claim given back: the same question answers nobody, and a resume is the ordinary one.
+    store
+        .release_session_writer("s-contended", "elsewhere/1/1")
+        .expect("the claim is released");
+    assert!(source.holder_of("s-contended").is_none(), "released");
 }

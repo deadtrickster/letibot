@@ -1628,49 +1628,65 @@ pub fn serve_conn_on(
                             expected_seq: 0,
                             actual_seq: seat.hub.head_seq(),
                         },
-                        Some(brief) => {
-                            // The session's own wiring, from the store and not from this connection: a resumed
-                            // conversation belongs to the workspace it was held in.
-                            let parent = registry.parent_for(
-                                &session_id,
-                                None,
-                                brief.parent_session_id.as_deref(),
-                            );
-                            // Who it is for, from its own row: a session resumed after a restart comes back
-                            // knowing whether a package or a one-shot made it.
-                            match registry.create_as(
-                                &session_id,
-                                &brief.title,
-                                brief.wiring,
-                                parent,
-                                brief.origin,
-                            ) {
-                                Ok(hub) => {
-                                    // THE RESTORE IS ANNOUNCED HERE, BEFORE IT CAN START: a session is registered
-                                    // when a head asks for it and opened later, so the wait has to be visible.
-                                    if brief.items > 0 {
-                                        hub.publish(SessionEvent::Filling {
-                                            what: crate::RESTORING_ROWS.into(),
-                                            unit: "rows".into(),
-                                            done: 0,
-                                            total: brief.items as u64,
-                                        });
+                        Some(brief) => match registry.holder_of(&session_id) {
+                            // ANOTHER LIVE PROCESS HOLDS IT: this daemon cannot write it, and a hub made here
+                            // would announce a restore the worker refuses a moment later - a wait with no
+                            // end. Refused at the door, naming the holder: nothing is registered, nothing
+                            // is announced.
+                            Some(holder) => ServerFrame::Rejected {
+                                client_request_id,
+                                reason: crate::registry::held_elsewhere(
+                                    &session_id,
+                                    &brief.title,
+                                    &holder,
+                                ),
+                                expected_seq: 0,
+                                actual_seq: seat.hub.head_seq(),
+                            },
+                            None => {
+                                // The session's own wiring, from the store and not from this connection: a resumed
+                                // conversation belongs to the workspace it was held in.
+                                let parent = registry.parent_for(
+                                    &session_id,
+                                    None,
+                                    brief.parent_session_id.as_deref(),
+                                );
+                                // Who it is for, from its own row: a session resumed after a restart comes back
+                                // knowing whether a package or a one-shot made it.
+                                match registry.create_as(
+                                    &session_id,
+                                    &brief.title,
+                                    brief.wiring,
+                                    parent,
+                                    brief.origin,
+                                ) {
+                                    Ok(hub) => {
+                                        // THE RESTORE IS ANNOUNCED HERE, BEFORE IT CAN START: a session is registered
+                                        // when a head asks for it and opened later, so the wait has to be visible.
+                                        if brief.items > 0 {
+                                            hub.publish(SessionEvent::Filling {
+                                                what: crate::RESTORING_ROWS.into(),
+                                                unit: "rows".into(),
+                                                done: 0,
+                                                total: brief.items as u64,
+                                            });
+                                        }
+                                        ServerFrame::Sessions {
+                                            sessions: registry.list(),
+                                            current: seat.hub.session_id(),
+                                            created: Some(session_id),
+                                            archived: registry.list_archived(),
+                                        }
                                     }
-                                    ServerFrame::Sessions {
-                                        sessions: registry.list(),
-                                        current: seat.hub.session_id(),
-                                        created: Some(session_id),
-                                        archived: registry.list_archived(),
-                                    }
+                                    Err(e) => ServerFrame::Rejected {
+                                        client_request_id,
+                                        reason: e.to_string(),
+                                        expected_seq: 0,
+                                        actual_seq: seat.hub.head_seq(),
+                                    },
                                 }
-                                Err(e) => ServerFrame::Rejected {
-                                    client_request_id,
-                                    reason: e.to_string(),
-                                    expected_seq: 0,
-                                    actual_seq: seat.hub.head_seq(),
-                                },
                             }
-                        }
+                        },
                     }
                 };
                 writer.lock().unwrap().write(&f)?;

@@ -8,9 +8,11 @@ use std::time::{Duration, Instant};
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::hub::CommandKind;
 use letibot_sessionlog::protocol::{
-    Caps, REJECT_NOT_IN_STORE, REJECT_UNKNOWN_SESSION, ServerFrame,
+    Caps, REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, REJECT_UNKNOWN_SESSION, ServerFrame,
 };
-use letibot_sessionlog::registry::{Registry, SessionSource, SessionWiring, StoredBrief, Work};
+use letibot_sessionlog::registry::{
+    Registry, SessionHolder, SessionSource, SessionWiring, StoredBrief, Work,
+};
 use letibot_sessionlog::server::{ServerHandle, serve_registry};
 
 fn socket_path(tag: &str) -> std::path::PathBuf {
@@ -54,12 +56,29 @@ impl SessionSource for Disk {
     }
 }
 
-fn start(tag: &str) -> (Arc<Registry>, ServerHandle) {
-    let r = Registry::new();
-    r.create("live", "", wiring("/home/dead")).unwrap();
-    // Both of them: a live session has a store row too, which is what makes a
-    // rename of the one you are in durable. Only `s-old` lacks a hub.
-    r.set_source(Arc::new(Disk(Mutex::new(vec![
+/// The same disk, with `held` holding one session open in another process: what the store's
+/// writer row says to a daemon asked to resume it.
+struct HeldDisk {
+    disk: Disk,
+    held: SessionHolder,
+}
+
+impl SessionSource for HeldDisk {
+    fn list(&self) -> Vec<StoredBrief> {
+        self.disk.list()
+    }
+    fn set_title(&self, session_id: &str, title: &str) -> Result<(), String> {
+        self.disk.set_title(session_id, title)
+    }
+    fn holder_of(&self, session_id: &str) -> Option<SessionHolder> {
+        (session_id == "s-old").then(|| self.held.clone())
+    }
+}
+
+/// Both of them: a live session has a store row too, which is what makes a rename of the one you
+/// are in durable. Only `s-old` lacks a hub.
+fn rows() -> Vec<StoredBrief> {
+    vec![
         StoredBrief {
             session_id: "live".into(),
             title: String::new(),
@@ -96,7 +115,13 @@ fn start(tag: &str) -> (Arc<Registry>, ServerHandle) {
             origin: letibot_sessionlog::SessionOrigin::Operator,
             forked_from: None,
         },
-    ]))));
+    ]
+}
+
+fn start(tag: &str) -> (Arc<Registry>, ServerHandle) {
+    let r = Registry::new();
+    r.create("live", "", wiring("/home/dead")).unwrap();
+    r.set_source(Arc::new(Disk(Mutex::new(rows()))));
     let h = serve_registry(r.clone(), socket_path(tag)).expect("bind");
     (r, h)
 }
@@ -250,6 +275,86 @@ fn an_id_nobody_has_heard_of_is_refused_differently_from_one_that_is_merely_not_
     let _ = client.detach();
     drop(client);
     let _ = pumping.join();
+}
+
+/// A session another live process holds is refused at the door, naming the holder and the way in:
+/// no hub is made for it here and no restore is announced, so no head can be seated on a wait
+/// that will never end. The holder gone, the same resume goes through.
+#[test]
+fn a_session_another_daemon_holds_is_refused_at_the_door_naming_the_holder() {
+    let r = Registry::new();
+    r.create("live", "", wiring("/home/dead")).unwrap();
+    r.set_source(Arc::new(HeldDisk {
+        disk: Disk(Mutex::new(rows())),
+        held: SessionHolder {
+            pid: 4242,
+            host: "lab2x1".into(),
+            workspace: Some("/home/dead/Projects/rano".into()),
+        },
+    }));
+    let server = serve_registry(r.clone(), socket_path("held")).expect("bind");
+    let (mut client, _hello, reader) =
+        HeadClient::attach(server.path(), "live", 0, "tui", "dead", Caps::default()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pumping = std::thread::spawn(move || pump(reader, tx));
+
+    client.resume_session("s-old").unwrap();
+    let f = until(&rx, |f| matches!(f, ServerFrame::Rejected { .. }));
+    let ServerFrame::Rejected { reason, .. } = f else {
+        unreachable!()
+    };
+    assert!(
+        reason.starts_with(REJECT_HELD_ELSEWHERE),
+        "the code leads, so a head that reads the state and not the words is still answered: {reason}"
+    );
+    assert!(
+        reason.contains("/home/dead/Projects/rano (pid 4242, on lab2x1) holds session s-old open"),
+        "the holder's daemon by its folder, and the process: {reason}"
+    );
+    assert!(
+        reason.contains("cd /home/dead/Projects/rano && letibot --session"),
+        "and the way in, spelled as the fleet spells it: {reason}"
+    );
+    assert!(
+        r.get("s-old").is_none(),
+        "nothing was registered for it here: a hub would be a session the daemon lists as live and cannot serve"
+    );
+
+    // The holder gone: the same resume is the ordinary one.
+    r.set_source(Arc::new(Disk(Mutex::new(rows()))));
+    client.resume_session("s-old").unwrap();
+    let f = until(&rx, |f| matches!(f, ServerFrame::Sessions { .. }));
+    let ServerFrame::Sessions { created, .. } = f else {
+        unreachable!()
+    };
+    assert_eq!(
+        created.as_deref(),
+        Some("s-old"),
+        "resumed once nobody holds it"
+    );
+
+    let _ = client.detach();
+    drop(client);
+    let _ = pumping.join();
+}
+
+/// A holder no runtime record names a folder for is still named: the pid and the host, and the
+/// verb without a `cd` - a sentence that invented a folder would send the operator to the wrong
+/// daemon.
+#[test]
+fn a_holder_without_a_record_is_named_by_its_process_and_no_folder_is_invented() {
+    let said = letibot_sessionlog::registry::held_elsewhere(
+        "s-x",
+        "",
+        &SessionHolder {
+            pid: 7,
+            host: "this box".into(),
+            workspace: None,
+        },
+    );
+    assert!(said.contains("pid 7 on this box"), "{said}");
+    assert!(said.contains("letibot --session s-x"), "{said}");
+    assert!(!said.contains("cd "), "no folder to cd to: {said}");
 }
 
 #[test]

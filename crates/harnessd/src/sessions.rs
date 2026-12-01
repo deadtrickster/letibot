@@ -2211,6 +2211,14 @@ impl<'a> Sessions<'a> {
             Err(e) => {
                 if let Some(hub) = &hub {
                     hub.warn("resume_failed", e.to_string());
+                    // And the restore the resume door announced is over: a fill nothing will end
+                    // is a bar on every later attach promising rows that are not coming.
+                    hub.publish(letibot_sessionlog::SessionEvent::Filling {
+                        what: letibot_sessionlog::RESTORING_ROWS.into(),
+                        unit: "rows".into(),
+                        done: 0,
+                        total: 0,
+                    });
                 }
                 Err(e)
             }
@@ -5727,6 +5735,24 @@ impl SessionSource for StoreSessions {
         let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
         g.rename_unique(session_id, title)
             .map_err(|e| e.to_string())
+    }
+
+    /// Who holds the session's transcript open elsewhere, by the rule the open refuses it by
+    /// (`writer::held`): the resume door asks before it announces a restore. The record lookup is
+    /// outside the store's lock - the one connection every store call queues on.
+    fn holder_of(&self, session_id: &str) -> Option<letibot_sessionlog::registry::SessionHolder> {
+        let held = {
+            let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            crate::writer::held(&g, session_id).ok()?
+        };
+        match held {
+            crate::writer::Held::By(h) => Some(letibot_sessionlog::registry::SessionHolder {
+                pid: h.pid,
+                host: h.host,
+                workspace: crate::writer::daemon_workspace(h.pid),
+            }),
+            crate::writer::Held::Takeable { .. } => None,
+        }
     }
 
     /// The name rule, asked before a new session has a row: an address for a name or another live
