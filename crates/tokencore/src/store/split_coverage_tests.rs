@@ -188,6 +188,7 @@ const EXERCISED: &[&str] = &[
     "open_intents",
     "intents_of",
     "drop_open_intents",
+    "close_intents",
     "deliver_intents",
     "prune_intents",
     "item_count",
@@ -753,9 +754,8 @@ fn every_project_method_runs_on_a_split_set() {
     let r3 = ledger.append("it-3", &[13]).unwrap().clone();
     s.append_items_delivering("t1", 3, [(&c, &r3, &[13u32][..])], None, &[(3, put.id)], 2)
         .unwrap();
-    assert_eq!(
-        s.intents_of("s1").unwrap()[0].delivered_ms,
-        Some(2),
+    assert!(
+        s.intents_of("s1").unwrap()[0].delivered(),
         "the mark rode the commit that stored its row"
     );
     assert!(
@@ -772,7 +772,15 @@ fn every_project_method_runs_on_a_split_set() {
         1
     );
     assert_eq!(s.deliver_intents(&[put.id], 5).unwrap(), 0);
-    assert_eq!(s.prune_intents("s1", 10).unwrap(), 2);
+    let third = s
+        .put_intent(&intent(IntentKind::Message, ""), Join::Coalesce, 5)
+        .unwrap();
+    assert_eq!(
+        s.close_intents(&[third.id, put.id], "called off", 6)
+            .unwrap(),
+        1
+    );
+    assert_eq!(s.prune_intents("s1", 10).unwrap(), 3);
     assert_eq!(s.item_count("t1").unwrap(), 4);
     drop((s, other));
     let _ = std::fs::remove_dir_all(&dir);
