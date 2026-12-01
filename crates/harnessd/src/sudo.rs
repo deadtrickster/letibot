@@ -23,6 +23,13 @@ fn real_sudo() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+fn real_ssh() -> Option<PathBuf> {
+    ["/usr/bin/ssh", "/bin/ssh", "/usr/local/bin/ssh"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+}
+
 /// The shim directory: `$XDG_RUNTIME_DIR/letibot/shims`, or `letibot-shims`
 /// under the temp dir.
 fn shim_dir() -> PathBuf {
@@ -60,6 +67,19 @@ pub fn install() -> Result<Plumbing, String> {
     std::fs::create_dir_all(&shims).map_err(|e| format!("{}: {e}", shims.display()))?;
     write_shim(&shims.join("sudo"), &sudo)?;
     write_secret_shim(&shims.join("secret"), &secret)?;
+    if let Some(real) = real_ssh() {
+        let (config, names) = letibot_tools::remote::client_config(
+            &letibot_tools::remote::Hosts::load(),
+            &letibot_tools::remote::Paths::from_env(),
+        );
+        let file = shims.join("ssh_config");
+        if std::fs::read_to_string(&file).ok().as_deref() != Some(config.as_str()) {
+            let tmp = file.with_extension("tmp");
+            std::fs::write(&tmp, &config).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        write_ssh_shim(&shims.join("ssh"), &real, &file, &names)?;
+    }
     Ok(Plumbing {
         askpass,
         secret,
@@ -97,6 +117,26 @@ fn write_shim(path: &Path, real: &Path) -> Result<(), String> {
          exec {real} -A \"$@\"\n",
         real = real.display()
     );
+    write_if_changed(path, &body)
+}
+
+/// `ssh` to a host from `hosts.toml` connects with its declared key and letibot's known-hosts
+/// file, without the operator's `~/.ssh`. Any other destination, git's included, is plain ssh.
+fn write_ssh_shim(path: &Path, real: &Path, config: &Path, names: &[String]) -> Result<(), String> {
+    let mut body = String::from(
+        "#!/bin/sh\n# letibot: a host from hosts.toml connects with its declared key.\n",
+    );
+    if !names.is_empty() {
+        body.push_str(&format!(
+            "for a in \"$@\"; do\n\
+             \x20 case \"${{a#*@}}\" in {}) exec {real} -F \"{config}\" \"$@\" ;; esac\n\
+             done\n",
+            names.join("|"),
+            real = real.display(),
+            config = config.display()
+        ));
+    }
+    body.push_str(&format!("exec {} \"$@\"\n", real.display()));
     write_if_changed(path, &body)
 }
 
@@ -173,5 +213,66 @@ mod tests {
         // Idempotent: a second write changes nothing.
         write_shim(&shim, &fake).unwrap();
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ssh_to_a_declared_host_reads_letibot_config_and_anything_else_is_plain() {
+        let d = std::env::temp_dir().join(format!("letibot-ssh-shim-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let fake = d.join("real-ssh");
+        letibot_tools::testing::write_stub(&fake, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
+        let shim = d.join("ssh");
+        let cfg = d.join("ssh_config");
+        write_ssh_shim(&shim, &fake, &cfg, &["lab2x1".into(), "10.0.0.5".into()]).unwrap();
+        let said = |args: &[&str]| {
+            String::from_utf8_lossy(&run(&shim, args).stdout)
+                .trim()
+                .to_string()
+        };
+        let f = format!("-F {} ", cfg.display());
+        assert_eq!(said(&["lab2x1", "true"]), format!("{f}lab2x1 true"));
+        assert_eq!(
+            said(&["-o", "BatchMode=yes", "dead@lab2x1"]),
+            format!("{f}-o BatchMode=yes dead@lab2x1")
+        );
+        assert_eq!(said(&["10.0.0.5"]), format!("{f}10.0.0.5"));
+        assert_eq!(
+            said(&["git@github.com", "git-upload-pack"]),
+            "git@github.com git-upload-pack"
+        );
+        assert_eq!(said(&["lab2x1x"]), "lab2x1x");
+        write_ssh_shim(&shim, &fake, &cfg, &[]).unwrap();
+        assert_eq!(said(&["lab2x1"]), "lab2x1");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_client_config_names_each_host_with_a_key_and_skips_one_without() {
+        use letibot_tools::remote::{Hosts, Paths, client_config};
+        let home = std::env::temp_dir().join(format!("letibot-ssh-cfg-{}", std::process::id()));
+        let paths = Paths::in_home(&home);
+        std::fs::create_dir_all(paths.keys()).unwrap();
+        std::fs::write(paths.default_key("lab2x1"), "k").unwrap();
+        let file = home.join("hosts.toml");
+        std::fs::write(
+            &file,
+            "[host.lab2x1]\nuser = \"dead\"\nroot = \"/build\"\n\
+             [host.gone]\nhostname = \"10.0.0.9\"\nroot = \"/build\"\n",
+        )
+        .unwrap();
+        let (text, names) = client_config(&Hosts::load_from(&file), &paths);
+        assert_eq!(names, vec!["lab2x1".to_string()]);
+        assert!(
+            text.starts_with("Host lab2x1\n  HostName lab2x1\n  User dead\n"),
+            "{text}"
+        );
+        let key = paths.default_key("lab2x1");
+        assert!(
+            text.contains(&format!("IdentityFile \"{}\"", key.display())),
+            "{text}"
+        );
+        assert!(text.contains("StrictHostKeyChecking yes"), "{text}");
+        assert!(!text.contains("10.0.0.9"), "{text}");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

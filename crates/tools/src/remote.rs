@@ -798,6 +798,60 @@ pub fn flags(key: &Path, control: &Path, paths: &Paths) -> Vec<String> {
     v
 }
 
+/// An ssh client config for a session's own `ssh`, one `Host` block per declared host, with the
+/// same files and refusals as [`flags`]. Returns the config and the names it answers to; a host
+/// whose key is refused or whose name a shell pattern cannot carry is left out.
+pub fn client_config(hosts: &Hosts, paths: &Paths) -> (String, Vec<String>) {
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+    };
+    let mut text = String::new();
+    let mut names: Vec<String> = Vec::new();
+    for name in hosts.names() {
+        let Some(h) = hosts.get(&name) else { continue };
+        let Ok(key) = identity_for(&name, h.key.as_deref(), paths) else {
+            continue;
+        };
+        if !plain(&name) || !plain(&h.hostname) {
+            continue;
+        }
+        let mut pats = vec![name.clone()];
+        if h.hostname != name {
+            pats.push(h.hostname.clone());
+        }
+        text.push_str(&format!("Host {}\n", pats.join(" ")));
+        text.push_str(&format!("  HostName {}\n", h.hostname));
+        if let Some(u) = &h.user {
+            text.push_str(&format!("  User {u}\n"));
+        }
+        for (k, v) in [
+            ("IdentityFile", format!("\"{}\"", key.display())),
+            ("IdentitiesOnly", "yes".into()),
+            ("IdentityAgent", "none".into()),
+            (
+                "UserKnownHostsFile",
+                format!("\"{}\"", paths.known_hosts().display()),
+            ),
+            ("GlobalKnownHostsFile", "/dev/null".into()),
+            ("StrictHostKeyChecking", "yes".into()),
+            ("BatchMode", "yes".into()),
+            ("ConnectTimeout", "20".into()),
+            ("ServerAliveInterval", "5".into()),
+            ("ServerAliveCountMax", "3".into()),
+        ] {
+            text.push_str(&format!("  {k} {v}\n"));
+        }
+        for p in pats {
+            if !names.contains(&p) {
+                names.push(p);
+            }
+        }
+    }
+    (text, names)
+}
+
 /// The askpass pairs as one `env` prefix: every value quoted once, because a path with a space
 /// in it is a path that would otherwise split the far side's command into two words.
 fn askpass_env(forward: &AskpassForward) -> String {
