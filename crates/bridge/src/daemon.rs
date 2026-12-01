@@ -160,6 +160,8 @@ fn write_record(d: &Daemon, pid: u32, model: Option<&str>) -> std::io::Result<Pa
         Some(m) => match letibot_harnessd::slash::model_named(m, None) {
             letibot_harnessd::slash::Named::Door { name, model, .. } => format!("{name}/{model}"),
             letibot_harnessd::slash::Named::Unknown { .. } => m.to_string(),
+            // No one answer: the record says what the caller wrote, as an unknown pair does.
+            letibot_harnessd::slash::Named::Ambiguous { .. } => m.to_string(),
             letibot_harnessd::slash::Named::Local(_) => String::new(),
         },
         None => String::new(),
@@ -387,6 +389,12 @@ fn daemon_args(
             letibot_harnessd::slash::Named::Local(alias) => {
                 args.push("--model".into());
                 args.push(alias);
+            }
+            // Refused by `leticode_start` before a daemon is ever started; said as the local
+            // binding it has always been, rather than this bridge picking one of the addresses.
+            letibot_harnessd::slash::Named::Ambiguous { model, .. } => {
+                args.push("--model".into());
+                args.push(model);
             }
         }
     }
