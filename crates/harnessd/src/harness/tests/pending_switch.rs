@@ -220,7 +220,7 @@ fn the_daemons_open_brings_back_the_switch_that_waited() {
     registry
         .create(cfg.session_id.clone(), "", crate::Sessions::wiring(&cfg))
         .expect("a fresh registry has no session by that name");
-    let mut sessions = crate::Sessions::open_first(&parts, cfg.clone(), registry.clone())
+    let sessions = crate::Sessions::open_first(&parts, cfg.clone(), registry.clone())
         .expect("the session opens");
     let h = sessions
         .harness_of(&cfg.session_id)
