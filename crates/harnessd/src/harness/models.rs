@@ -37,12 +37,10 @@ pub(crate) fn superseded(name: &str) -> String {
 /// A switch waiting for the turn in flight to end: recorded, said, and applied where the prompt span closes. A switch
 /// taken inside a failing round re-issues that round on the new model carrying the rest of the old one's turn, which
 /// the new model refuses, and a model's first request must follow a user message.
-///
-/// Durable: the same switch is a `model_switch` intent in the store, so a daemon that dies before the turn ends
-/// leaves it for the next one ([`Harness::restore_pending_switch`]). `None` without a store, or when the store
-/// refused the row - said, and the switch still waits in memory as it did before any of it was kept.
 pub(crate) struct PendingSwitch {
-    /// The `pending_intent` row this switch is, when one was written.
+    /// The `pending_intent` row this switch is, when one was written: what a daemon that dies
+    /// before the turn ends leaves for the next one (`restore_pending_switch`). `None` without a
+    /// store or when the row was refused - the switch still waits in memory as it always did.
     id: Option<i64>,
     /// The argument [`Harness::set_provider`] will be given when the turn ends: `Some` is a
     /// metered provider, `None` the daemon's own server.
@@ -636,10 +634,8 @@ impl Harness {
     }
 
     /// Record a switch for the end of this turn and say so: the sentence is both the return value and a
-    /// `model_switch_pending` warning, so a head that did not type it has it on the status line. The provider is not
-    /// built here, since building it would either refuse a request the turn cannot act on or build it twice.
-    /// Durable first: the store's open `model_switch` row is what the next daemon finds if this one dies
-    /// before the turn ends, and a switch it replaces is named.
+    /// `model_switch_pending` warning, so a head that did not type it has it on the status line. Durable
+    /// first (`keep_the_switch`), and a switch it replaces is named.
     pub(crate) fn pend_switch(
         &mut self,
         choice: Option<crate::config::ProviderConfig>,
@@ -723,10 +719,8 @@ impl Harness {
     }
 
     /// A restart brings back a switch that waited for a turn which died with the daemon: the store's
-    /// open `model_switch` row, into the field and onto the status line. Nothing is in flight now, so
-    /// the next turn's START is the boundary it applies at ([`Harness::apply_a_switch_that_waited`]).
-    /// A row naming the model the session is already on was carried out by a daemon that died before
-    /// it could mark it, and is marked here.
+    /// open `model_switch` row, into the field and onto the status line - applied at the next turn's
+    /// start (`apply_a_switch_that_waited`), or marked if the session is already on its model.
     pub(crate) fn restore_pending_switch(&mut self) {
         let Some(store) = self.store.as_ref() else {
             return;

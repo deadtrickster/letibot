@@ -90,8 +90,7 @@ fn agent_text(item: &TranscriptItem) -> Option<String> {
 
 /// Which rows of this session deliver which pending intents. Two ways in, because a row reaches
 /// the transcript by two doors: the harness appends its own rows and knows their index, and the
-/// engine appends what a running turn's steering took, whose index nobody knows when the message
-/// is taken - that one is claimed by its words.
+/// engine appends what steering took, whose index nobody knows then - claimed by its words.
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
     /// `(row index, ids)`: a row the harness appends, by its index in the session.
