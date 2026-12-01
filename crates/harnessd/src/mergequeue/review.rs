@@ -17,6 +17,7 @@ use letibot_tools::gatekeeper::{Decision, Door, ReviewRequest};
 use super::capacity;
 use super::gate::now_ms;
 use super::git;
+use super::model_limit;
 use super::notices;
 use super::serve::MAX_REVIEW_ATTEMPTS;
 use super::settings::{QueueSettings, RedTarget};
@@ -203,6 +204,7 @@ impl Pool<'_> {
             if t.to_state == "waiting" && from == "reviewing" {
                 if !t.why.starts_with(capacity::WAITING_FOR_SLOT)
                     && !t.why.starts_with(WAITING_FOR_TREE)
+                    && !t.why.starts_with(model_limit::WAITING_FOR_LIMIT)
                 {
                     earlier.push(t.why.clone());
                 }
@@ -348,6 +350,36 @@ impl Pool<'_> {
                 self.attempt_failed(r, said)
             }
         }
+    }
+
+    /// The reviewer's model refused with a limit that has a reset: not an attempt, and not a block
+    /// - the branch was never judged, and the clock that lifts it is the provider's. The row waits
+    /// to the reset (bounded), keeps naming the child, and is re-asked by the pass in [`super::serve`].
+    fn wait_for_limit(
+        &self,
+        r: &ReviewRow,
+        limit: &model_limit::ModelLimit,
+    ) -> Result<bool, StoreError> {
+        let now = now_ms();
+        let reset = crate::harness::limit::clock_words_from(now, limit.reset_ms);
+        let said = notices::limit_wait(r, &limit.model, &reset);
+        let ok = self.mv(
+            r,
+            ReviewState::Waiting,
+            Move::new(self.me, said.clone())
+                .owned_by(self.me)
+                .set("owner", "")
+                .set("failure", said)
+                .set("deadline_ms", now + limit.hold_ms(now)),
+        )?;
+        if ok {
+            self.raise(
+                &r.repository,
+                "queue_reviewer_limited",
+                notices::reviewer_limited(r, &limit.model, &reset),
+            );
+        }
+        Ok(ok)
     }
 
     /// The reviewer's tree could not be MADE - the clone failed, or the finished clone could
@@ -640,7 +672,20 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
                             p.wait_for_slot(&r, &cap)?;
                         }
                         None => {
-                            p.attempt_failed(&r, format!("the reviewer `{child}` failed: {why}"))?;
+                            // A model that refused with a limit and a named reset is a wait too:
+                            // nothing was judged, and three refusals would block a branch nobody
+                            // looked at. The child's own row says so - see [`model_limit`].
+                            match model_limit::the_reviewers_limit(p.store, &child, now_ms()) {
+                                Some(limit) => {
+                                    p.wait_for_limit(&r, &limit)?;
+                                }
+                                None => {
+                                    p.attempt_failed(
+                                        &r,
+                                        format!("the reviewer `{child}` failed: {why}"),
+                                    )?;
+                                }
+                            }
                         }
                     },
                 }
@@ -1697,6 +1742,9 @@ mod tests;
 
 #[cfg(test)]
 mod capacity_tests;
+
+#[cfg(test)]
+mod limit_tests;
 
 #[cfg(test)]
 mod claude_tests;

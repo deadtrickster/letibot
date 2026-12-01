@@ -559,6 +559,16 @@ impl Harness {
             },
             emergency,
         ));
+        // And what became of a branch this session owns: every move of its row, once each. The
+        // queue's rows are a head's live state and a model reads none of them, so this is the
+        // author's only voice - the third queue door, beside `queue_notices` and the emergency.
+        let lifecycle = self.review_lifecycle_notices();
+        notices.extend(self.say_all(
+            &Facts::MergeQueue {
+                rows: lifecycle.len(),
+            },
+            lifecycle,
+        ));
         // And what a shadow turn_end verdict decided: its templated reminder, or the held regex nudge.
         let shadow = self.shadow_notices();
         notices.extend(self.say_all(&Facts::Steer, shadow));

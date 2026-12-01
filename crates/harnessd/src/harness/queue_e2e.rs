@@ -1955,3 +1955,191 @@ fn the_launcher_flag_reaches_the_store_before_the_first_queue_pass() {
     assert_eq!(told.len(), 1, "{told:#?}");
     assert!(told[0].contains(&a), "{}", told[0]);
 }
+
+// ===== What the author of a branch is told about its row =====
+
+/// The author of a branch hears what became of it, once each: the queue took it, a reviewer is on
+/// it, the gate is running it, and it landed. Two passes of the door say one state once, and the
+/// verdict is NOT repeated here - a verdict has its own door to the session that made the branch.
+#[test]
+fn the_author_of_a_branch_is_told_what_became_of_it_once_per_move() {
+    let Some(f) = Fixture::new("lifecycle-once") else {
+        return;
+    };
+    let t0 = crate::mergequeue::gate::now_ms();
+    let s = f.store();
+    s.enqueue_review(
+        &NewReview {
+            id: "r-life".into(),
+            repository: "/the/repository".into(),
+            target: "main".into(),
+            kind: ReviewKind::Branch,
+            session_id: "s-parent".into(),
+            branch: "agent/life".into(),
+            worktree: None,
+            base_sha: "base".into(),
+            head_sha: "head".into(),
+            brief: "the ask".into(),
+            priority: MergePriority::Subagent,
+            fixes: None,
+            evidence: String::new(),
+        },
+        "test",
+        t0,
+    )
+    .unwrap();
+    assert!(
+        s.move_review(
+            "r-life",
+            ReviewState::Waiting,
+            ReviewState::Reviewing,
+            &Move::new("queue", "claimed for review at head by test"),
+            t0 + 1,
+        )
+        .unwrap()
+    );
+    assert!(
+        s.approve_review(
+            "r-life",
+            &Approval {
+                expect: ReviewState::Reviewing,
+                expect_owner: None,
+                reviewed_sha: "head".into(),
+                by: "reviewer:sub-1".into(),
+                reasons: vec!["fine".into()],
+                files: vec![],
+                commands: vec![],
+                why: "accepted".into(),
+                merge_id: "m-life".into(),
+            },
+            t0 + 2,
+        )
+        .unwrap()
+    );
+    for (from, to, why) in [
+        (
+            MergeState::Queued,
+            MergeState::Gating,
+            "the gate is running",
+        ),
+        (
+            MergeState::Gating,
+            MergeState::Landed,
+            "landed at deadbeef on `main`",
+        ),
+    ] {
+        assert!(
+            s.move_merge("m-life", from, to, &Move::new("queue", why), t0 + 3)
+                .unwrap()
+        );
+    }
+    let mut sessions = Sessions::open_first(&f.parts, f.cfg.clone(), f.registry.clone())
+        .expect("the session opens");
+    let project = sessions.held("s-parent").expect("the project's session");
+    let said = project.review_lifecycle_notices();
+    assert_eq!(said.len(), 4, "took, started, gated, landed: {said:#?}");
+    for part in [
+        "took `agent/life` for review",
+        "a reviewer is on `agent/life` now",
+        "the gate is running `agent/life`",
+        "`agent/life` landed",
+    ] {
+        assert!(said.iter().any(|t| t.contains(part)), "`{part}`: {said:#?}");
+    }
+    assert!(
+        said.iter().all(|t| !t.contains("approved")),
+        "a verdict is said by the verdict's own door: {said:#?}"
+    );
+    assert!(
+        project.review_lifecycle_notices().is_empty(),
+        "said ONCE, whatever the pass count"
+    );
+}
+
+/// A branch held by its reviewer's model limit is told to its author in the queue's own words, and
+/// the review that starts when the limit lifts says the two are one story. The key is the MOVE, so
+/// a second `reviewing` is news again - a state already said is not the same move twice.
+#[test]
+fn a_limit_wait_and_the_review_that_follows_are_told_once_each() {
+    use crate::mergequeue::notices;
+    let Some(f) = Fixture::new("lifecycle-limit") else {
+        return;
+    };
+    let t0 = crate::mergequeue::gate::now_ms();
+    let s = f.store();
+    s.enqueue_review(
+        &NewReview {
+            id: "r-lim".into(),
+            repository: "/the/repository".into(),
+            target: "main".into(),
+            kind: ReviewKind::Branch,
+            session_id: "s-parent".into(),
+            branch: "agent/lim".into(),
+            worktree: None,
+            base_sha: "base".into(),
+            head_sha: "head".into(),
+            brief: "the ask".into(),
+            priority: MergePriority::Subagent,
+            fixes: None,
+            evidence: String::new(),
+        },
+        "test",
+        t0,
+    )
+    .unwrap();
+    let r = s.review_row("r-lim").unwrap().unwrap();
+    let limited = notices::limit_wait(&r, "glm-coding/glm-5.3", "22:36:16 UTC");
+    let lifted = notices::limit_lifted(&r, Some("glm-coding/glm-5.3"));
+    for (from, to, why) in [
+        (
+            ReviewState::Waiting,
+            ReviewState::Reviewing,
+            "claimed for review at head by test",
+        ),
+        (
+            ReviewState::Reviewing,
+            ReviewState::Waiting,
+            limited.as_str(),
+        ),
+        (ReviewState::Waiting, ReviewState::Waiting, lifted.as_str()),
+        (
+            ReviewState::Waiting,
+            ReviewState::Reviewing,
+            "claimed for review at head by test, after waiting",
+        ),
+    ] {
+        assert!(
+            s.move_review("r-lim", from, to, &Move::new("queue", why), t0 + 1)
+                .unwrap()
+        );
+    }
+    let mut sessions = Sessions::open_first(&f.parts, f.cfg.clone(), f.registry.clone())
+        .expect("the session opens");
+    let project = sessions.held("s-parent").expect("the project's session");
+    let said = project.review_lifecycle_notices();
+    // The birth, the first review, the wait, and the review that started when it lifted. The note
+    // written on the waiting row is not a state and is not said.
+    assert_eq!(said.len(), 4, "{said:#?}");
+    assert!(
+        said.iter()
+            .any(|t| t.contains("waiting for a model limit to lift")),
+        "the wait, in the queue's own words: {said:#?}"
+    );
+    assert!(
+        said.iter()
+            .any(|t| t.contains("the usage limit that held it has lifted")),
+        "the second review says what it waited for: {said:#?}"
+    );
+    // The key is the move, not the state: `reviewing` twice is two moves and both are said.
+    assert_eq!(
+        said.iter()
+            .filter(|t| t.contains("a reviewer is on `agent/lim` now"))
+            .count(),
+        2,
+        "{said:#?}"
+    );
+    assert!(
+        project.review_lifecycle_notices().is_empty(),
+        "said ONCE - the key is the transition, not its words"
+    );
+}

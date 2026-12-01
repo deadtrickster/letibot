@@ -651,6 +651,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("free a slot, or raise `vm_slots`"),
     ),
+    // A review waiting for the MODEL it reviews with: the reviewer refused with a usage limit that
+    // has a reset, so the row waits instead of spending an attempt. Said once per wait; the reset
+    // is in the sentence, and the queue re-asks the door until it says it has room.
+    ("queue_reviewer_limited", Class::Routine, Action::Nothing),
     // A claim about the corpus rather than about the session: an operator's own call was
     // admitted and the head that asked went away before reporting what it did. The session is
     // fine, and a claim on the record is not.
@@ -1331,6 +1335,7 @@ pub const STATUS: &[&str] = &[
     "queue_blocked",
     "queue_waiting_for_vm",
     "queue_vm_slots_exhausted",
+    "queue_reviewer_limited",
     "merge_queued",
     "refusal_undelivered",
     "gate_timeout",

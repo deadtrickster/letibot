@@ -822,6 +822,96 @@ pub fn waiting_for_vm(r: &ReviewRow, busy: &str) -> String {
     )
 }
 
+/// `queue_reviewer_limited` (Routine, once per wait): the reviewer's MODEL refused with a usage
+/// limit that has a reset, so the review waits for the door instead of spending an attempt.
+/// `reset` is the instant in a person's words (`22:36:16 UTC`).
+pub fn reviewer_limited(r: &ReviewRow, model: &str, reset: &str) -> String {
+    format!(
+        "the review of `{}` (`{}`) is waiting for `{}`'s usage limit to lift, which the provider \
+         put at {reset}. It is not blocked and no attempt is counted - nothing about the branch \
+         was judged; the queue asks the door whether it has room and starts the review again when \
+         it says so, or at the reset. `/queue restart {}` starts it now.",
+        r.branch, r.id, model, r.id
+    )
+}
+
+/// The `failure` a review waiting for a model limit carries (`review::Pool::wait_for_limit`) - it
+/// LEADS with `model_limit::WAITING_FOR_LIMIT`, which is what `capacity::held_until` holds the row
+/// by and what `Pool::blocked_sentence` passes over rather than counting as an attempt.
+pub fn limit_wait(r: &ReviewRow, model: &str, reset: &str) -> String {
+    format!(
+        "{} for `{}`: `{}` is limited until {reset} - the review waits for the door and is asked \
+         again when it says it has room. No attempt is counted, and nothing about the branch was \
+         judged.",
+        super::model_limit::WAITING_FOR_LIMIT,
+        r.branch,
+        model,
+    )
+}
+
+/// The same wait ending: the door said it has room, or the limit the reviewer's own row wrote has
+/// gone. Said on the row, where the wait was said too - a note, not a new state.
+pub fn limit_lifted(r: &ReviewRow, model: Option<&str>) -> String {
+    match model {
+        Some(m) => format!(
+            "the usage limit on `{m}` has lifted, so the review of `{}` is claimed again - no \
+             attempt was spent waiting for it.",
+            r.branch
+        ),
+        None => format!(
+            "the review of `{}` is claimed again: the limit its reviewer died under has lifted, \
+             and no attempt was spent waiting for it.",
+            r.branch
+        ),
+    }
+}
+
+/// What one move of a row says to the session that owns the branch - the model-facing half of a
+/// history a head draws and a model reads none of. `None` for a move that is not news to an author:
+/// a verdict has its own door, and so has a red gate or a local-only landing ([`landing_stuck`]).
+pub fn lifecycle(
+    queue: &str,
+    branch: &str,
+    t: &letibot_tokencore::store::QueueTransition,
+    prev: Option<&letibot_tokencore::store::QueueTransition>,
+) -> Option<String> {
+    // The wait's own sentence leads with the clause and the sentence that ends it names the limit:
+    // both mean one thing to a reader, that it waited for a provider's clock. `prev` is the move
+    // before this one, so a review that starts out of a limit says the two are ONE story.
+    let out_of_a_limit = prev.is_some_and(|p| {
+        p.to_state == "waiting"
+            && (p.why.starts_with(super::model_limit::WAITING_FOR_LIMIT)
+                || p.why.contains("usage limit"))
+    });
+    match (queue, t.from_state.as_deref(), t.to_state.as_str()) {
+        // The row's birth: the queue took the branch. An author that enqueued it by hand was
+        // answered by the tool and never told what happened after.
+        ("review", None, "waiting") => Some(format!(
+            "the queue took `{branch}` for review: you will hear when a reviewer starts and when \
+             it lands."
+        )),
+        // The wait, in the queue's own words - which model, until when, and that nothing was
+        // judged. It is the transition's `why`, written when the wait was taken.
+        ("review", _, "waiting") if t.why.starts_with(super::model_limit::WAITING_FOR_LIMIT) => {
+            Some(format!("the queue, about `{branch}`: {}", t.why))
+        }
+        ("review", _, "reviewing") if out_of_a_limit => Some(format!(
+            "a reviewer is on `{branch}` now - the usage limit that held it has lifted."
+        )),
+        ("review", Some("waiting"), "reviewing") => {
+            Some(format!("a reviewer is on `{branch}` now."))
+        }
+        ("merge", _, "gating") => Some(format!(
+            "the gate is running `{branch}` against its target."
+        )),
+        ("merge", _, "landed") => Some(format!(
+            "`{branch}` landed: {}",
+            super::capacity::gist(&t.why)
+        )),
+        _ => None,
+    }
+}
+
 /// `queue_vm_slots_exhausted` (once, past `capacity::LONG_WAIT_MS`): slots are not freeing
 /// on their own `ceiling` is firecode's own `sudo` lines, verbatim, when its refusal had
 /// them.
