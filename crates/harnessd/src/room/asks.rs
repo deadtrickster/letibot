@@ -203,6 +203,7 @@ mod tests {
             escalated: false,
             cannot: String::new(),
             why: String::new(),
+            origin: None,
             state,
         }
     }

@@ -406,7 +406,7 @@ pub enum Refused {
         session: String,
         parent: String,
     },
-    /// Another host's session. Handles are this box's, and cross-host identities are not stable yet.
+    /// Another host's session named by handle: only a seat id `<host>/<id>` is asked across boxes.
     AskOtherHost {
         name: String,
     },
@@ -779,9 +779,8 @@ impl fmt::Display for Refused {
             ),
             Refused::AskOtherHost { name } => write!(
                 f,
-                "`{name}` is not a session of this host: an ask is carried by this box's room, \
-                 and identities are not stable across hosts yet. Ask the session here that \
-                 drives that machine."
+                "`{name}` is not a session of this host, and a name is not resolved across \
+                 hosts: ask another box's seat by its id, `<host>/<id>`, as `roster` lists it"
             ),
             Refused::AskCannotSee { session, room } => write!(
                 f,

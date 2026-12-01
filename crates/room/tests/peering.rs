@@ -18,7 +18,8 @@ use letibot_room::peer::{
 };
 use letibot_room::server::Server;
 use letibot_room::{
-    Event, Group, Member, Message, Refused, Request, Response, Room, Seat, Speaker,
+    AskState, AskView, Event, Group, Member, Message, Refused, Request, Response, Room, Seat,
+    Speaker,
 };
 
 mod support;
@@ -35,8 +36,9 @@ const INTRO_B: &str = "lab2/s-b1 (letibot, main) - provider fixes";
 fn scratch(tag: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Short, because macOS binds no socket path past 104 bytes and the counter grows.
     let p = std::env::temp_dir().join(format!(
-        "letibot-room-peering-{tag}-{}-{}",
+        "lb-peering-{tag}-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     ));
@@ -1224,5 +1226,210 @@ fn a_seat_dropped_from_a_boxs_next_announcement_is_refused() {
         a.server.held_away().is_empty(),
         "a live box's line was queued: {:?}",
         a.server.held_away()
+    );
+}
+
+impl Seated {
+    fn ask(&self, id: &str, to: &str, question: &str) -> Response {
+        self.call(Request::Ask {
+            id: id.into(),
+            room: String::new(),
+            to: to.into(),
+            path: String::new(),
+            topic: String::new(),
+            question: question.into(),
+        })
+    }
+
+    fn asks(&self) -> (Vec<AskView>, Vec<AskView>) {
+        match self.call(Request::Asks) {
+            Response::Asks { by_me, of_me } => (by_me, of_me),
+            other => panic!("expected the asks: {other:?}"),
+        }
+    }
+}
+
+/// Both boxes, both seats, and the ask of `lab2/s-b1` by `lab1/s-a1` as each box holds it.
+struct AskedAcross {
+    _a: Box,
+    _b: Box,
+    asker: Seated,
+    target: Seated,
+    mine: AskView,
+    theirs: AskView,
+}
+
+fn ask_across(tag: &str) -> AskedAcross {
+    let (a, b) = two_boxes(tag, "id-a", "id-b", (false, false));
+    let asker = a.seat("s-a1");
+    let target = b.seat("s-b1");
+    let mine = match asker.ask("q1", "lab2/s-b1", "which port?") {
+        Response::Asked { ask, .. } => ask,
+        other => panic!("an ask of another box's seat was refused: {other:?}"),
+    };
+    assert_eq!(mine.target, "lab2/s-b1");
+    assert!(mine.open(), "{mine:?}");
+    // The link is up, so the far seat is not gone: no stale copy here may escalate it.
+    assert_eq!(mine.gone_since_ms, None, "{mine:?}");
+    assert!(!mine.escalated && mine.cannot.is_empty(), "{mine:?}");
+    let mut theirs = None;
+    wait_until("the ask to be held on the target's box", || {
+        theirs = target.asks().1.into_iter().find(|a| a.open());
+        theirs.is_some()
+    });
+    let theirs = theirs.expect("the target's copy");
+    assert_eq!(theirs.asker, "lab1/s-a1");
+    assert_eq!(theirs.target, "s-b1");
+    assert_eq!(theirs.question, "which port?");
+    assert_eq!(theirs.room, letibot_room::HOST_ROOM);
+    assert_eq!(theirs.origin, Some(mine.seq));
+    let pushed = target.pushed(1_000);
+    assert!(
+        pushed
+            .iter()
+            .any(|m| m.seq == theirs.seq && m.text == "which port?"),
+        "the target was not pushed the question: {pushed:?}"
+    );
+    AskedAcross {
+        _a: a,
+        _b: b,
+        asker,
+        target,
+        mine,
+        theirs,
+    }
+}
+
+/// The asker's view of its one ask, once it is no longer open.
+fn settled_mine(asker: &Seated) -> AskView {
+    let mut got = None;
+    wait_until("the settle to reach the asker's box", || {
+        got = asker.asks().0.into_iter().find(|a| !a.open());
+        got.is_some()
+    });
+    got.expect("a settled ask")
+}
+
+#[test]
+fn an_ask_of_another_boxs_seat_is_held_there_and_its_answer_settles_it_here() {
+    let x = ask_across("ask-answer");
+    match x.target.call(Request::Reply {
+        id: "r1".into(),
+        ask: x.theirs.seq,
+        text: "5433".into(),
+    }) {
+        Response::Asked { ask, .. } => assert!(!ask.open(), "{ask:?}"),
+        other => panic!("the target could not answer: {other:?}"),
+    }
+    let settled = settled_mine(&x.asker);
+    assert_eq!(settled.seq, x.mine.seq);
+    assert!(
+        matches!(&settled.state, AskState::Answered { text, .. } if text == "5433"),
+        "{settled:?}"
+    );
+    let pushed = x.asker.pushed(1_000);
+    assert!(
+        pushed.iter().any(|m| m.thread == Some(x.mine.seq)
+            && m.author == "lab2/s-b1"
+            && m.text.contains("5433")),
+        "the asker was not told the answer: {pushed:?}"
+    );
+}
+
+#[test]
+fn a_decline_on_the_targets_box_settles_the_ask_on_the_askers() {
+    let x = ask_across("ask-decline");
+    match x.target.call(Request::Decline {
+        id: "d1".into(),
+        ask: x.theirs.seq,
+        text: "not mine".into(),
+    }) {
+        Response::Asked { .. } => {}
+        other => panic!("the target could not decline: {other:?}"),
+    }
+    let settled = settled_mine(&x.asker);
+    assert!(
+        matches!(&settled.state, AskState::Declined { text, .. } if text == "not mine"),
+        "{settled:?}"
+    );
+}
+
+#[test]
+fn a_withdraw_by_the_asker_ends_the_targets_copy() {
+    let x = ask_across("ask-withdraw");
+    match x.asker.call(Request::Withdraw {
+        id: "w1".into(),
+        ask: x.mine.seq,
+    }) {
+        Response::Asked { ask, .. } => assert!(!ask.open(), "{ask:?}"),
+        other => panic!("the asker could not withdraw: {other:?}"),
+    }
+    let mut got = None;
+    wait_until("the withdraw to reach the target's box", || {
+        got = x
+            .target
+            .asks()
+            .1
+            .into_iter()
+            .find(|a| a.seq == x.theirs.seq && !a.open());
+        got.is_some()
+    });
+    let got = got.expect("the target's settled copy");
+    assert!(
+        matches!(&got.state, AskState::Withdrawn { by, .. } if by == "lab1/s-a1"),
+        "{got:?}"
+    );
+    // A settled copy takes no late answer.
+    assert!(matches!(
+        x.target.call(Request::Reply {
+            id: "late".into(),
+            ask: x.theirs.seq,
+            text: "5433".into(),
+        }),
+        Response::Refused {
+            why: Refused::AskSettled { .. },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_target_deleted_on_its_box_ends_the_ask_down_on_the_askers() {
+    let x = ask_across("ask-down");
+    match x.target.call(Request::Retire {
+        id: "bye".into(),
+        session: "s-b1".into(),
+    }) {
+        Response::Asks { .. } => {}
+        other => panic!("the target could not retire: {other:?}"),
+    }
+    let settled = settled_mine(&x.asker);
+    assert!(
+        matches!(settled.state, AskState::Down { .. }),
+        "{settled:?}"
+    );
+}
+
+/// An ask of a seat on an away box is kept for that box, and its liveness is the LINK's: escalated
+/// past the grace because the box is unreachable, never because no connection here is that seat.
+#[test]
+fn an_ask_of_a_seat_on_an_away_box_is_kept_and_escalates_on_the_link() {
+    let a = a_box_with_an_away_peer("ask-away");
+    a.server.with_ask_grace(0);
+    let asker = a.seat("s-a1");
+    let mine = match asker.ask("q1", "lab2/s-b1", "which port?") {
+        Response::Asked { ask, .. } => ask,
+        other => panic!("an ask of an away box's seat was refused: {other:?}"),
+    };
+    assert!(mine.gone_since_ms.is_some(), "{mine:?}");
+    assert!(mine.escalated, "{mine:?}");
+    assert!(
+        mine.cannot.is_empty(),
+        "nothing here knows the far seat's state: {mine:?}"
+    );
+    assert_eq!(
+        a.server.held_away(),
+        vec![("lab2".to_string(), 1)],
+        "the ask is kept for the box that is away"
     );
 }

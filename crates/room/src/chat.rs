@@ -1241,6 +1241,10 @@ pub struct AskView {
     /// ask addressed to a session by name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// The asker's box's own number for this ask, when the asker is on another box: what a settle
+    /// shipped back names, since this box's `seq` means nothing there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<u64>,
     pub state: AskState,
 }
 
@@ -2211,6 +2215,7 @@ impl Chat {
             escalated: false,
             cannot: String::new(),
             why: String::new(),
+            origin: None,
             state: AskState::Open,
         };
         self.asks.insert(seq, ask.clone());
@@ -2252,6 +2257,24 @@ impl Chat {
         let why = ask.clone();
         self.write(&[Record::Ask { ask: why.clone() }]);
         Some(why)
+    }
+
+    /// Mark `seq` as the copy of ask `origin` made on another box, kept so a restart still routes
+    /// its settle back.
+    pub fn ask_from_peer(&mut self, seq: u64, origin: u64) -> Option<AskView> {
+        let ask = self.asks.get_mut(&seq)?;
+        ask.origin = Some(origin);
+        let ask = ask.clone();
+        self.write(&[Record::Ask { ask: ask.clone() }]);
+        Some(ask)
+    }
+
+    /// The copy of another box's ask `origin` by `asker`, if this box holds one.
+    pub fn peer_ask(&self, asker: &str, origin: u64) -> Option<AskView> {
+        self.asks
+            .values()
+            .find(|a| a.asker == asker && a.origin == Some(origin))
+            .cloned()
     }
 
     /// Every ask the room holds, open or settled, oldest first - the clock's own read.

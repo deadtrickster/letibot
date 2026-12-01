@@ -152,6 +152,7 @@ fn ask_carries_a_scope_and_its_sentence_says_why() {
         escalated: false,
         cannot: String::new(),
         why: "`s-b` holds a live lease on `crates/room/**`".into(),
+        origin: None,
         state: letibot_room::AskState::Open,
     };
     let said = answer_sentence(
@@ -204,6 +205,7 @@ fn an_answer_becomes_a_reply_and_its_sentence_names_the_ask() {
         escalated: false,
         cannot: String::new(),
         why: String::new(),
+        origin: None,
         state,
     };
     let answered = answer_sentence(

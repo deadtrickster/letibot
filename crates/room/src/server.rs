@@ -223,6 +223,9 @@ struct Inner {
     /// connection is the daemon's liveness and a session that closed its own is not a session that
     /// crashed.
     gone_since: Mutex<BTreeMap<String, u64>>,
+    /// When each peer box's link last went down, by host: the liveness an ask across boxes
+    /// escalates on, since no connection here speaks for a seat there.
+    link_down: Mutex<BTreeMap<String, u64>>,
     /// Each session's last facts from its daemon and when they arrived: what the roster's
     /// presence is derived from. Never stored, a daemon says them again within a second.
     seats: Mutex<BTreeMap<String, (crate::seat::SeatFacts, u64)>>,
@@ -434,6 +437,7 @@ impl Server {
                 held_bound: AtomicUsize::new(chat::MAX_HELD),
                 operator_token,
                 gone_since: Mutex::new(BTreeMap::new()),
+                link_down: Mutex::new(BTreeMap::new()),
                 seats: Mutex::new(BTreeMap::new()),
                 claims: Mutex::new(BTreeMap::new()),
                 asked_absent: Mutex::new(BTreeSet::new()),
@@ -623,6 +627,11 @@ impl Server {
     fn on_peer_event(&self, event: PeerEvent) {
         match event {
             PeerEvent::Up { host } => {
+                self.inner
+                    .link_down
+                    .lock()
+                    .expect("the link-down lock")
+                    .remove(&host);
                 eprintln!(
                     "room: {host} is linked; its seats are in this box's roster while it stays"
                 );
@@ -633,7 +642,15 @@ impl Server {
                 // And every line it kept for that box while it was away.
                 self.ship_held(&host);
             }
-            PeerEvent::Down { why, .. } => eprintln!("room: {why}"),
+            PeerEvent::Down { host, why } => {
+                self.inner
+                    .link_down
+                    .lock()
+                    .expect("the link-down lock")
+                    .entry(host)
+                    .or_insert_with(now_ms);
+                eprintln!("room: {why}");
+            }
             PeerEvent::BeaconCut { why } => self.say_beacon_cut(&why),
             PeerEvent::BeaconBack => self.say_beacon_back("the beacon is getting out again"),
             PeerEvent::Profiles { seats, .. } => {
@@ -767,13 +784,22 @@ impl Server {
             );
             return;
         }
-        let Some(name) = self.name_of_id(&id.to_string()) else {
-            eprintln!(
-                "room: a line from `{}` arrived for {id} and no seat on this box answers to it",
-                message.author
-            );
-            return;
+        // An ask outlives the seat's connection, so one for a seat away now is held under its id,
+        // which is the seat's principal once it is back.
+        let name = match self.name_of_id(&id.to_string()) {
+            Some(name) => name,
+            None if message.refs.iter().any(|r| r.kind == PEER_ASK) => id.to_string(),
+            None => {
+                eprintln!(
+                    "room: a line from `{}` arrived for {id} and no seat on this box answers to it",
+                    message.author
+                );
+                return;
+            }
         };
+        if self.accept_remote_ask(&message, &name) {
+            return;
+        }
         let request = format!("peer:{}:{}", message.author, message.seq);
         let now = now_ms();
         // The attachments stay on the box that holds their bytes: a blob id means nothing here,
@@ -859,6 +885,239 @@ impl Server {
                 );
             }
         }
+    }
+
+    /// The box a name lives on, when it is a seat id of another box.
+    fn remote_host(&self, name: &str) -> Option<String> {
+        crate::SeatId::parse(name)
+            .filter(|id| !id.host().is_empty() && id.host() != self.seat_host())
+            .map(|id| id.host().to_string())
+    }
+
+    /// Since when `host` has been unreachable, `None` while its link is up. A box never linked
+    /// since this coordinator started counts from the start.
+    fn link_gone_since(&self, host: &str) -> Option<u64> {
+        if self.peer().is_some_and(|p| p.alive(host)) {
+            return None;
+        }
+        let down = self
+            .inner
+            .link_down
+            .lock()
+            .expect("the link-down lock")
+            .get(host)
+            .copied();
+        Some(down.unwrap_or(self.inner.started_ms))
+    }
+
+    /// Ship one ask frame to the other end's box: `message` with its refs replaced by the one ref
+    /// that names the ask by the asker's box's seq. Held for an away box like any line.
+    fn ship_ask_frame(&self, message: &chat::Message, kind: &str, word: &str, origin: u64) {
+        let shipped = chat::Message {
+            thread: None,
+            refs: vec![chat::Ref {
+                kind: kind.to_string(),
+                id: format!("{word}:{origin}"),
+            }],
+            attachments: Vec::new(),
+            via: Vec::new(),
+            ..message.clone()
+        };
+        self.ship_remote(&shipped);
+    }
+
+    /// A settle made here, told to the ask's other end when that end is on another box. `said` is
+    /// the line this box wrote for it, whose seq orders the frame in an away box's queue.
+    fn ship_settle(&self, ask: &chat::AskView, state: &chat::AskState, said: &chat::Message) {
+        let (kind, other, mine, origin) = match ask.origin {
+            None if self.remote_host(&ask.target).is_some() => {
+                (PEER_ASK, &ask.target, &ask.asker, ask.seq)
+            }
+            Some(origin) if self.remote_host(&ask.asker).is_some() => {
+                (PEER_ASKED, &ask.asker, &ask.target, origin)
+            }
+            _ => return,
+        };
+        let (word, text) = match state {
+            chat::AskState::Open => return,
+            chat::AskState::Answered { text, .. } => ("answered", text.clone()),
+            chat::AskState::Declined { text, .. } => ("declined", text.clone()),
+            chat::AskState::Withdrawn { by, .. } if by == chat::OPERATOR => {
+                ("withdrawn", format!("the operator on {}", self.seat_host()))
+            }
+            chat::AskState::Withdrawn { by, .. } => ("withdrawn", self.principal_of(by)),
+            chat::AskState::Down { .. } => ("down", "down".to_string()),
+        };
+        let message = chat::Message {
+            author: mine.clone(),
+            kind: Seat::Session,
+            to: Some(other.clone()),
+            text,
+            ..said.clone()
+        };
+        self.ship_ask_frame(&message, kind, word, origin);
+    }
+
+    /// An ask frame from another box, done here; `false` when the line is no ask frame. `name` is
+    /// the seat here the line is addressed to.
+    fn accept_remote_ask(&self, message: &chat::Message, name: &str) -> bool {
+        let Some(r) = message
+            .refs
+            .iter()
+            .find(|r| r.kind == PEER_ASK || r.kind == PEER_ASKED)
+        else {
+            return false;
+        };
+        let parsed =
+            r.id.split_once(':')
+                .and_then(|(word, n)| n.parse::<u64>().ok().map(|n| (word, n)));
+        let Some((word, origin)) = parsed else {
+            eprintln!(
+                "room: `{}` sent an ask frame `{}` this box cannot read",
+                message.author, r.id
+            );
+            return true;
+        };
+        let now = now_ms();
+        if r.kind == PEER_ASK && word == "open" {
+            self.hold_remote_ask(message, name, origin, now);
+            return true;
+        }
+        // The asker's box only takes its question back; the rest is the target's to say.
+        if r.kind == PEER_ASK && word != "withdrawn" {
+            return true;
+        }
+        // To the target's box the ask is its copy, found by the asker's seq; to the asker's box it
+        // is its own, and only the seat it asked may settle it.
+        let copy = {
+            let chat = self.inner.chat.lock().expect("the chat lock");
+            match r.kind.as_str() {
+                PEER_ASK => chat.peer_ask(&message.author, origin),
+                _ => chat
+                    .ask(origin)
+                    .filter(|a| a.origin.is_none() && a.target == message.author),
+            }
+        };
+        let Some(copy) = copy.filter(chat::AskView::open) else {
+            return true;
+        };
+        let text = message.text.trim().to_string();
+        let (state, note, author, kind, to) = match word {
+            "answered" | "declined" => (
+                match word {
+                    "answered" => chat::AskState::Answered {
+                        text: text.clone(),
+                        ms: now,
+                    },
+                    _ => chat::AskState::Declined {
+                        text: text.clone(),
+                        ms: now,
+                    },
+                },
+                format!("`{}` {word} your ask #{}: {text}", message.author, copy.seq),
+                message.author.as_str(),
+                Seat::Session,
+                Some(copy.asker.clone()),
+            ),
+            "withdrawn" => {
+                let by = if text.is_empty() {
+                    message.author.clone()
+                } else {
+                    text
+                };
+                (
+                    chat::AskState::Withdrawn {
+                        by: by.clone(),
+                        ms: now,
+                    },
+                    format!("ask #{} was withdrawn by {by}", copy.seq),
+                    chat::DIGEST_AUTHOR,
+                    Seat::System,
+                    None,
+                )
+            }
+            "down" => (
+                chat::AskState::Down { ms: now },
+                format!(
+                    "ask #{} was shut down for good: `{}` is gone",
+                    copy.seq, message.author
+                ),
+                chat::DIGEST_AUTHOR,
+                Seat::System,
+                None,
+            ),
+            other => {
+                eprintln!(
+                    "room: `{}` sent ask state `{other}`, which this box does not know",
+                    message.author
+                );
+                return true;
+            }
+        };
+        let note = {
+            let mut chat = self.inner.chat.lock().expect("the chat lock");
+            if !chat.settle_ask(copy.seq, state) {
+                return true;
+            }
+            chat.append(
+                now,
+                &format!("peer:{}:{}", message.author, message.seq),
+                &copy.room,
+                author,
+                kind,
+                to,
+                Some(copy.seq),
+                Vec::new(),
+                Vec::new(),
+                &note,
+            )
+        };
+        if let Ok(note) = note {
+            self.deliver(&note, now);
+        }
+        true
+    }
+
+    /// Another box's ask of a seat here, held as this box's own in its host room, so the seat is
+    /// nagged and answers it like any ask. A redelivery finds the copy already held.
+    fn hold_remote_ask(&self, message: &chat::Message, name: &str, origin: u64, now: u64) {
+        let held = {
+            let mut chat = self.inner.chat.lock().expect("the chat lock");
+            if chat.peer_ask(&message.author, origin).is_some() {
+                return;
+            }
+            chat.append_ask(
+                now,
+                &format!("peer:{}:{}", message.author, message.seq),
+                chat::HOST_ROOM,
+                &message.author,
+                name,
+                &message.text,
+            )
+            .map(|ask| chat.ask_from_peer(ask.seq, origin).unwrap_or(ask))
+        };
+        let ask = match held {
+            Ok(ask) => ask,
+            Err(why) => {
+                eprintln!(
+                    "room: an ask from `{}` was refused here ({why})",
+                    message.author
+                );
+                return;
+            }
+        };
+        let carried = self.inner.chat.lock().expect("the chat lock").read(
+            &ask.room,
+            ask.seq.saturating_sub(1),
+            None,
+            None,
+            None,
+            |m| m.seq == ask.seq,
+        );
+        if let Some(question) = carried.rows.first() {
+            self.deliver(question, now);
+        }
+        self.note_if_absent(name, ask.seq, now);
     }
 
     /// This box's seats as the mesh needs them: the id of every live seat, the project it is in,
@@ -1565,7 +1824,7 @@ impl Server {
                 .into_iter()
                 .filter(|a| a.open())
                 .flat_map(|a| [a.asker, a.target])
-                .filter(|p| !here.contains(p))
+                .filter(|p| !here.contains(p) && self.remote_host(p).is_none())
                 .collect();
             let pruned = chat.prune_asks(now);
             (peers, pruned)
@@ -5314,9 +5573,15 @@ impl Server {
     /// One ask as `me` reads it: the peer's absence, and whether it has gone on too long.
     fn ask_view(&self, ask: &chat::AskView, me: &str, now: u64) -> chat::AskView {
         let peer = ask.peer_of(me);
-        let gone = self.gone_since(&peer);
+        // Another box's seat is judged by its link, never by a stale copy of it here: that box
+        // holds the ask too and escalates on its own seat's liveness.
+        let remote = self.remote_host(&peer);
+        let gone = match &remote {
+            Some(host) => self.link_gone_since(host),
+            None => self.gone_since(&peer),
+        };
         // A target that cannot act escalates at once; one that stops after the ask keeps the grace.
-        let cannot = if ask.open() && peer == ask.target {
+        let cannot = if ask.open() && peer == ask.target && remote.is_none() {
             self.cannot_act(&peer, gone, ask.seq, now)
         } else {
             String::new()
@@ -5504,8 +5769,10 @@ impl Server {
         if room == chat::DM_ROOM || !self.may_see(name, seat, project, &room) {
             return refuse(Self::room_refusal(project, &room));
         }
+        let remote = self.remote_host(&target);
         let (tseat, tproject) = self.seat_and_project_of(&target);
-        if !self.may_see(&target, tseat, &tproject, &room) {
+        // A seat on another box is asked in that box's own host room, which it always sees.
+        if remote.is_none() && !self.may_see(&target, tseat, &tproject, &room) {
             return refuse(crate::Refused::AskCannotSee {
                 session: target,
                 room,
@@ -5547,26 +5814,36 @@ impl Server {
             );
             if let Some(message) = carried.rows.first() {
                 self.deliver(message, now);
+                if remote.is_some() {
+                    self.ship_ask_frame(message, PEER_ASK, "open", ask.seq);
+                }
             }
         }
         // The grace starts at the ask when the target is not connected now, so the operator is
         // told at the same distance from the asking either way.
+        if remote.is_none() {
+            self.note_if_absent(&target, ask.seq, now);
+        }
+        Response::Asked {
+            id: id.to_string(),
+            ask: self.ask_view(&ask, name, now),
+        }
+    }
+
+    /// Start the grace for an ask whose target has no connection now.
+    fn note_if_absent(&self, target: &str, ask: u64, now: u64) {
         if !self.conn_list().iter().any(|c| c.who.session == target) {
             self.inner
                 .asked_absent
                 .lock()
                 .expect("the asked-absent lock")
-                .insert(ask.seq);
+                .insert(ask);
             self.inner
                 .gone_since
                 .lock()
                 .expect("the gone-since lock")
-                .entry(target.clone())
+                .entry(target.to_string())
                 .or_insert(now);
-        }
-        Response::Asked {
-            id: id.to_string(),
-            ask: self.ask_view(&ask, name, now),
         }
     }
 
@@ -5795,8 +6072,9 @@ impl Server {
             .chat
             .lock()
             .expect("the chat lock")
-            .settle_ask(ask, state);
+            .settle_ask(ask, state.clone());
         self.deliver(&message, now);
+        self.ship_settle(&found, &state, &message);
         // A consent ask's answer IS the consent: `allow once` is one message, `allow for the
         // session` stays. Anything else, or a decline, leaves the pair where it was.
         if let Some((from, to)) = self
@@ -5866,13 +6144,15 @@ impl Server {
         } else {
             chat::OPERATOR.to_string()
         };
-        self.inner.chat.lock().expect("the chat lock").settle_ask(
-            ask,
-            chat::AskState::Withdrawn {
-                by: by.clone(),
-                ms: now,
-            },
-        );
+        let state = chat::AskState::Withdrawn {
+            by: by.clone(),
+            ms: now,
+        };
+        self.inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .settle_ask(ask, state.clone());
         // A system note in the thread, so a question the target was nagged about does not simply
         // vanish from under it.
         let note = self.inner.chat.lock().expect("the chat lock").append(
@@ -5889,6 +6169,7 @@ impl Server {
         );
         if let Ok(message) = note {
             self.deliver(&message, now);
+            self.ship_settle(&found, &state, &message);
         }
         let settled = self
             .inner
@@ -5920,11 +6201,34 @@ impl Server {
             (chat.asks_of(session), chat.asks_by(session))
         };
         for ask in of_me.iter().filter(|a| a.open()) {
+            let state = chat::AskState::Down { ms: now };
             self.inner
                 .chat
                 .lock()
                 .expect("the chat lock")
-                .settle_ask(ask.seq, chat::AskState::Down { ms: now });
+                .settle_ask(ask.seq, state.clone());
+            // An asker on another box learns it from a note, which gives the frame its own seq.
+            if self.remote_host(&ask.asker).is_some() {
+                let note = self.inner.chat.lock().expect("the chat lock").append(
+                    now,
+                    &format!("{id}:down:{}", ask.seq),
+                    &ask.room,
+                    chat::DIGEST_AUTHOR,
+                    Seat::System,
+                    None,
+                    Some(ask.seq),
+                    Vec::new(),
+                    Vec::new(),
+                    &format!(
+                        "ask #{} was shut down for good: `{session}` is gone",
+                        ask.seq
+                    ),
+                );
+                if let Ok(message) = note {
+                    self.deliver(&message, now);
+                    self.ship_settle(ask, &state, &message);
+                }
+            }
         }
         // A deleted asker withdraws its asks: its rows are going with it, so nothing is left to
         // wait, and the target's nag ends with the note that it was taken back.
@@ -6915,6 +7219,13 @@ fn peer_uid(stream: &UnixStream) -> Option<u32> {
     };
     (rc == 0).then_some(cred.uid)
 }
+
+/// The ref kind of an ask frame bound for the TARGET's box: `open:<seq>` or `withdrawn:<seq>`,
+/// where `<seq>` is the ask's number on the asker's box. Only links carry it.
+const PEER_ASK: &str = "peer_ask";
+/// The ref kind of an ask frame bound for the ASKER's box: `answered`, `declined`, `withdrawn` or
+/// `down`, then `:<seq>` as above.
+const PEER_ASKED: &str = "peer_asked";
 
 /// May a line of `kind` be moved into the dm it answers? A `blocker` is the operator's to see
 /// whatever else it is, and an `announce` is one line for a whole room by construction; every
