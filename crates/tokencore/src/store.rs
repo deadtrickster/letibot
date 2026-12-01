@@ -3775,9 +3775,8 @@ impl Store {
     }
 
     /// [`Store::append_items_with_context`] plus the pending intents whose delivery these rows ARE:
-    /// each `(seq, id)` in `marks` closes intent `id` in the commit that stores row `seq`. The two
-    /// tables share the project file, so a message row is never stored without its mark nor marked
-    /// without its row. `mark_ms` is the mark's clock.
+    /// each `(seq, id)` in `marks` closes intent `id` as row `seq` is stored, at `mark_ms`.
+    /// One file for both tables: never a row without its mark, nor a mark without its row.
     pub fn append_items_delivering<'a, I>(
         &self,
         transcript_id: &str,
