@@ -113,6 +113,7 @@ fn steering(hub: &Arc<Hub>, d: Deliveries) -> HubSteering {
         deliveries: Some(d),
         subagents: None,
         held: Default::default(),
+        claims: Default::default(),
         stopped: Default::default(),
         unsaved: Default::default(),
         todos: None,

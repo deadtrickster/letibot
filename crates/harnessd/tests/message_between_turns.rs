@@ -13,7 +13,7 @@ use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::{CommandKind, DAEMON_SUBMITTER, Hub, QueuedCommand};
 use letibot_sessionlog::registry::{Registry, SessionWiring};
 use letibot_tokencore::Vocab;
-use letibot_tokencore::store::Store;
+use letibot_tokencore::store::{IntentKind, Store};
 use letibot_tools::NullToolSink;
 use letibot_transcript::{Speaker, ToolCall, TranscriptItem, UserPart};
 use letibot_turn::Endpoint;
@@ -1022,8 +1022,28 @@ fn a_message_to_a_child_that_is_gone_is_refused_by_name() {
         .message(&handle, MESSAGE)
         .expect_err("a closed session has no reader, so this is not a delivery");
     assert!(
-        said.contains("no turn will be started for it") && said.contains("Do not read this as"),
-        "the window between the submit and the wake is named, not hidden: {said}"
+        said.contains("no turn will be started for it") && said.contains("KEPT in the store"),
+        "the window between the submit and the wake is named, not hidden, and so is what \
+         became of the message: {said}"
+    );
+    // What became of it: an open intent, for the session's next open.
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store
+            .open_intents(&handle, IntentKind::Message)
+            .unwrap()
+            .len(),
+        1,
+        "kept, not delivered: {:?}",
+        store.intents_of(&handle).unwrap()
+    );
+    assert!(
+        store
+            .intents_of(&handle)
+            .unwrap()
+            .iter()
+            .all(|i| !i.delivered()),
+        "nothing was delivered to a closed session"
     );
 }
 
@@ -1073,6 +1093,7 @@ fn the_workers_arm_gives_a_childs_message_back_to_its_reader() {
         CommandKind::Message {
             from: parent_id.into(),
             text: MESSAGE.into(),
+            intent: None,
         },
     );
     assert!(
@@ -1388,7 +1409,7 @@ fn a_child_answers_its_parent_by_the_reserved_handle() {
         std::thread::sleep(Duration::from_millis(20));
     };
     match &cmd.kind {
-        CommandKind::Message { from, text } => {
+        CommandKind::Message { from, text, .. } => {
             assert_eq!(from, &child, "the sender is the child, by its own id");
             assert_eq!(text, FROM_THE_CHILD, "and the words are the child's own");
         }

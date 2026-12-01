@@ -238,6 +238,7 @@ fn every_door_of_a_session_the_daemon_holds_runs_one_tail() {
             CommandKind::Message {
                 from: "s-a-peer".into(),
                 text: "the build is green".into(),
+                intent: None,
             },
         );
         let cmd = hub.try_command().expect("the message is queued");

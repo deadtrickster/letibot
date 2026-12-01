@@ -487,6 +487,7 @@ fn a_wake_handed_to_the_own_reader_is_taken_there_and_rings_nothing() {
         kind: CommandKind::Message {
             from: "s-parent".into(),
             text: "stop and report what you have".into(),
+            intent: None,
         },
     };
     assert!(hub.give_back_to_its_own_reader(message));

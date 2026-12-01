@@ -2710,9 +2710,11 @@ impl<'a> Sessions<'a> {
         session_id: &str,
         from: &str,
         text: &str,
+        intent: Option<i64>,
     ) -> Result<Reply, HarnessError> {
         self.turn(session_id, Door::Message, |h| {
-            h.parents_message_turn(from, text, Vec::new()).map(Some)
+            h.parents_message_turn(from, text, Vec::new(), intent)
+                .map(Some)
         })
         .expect("a message always runs a turn")
     }
@@ -4985,7 +4987,7 @@ impl<'a> Sessions<'a> {
             }
             // A message for a session the daemon does not hold belongs to the thread that owns it -
             // the same rule, and the same door, as the interrupt arm above.
-            CommandKind::Message { from, text } => {
+            CommandKind::Message { from, text, intent } => {
                 if self.hand_back_to_the_owner(session_id, &hub, cmd) {
                     return Outcome::HandedOn;
                 }
@@ -5007,7 +5009,8 @@ impl<'a> Sessions<'a> {
                     );
                 }
                 if self.open.contains_key(session_id) {
-                    return match self.run_a_message_from_a_session(session_id, from, text) {
+                    return match self.run_a_message_from_a_session(session_id, from, text, *intent)
+                    {
                         Ok(reply) => Outcome::Replied(Box::new(reply)),
                         Err(e) => Outcome::Failed(e.to_string()),
                     };
@@ -5026,7 +5029,12 @@ impl<'a> Sessions<'a> {
                             "a message from `{from}` could not be delivered: `{session_id}` is \
                              gone, so nothing will read it — the daemon holds no session of that \
                              id and the hub it had is closed: {said}. The sender's `task_message` \
-                             was accepted and did not land."
+                             was accepted and did not land from this queue{}.",
+                            if intent.is_some() {
+                                "; it is KEPT in the store, and the session reads it when it next opens"
+                            } else {
+                                ""
+                            }
                         ),
                     );
                 }

@@ -2613,6 +2613,59 @@ fn a_seat_that_may_reach_only_its_children_refuses_every_other_session() {
     );
 }
 
+/// A child still starting is kept for, not refused: the runner's own answer - the kept sentence -
+/// is passed through as the success it is, and the description says so, so no model holds a
+/// correction and retries it by hand.
+#[test]
+fn a_message_to_a_child_still_starting_is_kept_and_the_tool_says_so() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::{ToolCall, ToolOutcome};
+
+    struct Keeps;
+    impl TaskRunner for Keeps {
+        fn start(&self, _p: &str, _s: &TaskSpec) -> Result<String, String> {
+            Ok("sub-queued".into())
+        }
+        fn collect(&self, _h: &str, _t: std::time::Duration) -> TaskStatus {
+            TaskStatus::Unknown
+        }
+        fn send(&self, handle: &str, _text: &str) -> Result<String, String> {
+            Ok(format!(
+                "`{handle}` is queued for a `[subagents]` place and has not opened. The message \
+                 is KEPT instead: written to the store now."
+            ))
+        }
+    }
+    let runner = Arc::new(Keeps);
+    let mut reg = Registry::new();
+    reg.register(Box::new(TaskMessageTool::new(runner.clone())))
+        .unwrap();
+    let d = crate::backend::tempdir::TempDir::new();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(backend));
+
+    let kept = rt.invoke(
+        "t1",
+        &ToolCall {
+            id: "c1".into(),
+            name: "task_message".into(),
+            arguments: r#"{"task": "sub-queued", "text": "the parser half first"}"#.into(),
+        },
+        &mut crate::NullToolSink,
+    );
+    assert!(
+        matches!(kept.outcome, ToolOutcome::Ok),
+        "a kept message is a success, not `was not messaged`: {}",
+        kept.payload
+    );
+    assert!(kept.payload.contains("KEPT"), "{}", kept.payload);
+    let said = TaskMessageTool::new(runner).schema().description;
+    assert!(
+        said.contains("kept in the") && said.contains("after its brief"),
+        "{said}"
+    );
+}
+
 /// A runner that keeps the spec it was handed, so a spawn's perimeter can be asserted rather
 /// than inferred: nothing here is a session.
 struct KeepsSpec(std::sync::Mutex<Vec<TaskSpec>>);

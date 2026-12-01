@@ -228,3 +228,47 @@ These doors stay outside it:
 7. **The window between a verb's submit and the worker's take (A4, I1), and the reply to the
    author.** Covered when the queue-verb family is converted; until then it is the hub queue's
    exposure (A4).
+
+## What the table took
+
+Added as the conversions land, one commit per family. Each *was* is what the sections above
+measured at `7fd1ab13b`. The table is `pending_intent` (schema 63, the project file): the recipient,
+the kind (a word on disk, so a kind is added without a shape change), the coalesce group, the JSON
+payload, who issued it and when, `closed_ms` and `note`. A row **delivered** is `closed_ms` set with
+an empty `note`; a row dropped or replaced is closed too, with the note saying which, and is not a
+delivery (`Intent::delivered`). The mark is never a second write: `Store::append_items_delivering`
+stores a chunk of transcript rows and marks the intents those rows deliver in the SAME transaction.
+
+### Messages (E2, A2, C1's message half, C2) - was N, refused for a child still starting
+
+`task_message` writes a `message` intent the moment it is said (`HarnessTaskRunner::put_message_intent`),
+and the message is delivered exactly once, by the door the child's state gives it:
+
+- **A child still starting** (queued for a place, or opening its placement): accepted with the count
+  of what waits, and delivered as ONE row after its brief when the child starts
+  (`Harness::deliver_what_was_kept`, called in `run_to_completion` before the first turn). Two or
+  more are separated by `--- message i of n, HH:MM, from the parent ---`, in the order sent.
+- **A running child**: the live path as before (its hub, its next round boundary), with the intent
+  riding the command (`CommandKind::Message { intent }`) so the row the engine appends is claimed by
+  its words (`HubSteering::claims`) and marked as it is stored.
+- **A parked or restart-closed child**: reopened as before; the words row the worker writes claims
+  the intent by index (`Harness::words_deliver`).
+- **Across a restart**: a child resumed (`resume_run` -> `run_to_completion`) reads what is still
+  open after its restart notice. A message the orderly stop carried into the transcript itself
+  (`keep_the_words_it_never_read`) is marked by that row's commit, so it is not said twice.
+- **A child withdrawn before it starts** (the queued kill, a parent's stop): its intents are closed
+  with `dropped: the child was stopped before it started`; the kill's answer and a
+  `task_message_dropped` warning on the parent's hub carry the count. The daemon's orderly stop
+  drops nothing - the next daemon brings the child back with its messages.
+
+Which rows deliver which intents is `harness::intents::Marks`: by index for the rows the harness
+appends itself, by words for the rows the engine appends from steering. `persist_rows` hands the
+marks of each chunk to `append_items_delivering` and spends the claims only once the commit landed.
+
+Left as it was: the hub's `Message` queue is still memory - it is the live path; the intent is what
+a restart delivers. `submit_a_parents_message` had no caller and bypassed the mark, and is gone.
+
+Tests: `crates/harnessd/tests/pending_intents.rs` (the queued delivery, the withdrawn drop, the
+running child unchanged, the mid-turn message once across two reopens, the queued child across a
+restart), `harness::intents` (two), `tokencore::store::intents` (three), and
+`a_message_to_a_child_still_starting_is_kept_and_the_tool_says_so` in `crates/tools`.

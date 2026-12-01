@@ -1250,6 +1250,7 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
             stops: stops.clone(),
         })),
         held: Default::default(),
+        claims: Default::default(),
         stopped: Default::default(),
         unsaved: Default::default(),
         todos: None,
@@ -1273,6 +1274,7 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
             stops: stops.clone(),
         })),
         held: Default::default(),
+        claims: Default::default(),
         stopped: Default::default(),
         unsaved: Default::default(),
         todos: None,
@@ -1425,6 +1427,7 @@ fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
         child_command(&K::Message {
             from: "s-parent".into(),
             text: "change of plan".into(),
+            intent: None,
         }),
         ChildCommand::Hear,
         "a parent's message is heard: the child's own turn reads it"
@@ -1513,6 +1516,7 @@ fn a_parents_message_is_the_childs_steering_and_not_the_operators_words() {
         // No children either: what is asserted here is the message's scoping.
         subagents: None,
         held: Default::default(),
+        claims: Default::default(),
         stopped: Default::default(),
         unsaved: Default::default(),
         todos: None,
@@ -1532,6 +1536,7 @@ fn a_parents_message_is_the_childs_steering_and_not_the_operators_words() {
         letibot_sessionlog::CommandKind::Message {
             from: "s-parent".into(),
             text: "stop and report what you have".into(),
+            intent: None,
         },
     );
     assert!(
@@ -1579,6 +1584,7 @@ fn a_handed_back_message_comes_out_of_the_next_poll_still_the_operators() {
         deliveries: None,
         subagents: None,
         held: Default::default(),
+        claims: Default::default(),
         stopped: Default::default(),
         unsaved: Default::default(),
         todos: None,

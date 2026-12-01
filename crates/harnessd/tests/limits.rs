@@ -2593,6 +2593,7 @@ fn a_child_that_meets_a_limit(
         CommandKind::Message {
             from: parent,
             text: "and now the second half of it".into(),
+            intent: None,
         },
     );
     let served_as = child;
