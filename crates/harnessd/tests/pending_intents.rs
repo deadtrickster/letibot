@@ -495,8 +495,7 @@ impl Drop for TempDir {
 
 /// A second child queued behind the running cap has no session to queue on. Two messages to it are
 /// KEPT - written to the store, counted in the answer - and the child reads them as ONE row after
-/// its brief when it starts: in order, each behind its separator, both marked in the commit that
-/// stores that row.
+/// its brief when it starts, in order behind separators, both marked by the commit that stores it.
 #[test]
 fn two_messages_to_a_queued_child_arrive_as_one_delivery_after_its_brief() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -828,9 +827,8 @@ fn a_message_to_a_child_mid_turn_survives_the_daemons_death_once() {
     assert_eq!(intents(&path, &child), (1, 0));
 
     // The daemon's orderly stop is the death a fixture can give it: the turn is interrupted, and
-    // whether the stop carries what the turn never read into the transcript itself
-    // (`keep_the_words_it_never_read`) or loses it with the hub, exactly one of the two is true -
-    // one row stored and the intent marked, or the intent still open for the next daemon.
+    // the stop either carries what the turn never read into the transcript itself (one row stored,
+    // the intent marked) or loses it with the hub (the intent still open) - exactly one of the two.
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));
         stub1.release(usize::MAX);

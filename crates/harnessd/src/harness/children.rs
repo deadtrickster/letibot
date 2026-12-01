@@ -5118,10 +5118,9 @@ impl HarnessTaskRunner {
                     .iter()
                     .any(|i| matches!(i, TranscriptItem::User { .. }))
         });
-        // What was said to this child while nothing could hear it - a message to a child still
-        // starting, or one the daemon's death kept from a child mid-turn: delivered after the words
-        // that open this turn, each marked in the commit that stores its row. Taken on the child's
-        // own thread, before a row is appended.
+        // What was said to this child while nothing could hear it (a child still starting, or one
+        // the daemon's death kept from a child mid-turn): delivered after the words that open this
+        // turn, each marked in the commit that stores its row.
         sub.deliver_what_was_kept();
         let first =
             crate::turn_tail::run_turn(&mut sub, &mut turns, crate::turn_tail::Door::Prompt, |h| {
