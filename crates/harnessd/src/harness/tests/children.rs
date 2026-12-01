@@ -893,6 +893,186 @@ fn a_child_refused_before_it_opened_settles_its_slot_with_the_reason() {
     );
 }
 
+use crate::harness::children::HarnessTaskRunner;
+use letibot_tools::builtins::task::{Placement, TaskSpec};
+
+/// A runner over the byte vocabulary whose parent has a hub in the registry - the shape a spawn
+/// publishes its row on. A child that never opens a session tokenizes nothing, so no GGUF is
+/// apparatus here; and with no store, nothing is recorded.
+fn a_parent_with_a_hub(tag: &str) -> (HarnessTaskRunner, Arc<letibot_sessionlog::Hub>, PathBuf) {
+    let dir =
+        letibot_sessionlog::testing::scratch_root().join(format!("{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-parent".into();
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    let hub = registry
+        .create_under("s-parent", "the parent", Default::default(), None)
+        .expect("the parent's hub");
+    let runner = HarnessTaskRunner::for_enqueue(&parts, base, registry, Vec::new());
+    // The daemon's server window as a session that measured it knows it: with nobody's number,
+    // a child inheriting `local` is refused before its turn for having no window to plan against.
+    *runner
+        .local_window
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Some(32_768));
+    (runner, hub, dir)
+}
+
+/// A spawn that asks for this box in so many words, so `[seat] default` has no say in where it goes.
+fn a_host_spec() -> TaskSpec {
+    TaskSpec {
+        placement: Placement::Host,
+        placement_asked: true,
+        ..TaskSpec::default()
+    }
+}
+
+/// The slot a handle knocks on, as the runner's own list holds it.
+fn the_slot(runner: &HarnessTaskRunner, handle: &str) -> Arc<TaskSlot> {
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .iter()
+        .find(|(h, _)| h == handle)
+        .map(|(_, s)| s.clone())
+        .expect("the handle's slot")
+}
+
+/// The child's rows as the parent's hub holds them, oldest first: the state word and the words.
+fn the_childs_rows(hub: &letibot_sessionlog::Hub, handle: &str) -> Vec<(String, String)> {
+    hub.retained()
+        .into_iter()
+        .filter_map(|e| match e.event {
+            letibot_sessionlog::SessionEvent::Subagent {
+                subagent_id,
+                state,
+                prompt,
+                ..
+            } if subagent_id == handle => Some((state, prompt)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A child refused in setup never opens a session, so no turn ever published its ending: the pane
+/// had no row for it (or `queued` for ever) while `task_result` already said why. The thread's exit
+/// publishes the ending the slot settles with - once, and carrying the refusal's own words.
+#[test]
+fn a_child_refused_in_setup_publishes_its_failure_on_the_parents_hub() {
+    use letibot_tools::builtins::task::{TaskRunner as _, TaskStatus};
+    let (runner, hub, dir) = a_parent_with_a_hub("child-refused-in-setup");
+    let spec = TaskSpec {
+        model: Some("no-such-model".into()),
+        ..a_host_spec()
+    };
+    let handle = runner
+        .start("count the files", &spec)
+        .expect("the spawn is admitted; the model is the thread's refusal");
+    let slot = the_slot(&runner, &handle);
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    let rows = the_childs_rows(&hub, &handle);
+    assert_eq!(rows.len(), 1, "one row, and it is the ending: {rows:?}");
+    assert_eq!(rows[0].0, "failed", "{rows:?}");
+    assert!(
+        rows[0].1.contains("nothing was spawned on `no-such-model`"),
+        "the row carries the refusal's words: {rows:?}"
+    );
+    assert!(
+        matches!(slot.status(), TaskStatus::Failed { ref why } if *why == rows[0].1),
+        "the row says what the slot settled with: {:?}",
+        slot.status()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A child the cap parked and a kill then took never ran `run_to_completion`, so nothing said how
+/// it ended and its row read `queued, not started` for ever. The exit publishes the ending the slot
+/// settles with, once, after the spawn's own `queued`.
+#[test]
+fn a_child_stopped_while_queued_publishes_its_ending_once() {
+    use crate::harness::children::{QUEUED_NOTE, QUEUED_STATE, QUEUED_STOP};
+    use crate::leticode_config::WhenFull;
+    use letibot_tools::builtins::task::{TaskRunner as _, TaskStatus};
+    let (mut runner, hub, dir) = a_parent_with_a_hub("child-stopped-while-queued");
+    // One place per tree, and a running child holds it: the next spawn queues behind it.
+    runner.base.leticode.subagents.max_running = Some(1);
+    runner.base.leticode.subagents.when_full = Some(WhenFull::Queue);
+    let limits = runner.base.leticode.child_limits();
+    let tree = crate::harness::admission::tree_key(&runner.slots);
+    let _running = runner
+        .trees
+        .admission
+        .try_admit(tree, limits)
+        .expect("the one place");
+    let handle = runner
+        .start("count the files", &a_host_spec())
+        .expect("the spawn queues rather than refusing");
+    let slot = the_slot(&runner, &handle);
+    assert_eq!(
+        the_childs_rows(&hub, &handle),
+        vec![(QUEUED_STATE.to_string(), QUEUED_NOTE.to_string())],
+        "the spawn said `queued`"
+    );
+    runner.kill(&handle).expect("a queued child can be stopped");
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    let rows = the_childs_rows(&hub, &handle);
+    assert_eq!(rows.len(), 2, "`queued`, then the ending: {rows:?}");
+    assert_eq!(
+        rows[1],
+        ("failed".to_string(), QUEUED_STOP.to_string()),
+        "THE DEFECT: the row still says queued after the child was stopped while queued"
+    );
+    assert!(
+        matches!(slot.status(), TaskStatus::Failed { ref why } if why == QUEUED_STOP),
+        "{:?}",
+        slot.status()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A child whose turn published its own ending gets no second one from the thread's exit. A child
+/// refused AFTER it began opening - here by a perimeter table nobody declared - is `failed` on the
+/// hub exactly once, from `run_to_completion`, as before.
+#[test]
+fn a_child_whose_turn_said_its_ending_is_not_said_again_by_the_exit() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, hub, dir) = a_parent_with_a_hub("child-ending-said-once");
+    let spec = TaskSpec {
+        perimeter: Some("no-such-table".into()),
+        ..a_host_spec()
+    };
+    let handle = runner
+        .start("count the files", &spec)
+        .expect("the spawn is admitted; the perimeter is the thread's refusal");
+    let slot = the_slot(&runner, &handle);
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    let rows = the_childs_rows(&hub, &handle);
+    let states: Vec<&str> = rows.iter().map(|(s, _)| s.as_str()).collect();
+    assert_eq!(
+        states,
+        ["opening", "failed"],
+        "one ending for one child: {rows:?}"
+    );
+    assert!(
+        rows[1].1.contains("no `[perimeter.no-such-table]` table"),
+        "the ending is the turn's own refusal: {rows:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A stop takes THIS session's children and nobody else's, and not the ones that are gone. The list is the TREE's, so
 /// stopping needs the owner back: a root stopping every slot it could see would stop its grandchildren in one go, and a
 /// child its siblings' work. And a child that has ANSWERED is still alive, so `exited` is the fact that decides.
