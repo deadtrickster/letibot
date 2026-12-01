@@ -32,7 +32,8 @@ const LIMIT_BODY: &str = "{\"error\":{\"message\":\"Usage limit reached for 5 ho
 const NO_INSTANT_BODY: &str = "{\"error\":{\"message\":\"Rate limit reached\"}}";
 
 /// The clock every scenario starts at, Unix millis - fixed, so a park of five minutes is measured
-/// without sleeping through it.
+/// without sleeping through it. Every wall clock a refusal below names is after the fixed clock it
+/// is read against, so the box's own date never reads one of them as past.
 const T0: u64 = 1_794_000_000_000;
 
 /// The environment and `providers.toml` are process-wide, and every scenario writes its own: one at
@@ -77,8 +78,8 @@ enum Act {
     Answer,
 }
 
-/// A loopback model with a script: the nth request gets the nth entry, the last repeats for ever.
-/// `Clone` shares the recorder.
+/// A loopback model with a script: the nth round gets the nth entry, the last repeats for ever.
+/// `seen` holds the rounds' bodies and nothing else. `Clone` shares the recorder.
 #[derive(Clone)]
 struct Model {
     port: u16,
@@ -86,19 +87,9 @@ struct Model {
 }
 
 impl Model {
+    /// The rounds the stub took. A request that carried no body is never one and is never recorded.
     fn count(&self) -> usize {
         self.seen.lock().unwrap_or_else(|e| e.into_inner()).len()
-    }
-
-    /// The requests that were a chat completion. A door with a usage endpoint - `glm-coding`, and
-    /// not `glm` - is GETted once on open by the usage poll, which is not a round.
-    fn completions(&self) -> usize {
-        self.seen
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|b| !b.is_empty())
-            .count()
     }
 }
 
@@ -112,12 +103,9 @@ fn model(script: &'static [Act]) -> Model {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
             let body = read_request(&mut s);
-            record
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(body.clone());
-            // A request with no body is not a round: the usage poll's GET, which `glm-coding`
-            // answers to and a scenario scripts nothing for. It spends no slot of the script.
+            // No body, no round, no entry: it is the daemon asking about the door - the usage poll's
+            // GET on open, and the prefill watch's `GET /metrics.json` at every round's start on a
+            // loopback door. It spends no slot of the script.
             if body.is_empty() {
                 let _ = write!(
                     s,
@@ -126,6 +114,7 @@ fn model(script: &'static [Act]) -> Model {
                 let _ = s.flush();
                 continue;
             }
+            record.lock().unwrap_or_else(|e| e.into_inner()).push(body);
             let act = script[n.min(script.len() - 1)].clone();
             n += 1;
             let balance = "{\"error\":{\"message\":\"Insufficient Balance\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request_error\"}}";
@@ -1065,7 +1054,8 @@ const RESET_MONTH: u64 = 1_797_120_460_000;
 const KIMI_NOW: u64 = RESET_5H - 3 * 3_600_000;
 
 /// A Kimi door on loopback: every POST is the 5-hour refusal, `GET /coding/v1/usages` is
-/// `usages` (a 500 when `None`). Records each request line beside its `Authorization`.
+/// `usages` (a 500 when `None`), and any other GET is the prefill watch probing a server that has
+/// no `/metrics.json`. Records each request line beside its `Authorization`.
 fn kimi_door(usages: Option<&'static str>) -> (u16, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
     let port = listener.local_addr().unwrap().port();
@@ -1104,6 +1094,8 @@ fn kimi_door(usages: Option<&'static str>) -> (u16, Arc<Mutex<Vec<String>>>) {
                     Some(u) => ("200 OK", u),
                     None => ("500 Internal Server Error", "{}"),
                 }
+            } else if line.starts_with("GET ") {
+                ("404 Not Found", "")
             } else {
                 ("429 Too Many Requests", KIMI_LIMIT_BODY)
             };
@@ -1173,7 +1165,10 @@ fn a_kimi_limit_parks_on_the_reset_the_usage_endpoint_reports() {
         "limit_5h's reset_time plus a drawn jitter: {until}"
     );
     assert_eq!(reset, until, "one park, one instant");
-    let asked: Vec<_> = seen.iter().filter(|l| l.starts_with("GET ")).collect();
+    let asked: Vec<_> = seen
+        .iter()
+        .filter(|l| l.starts_with("GET /coding/v1/usages "))
+        .collect();
     assert_eq!(asked.len(), 1, "one usage request: {seen:?}");
     assert!(
         asked[0].starts_with("GET /coding/v1/usages ") && asked[0].ends_with("| Bearer sk-test"),
@@ -2284,11 +2279,7 @@ fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
         .submit_operator(&ia, PROMPT)
         .expect("the session moved off the dead account and the move answered");
     assert!(out.text.contains(ANSWER), "{}", out.text);
-    assert_eq!(
-        deepseek.completions(),
-        1,
-        "one refusal is the whole account's"
-    );
+    assert_eq!(deepseek.count(), 1, "one refusal is the whole account's");
     assert!(
         said(&ha, "model_fallback")
             .iter()
@@ -2322,7 +2313,7 @@ fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
         "the dead account's sibling is no fallback"
     );
     assert_eq!(
-        deepseek.completions(),
+        deepseek.count(),
         1,
         "nothing went to the dead account after its 402: {:?}",
         deepseek.seen.lock().unwrap()
@@ -2349,7 +2340,7 @@ fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
     c.submit_operator(&ic, PROMPT)
         .expect("the account answers now");
     assert!(answered(&hc));
-    assert_eq!(deepseek.completions(), 2);
+    assert_eq!(deepseek.count(), 2);
 
     let (mut cfg, _) = byte_config(
         &scratch,
@@ -2369,7 +2360,7 @@ fn a_dead_account_rules_out_its_every_model_until_a_call_on_it_succeeds() {
         "a success let the account back in"
     );
     assert!(out.text.contains(ANSWER), "{}", out.text);
-    assert_eq!(deepseek.completions(), 3, "and the continuation went there");
+    assert_eq!(deepseek.count(), 3, "and the continuation went there");
 }
 
 /// A `429` naming its reset is the limit rule's on the FIRST call, not a rung: with the standard
@@ -2403,12 +2394,12 @@ fn a_429_naming_its_reset_is_switched_at_once_and_an_unnamed_one_keeps_its_ladde
         .expect("the limit moved the session, and the move answered");
     assert!(out.text.contains(ANSWER), "{}", out.text);
     assert_eq!(
-        coding.completions(),
+        coding.count(),
         1,
         "a 429 naming its reset is switched on at once, not asked six times over 31 s: {:?}",
         coding.seen.lock().unwrap()
     );
-    assert_eq!(glm.completions(), 1);
+    assert_eq!(glm.count(), 1);
     assert_eq!(s.harness_of(&id).expect("open").model_name(), "glm/glm-4.6");
     assert!(
         said(&hub, "model_fallback")
@@ -2432,7 +2423,7 @@ fn a_429_naming_its_reset_is_switched_at_once_and_an_unnamed_one_keeps_its_ladde
         .expect("the third call lifted");
     assert!(out.text.contains(ANSWER), "{}", out.text);
     assert_eq!(
-        bare.completions(),
+        bare.count(),
         3,
         "the unnamed 429 keeps its ladder: one call and two rungs, then the answer"
     );
@@ -2473,8 +2464,8 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
         failed.to_string().contains("402"),
         "the failure is the account's: {failed}"
     );
-    assert_eq!(coding.completions(), 1, "the limited model was asked once");
-    assert_eq!(deepseek.completions(), 1);
+    assert_eq!(coding.count(), 1, "the limited model was asked once");
+    assert_eq!(deepseek.count(), 1);
     assert!(
         !answered(&hub),
         "nothing answered, so the work is still owed"
@@ -2497,7 +2488,7 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
         "the session went back to the model the limit was on"
     );
     assert_eq!(
-        coding.completions(),
+        coding.count(),
         2,
         "the lifted model was asked again - the failed turn was taken up, not left to sit"
     );
@@ -2528,7 +2519,7 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     // said by both `return_from_a_limit` and the idle loop, as it always was - the head draws
     // it once; this is about the turn, not the row.)
     assert_eq!(s.resume_due_limits(), 0);
-    assert_eq!(coding.completions(), 2);
+    assert_eq!(coding.count(), 2);
     assert!(
         said(&hub, "limit_returned")
             .iter()
@@ -2544,7 +2535,7 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
         .expect_err("a 400 is not an answer");
     assert!(!said(&hub, "turn_failed").is_empty());
     assert_eq!(s.resume_due_limits(), 0, "nothing is owed for a 400");
-    assert_eq!(glm.completions(), 1, "and the model was not asked again");
+    assert_eq!(glm.count(), 1, "and the model was not asked again");
 }
 
 /// How long a finished child keeps its thread in these scenarios - the idle-child policy's own
@@ -2798,12 +2789,12 @@ fn a_childs_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_at_the_lift
         |h| said(h, "turn_failed").iter().any(|d| d.contains("402")),
     );
     assert_eq!(
-        coding.completions(),
+        coding.count(),
         2,
         "the task's round, and the message's that met the limit"
     );
     assert_eq!(
-        deepseek.completions(),
+        deepseek.count(),
         1,
         "the move's round, refused by a dead account"
     );
@@ -2821,11 +2812,7 @@ fn a_childs_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_at_the_lift
         "the way back, and the turn it owed, were taken up",
         |h| answers(h) == 2,
     );
-    assert_eq!(
-        coding.completions(),
-        3,
-        "the lifted model was asked again - once"
-    );
+    assert_eq!(coding.count(), 3, "the lifted model was asked again - once");
     assert!(
         said(&kid.hub, "limit_returned")
             .iter()
@@ -2839,7 +2826,7 @@ fn a_childs_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_at_the_lift
     wait_for(&kid.hub, "the child, its turn answered, idled out", |_| {
         !kid.served()
     });
-    assert_eq!(coding.completions(), 3, "a second wake took nothing up");
+    assert_eq!(coding.count(), 3, "a second wake took nothing up");
     kid.release();
 }
 
