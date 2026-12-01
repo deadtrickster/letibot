@@ -16,6 +16,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("disclosures.rs", include_str!("disclosures.rs")),
     ("floor.rs", include_str!("floor.rs")),
     ("grants.rs", include_str!("grants.rs")),
+    ("intents.rs", include_str!("intents.rs")),
     ("leases.rs", include_str!("leases.rs")),
     ("marks.rs", include_str!("marks.rs")),
     ("modes.rs", include_str!("modes.rs")),
@@ -182,6 +183,13 @@ const EXERCISED: &[&str] = &[
     "append_item",
     "append_items",
     "append_items_with_context",
+    "append_items_delivering",
+    "put_intent",
+    "open_intents",
+    "intents_of",
+    "drop_open_intents",
+    "deliver_intents",
+    "prune_intents",
     "item_count",
     "load_transcript",
     "row_json_at",
@@ -726,6 +734,46 @@ fn every_project_method_runs_on_a_split_set() {
         )
         .unwrap();
     assert!(again.caught_up);
+
+    // A pending intent and the transcript row that delivers it share the project file's commit.
+    // After the move, whose item counts are the three rows that were there before.
+    let intent = |kind: IntentKind, coalesce: &'static str| -> NewIntent<'static> {
+        NewIntent {
+            session_id: "s1",
+            kind,
+            coalesce,
+            payload: "{}",
+            from_who: "s-p",
+            issued_ms: 1,
+        }
+    };
+    let put = s
+        .put_intent(&intent(IntentKind::Message, ""), Join::Coalesce, 1)
+        .unwrap();
+    let r3 = ledger.append("it-3", &[13]).unwrap().clone();
+    s.append_items_delivering("t1", 3, [(&c, &r3, &[13u32][..])], None, &[(3, put.id)], 2)
+        .unwrap();
+    assert_eq!(
+        s.intents_of("s1").unwrap()[0].delivered_ms,
+        Some(2),
+        "the mark rode the commit that stored its row"
+    );
+    assert!(
+        s.open_intents("s1", IntentKind::Message)
+            .unwrap()
+            .is_empty()
+    );
+    s.put_intent(&intent(IntentKind::ModelSwitch, "model"), Join::Replace, 3)
+        .unwrap();
+    assert_eq!(
+        s.drop_open_intents("s1", IntentKind::ModelSwitch, "dropped", 4)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(s.deliver_intents(&[put.id], 5).unwrap(), 0);
+    assert_eq!(s.prune_intents("s1", 10).unwrap(), 2);
+    assert_eq!(s.item_count("t1").unwrap(), 4);
     drop((s, other));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other_dir);

@@ -10,9 +10,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{
     CORPUS_INDEXES_SQL, NAME_INDEX_SQL, READER_FLOOR_SQL, RECALL_SQL, Result, SCHEMA_SQL,
-    SCHEMA_VERSION, SESSION_INDEXES_SQL, Store, StoreError, citations, disclosures, grants, leases,
-    marks, modes, owners, pragmas, procs, prompts, queues, seat, subagents, told, transfer,
-    writers,
+    SCHEMA_VERSION, SESSION_INDEXES_SQL, Store, StoreError, citations, disclosures, grants,
+    intents, leases, marks, modes, owners, pragmas, procs, prompts, queues, seat, subagents, told,
+    transfer, writers,
 };
 
 /// The shared file, beside the directory project files are in (§ The shape).
@@ -87,6 +87,9 @@ pub const PROJECT_TABLES: &[&str] = &[
     "import_pending",
     // a session's warnings that say how to recover, kept across a restart
     "disclosure",
+    // what a person or a model asked for and the daemon has not carried out: its mark is written in
+    // the commit that stores the transcript row its recipient reads, so it is the history's file
+    "pending_intent",
 ];
 
 /// Shared file - what is read across folders or arbitrated between daemons. The doc's list plus the
@@ -173,7 +176,7 @@ pub fn tables_in(file: StoreFile) -> impl Iterator<Item = &'static str> {
 
 /// The batches `Store::migrate` builds a fresh file from, in its own order, plus the reader-floor
 /// table its `ensure_reader_floor` runs. One list, so a batch added there is routed or refused here.
-pub(super) fn batches() -> [&'static str; 23] {
+pub(super) fn batches() -> [&'static str; 24] {
     [
         SCHEMA_SQL,
         SESSION_INDEXES_SQL,
@@ -198,6 +201,7 @@ pub(super) fn batches() -> [&'static str; 23] {
         READER_FLOOR_SQL,
         transfer::IMPORT_PENDING_SQL,
         disclosures::DISCLOSURES_SQL,
+        intents::INTENTS_SQL,
     ]
 }
 
