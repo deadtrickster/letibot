@@ -80,7 +80,13 @@ fn a_stub() -> (String, Arc<AtomicUsize>) {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let Ok(conn) = conn else { continue };
-            let (line, _body) = support::stub::read_request(conn.try_clone().expect("a clone"));
+            let (line, body) = support::stub::read_request(conn.try_clone().expect("a clone"));
+            // The daemon's probe of the door is not a listing: a 404 ends the watch after one
+            // request, where a 200 would have it poll all round.
+            if support::stub::is_probe(&line, &body) {
+                let _ = support::stub::answer_probe(conn);
+                continue;
+            }
             if !line.starts_with("POST") {
                 let _ = write_json(conn, "{\"data\":[]}");
                 continue;
