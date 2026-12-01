@@ -2100,7 +2100,15 @@ fn a_limit_hooks_new_session_forks_the_conversation_and_continues_the_turn_there
     let glm = model(&[Act::Refuse(300)]);
     let deepseek = model(&[Act::Answer]);
     providers(&scratch, glm.port, deepseek.port);
-    let cfg = config(&scratch, &gguf, "hook-fork", ("glm", "glm-5.3"), Vec::new());
+    // The fork's target is a candidate, as the operator's `[fallback]` lists one: a `new_session`
+    // onto a model nobody listed is refused, and that rule has its own scenario above.
+    let cfg = config(
+        &scratch,
+        &gguf,
+        "hook-fork",
+        ("glm", "glm-5.3"),
+        vec!["deepseek/deepseek-flash".into()],
+    );
     let workspace = cfg.workspace.clone();
     let parts = Parts::load(&cfg).expect("the vocabulary loads");
     *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
