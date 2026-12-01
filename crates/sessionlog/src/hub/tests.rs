@@ -568,6 +568,112 @@ fn a_command_is_handed_to_its_own_reader_once() {
     );
 }
 
+/// A slash verb, a mode change or a stop queued behind a prompt is taken first, on the own reader's pop
+/// and the worker's alike: `/models X` is the fix for a session a dead default breaks, and a plain FIFO
+/// ran the prompt on the dead model before the switch. Only prompts yield, so they keep their own order.
+#[test]
+fn a_slash_verb_never_waits_behind_a_prompt() {
+    let cmd = |id: &str, kind: CommandKind| QueuedCommand {
+        head_id: "h1".into(),
+        identity: "dead".into(),
+        client_request_id: id.into(),
+        at_seq: 0,
+        enqueued_ms: 0,
+        kind,
+    };
+    let prompt = |id: &str| {
+        cmd(
+            id,
+            CommandKind::Prompt {
+                text: id.into(),
+                attachments: Vec::new(),
+                context: None,
+                from: None,
+                delivery: Default::default(),
+            },
+        )
+    };
+    let verb = || CommandKind::Slash {
+        line: "models glm/glm-5.3".into(),
+    };
+    let queued = [
+        prompt("p1"),
+        cmd("slash", verb()),
+        cmd(
+            "mode",
+            CommandKind::Mode {
+                name: "writes-allowed".into(),
+                consented: false,
+            },
+        ),
+        prompt("p2"),
+        cmd(
+            "stop",
+            CommandKind::Interrupt {
+                reason: "enough".into(),
+            },
+        ),
+    ];
+    let taken = |hub: &Hub, pop: fn(&Hub) -> Option<QueuedCommand>| {
+        queued
+            .iter()
+            .map(|_| pop(hub))
+            .map(|c| c.expect("as many takes as submissions").client_request_id)
+            .collect::<Vec<_>>()
+    };
+    let own: fn(&Hub) -> Option<QueuedCommand> =
+        |hub: &Hub| match hub.take_own_work_until(Some(std::time::Instant::now())) {
+            OwnWork::Command(c) => Some(c),
+            _ => None,
+        };
+
+    let court = Hub::new("s-own-thread");
+    court.owned_by_its_own_thread();
+    for q in &queued {
+        assert!(court.submit_daemon("dead", &q.client_request_id, q.kind.clone()));
+    }
+    assert_eq!(
+        taken(&court, own),
+        ["slash", "mode", "stop", "p1", "p2"],
+        "the verbs go ahead of the prompts they were typed behind, in their own order"
+    );
+
+    // The worker's pop is the same rule: a hub it owns takes the verb first too.
+    let worker = Hub::new("s-worker");
+    for q in &queued {
+        assert!(worker.submit_daemon("dead", &q.client_request_id, q.kind.clone()));
+    }
+    assert_eq!(
+        taken(&worker, |h| h.try_command()),
+        ["slash", "mode", "stop", "p1", "p2"]
+    );
+
+    // Nothing ahead of the verb to wait behind: the order is the one that was typed.
+    let typed = Hub::new("s-typed");
+    let in_order = [
+        cmd(
+            "stop",
+            CommandKind::Interrupt {
+                reason: "enough".into(),
+            },
+        ),
+        cmd("slash", verb()),
+        prompt("p1"),
+    ];
+    for q in &in_order {
+        assert!(typed.submit_daemon("dead", &q.client_request_id, q.kind.clone()));
+    }
+    let got: Vec<String> = in_order
+        .iter()
+        .map(|_| own(&typed).expect("a take").client_request_id)
+        .collect();
+    assert_eq!(
+        got,
+        ["stop", "slash", "p1"],
+        "no prompt ahead of any of them: the order is the one that was typed"
+    );
+}
+
 #[test]
 fn a_head_that_was_already_attached_is_sent_the_body_it_was_promised() {
     // The fault this variant exists for. Attaching first is the whole point:

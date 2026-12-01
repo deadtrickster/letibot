@@ -559,11 +559,27 @@ impl CommandQueue {
         self.q.push_back(c);
         self.sync();
     }
-    fn pop_front(&mut self) -> Option<QueuedCommand> {
-        let c = self.q.pop_front();
-        self.keep_taken(c.as_ref());
-        self.sync();
-        c
+    /// The next command for the session's reader between turns. A verb queued behind a prompt is taken
+    /// first - `/models X`, `/mode`, a stop: in a plain FIFO the prompt ran on the dead model and was
+    /// spent before the verb that would have saved it. Only a prompt yields; the rest keep their order.
+    fn pop_next(&mut self) -> Option<QueuedCommand> {
+        let yields = |c: &QueuedCommand| matches!(c.kind, CommandKind::Prompt { .. });
+        let jumps = |c: &QueuedCommand| {
+            matches!(
+                c.kind,
+                CommandKind::Slash { .. }
+                    | CommandKind::Mode { .. }
+                    | CommandKind::Interrupt { .. }
+            )
+        };
+        let at = match (
+            self.q.iter().position(yields),
+            self.q.iter().position(jumps),
+        ) {
+            (Some(prompt), Some(verb)) if verb > prompt => verb,
+            _ => 0,
+        };
+        self.remove(at)
     }
     fn remove(&mut self, i: usize) -> Option<QueuedCommand> {
         let c = self.q.remove(i);
@@ -2525,8 +2541,9 @@ impl Hub {
         let mut g = self.lock();
         loop {
             // A command first, because a command has a head behind it and a wake has nobody
-            // waiting. The `Bell` keeps the same order between work and wakes.
-            if let Some(c) = g.commands.pop_front() {
+            // waiting. The `Bell` keeps the same order between work and wakes. Which command is
+            // `CommandQueue::pop_next`'s rule: a slash verb never waits behind a prompt.
+            if let Some(c) = g.commands.pop_next() {
                 return OwnWork::Command(c);
             }
             // A wake carries no turn of its own (the daemon's posted jobs ring it too), so its end
@@ -2622,8 +2639,9 @@ impl Hub {
         if self.owner() != Owner::Worker {
             return None;
         }
-        // See `take_own_work_until`: a command taken is not a delivery finished.
-        self.lock().commands.pop_front()
+        // See `take_own_work_until`: a command taken is not a delivery finished. And the same
+        // rule as the own reader's pop, so a slash verb waits behind no prompt on either path.
+        self.lock().commands.pop_next()
     }
 
     /// The next command a running turn can act on, leaving the rest queued. Mid-turn steering may

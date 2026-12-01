@@ -449,6 +449,13 @@ impl App {
             .filter(|n| *n > 0)
     }
 
+    /// The daemon is opening this session and nothing takes a command yet: its boot's steps are still
+    /// running ([`App::booting`]), or the store's rows are announced and not loaded ([`App::restoring`]).
+    /// Both end before the session's own thread starts, so a verb typed now waits for the open.
+    pub(crate) fn daemon_opening(&self) -> bool {
+        self.booting.is_some() || self.restoring.is_some()
+    }
+
     pub(crate) fn session_label(&self, id: &str) -> String {
         let brief = self.sessions.iter().find(|s| s.session_id == id);
         // A shadow is named by the session it watches: its stored title is its job states.

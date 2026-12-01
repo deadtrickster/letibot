@@ -89,7 +89,21 @@ impl App {
             return Some(Action::OperatorShell { line: text });
         }
         if let Some(rest) = text.strip_prefix('/') {
-            return self.command(rest.trim());
+            let action = self.command(rest.trim());
+            // A verb on its way to a daemon still opening this session is said to be on its way. It
+            // leaves the composer, no echo takes its place, and on a big store the answer is minutes
+            // out - a line that vanished is how `/models X` read as though it had not worked.
+            if matches!(
+                action,
+                Some(Action::Slash { .. } | Action::Mode { .. } | Action::Interrupt(_))
+            ) && self.daemon_opening()
+            {
+                self.say(
+                    "queued for the daemon — it is still opening this session. The verb runs before \
+                     any prompt, as soon as the session is open",
+                );
+            }
+            return action;
         }
         // The picker takes the line as a row number or an id prefix, and it is checked before the decision and prompt
         // arms, because while a picker is up a bare `2` means the second session.

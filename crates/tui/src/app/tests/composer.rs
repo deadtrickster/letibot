@@ -1794,6 +1794,104 @@ fn a_prompt_queued_behind_a_reseat_says_so() {
     assert!(!s.contains("queued behind"), "{s}");
 }
 
+/// A slash line typed while a prompt waits on delivery leaves at once: `/models X` is the fix for
+/// the very session a dead default breaks, so it is never queued behind the prompt. The prompt's
+/// echo stands, and the slash line is not echoed as a prompt - it has no row to wait for. While the
+/// daemon is still opening the session the verb is said to be on its way, because the line leaves the
+/// composer and the answer is the open's; once the session is open nothing is said.
+#[test]
+fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
+    use letibot_sessionlog::activity::{Activity, Waiting};
+    let mut a = app();
+    // The daemon is still opening: the store says the session holds rows and none has arrived.
+    let mut held = brief("s", "one", false);
+    held.stored_items = 971;
+    a.apply(hello("s", vec![held], Hub::new("s").snapshot()));
+    assert!(
+        a.daemon_opening(),
+        "the premise: rows in the store, none in the head"
+    );
+    typed(&mut a, "pull");
+    assert!(matches!(a.key(Key::Enter), Some(Action::Prompt(_))));
+    // The daemon says the prompt is owed a turn nothing has taken yet.
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::ActivityChanged {
+            activity: Activity::of(vec![Waiting::Delivery]),
+        },
+    )));
+    let s = a.screen(100, 30).join("\n");
+    assert!(s.contains("queued · pull"), "{s}");
+    assert!(s.contains("waiting on: delivery"), "{s}");
+
+    a.notice = None;
+    typed(&mut a, "/models glm/glm-5.3");
+    match a.key(Key::Enter) {
+        Some(Action::Slash { line }) => assert_eq!(line, "models glm/glm-5.3"),
+        other => panic!(
+            "/models X behind a held prompt: {other:?} notice {:?} input {:?}",
+            a.notice,
+            a.input()
+        ),
+    }
+    assert_eq!(a.input(), "", "the slash line left the composer");
+    assert_eq!(
+        a.pending_prompts,
+        vec!["pull".to_string()],
+        "the prompt is still queued"
+    );
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("still opening this session") && said.contains("before any prompt"),
+        "said to be on its way, ahead of the prompt: {said}"
+    );
+    let s = a.screen(100, 30).join("\n");
+    assert!(s.contains("queued · pull"), "{s}");
+    assert!(
+        !s.contains("queued · /models"),
+        "a slash line is not echoed: {s}"
+    );
+
+    // `/mode NAME` is the other verb the hub takes ahead of a prompt, and is said the same way.
+    a.notice = None;
+    typed(&mut a, "/mode writes-allowed");
+    assert!(
+        matches!(a.key(Key::Enter), Some(Action::Mode { name, .. }) if name == "writes-allowed"),
+        "{:?}",
+        a.input()
+    );
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("still opening this session")),
+        "the mode is said to be on its way too: {:?}",
+        a.notice
+    );
+
+    // The open ends - a stored row lands, and the boot says so - and a verb leaves the same way with
+    // nothing said: the answer is a moment out, not the open's length.
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::appended("s.0", "assistant"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::Warning {
+            code: "daemon_started".into(),
+            detail: "started: the daemon takes prompts now".into(),
+            compaction: None,
+        },
+    )));
+    assert!(!a.daemon_opening(), "the premise: the session is open");
+    a.notice = None;
+    typed(&mut a, "/models glm/glm-5.3");
+    assert!(matches!(a.key(Key::Enter), Some(Action::Slash { .. })));
+    assert!(
+        a.notice.is_none(),
+        "nothing to say once the session is open"
+    );
+}
+
 /// A prompt typed while the daemon is still starting says it runs once the daemon has started,
 /// not "took ages and showed nothing but the queued prompt". The boot's
 /// steps are a line on the tail, never rows; `daemon_started` takes both away.
