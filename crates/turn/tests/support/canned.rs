@@ -61,6 +61,8 @@ pub struct Canned {
     handle: Option<JoinHandle<()>>,
     /// Each request's body length in bytes, in arrival order: what the client sent, measured.
     sizes: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+    /// Each request's body, in arrival order: the prompt as the client spelled it.
+    bodies: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
 }
 
 /// What the server answers ONE request with: the SSE frames of a turn, or an HTTP error status
@@ -88,7 +90,9 @@ impl Canned {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
         let addr = listener.local_addr().unwrap();
         let sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = sizes.clone();
+        let kept = bodies.clone();
         let handle = std::thread::spawn(move || {
             for i in 0..requests {
                 let Ok((stream, _)) = listener.accept() else {
@@ -98,13 +102,14 @@ impl Canned {
                 // A client that closes early - a guard trip, an urgent steering
                 // message - makes these writes fail. That is the abort working, not
                 // an error.
-                let _ = answer(stream, script, &seen);
+                let _ = answer(stream, script, &seen, &kept);
             }
         });
         Canned {
             endpoint: Endpoint::new(addr.ip().to_string(), addr.port()),
             handle: Some(handle),
             sizes,
+            bodies,
         }
     }
 
@@ -112,6 +117,15 @@ impl Canned {
     #[allow(dead_code)]
     pub fn request_sizes(&self) -> Vec<usize> {
         self.sizes.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Every request's body so far, in arrival order: what the client put on the wire.
+    #[allow(dead_code)]
+    pub fn request_bodies(&self) -> Vec<Vec<u8>> {
+        self.bodies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
@@ -130,6 +144,7 @@ fn answer(
     mut stream: TcpStream,
     reply: &Reply,
     sizes: &std::sync::Mutex<Vec<usize>>,
+    bodies: &std::sync::Mutex<Vec<Vec<u8>>>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut content_length = 0usize;
@@ -152,6 +167,7 @@ fn answer(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push(content_length);
+    bodies.lock().unwrap_or_else(|e| e.into_inner()).push(body);
 
     // A refusal is a whole response, not a frame list: a status line, the body with a length,
     // and nothing after it. Content-length framing, because there is exactly one body and the

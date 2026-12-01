@@ -337,6 +337,13 @@ impl PromptRenderer for ChatMlRenderer {
             RenderSpan::Control(THINK_OPEN.clone()),
         ]
     }
+
+    /// The lead the engine asks for when a turn must not think: the ordinary one with the block closed.
+    fn generation_prompt_closing_reasoning(&self) -> Vec<RenderSpan> {
+        let mut v = self.generation_prompt();
+        v.push(RenderSpan::Control(THINK_CLOSE.clone()));
+        v
+    }
 }
 
 /// The ChatML side of `Parser`. Boundaries by token id, never by scanning text.
