@@ -141,6 +141,12 @@ impl App {
                     // command whose effect is invisible.
                     Some(id) if self.want_new_session => {
                         self.want_new_session = false;
+                        // A resume, and not a `/new`: the switch below is its second half, and the
+                        // `Hello` that seats it says who opens the session. `fetching` is set by
+                        // every door that resumes and by no door that creates.
+                        if self.fetching.as_deref() == Some(id.as_str()) {
+                            self.resuming = Some(id.clone());
+                        }
                         self.queued.push(Action::Switch(id));
                     }
                     Some(id) => self.say(&format!("session {id} created")),
@@ -468,6 +474,10 @@ impl App {
                 // rest, and `say` is the one writer that starts a countdown.
                 self.say(&format!("resync: {reason}"));
                 self.load(*snapshot);
+                // A resync is a seating without a `Hello`, so the refusal `load` may hold is said here.
+                if let Some(said) = self.open_refused.take() {
+                    self.say(&said);
+                }
                 // And the board is re-read, for the reason the attach reads it: a resync is the daemon
                 // saying this head fell behind, and the board is not in a snapshot, so the copy in hand
                 // may name a row whose question was taken back while the events were dropped.
@@ -518,11 +528,19 @@ impl App {
                 // Both numbers, so the operator can see what they were looking at.
                 // A peek answered with one of these also ends its waiting.
                 self.sub_out_pending = None;
-                // And a refusal while the head is between seats is the trip's: not in the store, a restore
-                // that failed, a switch to a session that went away. Any of them ends the wait - the head
-                // stays where it is and the line below says why. Matched on the state, not the reason.
-                if self.fetching.take().is_some() {
+                // And a refusal while the head is between seats is the trip's: not in the store, held by
+                // another daemon, a restore that failed, a switch to a session that went away. Any of
+                // them ends the wait - the head stays where it is and the line below says why. Matched
+                // on the state, not the reason.
+                if let Some(asked) = self.fetching.take() {
                     self.attaching = false;
+                    // And the answer is the daemon's sentence whole, under the name of what was picked - the
+                    // operator need not remember which row Enter took. No seqs: a refused trip is not a
+                    // disagreement about where this head is, and two numbers here said nothing.
+                    self.behind = actual_seq.saturating_sub(self.seq);
+                    let said = format!("{}: {reason}", self.session_label(&asked));
+                    self.say(&said);
+                    return Disposition::Control;
                 }
                 // And this is the daemon naming a seq this head has not reached - the same fact `Accepted`
                 // carries, stated the other way round. A refusal "for a stale `expected_seq`" is what

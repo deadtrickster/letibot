@@ -1184,6 +1184,16 @@ pub struct App {
     /// picker's resume are two steps, and the `Hello` for the first is not the answer: while this
     /// is set, a `Hello` for another session leaves [`Self::attaching`] up.
     pub(crate) fetching: Option<String>,
+    /// The resume whose `Switch` is in flight: the daemon answered `Sessions { created }` for a
+    /// session this head asked to resume, and the `Hello` that seats it says who opens the session,
+    /// because a session of another folder, held by nobody, is opened by THIS daemon. Taken by that
+    /// `Hello`, so it is a fact about one trip and not a state that outlives it.
+    pub(crate) resuming: Option<String>,
+    /// The daemon's refusal of the open behind a restore a snapshot promised this head (`load`, via
+    /// [`App::restore_refused`]), held for the seating to say once its own sentence is said: a `Hello`
+    /// for a session whose open failed says the failure, not *switched to* it. Taken by the next
+    /// seating, and by a resync, which is a seating without a `Hello`.
+    pub(crate) open_refused: Option<String>,
     /// How many rows the store holds while this head holds none of them: the daemon is restoring.
     /// The count is the store's and the rows are the snapshot's, so a session registered but not
     /// yet opened has an empty one and must never be drawn as one that has said nothing.
@@ -1736,6 +1746,8 @@ impl App {
             body_len: 0,
             attaching: false,
             fetching: None,
+            resuming: None,
+            open_refused: None,
             restoring: None,
             link: Link::Attached,
             daemon_protocol: None,

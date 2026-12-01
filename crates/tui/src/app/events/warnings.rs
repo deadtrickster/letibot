@@ -141,11 +141,11 @@ impl App {
                 ) {
                     self.compaction_pending = None;
                 }
-                // The "N rows are being loaded" line is this head's own claim, so the
-                // daemon's `resume_failed` is the one fact that ends it without rows. A
-                // line promising a conversation still on its way would be stale.
-                if code == "resume_failed" {
-                    self.restoring = None;
+                // The "N rows are being loaded" line is this head's own claim, and the daemon's refusal of the
+                // open behind it is the one fact that ends it without rows. Held for the seating to say when a
+                // seating follows (`load`), said here when the warning is the live arm's.
+                if code == "resume_failed" || code == "open_failed" {
+                    self.restore_refused(&detail, true);
                 }
                 // The reseat card (`app::reseat`): `prefix_stale` raises it and is still
                 // filed as a note row for `/notes`; `prefix_current`/`reseated` take it
@@ -295,6 +295,34 @@ impl App {
                 Disposition::Filtered
             }
             _ => unreachable!("on_warning was handed an event it does not handle"),
+        }
+    }
+
+    /// The daemon refused the open behind a restore this head is promised rows by: the restore row's
+    /// claim ("N rows not loaded yet") is false from here, and its bar ends. The sentence is the answer
+    /// to a pick this head may have made, so it is said where the pick was answered - at once on the
+    /// live arm, and by the seating on the snapshot arm ([`App::open_refused`]), never filed away as
+    /// history while the rows are still the thing waited for. A session whose rows arrived, or one the
+    /// store never promised rows, keeps the warning's ordinary routing.
+    pub(crate) fn restore_refused(&mut self, detail: &str, live: bool) {
+        if self
+            .filling
+            .as_ref()
+            .is_some_and(|(what, ..)| what == letibot_sessionlog::RESTORING_ROWS)
+        {
+            self.filling = None;
+        }
+        // The daemon says this twice - `resume_failed` with the error, then `open_failed` with the
+        // sentence - so the later one replaces the earlier where the earlier is still being said.
+        let earlier = self.open_refused.take();
+        let promised = self.restoring.take().is_some();
+        // Neither: the rows arrived, or the store never promised any - the warning is history.
+        if !(promised || earlier.is_some()) {
+            return;
+        }
+        self.open_refused = Some(detail.to_string());
+        if live && (promised || earlier.as_deref() == self.notice.as_deref()) {
+            self.say(detail);
         }
     }
 

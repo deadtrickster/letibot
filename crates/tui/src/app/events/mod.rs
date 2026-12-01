@@ -293,6 +293,9 @@ impl App {
         // are replaced, since a snapshot can be the empty one a registered but unopened session is handed. See
         // [`App::rows_the_store_holds`].
         self.restoring = self.rows_the_store_holds();
+        // And no refusal of that restore is held coming in: the warnings below fill the slot from
+        // THIS snapshot, so a refusal the live arm said earlier cannot ride into this seating.
+        self.open_refused = None;
         // A snapshot replaces the rows, so everything derived from them - the `!`
         // candidates and the model's suggestions - is stale and goes with them.
         self.the_rows_moved();
@@ -400,6 +403,11 @@ impl App {
             if w.code == letibot_sessionlog::protocol::MODEL_SET {
                 self.model_set(&w.detail, self.model_from_live_at);
                 continue;
+            }
+            // The open behind a restore this snapshot promised was refused before this head arrived:
+            // the restore row's claim ends here, and the sentence is held for the seating to say.
+            if w.code == "resume_failed" || w.code == "open_failed" {
+                self.restore_refused(&w.detail, false);
             }
             let n = Note::Warned(w);
             if holds(&mine, &n) {

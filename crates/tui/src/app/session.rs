@@ -834,7 +834,7 @@ impl App {
     /// The wait a switch is, as one act: both arms of [`Self::switch_to`] call it, which is what makes one pending
     /// state true rather than a claim. `fetching` is the session asked for and `attaching` is *told nothing yet*, and
     /// the `Hello` that answers clears both.
-    fn wait_for_session(&mut self, id: &str) {
+    pub(crate) fn wait_for_session(&mut self, id: &str) {
         self.fetching = Some(id.to_string());
         self.begin_attach();
         if self.is_open(Surface::Subagents) {
@@ -1091,6 +1091,19 @@ pub(crate) fn pid_word(pid: Option<i32>) -> String {
         Some(p) => format!("pid {p}"),
         None => "a pid the kernel did not name".to_string(),
     }
+}
+
+/// Whether a session's workspace is a folder other than the one this head was started in - the
+/// folder the operator is sitting in, and the one the launcher resolved this daemon from. A
+/// subdirectory of it is the same folder: `letibot` run inside one joins the repository's daemon.
+pub(crate) fn another_folder(workspace: &str) -> bool {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let here = match std::env::current_dir() {
+        Ok(here) => real(&here),
+        Err(_) => return true,
+    };
+    let there = real(std::path::Path::new(workspace));
+    !(there == here || here.starts_with(&there))
 }
 
 /// Which daemon a head is drawing: a pair rather than the pid alone, because the kernel reuses pids, so a daemon

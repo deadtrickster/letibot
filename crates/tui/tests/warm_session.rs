@@ -11,7 +11,7 @@ use letibot_sessionlog::registry::{Registry, SessionSource, SessionWiring, Store
 use letibot_sessionlog::server::serve_registry;
 use letibot_transcript::{TranscriptItem, UserPart};
 
-use letibot_tui::app::App;
+use letibot_tui::app::{App, Key};
 use letibot_tui::driver::Link;
 use letibot_tui::ui::render::RenderConfig;
 
@@ -78,6 +78,25 @@ impl SessionSource for Disk {
     }
 }
 
+/// The same disk, with another daemon holding `STORED` open: what the store's writer row says.
+struct Held(Disk);
+
+impl SessionSource for Held {
+    fn list(&self) -> Vec<StoredBrief> {
+        self.0.list()
+    }
+    fn set_title(&self, session_id: &str, title: &str) -> Result<(), String> {
+        self.0.set_title(session_id, title)
+    }
+    fn holder_of(&self, session_id: &str) -> Option<letibot_sessionlog::registry::SessionHolder> {
+        (session_id == STORED).then(|| letibot_sessionlog::registry::SessionHolder {
+            pid: 4242,
+            host: "lab2x1".into(),
+            workspace: Some("/home/dead/Projects/rano".into()),
+        })
+    }
+}
+
 fn brief(session_id: &str, title: &str, items: u32) -> StoredBrief {
     StoredBrief {
         session_id: session_id.into(),
@@ -110,6 +129,25 @@ fn start(
     Arc<Hub>,
     letibot_sessionlog::server::ServerHandle,
 ) {
+    start_with(
+        tag,
+        Arc::new(Disk(Mutex::new(vec![
+            brief(SEATED, "the session the daemon is in", 3),
+            brief(STORED, "the pptx conversation", 166),
+        ]))),
+    )
+}
+
+/// The same two sessions behind any source: one whose store says another daemon holds `STORED`,
+/// for the resume the door must refuse.
+fn start_with(
+    tag: &str,
+    source: Arc<dyn SessionSource>,
+) -> (
+    Arc<Registry>,
+    Arc<Hub>,
+    letibot_sessionlog::server::ServerHandle,
+) {
     let registry = Registry::new();
     registry
         .create(
@@ -120,10 +158,7 @@ fn start(
         .expect("the seated session");
     // The store has BOTH: a live session has a store row too. Only `STORED` lacks a hub,
     // which is exactly the state `ResumeSession` is for.
-    registry.set_source(Arc::new(Disk(Mutex::new(vec![
-        brief(SEATED, "the session the daemon is in", 3),
-        brief(STORED, "the pptx conversation", 166),
-    ]))));
+    registry.set_source(source);
     let path = socket_path(tag);
     let server = serve_registry(registry.clone(), &path).expect("the socket binds");
     (
@@ -131,6 +166,148 @@ fn start(
         registry.get(SEATED).expect("the seated hub"),
         server,
     )
+}
+
+/// The operator's pick on lab2x1: a session of ANOTHER folder, which that folder's own daemon holds
+/// live. The daemon asked cannot open it, and refuses at the door naming the holder - so the head is
+/// seated nowhere new, promises no restore, and within the answer says what was picked, who holds it
+/// and the way in. Before this the daemon made a hub, announced a restore, and the head sat on the
+/// empty pane for minutes: the worker's refusal was published before the head arrived and filed as
+/// history.
+#[test]
+fn a_session_another_daemon_holds_is_refused_at_the_door_and_the_head_does_not_restore() {
+    let (registry, _seated, server) = start_with(
+        "held",
+        Arc::new(Held(Disk(Mutex::new(vec![
+            brief(SEATED, "the session the daemon is in", 3),
+            brief(STORED, "the pptx conversation", 166),
+        ])))),
+    );
+    let mut link = Link::open(server.path(), "", 0, "tui", "dead").expect("attach");
+    let mut a = app();
+    until(&mut link, &mut a, "the first Hello", |a| {
+        (a.session_id() == SEATED).then_some(())
+    });
+    a.key(Key::CtrlS);
+    a.request_session(STORED);
+    until(&mut link, &mut a, "the refusal", |a| {
+        a.screen(200, 30)
+            .join("\n")
+            .contains("held by another daemon")
+            .then_some(())
+    });
+
+    // Seated nowhere new: the pick was refused, not answered with a hub that cannot be served.
+    assert_eq!(
+        a.session_id(),
+        SEATED,
+        "the head stays in the session it was in"
+    );
+    assert!(
+        registry.get(STORED).is_none(),
+        "and the daemon made no hub for it: nothing to sit on"
+    );
+    // Wide enough for the whole sentence: on an ordinary terminal the status row cuts it at the edge and
+    // offers the click, as every long notice does.
+    let wide = a.screen(400, 30).join("\n");
+    assert!(
+        !wide.contains("are in the store and have not"),
+        "no restore is promised for a session this daemon will never open:\n{wide}"
+    );
+    assert!(
+        !wide.contains("switched to"),
+        "and nothing says the pick was answered with a seating:\n{wide}"
+    );
+    // What was picked, who holds it, and the way in - on the status row, in the answer's own frame.
+    let row = wide
+        .lines()
+        .find(|l| l.contains("held by another daemon"))
+        .expect("the refusal is on screen, with the picker still open");
+    assert!(
+        row.contains(
+            "the pptx conversation: held by another daemon — /home/dead/Projects/rano \
+             (pid 4242, on lab2x1) holds session"
+        ),
+        "the pick by its name, then the code, the holder's daemon by its folder, and the process:\n{row}"
+    );
+    assert!(
+        row.contains("cd /home/dead/Projects/rano && letibot --session"),
+        "and the way in, spelled as the fleet spells it:\n{row}"
+    );
+    // And on an ordinary 100-column terminal the facts that matter are still ahead of the cut.
+    let narrow = screen(&mut a);
+    let row = narrow
+        .lines()
+        .find(|l| l.contains("held by another daemon"))
+        .expect("said at 100 columns too");
+    assert!(
+        row.contains("held by another daemon — /home/dead/Projects/rano"),
+        "what was picked, and whose it is, before the cut:\n{row}"
+    );
+
+    link.detach();
+}
+
+/// A session of ANOTHER folder that nobody holds is opened by the daemon asked - that is the
+/// tree's rule, and the row's own tools run in that folder. The head says so on arrival, naming the
+/// folder and that nobody held it, in the same breath as the switch: the restore row below it is
+/// real (the rows are on their way) and says nothing about who is restoring or where.
+#[test]
+fn a_session_of_another_folder_that_nobody_holds_is_said_to_be_opened_by_this_daemon() {
+    let mut other = brief(STORED, "the rano conversation", 166);
+    other.wiring.workspace = "/home/dead/Projects/rano".into();
+    let (registry, _seated, server) = start_with(
+        "other",
+        Arc::new(Disk(Mutex::new(vec![
+            brief(SEATED, "the session the daemon is in", 3),
+            other,
+        ]))),
+    );
+    let mut link = Link::open(server.path(), "", 0, "tui", "dead").expect("attach");
+    let mut a = app();
+    a.set_daemon_pid(Some(4242));
+    until(&mut link, &mut a, "the first Hello", |a| {
+        (a.session_id() == SEATED).then_some(())
+    });
+    a.request_session(STORED);
+    until(
+        &mut link,
+        &mut a,
+        "the switch to the other folder's session",
+        |a| (a.session_id() == STORED).then_some(()),
+    );
+    let flat = a.screen(200, 30).join("\n");
+    assert!(
+        flat.contains(
+            "switched to the rano conversation — a session of /home/dead/Projects/rano, held by \
+             nobody when picked: this daemon (pid 4242) opens it, and its tools run in that tree"
+        ),
+        "who opens it and where it runs, named in the same breath as the switch:\n{flat}"
+    );
+    assert!(
+        flat.contains("are in the store and have not"),
+        "and the restore is real - nobody held it, so this daemon is walking the rows:\n{flat}"
+    );
+
+    // And it ends: the daemon's restore, as the events `Harness::open` publishes them.
+    publish_rows(
+        &registry
+            .get(STORED)
+            .expect("ResumeSession registered a hub"),
+        "stroppy_final_final",
+    );
+    until(&mut link, &mut a, "the restored rows on the screen", |a| {
+        a.screen(200, 30)
+            .join("\n")
+            .contains("stroppy_final_final")
+            .then_some(())
+    });
+    assert!(
+        !screen(&mut a).contains("are in the store and have not"),
+        "the restore row goes when the conversation arrives"
+    );
+
+    link.detach();
 }
 
 /// The restore was published after the head switched: the worker was running another session's
