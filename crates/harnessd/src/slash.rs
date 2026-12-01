@@ -988,24 +988,8 @@ pub fn models_choice(
         }
         return Ok((ModelChoice::Local(m), notes));
     }
-    let preset = letibot_provider::registry::lookup(provider, file).map_err(|e| {
-        let fleet = letibot_provider::keys::local_models(file);
-        if fleet.is_empty() {
-            vec![e]
-        } else {
-            vec![
-                e,
-                format!(
-                    "  this fleet declares: {}",
-                    fleet
-                        .iter()
-                        .map(|m| m.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ]
-        }
-    })?;
+    let preset = letibot_provider::registry::lookup(provider, file)
+        .map_err(|e| unknown_name_refusal(e, provider, file))?;
     if let Some(k) = key {
         match letibot_provider::keys::store_key(file, preset.name, k) {
             Ok(f) => notes.push(format!(
@@ -1045,6 +1029,30 @@ pub fn models_choice(
         }),
         notes,
     ))
+}
+
+/// The lines that answer a name `registry::lookup` refused: the lookup's own sentence, the entry
+/// that serves the word as its MODEL when one does - which is the answer the operator would
+/// otherwise have to diff out of the fleet list - and what this fleet declares.
+fn unknown_name_refusal(
+    e: String,
+    provider: &str,
+    file: Option<&std::path::Path>,
+) -> Vec<String> {
+    let mut lines = vec![e];
+    let serving = letibot_provider::name::fleet_entries_serving(provider, file);
+    if !serving.is_empty() {
+        lines.push(format!(
+            "  {}",
+            letibot_provider::name::serving_sentence(provider, &serving)
+        ));
+    }
+    let models = letibot_provider::keys::local_models(file);
+    let fleet: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
+    if !fleet.is_empty() {
+        lines.push(format!("  this fleet declares: {}", fleet.join(", ")));
+    }
+    lines
 }
 
 /// What a model string means, without asking for a key: the shape a caller that is BUILDING an
@@ -1340,6 +1348,32 @@ mod tests {
             e.iter().any(|l| l.contains("dense78")),
             "the refusal shows what this fleet has: {e:?}"
         );
+    }
+
+    /// A word that is an entry's MODEL rather than its name is refused by name, and the refusal
+    /// says which entry serves it: the operator who typed `qwen-3.8-27b` is one line from the
+    /// switch, not from a diff of the fleet list done by hand.
+    #[test]
+    fn a_refused_word_that_an_entry_serves_names_that_entry() {
+        let f = fleet_file("a_refused_word_served");
+        let e = models_choice("qwen-3.8-27b", None, None, Some(&f)).unwrap_err();
+        let said = e
+            .iter()
+            .find(|l| l.contains("is the model"))
+            .expect("the refusal names the entry that serves the word");
+        assert!(
+            said.contains("`qwen-3.8-27b` is the model `dense78` serves")
+                && said.contains("/models dense78"),
+            "{said}"
+        );
+        // The fleet list still stands under it, and a word nothing serves gets no such line.
+        assert!(e.iter().any(|l| l.contains("this fleet declares")), "{e:?}");
+        let none = models_choice("qwen-3.9-99b", None, None, Some(&f)).unwrap_err();
+        assert!(
+            !none.iter().any(|l| l.contains("is the model")),
+            "nothing serves this one: {none:?}"
+        );
+        assert!(none.iter().any(|l| l.contains("dense78")), "{none:?}");
     }
 
     /// A key the reader does not know is reported when the choice is made, not swallowed into a
