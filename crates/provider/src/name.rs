@@ -29,10 +29,7 @@ pub enum Name {
     /// A bare word that is the `model` of two or more fleet entries. Every one of them answers
     /// it, so the word does not say which address was meant: refused, with every candidate
     /// named, rather than a guess between two servers.
-    Ambiguous {
-        model: String,
-        names: Vec<String>,
-    },
+    Ambiguous { model: String, names: Vec<String> },
     /// A local alias: the daemon's own server, or a `[model."…"]` block's name. Which of the two
     /// is the daemon's to say - this crate does no network and knows no endpoint.
     Local(String),
@@ -472,6 +469,9 @@ mod tests {
         assert!(said.contains("/models"), "{said}");
         // One entry's sentence names it and tells the operator what to write.
         let one = serving_sentence("one-model", &["a.serve".into()]);
-        assert_eq!(one, "`one-model` is the model `a.serve` serves; write `/models a.serve`");
+        assert_eq!(
+            one,
+            "`one-model` is the model `a.serve` serves; write `/models a.serve`"
+        );
     }
 }

@@ -338,8 +338,8 @@ fn a_session_that_joins_a_daemon_runs_its_own_model() {
         "the daemon's own session keeps the daemon's provider"
     );
 
-    // A name this box cannot serve is refused BEFORE the brief, so nothing runs on a model nobody
-    // asked for, and the refusal names the model and the session it left behind.
+    // A name this box cannot serve is refused BEFORE the brief, and before the session: nothing
+    // runs on a model nobody asked for, and nothing is left open behind the refusal.
     let before = world.fake.requests().len();
     let refused = bridge
         .start(
@@ -353,7 +353,7 @@ fn a_session_that_joins_a_daemon_runs_its_own_model() {
         )
         .expect_err("a provider this build does not know is refused");
     assert!(
-        refused.contains("no-such-provider") && refused.contains("was not sent"),
+        refused.contains("no-such-provider") && refused.contains("nothing was started"),
         "the refusal names the model and says the brief did not run: {refused}"
     );
     std::thread::sleep(Duration::from_millis(300));
