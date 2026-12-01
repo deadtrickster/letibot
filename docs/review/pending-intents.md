@@ -239,6 +239,13 @@ an empty `note`; a row dropped or replaced is closed too, with the note saying w
 delivery (`Intent::delivered`). The mark is never a second write: `Store::append_items_delivering`
 stores a chunk of transcript rows and marks the intents those rows deliver in the SAME transaction.
 
+The three codes the conversions say are rows in `warning.rs`'s `TABLE`, as the census
+(`crates/sessionlog/tests/warning_codes.rs`) requires of every code: `task_message_dropped` is
+Routine (a stop's own report, beside `subagents_stopped`); `task_message_not_kept` and
+`model_switch_not_kept` are failures with a move - the line worked and the durable half did not,
+`mode_unpersisted`'s discriminator. Closed rows are never pruned: nothing reads them (the open set
+is an indexed read), and the table grows by one row per message or switch.
+
 ### Messages (E2, A2, C1's message half, C2) - was N, refused for a child still starting
 
 `task_message` writes a `message` intent the moment it is said (`HarnessTaskRunner::put_message_intent`),
@@ -301,6 +308,7 @@ window means journaling `Mode` commands in `CommandQueue` the way prompts are (A
 sessionlog) - a change outside this branch's crates, and not made. The `mode_switch` kind is in the
 table's enum for it and nothing writes it yet.
 
-Tests: `harness::tests::pending_switch` (three: the line drawn from the store and replaced by name,
-the next turn on the new model once, a later switch replacing the pending one in the store),
-`model_switch_cancel` (the call-off now closes the row).
+Tests: `harness::tests::pending_switch` (four: the line drawn from the store and replaced by name,
+the next turn on the new model once, a later switch replacing the pending one in the store, and the
+restart through `Sessions::open_first` - the door a daemon opens with), `model_switch_cancel` (the
+call-off now closes the row).
