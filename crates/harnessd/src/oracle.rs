@@ -388,7 +388,13 @@ impl AuthorisationOracle for HttpOracle {
             // corpus records - "asked and silent" and "replied with nothing" are different facts. It
             // is not `OutOfRoom` either
             return OracleAnswer::Unsure {
-                why: format!("{} did not answer", self.id),
+                // The endpoint too: the id alone did not say which unit was dead (`:8081` down,
+                // `:8082` up), and the operator's card read as if the model itself were out.
+                why: format!(
+                    "{} at {} did not answer",
+                    self.id,
+                    self.endpoint.authority()
+                ),
                 kind: UnsureKind::Unreadable,
             };
         };
