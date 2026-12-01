@@ -1740,8 +1740,7 @@ impl Harness {
 
     /// A parent's or peer's message as a bare turn, for a caller that runs the tail itself
     /// ([`crate::turn_tail::run_turn`]). `beside` are harness rows that go before it; `intent` is
-    /// the `pending_intent` row these words are the delivery of, marked in the commit that stores
-    /// them - `None` for a message nothing durable stands behind.
+    /// the `pending_intent` row these words deliver (`None`: nothing durable stands behind).
     pub fn parents_message_turn(
         &mut self,
         from: &str,
@@ -1816,10 +1815,9 @@ impl Harness {
         if let Some(said) = self.auto_reseat_before_turn() {
             items.insert(0, said);
         }
-        // What these rows deliver (`intents::Marks`): the words are the delivery of the intents the
-        // door named, and what was KEPT for this session while nothing could hear it goes after them,
-        // each row marked in the commit that stores it. Read here, where the turn's opening rows are
-        // in their final order and their indices are known.
+        // What these rows deliver (`intents::Marks`): the words deliver the intents the door
+        // named, and what was KEPT while nothing could hear it goes after them, marked as stored.
+        // Read here, where the opening rows are in their final order and their indices are known.
         self.append_what_was_kept_after(&mut items);
         self.begin_turn_clock(letibot_sessionlog::event::now_ms());
         let mut sink = CapturingSink::new(self.hub.clone());
