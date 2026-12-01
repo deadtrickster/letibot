@@ -16,19 +16,19 @@ CREATE TABLE IF NOT EXISTS pending_intent (
     payload      TEXT NOT NULL,   -- JSON, by kind
     from_who     TEXT NOT NULL,   -- who issued it
     issued_ms    INTEGER NOT NULL,
-    delivered_ms INTEGER,         -- NULL while pending; the mark
-    note         TEXT NOT NULL DEFAULT ''   -- how it left the open set, when not by delivery
+    closed_ms    INTEGER,         -- NULL while open: when it left the open set, however it left
+    note         TEXT NOT NULL DEFAULT ''   -- how it left, when not by delivery; empty is delivered
 );
 
-CREATE INDEX IF NOT EXISTS pending_intent_open ON pending_intent (session_id, delivered_ms);
+CREATE INDEX IF NOT EXISTS pending_intent_open ON pending_intent (session_id, closed_ms);
 "#;
 
 const COLUMNS: &str =
-    "id, session_id, kind, coalesce, payload, from_who, issued_ms, delivered_ms, note";
+    "id, session_id, kind, coalesce, payload, from_who, issued_ms, closed_ms, note";
 
 /// An open-intent read; `{GROUP}` becomes the coalesce clause or nothing.
 const OPEN_IN: &str = "SELECT {COLUMNS} FROM pending_intent \
-     WHERE session_id = ?1 AND kind = ?2 AND delivered_ms IS NULL {GROUP} ORDER BY id";
+     WHERE session_id = ?1 AND kind = ?2 AND closed_ms IS NULL {GROUP} ORDER BY id";
 
 fn open_in(group: &str) -> String {
     OPEN_IN
@@ -109,9 +109,23 @@ pub struct Intent {
     pub payload: String,
     pub from_who: String,
     pub issued_ms: u64,
-    /// `None` while pending.
-    pub delivered_ms: Option<u64>,
+    /// When the row left the open set - by delivery (the mark, `note` empty), or by a drop or a
+    /// replacement (`note` says which). `None` while it is open.
+    pub closed_ms: Option<u64>,
     pub note: String,
+}
+
+impl Intent {
+    /// Still owed to its recipient.
+    pub fn is_open(&self) -> bool {
+        self.closed_ms.is_none()
+    }
+
+    /// Carried out: the mark is written and nothing says otherwise. A dropped or replaced row is
+    /// closed too, and is not this.
+    pub fn delivered(&self) -> bool {
+        self.closed_ms.is_some() && self.note.is_empty()
+    }
 }
 
 /// The ids of `rows`, in order: what a caller hands to the sentence that counts or names them.
@@ -130,7 +144,7 @@ impl Store {
             };
             tx.execute(
                 "INSERT INTO pending_intent (session_id, kind, coalesce, payload, from_who, \
-                 issued_ms, delivered_ms, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, '')",
+                 issued_ms, closed_ms, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, '')",
                 params![
                     n.session_id,
                     n.kind.word(),
@@ -146,7 +160,7 @@ impl Store {
             let replaced = replaced
                 .into_iter()
                 .map(|mut r| {
-                    r.delivered_ms = Some(now_ms);
+                    r.closed_ms = Some(now_ms);
                     r.note = format!("replaced by #{id}");
                     r
                 })
@@ -196,6 +210,21 @@ impl Store {
         })
     }
 
+    /// Close the named intents without delivering them, each with `note`, where they are still
+    /// open: the switch that was called off, replaced or refused. Answers how many were open.
+    pub fn close_intents(&self, ids: &[i64], note: &str, now_ms: u64) -> Result<usize> {
+        self.write_tx_at("pending_intent", |tx| {
+            let mut n = 0;
+            for id in ids {
+                n += tx.execute(
+                    "UPDATE pending_intent SET closed_ms = ?2, note = ?3 WHERE id = ?1 AND closed_ms IS NULL",
+                    params![id, now_ms as i64, note],
+                )?;
+            }
+            Ok(n)
+        })
+    }
+
     /// Mark `ids` delivered where no row of theirs carries the mark: a setting's apply, whose effect
     /// is a row of its own elsewhere. Answers how many were open.
     pub fn deliver_intents(&self, ids: &[i64], now_ms: u64) -> Result<usize> {
@@ -203,7 +232,7 @@ impl Store {
             let mut n = 0;
             for id in ids {
                 n += tx.execute(
-                    "UPDATE pending_intent SET delivered_ms = ?2 WHERE id = ?1 AND delivered_ms IS NULL",
+                    "UPDATE pending_intent SET closed_ms = ?2 WHERE id = ?1 AND closed_ms IS NULL",
                     params![id, now_ms as i64],
                 )?;
             }
@@ -218,7 +247,7 @@ impl Store {
         self.write_tx_at("pending_intent", |tx| {
             Ok(tx.execute(
                 "DELETE FROM pending_intent \
-                 WHERE session_id = ?1 AND delivered_ms IS NOT NULL AND delivered_ms < ?2",
+                 WHERE session_id = ?1 AND closed_ms IS NOT NULL AND closed_ms < ?2",
                 params![session_id, before_ms as i64],
             )?)
         })
@@ -236,7 +265,7 @@ impl Store {
         for (seq, id) in marks {
             if *seq >= from && *seq < to {
                 tx.execute(
-                    "UPDATE pending_intent SET delivered_ms = ?2 WHERE id = ?1 AND delivered_ms IS NULL",
+                    "UPDATE pending_intent SET closed_ms = ?2 WHERE id = ?1 AND closed_ms IS NULL",
                     params![id, now_ms as i64],
                 )?;
             }
@@ -270,7 +299,7 @@ fn close_in(
 ) -> Result<()> {
     for row in rows {
         tx.execute(
-            "UPDATE pending_intent SET delivered_ms = ?2, note = ?3 WHERE id = ?1 AND delivered_ms IS NULL",
+            "UPDATE pending_intent SET closed_ms = ?2, note = ?3 WHERE id = ?1 AND closed_ms IS NULL",
             params![row.id, now_ms as i64, note],
         )?;
     }
@@ -286,7 +315,7 @@ fn intent_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Intent> {
         payload: r.get(4)?,
         from_who: r.get(5)?,
         issued_ms: r.get::<_, i64>(6)?.max(0) as u64,
-        delivered_ms: r.get::<_, Option<i64>>(7)?.map(|v| v.max(0) as u64),
+        closed_ms: r.get::<_, Option<i64>>(7)?.map(|v| v.max(0) as u64),
         note: r.get(8)?,
     })
 }
@@ -358,7 +387,7 @@ mod tests {
             "the pending switch is named by its replacement"
         );
         assert_eq!(y.replaced[0].note, format!("replaced by #{}", y.id));
-        assert_eq!(y.replaced[0].delivered_ms, Some(21));
+        assert!(y.replaced[0].closed_ms.is_some() && !y.replaced[0].delivered());
         let open = s.open_intents("s-root", IntentKind::ModelSwitch).unwrap();
         assert_eq!(
             (open.len(), open[0].payload.as_str()),
@@ -375,6 +404,13 @@ mod tests {
             s.open_intents("s-child", IntentKind::Message)
                 .unwrap()
                 .is_empty()
+        );
+        assert!(
+            s.intents_of("s-child")
+                .unwrap()
+                .iter()
+                .all(|i| i.delivered() && !i.is_open()),
+            "both carried out, and marked as such"
         );
         assert_eq!(
             s.deliver_intents(&[a.id], 31).unwrap(),
@@ -403,10 +439,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(dropped.len(), 1);
+        assert!(
+            dropped[0].is_open(),
+            "handed back as it was: still open when it was read"
+        );
         let all = s.intents_of("s-queued").unwrap();
-        assert_eq!(
-            (all[0].note.as_str(), all[0].delivered_ms),
-            ("dropped with the child", Some(50))
+        assert_eq!(all[0].note, "dropped with the child");
+        assert!(
+            all[0].closed_ms.is_some() && !all[0].delivered(),
+            "closed by the drop, and NOT delivered: {all:?}"
         );
         assert!(
             s.drop_open_intents("s-queued", IntentKind::Message, "again", 51)
@@ -475,10 +516,9 @@ mod tests {
         )
         .unwrap();
         let all = s.intents_of("s-mark").unwrap();
-        assert_eq!(
-            all[0].delivered_ms,
-            Some(60),
-            "stored and marked in one commit"
+        assert!(
+            all[0].delivered(),
+            "stored and marked in one commit: {all:?}"
         );
         assert_eq!(s.item_count(tr).unwrap(), 1);
 
