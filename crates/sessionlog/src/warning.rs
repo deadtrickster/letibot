@@ -415,6 +415,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A stop took the session's children with it: the downward edge of a supervision tree,
     // reporting an act somebody asked for. See `stop_children_first`.
     ("subagents_stopped", Class::Routine, Action::Nothing),
+    // And the messages kept for a child stopped before it started went with it: one that never
+    // opens never reads them, and the stop's own answer carries the count.
+    ("task_message_dropped", Class::Routine, Action::Nothing),
     // What a child's estate became: the jobs and monitors it still held ended with it, and
     // the ones in an `explicit` scope are the parent's now - or one could not be handed over and
     // is running unwatched. That last clause is why this is not the quiet register.
@@ -609,6 +612,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         "message_not_stored",
         Class::Failure,
         Action::Do("say it again if it still matters"),
+    ),
+    // A message sent on a child's queue but not written to the store: the child hears it live,
+    // and a daemon restart before it does loses it.
+    (
+        "task_message_not_kept",
+        Class::Failure,
+        Action::Do("say it again if a restart interrupts the child"),
     ),
     // A queued prompt the journal has not saved: a daemon restart before the save loses it.
     (
@@ -1037,6 +1047,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         "model_switch_not_applied",
         Class::Refused,
         Action::Do("`/models` again after the turn"),
+    ),
+    // A `/models` waiting for the turn, not written to the store: the switch still waits in
+    // memory, and a daemon restart before the turn ends forgets it.
+    (
+        "model_switch_not_kept",
+        Class::Failure,
+        Action::Do("`/models` again after a restart"),
     ),
     // This session was closed so it could move to another machine (`letibot --migrate`): the
     // operator asked for it, nothing is deleted, and the row says where the live copy is now  -
@@ -1891,19 +1908,19 @@ mod the_register_census {
     /// without a thought fails here rather than silently changing what a reader is taught by
     /// the colour of the screen.
     #[test]
-    fn the_table_is_106_routine_16_refused_and_122_failures() {
+    fn the_table_is_107_routine_16_refused_and_124_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The census, kept where it cannot drift. Each assert below is a register's count;
         // a code moved or added without a thought fails here rather than silently changing what
         // a reader is taught by the colour of the screen.
-        assert_eq!(TABLE.len(), 244, "the table's size");
+        assert_eq!(TABLE.len(), 247, "the table's size");
         // 101, plus the shadow's two: a job that stopped answering, and the one that says it is
-        // back.
-        assert_eq!(count(Class::Routine), 106, "the seven limits are routine");
+        // back; and the messages a stopped child took with it.
+        assert_eq!(count(Class::Routine), 107, "the seven limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 120 and the fork whose name could not be written: a fork with no name is reached by id
-        // only, so somebody has to be told.
-        assert_eq!(count(Class::Failure), 122);
+        // 120, the fork whose name could not be written, and the two a restart loses when the
+        // store refused to keep them: a message, a switch.
+        assert_eq!(count(Class::Failure), 124);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
