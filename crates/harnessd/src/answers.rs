@@ -747,10 +747,15 @@ fn pose_question(req_id: &str, q: &Question, deadline_ms: u64) -> SessionEvent {
             .iter()
             .enumerate()
             .map(|(i, o)| {
-                if q.default == Some(i) {
-                    format!("{o} (default)")
-                } else {
-                    o.clone()
+                // A verb is said on the key, because pressing it does more than answer: this is
+                // the one place the person learns what their keystroke will run.
+                let said = match q.verb(i) {
+                    Some(v) => format!("{o} · runs `{v}`"),
+                    None => o.clone(),
+                };
+                match q.default == Some(i) {
+                    true => format!("{said} (default)"),
+                    false => said,
                 }
             })
             .collect(),
@@ -834,6 +839,9 @@ pub struct HeadQuestioner {
     /// Where a taken default is written down: `AUTO-DECISIONS.md` at the top of the
     /// repository this is in, when it is in one. See [`auto_decision`].
     workspace: Option<std::path::PathBuf>,
+    /// What the last answer's option ran as the operator's own verb. One slot, for the reason
+    /// `asked` is one: a session runs one tool call at a time on its worker.
+    ran: Mutex<Option<String>>,
 }
 
 impl HeadQuestioner {
@@ -844,6 +852,7 @@ impl HeadQuestioner {
             budget: ANSWER_BUDGET,
             asked: None,
             workspace: None,
+            ran: Mutex::new(None),
         }
     }
 
@@ -868,9 +877,18 @@ impl HeadQuestioner {
 
 impl Questioner for HeadQuestioner {
     fn ask(&self, q: &Question) -> Result<(QuestionAnswer, String), AskError> {
+        // Before the card is posted: an option offering a verb nobody could type is a promise
+        // the whole ask cannot keep, and the answer would arrive too late to say so.
+        if let Some(why) = untypeable_verb(q) {
+            return Err(AskError::Unaskable(why));
+        }
+        *self.ran.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let got = self
             .answers
             .ask_question(&self.hub, q, q.timeout.unwrap_or(self.budget))?;
+        if let Some(said) = self.run_their_verb(q, &got.0, &got.1) {
+            *self.ran.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
+        }
         // Recorded on the way past, and only an answer. Every `Err` arm of `ask_question` is
         // *nobody answered*, and a refusal is not a person's utterance. Whether the tool then
         // accepts the answer is the tool's own call, and the round loop asks the result.
@@ -882,6 +900,10 @@ impl Questioner for HeadQuestioner {
             });
         }
         Ok(got)
+    }
+
+    fn take_verb_run(&self) -> Option<String> {
+        self.ran.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// The same shape [`HeadAdjudicator::describe`] gives, and read for the same reason
@@ -909,6 +931,68 @@ impl Questioner for HeadQuestioner {
         self.hub.warn("auto_decision", said.clone());
         Some(said)
     }
+}
+
+impl HeadQuestioner {
+    /// The chosen option's operator verb, queued as the command the person's own keystroke
+    /// would have produced - never run here, since this thread is the worker inside the turn.
+    /// `None` covers a typed answer, an abstention and a default taken on silence alike.
+    fn run_their_verb(&self, q: &Question, a: &QuestionAnswer, by: &str) -> Option<String> {
+        let i = a.option?;
+        let line = q.verb(i)?;
+        let label = q.options.get(i).map(|s| s.as_str()).unwrap_or("");
+        let cmd = line.trim().trim_start_matches('/').trim().to_string();
+        // A seat that is not a person cannot type the operator's verb, even when it is the
+        // seat that answered the card - a model driving a bridge seat may not approve its own
+        // review by answering its own question.
+        if letibot_sessionlog::is_agent_identity(by) {
+            return Some(format!(
+                "option {i} ({label:?}) carried `{line}`, and it was NOT run: the answer came \
+                 from `{by}`, which is not the operator's own seat. Only a person's keystroke \
+                 runs an operator verb, so nothing ran and nothing has changed."
+            ));
+        }
+        let kind = letibot_sessionlog::hub::CommandKind::Slash { line: cmd.clone() };
+        if !self
+            .hub
+            .submit_daemon(by.to_string(), format!("answer-{i}"), kind)
+        {
+            return Some(format!(
+                "option {i} ({label:?}) carried `{line}`, and it was NOT run: this session's \
+                 command queue is closed, so nothing was changed."
+            ));
+        }
+        Some(format!(
+            "their keystroke: choosing that option typed `{line}` for them, and it is queued as \
+             their own command - it runs when this turn ends, and its answer is the `/{cmd}` \
+             reply on this session's log. It is their act and not yours: do not run it \
+             yourself, do not ask again, and do not say you did it."
+        ))
+    }
+}
+
+/// The first option whose verb the operator could not type, in the words that refuse the ask.
+/// The shape check in the tools crate cannot name a verb, so the verb's namespace is decided
+/// here - and a command file's verb is left out: a card that runs a file's prompt is not this.
+fn untypeable_verb(q: &Question) -> Option<String> {
+    for i in 0..q.options.len() {
+        let Some(verb) = q.verb(i) else { continue };
+        let line = verb.trim().trim_start_matches('/').trim();
+        let word = line.split_whitespace().next().unwrap_or("");
+        if crate::slash::VERBS.contains(&word)
+            || letibot_plugin::command::is_host_verb(word)
+            || letibot_plugin::command::is_builtin_verb(word)
+        {
+            continue;
+        }
+        let label = q.options.get(i).map(|s| s.as_str()).unwrap_or("");
+        return Some(format!(
+            "option {i} ({label:?}) carries `{verb}`, and `{word}` is no verb the operator can \
+             type at this daemon. Offer `{label}` with no verb, or name a verb of the ones they \
+             type themselves - `/queue`, `/gate`, `/nag`, `/tools`. Nothing was asked."
+        ));
+    }
+    None
 }
 
 /// The log is never committed: a line in the repository's own `.gitignore`, added once, so
@@ -1032,6 +1116,11 @@ impl Questioner for SlotQuestioner {
     fn defaulted(&self, q: &Question, waited: Duration) -> Option<String> {
         let head = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
         head.and_then(|h| h.defaulted(q, waited))
+    }
+
+    fn take_verb_run(&self) -> Option<String> {
+        let head = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        head.and_then(|h| h.take_verb_run())
     }
 
     fn describe(&self) -> String {
