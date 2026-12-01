@@ -1,7 +1,7 @@
 //! A stored session a head asks a running daemon for, end to end - the warm half of resume.
 //! The report
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -19,6 +19,10 @@ use letibot_sessionlog::server::serve_registry;
 use letibot_tokencore::ledger::{LedgerRow, chain, hash_tokens};
 use letibot_tokencore::store::{SessionRecord, StablePrefixRecord, Store};
 use letibot_transcript::{TranscriptItem, UserPart};
+
+mod support;
+
+use support::stub::{answer_probe, is_probe, read_request};
 
 /// The daemon's own first session: what a bare attach lands on.
 const SEATED: &str = "s-seated";
@@ -574,7 +578,12 @@ impl Fake {
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let Ok(conn) = conn else { continue };
-                let body = read_request(&conn);
+                let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
+                // The daemon's probe of the door is no round, and never the last request kept.
+                if is_probe(&line, &body) {
+                    let _ = answer_probe(conn);
+                    continue;
+                }
                 *kept.lock().unwrap_or_else(|e| e.into_inner()) = body;
                 let _ = write_sse(conn, "you called it draft.md");
             }
@@ -585,28 +594,6 @@ impl Fake {
     fn last_request(&self) -> String {
         self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
-}
-
-/// Drain one HTTP request off the socket: headers, then the body `content-length` names.
-fn read_request(stream: &TcpStream) -> String {
-    use std::io::BufRead;
-    use std::io::BufReader;
-    let mut reader = BufReader::new(stream.try_clone().expect("clone the socket"));
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line);
-    let mut len = 0usize;
-    loop {
-        let mut head = String::new();
-        if reader.read_line(&mut head).is_err() || head.trim_end().is_empty() {
-            break;
-        }
-        if let Some(v) = head.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap_or(0);
-        }
-    }
-    let mut body = vec![0u8; len];
-    let _ = reader.read_exact(&mut body);
-    String::from_utf8_lossy(&body).into_owned()
 }
 
 /// One round as SSE - the frames `letibot-provider` parses, in the shapes

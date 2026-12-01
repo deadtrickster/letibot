@@ -9,12 +9,16 @@
 //! job that never ends stops at the budget with its own exit status and one line; and a run with
 //! no jobs is untouched.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+mod support;
+
+use support::stub::{answer_probe, is_probe, read_request};
 
 /// The exit status a one-shot that ran out of its budget ends on. Held here as a number rather than
 /// imported, so a change to the constant is a change this test disagrees with out loud.
@@ -71,7 +75,12 @@ impl Fake {
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let Ok(mut conn) = conn else { continue };
-                let _ = read_request(&conn);
+                let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
+                // The daemon's probe of the door is no round: answered, and never counted.
+                if is_probe(&line, &body) {
+                    let _ = answer_probe(conn);
+                    continue;
+                }
                 let n = seen.fetch_add(1, Ordering::SeqCst);
                 let asks_for_a_job = n == 0 && script != Script::Prose;
                 let body = if asks_for_a_job {
@@ -127,26 +136,6 @@ fn frames(items: [serde_json::Value; 2]) -> String {
     );
     body.push_str("data: [DONE]\n\n");
     body
-}
-
-/// Drain one HTTP request: headers, then the body `Content-Length` names.
-fn read_request(stream: &std::net::TcpStream) -> String {
-    let mut reader = BufReader::new(stream.try_clone().expect("clone the socket"));
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line);
-    let mut len = 0usize;
-    loop {
-        let mut head = String::new();
-        if reader.read_line(&mut head).is_err() || head.trim_end().is_empty() {
-            break;
-        }
-        if let Some(v) = head.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap_or(0);
-        }
-    }
-    let mut body = vec![0u8; len];
-    let _ = reader.read_exact(&mut body);
-    String::from_utf8_lossy(&body).into_owned()
 }
 
 /// A one-shot daemon, with nothing of the operator's reachable from it.

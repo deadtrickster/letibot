@@ -2,7 +2,7 @@
 //! Subject is `SessionEvent::ProviderTrouble`: kind, model, reset instant, and the count that makes a second timeout differ from a first.
 //! One test, five scenarios in sequence: `XDG_CONFIG_HOME` is process-global. Timeout and stall cannot share a daemon.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -15,6 +15,10 @@ use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 use letibot_sessionlog::registry::Registry;
+
+mod support;
+
+use support::stub::{answer_probe, is_probe, read_request};
 
 /// The question every scenario asks, one prompt each.
 const PROMPT: &str = "say hello";
@@ -58,7 +62,12 @@ impl Fake {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut s) = stream else { continue };
-                let body = read_request(&mut s);
+                let (line, body) = read_request(s.try_clone().expect("clone the socket"));
+                // The daemon's probe of the door is no round: answered, and never a slot of the script.
+                if is_probe(&line, &body) {
+                    let _ = answer_probe(s);
+                    continue;
+                }
                 requests.fetch_add(1, Ordering::SeqCst);
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
                     asked
@@ -162,40 +171,6 @@ fn answer(s: &mut TcpStream) {
         body.len()
     );
     let _ = s.flush();
-}
-
-/// Drain one request - headers plus the body `Content-Length` names - so the client's write side is
-/// finished before the reply arrives.
-fn read_request(s: &mut TcpStream) -> String {
-    let mut acc: Vec<u8> = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        match s.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => acc.extend_from_slice(&buf[..n]),
-        }
-        if let Some(head_end) = acc.windows(4).position(|w| w == b"\r\n\r\n") {
-            let have = acc.len() - (head_end + 4);
-            let want = acc[..head_end]
-                .split(|b| *b == b'\n')
-                .find_map(|line| {
-                    let line = String::from_utf8_lossy(line);
-                    let (name, value) = line.split_once(':')?;
-                    name.trim()
-                        .eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())?
-                })
-                .unwrap_or(0);
-            if have >= want {
-                return String::from_utf8_lossy(&acc[head_end + 4..head_end + 4 + want])
-                    .into_owned();
-            }
-        }
-        if acc.len() > (1 << 22) {
-            break;
-        }
-    }
-    String::new()
 }
 
 /// One trouble as the head received it: the fields this file asserts on, read off the wire.

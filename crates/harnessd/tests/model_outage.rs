@@ -7,8 +7,8 @@
 //! A real daemon, socket and head, a loopback provider stub, and the ladder's own waits. One test
 //! and three sessions, because `XDG_CONFIG_HOME` is process-global.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write;
+use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{
     Arc,
@@ -22,6 +22,10 @@ use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 use letibot_sessionlog::registry::Registry;
 use letibot_transcript::TranscriptItem;
+
+mod support;
+
+use support::stub::{answer_probe, is_probe, read_request};
 
 /// The answer the stub streams when it is not refusing. A marker, so the row can be found.
 const ANSWER: &str = "the-endpoint-came-back";
@@ -68,7 +72,12 @@ fn endpoint() -> Endpoint {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut conn) = stream else { continue };
-            let _body = read_request(&mut conn);
+            let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
+            // The daemon's probe of the door is no round: answered, never counted, never a refusal.
+            if is_probe(&line, &body) {
+                let _ = answer_probe(conn);
+                continue;
+            }
             s.fetch_add(1, Ordering::SeqCst);
             // One connection at a time, so a load-then-subtract is a count. The accept loop
             // is this thread; the provider sends one request and waits for its answer.
@@ -101,40 +110,6 @@ fn endpoint() -> Endpoint {
         }
     });
     Endpoint { port, left, seen }
-}
-
-/// Drain one request - headers plus the body `Content-Length` names - so the client's write side
-/// is finished before the reply arrives.
-fn read_request(s: &mut TcpStream) -> String {
-    let mut acc: Vec<u8> = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        match s.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => acc.extend_from_slice(&buf[..n]),
-        }
-        if let Some(head_end) = acc.windows(4).position(|w| w == b"\r\n\r\n") {
-            let body_have = acc.len() - (head_end + 4);
-            let body_want = acc[..head_end]
-                .split(|b| *b == b'\n')
-                .find_map(|line| {
-                    let line = String::from_utf8_lossy(line);
-                    let (name, value) = line.split_once(':')?;
-                    name.trim()
-                        .eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())?
-                })
-                .unwrap_or(0);
-            if body_have >= body_want {
-                return String::from_utf8_lossy(&acc[head_end + 4..head_end + 4 + body_want])
-                    .into_owned();
-            }
-        }
-        if acc.len() > (1 << 22) {
-            break;
-        }
-    }
-    String::new()
 }
 
 // ---------------------------------------------------------------------------

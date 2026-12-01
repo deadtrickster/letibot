@@ -14,6 +14,10 @@ use letibot_sessionlog::client::HeadClient;
 use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 
+mod support;
+
+use support::stub::{answer_probe, is_probe};
+
 /// A section header of `letibot_turn::compaction::SUMMARY_INSTRUCTION`: what tells a summary request
 /// from an ordinary turn without this file owning a copy of the whole instruction. A phrase with no
 /// line break in it, because the instruction's own line breaks arrive JSON-escaped.
@@ -70,6 +74,10 @@ fn answer(mut conn: std::net::TcpStream, asked: &Mutex<Asked>) -> std::io::Resul
     let mut body = vec![0u8; len];
     reader.read_exact(&mut body)?;
     let body = String::from_utf8_lossy(&body).into_owned();
+    // The daemon's probe of the door is no turn: answered, and never one of the counts.
+    if is_probe(&line, &body) {
+        return answer_probe(conn);
+    }
 
     if body.contains(SUMMARY_MARKER) {
         asked.lock().unwrap().summaries += 1;

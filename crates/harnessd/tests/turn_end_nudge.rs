@@ -10,6 +10,10 @@ use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::Hub;
 use letibot_sessionlog::registry::{Registry, SessionWiring};
 
+mod support;
+
+use support::stub::{answer_probe, is_probe, read_request};
+
 const EXCUSE: &str = "My context is at the wall, so I'll stop here rather than start a piece I can't finish: what's left of the port is scroll regions.";
 
 /// Each round's end as its `ends_turn`, and the prompt's end as `ended`.
@@ -162,7 +166,12 @@ impl Fake {
             let mut turn = 0usize;
             for conn in listener.incoming() {
                 let Ok(conn) = conn else { continue };
-                let _ = read_request(&conn);
+                let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
+                // The daemon's probe of the door is no round: answered, and never a slot of the script.
+                if is_probe(&line, &body) {
+                    let _ = answer_probe(conn);
+                    continue;
+                }
                 let said = script[turn.min(script.len() - 1)];
                 turn += 1;
                 let _ = write_sse(conn, said);
@@ -170,27 +179,6 @@ impl Fake {
         });
         Fake { url }
     }
-}
-
-/// Drain one HTTP request off the socket: headers, then the body `content-length` names.
-fn read_request(stream: &std::net::TcpStream) -> String {
-    use std::io::{BufRead, BufReader, Read};
-    let mut reader = BufReader::new(stream.try_clone().expect("clone the socket"));
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line);
-    let mut len = 0usize;
-    loop {
-        let mut head = String::new();
-        if reader.read_line(&mut head).is_err() || head.trim_end().is_empty() {
-            break;
-        }
-        if let Some(v) = head.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap_or(0);
-        }
-    }
-    let mut body = vec![0u8; len];
-    let _ = reader.read_exact(&mut body);
-    String::from_utf8_lossy(&body).into_owned()
 }
 
 /// One plain-text round as SSE, in the shapes `turn_end_marker.rs` serves.

@@ -11,6 +11,10 @@ use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::activity::{Activity, Waiting};
 use letibot_sessionlog::registry::{Registry, SessionWiring};
 
+mod support;
+
+use support::stub::{answer_probe, is_probe, read_request};
+
 #[test]
 fn a_two_round_turn_is_never_quiet_between_its_rounds() {
     let dir = TempDir::new("activity-turn");
@@ -214,7 +218,12 @@ impl Fake {
                 let Ok(conn) = conn else { continue };
                 // The request is drained and discarded: what this fake answers is the script, and a
                 // provider that answered from the conversation would be a second model.
-                let _ = read_request(&conn);
+                let (line, body) = read_request(conn.try_clone().expect("clone the socket"));
+                // The daemon's probe of the door is no round: answered, and never counted.
+                if is_probe(&line, &body) {
+                    let _ = answer_probe(conn);
+                    continue;
+                }
                 let round = script
                     .get(turn)
                     .cloned()
@@ -230,27 +239,6 @@ impl Fake {
     fn rounds(&self) -> usize {
         *self.rounds.lock().unwrap_or_else(|e| e.into_inner())
     }
-}
-
-/// Drain one HTTP request off the socket: headers, then the body `content-length` names.
-fn read_request(stream: &std::net::TcpStream) -> String {
-    use std::io::{BufRead, BufReader, Read};
-    let mut reader = BufReader::new(stream.try_clone().expect("clone the socket"));
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line);
-    let mut len = 0usize;
-    loop {
-        let mut head = String::new();
-        if reader.read_line(&mut head).is_err() || head.trim_end().is_empty() {
-            break;
-        }
-        if let Some(v) = head.to_ascii_lowercase().strip_prefix("content-length:") {
-            len = v.trim().parse().unwrap_or(0);
-        }
-    }
-    let mut body = vec![0u8; len];
-    let _ = reader.read_exact(&mut body);
-    String::from_utf8_lossy(&body).into_owned()
 }
 
 /// One round as SSE - the three frames `letibot-provider` parses, in the shapes

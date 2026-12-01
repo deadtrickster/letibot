@@ -12,6 +12,10 @@ use letibot_sessionlog::client::HeadClient;
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 use letibot_transcript::{Speaker, TranscriptItem, UserPart};
 
+mod support;
+
+use support::stub::{answer_probe, is_probe};
+
 /// A fake provider that answers every request with one short message, counting them.
 fn fake() -> (String, Arc<Mutex<usize>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -41,6 +45,11 @@ fn fake() -> (String, Arc<Mutex<usize>>) {
             }
             let mut body = vec![0u8; len];
             reader.read_exact(&mut body).unwrap();
+            // The daemon's probe of the door is no round: answered, and never counted.
+            if is_probe(&line, &String::from_utf8_lossy(&body)) {
+                let _ = answer_probe(conn);
+                continue;
+            }
             *n2.lock().unwrap() += 1;
             let mut sse = String::new();
             for e in [
@@ -144,7 +153,7 @@ fn a_resumed_sessions_snapshot_carries_every_earlier_prompt() {
 
     {
         let _d = start(&home);
-        let (mut head, _hello, _r) = HeadClient::attach(
+        let (mut head, _hello, mut reader) = HeadClient::attach(
             home.join("d.sock"),
             "s-hist",
             0,
@@ -153,6 +162,9 @@ fn a_resumed_sessions_snapshot_carries_every_earlier_prompt() {
             caps.clone(),
         )
         .expect("attach");
+        // A head reads what it is sent. Left unread, this reader's full socket held the session's
+        // third turn for ever - the count below waits for each turn to reach the provider.
+        std::thread::spawn(move || while reader.read::<ServerFrame>().is_ok() {});
         for (i, p) in prompts.iter().enumerate() {
             head.prompt(0, p).expect("prompt");
             let deadline = Instant::now() + Duration::from_secs(30);

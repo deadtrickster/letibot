@@ -13,8 +13,8 @@
 //! One test, four sessions in sequence: `XDG_CONFIG_HOME` is process-global and libtest runs a
 //! binary's tests in parallel. `slash.rs` has the same shape for the same reason.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write;
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
@@ -30,6 +30,8 @@ use letibot_sessionlog::registry::Registry;
 use letibot_transcript::{TranscriptItem, UserPart};
 
 mod support;
+
+use support::stub::{answer_probe, is_probe, read_request};
 
 /// The answer the new model streams. A marker, so the row can be found.
 const ANSWER: &str = "the-round-went-through";
@@ -120,7 +122,12 @@ fn model(script: &'static [Act]) -> Model {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
-            let body = read_request(&mut s);
+            let (line, body) = read_request(s.try_clone().expect("clone the socket"));
+            // The daemon's probe of the door is no round: answered, never a body, never a slot.
+            if is_probe(&line, &body) {
+                let _ = answer_probe(s);
+                continue;
+            }
             seen.lock().unwrap_or_else(|e| e.into_inner()).push(body);
             let at = counter.fetch_add(1, Ordering::SeqCst) as usize;
             let act = script[at.min(script.len() - 1)];
@@ -219,40 +226,6 @@ fn new_model() -> Model {
 /// answer - so the operator's interrupt arrives at a round that is generating and is heard there.
 fn slow_model() -> Model {
     model(&[Act::ToolCall, Act::Refuse, Act::Slow])
-}
-
-/// Drain one request - headers plus the body `Content-Length` names - and answer its body, so the
-/// client's write side is finished before the reply arrives.
-fn read_request(s: &mut TcpStream) -> String {
-    let mut acc: Vec<u8> = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        match s.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => acc.extend_from_slice(&buf[..n]),
-        }
-        if let Some(head_end) = acc.windows(4).position(|w| w == b"\r\n\r\n") {
-            let body_have = acc.len() - (head_end + 4);
-            let body_want = acc[..head_end]
-                .split(|b| *b == b'\n')
-                .find_map(|line| {
-                    let line = String::from_utf8_lossy(line);
-                    let (name, value) = line.split_once(':')?;
-                    name.trim()
-                        .eq_ignore_ascii_case("content-length")
-                        .then(|| value.trim().parse::<usize>().ok())?
-                })
-                .unwrap_or(0);
-            if body_have >= body_want {
-                return String::from_utf8_lossy(&acc[head_end + 4..head_end + 4 + body_want])
-                    .into_owned();
-            }
-        }
-        if acc.len() > (1 << 22) {
-            break;
-        }
-    }
-    String::new()
 }
 
 // ---------------------------------------------------------------------------
