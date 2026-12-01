@@ -973,24 +973,25 @@ impl HeadQuestioner {
 
 /// The first option whose verb the operator could not type, in the words that refuse the ask.
 /// The shape check in the tools crate cannot name a verb, so the verb's namespace is decided
-/// here - and a command file's verb is left out: a card that runs a file's prompt is not this.
+/// here by the daemon's own `Slash::parse` - the one vocabulary the queued line will meet when the
+/// person chooses it: a host-side verb (`read`, `web-search`) or a builtin's (`todo`) parses to
+/// `Unknown` here and is refused now, not answered "no such verb" after the keystroke.
 fn untypeable_verb(q: &Question) -> Option<String> {
     for i in 0..q.options.len() {
         let Some(verb) = q.verb(i) else { continue };
         let line = verb.trim().trim_start_matches('/').trim();
-        let word = line.split_whitespace().next().unwrap_or("");
-        if crate::slash::VERBS.contains(&word)
-            || letibot_plugin::command::is_host_verb(word)
-            || letibot_plugin::command::is_builtin_verb(word)
-        {
-            continue;
+        if matches!(
+            crate::slash::Slash::parse(line),
+            crate::slash::Slash::Unknown { .. }
+        ) {
+            let word = line.split_whitespace().next().unwrap_or("");
+            let label = q.options.get(i).map(|s| s.as_str()).unwrap_or("");
+            return Some(format!(
+                "option {i} ({label:?}) carries `{verb}`, and `{word}` is no verb the operator can \
+                 type at this daemon. Offer `{label}` with no verb, or name a verb of the ones they \
+                 type themselves - `/queue`, `/gate`, `/nag`, `/tools`. Nothing was asked."
+            ));
         }
-        let label = q.options.get(i).map(|s| s.as_str()).unwrap_or("");
-        return Some(format!(
-            "option {i} ({label:?}) carries `{verb}`, and `{word}` is no verb the operator can \
-             type at this daemon. Offer `{label}` with no verb, or name a verb of the ones they \
-             type themselves - `/queue`, `/gate`, `/nag`, `/tools`. Nothing was asked."
-        ));
     }
     None
 }

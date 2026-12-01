@@ -346,7 +346,7 @@ impl Tool for AskUserQuestion {
                     "options": {
                         "type": "array",
                         "items": {
-                            "oneOf": [
+                            "anyOf": [
                                 {"type": "string"},
                                 {
                                     "type": "object",
@@ -1376,6 +1376,28 @@ mod tests {
             assert!(text.contains(needle), "`{verb}`: {text}");
             assert!(w.asked().is_none(), "`{verb}` was asked anyway");
         }
+    }
+
+    /// The options schema is a union of two shapes spelled the way every provider takes it:
+    /// `anyOf`, never `oneOf` - Gemini's schema refuses `oneOf` by name, and this tool is seated
+    /// on every session, so the spelling broke every round on a Gemini session (the review).
+    #[test]
+    fn the_options_schema_admits_both_shapes_through_anyof_never_oneof() {
+        let w = Arc::new(Watched::new(
+            Ok((QuestionAnswer::choosing(1), "deadtrickster".into())),
+            None,
+        ));
+        let s = AskUserQuestion::new(w).schema();
+        let text = s.parameters.to_string();
+        assert!(text.contains("\"anyOf\""), "{text}");
+        assert!(!text.contains("\"oneOf\""), "{text}");
+        let items = &s.parameters["properties"]["options"]["items"];
+        let shapes = items["anyOf"].as_array().expect("the union of shapes");
+        assert_eq!(shapes.len(), 2, "{shapes:?}");
+        assert_eq!(shapes[0]["type"], "string");
+        assert_eq!(shapes[1]["type"], "object");
+        assert_eq!(shapes[1]["properties"]["label"]["type"], "string");
+        assert_eq!(shapes[1]["properties"]["verb"]["type"], "string");
     }
 
     /// The run the person's keystroke caused reaches the model, said as theirs: the bug was an
