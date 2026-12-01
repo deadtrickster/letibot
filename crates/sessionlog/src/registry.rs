@@ -16,9 +16,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
+use crate::fleet::{FleetRow, FleetState};
 use crate::hub::{CommandKind, DAEMON_SUBMITTER, Hub, QueuedCommand, SessionStatus};
 use crate::log::LogBounds;
 use crate::origin::SessionOrigin;
+use crate::protocol::REJECT_HELD_ELSEWHERE;
 use crate::view::ViewBounds;
 
 /// A wake shared by every session in a registry. Not a channel: a channel needs the hub to own a
@@ -602,6 +604,48 @@ type LiveRow = (
     SessionOrigin,
 );
 
+/// Who holds a session open in another process, as the resume door refuses it. The writer's claim
+/// is the store's one fact about who appends, and a live claim is a daemon that will not give the
+/// session up. `workspace` is the holder daemon's folder when a runtime record names its pid, and
+/// `None` when none does - a one-shot, or a daemon no launcher started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionHolder {
+    pub pid: u32,
+    pub host: String,
+    pub workspace: Option<String>,
+}
+
+/// The one sentence a refused resume answers with for a session held elsewhere: who holds it, why
+/// nothing here was opened, and the command that reaches it through its own daemon - the fleet's
+/// own spelling of that command, so the two cannot drift.
+pub fn held_elsewhere(session_id: &str, title: &str, holder: &SessionHolder) -> String {
+    // The folder first after the code: on a 100-column terminal the status row cuts a long notice at
+    // the edge, and whose it is must be ahead of the cut.
+    let who = match &holder.workspace {
+        Some(ws) => format!("{ws} (pid {}, on {})", holder.pid, holder.host),
+        None => format!(
+            "pid {} on {}, which no runtime record names a folder for",
+            holder.pid, holder.host
+        ),
+    };
+    let way_in = match &holder.workspace {
+        Some(ws) => FleetRow {
+            id: session_id.into(),
+            title: title.into(),
+            workspace: ws.clone(),
+            model: String::new(),
+            placement: None,
+            state: FleetState::Idle,
+        }
+        .attach_command(),
+        None => format!("`letibot --session {session_id}` from the folder it was started in"),
+    };
+    format!(
+        "{REJECT_HELD_ELSEWHERE} — {who} holds session {session_id} open; two daemons cannot both \
+         write one transcript, so this one opened nothing. Open it there: {way_in}"
+    )
+}
+
 /// One session this daemon holds a name for but has not stored yet: a head's new session lives in
 /// the registry until it opens, and its name is as real as any row's. What the name rule needs of
 /// it - who it is, what it is called, and the folder that name is unique in.
@@ -639,6 +683,12 @@ pub trait SessionSource: Send + Sync {
     /// point: a registry with no source has nowhere to write it.
     fn set_title(&self, _session_id: &str, _title: &str) -> Result<(), String> {
         Err("this daemon has no store, so a name would not survive it".into())
+    }
+    /// The live process holding `session_id`'s transcript open, when a resume of it would be
+    /// refused for that reason. `None` for a session nobody holds, and for a source that cannot
+    /// see the claims: the open decides then, as it always did.
+    fn holder_of(&self, _session_id: &str) -> Option<SessionHolder> {
+        None
     }
     /// Is `title` one this session's folder would take, for a name a person typed - an address
     /// rather than a name, or another session's? `Err` is the sentence the head is owed, and it
@@ -1846,6 +1896,12 @@ impl Registry {
             return None;
         }
         self.source()?.lookup(session_id)
+    }
+
+    /// Who holds `session_id` open elsewhere, from the source's claims - see
+    /// [`SessionSource::holder_of`]. The resume door asks before it announces a restore.
+    pub fn holder_of(&self, session_id: &str) -> Option<SessionHolder> {
+        self.source()?.holder_of(session_id)
     }
 
     /// Every session this registry holds a hub for, live ones only - the store's are not here.

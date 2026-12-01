@@ -834,6 +834,28 @@ pub fn restart_marker(socket: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// One runtime record as its three readers want the same facts: the daemon's workspace, its pid
+/// when the record says one, and its socket. `None` for a room's or a forward's record, which name a
+/// directory nobody works in, for one naming no workspace, and for text that is not a record.
+pub fn daemon_record(text: &str) -> Option<(String, Option<u32>, String)> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    if v.get("room").is_some() || v.get("forward").is_some() {
+        return None;
+    }
+    let workspace = v.get("workspace").and_then(|w| w.as_str())?.to_string();
+    let pid = v
+        .get("pid")
+        .and_then(|p| p.as_u64())
+        .and_then(|p| u32::try_from(p).ok())
+        .filter(|p| *p > 0);
+    let socket = v
+        .get("socket")
+        .and_then(|s| s.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Some((workspace, pid, socket))
+}
+
 /// Every runtime record that names a workspace, in the runtime directory. A room or a forward is
 /// a record of its own kind and names a directory nobody works in, so it is not here.
 pub fn daemon_records(places: &Places) -> Vec<(PathBuf, String, Option<u32>, String)> {
@@ -849,26 +871,10 @@ pub fn daemon_records(places: &Places) -> Vec<(PathBuf, String, Option<u32>, Str
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        let Some((workspace, pid, socket)) = daemon_record(&text) else {
             continue;
         };
-        if v.get("room").is_some() || v.get("forward").is_some() {
-            continue;
-        }
-        let Some(workspace) = v.get("workspace").and_then(|w| w.as_str()) else {
-            continue;
-        };
-        let pid = v
-            .get("pid")
-            .and_then(|p| p.as_u64())
-            .and_then(|p| u32::try_from(p).ok())
-            .filter(|p| *p > 0);
-        let socket = v
-            .get("socket")
-            .and_then(|s| s.as_str())
-            .unwrap_or_default()
-            .to_string();
-        out.push((path, workspace.to_string(), pid, socket));
+        out.push((path, workspace, pid, socket));
     }
     out
 }

@@ -1604,6 +1604,10 @@ pub const REJECT_UNKNOWN_SESSION: &str = "no such session";
 /// A `ResumeSession` named a session that is in neither the daemon nor the store. Distinct from
 /// [`REJECT_UNKNOWN_SESSION`], which is about a session that never existed.
 pub const REJECT_NOT_IN_STORE: &str = "no such session in the store";
+/// A `ResumeSession` named a session another live process holds open. The daemon asked cannot
+/// write it and did not open it; the sentence after the code names the holder and the way in, and a
+/// head must not turn the refusal into a wait. See `registry::held_elsewhere`.
+pub const REJECT_HELD_ELSEWHERE: &str = "held by another daemon";
 
 #[cfg(test)]
 mod tests;
