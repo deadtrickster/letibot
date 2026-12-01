@@ -88,6 +88,8 @@ pub(crate) struct CapturingSink {
     spoke: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Where the round's `turn_id` is left for the prefill watch, which runs on its own thread.
     started: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
+    /// Set on the first delta only, for the prefill watch: `spoke` is also set by the watch itself.
+    streamed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl CapturingSink {
@@ -102,12 +104,18 @@ impl CapturingSink {
             finish: None,
             spoke: None,
             started: None,
+            streamed: None,
         }
     }
 
     /// Leave each round's `turn_id` in `slot` as the round starts.
     pub(crate) fn note_turn_to(&mut self, slot: std::sync::Arc<std::sync::Mutex<Option<String>>>) {
         self.started = Some(slot);
+    }
+
+    /// Arm the flag the prefill watch stops on: the round has started streaming.
+    pub(crate) fn note_stream_to(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.streamed = Some(flag);
     }
 
     /// Arm the flag the silence watch reads for this round. Set by the round loop, since it is the
@@ -154,7 +162,7 @@ impl EventSink for CapturingSink {
                 }
             }
             TurnEvent::Delta { .. } => {
-                if let Some(flag) = &self.spoke {
+                for flag in [&self.spoke, &self.streamed].into_iter().flatten() {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             }
@@ -3093,12 +3101,15 @@ impl Harness {
             sink.note_speech_to(spoke.clone());
             let started = std::sync::Arc::new(std::sync::Mutex::new(None));
             sink.note_turn_to(started.clone());
+            let streamed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            sink.note_stream_to(streamed.clone());
             // First: a reading it takes sets `spoke`, which the silence watch reads.
             let prefill = super::prefill_watch::PrefillWatch::start(
                 self.hub.clone(),
                 (!self.cloud_cache()).then(|| cloud_host.clone()).flatten(),
                 started,
                 spoke.clone(),
+                streamed,
                 self.cfg
                     .deadlines_for(self.cfg.provider.as_ref())
                     .prefill_poll,
