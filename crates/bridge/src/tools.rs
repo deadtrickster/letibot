@@ -460,10 +460,8 @@ impl Bridge {
             return Err(format!("nothing was started: {said}"));
         }
         // And the NAME, before any daemon or session either: a word this box cannot answer to used
-        // to open the session and only then fail to set its model, which left a session OPEN and
-        // briefless behind an id nobody asked for. `resolved_model_name` is the daemon's own
-        // `/models` door, so refusing here is refusing there - said while there is nothing to
-        // clean up. A mode needs no such check: `Mode::parse` above already knows every name.
+        // to open the session and only then fail to set its model, leaving it OPEN and briefless. So
+        // it is refused here, through the daemon's own `/models` door, while nothing needs cleaning.
         let model = match model.filter(|m| !m.trim().is_empty()) {
             Some(want) => Some(
                 letibot_harnessd::slash::resolved_model_name(want, None)

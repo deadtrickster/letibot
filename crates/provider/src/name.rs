@@ -160,6 +160,12 @@ pub fn resolve(spec: &str, file: Option<&Path>, cat: &Catalogue) -> Resolved {
             )),
             name: Name::Local(asked.to_string()),
         },
+        // The word is itself a name this box's file declares: it means that entry, and no other
+        // entry's `model` steals it (a match must not take a name). Said for `local` too.
+        _ if local => Resolved {
+            name: Name::Local(asked.to_string()),
+            said: None,
+        },
         _ => match fleet_entries_serving(asked, file).as_slice() {
             // The operator named the entry by what its server answers to rather than by the
             // block's own name: one entry serves the word, so that entry is what it means.
@@ -440,6 +446,32 @@ mod tests {
         let other = resolve("qwen-3.9-99b", Some(&file), &cat);
         assert_eq!(other.name, Name::Local("qwen-3.9-99b".into()));
         assert_eq!(other.said, None);
+    }
+
+    /// A match must not take a name: a word that is itself a declared entry's name is that entry,
+    /// whether or not another entry's `model` is the same word (the review's failures A and B).
+    #[test]
+    fn a_name_no_other_entrys_model_steals() {
+        let cat = catalogue("stolen");
+        // A: `qwen-3.8-27b` is dense78's model AND an entry of its own: it is its own entry.
+        let file = providers(
+            "stolen",
+            "[model.\"dense78\"]\nurl = \"http://127.0.0.1:9\"\nmodel = \"qwen-3.8-27b\"\n\
+             [model.\"qwen-3.8-27b\"]\nurl = \"http://127.0.0.1:10\"\n\
+             model = \"qwen-3.8-27b-fp8\"\n",
+        );
+        let r = resolve("qwen-3.8-27b", Some(&file), &cat);
+        assert_eq!(r.name, Name::Local("qwen-3.8-27b".into()), "{r:?}");
+        assert_eq!(r.said, None, "a name is what it says it is");
+        // B: an entry whose `model` defaults to its own name, beside an entry serving that name -
+        // by name it is one entry, never the ambiguity.
+        let file = providers(
+            "stolen-b",
+            "[model.\"local.qwen\"]\nurl = \"http://127.0.0.1:9\"\nmodel = \"qwen-3.8\"\n\
+             [model.\"qwen-3.8\"]\nurl = \"http://127.0.0.1:10\"\n",
+        );
+        let r = resolve("qwen-3.8", Some(&file), &cat);
+        assert_eq!(r.name, Name::Local("qwen-3.8".into()), "{r:?}");
     }
 
     /// Two addresses, one model name. Which server the word means is the operator's to say, so

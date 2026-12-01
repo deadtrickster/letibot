@@ -1052,10 +1052,8 @@ fn unknown_name_refusal(e: String, provider: &str, file: Option<&std::path::Path
 }
 
 /// The name the daemon's `/models` door takes for this word, or the sentence for a word this box
-/// cannot answer to at all. A missing KEY is not this function's: `models_choice` says that one,
-/// and it is a name nothing resolves to that leaves an open session with no brief behind it. A
-/// line that carries its own `--key` comes back as it came: the key is the daemon's to store, and
-/// a name chosen here could not travel with it.
+/// cannot answer to at all; a missing KEY is `models_choice`'s to say, and a line carrying its own
+/// `--key` comes back as it came (the key is the daemon's to store, and a name cannot travel with it).
 pub fn resolved_model_name(spec: &str, file: Option<&std::path::Path>) -> Result<String, String> {
     let (word, with_key) = match spec.split_once("--key") {
         Some((head, _)) => (head.trim_end(), Some(spec.to_string())),
@@ -1064,13 +1062,13 @@ pub fn resolved_model_name(spec: &str, file: Option<&std::path::Path>) -> Result
     let cat = letibot_provider::catalogue::Catalogue::load();
     let name = match resolve_named(word, file, &cat) {
         Named::Door { name, model, .. } => format!("{name}/{model}"),
-        Named::Local(alias) if alias == "local" || fleet_model_named(&alias, file) => alias,
+        Named::Local { alias, .. } if alias == "local" || fleet_model_named(&alias, file) => alias,
         Named::Ambiguous { model, names } => {
             return Err(letibot_provider::name::serving_sentence(&model, &names));
         }
         // Neither `local`, a fleet entry nor a door: the refusal the daemon's own door would have
         // given, said here so nothing is opened first.
-        Named::Local(alias) => {
+        Named::Local { alias, .. } => {
             return Err(unknown_name_refusal(lookup_said(&alias, file), &alias, file).join("\n"));
         }
         Named::Unknown { provider, .. } => {
@@ -1107,8 +1105,9 @@ pub enum Named {
         provider: String,
         model: Option<String>,
     },
-    /// The local binding: `local`, a fleet model, or a name no door claims.
-    Local(String),
+    /// The local binding: `local`, a fleet model, or a name no door claims - with what the
+    /// resolver said about the word when it mapped it (a model's name to the entry serving it).
+    Local { alias: String, said: Option<String> },
     /// A word two or more fleet entries serve as their `model`: no address is chosen, and the
     /// refusal names every candidate.
     Ambiguous { model: String, names: Vec<String> },
@@ -1134,7 +1133,10 @@ pub(crate) fn resolve_named(
         letibot_provider::name::Name::Unresolved { provider, model } => {
             Named::Unknown { provider, model }
         }
-        letibot_provider::name::Name::Local(alias) => Named::Local(alias),
+        letibot_provider::name::Name::Local(alias) => Named::Local {
+            alias,
+            said: r.said,
+        },
         letibot_provider::name::Name::Ambiguous { model, names } => {
             Named::Ambiguous { model, names }
         }
@@ -1153,7 +1155,7 @@ pub fn models_choice_named(
     let (provider, model, said) = match named {
         Named::Door { name, model, said } => (name.to_string(), Some(model), said),
         Named::Unknown { provider, model } => (provider, model, None),
-        Named::Local(alias) => (alias, None, None),
+        Named::Local { alias, said } => (alias, None, said),
         // Nothing was chosen between the addresses that answer the word, so the refusal names
         // every one of them rather than `models_choice` refusing it as an unknown provider.
         Named::Ambiguous { model, names } => {

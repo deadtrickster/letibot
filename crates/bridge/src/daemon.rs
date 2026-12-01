@@ -162,7 +162,7 @@ fn write_record(d: &Daemon, pid: u32, model: Option<&str>) -> std::io::Result<Pa
             letibot_harnessd::slash::Named::Unknown { .. } => m.to_string(),
             // No one answer: the record says what the caller wrote, as an unknown pair does.
             letibot_harnessd::slash::Named::Ambiguous { .. } => m.to_string(),
-            letibot_harnessd::slash::Named::Local(_) => String::new(),
+            letibot_harnessd::slash::Named::Local { .. } => String::new(),
         },
         None => String::new(),
     };
@@ -386,7 +386,7 @@ fn daemon_args(
                     args.push(model);
                 }
             }
-            letibot_harnessd::slash::Named::Local(alias) => {
+            letibot_harnessd::slash::Named::Local { alias, .. } => {
                 args.push("--model".into());
                 args.push(alias);
             }
