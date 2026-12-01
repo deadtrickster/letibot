@@ -493,12 +493,14 @@ fn render_user_parts(parts: &[UserPart], out: &mut Vec<RenderSpan>) {
     data(out, &trimmed);
 }
 
-/// [`generation_prompt`] with the reasoning block opened and immediately closed, so the model
-/// starts on assistant text instead of reasoning - used for the summary turn, which cannot spend a
-/// nearly full window thinking. `lead_opens_reasoning` reads the lead, so nothing downstream asks.
+/// [`generation_prompt`] with the reasoning block opened and closed empty - the template's own
+/// `enable_thinking is false` branch, `<think>\n\n</think>\n\n`, span for span what [`open_assistant`]
+/// renders for a turn with no reasoning. The summary turn's lead: a shape the model never saw let it re-open a block.
 pub fn generation_prompt_closing_reasoning() -> Vec<RenderSpan> {
     let mut v = generation_prompt();
+    v.push(RenderSpan::Text("\n".into()));
     v.push(RenderSpan::Control(tk::THINK_CLOSE.clone()));
+    v.push(RenderSpan::Text("\n\n".into()));
     v
 }
 
@@ -1195,19 +1197,28 @@ mod tests {
 #[cfg(test)]
 mod summary_turn_does_not_think {
     use super::*;
+    use letibot_dialect::spans_to_string;
 
-    /// The lead a summary turn is handed has its reasoning block closed. The ordinary lead ends on
-    /// `<think>`, which is right for work; a summary turn runs when the window is nearly full, and those
-    /// are the tokens it does not have.
+    /// The lead a summary turn is handed is the template's own non-thinking prompt: the ordinary lead
+    /// with the block opened and closed empty, `<think>\n\n</think>\n\n`. The ordinary lead ends on `<think>`,
+    /// which is right for work; a summary turn runs when the window is nearly full, and a thinking model
+    /// handed any other shape re-opened the block and drafted the record in its reasoning.
     #[test]
     fn the_ordinary_lead_opens_reasoning_and_the_summary_lead_closes_it() {
         let open = generation_prompt();
         let closed = generation_prompt_closing_reasoning();
 
-        // The summary lead is the ordinary one plus a close, so nothing about how
-        // the turn begins changes except that the block is already finished.
-        assert_eq!(closed.len(), open.len() + 1);
+        // The summary lead begins with the ordinary one, so nothing about how the turn begins
+        // changes except that the block is already finished - and it ends with the blank line
+        // the template puts between an empty block and the text.
+        assert!(closed.len() > open.len());
         assert_eq!(&closed[..open.len()], &open[..]);
+        assert_eq!(spans_to_string(&open), "<|im_start|>assistant\n<think>\n");
+        assert_eq!(
+            spans_to_string(&closed),
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n",
+            "the template's `enable_thinking is false` branch"
+        );
 
         let roles = |v: &Vec<RenderSpan>| -> Vec<letibot_dialect::ControlRole> {
             v.iter()
@@ -1234,6 +1245,35 @@ mod summary_turn_does_not_think {
         let i = c.iter().position(|r| *r == ThinkOpen).expect("opens");
         let j = c.iter().position(|r| *r == ThinkClose).expect("and closes");
         assert!(i < j, "the close has to come after the open: {c:?}");
+
+        // And it is what the ledger renders for a turn with no reasoning - the same spans, so a live
+        // prompt and a re-render of it tokenize alike.
+        let items = vec![TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![],
+            truncated: false,
+        }];
+        let spans = QwenRenderer::new().render(
+            &StablePrefix {
+                system: String::new(),
+                tools_json: Vec::new(),
+            },
+            &items,
+        );
+        let is = |s: &RenderSpan, literal: &str| matches!(s, RenderSpan::Control(t) if t.literal == literal);
+        let close = spans
+            .iter()
+            .position(|s| is(s, "</think>"))
+            .expect("a think block");
+        let start = spans[..close]
+            .iter()
+            .rposition(|s| is(s, "<|im_start|>"))
+            .expect("the assistant's own message start");
+        assert_eq!(
+            closed,
+            spans[start..=close + 1],
+            "span for span, not only as text"
+        );
     }
 }
 

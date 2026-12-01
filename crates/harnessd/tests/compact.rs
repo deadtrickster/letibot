@@ -1528,3 +1528,61 @@ fn a_refused_summary_is_taken_back_so_the_retry_starts_where_it_did() {
         .count();
     assert_eq!(refusals, 2, "one row per attempt, and one attempt each");
 }
+
+/// The summary request goes out with thinking off and an ordinary turn's with it on, through the real
+/// Qwen renderer: the ordinary lead opens `<think>`, and the summary's is the template's own non-thinking
+/// prompt, `<think>\n\n</think>\n\n` - what the ledger renders for a turn with no reasoning.
+#[test]
+fn the_summary_request_carries_the_templates_own_non_thinking_lead_and_an_ordinary_turn_opens_the_block()
+ {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+
+    let dir = TempDir::new("harnessd-compact-lead");
+    let path = dir.path().join("sessions.db");
+    let mut cfg = config(&path, "compact-lead-test");
+    cfg.context_window = Some(40_000);
+    let parts = load_parts(&cfg);
+    let record = "## Objective\n- one prompt was answered";
+    let scripts = vec![
+        a_plain_answer_turn(&parts.vocab, "counting", "the answer was forty-two", 20),
+        a_plain_answer_turn(&parts.vocab, "summarising", record, 30),
+        a_plain_answer_turn(&parts.vocab, "summarising", record, 30),
+    ];
+    let serv = canned::Canned::serve_each(scripts, 4);
+    cfg.endpoint = serv.endpoint.clone();
+    let hub = Hub::new(&cfg.session_id);
+    let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
+    h.submit_operator("count the things")
+        .expect("the prompt turn answers");
+    h.compact().expect("the fold lands");
+
+    let bodies = serv.request_bodies();
+    assert_eq!(bodies.len(), 2, "one turn, one summary: {}", bodies.len());
+    let lead_of = |body: &[u8]| {
+        let v: serde_json::Value =
+            serde_json::from_slice(body).expect("the completion body is JSON");
+        let ids: Vec<u32> = v["prompt"]
+            .as_array()
+            .expect("token ids")
+            .iter()
+            .map(|t| t.as_u64().expect("an id") as u32)
+            .collect();
+        let tail: Vec<u32> = ids[ids.len().saturating_sub(12)..].to_vec();
+        parts
+            .vocab
+            .detokenize(&tail, true)
+            .expect("the lead decodes")
+    };
+    let ordinary = lead_of(&bodies[0]);
+    let summary = lead_of(&bodies[1]);
+    assert!(
+        ordinary.ends_with("<|im_start|>assistant\n<think>\n"),
+        "the ordinary lead opens the block: {ordinary:?}"
+    );
+    assert!(
+        summary.ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n"),
+        "the summary's is the template's non-thinking prompt: {summary:?}"
+    );
+}

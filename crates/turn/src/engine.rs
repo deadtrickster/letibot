@@ -230,13 +230,18 @@ pub struct TurnEngine {
 }
 
 impl TurnEngine {
-    /// Run `f` with the next turn's lead closing the reasoning block.
+    /// Run `f` with the next turn's lead closing the reasoning block, and its request asking not
+    /// to think: on both paths, since the lead is the local server's switch and `thinking` is the
+    /// provider's. The summary turn is the one turn that is not work, and a thinking model drafts
+    /// the record in its reasoning and then writes it out again.
     ///
-    /// Scoped, so the flag cannot outlive the turn - including when that turn fails.
+    /// Scoped, so neither flag can outlive the turn - including when that turn fails.
     pub fn without_reasoning<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let was = std::mem::replace(&mut self.suppress_reasoning, true);
+        let was = (self.suppress_reasoning, self.thinking);
+        self.suppress_reasoning = true;
+        self.thinking = Some(false);
         let out = f(self);
-        self.suppress_reasoning = was;
+        (self.suppress_reasoning, self.thinking) = was;
         out
     }
 }

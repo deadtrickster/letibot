@@ -360,18 +360,20 @@ fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_co
     };
     let _lock = serial();
 
-    // All budget spent thinking; `finish_reason: length`, no content. The same
-    // frames every time: a model that truncates once usually truncates again,
-    // which is the reason the budget exists.
+    // All budget spent thinking; `finish_reason: length`, no content. The lead closes the
+    // block, so the model opens one of its own before it thinks - the shape a thinking model
+    // had on the operator's box. The same frames every time: a model that truncates once
+    // usually truncates again, which is the reason the budget exists.
     let mut frames = vec![Frame::Progress {
         total: 30,
         processed: 30,
     }];
     let thought = ids_of("thinking about the summary at length without ever closing");
+    frames.extend(spoken_frames(&[THINK_OPEN]));
     frames.extend(spoken_frames(&thought));
     frames.push(Frame::Final {
         stop_type: "limit",
-        n_decoded: thought.len() as u64,
+        n_decoded: thought.len() as u64 + 1,
         n_prompt: 30,
         cache_n: 0,
     });
@@ -976,4 +978,176 @@ fn a_record_nobody_asked_for_a_size_is_not_measured_and_not_re_asked() {
     assert_eq!(outcome.summary, thin);
     assert!(outcome.fidelity.is_none());
     assert!(outcome.budget.is_none());
+}
+
+/// The lead of a `/completion` request, decoded: the last tokens of its `prompt`.
+fn lead_of(body: &[u8]) -> String {
+    let v: serde_json::Value = serde_json::from_slice(body).expect("the completion body is JSON");
+    let ids: Vec<u32> = v["prompt"]
+        .as_array()
+        .expect("token ids")
+        .iter()
+        .map(|t| t.as_u64().expect("an id") as u32)
+        .collect();
+    let tail: Vec<u32> = ids[ids.len().saturating_sub(6)..].to_vec();
+    vocab().detokenize(&tail, true).expect("the lead decodes")
+}
+
+/// The summary turn's request carries thinking off, and an ordinary turn's carries it on: on the local
+/// path the lead is the switch, so the ordinary turn opens `<think>` and the summary's closes it at once.
+#[test]
+fn the_summary_request_closes_the_reasoning_block_and_an_ordinary_turn_opens_it() {
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let _lock = serial();
+
+    let answer = ids_of("the answer was forty-two");
+    let summary = ids_of("## Objective\n- one prompt was answered");
+    let canned = Canned::serve_each(
+        vec![
+            a_summary_turn(&ids_of("count the things"), &answer, 20, 18),
+            a_summary_turn(&[], &summary, 40, 39),
+        ],
+        2,
+    );
+    let mut engine = engine(canned.endpoint.clone());
+    let mut session = session(&engine, "compact-lead");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("count the things")], &mut sink)
+        .unwrap();
+    engine.run_turn(&mut session, &mut sink).unwrap();
+    letibot_turn::run_compaction(
+        &mut engine,
+        &mut session,
+        &mut sink,
+        &letibot_turn::compaction::Answerer::Local,
+        &mut no_retries(),
+        None,
+    )
+    .unwrap();
+
+    let bodies = canned.request_bodies();
+    assert_eq!(bodies.len(), 2, "one turn, one summary: {}", bodies.len());
+    let ordinary = lead_of(&bodies[0]);
+    let summary = lead_of(&bodies[1]);
+    assert!(
+        ordinary.ends_with("<|im_start|>assistant\n<think>"),
+        "the ordinary lead opens the block: {ordinary:?}"
+    );
+    assert!(
+        summary.ends_with("<|im_start|>assistant\n<think></think>"),
+        "the summary's closes it, so nothing is drafted in reasoning: {summary:?}"
+    );
+}
+
+/// The provider path has no lead: its switch is the request's `thinking`. A thinking session's
+/// ordinary turn asks for it, the summary asks not to, and the session's own setting is back after.
+#[test]
+fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_own_setting() {
+    use letibot_backend::{
+        BackendCaps, BackendError, Completion, Delta, Finish, StreamFlow, TurnCost, TurnRequest,
+    };
+
+    struct Asking {
+        thinking: std::sync::Mutex<Vec<Option<bool>>>,
+    }
+    impl letibot_backend::MessagesBackend for Asking {
+        fn caps(&self) -> BackendCaps {
+            BackendCaps::METERED_API
+        }
+        fn name(&self) -> &str {
+            "deepseek"
+        }
+        fn model(&self) -> &str {
+            "deepseek-flash"
+        }
+        fn authority(&self) -> String {
+            "api.deepseek.com".into()
+        }
+        fn complete(
+            &self,
+            req: &TurnRequest<'_>,
+            on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+        ) -> Result<Completion, BackendError> {
+            self.thinking
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(req.thinking);
+            on_delta(&Delta::Text("## Objective\n- the record".into()));
+            Ok(Completion {
+                text: "## Objective\n- the record".into(),
+                reasoning: String::new(),
+                tool_calls: Vec::new(),
+                finish: Finish::Stop,
+                cost: TurnCost {
+                    meter: letibot_backend::Meter::Metered,
+                    prompt_tokens: 11,
+                    cached_tokens: 0,
+                    generated_tokens: 7,
+                    wall_ms: 5,
+                    micros_usd: Some(3),
+                },
+                raw_usage: None,
+                thoughts: Vec::new(),
+            })
+        }
+    }
+
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let _lock = serial();
+    // A local server that must NOT be asked.
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    let mut session = session(&engine, "compact-thinking");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("count the things")], &mut sink)
+        .unwrap();
+    // A session that thinks: every ordinary round asks its provider to.
+    engine.thinking = Some(true);
+    let backend = Asking {
+        thinking: std::sync::Mutex::new(Vec::new()),
+    };
+    let tools: Vec<String> = Vec::new();
+    engine
+        .run_turn_messages(
+            &mut session,
+            &mut sink,
+            &mut letibot_turn::NoSteering,
+            &backend,
+            "be terse",
+            &tools,
+            None,
+        )
+        .unwrap();
+    let answerer = letibot_turn::compaction::Answerer::Provider {
+        backend: &backend,
+        system: "be terse",
+        tools_json: &tools,
+    };
+    letibot_turn::run_compaction(
+        &mut engine,
+        &mut session,
+        &mut sink,
+        &answerer,
+        &mut no_retries(),
+        None,
+    )
+    .unwrap();
+
+    let asked = backend.thinking.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(
+        *asked,
+        vec![Some(true), Some(false)],
+        "the ordinary turn asked to think, the summary asked not to"
+    );
+    assert_eq!(
+        engine.thinking,
+        Some(true),
+        "and the session's own setting is back once the summary turn is over"
+    );
 }

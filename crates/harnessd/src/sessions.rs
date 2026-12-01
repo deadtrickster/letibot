@@ -5523,12 +5523,26 @@ pub(crate) fn compaction_logged(r: &crate::harness::CompactReport) -> String {
         );
     }
     format!(
-        "compacted: history {} -> new base {} ledger tokens (transcript {}); {}",
+        "compacted: history {} -> new base {} ledger tokens (transcript {}); {}{}",
         r.fork.was_tokens,
         r.fork.base_tokens,
         r.fork.transcript_id,
-        summary_turn_reuse(&r.summary_turn)
+        summary_turn_reuse(&r.summary_turn),
+        summary_turn_generated(&r.summary_turn)
     )
+}
+
+/// What the summary turn wrote, reasoning included - the measure of whether it drafted the record in
+/// its reasoning and then wrote it out again. Empty when nothing was measured.
+pub(crate) fn summary_turn_generated(o: &letibot_turn::CompactionOutcome) -> String {
+    if o.generated_tokens > 0 {
+        format!(
+            "; the summary turn generated {} token(s), reasoning included",
+            o.generated_tokens
+        )
+    } else {
+        String::new()
+    }
 }
 
 /// How the summary turn was paid for, said only with what was measured.
@@ -6418,6 +6432,20 @@ mod the_wire_report {
         );
         assert!(!reseated.contains("compacted"), "{reseated}");
         assert!(!reseated.contains("summary turn"), "{reseated}");
+
+        // And the summary turn's own size, reasoning included, when one was measured: the number
+        // that says whether the model drafted the record in its reasoning and wrote it out again.
+        assert!(
+            !compacted.contains("generated"),
+            "nothing measured, nothing said: {compacted}"
+        );
+        let mut drafted = report("a summary", Vec::new(), 0, "local_model");
+        drafted.summary_turn.generated_tokens = 9;
+        let line = compaction_logged(&drafted);
+        assert!(
+            line.ends_with("; the summary turn generated 9 token(s), reasoning included"),
+            "{line}"
+        );
     }
 
     /// What the record kept, and what it was allowed: the levels a reader needs to judge a
