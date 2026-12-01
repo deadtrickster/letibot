@@ -57,6 +57,14 @@ fn out() -> std::sync::MutexGuard<'static, BTreeMap<String, (Option<u16>, u64)>>
     OUT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A daemon starts knowing none of this, and a test that runs many daemons' worth of scenarios
+/// through one process starts each of them here: else the last one's spent account refuses the
+/// next one's fallback as soon as the one-at-a-time lock is not handed on in the tests' order.
+pub fn forget_daemon_wide_limits() {
+    trouble().clear();
+    out().clear();
+}
+
 /// The account behind a door refused a call for want of money, as of `at_ms`.
 pub(crate) fn note_account_out(account: &str, code: Option<u16>, at_ms: u64) {
     out().insert(account.to_string(), (code, at_ms));

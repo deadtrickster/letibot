@@ -41,7 +41,12 @@ const T0: u64 = 1_794_000_000_000;
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn alone() -> std::sync::MutexGuard<'static, ()> {
-    ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+    let guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    // The daemon's door and account tables are process-wide too, and a scenario starts with them
+    // empty: under load the lock is not handed on in the tests' order, and a spent account another
+    // scenario left behind would then refuse this one's fallback.
+    letibot_harnessd::harness::forget_daemon_wide_limits();
+    guard
 }
 
 /// A park's jitter is DRAWN per park, so how long a park is cannot be a number here: this is the
