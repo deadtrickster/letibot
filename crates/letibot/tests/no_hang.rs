@@ -1,6 +1,9 @@
 //! The launcher never waits on a user manager that does not answer. Each case puts a
 //! `systemctl` or `systemd-run` that hangs first on `PATH`, while the room's own socket answers.
 
+// Every case is a systemd user manager or scope, which the launcher never asks for on macOS.
+#![cfg(target_os = "linux")]
+
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
