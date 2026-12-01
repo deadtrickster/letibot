@@ -857,8 +857,9 @@ pub struct CompactionTail {
     /// turn is however many of them happened between two operator messages. `turns.len()` is the
     /// count of turns and is a different number on purpose.
     pub carried: u64,
-    /// Why this much and no more: a local model is bounded by the KV cache in VRAM, where a tail
-    /// competes with the space a turn needs to answer.
+    /// Why this much and no more. One of the daemon's `TAIL_BECAUSE`: a tail that carries
+    /// something is `budget`; one that carries nothing names the cause, and a local model's
+    /// window - too small for a tail, or none reported - is two of them.
     pub because: String,
     /// Items of the newest exchange left out of the front of the tail, when the tail could not
     /// start at an exchange boundary.
@@ -871,11 +872,20 @@ impl CompactionTail {
     /// to explain: a tail that lost nothing needs no account.
     pub fn why_line(&self) -> Option<String> {
         match self.because.as_str() {
-            // Only a remote model gets a tail, and the reason has to be in the sentence: a reader
-            // who does not know the rule reads this as the head having lost their history.
+            // Daemons before a local model carried a tail said this; a head may still meet one.
             "local_model" => Some(
                 "No verbatim tail: a verbatim tail is given to a remote model only, so this \
                  conversation, whose turns go to the LOCAL model, gets none."
+                    .into(),
+            ),
+            "window_too_small" => Some(
+                "No verbatim tail: the window cannot hold the prompt, a record, a tail and the room \
+                 a turn needs, so this compaction carries the record alone."
+                    .into(),
+            ),
+            "no_window" => Some(
+                "No verbatim tail: this session reports no window to size a tail to, so this \
+                 compaction carries the record alone."
                     .into(),
             ),
             "nothing_fits" => Some(format!(
@@ -2275,6 +2285,29 @@ mod tests {
             local.contains("LOCAL model") && local.contains("remote model only"),
             "the one fact that explains the zero: {local}"
         );
+
+        // The two reasons a local model's window gives: each says the cause and the consequence.
+        for (because, cause) in [
+            (
+                "window_too_small",
+                "cannot hold the prompt, a record, a tail",
+            ),
+            ("no_window", "reports no window to size a tail to"),
+        ] {
+            let said = tail(because, 0)
+                .why_line()
+                .unwrap_or_else(|| panic!("{because} speaks"));
+            assert!(said.starts_with("No verbatim tail: "), "{said}");
+            assert!(said.contains(cause), "{because}: {said}");
+            assert!(
+                said.contains("carries the record alone"),
+                "the consequence, so a reader knows what the base holds: {said}"
+            );
+            assert!(
+                !said.to_lowercase().contains("vram") && !said.to_lowercase().contains("cache"),
+                "the mechanism is ours, not the reader's: {said}"
+            );
+        }
 
         let one = tail("nothing_fits", 1)
             .why_line()
