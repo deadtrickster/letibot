@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::docker::{Request, Response};
@@ -67,11 +67,32 @@ pub struct StubEngine {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+/// `<dir>/<name>` when a unix socket's address still fits it, else the same name under
+/// `/tmp/letibot-stub-<uid>/`: a path a bind never refuses for its length.
+fn socket_path(dir: &Path, name: &str) -> PathBuf {
+    let there = dir.join(name);
+    // 104 with the NUL on macOS, 108 on Linux; the smaller less a margin for the NUL.
+    if there.as_os_str().len() <= 100 {
+        return there;
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let root = PathBuf::from(format!("/tmp/letibot-stub-{}", unsafe { libc::getuid() }));
+    std::fs::create_dir_all(&root).expect("the short socket directory");
+    root.join(format!(
+        "{}-{}-{name}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
 impl StubEngine {
-    /// Bind `<dir>/engine.sock` and answer it until this value drops.
+    /// Bind `<dir>/engine.sock` and answer it until this value drops. A unix socket's path is capped
+    /// at `SUN_LEN` (104 bytes with its NUL on macOS, 108 on Linux), and a fixture directory under a
+    /// long `TMPDIR` with a descriptive test name runs past it - so when `<dir>` would not fit, the
+    /// socket lives under `/tmp` and the fixture keeps its directory.
     pub fn start(dir: &Path) -> StubEngine {
         std::fs::create_dir_all(dir).expect("fixture dir");
-        let socket = dir.join("engine.sock");
+        let socket = socket_path(dir, "engine.sock");
         let _ = std::fs::remove_file(&socket);
         let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind the stub");
         listener.set_nonblocking(true).expect("nonblocking");
@@ -83,6 +104,10 @@ impl StubEngine {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // A socket accepted from a nonblocking listener may be nonblocking itself (BSD):
+                        // a read that lands before the request does would drop the stream - a Broken pipe
+                        // at the client, once in some runs (MEASURED 2026-12-01, 1 of 3 on macOS).
+                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
                         let mut reader = BufReader::new(&stream);
                         let Some(req) = Request::read(&mut reader).ok().flatten() else {
