@@ -829,11 +829,16 @@ fn the_compaction_note_says_why_it_has_no_tail() {
     let dir = TempDir::new("harnessd-compact-why");
     let path = dir.path().join("sessions.db");
     for (because, want) in [
-        // a local model's reason is a rule id and a cache rule, which is the operator's
-        // question; the model is told nothing about it.
-        ("local_model", None),
-        ("nothing_fits", Some("larger than the whole tail budget")),
-        ("no_turns", Some("nothing to carry")),
+        // A local model's window, when it allowed no tail: too small for one, or none reported.
+        // Said in the row, as the history's reasons are - the recent past being absent is a fact
+        // a reader of this base needs, whatever caused it.
+        (
+            "window_too_small",
+            "cannot hold the prompt, a record, a tail",
+        ),
+        ("no_window", "reports no window to size a tail to"),
+        ("nothing_fits", "larger than the whole tail budget"),
+        ("no_turns", "nothing to carry"),
     ] {
         // A fresh session per case, because a fork replaces the transcript and the second
         // fork would be reading the first one's note.
@@ -863,15 +868,16 @@ fn the_compaction_note_says_why_it_has_no_tail() {
         let letibot_transcript::TranscriptItem::System { text, .. } = &words[0].0 else {
             panic!("the base's first item is the note");
         };
-        match want {
-            Some(want) => assert!(
-                text.contains(want),
-                "a compaction with no tail did not say why ({because}): {text}"
-            ),
-            None => assert!(
-                !text.contains("No verbatim tail") && !text.contains("LOCAL model"),
-                "a local model's tail rule is the operator's, not the model's ({because}): {text}"
-            ),
+        assert!(
+            text.contains(want),
+            "a compaction with no tail did not say why ({because}): {text}"
+        );
+        // The fact, and not the mechanism behind it: a rule of ours is not the model's to act on.
+        for ours in ["KV", "VRAM", "cache", "R27", "per mille"] {
+            assert!(
+                !text.contains(ours),
+                "the mechanism reached the model's row ({because}, `{ours}`): {text}"
+            );
         }
         assert!(
             !text.contains("follow verbatim"),
@@ -1527,6 +1533,195 @@ fn a_refused_summary_is_taken_back_so_the_retry_starts_where_it_did() {
         )
         .count();
     assert_eq!(refusals, 2, "one row per attempt, and one attempt each");
+}
+
+/// A LOCAL model's fold carries the newest exchanges verbatim, sized to its window - fifteen per cent
+/// of it, less the prefix, a record and a turn's room - where it carried nothing before. A window too
+/// small for all four carries the record alone and says so, in the operator's row and the model's note.
+#[test]
+fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_it_carries_none() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    use letibot_harnessd::harness::CompactReport;
+
+    /// One exchange: a numbered block of a few thousand tokens, then a short reply. Its size is
+    /// measured, not assumed - `fold_at` returns it - and the test checks the fixture's arithmetic.
+    const LINES: usize = 200;
+    fn exchange(n: usize) -> String {
+        format!(
+            "prompt {n}\n{}",
+            (0..LINES)
+                .map(|i| format!("line {i}: the quick brown fox jumps over the lazy dog\n"))
+                .collect::<String>()
+        )
+    }
+    // The fold of a three-exchange conversation on a local model at `window`.
+    fn fold_at(
+        tag: &str,
+        window: u64,
+    ) -> (
+        TempDir,
+        usize,
+        u64,
+        usize,
+        Result<CompactReport, letibot_harnessd::HarnessError>,
+    ) {
+        let dir = TempDir::new(tag);
+        let path = dir.path().join("sessions.db");
+        let mut cfg = config(&path, tag);
+        cfg.context_window = Some(window);
+        let parts = load_parts(&cfg);
+        let one_exchange = ids(&parts.vocab, &exchange(1)).len();
+        let say = |n: usize| {
+            a_plain_answer_turn(
+                &parts.vocab,
+                "thinking",
+                &format!("the answer to prompt {n}"),
+                30,
+            )
+        };
+        let mut scripts: Vec<Vec<canned::Frame>> = (1..=3).map(say).collect();
+        let record = "## Objective\n- three prompts were answered\n## Next Move\n1. (none)";
+        scripts.push(a_plain_answer_turn(&parts.vocab, "summarising", record, 30));
+        scripts.push(a_plain_answer_turn(&parts.vocab, "summarising", record, 30));
+        let serv = canned::Canned::serve_each(scripts, 6);
+        cfg.endpoint = serv.endpoint.clone();
+        let hub = Hub::new(&cfg.session_id);
+        let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
+        let prefix = h.ledger_len();
+        let headroom = cfg.headroom();
+        for n in 1..=3 {
+            h.submit_operator(&exchange(n))
+                .expect("a prompt turn answers");
+        }
+        let report = h.compact();
+        (dir, prefix, headroom, one_exchange, report)
+    }
+
+    // A 60k window: fifteen per cent is 9,000, more than the prefix, a record and the write room
+    // leave on any box - so the allowance is the share, and two of the three exchanges fit in it.
+    const WINDOW: u64 = 60_000;
+    let (dir, prefix, headroom, one_exchange, report) =
+        fold_at("harnessd-compact-local-tail", WINDOW);
+    let report = report.expect("the fold lands");
+    let allowance = letibot_turn::local_tail_budget(Some(WINDOW), prefix as u64, headroom)
+        .expect("this window allows a tail");
+    let room = WINDOW.saturating_sub(prefix as u64 + 12_000 + 16_384);
+    assert!(
+        room > WINDOW * 150 / 1_000,
+        "the fixture's prefix leaves {room}, more than the share, so the share is what binds"
+    );
+    assert_eq!(
+        allowance,
+        WINDOW * 150 / 1_000,
+        "fifteen per cent of the window, whole"
+    );
+    // The fixture's arithmetic, measured: two exchanges fit the allowance and three do not.
+    assert!(
+        2 * one_exchange as u64 <= allowance && allowance < 3 * one_exchange as u64,
+        "one exchange is {one_exchange} tokens against an allowance of {allowance}"
+    );
+    assert_eq!(report.fork.tail_because, "budget");
+    assert_eq!(
+        report.fork.tail_turns.len(),
+        4,
+        "two exchanges, a prompt and a reply each: {:?}",
+        report.fork.tail_turns
+    );
+    assert!(
+        report.fork.tail_turns[0]
+            .text
+            .starts_with("prompt 2\nline 0:"),
+        "the tail opens on the second exchange: {:?}",
+        report.fork.tail_turns[0].text
+    );
+    assert!(
+        report
+            .fork
+            .tail_turns
+            .iter()
+            .all(|t| !t.text.starts_with("prompt 1\n")),
+        "the first exchange is the record's to stand in for"
+    );
+    assert!(
+        report
+            .fork
+            .tail_turns
+            .iter()
+            .any(|t| t.text == "the answer to prompt 3"),
+        "and the newest reply is carried: {:?}",
+        report.fork.tail_turns
+    );
+    assert!(
+        (report.fork.base_tokens as u64) + headroom < WINDOW,
+        "the new base leaves a turn's room: {} + {headroom} of {WINDOW}",
+        report.fork.base_tokens
+    );
+    // The wire's shape of the tail, from the report: four turns under `budget`.
+    let tail_why = report
+        .fork
+        .tail_why
+        .as_ref()
+        .expect("a compaction names its tail");
+    assert_eq!(tail_why.because, "budget");
+    assert_eq!(tail_why.turns.len(), 4);
+    // Items, not turns: each exchange here is a prompt, a reasoning row and a reply, and the wire's
+    // turns are only the words somebody said.
+    assert_eq!(tail_why.carried, 6, "items");
+    assert_eq!(report.fork.tail_items, 6, "and the report counts the same");
+    let store = Store::open(&dir.path().join("sessions.db")).expect("reopening");
+    let note = store
+        .load_transcript(&report.fork.transcript_id)
+        .expect("reading the fork")
+        .items;
+    let text = match &note[0].0 {
+        letibot_transcript::TranscriptItem::System { text, .. } => text.clone(),
+        other => panic!("the base's first item is the note, got {other:?}"),
+    };
+    assert!(
+        text.contains("The most recent messages follow verbatim."),
+        "{text}"
+    );
+    assert!(
+        note.len() == 1 + 6,
+        "the note and the six tail items: {}",
+        note.len()
+    );
+
+    // A 32k window cannot hold the prefix, a record, the write room and a tail: the record alone, said.
+    const SMALL: u64 = 32_768;
+    let (dir, prefix, headroom, _, report) = fold_at("harnessd-compact-local-small", SMALL);
+    let report = report.expect("the fold lands");
+    assert_eq!(
+        letibot_turn::local_tail_budget(Some(SMALL), prefix as u64, headroom),
+        None,
+        "the room left is {}",
+        SMALL.saturating_sub(prefix as u64 + 12_000 + 16_384)
+    );
+    assert_eq!(report.fork.tail_items, 0, "nothing verbatim");
+    assert_eq!(report.fork.tail_because, "window_too_small");
+    const SAID: &str = "No verbatim tail: the window cannot hold the prompt, a record, a tail and the \
+                        room a turn needs, so this compaction carries the record alone.";
+    // The sentence the `compacted` row draws, pinned where it is made.
+    assert_eq!(
+        report.fork.tail_why.as_ref().and_then(|t| t.why_line()),
+        Some(SAID.to_string())
+    );
+    let store = Store::open(&dir.path().join("sessions.db")).expect("reopening");
+    let note = store
+        .load_transcript(&report.fork.transcript_id)
+        .expect("reading the fork")
+        .items;
+    let text = match &note[0].0 {
+        letibot_transcript::TranscriptItem::System { text, .. } => text.clone(),
+        other => panic!("the base's first item is the note, got {other:?}"),
+    };
+    assert!(
+        text.contains(SAID),
+        "the model's note is the durable one, and says the same: {text}"
+    );
+    assert_eq!(note.len(), 1, "the record alone: {}", note.len());
 }
 
 /// The summary request goes out with thinking off and an ordinary turn's with it on, through the real

@@ -48,9 +48,9 @@ pub struct ForkReport {
     /// The summary ran out of room before it finished, carried so the operator is told on the same line that
     /// says compaction worked: it did work, and what it produced is partial, and those are two facts.
     pub truncated: bool,
-    /// How many of the newest items were carried verbatim rather than summarised. Non-zero only for a remote
-    /// model: a local one is bounded by the KV cache in VRAM, where a tail competes with the pressure the
-    /// compaction was called to relieve, while a remote model is bounded by a bill.
+    /// How many of the newest items were carried verbatim rather than summarised. A remote model's
+    /// tail is opencode's clamp; a local model's is a share of its own window (`local_tail_budget`),
+    /// which costs no VRAM the window did not already hold - only room between folds.
     pub tail_items: usize,
     /// Items of the newest exchange left out of the verbatim tail, when it could not start at an exchange
     /// boundary: one big file read is larger than the whole budget. Disclosed rather than left to be discovered,
@@ -606,9 +606,22 @@ impl Harness {
             return;
         }
         let wall = crate::wall::Wall { window, headroom };
-        let metered = self.provider.is_some();
+        // The ladder's middle rung shrinks a verbatim part: a remote model always has one, and a local
+        // model does when its window allows a tail (`local_tail_budget`) - a window too small for one
+        // carries the record alone, so there is nothing for that rung to halve.
+        let shrinks_a_tail = self.provider.is_some()
+            || local_tail_budget(
+                self.cfg.planning_window(),
+                self.session.ledger.prefix_len() as u64,
+                self.cfg.headroom(),
+            )
+            .is_some();
         let transcript = self.session.transcript_id.clone();
-        let Some(change) = self.cfg.wall.measured(&transcript, count, wall, metered) else {
+        let Some(change) = self
+            .cfg
+            .wall
+            .measured(&transcript, count, wall, shrinks_a_tail)
+        else {
             return;
         };
         let unit = self.token_unit();
@@ -1359,10 +1372,9 @@ impl Harness {
                 // detail: the turn appends its instruction and its answer to this session, and a tail that could reach
                 // those would put the question and its answer into the record that replaces them.
                 let items: Vec<TranscriptItem> = self.session.items.clone();
-                // Whether a verbatim tail is worth asking for at all: a local model gets the
-                // template and nothing else, because a tail here would be resident tokens competing
-                // with the KV pressure that called this compaction. Asked once - three plans below
-                // read the same fact.
+                // Who answers picks the tail's rule: a remote model's quarter clamped to opencode's bounds,
+                // a local or self-hosted model's share of its own window. Read once below by three plans,
+                // through `cloud_cache()` - the one predicate that knows a self-hosted door is local.
                 let remote = self.cloud_cache();
                 // The room a fold's verbatim tail may spend: the number `plan_fold` plans against
                 // itself, halved where the smaller-tail fold halves its budget.
@@ -1385,21 +1397,37 @@ impl Harness {
                             split
                         }
                     });
+                // The tail's budget, halved by the smaller-tail fold, and the local rule's own reason when it
+                // allowed none: no window to size a tail to, or one too small for prefix, record, tail and a
+                // turn. A local model's window is its `n_ctx`, so the tail is room between folds, not VRAM added.
+                let (tail_allowance, mut no_tail): (Option<u64>, Option<&'static str>) = if remote {
+                    (Some(tail_budget(window)), None)
+                } else {
+                    match local_tail_budget(
+                        self.cfg.planning_window(),
+                        prefix_tokens,
+                        self.cfg.headroom(),
+                    ) {
+                        Some(b) => (Some(b), None),
+                        None => (
+                            None,
+                            Some(local_no_tail_because(self.cfg.planning_window())),
+                        ),
+                    }
+                };
+                let tail_allowance = tail_allowance.map(|b| if smaller { b / 2 } else { b });
                 // The tail the ordinary path would carry, planned BEFORE the scores: where it starts
                 // is the bound they are asked for. `keep` only ever moves a start earlier, so a score
                 // at or past the newest of these two is never read - and scoring it is one forward
                 // pass per item on this box, with no provider call anywhere in it.
-                let tail_plan = if smaller && remote {
-                    plan_tail(&items, &per_item, tail_budget(window) / 2)
-                } else {
-                    plan_compaction_tail(&items, &per_item, window, remote)
-                };
+                let mut tail_plan =
+                    tail_allowance.map_or(TailPlan::None, |b| plan_tail(&items, &per_item, b));
                 // The work in hand, scored against the old half. With the second tier on, an
                 // old exchange that is about a row on the board is kept whole instead of
                 // summarised; mode `off` scores nothing and both plans below stay as they were.
                 let tier = self.cfg.tier();
-                // Nothing either plan could keep verbatim means no score is ever read: a local
-                // model carries no tail, and a fold that will not run keeps nothing.
+                // Nothing either plan could keep verbatim means no score is ever read: a window that
+                // allows no tail and a fold that will not run keep nothing.
                 let upto = match (raw_fold, tail_plan.from()) {
                     (None, None) => 0,
                     (fold, tail) => fold.into_iter().chain(tail).max().unwrap_or(items.len()),
@@ -1473,21 +1501,17 @@ impl Harness {
                 let mut ladder = letibot_http::retry::Ladder::new(
                     letibot_http::retry::Policy::new(self.cfg.http_retries),
                 );
-                // The smaller-tail fold halves the budget; the rest of the plan is the same.
-                let tail: Vec<TranscriptItem> = match tail_plan.from() {
+                // The smaller-tail fold halved the allowance above; the rest of the plan is the same.
+                let mut tail: Vec<TranscriptItem> = match tail_plan.from() {
                     // A WHOLE-exchange tail may take in an old exchange that is about the plan; a
                     // split one already starts inside the newest exchange, and its `dropped` count
                     // is what the fork discloses, so nothing is moved there.
                     Some(from) => {
-                        let room = if smaller {
-                            tail_budget(window) / 2
-                        } else {
-                            tail_budget(window)
-                        };
+                        let allowance = tail_allowance.expect("a plan was made under an allowance");
                         let from = match (&relevant, &tail_plan) {
-                            (Some(scores), letibot_turn::TailPlan::Whole { .. }) => {
+                            (Some(scores), TailPlan::Whole { .. }) => {
                                 crate::compaction_relevance::keep(
-                                    &items, &per_item, from, room, scores,
+                                    &items, &per_item, from, allowance, scores,
                                 )
                             }
                             _ => from,
@@ -1543,15 +1567,46 @@ impl Harness {
                         outcome.tool_calls
                     )));
                 }
-                // The fork's tail: the same plan the record was measured against, so what the fork carries and
-                // what the fidelity gate counted as carried cannot differ.
+                // The record may run past the room its cap reserved for it. A tail that then leaves the new
+                // base no room for a turn is planned again under what the record really took - smaller, never
+                // larger - and dropped, said, when that is nothing: base plus a turn never reaches the window.
+                let record: u64 = (mark..self.session.items.len())
+                    .filter(|&i| matches!(self.session.items[i], TranscriptItem::Assistant { .. }))
+                    .map(|i| {
+                        self.session
+                            .ledger
+                            .item_tokens(i)
+                            .map(|t| t.len() as u64)
+                            .unwrap_or(0)
+                    })
+                    .sum();
+                let base_plus_turn = prefix_tokens
+                    .saturating_add(record)
+                    .saturating_add(tail_plan.tokens())
+                    .saturating_add(headroom);
+                if base_plus_turn > window {
+                    let left = window
+                        .saturating_sub(prefix_tokens)
+                        .saturating_sub(record)
+                        .saturating_sub(headroom);
+                    tail_plan = plan_tail(&items, &per_item, left);
+                    tail = tail_plan
+                        .from()
+                        .map(|from| items[from..].to_vec())
+                        .unwrap_or_default();
+                    if tail_plan.from().is_none() {
+                        no_tail = Some("window_too_small");
+                    }
+                }
+                // The fork's tail: the same plan the record was measured against - and after an overshoot, the
+                // one planned under the record's real size, by which the fidelity line may over-count.
                 let fork = self.fork_to_summary(
                     &outcome,
                     reseat.as_ref().map(|(p, _)| p),
                     reseat.as_ref().map(|(_, id)| id.as_str()),
                     ForkTail {
                         split: tail_plan.split(),
-                        because: tail_because(&tail_plan, remote, !items.is_empty()),
+                        because: tail_because(&tail_plan, !items.is_empty(), no_tail),
                         items: &tail,
                     },
                 )?;
@@ -1833,9 +1888,9 @@ impl Harness {
             ""
         };
         // A fork that summarised says so; an empty summary is `reingest` and must not claim a replacement the model cannot see. `CompactionTail::why_line` words the tail case.
-        // A local model's reason is a rule id and cache rule, the operator's question, so it is left out of the model's row.
+        // Every reason reaches the row: the recent past being absent is a fact a reader of this base needs, whatever caused it.
         let tail_why_text = match tail.because {
-            "" | "local_model" => None,
+            "" => None,
             because => Some(
                 letibot_sessionlog::event::CompactionTail {
                     turns: Vec::new(),

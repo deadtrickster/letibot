@@ -794,8 +794,8 @@ pub struct CompactionOutcome {
 /// fact they hold is not a fact the record dropped, and the gate must not re-ask for it.
 pub struct SummaryAsk<'a> {
     pub budget: SummaryBudget,
-    /// The verbatim tail, as the words it will be carried as. Empty for a local model, which
-    /// carries no tail at all.
+    /// The verbatim tail, as the words it will be carried as: what the new base holds beside the
+    /// record, so a fact in it is not one the record dropped. Empty when the rule allowed no tail.
     pub carried: &'a str,
     /// The template a `compact_` layer chose, or `None` for the harness's own - which is what the
     /// re-seat's summary asks with, since a re-seat is not a compaction.
@@ -1162,17 +1162,51 @@ const CUT_MARGIN: u64 = 8_192;
 pub const MIN_TAIL_TOKENS: u64 = 2_000;
 pub const MAX_TAIL_TOKENS: u64 = 15_000;
 
-/// The budget for a compaction's verbatim tail: a quarter of the window, clamped. `window` is in
+/// The budget for a REMOTE model's verbatim tail: a quarter of the window, clamped. `window` is in
 /// the model's own tokens, so the budget is too.
 pub fn tail_budget(window: u64) -> u64 {
     (window / 4).clamp(MIN_TAIL_TOKENS, MAX_TAIL_TOKENS)
+}
+
+/// How much of its window a LOCAL model's verbatim tail takes, in per-mille. The record's own share
+/// ([`SUMMARY_FIDELITY_PER_MILLE`]) on purpose: one number for the two things a fold leaves behind.
+/// Fifteen per cent of a 262,144-token window is 39,322 tokens, which is two or three exchanges of a
+/// coding session - enough that the model does not re-read its files to find where it was.
+pub const LOCAL_TAIL_PER_MILLE: u64 = 150;
+
+/// A LOCAL model's verbatim tail: [`LOCAL_TAIL_PER_MILLE`] of its window, less what the prefix, a
+/// record ([`MAX_SUMMARY_TOKENS`]) and a turn's room take - `headroom`, and never less than
+/// [`WRITE_ROOM`], so the next summary can be written in place. `None` when there is no window to size
+/// a tail to, or when that leaves under [`MIN_TAIL_TOKENS`]: such a window carries the record alone.
+/// No clamp above: the window is the server's `n_ctx`, whose cache is allocated whole whatever the
+/// base holds, so the tail costs no VRAM - only the room the session has to work in before the next fold.
+pub fn local_tail_budget(window: Option<u64>, prefix_tokens: u64, headroom: u64) -> Option<u64> {
+    let window = window?;
+    let share =
+        (window as u128 * LOCAL_TAIL_PER_MILLE as u128 / 1_000).min(u64::MAX as u128) as u64;
+    let room = window
+        .saturating_sub(prefix_tokens)
+        .saturating_sub(MAX_SUMMARY_TOKENS)
+        .saturating_sub(headroom.max(WRITE_ROOM));
+    let budget = share.min(room);
+    (budget >= MIN_TAIL_TOKENS).then_some(budget)
+}
+
+/// Why a local model's compaction carries no tail when its rule allowed none: there is no window to
+/// size one to, or the window there is cannot hold all four. The caller knows which, by the window.
+pub fn local_no_tail_because(window: Option<u64>) -> &'static str {
+    if window.is_some() {
+        "window_too_small"
+    } else {
+        "no_window"
+    }
 }
 
 /// Where a compaction's verbatim tail starts, and whether it starts at an exchange boundary: a
 /// tail that opens mid-exchange is what makes a summary unreadable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TailPlan {
-    /// Nothing is carried verbatim: the local path, an empty history, or a single
+    /// Nothing is carried verbatim: the rule allowed no budget, an empty history, or a single
     /// item larger than the whole budget.
     None,
     /// Whole exchanges, from `from` to the end of the history.
@@ -1225,22 +1259,10 @@ pub struct TailSplit {
     pub dropped: usize,
 }
 
-/// The verbatim tail a compaction carries, and only for a model on the far side of a bill: a
-/// local model is bounded by its KV cache, and a tail there costs VRAM a turn needs.
-pub fn plan_compaction_tail(
-    items: &[TranscriptItem],
-    item_tokens: &[u64],
-    window: u64,
-    remote: bool,
-) -> TailPlan {
-    if !remote {
-        return TailPlan::None;
-    }
-    plan_tail(items, item_tokens, tail_budget(window))
-}
-
-/// The tail under an explicit budget, so the arithmetic is testable without a
-/// window and a backend.
+/// The verbatim tail a compaction carries, under the budget its rule gave it - [`tail_budget`] for a
+/// remote model, [`local_tail_budget`] for a local one - and only for a model on the far side of a
+/// bill was it ever sized by opencode's clamp. A zero budget carries nothing.
+/// The arithmetic is testable without a window and a backend.
 pub fn plan_tail(items: &[TranscriptItem], item_tokens: &[u64], budget: u64) -> TailPlan {
     let n = items.len().min(item_tokens.len());
     if n == 0 || budget == 0 {
@@ -1425,17 +1447,28 @@ fn heading_name(line: &str) -> Option<String> {
     Some(rest.to_string())
 }
 
-/// Why a compaction's tail is what it is, for a report's `tail.because`: three ways to be empty
-/// and one to be non-empty, and a reader acts differently on each.
-pub const TAIL_BECAUSE: [&str; 4] = ["budget", "local_model", "nothing_fits", "no_turns"];
+/// Why a compaction's tail is what it is, for a report's `tail.because`: one way to be non-empty
+/// and four to be empty, and a reader acts differently on each. `local_model` is gone: a local
+/// model carries a tail since [`local_tail_budget`], and when its window allows none the reason says so.
+pub const TAIL_BECAUSE: [&str; 5] = [
+    "budget",
+    "window_too_small",
+    "no_window",
+    "nothing_fits",
+    "no_turns",
+];
 
-/// The `because` for a plan.
-pub fn tail_because(plan: &TailPlan, remote: bool, had_history: bool) -> &'static str {
+/// The `because` for a plan. `rule_refused` is the local rule's own reason when it allowed no
+/// budget at all ([`local_no_tail_because`]); a plan made under a budget answers for itself.
+pub fn tail_because(
+    plan: &TailPlan,
+    had_history: bool,
+    rule_refused: Option<&'static str>,
+) -> &'static str {
     match plan {
         TailPlan::Whole { .. } | TailPlan::Split { .. } => "budget",
-        TailPlan::None if !remote => "local_model",
         TailPlan::None if !had_history => "no_turns",
-        TailPlan::None => "nothing_fits",
+        TailPlan::None => rule_refused.unwrap_or("nothing_fits"),
     }
 }
 
@@ -1548,22 +1581,87 @@ mod the_tail_and_the_template {
         ]
     }
 
-    /// A local model is bounded by VRAM and a tail competes with the pressure that
-    /// called the compaction; a remote model is bounded by a bill, where the newest
-    /// exchanges verbatim are what a summary is worst at.
+    /// Every compaction carries a tail, sized by who answers: a remote model's quarter clamped to
+    /// opencode's bounds, a local model's share of its own window - fifteen per cent of a 262,144-token
+    /// window, unclamped above, because the window is the `n_ctx` whose cache is already allocated.
     #[test]
-    fn only_a_remote_compaction_carries_a_tail() {
+    fn both_kinds_of_compaction_carry_a_tail_under_their_own_rule() {
         let items = three_exchanges();
         let tokens = vec![10u64; 6];
+        let local =
+            local_tail_budget(Some(262_144), 6_880, 16_384).expect("the window allows a tail");
         assert_eq!(
-            plan_compaction_tail(&items, &tokens, 262_144, false),
-            TailPlan::None,
-            "a local compaction carries the template and nothing verbatim"
+            local,
+            262_144 * LOCAL_TAIL_PER_MILLE / 1_000,
+            "fifteen per cent, nothing taken off"
         );
         assert!(matches!(
-            plan_compaction_tail(&items, &tokens, 262_144, true),
+            plan_tail(&items, &tokens, local),
             TailPlan::Whole { .. }
         ));
+        // The remote rule is the one it was.
+        assert_eq!(tail_budget(262_144), MAX_TAIL_TOKENS);
+        assert!(matches!(
+            plan_tail(&items, &tokens, tail_budget(262_144)),
+            TailPlan::Whole { .. }
+        ));
+    }
+
+    /// What 15 per cent of a 262,144-token window is, and what it costs: 39,321 tokens of base the
+    /// session works on top of, in KV the window already holds (`qwen4exp` is 27 KiB a token at f16,
+    /// 6.75 GiB for the window, allocated whole whatever the base holds) - room between folds, not VRAM.
+    #[test]
+    fn the_local_tail_is_a_share_of_the_window_and_the_room_it_leaves_is_stated() {
+        let w = 262_144u64;
+        let b = local_tail_budget(Some(w), 6_880, 16_384).unwrap();
+        assert_eq!(b, 39_321);
+        assert!(
+            (b * 1_000 / w).abs_diff(LOCAL_TAIL_PER_MILLE) <= 1,
+            "the ratio is the ratio, to the last per mille an integer division can keep: {}",
+            b * 1_000 / w
+        );
+        // The base after a fold, against the window: prefix, a record at the cap, the tail.
+        let base = 6_880 + MAX_SUMMARY_TOKENS + b;
+        assert!(base + 16_384 < w);
+        assert!(
+            (w - base - 16_384) * 100 / w >= 70,
+            "the session keeps at least 70 per cent of its window to work in: {} left",
+            w - base - 16_384
+        );
+    }
+
+    /// A window that cannot hold the prefix, a record, the tail and a turn's room carries the record
+    /// alone - and says which of the two it was: a window too small, or none reported at all.
+    #[test]
+    fn a_window_too_small_or_unknown_carries_no_local_tail_and_says_which() {
+        assert_eq!(local_tail_budget(None, 6_880, 16_384), None);
+        assert_eq!(local_no_tail_because(None), "no_window");
+        // 32k: fifteen per cent is 4,915, but the record's 12k and the write room leave 2496 under nothing.
+        assert_eq!(
+            local_tail_budget(Some(32_768), 6_880, 2_048),
+            None,
+            "prefix + record + WRITE_ROOM alone is 35,264"
+        );
+        assert_eq!(local_no_tail_because(Some(32_768)), "window_too_small");
+        // The same window with the record's cap not binding is still refused: WRITE_ROOM is reserved.
+        // And a window that only just clears the floor gets exactly the floor, never a tail under it.
+        let just = 6_880 + MAX_SUMMARY_TOKENS + WRITE_ROOM + MIN_TAIL_TOKENS;
+        assert_eq!(
+            local_tail_budget(Some(just), 6_880, 2_048),
+            Some(MIN_TAIL_TOKENS)
+        );
+        assert_eq!(local_tail_budget(Some(just - 1), 6_880, 2_048), None);
+        // A headroom past WRITE_ROOM is reserved in full: a million-token window keeps 62,500 for a turn.
+        assert_eq!(
+            local_tail_budget(Some(1_048_576), 6_880, 62_500),
+            Some(1_048_576 * 150 / 1_000)
+        );
+        // The share arithmetic cannot overflow: a window at the sentinel the harness plans against
+        // yields its own fifteen per cent, computed wide rather than wrapping.
+        assert_eq!(
+            local_tail_budget(Some(u64::MAX), 6_880, 16_384),
+            Some((u64::MAX as u128 * LOCAL_TAIL_PER_MILLE as u128 / 1_000) as u64)
+        );
     }
 
     /// The tail is whole exchanges when whole exchanges fit, newest first, and the
@@ -1819,13 +1917,32 @@ mod the_tail_and_the_template {
             tokens: 1,
             exchanges: 1,
         };
-        assert_eq!(tail_because(&whole, true, true), "budget");
-        assert_eq!(tail_because(&TailPlan::None, false, true), "local_model");
-        assert_eq!(tail_because(&TailPlan::None, true, false), "no_turns");
-        assert_eq!(tail_because(&TailPlan::None, true, true), "nothing_fits");
+        assert_eq!(tail_because(&whole, true, None), "budget");
+        assert_eq!(tail_because(&TailPlan::None, true, None), "nothing_fits");
+        assert_eq!(
+            tail_because(&TailPlan::None, true, Some("window_too_small")),
+            "window_too_small",
+            "the rule's reason wins over the plan's when the rule allowed no budget at all"
+        );
+        assert_eq!(
+            tail_because(&TailPlan::None, true, Some("no_window")),
+            "no_window"
+        );
+        assert_eq!(
+            tail_because(&TailPlan::None, false, Some("window_too_small")),
+            "no_turns",
+            "an empty history is the more particular fact, whatever the window"
+        );
         for why in TAIL_BECAUSE {
             assert!(!why.is_empty());
         }
+        assert_eq!(
+            local_no_tail_because(None),
+            "no_window",
+            "the two reasons the rule can give are both in the table"
+        );
+        assert!(TAIL_BECAUSE.contains(&"window_too_small"));
+        assert!(!TAIL_BECAUSE.contains(&"local_model"));
     }
 }
 

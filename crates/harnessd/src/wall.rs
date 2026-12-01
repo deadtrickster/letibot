@@ -48,11 +48,11 @@ pub enum Fold {
 }
 
 impl Fold {
-    /// The rung above this one, or `None` at the top. A local session skips
-    /// [`Fold::SmallerTail`]: it carries no verbatim part to shrink.
-    pub fn next(self, metered: bool) -> Option<Fold> {
+    /// The rung above this one, or `None` at the top. A session with no verbatim part to shrink
+    /// skips [`Fold::SmallerTail`]: a local model in a window too small for a tail.
+    pub fn next(self, shrinks_a_tail: bool) -> Option<Fold> {
         match self {
-            Fold::Ordinary if metered => Some(Fold::SmallerTail),
+            Fold::Ordinary if shrinks_a_tail => Some(Fold::SmallerTail),
             Fold::Ordinary | Fold::SmallerTail => Some(Fold::Sliced),
             Fold::Sliced => None,
         }
@@ -192,13 +192,13 @@ impl WallControl {
     }
 
     /// A count was measured on `transcript` - the only input that moves the
-    /// controller past a fold. `metered` picks the ladder ([`Fold::next`]).
+    /// controller past a fold. `shrinks_a_tail` picks the ladder ([`Fold::next`]).
     pub fn measured(
         &mut self,
         transcript: &str,
         count: u64,
         wall: Wall,
-        metered: bool,
+        shrinks_a_tail: bool,
     ) -> Option<Change> {
         self.last_measured = Some(count);
         match self.state.clone() {
@@ -217,7 +217,7 @@ impl WallControl {
                         measured: count,
                     });
                 }
-                match fold.next(metered) {
+                match fold.next(shrinks_a_tail) {
                     Some(next) => {
                         self.state = WallState::Escalating { next };
                         Some(Change::Escalated {
@@ -374,8 +374,9 @@ mod tests {
         assert_eq!(seen, [Fold::Ordinary, Fold::SmallerTail, Fold::Sliced]);
         assert_eq!(c.stuck_pair(), Some((960_000, 950_000)));
 
-        // A local session has no verbatim part to shrink.
+        // A local model in a window too small for a tail has no verbatim part to shrink.
         assert_eq!(Fold::Ordinary.next(false), Some(Fold::Sliced));
+        assert_eq!(Fold::Ordinary.next(true), Some(Fold::SmallerTail));
     }
 
     /// A refusal after `Stuck` still folds, with the hardest press, and so does

@@ -6465,7 +6465,7 @@ mod the_wire_report {
             !compacted.contains("generated"),
             "nothing measured, nothing said: {compacted}"
         );
-        let mut drafted = report("a summary", Vec::new(), 0, "local_model");
+        let mut drafted = report("a summary", Vec::new(), 0, "window_too_small");
         drafted.summary_turn.generated_tokens = 9;
         let line = compaction_logged(&drafted);
         assert!(
@@ -6479,7 +6479,7 @@ mod the_wire_report {
     /// numbers, two shapes, so a head drawing one cannot contradict the other.
     #[test]
     fn the_compacted_line_says_what_the_record_kept_and_what_it_was_allowed() {
-        let mut sized = report("a summary", Vec::new(), 0, "local_model");
+        let mut sized = report("a summary", Vec::new(), 0, "window_too_small");
         sized.summary_turn.fidelity = Some(letibot_turn::Fidelity {
             levels: vec![
                 letibot_turn::Level {
@@ -6540,7 +6540,7 @@ mod the_wire_report {
 
         // A compaction that was asked for nothing has neither, and says neither: the overrun path,
         // which was left alone.
-        let plain = report("a summary", Vec::new(), 0, "local_model");
+        let plain = report("a summary", Vec::new(), 0, "window_too_small");
         let said = compaction_said(&plain, None);
         assert!(!said.contains("carries files"), "{said}");
         assert!(!said.to_lowercase().contains("ledger tokens"), "{said}");
@@ -6549,30 +6549,47 @@ mod the_wire_report {
         assert!(wire.budget.is_none());
     }
 
-    /// Zero has three causes, and the sentence says which, so the head can say which treatment a
+    /// Zero has four causes, and the sentence says which, so the head can say which treatment a
     /// compaction got.
     #[test]
     fn a_compaction_with_no_tail_says_which_zero_it_is() {
         let none = |because: &str| report("a summary", Vec::new(), 0, because);
-        let local = compaction_said(&none("local_model"), None);
+        let small = compaction_said(&none("window_too_small"), None);
+        let unwindowed = compaction_said(&none("no_window"), None);
         let nothing = compaction_said(&none("nothing_fits"), None);
         let empty = compaction_said(&none("no_turns"), None);
-        assert!(local.contains("LOCAL model"), "{local}");
+        assert!(
+            small.contains("window cannot hold the prompt, a record, a tail"),
+            "{small}"
+        );
         // The one fact behind the zero, and nothing the reader cannot act on: no review number,
         // no mechanism of ours.
         assert!(
-            local.contains("remote model only") && !local.contains("R27"),
-            "the local case must say the tail is a remote model's and no more: {local}"
+            small.contains("carries the record alone")
+                && !small.contains("R27")
+                && !small.to_lowercase().contains("vram"),
+            "the case must say what the base holds and no more: {small}"
+        );
+        assert!(
+            unwindowed.contains("reports no window to size a tail to"),
+            "{unwindowed}"
         );
         assert!(
             nothing.contains("larger than the whole tail budget"),
             "{nothing}"
         );
         assert!(empty.contains("nothing to carry"), "{empty}");
-        // And they are three different sentences, which is the whole requirement.
-        assert_ne!(local, nothing);
-        assert_ne!(local, empty);
-        assert_ne!(nothing, empty);
+        // And they are four different sentences, which is the whole requirement.
+        for pair in [
+            (&small, &unwindowed),
+            (&small, &nothing),
+            (&small, &empty),
+            (&unwindowed, &nothing),
+            (&unwindowed, &empty),
+            (&nothing, &empty),
+        ] {
+            assert_ne!(pair.0, pair.1);
+        }
         // `budget` stays silent: the tail exists and the count beside it says how much, so
         // a sentence explaining that what fitted was what fitted is furniture.
         let with_tail = compaction_said(
@@ -6648,16 +6665,21 @@ mod the_wire_report {
         }
     }
 
-    /// A local compaction carries the template and an empty tail, and that is not an absent
-    /// field. The ruled split says a local model gets no verbatim turns
+    /// A compaction whose window allowed no tail carries an empty one, and that is not an absent
+    /// field: the wire still says which zero it was, and the sentence beside it agrees.
     #[test]
     fn a_local_compaction_carries_an_empty_tail_and_still_says_why() {
-        let r = report("## Objective\n\n- ship it", Vec::new(), 0, "local_model");
+        let r = report(
+            "## Objective\n\n- ship it",
+            Vec::new(),
+            0,
+            "window_too_small",
+        );
         let wire = compaction_wire(&r, "compacted", None, 240_000, 262_144, 16_384);
         assert_eq!(wire.kind, "compacted");
         assert_eq!(wire.tail.turns, Vec::new());
         assert_eq!(wire.tail.carried, 0);
-        assert_eq!(wire.tail.because, "local_model");
+        assert_eq!(wire.tail.because, "window_too_small");
         assert_eq!(wire.tail.dropped, 0);
         assert_eq!(
             wire.template,
@@ -6707,7 +6729,7 @@ mod the_wire_report {
             "## Objective\n\n- ship it\n\n## Work State\n\n### Blocked\n\n### Active\n\n- going",
             Vec::new(),
             0,
-            "local_model",
+            "window_too_small",
         );
         let wire = compaction_wire(&r, "compacted", None, 1, 2, 3);
         let names: Vec<&str> = wire.sections.iter().map(|s| s.name.as_str()).collect();
@@ -6724,7 +6746,7 @@ mod the_wire_report {
             "I could not follow the format.",
             Vec::new(),
             0,
-            "local_model",
+            "window_too_small",
         );
         assert!(
             compaction_wire(&prose, "compacted", None, 1, 2, 3)
@@ -6763,7 +6785,7 @@ mod the_wire_report {
     fn the_numbers_are_the_same_units_the_sentence_is_in() {
         // 3 ledger tokens to 2 provider tokens: 240,000 ledger is 160,000 shown.
         let scale = Some((3u64, 2u64));
-        let r = report("## Objective\n\n- x", Vec::new(), 0, "local_model");
+        let r = report("## Objective\n\n- x", Vec::new(), 0, "window_too_small");
         let wire = compaction_wire(&r, "compacted", scale, 300, 300_000, 18_000);
         assert_eq!(wire.tokens_before, 160_000);
         assert_eq!(wire.tokens_after, 6_000);
@@ -6801,7 +6823,7 @@ mod the_wire_report {
     /// `kept 0 items`, which reads as a compaction that kept nothing at all.
     #[test]
     fn a_compaction_with_no_tail_says_the_summary_is_what_it_kept() {
-        let r = report("## Objective\n\n- x", Vec::new(), 0, "local_model");
+        let r = report("## Objective\n\n- x", Vec::new(), 0, "window_too_small");
         let said = compaction_said(&r, None);
         assert!(said.contains("kept as a 17-character summary"), "{said}");
         assert!(!said.contains("kept 0 item(s)"), "{said}");
@@ -6812,7 +6834,7 @@ mod the_wire_report {
     /// the record can be trusted belongs in it rather than beside it.
     #[test]
     fn a_cut_off_summary_says_so_in_the_report() {
-        let cut = report("a summary", Vec::new(), 0, "local_model");
+        let cut = report("a summary", Vec::new(), 0, "window_too_small");
         assert!(cut.fork.truncated, "the fixture's summary is cut off");
         let said = compaction_said(&cut, None);
         assert!(said.contains("CUT OFF"), "{said}");
@@ -6820,7 +6842,7 @@ mod the_wire_report {
             said.contains("incomplete"),
             "a reader is told what a cut-off summary means, not only that it happened: {said}"
         );
-        let mut whole = report("a summary", Vec::new(), 0, "local_model");
+        let mut whole = report("a summary", Vec::new(), 0, "window_too_small");
         whole.fork.truncated = false;
         assert!(
             !compaction_said(&whole, None).contains("CUT OFF"),
@@ -6832,7 +6854,7 @@ mod the_wire_report {
     /// keeps its `≈` in front of the number and its reason after the facts.
     #[test]
     fn the_unit_is_named_and_an_estimate_keeps_its_mark() {
-        let r = report("a summary", Vec::new(), 0, "local_model");
+        let r = report("a summary", Vec::new(), 0, "window_too_small");
         let said = compaction_said(
             &r,
             Scales {
