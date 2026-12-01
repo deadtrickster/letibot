@@ -128,6 +128,18 @@ pub fn target_timed_out(h: &TargetHealth, key: &str) -> String {
 /// or a step could not run - nothing about the code was judged. Two causes, and the
 /// sentence has to say which.
 pub fn target_unjudged(h: &TargetHealth, key: &str) -> String {
+    if h.evidence.starts_with(&super::serve::machine_unjudged()) {
+        return format!(
+            "`{}` at {} in {} is UNJUDGED, not red: {}. Nothing was judged about the code and the \
+             queue is NOT halted by it. This machine cannot run the gate as written, so the tip \
+             is not gated again here until it moves or `/queue regate {}`.",
+            h.target,
+            h.sha,
+            key,
+            first_line(&h.evidence),
+            h.target
+        );
+    }
     if h.evidence.starts_with(super::serve::UNJUDGED_RETRY) {
         return format!(
             "`{}` at {} in {} is UNJUDGED, not red: {}. Nothing was judged about the code and the \

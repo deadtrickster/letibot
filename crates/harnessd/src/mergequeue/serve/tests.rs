@@ -4555,6 +4555,63 @@ fn a_gate_that_could_not_run_leaves_the_target_gating_and_tries_again_by_itself(
     assert!(w.door.warnings("target_red").is_empty());
 }
 
+/// A machine without the apparatus a step demands gives every run the same answer.
+struct NoApparatusGate {
+    runs: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl GateRunner for NoApparatusGate {
+    fn run(&self, _wt: &Path, steps: &[String], _ctl: &GateControl) -> GateRun {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::mergequeue::gate::not_run(
+            steps,
+            crate::mergequeue::gate::apparatus_absent_words(
+                "LETIBOT_REQUIRE_APPARATUS=1 cargo test",
+                "a usable confinement boundary",
+                None,
+            ),
+        )
+    }
+}
+
+/// The same tip on the same machine is not gated again for missing apparatus: each try was a whole
+/// suite that could only end the same way. A regate or a new tip gates it.
+#[test]
+fn a_machine_without_the_apparatus_is_not_asked_again_at_the_same_tip() {
+    let w = World::new("noapparatus");
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let q = w.worker(Arc::new(NoApparatusGate { runs: runs.clone() }), "a");
+    run(&q, 2);
+    let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
+    assert_eq!(h.state, HealthState::Gating, "{h:?}");
+    assert!(
+        h.evidence.starts_with(&machine_unjudged()),
+        "{}",
+        h.evidence
+    );
+    assert!(h.evidence.contains("/queue regate main"), "{}", h.evidence);
+    let said = w.door.warnings("target_unjudged");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("not gated again here"), "{}", said[0]);
+    let mut backdated = h.clone();
+    backdated.checked_ms -= UNJUDGED_RETRY_MS * 100;
+    w.store().set_target_health(&backdated, "test").unwrap();
+    run(&q, 2);
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "no retry window brings the same tip back"
+    );
+    crate::mergequeue::verbs::regate(&w.store(), &w.key(), "main", "operator:s-1", &|_| {})
+        .unwrap();
+    run(&q, 2);
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::Relaxed),
+        2,
+        "a regate gates it"
+    );
+}
+
 /// A target nobody can name stops everything for it, so it is raised: the row said `blocked` on the
 /// pane and nothing said it anywhere a person reads a warning, so the branches waiting for it sat
 /// there.

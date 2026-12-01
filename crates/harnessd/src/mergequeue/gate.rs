@@ -1228,7 +1228,27 @@ fn run_steps(
         tick,
         subject,
     };
+    // Asked once, as a gate host is, so a machine that cannot meet the demand says so before the
+    // suite runs and not after it.
+    let apparatus = local_apparatus(steps);
     for (i, step) in steps.iter().enumerate() {
+        if super::gate_host::plan_step(step, &apparatus).blocked {
+            done.push(Done {
+                command: step.clone(),
+                started_ms: now_ms(),
+                elapsed_ms: 0,
+                judged: Judged {
+                    outcome: MergeGateOutcome::NotRun,
+                    output: String::new(),
+                    verdict: Some(GateVerdict::Infra(apparatus_absent_words(
+                        step,
+                        &apparatus.missing.join("\n"),
+                        None,
+                    ))),
+                },
+            });
+            break;
+        }
         let started = now_ms();
         let refusals = scratch.path().join(format!("refused-{}", i + 1));
         let _ = std::fs::remove_file(&refusals);
@@ -1399,6 +1419,26 @@ pub(crate) fn clause_of(d: Duration) -> String {
         0 => format!("{} ms", d.as_millis()),
         s if s % 60 == 0 => format!("{} min", s / 60),
         s => format!("{s} s"),
+    }
+}
+
+/// This machine's answer to [`super::gate_host::apparatus_probe`], only when a step demands
+/// apparatus. A probe that cannot answer blocks nothing.
+fn local_apparatus(steps: &[String]) -> super::gate_host::Apparatus {
+    if !steps
+        .iter()
+        .any(|s| super::gate_host::apparatus_prefix(s).is_some())
+    {
+        return Default::default();
+    }
+    match Command::new("sh")
+        .args(["-c", &super::gate_host::apparatus_probe()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(out) => super::gate_host::apparatus_from(&String::from_utf8_lossy(&out.stdout)),
+        Err(_) => Default::default(),
     }
 }
 
@@ -2557,6 +2597,16 @@ impl Drop for GateScratch {
     /// could not do. A scratch left behind is disk on the box, and the next run of that tree clears
     /// its own name before it starts.
     fn drop(&mut self) {
+        // Tests leave read-only directories behind (a Go module cache), which `remove_dir_all`
+        // cannot empty until they are writable again.
+        if std::fs::remove_dir_all(&self.0).is_err() {
+            let _ = Command::new("chmod")
+                .args(["-R", "u+w"])
+                .arg(&self.0)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         if let Err(e) = std::fs::remove_dir_all(&self.0)
             && self.0.exists()
         {

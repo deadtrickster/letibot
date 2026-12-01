@@ -2107,3 +2107,61 @@ fn a_subject_is_the_paths_two_commits_differ_by() {
     assert!(subject.changed.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A test that leaves a read-only directory behind (a Go module cache) does not leave the scratch.
+#[test]
+fn a_scratch_with_a_read_only_directory_in_it_is_still_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("letibot-scratch-ro-{}", std::process::id()));
+    let tree = std::env::temp_dir().join(format!("letibot-scratch-ro-wt-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    let made = GateScratch::for_run_in(&root, &tree).expect("a scratch");
+    let scratch = made.path().to_path_buf();
+    let go = scratch.join("home/go/pkg");
+    std::fs::create_dir_all(&go).unwrap();
+    std::fs::write(go.join("mod.go"), "x").unwrap();
+    std::fs::set_permissions(&go, std::fs::Permissions::from_mode(0o555)).unwrap();
+    drop(made);
+    let gone = !scratch.exists();
+    let _ = std::process::Command::new("chmod")
+        .args(["-R", "u+w"])
+        .arg(&root)
+        .status();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&tree);
+    assert!(gone, "{} is left behind", scratch.display());
+}
+
+/// A step that demands apparatus this machine has not got is refused before it runs, in the words a
+/// gate host uses, and never started.
+#[test]
+fn a_local_step_demanding_absent_apparatus_is_not_started() {
+    let wt = std::env::temp_dir().join(format!("letibot-gate-noapp-{}", std::process::id()));
+    std::fs::create_dir_all(&wt).unwrap();
+    let stop = AtomicBool::new(false);
+    let alive = || true;
+    let ctl = GateControl {
+        deadline: Instant::now() + Duration::from_secs(60),
+        budget: Duration::from_secs(60),
+        stop: &stop,
+        alive: &alive,
+    };
+    let ran = wt.join("ran");
+    let step = format!("LETIBOT_REQUIRE_APPARATUS=1 touch {}", ran.display());
+    let missing = local_apparatus(std::slice::from_ref(&step)).missing;
+    let run = run_with_memory(&wt, &[step], &ctl, Ask::Uncapped);
+    let started = ran.exists();
+    let _ = std::fs::remove_dir_all(&wt);
+    if missing.is_empty() {
+        assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
+        assert!(started);
+        return;
+    }
+    let GateVerdict::Infra(why) = &run.verdict else {
+        panic!("absent apparatus is the machine's: {run:#?}");
+    };
+    assert!(why.starts_with(APPARATUS_ABSENT), "{why}");
+    assert!(!started, "the step was started");
+    assert_eq!(run.steps[0].outcome, MergeGateOutcome::NotRun);
+}

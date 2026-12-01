@@ -52,6 +52,12 @@ pub const UNJUDGED_RETRY_MS: u64 = 60 * 1000;
 /// moment the same red came back.
 pub const STILL_HALTED: &str = "its review queue stays halted until this gate says green";
 
+/// The lead of a row whose gate could not run because this machine lacks the apparatus a step
+/// demands. Retrying the same tip here cannot change that.
+pub fn machine_unjudged() -> String {
+    format!("{UNJUDGED_RETRY}: {}", gate::APPARATUS_ABSENT)
+}
+
 /// A target that halts its review queue: red, or gating a tip that was red.
 pub fn halts_reviews(h: &TargetHealth) -> bool {
     h.state == HealthState::Red
@@ -2470,6 +2476,15 @@ impl RepoQueue {
         // A gate that could not run waits out its retry window: the row is `gating` and carries the
         // sentence that stopped it, so the tip is neither judged nor blocked and a host that is down is
         // not dialled once a second. `Gating` with plain *gating* evidence is a gate on its thread now.
+        // A machine without the apparatus is not a passing outage: the same tip on the same machine
+        // waits for a new tip or a `/queue regate`, which rewrites the row.
+        if let Some(h) = self.store.target_health(&self.key, target)?
+            && h.sha == tip
+            && h.state == HealthState::Gating
+            && h.evidence.starts_with(&machine_unjudged())
+        {
+            return Ok(Health::Known(h, false));
+        }
         for (clause, window) in [
             (UNJUDGED_RETRY, UNJUDGED_RETRY_MS),
             (STOPPED, STOPPED_RETRY_MS),
@@ -3028,10 +3043,20 @@ impl RepoQueue {
             true => format!("the tip was red before this gate, so {STILL_HALTED}"),
             false => "the queue is not halted by it".to_string(),
         };
+        let again = match why.starts_with(gate::APPARATUS_ABSENT) {
+            true => format!(
+                "It is not gated again at this tip on this machine: a new tip, or `/queue regate \
+                 {}`, gates it again.",
+                h.target
+            ),
+            false => format!(
+                "It is gated again on the next pass once {} s have passed.",
+                UNJUDGED_RETRY_MS / 1000
+            ),
+        };
         h.evidence = format!(
             "{UNJUDGED_RETRY}: {why}\n\nNothing was judged about the code — the tip is UNJUDGED, \
-             not red, and {halt}. It is gated again on the next pass once {} s have passed.",
-            UNJUDGED_RETRY_MS / 1000
+             not red, and {halt}. {again}"
         );
         h.gate_steps = steps;
         h.checked_ms = gate::now_ms();
