@@ -206,6 +206,50 @@ fn a_switch_that_waited_across_a_restart_runs_the_next_turn_on_it_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The restart through the door a daemon opens with: `Sessions::open_first` (what `--session` and
+/// `--continue` run) restores the model from the row and then the switch from the store - nothing
+/// applied, the pending line on the hub from the store, and the row still open for the next turn.
+#[test]
+fn the_daemons_open_brings_back_the_switch_that_waited() {
+    let (dir, store, mut cfg) = scratch("open-first");
+    a_daemon_that_died_with_a_switch_pending(&cfg);
+    cfg.permission = Vec::new();
+    cfg.http_retries = 0;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    registry
+        .create(cfg.session_id.clone(), "", crate::Sessions::wiring(&cfg))
+        .expect("a fresh registry has no session by that name");
+    let mut sessions = crate::Sessions::open_first(&parts, cfg.clone(), registry.clone())
+        .expect("the session opens");
+    let h = sessions
+        .harness_of(&cfg.session_id)
+        .expect("the daemon holds it open");
+    assert_eq!(
+        h.model_name(),
+        "deepseek/deepseek-flash",
+        "the model the row holds, and not the switch: nothing is applied at the open"
+    );
+    assert!(
+        h.pending_switch.is_some(),
+        "the switch that waited across the restart is the one waiting now"
+    );
+    let said = warnings(h, "model_switch_pending");
+    assert!(
+        said.iter()
+            .any(|s| s.contains("glm/glm-4.6") && s.contains("restarted")),
+        "the pending line, drawn from the store at the open: {said:?}"
+    );
+    let (open, delivered, notes) = switches(&store, &cfg.session_id);
+    assert_eq!(
+        (open, delivered),
+        (1, 0),
+        "still open: the next turn's start delivers it, not the open: {notes:?}"
+    );
+    drop(sessions);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A second `/models` while the first still waits replaces it in the store too: the group has one
 /// open row, and the one it replaced is closed naming its replacement.
 #[test]
