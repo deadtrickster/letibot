@@ -221,6 +221,66 @@ fn a_question() -> Question {
     }
 }
 
+/// The verb an option carries is judged by the daemon's own `Slash::parse` - the vocabulary the
+/// queued line meets when the person chooses it: a host-side verb (`read`) or a builtin's (`todo`)
+/// is refused at ask time, not answered "no such verb" after the keystroke (the review's gap).
+#[test]
+fn a_verb_the_daemon_does_not_answer_is_refused_at_ask_time() {
+    let q = Question {
+        options: vec!["Approve it".into(), "Read it".into(), "Note it".into()],
+        verbs: vec![
+            Some("/queue approve m-1".into()),
+            Some("/read notes.md".into()),
+            Some("/todo buy milk".into()),
+        ],
+        ..a_question()
+    };
+    let why = untypeable_verb(&q).expect("a host verb is refused");
+    assert!(why.contains("option 1"), "{why}");
+    assert!(why.contains("`read` is no verb"), "{why}");
+    // The daemon's own verbs pass, with and without the slash, and a builtin's alone is refused.
+    let ok = Question {
+        options: vec!["a".into(), "b".into()],
+        verbs: vec![Some("gate ok 1".into()), Some("/nag pause 30m".into())],
+        ..a_question()
+    };
+    assert_eq!(
+        untypeable_verb(&ok),
+        None,
+        "{}",
+        untypeable_verb(&ok).unwrap_or_default()
+    );
+    let todo = Question {
+        options: vec!["a".into()],
+        verbs: vec![Some("/todo x".into())],
+        ..a_question()
+    };
+    assert!(
+        untypeable_verb(&todo).is_some(),
+        "a builtin's verb is not the daemon's"
+    );
+}
+
+/// Every tool `intent::register_into` seats on a session must pass the provider's schema door:
+/// Gemini refuses `oneOf` by name, and the ask tool's option union was spelled that way once,
+/// so every round on a Gemini session failed (the review). The whole set is walked, so the next
+/// tool with a refused spelling is caught here rather than on a live session.
+#[test]
+fn every_seated_intent_tool_schema_passes_the_gemini_door() {
+    let mut reg = letibot_tools::Registry::new();
+    letibot_tools::builtins::intent::register_into(
+        &mut reg,
+        &letibot_tools::builtins::intent::Wiring::standalone(),
+    )
+    .expect("the intent tools register");
+    let schemas = reg.schemas();
+    assert!(schemas.iter().any(|s| s.name == "ask_user_question"));
+    for s in &schemas {
+        letibot_provider::gemini::schema(&s.parameters, &s.name)
+            .unwrap_or_else(|e| panic!("{}: {e}", s.name));
+    }
+}
+
 /// `ask_user_question` reaching a person, end to end inside the daemon: the question is
 /// posed as a card with its choices, the head answers it, and the tool thread wakes with
 /// the answer and who gave it. The attribution is not a formality
