@@ -4216,6 +4216,7 @@ impl Harness {
             // prompt is closed over, so a call in one of those directories says nothing twice.
             guidance: crate::harness::guidance::Guidance::new(reads_guidance, named_guidance),
             handed_back: Default::default(),
+            intents: Default::default(),
             stopped: Default::default(),
             unsaved: Default::default(),
             monitors,

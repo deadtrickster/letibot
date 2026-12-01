@@ -2,6 +2,7 @@
 //! and the bookkeeping (slots, records, spawn parameters) around it. The parent
 //! half of every door stays on `Harness`; the child half is `serve_child_with`.
 use super::*;
+use letibot_tokencore::store::{IntentKind, Join, NewIntent};
 // `Placement` names where a child's tools run, and both the spawn and the config it builds read it.
 use letibot_tools::builtins::task::Placement;
 // What a `brief_worktree` layer may drop from a child's seat: a union of denials, and nothing else.
@@ -606,6 +607,15 @@ pub(crate) const STOPPED_BEFORE_ITS_TURN: &str =
 /// there is no answer to hand up.
 pub(crate) const WAITING_WHEN_STOPPED: &str =
     "stopped while it was waiting on a job it started — this is not an answer";
+
+/// What `kill` says of the messages a child that never started took with it.
+fn dropped_with_it(dropped: usize) -> String {
+    if dropped == 0 {
+        String::new()
+    } else {
+        format!(" The {dropped} message(s) sent to it were dropped with it.")
+    }
+}
 
 /// What `kill` says of a child it stopped before its session opened.
 fn stopped_while_opening(handle: &str) -> String {
@@ -1575,14 +1585,15 @@ pub(crate) fn serve_child_with(
             // the parent's, naming which, so they can neither authorise nor be read as the operator's; the
             // mid-turn door speaks the same text, so a session cannot tell which state it was in.
             ChildCommand::Hear => {
-                let (from, text) = match &kind {
-                    letibot_sessionlog::CommandKind::Message { from, text } => {
-                        (from.clone(), text.clone())
+                let (from, text, intent) = match &kind {
+                    letibot_sessionlog::CommandKind::Message { from, text, intent } => {
+                        (from.clone(), text.clone(), *intent)
                     }
                     _ => unreachable!("`child_command` hears a Message and nothing else"),
                 };
                 later_turn(sub, turns, Door::Message, |h| {
-                    h.parents_message_turn(&from, &text, Vec::new()).map(Some)
+                    h.parents_message_turn(&from, &text, Vec::new(), intent)
+                        .map(Some)
                 });
             }
             // The children first, then this session: stopping is a tree's downward edge, and this is where a
@@ -2544,6 +2555,135 @@ impl HarnessTaskRunner {
             })
     }
 
+    /// What was said to a child that never started is dropped with it: an intent left open would be
+    /// delivered to nothing for ever, and the senders are told on this session's hub. Never during
+    /// the daemon's orderly stop, when the child comes back with its messages. Answers the count.
+    fn drop_the_messages_of_a_child_that_never_started(&self, handle: &str) -> usize {
+        if self.registry.is_stopping() {
+            return 0;
+        }
+        let Some(store) = self.run_store() else {
+            return 0;
+        };
+        let dropped = store.with(|s| {
+            s.drop_open_intents(
+                handle,
+                IntentKind::Message,
+                "dropped: the child was stopped before it started",
+                letibot_sessionlog::registry::now_ms(),
+            )
+            .map_err(|e| e.to_string())
+        });
+        match dropped {
+            Ok(rows) if rows.is_empty() => 0,
+            Ok(rows) => {
+                let by: Vec<String> = rows.iter().map(|r| r.from_who.clone()).collect();
+                self.say_here(
+                    "task_message_dropped",
+                    format!(
+                        "`{handle}` was stopped before it started, and the {} message(s) sent to it \
+                         were dropped with it (from {}). A child that never opens never reads them.",
+                        rows.len(),
+                        by.join(", ")
+                    ),
+                );
+                rows.len()
+            }
+            Err(why) => {
+                eprintln!("  {handle} · its kept messages could not be dropped ({why})");
+                0
+            }
+        }
+    }
+
+    /// The message as a `pending_intent` row for `handle`: what a restart delivers if the queue it
+    /// goes on next is lost with the daemon. `None` without a store, or when the write was refused -
+    /// said, and the message still goes the live way (`record_start`'s rule for a refused row).
+    fn put_message_intent(&self, handle: &str, text: &str) -> Option<i64> {
+        let store = self.run_store()?;
+        let now = letibot_sessionlog::registry::now_ms();
+        let payload = serde_json::to_string(&super::MessagePayload {
+            from: self.base.session_id.clone(),
+            text: text.to_string(),
+            sent_ms: now,
+        })
+        .unwrap_or_else(|_| "{}".into());
+        let put = store.with(|s| {
+            s.put_intent(
+                &NewIntent {
+                    session_id: handle,
+                    kind: IntentKind::Message,
+                    coalesce: "",
+                    payload: &payload,
+                    from_who: &self.base.session_id,
+                    issued_ms: now,
+                },
+                Join::Coalesce,
+                now,
+            )
+            .map(|p| p.id)
+            .map_err(|e| e.to_string())
+        });
+        match put {
+            Ok(id) => Some(id),
+            Err(why) => {
+                self.say_here(
+                    "task_message_not_kept",
+                    format!(
+                        "a message to `{handle}` was sent on its session's queue but could not be \
+                         written to the store ({why}), so a restart before it is read loses it."
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    /// `task_message` to a child that has not opened: nothing to queue on, so the message is kept in
+    /// the store and the child reads it after its brief when it starts. The acceptance names the state
+    /// (queued for a place, or opening its placement) and how many of this session's messages wait.
+    fn keep_a_message_for_a_child_not_open(
+        &self,
+        handle: &str,
+        text: &str,
+        slot: Arc<TaskSlot>,
+    ) -> Result<String, String> {
+        let Some(store) = self.run_store() else {
+            return Err(format!(
+                "`{handle}` has not opened yet and this session has no store to keep a message \
+                 in: a message can only be queued on a session that has opened. It is not gone: \
+                 nothing needs dispatching again. Nothing was sent; say it once the child is \
+                 running, or wait on it."
+            ));
+        };
+        let Some(_) = self.put_message_intent(handle, text) else {
+            return Err(format!(
+                "`{handle}` has not opened yet and the message for it could not be written to the \
+                 store, so nothing holds it. It is not gone: nothing needs dispatching again. \
+                 Nothing was sent; say it once the child is running, or wait on it."
+            ));
+        };
+        let waiting = store
+            .with(|s| {
+                s.open_intents(handle, IntentKind::Message)
+                    .map(|v| v.len())
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap_or(1);
+        let state = if slot.is_queued() {
+            "queued for a `[subagents]` place"
+        } else {
+            "still opening its placement (a VM boots and its tree is copied in first)"
+        };
+        Ok(format!(
+            "`{handle}` is {state} and has not opened, so nothing can be queued on a session that \
+             does not exist yet. The message is KEPT instead: written to the store now, and the \
+             child reads it after its brief the moment it starts - or after the restart notice, if \
+             this daemon stops first. {waiting} message(s) of yours are waiting for it; it is not \
+             gone, and nothing needs dispatching again. `task_result` reads where it has got to."
+        ))
+    }
+
     /// This session's children the store names and the record does not, with the store's own window so this
     /// and `unrecorded_child` cannot disagree. The review queue's session is not asked, for the reason its
     /// children are not recorded: a reviewer is the queue's, and on this box it has 447 unrecorded.
@@ -3378,9 +3518,13 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         };
         if slot.is_queued() {
             slot.kill();
+            // And what was said to it goes with it: a child that never started never reads its
+            // messages, and a row left open would be delivered to nothing for ever.
+            let dropped = self.drop_the_messages_of_a_child_that_never_started(handle);
             return Ok(format!(
                 "`{handle}` was queued for a `[subagents]` place and had not started, so it is \
-                 taken out of the queue. Nothing of it ran."
+                 taken out of the queue. Nothing of it ran.{}",
+                dropped_with_it(dropped)
             ));
         }
         // A child still opening has no hub yet: the mark is the stop, read by the spawn once it
@@ -3394,7 +3538,14 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 }
                 match self.registry.get(handle) {
                     Some(hub) => Some(hub),
-                    None if opening => return Ok(stopped_while_opening(handle)),
+                    None if opening => {
+                        let dropped = self.drop_the_messages_of_a_child_that_never_started(handle);
+                        return Ok(format!(
+                            "{}{}",
+                            stopped_while_opening(handle),
+                            dropped_with_it(dropped)
+                        ));
+                    }
                     None => None,
                 }
             }
@@ -3474,16 +3625,15 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             true => Some(self.reopen_parked(handle)?),
             false => live,
         };
-        // A child still opening has a slot and no session yet: a `firecode` child is registered only once its
-        // VM has booted, which takes minutes. Saying *no session is live* there is what made a model take a
-        // booting run for dead and start a second VM doing the same work.
-        if hub.is_none() && self.slot(handle).is_some_and(|s| !s.has_exited()) {
-            return Err(format!(
-                "`{handle}` is still starting — its session opens once its placement is up (a \
-                 VM boots and its tree is copied in first), and a message can only be queued on \
-                 a session that has opened. It is not gone: nothing needs dispatching again. \
-                 Nothing was sent; say it once the child is running, or wait on it."
-            ));
+        let slot = self.slot(handle);
+        // A child still starting has a slot and no session yet - queued for a place, or opening its
+        // placement - and nothing can be queued on a session that does not exist. The message is KEPT
+        // instead: an intent in the store, read after the child's brief when it starts.
+        if let Some(slot) = slot
+            .filter(|_| hub.is_none() && !stored_child)
+            .filter(|s| !s.has_exited())
+        {
+            return self.keep_a_message_for_a_child_not_open(handle, text, slot);
         }
         let Some(hub) = hub else {
             return Err(format!(
@@ -3494,6 +3644,8 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                  lists the subagents this session still holds."
             ));
         };
+        // Durable first: the intent row is what a restart delivers if this queue is lost with the daemon.
+        let intent = self.put_message_intent(handle, text);
         // Which of the two deliveries this is, read before the submit, and it is the same reading the rest of
         // this uses: `Hub::turn_in_flight`, not the round's status flag. Reading the round's made this door say
         // *it was between turns* about a child mid-tool-call, which is two doors for one child giving two answers.
@@ -3508,23 +3660,25 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             letibot_sessionlog::CommandKind::Message {
                 from: self.base.session_id.clone(),
                 text: text.to_string(),
+                intent,
             },
         );
         match &f {
             letibot_sessionlog::ServerFrame::Accepted { .. } => {
-                // Durable first, wake second: `submit` queued the message and rang the bell, which is the wrong
-                // reader for a child, so the wake is sent as well. It answers what the queue cannot: whether the
-                // session is still there, and a look for a reader not parked on the condvar.
+                // Wake second: `submit` queued the message and rang the bell, which is the wrong
+                // reader for a child, so the wake is sent as well. It answers whether the session is
+                // still there, and gives a reader parked on the condvar a look.
                 let woken = hub.wake_its_own_reader();
-                // False is not a delivery: the hub is closed, and no turn will be started for the message. A turn
-                // already running could still take it at its next boundary, but nothing after it will, which is not
-                // a correction a parent may rely on and not one this door claims.
+                // False is no delivery from this queue: the hub is closed, and no turn will be started
+                // for the message here. What was kept is still kept - the intent is in the store, and
+                // the child reads it when its session next opens - so this is *not yet*, not *lost*.
                 if !woken {
                     return Err(format!(
                         "`task_message` reached `{handle}`'s queue and then its session went \
-                         away: the hub is closed, so no turn will be started for it. Do not read \
-                         this as a correction delivered — `task_result` reads what the child \
-                         answered."
+                         away: the hub is closed, so no turn will be started for it here. The message \
+                         is KEPT in the store, and the child reads it when its session next opens (a \
+                         resume or a reopen) - do not read this as a correction delivered yet; \
+                         `task_result` reads what the child answered."
                     ));
                 }
                 if reopened {
@@ -4879,11 +5033,18 @@ impl HarnessTaskRunner {
                     .iter()
                     .any(|i| matches!(i, TranscriptItem::User { .. }))
         });
+        // What was said to this child while nothing could hear it - a message to a child still
+        // starting, or one the daemon's death kept from a child mid-turn: delivered after the words
+        // that open this turn, each marked in the commit that stores its row. Taken on the child's
+        // own thread, before a row is appended.
+        sub.deliver_what_was_kept();
         let first =
             crate::turn_tail::run_turn(&mut sub, &mut turns, crate::turn_tail::Door::Prompt, |h| {
                 match restart {
                     Some(notice) => h.continue_after_restart(notice).map(Some),
-                    None => h.parents_message_turn(&parent, prompt, worktree).map(Some),
+                    None => h
+                        .parents_message_turn(&parent, prompt, worktree, None)
+                        .map(Some),
                 }
             })
             .expect("a prompt always runs a turn");

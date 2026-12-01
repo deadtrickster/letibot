@@ -1703,20 +1703,6 @@ impl Harness {
         self.submit_spoken_as_a_normal_session(speaker, prompt)
     }
 
-    /// A parent's message to a child BETWEEN turns: the turn it makes, spoken as the parent's. Until it arrived,
-    /// a message could only enter a running turn, since nothing drained a child's queue between them. Not
-    /// `submit`, because the speaker is the sender's, so the words can neither authorise nor be taken back.
-    pub fn submit_a_parents_message(
-        &mut self,
-        from: &str,
-        text: &str,
-    ) -> Result<Reply, HarnessError> {
-        let said = message_from_a_session(from, text, self.cfg.parent_session_id.as_deref());
-        let facts = Facts::Parent { from: from.into() };
-        let said = self.say_kept(&facts, said);
-        self.submit_spoken_as_a_normal_session(Speaker::Agent, &said)
-    }
-
     /// The turn and its tail, with the speaker given: the body both doors above share, and nothing
     /// but the shared tail with no owner around it, so there is no second copy to fall behind the daemon's.
     fn submit_spoken_as_a_normal_session(
@@ -1735,16 +1721,20 @@ impl Harness {
     }
 
     /// A parent's or peer's message as a bare turn, for a caller that runs the tail itself
-    /// ([`crate::turn_tail::run_turn`]). `beside` are harness rows that go before it.
+    /// ([`crate::turn_tail::run_turn`]). `beside` are harness rows that go before it; `intent` is
+    /// the `pending_intent` row these words are the delivery of, marked in the commit that stores
+    /// them - `None` for a message nothing durable stands behind.
     pub fn parents_message_turn(
         &mut self,
         from: &str,
         text: &str,
         beside: Vec<String>,
+        intent: Option<i64>,
     ) -> Result<Reply, HarnessError> {
         let said = message_from_a_session(from, text, self.cfg.parent_session_id.as_deref());
         let facts = Facts::Parent { from: from.into() };
         let said = self.say_kept(&facts, said);
+        self.words_deliver(intent);
         self.submit_voiced(&Voice::Agent, &said, Vec::new(), beside)
     }
 
@@ -1799,16 +1789,20 @@ impl Harness {
     /// which the model reads them whatever the rounds come to. Not called when the turn never got there.
     pub(crate) fn submit_items_then(
         &mut self,
-        items: Vec<TranscriptItem>,
+        mut items: Vec<TranscriptItem>,
         opened: impl FnOnce(&mut Self),
     ) -> Result<Reply, HarnessError> {
         // Between turns, before the clock: the reseat forks the conversation the rows go into. The clock
         // then starts before the rows, since the append publishes and a waiting head should read `turn`.
         // Idempotent: a wall-continuation arrives with the clock running.
-        let mut items = items;
         if let Some(said) = self.auto_reseat_before_turn() {
             items.insert(0, said);
         }
+        // What these rows deliver (`intents::Marks`): the words are the delivery of the intents the
+        // door named, and what was KEPT for this session while nothing could hear it goes after them,
+        // each row marked in the commit that stores it. Read here, where the turn's opening rows are
+        // in their final order and their indices are known.
+        self.append_what_was_kept_after(&mut items);
         self.begin_turn_clock(letibot_sessionlog::event::now_ms());
         let mut sink = CapturingSink::new(self.hub.clone());
         self.session.append_items(&self.engine, &items, &mut sink)?;
@@ -3864,6 +3858,8 @@ impl Harness {
             // interrupt arm of `try_next`.
             subagents: Some(self.subagents.clone()),
             held: self.handed_back.clone(),
+            // And the claims a `Message` with an intent behind it registers, for the same reason.
+            claims: self.intents.claims(),
             // And the same for a stop: the turn's ending reads it, and a `HubSteering` built per
             // round would report a round's stop as nothing at all.
             stopped: self.stopped.clone(),
@@ -4664,14 +4660,22 @@ impl Harness {
             }
             let with = context.filter(|_| to == rows.len());
             let sid = self.cfg.session_id.as_str();
-            match store.append_items_with_context(
+            // The intents these rows are the delivery of, marked in this same commit (`intents::Marks`).
+            let marks = self.intents.marks_for(from, to, &self.session.items);
+            let marked = !marks.is_empty();
+            match store.append_items_delivering(
                 &self.transcript_id,
                 from as u32,
                 chunk,
                 with.map(|(t, c, l)| (sid, Some(t), Some(c), Some(l))),
+                &marks,
+                letibot_sessionlog::registry::now_ms(),
             ) {
                 Ok(()) => {
                     carried |= with.is_some();
+                    if marked {
+                        self.intents.stored(from, to, &self.session.items);
+                    }
                     self.persisted = to;
                     first_busy = None;
                     progress((to - start) as u64, total);

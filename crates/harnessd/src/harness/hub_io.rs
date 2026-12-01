@@ -128,6 +128,10 @@ pub struct HubSteering {
     /// them first. Shared with the harness on purpose: a `HubSteering` is built per round, and one
     /// that owned them lost them when the round let go.
     pub(crate) held: Arc<Mutex<VecDeque<SteeringMessage>>>,
+    /// The pending intents this session's rows deliver, by the words of the row: a `Message` taken
+    /// here is appended by the ENGINE at its next boundary, whose index nobody knows now, so the
+    /// harness's `Marks` match the row by what it says. Shared for `held`'s reason.
+    pub(crate) claims: Arc<Mutex<VecDeque<(String, Vec<i64>)>>>,
     /// An interrupt this turn took, shared with the harness the way `held` is: what the turn's
     /// ending is told, so a stop does not ring a wake of its own a moment after the operator's.
     pub(crate) stopped: Arc<AtomicBool>,
@@ -170,6 +174,7 @@ impl HubSteering {
             deliveries: None,
             subagents: None,
             held: Default::default(),
+            claims: Default::default(),
             stopped: Default::default(),
             unsaved: Default::default(),
             todos: None,
@@ -285,7 +290,7 @@ impl SteeringSource for HubSteering {
                     self.stopped.store(true, Ordering::SeqCst);
                     Some(SteeringMessage::urgent(reason))
                 }
-                CommandKind::Message { from, text } => {
+                CommandKind::Message { from, text, intent } => {
                     // A parent's live correction is an agent's utterance, so it is recorded as
                     // `Speaker::Agent`: an operator's words can authorise and be taken back, a parent's
                     // cannot. It arrives at the next round boundary, as context rather than an interrupt.
@@ -293,6 +298,14 @@ impl SteeringSource for HubSteering {
                     let said = self.said(&Facts::Parent { from: from.clone() }, &said);
                     if let Some(t) = &self.trail {
                         t.say(Speaker::Agent, &said, Some(Instant::now()));
+                    }
+                    // And when a durable intent stands behind it, the row these words become is
+                    // that intent's delivery: claimed by its words, marked as it is stored.
+                    if let Some(id) = intent {
+                        self.claims
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push_back((said.clone(), vec![id]));
                     }
                     Some(SteeringMessage::from_a_session(said, from))
                 }

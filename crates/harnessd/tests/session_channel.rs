@@ -949,7 +949,7 @@ fn a_session_may_send_a_peer_it_names() {
         .try_command()
         .expect("the message is on the peer's queue");
     match queued.kind {
-        letibot_sessionlog::CommandKind::Message { from, text } => {
+        letibot_sessionlog::CommandKind::Message { from, text, .. } => {
             assert_eq!(from, me_id, "the sender is recorded, not the daemon");
             assert_eq!(text, MESSAGE);
         }

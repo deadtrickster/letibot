@@ -2559,8 +2559,11 @@ impl Tool for TaskMessageTool {
                  session that started this one) and `text` (what to say). It is not a second \
                  prompt: the session hears it as your message and carries on. A session whose turn \
                  is running hears it at its next round boundary; a session that has answered and is \
-                 waiting is woken and runs a turn for it. Refused by name if no session of that id \
-                 is live. Read a subagent with `task_result`; stop one with `job_kill`.{only_its_own}"
+                 waiting is woken and runs a turn for it; a child still starting (queued for a \
+                 place, or opening its placement) has no session yet, so the message is kept in the \
+                 store and it reads it after its brief when it opens - say it now, do not hold it. \
+                 Refused by name if no session of that id is live. Read a subagent with \
+                 `task_result`; stop one with `job_kill`.{only_its_own}"
             ),
             json!({
                 "type": "object",

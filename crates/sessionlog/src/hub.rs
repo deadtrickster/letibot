@@ -157,6 +157,10 @@ pub enum CommandKind {
     Message {
         from: String,
         text: String,
+        /// The `pending_intent` row this message is the delivery of, when the sender wrote one
+        /// (`task_message` does): the row the recipient's harness marks in the commit that stores
+        /// these words. `None` for a message nothing durable stands behind.
+        intent: Option<i64>,
     },
     /// A head asked to move the running command to the background. The exec backend's wait
     /// loop acts on it, already blocked where the worker cannot reach; the frame rides the
@@ -3239,6 +3243,7 @@ mod mode_steering_tests {
             CommandKind::Message {
                 from: "s-parent".into(),
                 text: "stop and report what you have".into(),
+                intent: None,
             },
         );
         assert!(

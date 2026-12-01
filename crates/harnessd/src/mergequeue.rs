@@ -591,6 +591,7 @@ impl RegistryDoor {
             letibot_sessionlog::CommandKind::Message {
                 from,
                 text: text.to_string(),
+                intent: None,
             },
         );
         match &frame {

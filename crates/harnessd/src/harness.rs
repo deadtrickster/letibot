@@ -369,6 +369,9 @@ pub struct Harness {
     /// What a round handed back to its steering, shared with every `HubSteering` this harness builds,
     /// so a message handed back by a failed or interrupted round outlives the round.
     handed_back: Arc<Mutex<VecDeque<SteeringMessage>>>,
+    /// Which of this session's rows deliver a pending intent, and the mark each carries into the
+    /// store in the commit that stores it. See [`intents::Marks`].
+    intents: intents::Marks,
     /// Whether the turn in flight was stopped by an interrupt, shared with every `HubSteering` for
     /// `handed_back`'s reason and read once, when the turn ends: a stopped turn rings no wake.
     stopped: Arc<AtomicBool>,
@@ -2013,6 +2016,9 @@ mod error;
 mod door_limits;
 pub(crate) mod guidance;
 mod hub_io;
+// The harness's half of `pending_intent`: which rows deliver an intent, and the mark each carries.
+mod intents;
+pub use intents::{Delivery, MessagePayload, one_row, separator};
 mod job_window;
 mod jobs;
 mod limit;

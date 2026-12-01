@@ -925,6 +925,7 @@ fn a_childs_later_turn_reaches_its_parent_too() {
         CommandKind::Message {
             from: parent_id.into(),
             text: LATER.into(),
+            intent: None,
         },
     );
     assert!(
@@ -991,6 +992,7 @@ fn a_childs_later_turn_reaches_its_parent_too() {
         CommandKind::Message {
             from: parent_id.into(),
             text: LATER_SILENT.into(),
+            intent: None,
         },
     );
     assert!(
