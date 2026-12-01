@@ -323,6 +323,7 @@ impl Harness {
         let q = Question {
             text: question.clone(),
             options: options.clone(),
+            verbs: Vec::new(),
             because: format!("{here} refused on a usage limit and the limit hook asks"),
             default: None,
             timeout: None,
