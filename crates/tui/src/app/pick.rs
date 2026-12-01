@@ -358,7 +358,18 @@ impl App {
                     self.key_buf.clear();
                     return None;
                 }
-                self.say(&format!("switching to {name}…"));
+                // While a turn is in flight the daemon asks WHEN, through the question door, with
+                // each moment's cost on its own row; the card is this Enter's reply.
+                let line = match self.turn_busy() {
+                    true => {
+                        self.say(&format!("switching to {name} — the card asks when"));
+                        format!("models {name} when")
+                    }
+                    false => {
+                        self.say(&format!("switching to {name}…"));
+                        format!("models {name}")
+                    }
+                };
                 // The switch, then a re-read of the rows it changed - in that order, which
                 // the daemon honours, so the header names what answers now rather than what
                 // answered a moment ago.
@@ -368,9 +379,7 @@ impl App {
                 if !self.keyless_choices().iter().any(|k| k == &name) {
                     self.took_cloud_row(&name);
                 }
-                Some(Action::Slash {
-                    line: format!("models {name}"),
-                })
+                Some(Action::Slash { line })
             }
             // The head's own two are local settings, so taking one is a write to this
             // head's config and not a frame - the same act `/verbosity NAME` and `/diff NAME`

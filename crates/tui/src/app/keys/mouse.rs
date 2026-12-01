@@ -67,6 +67,10 @@ impl App {
             | Target::HeaderRepo
             | Target::QueueStandings
             | Target::QueueStuck => true,
+            // A pending switch's shortcut is on offer only while that switch still waits for a
+            // moment the shortcut can promote it to: the daemon's row says, and the warning that
+            // cleared it can have landed between the frame and the click.
+            Target::ModelWhen(w) => self.model_shortcut_line(w).is_some(),
             // A link is drawn by whatever screen is up - the reply, a note, a pane - so the
             // record is the frame's own and nothing can have closed under it. A link the frame
             // no longer has is not in `link_targets`, which the click checks before it acts.
@@ -167,6 +171,14 @@ impl App {
             // the last `/queue all` left - and a second click closes it, as the verb would.
             (Target::QueueStandings, _) => return ControlFlow::Break(self.command("queue")),
             (Target::QueueStuck, _) => return ControlFlow::Break(self.queue_stuck_own()),
+            // The pending line's two shortcuts: the switch promoted to its moment, through the
+            // verb's own line so a click and `/models NAME now` cannot disagree.
+            (Target::ModelWhen(w), _) => {
+                return ControlFlow::Break(
+                    self.model_shortcut_line(w)
+                        .map(|line| Action::Slash { line }),
+                );
+            }
             // A `file://` link opens in the editor pane at the line it names; anything else goes
             // to the platform's opener, the only process that can open a URL from here - this head
             // takes the mouse, so the terminal never gets the click to open it itself.
@@ -396,6 +408,7 @@ impl App {
             | Target::HeaderRepo
             | Target::QueueStandings
             | Target::QueueStuck
+            | Target::ModelWhen(_)
             | Target::FlashNotice
             // A line of the window with no window up - `still_drawn` has already refused
             // this one, so it is here for the enum and not for a pointer that can reach it.

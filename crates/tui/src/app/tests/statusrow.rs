@@ -676,6 +676,126 @@ fn a_switch_waiting_for_the_turn_rides_the_status_row_until_it_lands() {
     }
 }
 
+/// The pending line carries the two shortcuts while the daemon's row says the switch waits for
+/// the turn's end, each a click that sends the verb's own line with the moment; once the row says
+/// it waits for a round only `abort now` is left, and when the switch lands both go.
+#[test]
+fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
+    // Wide enough for the whole line: this fixture's clock words are long, and the row cuts from the
+    // right, where the shortcuts are.
+    const WIDE: usize = 150;
+    const SAID: &str = "turns go to glm/glm-4.6 when this turn ends; this one finishes on \
+                          deepseek/deepseek-chat";
+    const SHORT: &str = "switching to glm/glm-4.6 when the current turn ends";
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        boot("model_switch_pending", SAID),
+    )));
+    let bare = a.screen(WIDE, H);
+    let at = bare
+        .iter()
+        .position(|r| r.contains("when this turn ends"))
+        .unwrap_or_else(|| panic!("{}", bare.join("\n")));
+    assert!(
+        bare[at].contains("when this turn ends")
+            && !bare[at].contains("next round")
+            && !bare[at].contains("abort now"),
+        "without the daemon's row the sentence stands alone: {}",
+        bare[at]
+    );
+    let row = |when: &str| ServerFrame::Settings {
+        rows: vec![letibot_sessionlog::protocol::SettingRow {
+            key: letibot_sessionlog::protocol::MODELS_PENDING_KEY.into(),
+            value: "glm/glm-4.6".into(),
+            source: String::new(),
+            editable: String::new(),
+            choices: vec![when.into()],
+            tools: Vec::new(),
+        }],
+    };
+    // The cell each word starts at, in terminal columns - the row carries styling.
+    let word_at = |screen: &Vec<String>, word: &str| {
+        let cells: String = crate::app::keyhints::cells(&screen[at])
+            .into_iter()
+            .collect();
+        let x = cells
+            .find(word)
+            .unwrap_or_else(|| panic!("{word:?} is not on the row: {cells}"));
+        (cells[..x].chars().count() as u16, at as u16)
+    };
+    a.apply(row("turn-end"));
+    let both = a.screen(WIDE, H);
+    assert!(
+        both[at].contains(SHORT)
+            && both[at].contains("next round")
+            && both[at].contains("abort now"),
+        "the line is the head's short words, with the two shortcuts on it: {}",
+        both[at]
+    );
+    for word in ["next round", "abort now"] {
+        // The hand shows over each word, read off the frame the pointer will be answered from, and
+        // is put away between the two so the second one is an edge too (`clickables`' rule).
+        let now = a.screen(WIDE, H);
+        let (x, y) = word_at(&now, word);
+        a.key(Key::Hover { x, y });
+        let lit = a.screen(WIDE, H);
+        assert_eq!(
+            a.take_pointer(),
+            Some(true),
+            "no hand over {word:?} at ({x},{y}); the row: {}",
+            lit.get(at).map(String::as_str).unwrap_or("")
+        );
+        a.key(Key::Hover { x: 0, y: 0 });
+        a.screen(WIDE, H);
+        let _ = a.take_pointer();
+    }
+    for (word, line) in [
+        ("next round", "models glm/glm-4.6 next-round"),
+        ("abort now", "models glm/glm-4.6 now"),
+    ] {
+        let now = a.screen(WIDE, H);
+        let (x, y) = word_at(&now, word);
+        match a
+            .key(Key::Click { x, y })
+            .expect("a click on {word:?} sends a line")
+        {
+            Action::Slash { line: sent } => assert_eq!(sent, line, "a click on {word:?}"),
+            other => panic!("a click on {word:?} did something else: {other:?}"),
+        }
+    }
+    // A switch already waiting for a round has one shortcut left, and it is the other one.
+    a.apply(row("next-round"));
+    let one = a.screen(WIDE, H);
+    assert!(
+        one[at].contains("at the next round")
+            && one[at].matches("next round").count() == 1
+            && one[at].contains("· abort now"),
+        "promoted to a round, only `abort now` is on offer: {}",
+        one[at]
+    );
+    let (x, y) = word_at(&one, "abort now");
+    a.key(Key::Click { x, y });
+    // And when the switch lands, the line and the shortcuts go together.
+    a.apply(ServerFrame::Event(env(
+        seq + 4,
+        boot(
+            "model_switch_applied",
+            "the call in flight and its tool calls are done, so the switch to glm/glm-4.6 stands",
+        ),
+    )));
+    a.apply(ServerFrame::Settings { rows: Vec::new() });
+    let after = a.screen(WIDE, H);
+    assert!(
+        !after
+            .iter()
+            .any(|r| r.contains("abort now") || r.contains("switching to")),
+        "the shortcuts outlived the switch that landed:\n{}",
+        after.join("\n")
+    );
+}
+
 /// A daemon older than its store says so in RED on the status row and keeps saying it: the row
 /// costs the conversation no line, the span's role and the warning's class both say `Failure`, and
 /// it is state rather than a note. Drawn at 160 columns, where the whole sentence fits, not a cut.

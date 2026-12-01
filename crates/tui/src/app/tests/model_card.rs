@@ -332,6 +332,44 @@ fn a_provider_opens_onto_its_models_and_enter_switches_to_one() {
     );
 }
 
+/// While a turn is in flight, Enter on a model asks the daemon WHEN, through the question door:
+/// the line carries `when`, and the card is the reply. With nothing running the line is the plain
+/// switch it has always been.
+#[test]
+fn enter_on_a_model_while_a_turn_runs_asks_when_and_otherwise_switches() {
+    let mut a = card(&Wire::default());
+    cursor_on(&mut a, "deepseek");
+    a.key(Key::Enter);
+    cursor_on(&mut a, "deepseek/deepseek-v4-pro");
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    assert!(a.turn_busy(), "the turn is in flight");
+    match a.key(Key::Enter) {
+        Some(Action::Slash { line }) => {
+            assert_eq!(
+                line, "models deepseek/deepseek-v4-pro when",
+                "the picker asks when"
+            )
+        }
+        other => panic!("a model row left as {other:?}"),
+    }
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("the card asks when")),
+        "the notice says what the Enter did: {:?}",
+        a.notice
+    );
+    // And with nothing running, the same Enter is today's line.
+    let mut a = card(&Wire::default());
+    cursor_on(&mut a, "deepseek");
+    a.key(Key::Enter);
+    cursor_on(&mut a, "deepseek/deepseek-v4-pro");
+    match a.key(Key::Enter) {
+        Some(Action::Slash { line }) => assert_eq!(line, "models deepseek/deepseek-v4-pro"),
+        other => panic!("a model row left as {other:?}"),
+    }
+}
+
 /// A provider this box holds no key for does not open: taking it asks for the key, which is the one
 /// thing that would make its models reachable.
 #[test]
