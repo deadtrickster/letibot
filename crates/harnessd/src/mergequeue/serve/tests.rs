@@ -150,6 +150,8 @@ pub(crate) struct Door {
     pub(crate) hook: Mutex<Option<EventHook>>,
     /// What [`QueueDoor::repository_roots`] answers: the project's live root sessions.
     pub(crate) roots: Mutex<Vec<String>>,
+    /// The models [`QueueDoor::limit_has_room`] answers `true` for - a usage limit that has lifted.
+    pub(crate) room: Mutex<Vec<String>>,
 }
 
 impl QueueDoor for Door {
@@ -206,9 +208,17 @@ impl QueueDoor for Door {
     fn sees_sessions(&self) -> bool {
         true
     }
+    fn limit_has_room(&self, model: &str) -> bool {
+        self.room.lock().unwrap().iter().any(|m| m == model)
+    }
 }
 
 impl Door {
+    /// Say that a model's door has room again, as its usage endpoint would answer.
+    pub(crate) fn gives_room(&self, model: &str) {
+        self.room.lock().unwrap().push(model.to_string());
+    }
+
     pub(crate) fn warnings(&self, code: &str) -> Vec<String> {
         self.events
             .lock()

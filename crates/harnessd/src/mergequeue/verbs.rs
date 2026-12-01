@@ -341,13 +341,20 @@ pub fn restart_by(
     let actor = actor(&who).to_string();
     match find(store, id)? {
         Found::Review(r) => {
-            if !matches!(
-                r.state,
-                ReviewState::Rejected
-                    | ReviewState::CannotDecide
-                    | ReviewState::Blocked
-                    | ReviewState::Withdrawn
-            ) {
+            // Parked states, and a `waiting` row held back by a wait that spent no attempt (a slot,
+            // a tree, a model's limit): asking now means that wait is over for the person asking,
+            // so the hold comes off with the answer - else the row sits at its not-before time.
+            let held = r.state == ReviewState::Waiting
+                && super::capacity::held_until(&r.failure, r.deadline_ms, now_ms());
+            if !held
+                && !matches!(
+                    r.state,
+                    ReviewState::Rejected
+                        | ReviewState::CannotDecide
+                        | ReviewState::Blocked
+                        | ReviewState::Withdrawn
+                )
+            {
                 return Err(format!("`{}` is `{}`, not parked", r.id, r.state.as_str()));
             }
             may(
@@ -370,6 +377,7 @@ pub fn restart_by(
                         .set("failure", "")
                         .set("owner", "")
                         .clear("reviewer")
+                        .clear("deadline_ms")
                         .clear("verdict")
                         .clear("verdict_by")
                         .clear("reviewed_sha"),

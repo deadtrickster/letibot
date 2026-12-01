@@ -555,6 +555,24 @@ pub(super) fn has_room(windows: &[letibot_provider::usage_poll::Window]) -> bool
     !windows.is_empty() && windows.iter().all(|w| w.used < 1.0)
 }
 
+/// Whether the door behind a model has room NOW, as its own usage endpoint answers - the question
+/// a review parked on a limit is asked, because the instant a provider named is a claim, not a
+/// fact. `false` with no door, key, endpoint or reading; `poll_once` bounds the dialling to `EVERY`.
+pub(crate) fn the_door_has_room(model: &str) -> bool {
+    let door = super::door_limits::door_of(model);
+    let Ok(preset) = letibot_provider::registry::lookup(door, None) else {
+        return false;
+    };
+    let Ok(creds) = letibot_provider::keys::resolve(preset, None, None) else {
+        return false;
+    };
+    let Some(url) = letibot_provider::usage::url(preset, &creds) else {
+        return false;
+    };
+    letibot_provider::usage_poll::poll_once(preset, &creds);
+    letibot_provider::usage_poll::reading(&url).is_some_and(|(windows, _)| has_room(&windows))
+}
+
 #[cfg(test)]
 mod room_tests {
     use super::has_room;

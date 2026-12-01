@@ -574,6 +574,70 @@ impl Harness {
         crate::mergequeue::notices::one_per_cause(&owed)
     }
 
+    /// What became of a branch this session owns, once per MOVE of its row: the queue's rows are a
+    /// head's live state and a model reads none of them, so an author heard nothing between the
+    /// enqueue and the verdict. Only the last day of a row's life is read. See [`lifecycle_moves`].
+    pub fn review_lifecycle_notices(&mut self) -> Vec<String> {
+        if !self.queue_news_is_mine() {
+            return Vec::new();
+        }
+        let me = self.hub.session_id();
+        if self.is_the_queue() {
+            return Vec::new();
+        }
+        let Some(store) = self.store.as_ref() else {
+            return Vec::new();
+        };
+        let day_ms: u64 = 24 * 60 * 60 * 1000;
+        let since = crate::mergequeue::gate::now_ms().saturating_sub(day_ms);
+        let mine = |store: &letibot_tokencore::store::Store, session: &str| {
+            crate::mergequeue::root_session(store, session) == me
+        };
+        let mut out = Vec::new();
+        let reviews = store.review_rows(None).unwrap_or_default();
+        for r in reviews
+            .iter()
+            .filter(|r| r.updated_ms >= since && mine(store, &r.session_id))
+        {
+            lifecycle_moves(
+                &mut self.gate_told,
+                store,
+                &me,
+                "review",
+                &r.id,
+                &r.branch,
+                &mut out,
+            );
+        }
+        // A merge row names no session of its own - the review row that became it does - so whose
+        // branch it is is answered through that row, and a row whose review is gone is nobody's.
+        let author = |m: &letibot_tokencore::store::MergeRow| {
+            reviews
+                .iter()
+                .find(|r| r.id == m.review_id)
+                .map(|r| r.session_id.clone())
+        };
+        for m in store.merge_rows(None).unwrap_or_default() {
+            if m.updated_ms < since {
+                continue;
+            }
+            match author(&m) {
+                Some(s) if mine(store, &s) => {}
+                _ => continue,
+            }
+            lifecycle_moves(
+                &mut self.gate_told,
+                store,
+                &me,
+                "merge",
+                &m.id,
+                &m.branch,
+                &mut out,
+            );
+        }
+        out
+    }
+
     /// The reviews this daemon's queues claimed, served by THIS session's runner: the review queue's
     /// session is the host and every other session serves nothing. It starts a reviewer per claimed row,
     /// writes the verdict it handed in, counts an attempt that reached none, and kills a stale one.
@@ -669,4 +733,32 @@ fn mute_hint(several: bool, repository: &str) -> String {
     format!(
         "\n\nTo stop hearing about `{name}`: `/listen -{name}` (`/listen` lists, `+{name}` undoes)."
     )
+}
+
+/// The moves of one row this session has not been told yet, oldest first, as sentences. A free
+/// function rather than a method: the caller holds the store out of `self.store` and the door needs
+/// `self.gate_told` to answer with, and the two are disjoint fields of one struct.
+fn lifecycle_moves(
+    told: &mut std::collections::HashSet<String>,
+    store: &letibot_tokencore::store::Store,
+    me: &str,
+    queue: &str,
+    id: &str,
+    branch: &str,
+    out: &mut Vec<String>,
+) {
+    let history = store.transitions(queue, id).unwrap_or_default();
+    for (i, t) in history.iter().enumerate() {
+        let before = i.checked_sub(1).and_then(|j| history.get(j));
+        let Some(said) = crate::mergequeue::notices::lifecycle(queue, branch, t, before) else {
+            continue;
+        };
+        // The key IS the move, not its words: the same state reached again is a new `seq` and is
+        // news again, and a move another daemon already told stays told across a restart.
+        let key = format!("lifecycle:{queue}:{id}:{}:{}", t.seq, t.to_state);
+        if !told_once(told, store, me, key) {
+            continue;
+        }
+        out.push(said);
+    }
 }

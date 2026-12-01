@@ -153,6 +153,13 @@ pub trait QueueDoor: Send + Sync {
     fn sees_sessions(&self) -> bool {
         false
     }
+    /// Whether the door behind `model` has room again, as its usage endpoint answers: the reset a
+    /// provider named is a claim, and a window lifted by hand is a fact. A door with nothing to ask
+    /// answers `false`, which leaves the queue waiting out the reset it was given.
+    fn limit_has_room(&self, model: &str) -> bool {
+        let _ = model;
+        false
+    }
 }
 
 /// How a project's `[queue]` settings are read - the project's `leticode.toml` in production.
@@ -1764,6 +1771,12 @@ impl RepoQueue {
                 )?;
             }
         }
+        // A review parked on a model's limit is held to the instant that provider named, which is
+        // a claim rather than a fact: a window lifted by hand, a plan changed, an endpoint that
+        // puts the reset earlier. Ask the door, and let the next pass claim the row it frees.
+        if self.release_a_lifted_model_limit(now)? {
+            return Ok(true);
+        }
         let rows = self.store.review_rows(Some(&self.key))?;
         let busy = rows
             .iter()
@@ -2152,6 +2165,46 @@ impl RepoQueue {
             );
         }
         Ok(())
+    }
+
+    /// End a model-limit wait early: for every row of this repository held by
+    /// [`super::model_limit::WAITING_FOR_LIMIT`], ask the door its reviewer died under whether it
+    /// has room, and take the hold off the row when it says so. `true` when one was freed.
+    fn release_a_lifted_model_limit(&self, now: u64) -> Result<bool, StoreError> {
+        let mut moved = false;
+        for r in self
+            .store
+            .review_rows(Some(&self.key))?
+            .iter()
+            .filter(|r| r.state == ReviewState::Waiting)
+        {
+            if !super::model_limit::is_a_limit_wait(r) {
+                continue;
+            }
+            // The child's own row answers first: a limit it no longer holds is a lifted limit, and
+            // costs no request. Only a limit it still holds is worth asking the door about.
+            let waited = super::model_limit::the_limit_it_waits_for(&self.store, r, now);
+            if let Some(limit) = &waited {
+                if !self.env.door.limit_has_room(&limit.model) {
+                    continue;
+                }
+            }
+            let model = waited.map(|l| l.model);
+            // The clause goes with the hold: left on the row it would be asked again next pass.
+            // No `owned_by` - a waiting row has no owner to expect; the state pair is the guard.
+            if self.store.move_review(
+                &r.id,
+                ReviewState::Waiting,
+                ReviewState::Waiting,
+                &Move::new(self.me(), super::notices::limit_lifted(r, model.as_deref()))
+                    .clear("deadline_ms")
+                    .set("failure", ""),
+                now,
+            )? {
+                moved = true;
+            }
+        }
+        Ok(moved)
     }
 
     /// The decision about one tree - what may go, and what stays with the reason it does. The

@@ -24,6 +24,7 @@ pub mod gate_tick;
 pub mod git;
 pub mod lease;
 pub mod listen;
+pub mod model_limit;
 pub mod notices;
 pub mod review;
 pub mod serve;
@@ -446,6 +447,13 @@ impl serve::QueueDoor for RegistryDoor {
 
     fn announce_to(&self, repository: &str, event: SessionEvent) {
         publish_for_repository(&self.registry, Some(&self.store_path), repository, event);
+    }
+
+    /// The box's own answer, through the door's usage endpoint - the same read a session makes when
+    /// it restarts onto a park ([`crate::harness::usage::the_door_has_room`]), and the same
+    /// daemon-wide poll, so asking often costs one request per door per period.
+    fn limit_has_room(&self, model: &str) -> bool {
+        crate::harness::usage::the_door_has_room(model)
     }
 
     fn ring_reviewers(&self) {

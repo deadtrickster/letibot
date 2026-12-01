@@ -885,9 +885,29 @@ impl Harness {
 /// fact, so a `BTreeMap` and one spelling of the reading.
 pub(crate) type Limited = BTreeMap<String, u64>;
 
+/// What a session's OWN row says it was limited by: the model and the provider's reset, `None`
+/// when nothing is in force. The door for a reader with no harness - the review queue asking what
+/// its reviewer died of, and asking again later. The park is the episode's fact and comes first.
+pub(crate) fn the_limit_in_the_row(
+    store: &letibot_tokencore::store::Store,
+    session: &str,
+    now_ms: u64,
+) -> Option<(String, u64)> {
+    let json = store.limit_state(session).ok().flatten()?;
+    let state: LimitState = serde_json::from_str(&json).ok()?;
+    if let Some(park) = state.park.filter(|p| p.reset_ms > now_ms) {
+        return Some((park.model, park.reset_ms));
+    }
+    state
+        .limited
+        .into_iter()
+        .filter(|(_, at)| *at > now_ms)
+        .min_by_key(|(_, at)| *at)
+}
+
 /// `21:02:27`, UTC: the instant a provider named, in the one zone this box can compute without a
 /// crate. The provider's own text names none, so every word written from a parse says UTC with it.
-fn clock_words(ms: u64) -> String {
+pub(crate) fn clock_words(ms: u64) -> String {
     let secs = ms / 1000;
     let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
     format!("{h:02}:{m:02}:{s:02} UTC")
@@ -895,7 +915,7 @@ fn clock_words(ms: u64) -> String {
 
 /// `at` as seen from `now`: the bare clock within a day, the weekday within a week, and the date
 /// beyond, so a weekly or monthly reset is never read as today's.
-fn clock_words_from(now_ms: u64, at_ms: u64) -> String {
+pub(crate) fn clock_words_from(now_ms: u64, at_ms: u64) -> String {
     const DAY: u64 = 86_400_000;
     let clock = clock_words(at_ms);
     let ahead = at_ms.saturating_sub(now_ms);

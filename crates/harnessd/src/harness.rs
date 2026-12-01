@@ -2026,7 +2026,7 @@ pub(crate) mod guidance;
 mod hub_io;
 mod job_window;
 mod jobs;
-mod limit;
+pub(crate) mod limit;
 mod limit_hook;
 pub use limit_hook::QuestionSlot;
 mod models;
@@ -2043,7 +2043,7 @@ mod room;
 mod trail;
 mod turns;
 pub use turns::Voice;
-mod usage;
+pub(crate) mod usage;
 // `/prune`: the fork that carries every row with the oldest bodies stubbed - the one fork with
 // no model behind it. See the module's header for the rules it keeps.
 mod prune;
