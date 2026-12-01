@@ -46,7 +46,44 @@ pub fn echo(line: &str) -> String {
     letibot_sessionlog::hub::redact_key_args(line)
 }
 
-/// The verbs this daemon answers - the first word of every arm of [`Slash::parse`]. A head
+/// When a `/models NAME` switch takes effect relative to the turn in flight: the one word the
+/// picker's Enter and the pending line's shortcuts put after the name. Absent is [`Self::TurnEnd`],
+/// which is what a typed line has always meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelsWhen {
+    /// Ask through the question door - the picker's Enter while a turn is in flight (`when`).
+    Ask,
+    /// The turn in flight finishes on the model it started on; the switch stands where it ends.
+    TurnEnd,
+    /// The call in flight and its tool calls finish; the next call goes to the new model
+    /// (`next-round`).
+    NextRound,
+    /// The call in flight is cancelled and asked again on the new model, once (`now`).
+    Now,
+}
+
+impl ModelsWhen {
+    /// The word `/models` takes for it, after the name. [`Self::TurnEnd`] has none.
+    pub fn word(self) -> &'static str {
+        match self {
+            ModelsWhen::Ask => "when",
+            ModelsWhen::TurnEnd => "",
+            ModelsWhen::NextRound => "next-round",
+            ModelsWhen::Now => "now",
+        }
+    }
+
+    /// The word as the line spells it, or `None` for a word that is not one of the three.
+    fn of_word(word: &str) -> Option<Self> {
+        match word {
+            "when" => Some(ModelsWhen::Ask),
+            "next-round" => Some(ModelsWhen::NextRound),
+            "now" => Some(ModelsWhen::Now),
+            _ => None,
+        }
+    }
+}
+
 /// completes `/`-commands from a table and forwards a verb it does not recognise here, so
 /// this is the authority for the daemon's half of the namespace.
 pub const VERBS: &[&str] = &[
@@ -146,6 +183,9 @@ pub enum Slash {
         /// A key pasted while switching is still stored - a credential is not a preference, and
         /// making somebody paste it twice is the wrong half to forget.
         key: Option<String>,
+        /// When the switch takes, relative to a turn in flight. One word after the name; absent
+        /// is today's line, so a typed `/models NAME` and a tool's are unchanged.
+        when: ModelsWhen,
     },
     /// What a new session starts on, in `providers.toml`. `None` reports it.
     DefaultModel(Option<String>),
@@ -450,12 +490,26 @@ impl Slash {
                 None | Some("list") => Slash::Models,
                 Some(spec) => {
                     let (provider, model) = split_model_name(spec);
-                    let key = words
+                    let key_at = words
                         .iter()
-                        .position(|w| *w == "--key" || *w == "--api-key")
+                        .position(|w| *w == "--key" || *w == "--api-key");
+                    let key = key_at
                         .and_then(|i| words.get(i + 1))
                         .map(|s| s.to_string());
-                    Slash::ModelsSet { provider, model, key }
+                    // The when-word is a whole word after the name, and never the key's value.
+                    let when = words
+                        .iter()
+                        .skip(2)
+                        .enumerate()
+                        .filter(|(i, _)| Some(2 + *i) != key_at.map(|k| k + 1))
+                        .find_map(|(_, w)| ModelsWhen::of_word(w))
+                        .unwrap_or(ModelsWhen::TurnEnd);
+                    Slash::ModelsSet {
+                        provider,
+                        model,
+                        key,
+                        when,
+                    }
                 }
             },
             Some("login") => Slash::Help(
@@ -1594,14 +1648,32 @@ mod tests {
                 provider,
                 model,
                 key,
+                when,
             } => {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-reasoner"));
                 assert_eq!(key.as_deref(), Some("k1"));
+                assert_eq!(when, ModelsWhen::TurnEnd);
             }
             _ => panic!(),
         }
         assert!(matches!(Slash::parse("models"), Slash::Models));
+        // The when-word is a whole word after the name, never the key's value and never a model's.
+        for (line, when) in [
+            ("models deepseek/deepseek-flash when", ModelsWhen::Ask),
+            ("models deepseek now --key k1", ModelsWhen::Now),
+            ("models deepseek --key next-round", ModelsWhen::TurnEnd),
+            ("models when", ModelsWhen::TurnEnd),
+            ("models fleet/now", ModelsWhen::TurnEnd),
+        ] {
+            assert!(
+                matches!(
+                    Slash::parse(line),
+                    Slash::ModelsSet { when: w, .. } if w == when
+                ),
+                "{line}"
+            );
+        }
         assert!(matches!(Slash::parse("flowy dance"), Slash::Help(_)));
     }
 
@@ -1695,10 +1767,12 @@ mod tests {
                 provider,
                 model,
                 key,
+                when,
             } => {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-flash"));
                 assert!(key.is_none());
+                assert_eq!(when, ModelsWhen::TurnEnd);
             }
             other => panic!("{other:?}"),
         }

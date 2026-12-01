@@ -95,6 +95,11 @@ pub const MODEL_LIMITS_KEY: &str = "models.limits";
 /// and at most five: what the card draws above the providers. Only the daemon can read it.
 pub const MODEL_RECENT_KEY: &str = "models.recent";
 
+/// The switch waiting for its moment while a turn is in flight: the value is the target, in
+/// `model`'s spelling, and `choices[0]` is when it takes - `turn-end`, `next-round` or `now`.
+/// Absent with nothing pending; a head re-reads this and never parses the warning's sentence.
+pub const MODELS_PENDING_KEY: &str = "models.pending";
+
 /// One door-tool as the daemon describes it to a head: which field a bare line goes into, and
 /// what that field is, so a head can turn `/web_search` into a call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

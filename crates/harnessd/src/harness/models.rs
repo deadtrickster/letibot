@@ -34,21 +34,107 @@ pub(crate) fn superseded(name: &str) -> String {
     )
 }
 
-/// A switch waiting for the turn in flight to end: recorded, said, and applied where the prompt span closes. A switch
-/// taken inside a failing round re-issues that round on the new model carrying the rest of the old one's turn, which
-/// the new model refuses, and a model's first request must follow a user message.
+/// When a switch the operator asked for takes effect, relative to the turn in flight. One enum
+/// for the daemon's three moments; the line's words are [`crate::slash::ModelsWhen`]'s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum SwitchWhen {
+    /// Where the prompt span closes: `/models X` typed with a name, the card's default, a fallback.
+    TurnEnd,
+    /// At the next round boundary: the call in flight and its tool calls finish, and the next call
+    /// goes to the new model - the fallback's move, with an operator's ask behind it.
+    NextRound,
+    /// The call in flight is cancelled and the round asked again on the new model, once; what the
+    /// turn already produced stays.
+    Now,
+}
+
+impl Default for SwitchWhen {
+    fn default() -> Self {
+        Self::TurnEnd
+    }
+}
+
+impl SwitchWhen {
+    /// How the settings row spells it for a head, which reads the fact and never the sentence.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            SwitchWhen::TurnEnd => "turn-end",
+            SwitchWhen::NextRound => "next-round",
+            SwitchWhen::Now => "now",
+        }
+    }
+
+    /// The moment a `/models` line's when-word names. `None` for `when` itself, which is the ask
+    /// and not a moment.
+    pub(crate) fn of_line(when: crate::slash::ModelsWhen) -> Option<Self> {
+        match when {
+            crate::slash::ModelsWhen::Ask => None,
+            crate::slash::ModelsWhen::TurnEnd => Some(SwitchWhen::TurnEnd),
+            crate::slash::ModelsWhen::NextRound => Some(SwitchWhen::NextRound),
+            crate::slash::ModelsWhen::Now => Some(SwitchWhen::Now),
+        }
+    }
+
+    /// The moment in a sentence, for the row that says a switch was not made at it.
+    fn missed(self) -> &'static str {
+        match self {
+            SwitchWhen::TurnEnd => "as the turn ended",
+            SwitchWhen::NextRound => "at a round boundary",
+            SwitchWhen::Now => "by cancelling a call",
+        }
+    }
+
+    /// The settings row's value for a pending switch, or `None` with nothing pending. The head
+    /// reads `when` off this and the sentence off the warning: one is a fact it can re-read, the
+    /// other is said once.
+    pub(crate) fn row(
+        pending: Option<&PendingSwitch>,
+    ) -> Option<letibot_sessionlog::protocol::SettingRow> {
+        let p = pending?;
+        Some(letibot_sessionlog::protocol::SettingRow {
+            key: letibot_sessionlog::protocol::MODELS_PENDING_KEY.into(),
+            value: p.model.clone(),
+            source: "a switch waiting for its moment".into(),
+            editable: String::new(),
+            choices: vec![p.when.word().to_string()],
+            tools: Vec::new(),
+        })
+    }
+}
+
+/// A switch waiting for its moment in the turn in flight: recorded, said, and applied where that
+/// moment comes - see [`SwitchWhen`]. A switch taken inside a failing round re-issues that round on
+/// the new model carrying the rest of the old one's turn, which the new model refuses.
 pub(crate) struct PendingSwitch {
     /// The `pending_intent` row this switch is, when one was written: what a daemon that dies
     /// before the turn ends leaves for the next one (`restore_pending_switch`). `None` without a
     /// store or when the row was refused - the switch still waits in memory as it always did.
     id: Option<i64>,
-    /// The argument [`Harness::set_provider`] will be given when the turn ends: `Some` is a
+    /// The argument [`Harness::set_provider`] will be given when the moment comes: `Some` is a
     /// metered provider, `None` the daemon's own server.
-    choice: Option<crate::config::ProviderConfig>,
+    pub(crate) choice: Option<crate::config::ProviderConfig>,
     /// The model it lands on, in `/models`' spelling (`deepseek/deepseek-flash`, `local`), read
     /// when it was recorded - so the sentence that says what will happen does not have to build
     /// the provider to name it.
-    model: String,
+    pub(crate) model: String,
+    /// When it takes.
+    pub(crate) when: SwitchWhen,
+}
+
+impl PendingSwitch {
+    /// A switch for a moment, with no sentence of its own: applied where it is read.
+    pub(crate) fn at(
+        choice: Option<crate::config::ProviderConfig>,
+        model: String,
+        when: SwitchWhen,
+    ) -> Self {
+        PendingSwitch {
+            choice,
+            model,
+            when,
+        }
+    }
 }
 
 /// What a `model_switch` intent carries: the target in `/models`' spelling, and the provider WITHOUT
@@ -58,6 +144,10 @@ pub(crate) struct PendingSwitch {
 pub(crate) struct SwitchPayload {
     pub target: String,
     pub provider: Option<SavedProvider>,
+    /// When the switch stands. Absent in a row written before the moments existed, and then the
+    /// turn's end - which is what every typed line meant, and what such a row meant too.
+    #[serde(default)]
+    pub when: SwitchWhen,
 }
 
 /// A provider as the store may keep it: name, model and thinking - never the key.
@@ -69,7 +159,11 @@ pub(crate) struct SavedProvider {
 }
 
 impl SwitchPayload {
-    fn of(choice: &Option<crate::config::ProviderConfig>, target: &str) -> SwitchPayload {
+    fn of(
+        choice: &Option<crate::config::ProviderConfig>,
+        target: &str,
+        when: SwitchWhen,
+    ) -> SwitchPayload {
         SwitchPayload {
             target: target.to_string(),
             provider: choice.as_ref().map(|pc| SavedProvider {
@@ -77,6 +171,7 @@ impl SwitchPayload {
                 model: pc.model.clone(),
                 thinking: pc.thinking,
             }),
+            when,
         }
     }
 
@@ -604,6 +699,7 @@ impl Harness {
                     gone.model
                 );
                 self.hub.warn("model_switch_pending", said.clone());
+                self.publish_settings();
                 return Ok(said);
             }
         }
@@ -641,11 +737,34 @@ impl Harness {
         choice: Option<crate::config::ProviderConfig>,
         target: String,
     ) -> String {
+        self.pend_switch_at(choice, target, SwitchWhen::TurnEnd)
+    }
+
+    /// [`Self::pend_switch`] for a named moment. A second record for the same target is a PROMOTION
+    /// - the pending line's shortcuts - and says so once, in the one sentence the head draws.
+    pub(crate) fn pend_switch_at(
+        &mut self,
+        choice: Option<crate::config::ProviderConfig>,
+        target: String,
+        when: SwitchWhen,
+    ) -> String {
         let now = self.model_name();
-        let payload = SwitchPayload::of(&choice, &target);
+        // The row the switch is, written first, so a daemon that dies before the turn ends leaves it
+        // for the next one - and it carries the MOMENT, because a restart must resume both the
+        // target and when it stands (`restore_pending_switch`).
+        let payload = SwitchPayload::of(&choice, &target, when);
         let put = self.keep_the_switch(&payload);
-        let mut said =
-            format!("turns go to {target} when this turn ends; this one finishes on {now}");
+        let promoted = match self.pending_switch.take() {
+            Some(gone) if gone.model == target && gone.when != when => {
+                format!(
+                    "the switch to {target} is promoted from {} to {}; ",
+                    gone.when.word(),
+                    when.word()
+                )
+            }
+            _ => String::new(),
+        };
+        let mut said = format!("{promoted}{}", pending_said(&now, &target, when));
         if let Some(gone) = put.as_ref().and_then(|p| p.replaced.last()) {
             said.push_str(&format!(
                 " It replaces the pending switch to {}.",
@@ -656,8 +775,10 @@ impl Harness {
             id: put.map(|p| p.id),
             choice,
             model: target,
+            when,
         });
         self.hub.warn("model_switch_pending", said.clone());
+        self.publish_settings();
         said
     }
 
@@ -750,12 +871,17 @@ impl Harness {
             id: Some(open.id),
             choice,
             model: target.clone(),
+            when: payload.when,
         });
         self.hub.warn(
             "model_switch_pending",
             format!(
-                "turns go to {target} from the next turn on; the daemon restarted with the switch \
-                 waiting for a turn that died with it"
+                "turns go to {target} {}; the daemon restarted with the switch waiting for a turn \
+                 that died with it",
+                match payload.when {
+                    SwitchWhen::TurnEnd => "from the next turn on".to_string(),
+                    other => format!("{}, when the turn that died would have reached it", other.missed()),
+                }
             ),
         );
     }
@@ -1384,10 +1510,28 @@ impl Harness {
 
     /// [`Harness::apply_pending_switch`] and [`Harness::apply_a_switch_that_waited`]: `stands` opens
     /// the sentence that says it was made, `waited_for` closes the one that says it was not.
-    fn apply_the_waiting_switch(&mut self, stands: &str, waited_for: &str) {
+    fn apply_the_waiting_switch(&mut self, _stands: &str, waited_for: &str) {
         let Some(pending) = self.pending_switch.take() else {
             return;
         };
+        let how = match pending.when {
+            SwitchWhen::TurnEnd => "the turn has ended, so the switch stands".to_string(),
+            other => format!(
+                "the turn ended before the switch could be made {}, so it stands now",
+                other.missed()
+            ),
+        };
+        self.apply_a_pending_switch(pending, &how, waited_for);
+    }
+
+    /// One switch applied and said: `how` is the first half of the row, and the switch's own line
+    /// the second. The session row follows it, as a switch made between turns does.
+    pub(crate) fn apply_a_pending_switch(
+        &mut self,
+        pending: PendingSwitch,
+        how: &str,
+        waited_for: &str,
+    ) {
         match self.set_provider_now(pending.choice) {
             Ok(line) => {
                 // The session row follows it, as a switch made between turns does: the row is what a
@@ -1395,12 +1539,12 @@ impl Harness {
                 // expire with it.
                 if let Err(why) = self.persist_provider_choice() {
                     self.hub
-                        .warn("model_switch_applied", format!("{line}. {why}"));
+                        .warn("model_switch_applied", format!("{how}: {line}. {why}"));
                     return;
                 }
                 self.switch_carried_out(pending.id);
                 self.hub
-                    .warn("model_switch_applied", format!("{stands}: {line}"));
+                    .warn("model_switch_applied", format!("{how}: {line}"));
             }
             Err(e) => {
                 self.switch_not_carried_out(pending.id, &format!("not applied: {e}"));
@@ -1415,6 +1559,7 @@ impl Harness {
                 );
             }
         }
+        self.publish_settings();
     }
 
     /// The switch, on the session row, so a restart brings the session back on what it was switched to. Called where
@@ -1859,12 +2004,36 @@ fn window_moved(
     };
     // The consequence, not just the number: being told after the turn that it had to
     // compact is too late, and a move to a SMALLER box is where it bites.
-    if resident + cfg.headroom() >= now {
+    if over_the_window(resident, cfg.headroom(), now) {
         said.push_str(&format!(
             "; this conversation is {resident} token(s), so the next turn compacts first"
         ));
     }
     said
+}
+
+/// The sentence a switch waiting for `when` is said by: the one the head draws on its status row
+/// and a shortcut's stash publishes before the turn has read it, so both say the same thing.
+pub(crate) fn pending_said(now: &str, target: &str, when: SwitchWhen) -> String {
+    match when {
+        SwitchWhen::TurnEnd => {
+            format!("turns go to {target} when this turn ends; this one finishes on {now}")
+        }
+        SwitchWhen::NextRound => format!(
+            "turns go to {target} at the next round; the call in flight and its tool calls finish on {now}"
+        ),
+        SwitchWhen::Now => format!(
+            "the call in flight on {now} is cancelled and asked again on {target} once; what this \
+             turn already produced stays"
+        ),
+    }
+}
+
+/// Whether a conversation of `resident` tokens is over a window of `window`, once the wall's
+/// headroom is reserved: the one rule `window_moved`'s sentence and the switch card's are both
+/// decided by.
+pub(crate) fn over_the_window(resident: u64, headroom: u64, window: u64) -> bool {
+    resident.saturating_add(headroom) >= window
 }
 
 #[cfg(test)]

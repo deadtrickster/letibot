@@ -1862,6 +1862,9 @@ impl<'a> Sessions<'a> {
                 provider,
                 model,
                 key,
+                // Between turns no moment is owed: a when-word the picker sent for a turn that
+                // has since ended means the switch is made now, which is the plain line's answer.
+                when: _,
             } => {
                 let (choice, mut lines) = match crate::slash::models_choice(
                     &provider,

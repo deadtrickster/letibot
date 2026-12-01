@@ -490,6 +490,9 @@ pub struct Harness {
     /// field and not a hub queue, because the request is answered the moment it is taken and what is
     /// left is one act at one moment. A queue would let two switches stack.
     pending_switch: Option<PendingSwitch>,
+    /// The one "when to switch?" a turn in flight may have open, and the cell its answer and the
+    /// pending line's shortcuts reach the running turn through - see `harness::switch_ask`.
+    switch_ask: Arc<SwitchAsk>,
     /// A command file's `allowed-tools`, held to while the turn that file started runs.
     turn_tools: Option<crate::commands::ToolRules>,
     /// The turn the daemon owes after it moved this session off a model that was out: the notice that
@@ -1315,6 +1318,9 @@ impl Harness {
             tools: Vec::new(),
         });
         rows.extend(self.usage_row());
+        // The switch waiting for its moment, for the head that draws its shortcuts: absent with
+        // nothing pending, which is what clears the line on a head that attached mid-turn.
+        rows.extend(SwitchWhen::row(self.pending_switch.as_ref()));
         self.install_limits_source();
         self.install_usage_poll();
         // The list row's model follows the seat: a resume reseats before any turn.
@@ -2012,6 +2018,8 @@ pub use clear::{ClearReport, clear_reply};
 mod children;
 // The shadow's hooks into a session: its position, the turn_end trigger and what a verdict does.
 mod shadow_seat;
+pub(crate) mod switch_ask;
+pub(crate) use switch_ask::{ReadAs, SwitchAsk};
 // Where each open session's own watcher set and slots are, by id - see the module's header.
 pub(crate) mod admission;
 pub(crate) mod trees;
@@ -2102,8 +2110,9 @@ pub(crate) use job_window::{
 pub(crate) use models::switch_back_said;
 pub use models::{LocalSwitch, TurnModelBack, local_switch_decision, local_url_authority};
 pub(crate) use models::{
-    NO_MODEL_CHOSEN, OwnServer, PendingSwitch, SwitchBack, key_is_missing, key_is_replaceable,
-    leftover_hint, model_name_of, parse_local_url, superseded, told_once, vocab_differs,
+    NO_MODEL_CHOSEN, OwnServer, PendingSwitch, SwitchBack, SwitchWhen, key_is_missing,
+    key_is_replaceable, leftover_hint, model_name_of, parse_local_url, superseded, told_once,
+    vocab_differs,
 };
 pub(crate) use open::{
     STORE_BUSY_PATIENCE, first_sentence, latest_box_stop, load_gguf, persist_marks, provider_notes,

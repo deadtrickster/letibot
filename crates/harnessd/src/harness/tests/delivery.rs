@@ -122,6 +122,7 @@ fn steering(hub: &Arc<Hub>, d: Deliveries) -> HubSteering {
         parent: None,
         at_boundary: false,
         cheap: false,
+        switch_ask: None,
     }
 }
 
