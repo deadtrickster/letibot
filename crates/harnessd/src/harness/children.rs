@@ -177,6 +177,10 @@ pub(crate) struct TaskSlot {
     permit: std::sync::Mutex<Option<super::admission::Permit>>,
     /// Whether the child is waiting for a place and has not opened yet: a kill then has no turn to interrupt.
     queued: std::sync::atomic::AtomicBool,
+    /// Whether this child's ending (`done` or `failed`) has been claimed for the parent's hub. A child
+    /// that ran publishes its own as its turn ends; the thread's exit claims it for a child that never
+    /// opened, and a second ending for one child would be a second row for one fact.
+    ending_claimed: std::sync::atomic::AtomicBool,
     /// The spawn's prompt, normalised, so a second spawn of the same objective is refused.
     objective: Option<String>,
 }
@@ -242,6 +246,7 @@ impl TaskSlot {
             waiting: std::sync::Mutex::new(None),
             permit: std::sync::Mutex::new(None),
             queued: std::sync::atomic::AtomicBool::new(false),
+            ending_claimed: std::sync::atomic::AtomicBool::new(false),
             objective: None,
         }
     }
@@ -263,6 +268,14 @@ impl TaskSlot {
 
     pub(crate) fn is_queued(&self) -> bool {
         self.queued.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Claim the child's ending for the hub: `true` for the first caller and `false` after, so the
+    /// turn's own ending and the thread's exit cannot both publish one.
+    pub(crate) fn claim_ending(&self) -> bool {
+        !self
+            .ending_claimed
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
     }
 
     #[cfg(test)]
@@ -2626,6 +2639,50 @@ impl HarnessTaskRunner {
         })
     }
 
+    /// The row of a child that has not opened a session, with the facts the SPAWN knows and no more:
+    /// no seat yet, and the call's own model rather than the one the child would have resolved to.
+    /// One door for both of its states - `queued` at the spawn, `failed` when it ends unopened.
+    fn publish_unopened(
+        &self,
+        sub_id: &str,
+        slot: &TaskSlot,
+        task: &str,
+        model: &str,
+        state: &str,
+        said: &str,
+    ) {
+        let Some(hub) = self.registry.get(&self.base.session_id) else {
+            return;
+        };
+        hub.publish(SessionEvent::Subagent {
+            subagent_id: sub_id.to_string(),
+            state: state.to_string(),
+            prompt: said.to_string(),
+            role: String::new(),
+            task: task.to_string(),
+            model: model.to_string(),
+            answer: None,
+            slug: slot.slug.clone().unwrap_or_default(),
+        });
+    }
+
+    /// A child that never opened has no turn to say how it ended, so its row would read `queued` for
+    /// ever. The thread's exit says it instead, once and only when the turn did not: `failed`, what
+    /// the slot settles as and the word every head's table draws, with the words saying which it was.
+    fn publish_an_unopened_ending(
+        &self,
+        sub_id: &str,
+        slot: &TaskSlot,
+        task: &str,
+        model: &str,
+        why: &str,
+    ) {
+        if !slot.claim_ending() {
+            return;
+        }
+        self.publish_unopened(sub_id, slot, task, model, "failed", why);
+    }
+
     /// The child's thread, for a fresh child and a resumed one alike: the slot, the thread that runs
     /// `run_to_completion`, and the refusal when it cannot start. `restart` is `Some` for a child brought back
     /// after a daemon restart, and is the notice its continued turn opens with.
@@ -2670,19 +2727,9 @@ impl HarnessTaskRunner {
         // A child the cap has parked is drawn as QUEUED by every head, from this fact alone: the
         // slot's own note is the daemon's, and a head that had to translate `running` plus a note
         // into "not started yet" would be guessing. The event makes the row and says what it is.
-        if wait.is_some()
-            && let Some(hub) = self.registry.get(&self.base.session_id)
-        {
-            hub.publish(SessionEvent::Subagent {
-                subagent_id: sub_id.clone(),
-                state: QUEUED_STATE.to_string(),
-                prompt: QUEUED_NOTE.to_string(),
-                role: String::new(),
-                task: prompt.to_string(),
-                model: spec.model.clone().unwrap_or_default(),
-                answer: None,
-                slug: slot.slug.clone().unwrap_or_default(),
-            });
+        let model = spec.model.clone().unwrap_or_default();
+        if wait.is_some() {
+            self.publish_unopened(&sub_id, &slot, prompt, &model, QUEUED_STATE, QUEUED_NOTE);
         }
 
         let me = self.clone();
@@ -2717,6 +2764,7 @@ impl HarnessTaskRunner {
                     match got {
                         Some(permit) if !slot.was_killed() => slot.hold(permit),
                         _ => {
+                            me.publish_an_unopened_ending(&id, &slot, &prompt, &model, QUEUED_STOP);
                             finish_child_thread(&slot, Err(QUEUED_STOP.into()), &me.registry);
                             slot.mark_exited();
                             return;
@@ -2735,6 +2783,10 @@ impl HarnessTaskRunner {
                     &mut |n| slot2.note(n),
                     restart.as_deref(),
                 );
+                // A refusal before the turn never made the row; the turn's own ending claimed its.
+                if let Err(why) = &ran {
+                    me.publish_an_unopened_ending(&id, &slot, &prompt, &model, why);
+                }
                 finish_child_thread(&slot, ran, &me.registry);
                 // And this is where the child's thread ends - the fact stopping needs. See
                 // [`TaskSlot::exited`]: a child that answered is still alive (it parks and can be
@@ -4474,6 +4526,10 @@ impl HarnessTaskRunner {
         // The child's name, on every state of its row (`TaskSlot::slug`).
         let sub_slug = slot.slug.clone().unwrap_or_default();
         let publish = |state: &str, said: &str, answer: Option<String>| {
+            // The ending is claimed here first, so the thread's exit knows not to say a second one.
+            if matches!(state, "done" | "failed") {
+                slot.claim_ending();
+            }
             if let Some(hub) = self.registry.get(&parent) {
                 hub.publish(SessionEvent::Subagent {
                     subagent_id: sub_id.clone(),
