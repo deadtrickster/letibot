@@ -2633,6 +2633,248 @@ fn a_resume_keeps_the_cat_until_the_asked_for_session_arrives() {
             .contains("no such session in the store"),
         "the refusal was not said"
     );
+    assert!(
+        b.notice.as_deref().is_some_and(|n| n.starts_with("long: ")),
+        "and it is said under the name of what was picked: {:?}",
+        b.notice
+    );
+}
+
+/// An empty snapshot of `id`, the one a head is handed for a session the daemon registered and has not
+/// opened - and the warnings a daemon that already refused the open published before this head arrived.
+fn refused_snapshot(id: &str, warnings: Vec<Warned>) -> Snapshot {
+    Snapshot {
+        session_id: id.into(),
+        seq: 0,
+        dropped: 0,
+        items_dropped: 0,
+        items_lead: 0,
+        items: Vec::new(),
+        turn: None,
+        open_decisions: Vec::new(),
+        settled_decisions: Vec::new(),
+        warnings,
+        heads: Vec::new(),
+        subagents: Vec::new(),
+        activity: letibot_sessionlog::activity::Activity::Quiet,
+        context_after: None,
+    }
+}
+
+/// The daemon refused the open behind a restore and said so before this head arrived, so the refusal is in
+/// the snapshot: the restore row's claim ("N rows not loaded yet") is false from here. It goes, the bar ends,
+/// and the refusal is the answer to the pick - said after the seating's own sentence - rather than the row
+/// sitting for ever over a session that will never open, with the reason filed where nobody looks.
+#[test]
+fn a_restore_the_daemon_refused_before_the_head_arrived_ends_the_claim_and_is_said() {
+    let mut stored = brief("s-long", "long", false);
+    stored.live = true;
+    stored.stored_items = 166;
+    let refusal = "this session did not open, so nothing will run in it: the workspace is gone";
+    let mut a = app();
+    a.set_daemon_pid(Some(4242));
+    a.apply(hello(
+        "s-fresh",
+        vec![brief("s-fresh", "fresh", false)],
+        refused_snapshot("s-fresh", Vec::new()),
+    ));
+    a.resuming = Some("s-long".into());
+    a.apply(hello(
+        "s-long",
+        vec![brief("s-fresh", "fresh", false), stored.clone()],
+        refused_snapshot(
+            "s-long",
+            vec![Warned {
+                code: "open_failed".into(),
+                detail: refusal.into(),
+                ts: 5,
+            }],
+        ),
+    ));
+    assert!(
+        a.restoring.is_none(),
+        "the store's 166 rows are not on their way: the daemon said so"
+    );
+    assert!(a.filling.is_none(), "and no bar promises them");
+    // Wide enough for the whole sentence: at 80 the status row cuts it to `… · click for details`.
+    let flat = a.screen(200, 24).join("\n");
+    assert!(
+        !flat.contains("are in the store and have not"),
+        "the restore row sat over a session that will never open:\n{flat}"
+    );
+    assert!(
+        flat.contains(refusal),
+        "the refusal is the answer to the pick, on the status row:\n{flat}"
+    );
+    assert!(
+        a.notice.as_deref() == Some(refusal),
+        "said after the seating's sentence, not replaced by it: {:?}",
+        a.notice
+    );
+
+    // The control: the same seating without the refusal keeps the restore claim, which is true there.
+    let mut b = app();
+    b.apply(hello(
+        "s-fresh",
+        vec![brief("s-fresh", "fresh", false)],
+        refused_snapshot("s-fresh", Vec::new()),
+    ));
+    b.apply(hello(
+        "s-long",
+        vec![brief("s-fresh", "fresh", false), stored],
+        refused_snapshot("s-long", Vec::new()),
+    ));
+    assert_eq!(
+        b.restoring,
+        Some(166),
+        "a restore nobody refused is still promised"
+    );
+
+    // And a resync of the refused session is a seating without a `Hello`: said there too, once.
+    a.resyncs = 0;
+    a.apply(ServerFrame::Resync {
+        reason: "test".into(),
+        dropped: 0,
+        snapshot: Box::new(refused_snapshot(
+            "s-long",
+            vec![Warned {
+                code: "open_failed".into(),
+                detail: refusal.into(),
+                ts: 5,
+            }],
+        )),
+        scrubbed: Default::default(),
+    });
+    assert!(
+        a.notice.as_deref() == Some(refusal),
+        "a resync of a session whose open failed says the failure, not the resync: {:?}",
+        a.notice
+    );
+    assert!(a.restoring.is_none());
+}
+
+/// The same refusal arriving live, after the head is seated: the restore row goes and the bar ends the
+/// same way, and the sentence is said at once.
+#[test]
+fn a_restore_refused_while_the_head_waits_ends_the_claim_and_is_said_at_once() {
+    let mut stored = brief("s-long", "long", false);
+    stored.live = true;
+    stored.stored_items = 300;
+    let mut a = app();
+    a.apply(hello(
+        "s-fresh",
+        vec![brief("s-fresh", "fresh", false)],
+        refused_snapshot("s-fresh", Vec::new()),
+    ));
+    a.apply(hello(
+        "s-long",
+        vec![brief("s-fresh", "fresh", false), stored],
+        refused_snapshot("s-long", Vec::new()),
+    ));
+    assert_eq!(a.restoring, Some(300));
+    // The bar the daemon's door announced, re-said on attach.
+    a.event(
+        SessionEvent::Filling {
+            what: letibot_sessionlog::RESTORING_ROWS.into(),
+            unit: "rows".into(),
+            done: 0,
+            total: 300,
+        },
+        1,
+    );
+    assert!(a.filling.is_some(), "the bar is up");
+    a.event(
+        SessionEvent::Warning {
+            code: "open_failed".into(),
+            detail: "this session did not open, so nothing will run in it".into(),
+            compaction: None,
+        },
+        2,
+    );
+    assert!(a.restoring.is_none(), "the claim ended");
+    assert!(a.filling.is_none(), "and the bar with it");
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("did not open")),
+        "said at once: {:?}",
+        a.notice
+    );
+    assert!(
+        a.notes.iter().any(|(_, n)| matches!(
+            n,
+            Note::Warned(w) if w.code == "open_failed"
+        )),
+        "and filed, as every failure is: the sentence is news once, the record stays"
+    );
+}
+
+/// A session of another folder, held by nobody, is opened by the daemon asked - and the seating says so,
+/// naming the folder: the restore row below it says nothing about who is restoring, and an operator who
+/// picked a session of another project should know where its tools run before the rows arrive.
+#[test]
+fn a_resumed_session_of_another_folder_says_who_opens_it_and_where_it_runs() {
+    let mut stored = brief("s-long", "long", false);
+    stored.live = true;
+    stored.stored_items = 12;
+    stored.wiring.workspace = "/home/dead/Projects/rano".into();
+    let mut a = app();
+    a.set_daemon_pid(Some(4242));
+    a.apply(hello(
+        "s-fresh",
+        vec![brief("s-fresh", "fresh", false)],
+        refused_snapshot("s-fresh", Vec::new()),
+    ));
+    a.resuming = Some("s-long".into());
+    a.apply(hello(
+        "s-long",
+        vec![brief("s-fresh", "fresh", false), stored],
+        refused_snapshot("s-long", Vec::new()),
+    ));
+    assert_eq!(a.restoring, Some(12), "the restore is real: nobody held it");
+    let flat = a.screen(120, 24).join("\n");
+    assert!(
+        a.notice.as_deref().is_some_and(|n| n.starts_with(
+            "switched to long — a session of /home/dead/Projects/rano, held by nobody when picked: this \
+             daemon (pid 4242) opens it, and its tools run in that tree"
+        )),
+        "the workspace is named, in the same breath as the switch: {:?}",
+        a.notice
+    );
+    assert!(
+        flat.contains("are in the store and have not"),
+        "and the restore row stays, because the restore is on its way:\n{flat}"
+    );
+    assert!(
+        !a.attaching && a.fetching.is_none(),
+        "a seated head, not a spinner state"
+    );
+
+    // A session of THIS folder, resumed the same way, keeps the plain sentence: the folder is
+    // where the operator is sitting, so there is nothing to say about it.
+    let mut here = brief("s-here", "here", false);
+    here.live = true;
+    here.wiring.workspace = std::env::current_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let mut b = app();
+    b.set_daemon_pid(Some(4242));
+    b.apply(hello(
+        "s-fresh",
+        vec![brief("s-fresh", "fresh", false), here.clone()],
+        refused_snapshot("s-fresh", Vec::new()),
+    ));
+    b.resuming = Some("s-here".into());
+    b.apply(hello(
+        "s-here",
+        vec![brief("s-fresh", "fresh", false), here],
+        refused_snapshot("s-here", Vec::new()),
+    ));
+    assert_eq!(
+        b.notice.as_deref(),
+        Some("switched to here"),
+        "this folder's session says nothing about folders"
+    );
 }
 
 /// A force path in flight holds the head, and the farewell says what it did whether or not it worked: a forced

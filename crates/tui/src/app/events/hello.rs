@@ -26,6 +26,9 @@ impl App {
                 ..
             } => {
                 let moved = !self.session_id.is_empty() && self.session_id != session_id;
+                // The resume this seating may be the end of, taken whatever this `Hello` is: it is a
+                // fact about one trip, and a `Hello` for another session is not that trip's end.
+                let resuming = self.resuming.take();
                 // The reseat card is the daemon's to raise, on every attach (`seat_in` says
                 // `prefix_stale` right after this `Hello` while it is still true), so a seating forgets
                 // it: the daemon's word, not this head's memory, decides what is stale.
@@ -121,14 +124,12 @@ impl App {
                 // `session_id` is assigned by `load` and NOT before it: `load` decides whether this is
                 // the same session by comparing the two, and assigning first made that comparison always
                 // true - so a switch kept the previous session's token count over an empty transcript.
+                let had_snapshot = snapshot.is_some();
                 match snapshot {
                     Some(s) => self.load(*s),
                     // A resume served from the scrollback: no snapshot, and the
                     // state that is already here is this session's.
-                    None => {
-                        self.session_id = session_id;
-                        self.restoring = self.rows_the_store_holds();
-                    }
+                    None => self.session_id = session_id,
                 }
                 // A reconnect's replay scrubs the held counts, so a count this head
                 // read before the gap may be one whose zero it never saw; the daemon says the
@@ -186,17 +187,42 @@ impl App {
                 }
                 // And what the store says this session holds, while the head holds nothing - the
                 // disagreeing sources as a state the screen can draw instead of the empty-transcript
-                // banner. `load` asks it for the snapshot arm; this asks it for the arm without one.
-                self.restoring = self.rows_the_store_holds();
+                // banner. `load` asks it for the snapshot arm, where it may also have found the restore
+                // refused; this asks it for the arm without one.
+                if !had_snapshot {
+                    self.restoring = self.rows_the_store_holds();
+                }
                 if moved {
                     // The picker is closed by arriving, not by the key that opened it: the switch is
                     // the answer to the question the picker asked, and leaving it up over the session
                     // just joined is a screen the operator has to dismiss for no reason.
                     self.close_surface(Surface::Picker);
-                    self.say(&format!(
-                        "switched to {}",
-                        self.session_label(&self.session_id)
-                    ));
+                    let label = self.session_label(&self.session_id);
+                    let mut said = format!("switched to {label}");
+                    // A session of ANOTHER folder, resumed here: nobody held it, so this daemon opens it
+                    // and its tools run in that tree. Said once, on arrival - the restore row below is
+                    // the only other thing on screen, and it says nothing about who is restoring.
+                    let workspace = self
+                        .sessions
+                        .iter()
+                        .find(|s| s.session_id == self.session_id)
+                        .map(|s| s.wiring.workspace.as_str())
+                        .filter(|w| !w.is_empty());
+                    if resuming.as_deref() == Some(self.session_id.as_str())
+                        && let Some(ws) = workspace.filter(|ws| another_folder(ws))
+                    {
+                        said = format!(
+                            "switched to {label} — a session of {ws}, held by nobody when picked: this \
+                             daemon ({}) opens it, and its tools run in that tree",
+                            pid_word(self.daemon_pid)
+                        );
+                    }
+                    self.say(&said);
+                }
+                // And the refusal of the open behind a restore this snapshot promised, after the seating's own
+                // sentence: a `Hello` for a session whose open failed says the failure, not *switched to* it.
+                if let Some(said) = self.open_refused.take() {
+                    self.say(&said);
                 }
                 // And the starter todos, on the one moment a head learns its project: the HELLO. A
                 // switch lands here too, so each project is checked in its own right, and the seed
