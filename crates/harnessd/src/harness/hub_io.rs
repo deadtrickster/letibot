@@ -148,6 +148,9 @@ pub struct HubSteering {
     /// The turn is cheap: only a stop, a row's answer and passing-by room talk are taken, and
     /// the rest waits for a full turn after it.
     pub(crate) cheap: bool,
+    /// The one "when to switch?" this session may have open, and the cancel its `now` raises. Shared
+    /// with the harness; `None` in a fixture with no ask behind it.
+    pub(crate) switch_ask: Option<Arc<SwitchAsk>>,
 }
 
 impl HubSteering {
@@ -176,9 +179,85 @@ impl HubSteering {
             parent: None,
             at_boundary: false,
             cheap: false,
+            switch_ask: None,
         }
     }
 }
+
+impl HubSteering {
+    /// Whether a queued line is `/models NAME` with a when-word the running turn acts on itself:
+    /// the question, or a shortcut's moment. The plain line is left for the turn's own
+    /// `apply_queued_model`, at the next attempt, as it always was.
+    fn asks_when(kind: &CommandKind) -> bool {
+        match kind {
+            CommandKind::Slash { line } => matches!(
+                crate::slash::Slash::parse(line),
+                crate::slash::Slash::ModelsSet {
+                    when: crate::slash::ModelsWhen::Ask
+                        | crate::slash::ModelsWhen::NextRound
+                        | crate::slash::ModelsWhen::Now,
+                    ..
+                }
+            ),
+            _ => false,
+        }
+    }
+
+    /// The cancel a `now` raised, and the when-lines queued behind this call: taken at the poll,
+    /// which is the one place a running round listens while its call is in flight.
+    fn switch_asked(&mut self) -> Option<SteeringMessage> {
+        let ask = self.switch_ask.as_ref()?;
+        if ask.take_abort() {
+            ask.aborted.store(true, Ordering::SeqCst);
+            return Some(SteeringMessage::urgent(SWITCH_ABORT));
+        }
+        while let Some(cmd) = self.hub.try_command_for_running_turn(Self::asks_when) {
+            let letibot_sessionlog::hub::CommandKind::Slash { line } = &cmd.kind else {
+                unreachable!("`asks_when` only hands over a slash line");
+            };
+            let line = line.clone();
+            let crate::slash::Slash::ModelsSet { when, .. } = crate::slash::Slash::parse(&line)
+            else {
+                unreachable!("`asks_when` only hands over a model switch");
+            };
+            match SwitchWhen::of_line(when) {
+                None => {
+                    if let Err(why) = ask.ask_when(&self.hub, line) {
+                        self.hub.warn("model_switch_not_asked", why);
+                    }
+                }
+                Some(moment) => {
+                    let target = line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string();
+                    ask.stash_line(line, moment);
+                    // Said now, in the pending line's own words: the turn reads the line at its
+                    // next boundary, and a shortcut that answered nothing for a minute reads as a
+                    // click nobody heard.
+                    let now = ask
+                        .facts
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .map(|f| f.now.clone())
+                        .unwrap_or_default();
+                    self.hub.warn(
+                        "model_switch_pending",
+                        super::models::pending_said(&now, &target, moment),
+                    );
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Why the engine closed the connection: the urgent message's own text, which the aborted round's
+/// `Trip` carries to whoever reads the failure.
+pub(crate) const SWITCH_ABORT: &str =
+    "the operator switched models: this call is cancelled and asked again on the new one";
 
 impl SteeringSource for HubSteering {
     fn try_next(&mut self) -> Option<SteeringMessage> {
@@ -192,6 +271,11 @@ impl SteeringSource for HubSteering {
             .pop_front()
         {
             return Some(m);
+        }
+        // A switch the operator asked for while this call was in flight: its `now` cancels the
+        // call at this poll, and its when-lines are taken up here rather than at the next attempt.
+        if let Some(urgent) = self.switch_asked() {
+            return Some(urgent);
         }
         // The head first: somebody is waiting on it. Steering-scoped, so a
         // compaction queued behind this turn stays queued for the worker - see

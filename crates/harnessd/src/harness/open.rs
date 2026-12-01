@@ -3371,7 +3371,24 @@ impl Harness {
             // Nothing can reach it, and `NoBoundary` is what every session that exists today has.
             // A caller who attached an adjudicator to a read-only seat meant it, so that falls
             // through below and gets a real gate that nothing ever calls.
-            (None, false) => (Box::new(NoBoundary), false, false),
+            (None, false) if cfg.adjudicator != AdjudicatorChoice::Head => {
+                (Box::new(NoBoundary), false, false)
+            }
+            // A read-only seat still ASKS: `ask_user_question`, the limit hook and a switch's
+            // "when" go through the same question slot, so the answer path is installed here as one
+            // act with the sink - with no gate over it, since nothing is ever adjudicated.
+            (None, false) => {
+                let answers = Arc::new(crate::answers::Answers::new());
+                hub.set_answer_sink(answers.clone());
+                *head_answers_slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(answers.clone());
+                *question_head.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(
+                    crate::answers::HeadQuestioner::new(hub.clone(), answers.clone())
+                        .with_ask_log(asked.clone())
+                        .with_workspace(cfg.workspace.clone()),
+                ));
+                (Box::new(NoBoundary), false, false)
+            }
             (adj, _) => {
                 let adj: Box<dyn Adjudicator> = match (adj, cfg.adjudicator) {
                     (Some(a), _) => a,
@@ -4145,6 +4162,13 @@ impl Harness {
             wiring: parts.wiring.clone(),
         };
         let limit_episodes = limit_hook::load(&cfg);
+        // The one "when to switch?" a turn in flight may have open: the question slot and the bell
+        // are the gate's own, so the card reaches the same head and the same worker as everything else.
+        let switch_ask = Arc::new(SwitchAsk::new(
+            question_head.clone(),
+            session_registry.bell().clone(),
+            cfg.session_id.clone(),
+        ));
         let mut h = Harness {
             mode_store: parts.mode_store.clone(),
             // The claim on this session's transcript, held for the harness's life - see
@@ -4261,6 +4285,7 @@ impl Harness {
             switch_back: None,
             // Nothing waiting: a switch asked for between turns takes effect at once.
             pending_switch: None,
+            switch_ask,
             turn_tools: None,
             // And no turn owed: only a fallback ever arms one.
             fallback_continuation: None,

@@ -1,0 +1,620 @@
+//! "When to switch?": the one question `/models` asks while a turn is in flight, through the
+//! question door (`limit_hook`'s `ask_user` is the precedent), and the cell the asking thread and
+//! the running turn meet through.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use letibot_sessionlog::hub::Hub;
+use letibot_sessionlog::registry::Bell;
+use letibot_tools::builtins::intent::{AskError, Question, QuestionAnswer};
+
+use super::limit_hook::QuestionSlot;
+use super::models::{PendingSwitch, SwitchWhen, model_name_of, over_the_window};
+use super::{Harness, HarnessError};
+use crate::config::ProviderConfig;
+
+/// How long the card waits. The question door's own budget, named here because a switch nobody
+/// chose waits for the turn to end at the deadline, and that is today's `/models NAME`.
+pub(crate) const WHEN_PATIENCE: Duration = Duration::from_secs(300);
+
+/// What the card's costs are computed from, read off the harness at every round's start: the
+/// conversation's count in the window's own units, and what the wall reserves for a reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SwitchFacts {
+    /// The conversation, in the units its wall is judged in.
+    pub(crate) tokens: u64,
+    pub(crate) headroom: u64,
+    /// What answers now, in `/models`' spelling.
+    pub(crate) now: String,
+    /// The daemon's own server answers: an interrupted local round keeps its half answer, which is
+    /// the one way "now" differs between the two paths.
+    pub(crate) local: bool,
+}
+
+/// What the cell holds at one moment.
+#[derive(Debug)]
+pub(crate) enum Asked {
+    /// A card is up for `target`: a second ask waits for the first to be answered.
+    Open { target: String },
+    /// A shortcut's line the turn has not read yet, `now` or `next-round`: resolved where it is applied.
+    Line { line: String, when: SwitchWhen },
+    /// A card answered. The choice is resolved here, since the card's costs needed it.
+    Answered {
+        choice: Option<ProviderConfig>,
+        target: String,
+        when: SwitchWhen,
+        by: String,
+    },
+}
+
+/// A card answered, or a shortcut taken, as the turn reads it.
+pub(crate) struct AskedSwitch {
+    pub(crate) choice: Option<ProviderConfig>,
+    pub(crate) target: String,
+    pub(crate) when: SwitchWhen,
+    /// Who chose: the head's identity, or `shortcut` for the pending line's own two.
+    pub(crate) by: String,
+}
+
+/// The rendezvous, one per session and shared by the harness, every `HubSteering` and the asking
+/// thread. No `&mut self` method, for the reason `Answers` has none.
+pub(crate) struct SwitchAsk {
+    pub(crate) cell: Mutex<Option<Asked>>,
+    /// The operator chose `now` with a call in flight: the steering source's next poll returns an
+    /// urgent message, and the engine closes the connection there.
+    pub(crate) abort: AtomicBool,
+    /// That urgent message was handed to the engine, so the round that comes back aborted is this
+    /// ask's and not an interrupt's.
+    pub(crate) aborted: AtomicBool,
+    pub(crate) facts: Mutex<Option<SwitchFacts>>,
+    pub(crate) question: QuestionSlot,
+    pub(crate) bell: Arc<Bell>,
+    pub(crate) session_id: String,
+}
+
+impl SwitchAsk {
+    pub(crate) fn new(question: QuestionSlot, bell: Arc<Bell>, session_id: String) -> Self {
+        SwitchAsk {
+            cell: Mutex::new(None),
+            abort: AtomicBool::new(false),
+            aborted: AtomicBool::new(false),
+            facts: Mutex::new(None),
+            question,
+            bell,
+            session_id,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Asked>> {
+        self.cell.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn clear(&self) {
+        *self.lock() = None;
+    }
+
+    /// Whether a cancel for the switch is waiting to be heard; taken by the poll that hears it.
+    pub(crate) fn take_abort(&self) -> bool {
+        self.abort.swap(false, Ordering::SeqCst)
+    }
+
+    /// The flag the abort's own poll raised, taken by the turn that reads the aborted round.
+    pub(crate) fn take_aborted(&self) -> bool {
+        self.aborted.swap(false, Ordering::SeqCst)
+    }
+
+    /// Stand the cancel down: the turn read the answer with no call in flight to cancel.
+    pub(crate) fn stand_down(&self) {
+        self.abort.store(false, Ordering::SeqCst);
+        self.aborted.store(false, Ordering::SeqCst);
+    }
+
+    /// Note the facts the next card is priced from. Per round, and cheap.
+    pub(crate) fn note(&self, facts: SwitchFacts) {
+        *self.facts.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
+    }
+
+    /// What the turn should act on, taken: an answered card, or a shortcut's line resolved through
+    /// the one rule every switch goes through. `Open` and an empty cell answer `None`.
+    pub(crate) fn resolve(&self) -> Option<Result<AskedSwitch, String>> {
+        match self.lock().take()? {
+            Asked::Answered {
+                choice,
+                target,
+                when,
+                by,
+            } => Some(Ok(AskedSwitch {
+                choice,
+                target,
+                when,
+                by,
+            })),
+            Asked::Line { line, when } => {
+                Some(resolve_line(&line).map(|(choice, target)| AskedSwitch {
+                    choice,
+                    target,
+                    when,
+                    by: "shortcut".into(),
+                }))
+            }
+            Asked::Open { .. } => None,
+        }
+    }
+
+    /// A shortcut's line taken by the steering poll, which cannot resolve it: left for the turn.
+    pub(crate) fn stash_line(&self, line: String, when: SwitchWhen) {
+        *self.lock() = Some(Asked::Line { line, when });
+        if when == SwitchWhen::Now {
+            self.abort.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// A line `models NAME when` taken up while a turn is in flight: pose the question, on its
+    /// own thread. `Err` is why nothing was asked, in the words the operator reads.
+    pub(crate) fn ask_when(self: &Arc<Self>, hub: &Arc<Hub>, line: String) -> Result<(), String> {
+        let target = crate::slash::echo(&line)
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or_default()
+            .to_string();
+        {
+            let mut g = self.lock();
+            match g.as_ref() {
+                Some(Asked::Open { target: open }) => {
+                    return Err(format!(
+                        "a card is already asking when to switch to {open}; answer it - this line \
+                         changed nothing"
+                    ));
+                }
+                Some(_) => {
+                    return Err(
+                        "a switch this turn has not read yet is waiting for its moment; this line \
+                         changed nothing"
+                            .into(),
+                    );
+                }
+                None => {}
+            }
+            *g = Some(Asked::Open {
+                target: target.clone(),
+            });
+        }
+        let (ask, hub) = (self.clone(), hub.clone());
+        std::thread::Builder::new()
+            .name("switch-when".into())
+            .spawn(move || the_ask(ask, hub, line))
+            .map_err(|e| {
+                self.clear();
+                format!("the question thread could not be started: {e}")
+            })?;
+        Ok(())
+    }
+}
+
+/// `models NAME [when-word]` resolved: the choice and its switch name, through the one rule. A
+/// fleet model is refused the way a running turn refuses it.
+fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String), String> {
+    let crate::slash::Slash::ModelsSet {
+        provider, model, ..
+    } = crate::slash::Slash::parse(line)
+    else {
+        return Err(format!("/{line}: not a model switch"));
+    };
+    let (choice, _) = crate::slash::models_choice(&provider, model.as_deref(), None, None)
+        .map_err(|lines| lines.join("; "))?;
+    match choice {
+        crate::slash::ModelChoice::Metered(pc) => {
+            let target = model_name_of(&Some(pc.clone()));
+            Ok((Some(pc), target))
+        }
+        crate::slash::ModelChoice::OwnServer => Ok((None, "local".into())),
+        crate::slash::ModelChoice::Local(m) => Err(format!(
+            "`{}` is a fleet model, and switching to it re-seats the conversation, which a turn \
+             in flight cannot carry",
+            m.name
+        )),
+    }
+}
+
+/// The whole of `/models NAME when` on the asking thread: resolve, pose with each choice's cost,
+/// and leave the answer for the turn to apply where its moment comes.
+fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
+    let echo = crate::slash::echo(&line);
+    let (choice, target) = match resolve_line(&echo) {
+        Ok(x) => x,
+        Err(why) => {
+            ask.clear();
+            hub.warn("slash_refused", format!("/{echo}\n{why}"));
+            return;
+        }
+    };
+    let window = choice.as_ref().and_then(|pc| {
+        letibot_provider::registry::lookup(&pc.name, None)
+            .ok()
+            .and_then(|p| {
+                p.window(
+                    pc.model.as_deref(),
+                    &letibot_provider::catalogue::Catalogue::load(),
+                )
+            })
+    });
+    let Some(facts) = ask.facts.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        ask.clear();
+        hub.warn(
+            "model_switch_not_asked",
+            format!(
+                "when to switch to {target} was not asked: no round has run on this turn, so \
+                     the conversation's size is not known yet. `/models {target}` switches at the \
+                     end of the turn"
+            ),
+        );
+        return;
+    };
+    let Some(asker) = ask
+        .question
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    else {
+        ask.clear();
+        hub.warn(
+            "model_switch_not_asked",
+            "`ask_user` has no head to ask in this session, so nobody was asked when to switch; \
+             nothing changed",
+        );
+        return;
+    };
+    let q = the_question(&target, window, &facts);
+    let (when, by, note) = match asker.ask(&q) {
+        Ok((a, by)) => match chosen(&a) {
+            Some(when) => (when, by, None),
+            // Words that named no choice, or an abstention: nothing changed, and said.
+            None => {
+                ask.clear();
+                hub.warn(
+                    "model_switch_not_asked",
+                    format!(
+                        "nobody chose when to switch to {target}, so nothing changed: `/models \
+                         {target}` switches at the end of the turn"
+                    ),
+                );
+                return;
+            }
+        },
+        Err(AskError::Expired(_)) => (
+            SwitchWhen::TurnEnd,
+            "timeout".into(),
+            Some(format!(
+                "nobody chose when to switch to {target} before the deadline, so the switch waits \
+                 for the turn to end, as `/models {target}` always has"
+            )),
+        ),
+        Err(e) => {
+            ask.clear();
+            hub.warn(
+                "model_switch_not_asked",
+                format!("when to switch to {target} was not answered ({e:?}), so nothing changed"),
+            );
+            return;
+        }
+    };
+    if let Some(said) = note {
+        hub.warn("model_switch_defaulted", said);
+    }
+    *ask.lock() = Some(Asked::Answered {
+        choice,
+        target: target.clone(),
+        when,
+        by,
+    });
+    if when == SwitchWhen::Now {
+        ask.abort.store(true, Ordering::SeqCst);
+    }
+    // Between turns the worker is asleep on the bell; a court's own reader is woken apart.
+    ask.bell.ring_wake(&ask.session_id);
+    hub.wake_its_own_reader();
+}
+
+/// Which moment an answer chose. An option index first; then words that name one of the three.
+fn chosen(a: &QuestionAnswer) -> Option<SwitchWhen> {
+    let picked = match a.option {
+        Some(0) => Some(SwitchWhen::TurnEnd),
+        Some(1) => Some(SwitchWhen::NextRound),
+        Some(2) => Some(SwitchWhen::Now),
+        Some(_) => return None,
+        None if a.abstain => return None,
+        None => None,
+    };
+    if let Some(when) = picked {
+        return Some(when);
+    }
+    let words = format!(
+        "{} {}",
+        a.free.as_deref().unwrap_or_default(),
+        a.note.as_deref().unwrap_or_default()
+    )
+    .to_ascii_lowercase();
+    if words.contains("now") {
+        Some(SwitchWhen::Now)
+    } else if words.contains("round") {
+        Some(SwitchWhen::NextRound)
+    } else if words.contains("turn") || words.contains("end") {
+        Some(SwitchWhen::TurnEnd)
+    } else {
+        None
+    }
+}
+
+/// The card: three choices, each with what it costs, said once. The cache sentence is the card's
+/// own, since every choice pays it; the wall's is per choice, since when the fold happens differs.
+pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFacts) -> Question {
+    let wall = |when: SwitchWhen| match window {
+        Some(w) if over_the_window(facts.tokens, facts.headroom, w) => format!(
+            "; the conversation is {} tokens against {target}'s {w}-token window, so {}",
+            facts.tokens,
+            match when {
+                SwitchWhen::TurnEnd => "the next turn compacts first",
+                SwitchWhen::NextRound | SwitchWhen::Now => {
+                    "the turn stops at the wall and compacts before it goes on there"
+                }
+            }
+        ),
+        _ => String::new(),
+    };
+    let now = &facts.now;
+    let now_row = match facts.local {
+        // The engine's own rule for an interrupted local round: what it wrote is kept.
+        true => "now, abort the current call - it is cancelled at its next frame, the half answer it \
+                  had written stays as an interrupted row, and the turn ends there with the switch made"
+            .to_string(),
+        false => format!(
+            "now, abort the current call - it is cancelled at its next token and asked again on \
+             {target} once; only the half answer is lost"
+        ),
+    };
+    Question {
+        text: format!("when should this session switch to {target}?"),
+        options: vec![
+            format!(
+                "after the current turn - this one finishes on {now}{}",
+                wall(SwitchWhen::TurnEnd)
+            ),
+            format!(
+                "at the next round - the call in flight and its tool calls finish on {now}, and \
+                 the next call goes to {target}{}",
+                wall(SwitchWhen::NextRound)
+            ),
+            format!("{now_row}{}", wall(SwitchWhen::Now)),
+        ],
+        because: format!(
+            "a turn is in flight on {now}, and the cache is not reused: about {} tokens are sent \
+             again on {target}. If nobody answers by the deadline, the switch waits for the turn \
+             to end, as `/models {target}` always has",
+            facts.tokens
+        ),
+        default: None,
+        timeout: Some(WHEN_PATIENCE),
+    }
+}
+
+/// How the turn came on a switch it reads: the words differ, the act does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadAs {
+    /// At a boundary, with no call in flight: `now` and `next-round` are the next call.
+    Boundary,
+    /// The call in flight was cancelled for it, and nothing of it was committed.
+    Cancelled,
+}
+
+impl Harness {
+    /// Note the facts the next "when to switch?" card is priced from: a round's start, and the
+    /// turn's, so a card posed before any round still knows what it prices.
+    pub(crate) fn note_switch_facts(&self) {
+        let len = self.session.ledger.len() as u64;
+        self.switch_ask.note(SwitchFacts {
+            tokens: self.wall_count(len),
+            headroom: self.cfg.headroom(),
+            now: self.model_name(),
+            local: self.provider.is_none(),
+        });
+    }
+
+    /// The switch asked for or promoted while this turn ran, read where the turn can act on it:
+    /// a `turn-end` answer is recorded for the turn's end, and any other is applied here and now,
+    /// said once. `Ok(false)` with nothing waiting.
+    pub(crate) fn read_the_asked_switch(&mut self, how: ReadAs) -> Result<bool, HarnessError> {
+        let Some(read) = self.switch_ask.resolve() else {
+            return Ok(false);
+        };
+        let asked = match read {
+            Ok(asked) => asked,
+            Err(why) => {
+                self.hub.warn("model_switch_not_applied", why);
+                return Ok(false);
+            }
+        };
+        self.switch_ask.stand_down();
+        if asked.when == SwitchWhen::TurnEnd {
+            self.pend_switch(asked.choice, asked.target);
+            return Ok(true);
+        }
+        let target = asked.target.clone();
+        // A switch already waiting for another moment is PROMOTED, and said once, here.
+        let promoted = match self.pending_switch.take() {
+            Some(gone) if gone.model == target && gone.when != asked.when => format!(
+                "the switch to {target} is promoted from {} to {}; ",
+                gone.when.word(),
+                asked.when.word()
+            ),
+            Some(gone) if gone.model == target => String::new(),
+            Some(gone) => format!("it replaces the switch to {}; ", gone.model),
+            None => String::new(),
+        };
+        let said = match how {
+            ReadAs::Cancelled => format!(
+                "the call in flight was cancelled for the switch to {target}, chosen by {}, and its \
+                 half answer is dropped; this round is asked again there",
+                asked.by
+            ),
+            ReadAs::Boundary if asked.when == SwitchWhen::Now => format!(
+                "nothing was in flight to cancel, so the switch to {target} stands here, chosen by {}",
+                asked.by
+            ),
+            ReadAs::Boundary => format!(
+                "the call in flight and its tool calls are done, so the switch to {target} stands, \
+                 chosen by {}",
+                asked.by
+            ),
+        };
+        self.apply_a_pending_switch(
+            PendingSwitch::at(asked.choice, asked.target, asked.when),
+            &format!("{promoted}{said}"),
+        );
+        Ok(true)
+    }
+
+    /// The local path's `now`: the engine kept the half answer and the turn ends with it, as any
+    /// interrupt does. The switch is recorded for that end and the cancel is said once.
+    pub(crate) fn the_call_was_kept_for_a_switch(&mut self) {
+        let Some(Ok(asked)) = self.switch_ask.resolve() else {
+            return;
+        };
+        self.switch_ask.stand_down();
+        self.hub.warn(
+            "model_switch_cancelled",
+            format!(
+                "the call in flight on {} was cancelled for the switch to {}, chosen by {}; its \
+                 half answer is kept as an interrupted row and the turn ends there",
+                self.model_name(),
+                asked.target,
+                asked.by
+            ),
+        );
+        self.pending_switch = Some(PendingSwitch::at(
+            asked.choice,
+            asked.target,
+            SwitchWhen::Now,
+        ));
+    }
+
+    /// A switch answered between turns: nothing is in flight, so it is made now through the door
+    /// a typed line takes, and said the way that door says it.
+    pub(crate) fn the_asked_switch_between_turns(&mut self) {
+        let Some(read) = self.switch_ask.resolve() else {
+            return;
+        };
+        self.switch_ask.stand_down();
+        let echo = match &read {
+            Ok(asked) => format!("models {}", asked.target),
+            Err(_) => "models".into(),
+        };
+        let reply = match read {
+            Ok(asked) => {
+                let choice = match asked.choice {
+                    Some(pc) => crate::slash::ModelChoice::Metered(pc),
+                    None => crate::slash::ModelChoice::OwnServer,
+                };
+                let mut reply = self.apply_model_choice(choice, Vec::new());
+                reply.lines.insert(
+                    0,
+                    format!(
+                        "the turn had ended before the switch to {} was chosen, so it is made now",
+                        asked.target
+                    ),
+                );
+                reply
+            }
+            Err(why) => crate::slash::SlashReply {
+                lines: vec![why],
+                ok: false,
+            },
+        };
+        let (code, detail) = reply.warning(&echo);
+        self.hub.warn(code, detail);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each choice says its own cost once, and the wall's is said only when the conversation is
+    /// over the target's window - by the rule the switch's own report uses.
+    #[test]
+    fn the_card_prices_each_choice_once() {
+        let facts = SwitchFacts {
+            tokens: 30_000,
+            headroom: 2_048,
+            now: "glm/glm-5.4".into(),
+            local: false,
+        };
+        let q = the_question("deepseek/deepseek-flash", Some(128_000), &facts);
+        assert_eq!(q.options.len(), 3);
+        assert!(
+            q.options[0].starts_with("after the current turn - this one finishes on glm/glm-5.4")
+        );
+        assert!(q.options[1].contains("the next call goes to deepseek/deepseek-flash"));
+        assert!(q.options[2].contains("asked again on deepseek/deepseek-flash once"));
+        assert!(
+            !q.options[0].contains("window"),
+            "under the window, no wall is claimed: {}",
+            q.options[0]
+        );
+        // The cache sentence is on the card once, and names the real count.
+        assert_eq!(q.because.matches("cache is not reused").count(), 1);
+        assert!(q.because.contains("about 30000 tokens"), "{}", q.because);
+
+        let over = the_question("deepseek/deepseek-flash", Some(26_000), &facts);
+        assert!(
+            over.options[0].ends_with("so the next turn compacts first"),
+            "{}",
+            over.options[0]
+        );
+        assert!(
+            over.options[2]
+                .ends_with("so the turn stops at the wall and compacts before it goes on there"),
+            "{}",
+            over.options[2]
+        );
+    }
+
+    /// A local server keeps an interrupted round's half answer, and the card says so rather than
+    /// promising the cloud path's discard.
+    #[test]
+    fn a_local_now_keeps_its_half_answer_on_the_card() {
+        let facts = SwitchFacts {
+            tokens: 1,
+            headroom: 0,
+            now: "local".into(),
+            local: true,
+        };
+        let q = the_question("deepseek/deepseek-flash", None, &facts);
+        assert!(
+            q.options[2].contains("stays as an interrupted row"),
+            "{}",
+            q.options[2]
+        );
+        assert!(!q.options[2].contains("asked again"), "{}", q.options[2]);
+    }
+
+    /// An answer chooses by option, or by a word among the three; anything else is no choice.
+    #[test]
+    fn an_answer_names_its_moment() {
+        let a = |option: Option<usize>, free: &str| QuestionAnswer {
+            option,
+            note: None,
+            free: (!free.is_empty()).then(|| free.to_string()),
+            abstain: false,
+        };
+        assert_eq!(chosen(&a(Some(2), "")), Some(SwitchWhen::Now));
+        assert_eq!(chosen(&a(Some(7), "")), None);
+        assert_eq!(chosen(&a(None, "switch now")), Some(SwitchWhen::Now));
+        assert_eq!(
+            chosen(&a(None, "at the next round")),
+            Some(SwitchWhen::NextRound)
+        );
+        assert_eq!(chosen(&a(None, "")), None);
+    }
+}

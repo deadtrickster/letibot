@@ -445,6 +445,8 @@ impl Harness {
         // engine's rounds come and go inside this, which is exactly why a reader that times the
         // round events reads a working session as idle at every boundary.
         self.prompt_in_flight.store(true, Ordering::SeqCst);
+        // And the facts a "when to switch?" card is priced from, as of the turn's start.
+        self.note_switch_facts();
         // And the room is told the session is WORKING: the beat is the daemon's, not the model's, so
         // a model thinking about its work cannot lose the item to the lease. Idempotent, and a
         // session with no room pays one `Option` test.
@@ -486,8 +488,24 @@ impl Harness {
             room.turn_ended();
         }
         self.seat.turn_ended(letibot_sessionlog::event::now_ms());
+        // A switch answered while the last call ran, read by no boundary: it stands here.
+        self.the_asked_switch_the_turn_outlived();
         self.apply_pending_switch();
         self.publish_activity();
+    }
+
+    /// A card answered after this turn's last boundary: whatever was chosen, the turn has ended, so
+    /// the switch is recorded for the end the caller applies - in the words that say which moment
+    /// was asked for and missed.
+    fn the_asked_switch_the_turn_outlived(&mut self) {
+        let Some(Ok(asked)) = self.switch_ask.resolve() else {
+            self.switch_ask.stand_down();
+            return;
+        };
+        self.switch_ask.stand_down();
+        if self.pending_switch.is_none() || asked.when != SwitchWhen::TurnEnd {
+            self.pending_switch = Some(PendingSwitch::at(asked.choice, asked.target, asked.when));
+        }
     }
 
     /// Something fired while nothing was running: the worker's wake, and since R7 the door a job's completion
@@ -499,6 +517,9 @@ impl Harness {
         if self.session_registry.is_stopping() {
             return Ok(None);
         }
+        // A "when to switch?" answered after the last turn ended: nothing is in flight, so it is
+        // made now, before anything else is taken up.
+        self.the_asked_switch_between_turns();
         // The merge queue's reviews first, and they are never a turn of this session: a gatekeeper
         // started or a verdict written is the queue's business. A wake is one of three doors into it,
         // beside the round boundary and the daemon's own clock.
@@ -2249,6 +2270,14 @@ impl Harness {
         let backstop = round_backstop(self.cfg.max_tool_rounds);
         for round in 0..backstop {
             self.stop_the_turn_at_the_wall(round)?;
+            // A switch asked for while a call was in flight, answered or promoted since the last
+            // read: at a boundary, `now` and `next-round` are both the next call.
+            if self.read_the_asked_switch(ReadAs::Boundary)? {
+                // The new model's window may be the smaller: the wall is the existing door's.
+                self.stop_the_turn_at_the_wall(round)?;
+            }
+            // The card's facts, as of this round.
+            self.note_switch_facts();
             // Every round is activity: a package runs its whole brief as one turn, and a lease
             // moved only when a turn ended let the idle reaper close a session mid-turn.
             if let Some(store) = &self.store {
@@ -2346,7 +2375,7 @@ impl Harness {
             // Take the round again when the endpoint is what failed: an inner loop, so a retry does not spend a
             // `max_tool_rounds`, since it produced nothing. And `/models` is ANSWERED here but not APPLIED, because a
             // re-issued round carries the rest of the old turn, which a thinking-mode provider refuses.
-            let (outcome, ladder) = self.take_the_round(&mut sink, &tail, &mut key_asks)?;
+            let (outcome, ladder) = self.take_the_round(round, &mut sink, &tail, &mut key_asks)?;
             // The outage this round was in, if any, is over, and it is said ONCE here where the count is final: a
             // round that ended on anything but an HTTP failure was answered, and a silent recovery is how somebody
             // spends an afternoon believing the endpoint is still down.
@@ -3036,6 +3065,7 @@ impl Harness {
     /// `key_asks` is the turn's refused-key budget, handed back.
     fn take_the_round(
         &mut self,
+        round: usize,
         sink: &mut CapturingSink,
         tail: &[TranscriptItem],
         key_asks: &mut usize,
@@ -3077,7 +3107,15 @@ impl Harness {
             // The operator's own line, answered before the attempt rather than after
             // it - the window they type in. What comes back says when the switch
             // takes; nothing about this attempt moves.
-            self.apply_queued_model();
+            if self.apply_queued_model() {
+                // A when-word read at a boundary switched the session: the new window's wall is the
+                // existing door's, before a call goes out against it.
+                self.stop_the_turn_at_the_wall(round)?;
+            }
+            // And a card answered or a shortcut taken since the last read, through the same door.
+            if self.read_the_asked_switch(ReadAs::Boundary)? {
+                self.stop_the_turn_at_the_wall(round)?;
+            }
             // Start watching BEFORE the round, so the wait itself is covered.
             // The host is `Some` only on the metered route - a local prefill's
             // silence is progress, not a hang; see `SilenceWatch`.
@@ -3150,6 +3188,33 @@ impl Harness {
             if attempted.is_ok() {
                 self.limit_episodes_over();
             }
+            // The round came back with this session's own cancel heard: the urgent message the
+            // steering source handed the engine was a switch's `now` and not a stop, and `aborted` is
+            // taken here so an interrupt's round never reads as a switch's.
+            if self.switch_ask.take_aborted() {
+                match &attempted {
+                    // The cloud path: nothing was committed, so the switch stands and this round is
+                    // asked again ONCE, on a fresh ladder. The provider's own failures after that
+                    // are the ladder's business and not a second cancel.
+                    Err(TurnFailure::Guard { .. }) => {
+                        self.read_the_asked_switch(ReadAs::Cancelled)?;
+                        self.stop_the_turn_at_the_wall(round)?;
+                        ladder = letibot_http::retry::Ladder::new(
+                            letibot_http::retry::Policy::new(self.cfg.http_retries)
+                                .offline_for(self.cfg.http_offline_budget),
+                        );
+                        continue;
+                    }
+                    // The local path keeps the half answer and ends the turn with it, as any interrupt
+                    // does: the switch is recorded for that end.
+                    Ok(ok) if ok.truncated => self.the_call_was_kept_for_a_switch(),
+                    // The call finished before the poll heard the cancel: nothing to cancel, and the
+                    // switch stands for the next call.
+                    _ => {
+                        self.read_the_asked_switch(ReadAs::Boundary)?;
+                    }
+                }
+            }
             let Err(TurnFailure::Http(e)) = attempted else {
                 // The new model answered, which is the whole of what a switch had
                 // to prove - there is nothing to go back to any more. A round that came back
@@ -3165,7 +3230,9 @@ impl Harness {
             // A switch the operator made during this attempt is answered here and nothing else changes: it is
             // not this round's to apply, so the ladder goes on against the model the turn started on. Answered
             // before the key arm, since a 401 from the model they are leaving is no reason to ask for its key.
-            self.apply_queued_model();
+            if self.apply_queued_model() {
+                self.stop_the_turn_at_the_wall(round)?;
+            }
             // A refused key is asked for again, on the same card, and the round is taken again, since nothing
             // was recorded. Only a key this session can replace: one from the environment or `--api-key` wins
             // over the file, so a typed one would be saved and ignored.
@@ -3449,17 +3516,41 @@ impl Harness {
     /// A `/models` the operator typed while this turn was running: taken and answered here, and RECORDED rather
     /// than applied, since the reply says what will happen and when. `mid_turn_switch_ok` refuses the two switches
     /// that re-seat the conversation, because a fork under a turn in flight has rows still to reconcile.
-    fn apply_queued_model(&mut self) {
+    fn apply_queued_model(&mut self) -> bool {
+        // A when-word read here has no call to wait for: `next-round` and `now` both stand at once,
+        // and the caller checks the new window's wall. That is what `made` says.
+        let mut made = false;
         while let Some(cmd) = self.take_queued_model() {
             let letibot_sessionlog::hub::CommandKind::Slash { line } = &cmd.kind else {
                 continue;
             };
             let line = line.clone();
+            let when = match crate::slash::Slash::parse(&line) {
+                crate::slash::Slash::ModelsSet { when, .. } => when,
+                _ => crate::slash::ModelsWhen::TurnEnd,
+            };
+            // The picker's `when` is a question, and the card is its reply: asked from its own
+            // thread, since the question door blocks its caller until it is answered.
+            if when == crate::slash::ModelsWhen::Ask {
+                if let Err(why) = self.switch_ask.ask_when(&self.hub, line) {
+                    self.hub.warn("model_switch_not_asked", why);
+                }
+                continue;
+            }
+            // A shortcut's moment, typed while no call was in flight: left for the read below.
+            if let Some(moment) = SwitchWhen::of_line(when) {
+                self.switch_ask.stash_line(line, moment);
+                made |= self
+                    .read_the_asked_switch(ReadAs::Boundary)
+                    .unwrap_or(false);
+                continue;
+            }
             let reply = match crate::slash::Slash::parse(&line) {
                 crate::slash::Slash::ModelsSet {
                     provider,
                     model,
                     key,
+                    when: _,
                 } => match crate::slash::models_choice(
                     &provider,
                     model.as_deref(),
@@ -3486,6 +3577,7 @@ impl Harness {
             let (code, detail) = reply.warning(&line);
             self.hub.warn(code, detail);
         }
+        made
     }
 
     /// The picker half of [`Harness::apply_queued_model`]: the next queued command
@@ -3878,6 +3970,7 @@ impl Harness {
             parent: self.cfg.parent_session_id.clone(),
             at_boundary: false,
             cheap: self.cheap_turn,
+            switch_ask: Some(self.switch_ask.clone()),
         }
     }
 
