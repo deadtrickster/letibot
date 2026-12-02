@@ -550,8 +550,8 @@ fn a_long_dm_carries_its_text_across_the_link_instead_of_a_record_reference() {
     );
     let sender = a.seat("s-a1");
     let target = b.seat("s-b1");
-    // Longer than a record's three lines and 400 characters, and well under the line's own cap.
-    let text: String = (0..12)
+    // Longer than a record's twenty lines, and well under the line's own cap.
+    let text: String = (0..30)
         .map(|i| format!("line {i}: the gate is green and the stack is landed"))
         .collect::<Vec<_>>()
         .join("\n");

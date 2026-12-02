@@ -1938,7 +1938,7 @@ fn the_host_room_refuses_a_line_that_names_nobody() {
     );
 }
 
-/// A post over 3 lines or 400 characters is filed as a record: the room carries its first line and
+/// A post over the room's record bound is filed as a record: the room carries its first line and
 /// a ref, one read answers the whole, and the read is what the room counts.
 #[test]
 fn a_long_post_becomes_a_record_one_read_answers_whole() {
@@ -1946,10 +1946,10 @@ fn a_long_post_becomes_a_record_one_read_answers_whole() {
     let server = coordinator(&dir);
     let peer = seat(&server, "s-peer", A, Seat::Session);
     let op = seat(&server, OPERATOR, "", Seat::Operator);
-    let whole = format!("the build is red at step three\n{}", "detail. ".repeat(120))
+    let whole = format!("the build is red at step three\n{}", "detail. ".repeat(400))
         .trim_end()
         .to_string();
-    assert!(whole.len() > 400);
+    assert!(whole.len() > letibot_room::chat::RECORD_CHARS);
     let m = said(peer.say("1", "", &whole));
     assert_eq!(
         m.text,

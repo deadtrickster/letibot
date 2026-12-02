@@ -583,7 +583,10 @@ fn room_message(text: &str) -> Option<Lines> {
         .strip_prefix("from ")
         .map(|m| m.split_once(' ').map_or(m, |(w, _)| w))
         .unwrap_or_default();
-    let g = gist(&quoted_text(text));
+    // The body as it arrived, flattened. NOT cut at its first clause: a body the room carried whole
+    // IS the message, and a body it could not carry is the pointer naming how to read the rest
+    // (`room read #N`). The clause cut hid both - `#1109`'s dm and `#221`'s record.
+    let g = flat(&quoted_text(text));
     let lead = match who.is_empty() {
         true => format!("chat {room} digest"),
         false => format!("chat {who}"),
@@ -704,7 +707,8 @@ pub const FIXTURES: &[(&str, &str)] = &[
     ),
     (
         "#42 [project] digest\n12 earlier lines, summarised: the gate is green.",
-        "chat project digest · 12 earlier lines, summarised… · click for details",
+        "chat project digest · 12 earlier lines, summarised: the gate is green. · click for \
+         details",
     ),
 ];
 

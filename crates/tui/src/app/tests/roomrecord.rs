@@ -14,6 +14,16 @@ use super::*;
 const STUB: &str = "#221 [dm] from cc@etcd-a36 (external) to dm\n> Tranche, in order of value: … \
                     [record #221, 1645 bytes: room read #221]";
 
+/// `#1109` as the operator was sent it: 353 bytes and two numbered gaps, under the room's own bound
+/// (`chat::RECORD_LINES` 20 lines, `RECORD_CHARS` 2000), so the room carries the message rather than
+/// a pointer. `Message::delivered` writes the header, then every body line under `> `.
+const DM: &str = "#1109 [dm] from cc@letibot-835 (external) to dm\n\
+                  > review d0010aef0..c78aafa8b, 2 gaps:\n\
+                  > \n\
+                  > 1. the notice card cuts its body after the first clause and prints a placeholder in place of the rest, so the message a person was sent cannot be read on the screen they read it.\n\
+                  > \n\
+                  > 2. a 353-byte message is a message: reading it must not mean running a tool, and the record form is for a post that is too big to draw.";
+
 /// The message the room holds under #221 - what only a read can answer.
 const WHOLE: &str = "Tranche, in order of value:\n\n1. the parser takes the caller's shape\n2. \
                      the caller keeps its own copy until the parser is green";
@@ -130,4 +140,76 @@ fn a_short_room_message_opens_as_it_was_sent() {
         _ => panic!("the short row opens no popup"),
     };
     assert_eq!(text, short);
+}
+
+/// The operator's own dm: 353 bytes and two numbered gaps is under the room's bound, so what the
+/// reader gets is the message. Nothing on the screen names a record, the row the model was sent is
+/// the text itself, and the click opens it whole - the second gap, not a first clause.
+#[test]
+fn a_dm_of_353_bytes_is_drawn_as_its_message_and_never_as_a_record() {
+    let mut a = with_row(DM);
+    let screen = a.screen(120, 40);
+    let joined = screen.join("\n");
+    assert!(!joined.contains("[record #"), "{joined}");
+    assert!(!joined.contains("room read"), "{joined}");
+    let y = screen
+        .iter()
+        .position(|l| l.contains("chat cc@letibot-835 · #1109 in dm"))
+        .unwrap_or_else(|| panic!("the dm's card is drawn:\n{joined}")) as u16;
+    assert_eq!(
+        crate::ui::transcript::user::agent_row_text(&a.items[0]).as_deref(),
+        Some(DM),
+        "what was sent is the message, whole"
+    );
+    // The click on the row opens it, and the room is asked nothing: there is no pointer to resolve.
+    assert_eq!(a.key(Key::Click { x: 6, y }), None);
+    assert!(a.diff_popup.is_some(), "a click on the dm opens it");
+    assert!(
+        asked(&a).is_none(),
+        "a message the room carried asks the room nothing"
+    );
+    let opened = a.screen(140, 40).join("\n");
+    assert!(
+        opened.contains("the notice card cuts its body"),
+        "the first gap is in the view:\n{opened}"
+    );
+    assert!(
+        opened.contains("a 353-byte message is a message"),
+        "the second gap is in the view:\n{opened}"
+    );
+}
+
+/// A post past the bound still reaches the reader as its pointer, and the pointer says how to read
+/// the rest: `room read #221`, on the card as well as in the popup. The clause cut used to leave
+/// `Tranche, in order of value…` and no pointer at all.
+#[test]
+fn a_recorded_post_still_shows_its_pointer_and_names_how_to_read_it() {
+    let mut a = with_row(STUB);
+    let screen = a.screen(200, 40).join("\n");
+    assert!(
+        screen.contains("[record #221, 1645 bytes: room read #221]"),
+        "the pointer is on the card:\n{screen}"
+    );
+    a.open_notice_popup(0);
+    assert_eq!(
+        asked(&a).expect("the popup asks the room for the record")["seq"].as_u64(),
+        Some(221)
+    );
+}
+
+/// A notice that is not a room message draws the line it always did: the change is the room's own
+/// shape, and no other card moved.
+#[test]
+fn a_notice_that_is_not_a_room_message_is_unchanged() {
+    let mut a = with_row("[monitor] `ci` fired: the run exited 0.");
+    let screen = a.screen(120, 40).join("\n");
+    assert!(
+        screen.contains("monitor · ci the run exited 0 · click for details"),
+        "{screen}"
+    );
+    a.open_notice_popup(0);
+    assert!(
+        asked(&a).is_none(),
+        "a notice that is not a room message asks the room nothing"
+    );
 }

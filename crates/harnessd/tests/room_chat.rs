@@ -281,8 +281,12 @@ fn a_record_is_read_whole_in_the_sessions_own_name() {
     let _me = SessionRoom::connect("s-rec-me", &path, "c1c1c1c1c1c1", None, bell, None)
         .expect("connects");
 
-    let text = "Tranche, in order of value:\n\n1. the parser takes the caller's shape\n\
-                2. the caller keeps its own copy\n3. the cache follows the parser";
+    // Past the room's record bound - twenty lines - so the dm is filed and what the session is sent
+    // is the first line and a pointer. A report nobody wants in a transcript.
+    let text: String = (0..24)
+        .map(|i| format!("{i}. the parser takes the caller's shape and keeps its own copy"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let quiet: letibot_room::client::Wake = Arc::new(|_: &letibot_room::Event| {});
     let talk = letibot_room::client::Client::connect(
         &path,
@@ -293,7 +297,7 @@ fn a_record_is_read_whole_in_the_sessions_own_name() {
     let filed = match talk.request(&letibot_room::Request::Dm {
         id: "d1".into(),
         to: "s-rec-me".into(),
-        text: text.into(),
+        text: text.clone(),
         thread: None,
         attachments: Vec::new(),
     }) {
@@ -302,7 +306,7 @@ fn a_record_is_read_whole_in_the_sessions_own_name() {
     };
     // What the session was sent: the first line, and the pointer to the rest.
     assert!(filed.text.contains("[record #"), "{}", filed.text);
-    assert!(!filed.text.contains("the cache follows"), "{}", filed.text);
+    assert!(!filed.text.contains("23. the parser"), "{}", filed.text);
 
     let seat = OperatorSeat::new(path.clone());
     seat.reading_records(Arc::new(letibot_harnessd::room::link::record));

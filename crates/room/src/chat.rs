@@ -912,9 +912,12 @@ pub fn echo_of(text: &str, recent: &[Message]) -> Option<u64> {
 }
 
 /// The most lines, and the most characters, a post may have before the room files it as a record:
-/// the room carries the first line, and the whole text is one `read` away.
-pub const RECORD_LINES: usize = 3;
-pub const RECORD_CHARS: usize = 400;
+/// the room carries the first line and a pointer, and the whole text is one `read` away. The bound
+/// is a READER's screen, not a byte budget - `#1109`, a 353-byte dm of five lines, was filed under
+/// the old three lines and reached its reader as `room read #1109`, a tool call for a paragraph.
+/// A record is the other shape: a report nobody wants in their transcript ([`MAX_TEXT`] largest).
+pub const RECORD_LINES: usize = 20;
+pub const RECORD_CHARS: usize = 2000;
 /// The most of a record's first line the room itself carries, in bytes.
 pub const RECORD_HEAD: usize = 240;
 /// The most whole-record text kept beside the ring, in bytes. Past it the oldest goes: the ring's own
@@ -4066,10 +4069,14 @@ mod store_tests {
         let mut c = Chat::open(&p);
         let whole = format!(
             "the first line of a long report\n{}",
-            "and a paragraph of detail. ".repeat(40)
+            "and a paragraph of detail. ".repeat(80)
         )
         .trim_end()
         .to_string();
+        assert!(
+            whole.chars().count() > RECORD_CHARS,
+            "the fixture is past the bound that files it"
+        );
         assert!(is_record_post(&whole));
         let m = c
             .append_post(
@@ -4128,6 +4135,47 @@ mod store_tests {
             .expect("a message");
         assert_eq!(m.text, "three lines at most\nand this is two");
         assert!(!c.is_record(m.seq));
+    }
+
+    /// The operator's own dm: 353 bytes, a review with two numbered gaps. It is a MESSAGE, not a
+    /// record - the row every reader gets is the text itself, and nobody runs `room read` for a
+    /// paragraph. It was filed under the old bound of three lines, and its fifth line is what did it.
+    #[test]
+    fn a_dm_of_two_numbered_gaps_is_carried_whole_and_not_filed() {
+        let whole = concat!(
+            "review d0010aef0..c78aafa8b, 2 gaps:\n\n",
+            "1. the notice card cuts its body after the first clause and prints a placeholder in \
+             place of the rest, so the message a person was sent cannot be read on the screen they \
+             read it.\n\n",
+            "2. a 353-byte message is a message: reading it must not mean running a tool, and the \
+             record form is for a post that is too big to draw."
+        );
+        assert_eq!(whole.len(), 353, "the operator's own byte count");
+        assert!(
+            whole.lines().count() > 3,
+            "and it is more lines than it was"
+        );
+        assert!(!is_record_post(whole), "a 353-byte dm must not be filed");
+        let mut c = Chat::new();
+        let m = c
+            .append_post(
+                1,
+                "1",
+                DM_ROOM,
+                "s-a",
+                Seat::Session,
+                Some("dm".to_string()),
+                None,
+                Vec::new(),
+                Vec::new(),
+                whole,
+                true,
+            )
+            .expect("a message");
+        assert_eq!(m.text, whole, "the row is the message, whole");
+        assert!(!c.is_record(m.seq));
+        let back = c.read(DM_ROOM, 0, None, None, None, |_| true);
+        assert_eq!(back.rows[0].text, whole, "and it reads back as it was said");
     }
 
     /// A store written before attachments existed says nothing about them, and must replay as it

@@ -106,10 +106,12 @@ all of them.
   shared with one, by token-set Jaccard (`ECHO_JACCARD`, `crates/room/src/chat.rs`) - is refused,
   naming the seq it repeats. The newest match is the one named. A dm's window is the two people's, so
   another pair's dm is never the message a refusal points at.
-- **A long post is filed as a record.** A non-operator post over 3 lines or 400 characters is stored
-  whole, and the room carries its first line and a ref:
-  `the build is red at step three … [record #12, 1834 bytes: room read #12]`. `read` of that seq
-  answers the whole text, before and after a restart.
+- **A long post is filed as a record.** A non-operator post over 20 lines or 2 000 characters
+  (`RECORD_LINES`, `RECORD_CHARS`, `crates/room/src/chat.rs`) is stored whole, and the room carries
+  its first line and a ref: `the build is red at step three … [record #12, 1834 bytes: room read
+  #12]`. `read` of that seq answers the whole text, before and after a restart. The bound is a
+  reader's screen and not a byte budget: a 353-byte dm of five lines is a message and reaches its
+  reader as one (#1109 was filed under the three lines this replaced).
 - **`host` is announcements, blockers and mentions** (`host_room_unaddressed`). In the box-wide room
   a session's `say` that names nobody is refused: name who it is for with `@name`, dm them, send it as
   `kind: announce`, or say it as a `kind: blocker` - the one other line that names a state of the box
@@ -635,7 +637,7 @@ is the user's own process trust, and the peer check on the daemon is the other g
 - `text` is trimmed, non-empty and at most 4000 bytes. Longer is refused (`chat_too_long`), never cut.
   A picture is REFERENCED in the text as `![alt](blob:<id>)`; that reference needs no field, so a
   reader that does not know attachments still sees markdown it can draw as text.
-- A post over 3 lines or 400 characters is FILED: the ring's `text` is its first line and
+- A post over 20 lines or 2 000 characters is FILED: the ring's `text` is its first line and
   ` … [record #<seq>, <n> bytes: room read #<seq>]`, and the whole text is kept beside the ring under
   record `whole`, so `read` answers it whole. Nothing else about the message changes: it has its seq,
   its room and its author, and the ref in the text is the number `read` takes.
@@ -776,7 +778,7 @@ Fifteen numbers say whether the etiquette above works, and one query reads them 
 |---|---|
 | `ack_refused` | a post refused as an ack with no ref in it (`null_post`) |
 | `echo_refused` | a post refused as a repeat of one of the last 20 (`echo_post`) |
-| `record_made` | a post filed as a record, over 3 lines or 400 characters |
+| `record_made` | a post filed as a record, over 20 lines or 2 000 characters |
 | `record_open` | a `read` that opened a record: did the overflow get read again? |
 | `host_room_refused` | a `say` in `host` that named nobody, was not an announcement and was not a blocker |
 | `project_post_without_ref` | a project-room post that pointed at nothing. Counted, never refused |
