@@ -295,11 +295,24 @@ fn a_call_that_loses_its_second_ask_says_the_first_one_stands() {
         2,
         "both questions were put to the room, and the room refused the second"
     );
-    // Neither row carries an edge: the call's edge write is one write, and it never happened.
+    // The question the room DID take is on its row, so the sentence above is true of a real edge
+    // rather than a claim about one: the edges already made are written before the refusal, and the
+    // row the room refused carries none.
+    let after = board.snapshot();
+    let taken = after.iter().find(|t| t.content == ROW).expect("the row");
     assert!(
-        board.snapshot().iter().all(|t| t.needs.is_empty()),
-        "{:?}",
-        board.snapshot()
+        matches!(
+            taken.needs.as_slice(),
+            [TodoNeed::Ask { of, .. }] if of == "lab2x1/s-seren"
+        ),
+        "the ask the room took is the edge the row carries: {:?}",
+        taken.needs
+    );
+    let refused = after.iter().find(|t| t.content == OTHER).expect("the row");
+    assert!(
+        refused.needs.is_empty(),
+        "and the one it refused put nothing on its row: {:?}",
+        refused.needs
     );
 }
 

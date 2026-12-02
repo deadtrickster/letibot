@@ -4252,11 +4252,28 @@ impl TodoWriteTool {
                         ));
                     }
                     None => {
+                        // The questions already taken STAY questions, so their edges are written
+                        // before the refusal: the sentence that names them is then true, and the
+                        // room holds no question this board does not. A write that fails here is
+                        // said as well, and then the edges are not claimed.
+                        let kept = match self.board.write(&Changes {
+                            waits: &edges,
+                            ..Changes::default()
+                        }) {
+                            Ok(_) => edges.clone(),
+                            Err(also) => {
+                                room_said.push(format!(
+                                    "the wait(s) this call took could not be written either: \
+                                     {also}"
+                                ));
+                                Vec::new()
+                            }
+                        };
                         return Err(self.ask_failed(
                             ask,
                             wrote,
                             false,
-                            &edges,
+                            &kept,
                             &format!("`{}` cannot be asked that: {why}", ask.of),
                         ));
                     }
