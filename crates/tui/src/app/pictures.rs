@@ -147,23 +147,24 @@ impl App {
             .cloned()
     }
 
-    /// The box a picture fills in a pane `cols` by `rows` cells - rano's box for the width, narrowed
-    /// to the height, the shape kept to within a cell. A picture smaller than the pane fills the box
-    /// too: a cell's size in pixels is not a number this head has, so there is no native size to keep.
+    /// The box a picture fills in a pane `cols` by `rows` cells: the PANE's width at the picture's
+    /// shape, narrowed to the pane's height when the shape is taller than that. Not `image_box`'s
+    /// width, which is the thumbnail's own rule (half the frame, never over 80 columns): a viewer
+    /// cut at that box draws the picture at the size the conversation already showed it. A picture
+    /// smaller than the pane fills the box too - a cell's size in pixels is not a number this head
+    /// has, so there is no native size to keep.
     pub(crate) fn picture_cells(
         px: (Option<u32>, Option<u32>),
         cols: usize,
         rows: usize,
     ) -> (u32, u32) {
-        use rano::term::graphics::{IMAGE_MAX_ROWS, image_box, image_cells};
+        use rano::term::graphics::{IMAGE_MAX_ROWS, image_cells};
+        // rano names a diacritic per row and the table has thirty: that is the protocol's ceiling.
         let (cols, rows) = (cols as u32, (rows as u32).min(IMAGE_MAX_ROWS));
         if cols == 0 || rows == 0 {
             return (0, 0);
         }
-        // Four fifths of the width: `image_box` halves what it is given, so it is handed the width a
-        // box of 4/5 would have been cut at - and it is never left wider than the pane.
-        let box_cols = image_box(cols as usize * 8 / 5).min(cols);
-        let (c, r) = image_cells(px.0, px.1, box_cols);
+        let (c, r) = image_cells(px.0, px.1, cols);
         if r <= rows {
             return (c, r);
         }
@@ -178,7 +179,7 @@ impl App {
         .clamp(1, c as u64) as u32;
         let r = match (w, h) {
             (Some(w), Some(h)) => (c as u64 * h as u64).div_ceil(2 * w as u64),
-            _ => (c as u64 * r as u64).div_ceil(box_cols as u64),
+            _ => (c as u64 * r as u64).div_ceil(cols as u64),
         } as u32;
         (c, r.min(rows))
     }

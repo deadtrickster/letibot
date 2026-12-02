@@ -12,10 +12,11 @@ const PLACEHOLDER: char = '\u{10EEEE}';
 /// box is cut from the shape (`rano::term::graphics::image_cells`), and the fixture stays small.
 const SCREENSHOT: (u32, u32) = (320, 200);
 
-/// The operator's row as the daemon stores it: their words with the chip in them, and the picture
-/// beside them as an `Image` part. The row's id is this file's own: the registry the renderer reads
-/// a row's picture from is one map for the whole process, so two tests naming a row alike mix them.
-fn a_prompt_with_a_picture() -> App {
+/// The operator's row as the daemon stores it, under `item_id`, holding `png`: their words with the
+/// chip in them, and the picture beside them as an `Image` part. The id is the caller's because the
+/// registry the renderer reads a row's picture from is one map for the whole process: two tests
+/// naming a row alike mix their pictures.
+fn a_prompt_with_picture(item_id: &str, png: Vec<u8>) -> App {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -24,12 +25,12 @@ fn a_prompt_with_a_picture() -> App {
     ));
     a.apply(ServerFrame::Event(env(
         1,
-        testing::appended("viewer.0", "user"),
+        testing::appended(item_id, "user"),
     )));
     a.apply(ServerFrame::Event(env(
         2,
         SessionEvent::TranscriptContent {
-            item_id: "viewer.0".into(),
+            item_id: item_id.into(),
             item: Box::new(TranscriptItem::User {
                 speaker: letibot_transcript::Speaker::Operator,
                 parts: vec![
@@ -40,10 +41,7 @@ fn a_prompt_with_a_picture() -> App {
                         media_type: "image/png".into(),
                         data_ref: format!(
                             "data:image/png;base64,{}",
-                            letibot_transcript::media::encode_base64(&png_header(
-                                SCREENSHOT.0,
-                                SCREENSHOT.1,
-                            ))
+                            letibot_transcript::media::encode_base64(&png)
                         ),
                     },
                 ],
@@ -53,14 +51,29 @@ fn a_prompt_with_a_picture() -> App {
     a
 }
 
+fn a_prompt_with_a_picture() -> App {
+    a_prompt_with_picture("viewer.0", png_header(SCREENSHOT.0, SCREENSHOT.1))
+}
+
 /// A terminal that draws pictures, its frame drawn and the thumbnail's upload taken: the state
 /// the operator clicks from.
-fn a_kitty_terminal_with_the_screenshot(w: usize, h: usize) -> App {
-    let mut a = a_prompt_with_a_picture();
+fn a_kitty_terminal(item_id: &str, png: Vec<u8>, w: usize, h: usize) -> App {
+    let mut a = a_prompt_with_picture(item_id, png);
     a.set_proto(rano::term::Proto::Kitty);
     let _ = a.screen(w, h);
     let _ = a.take_image_uploads();
     a
+}
+
+fn a_kitty_terminal_with_the_screenshot(w: usize, h: usize) -> App {
+    a_kitty_terminal("viewer.0", png_header(SCREENSHOT.0, SCREENSHOT.1), w, h)
+}
+
+/// The operators own frame, 3726×812, as the bytes a fixture can afford: its IHDR and no pixels.
+/// `testing::png` stores pixels uncompressed, so the real one is 12 MB, and a picture that size is
+/// a row this head lets go - the box is cut from the header alone, which is what is under test.
+fn the_operators_screenshot() -> Vec<u8> {
+    letibot_transcript::testing::png_header_only(3726, 812)
 }
 
 /// The rows the screen draws a picture's placeholders on, top to bottom.
@@ -138,6 +151,21 @@ fn drawn_columns(screen: &[String]) -> usize {
         .unwrap_or(0)
 }
 
+/// Where a picture is DRAWN on a frame, read off its own placeholders: the screen row and column of
+/// the first one, and the box it fills. The rows carry the placeholder id's truecolor, so the
+/// columns are counted on the cells and not on the bytes.
+fn drawn_box(screen: &[String]) -> Option<(usize, usize, usize, usize)> {
+    let (row, line) = screen
+        .iter()
+        .enumerate()
+        .find(|(_, l)| l.contains(PLACEHOLDER))?;
+    let cells = crate::app::keyhints::cells(line);
+    let col = cells.iter().position(|c| *c == PLACEHOLDER)?;
+    let cols = cells.iter().filter(|c| **c == PLACEHOLDER).count();
+    let rows = screen.iter().filter(|l| l.contains(PLACEHOLDER)).count();
+    Some((row, col, cols, rows))
+}
+
 /// Whether a box of `cols` by `rows` cells keeps a `w` by `h` picture's shape to within a cell: a
 /// cell is twice as tall as it is wide, so `cols` stands to `2·rows` as `w` stands to `h`.
 fn keeps_shape(cols: usize, rows: usize, w: u32, h: u32) -> bool {
@@ -203,18 +231,150 @@ fn a_pane_narrower_than_the_floor_is_the_box() {
     );
 }
 
-/// The fit on its own numbers: rano's box while the height has room, as many columns as the height
-/// leaves once it has not, the pane over rano's twenty-column floor, and rano's guess for a picture
-/// whose header gave no size.
+/// The fit on its own numbers: the pane's width at the picture's shape, as many columns as the
+/// pane's height leaves once the shape is taller than that, a pane narrower than the box, and
+/// rano's guess for a picture whose header gave no size.
 #[test]
-fn picture_cells_is_ranos_box_narrowed_to_the_pane() {
+fn picture_cells_is_the_panes_box_and_not_the_thumbnails() {
     let shot = (Some(320), Some(200));
-    assert_eq!(App::picture_cells(shot, 92, 30), (73, 23));
+    // 92 columns and 30 rows: the pane's width, and the 29 rows 16:10 takes at it. The thumbnail's
+    // own box at the same frame is rano's 46 - half of it - so the two are not one number.
+    assert_eq!(App::picture_cells(shot, 92, 30), (92, 29));
     assert_eq!(App::picture_cells(shot, 92, 18), (57, 18));
     assert_eq!(App::picture_cells(shot, 18, 30), (18, 6));
     assert_eq!(App::picture_cells(shot, 92, 0), (0, 0));
-    assert_eq!(App::picture_cells((None, None), 92, 30), (73, 21));
+    // A header with no size: rano's ten columns to three rows, over the pane.
+    assert_eq!(App::picture_cells((None, None), 92, 30), (92, 27));
     assert_eq!(App::picture_cells((None, None), 92, 6), (20, 6));
+}
+
+/// The operator's own picture, 3726×812, in a pane wider than the eighty columns `image_box` cuts a
+/// thumbnail at: the viewer draws the PANE's box - the width it has and the rows the shape takes at
+/// it - and not the thumbnail's, which is what it drew (an 80×9 box in the corner of a 180-column
+/// pane, the size the conversation already showed the picture).
+#[test]
+fn a_wide_panes_viewer_fills_it_instead_of_the_thumbnails_box() {
+    let (w, h) = (180, 50);
+    let shot = (3726, 812);
+    let mut a = a_kitty_terminal("viewer.wide", the_operators_screenshot(), w, h);
+    let screen = click_the_thumbnail(&mut a, w, h);
+    let (pane_cols, pane_rows) = pane(&screen);
+    let told = words(&mut a);
+    // At the thumbnail's own box nothing is placed: that is the box the terminal already holds, and
+    // a viewer that computes it says nothing and leaves the picture the size it was.
+    let (cols, rows) =
+        placed(&told).unwrap_or_else(|| panic!("the viewer placed no box of its own: {told:?}"));
+    assert_eq!(
+        (cols as u32, rows as u32),
+        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows),
+        "the viewer placed a box the fit did not compute"
+    );
+    assert_eq!(cols, pane_cols, "the viewer left the pane's width unused");
+    assert!(
+        rows <= pane_rows,
+        "the picture was placed {cols}×{rows} in a pane {pane_cols}×{pane_rows}"
+    );
+    assert!(
+        keeps_shape(cols, rows, shot.0, shot.1),
+        "{cols}×{rows} cells is not a {}×{} picture's shape",
+        shot.0,
+        shot.1
+    );
+    // What the frame DREW is that box, not a smaller one inside it.
+    let (_, _, drawn_cols, drawn) = drawn_box(&screen).expect("no picture on the frame");
+    assert_eq!(
+        (drawn_cols, drawn),
+        (cols, rows),
+        "the rows draw {drawn_cols}×{drawn} placeholders for a {cols}×{rows} placement"
+    );
+    // And not the thumbnail's box, which is the box this viewer used to draw.
+    let (_, tcols, trows, _) = crate::ui::render::user_picture_box("viewer.wide", 1, a.cfg.width)
+        .expect("the row's picture is registered");
+    assert_ne!(
+        (cols, rows),
+        (tcols as usize, trows as usize),
+        "the viewer drew the thumbnail's own box ({tcols}×{trows}), not the pane's"
+    );
+}
+
+/// A picture whose pixels are SMALLER than the pane's cells still fills the box: a cell's size in
+/// pixels is not a number this head has, so opening a picture is seeing it as large as the pane
+/// holds, not at the card's span it came from.
+#[test]
+fn a_small_pictures_viewer_fills_the_box_and_not_the_cards_span() {
+    let (w, h) = (180, 50);
+    let shot = (400, 100);
+    let mut a = a_kitty_terminal("viewer.small", png_header(shot.0, shot.1), w, h);
+    let screen = click_the_thumbnail(&mut a, w, h);
+    let (pane_cols, pane_rows) = pane(&screen);
+    let told = words(&mut a);
+    let (cols, rows) =
+        placed(&told).unwrap_or_else(|| panic!("the viewer placed no box of its own: {told:?}"));
+    assert_eq!(
+        (cols as u32, rows as u32),
+        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows),
+        "the viewer placed a box the fit did not compute"
+    );
+    assert_eq!(
+        cols, pane_cols,
+        "a small picture did not fill the pane's width"
+    );
+    let (_, _, drawn_cols, drawn) = drawn_box(&screen).expect("no picture on the frame");
+    assert_eq!((drawn_cols, drawn), (cols, rows));
+    let (_, tcols, trows, _) = crate::ui::render::user_picture_box("viewer.small", 1, a.cfg.width)
+        .expect("the row's picture is registered");
+    assert!(
+        cols > tcols as usize && rows > trows as usize,
+        "the viewer is {cols}×{rows} where the card's own box is {tcols}×{trows}"
+    );
+}
+
+/// The viewer's origin is the viewer's: the picture's first placeholder is the popup's first body
+/// row and two cells in from its left edge, never the card's row and column in the conversation it
+/// was opened from.
+#[test]
+fn the_viewers_picture_stands_at_the_viewers_origin_and_not_the_cards() {
+    let (w, h) = (180, 50);
+    let mut a = a_kitty_terminal("viewer.origin", the_operators_screenshot(), w, h);
+    let card = a.screen(w, h);
+    assert!(
+        drawn_box(&card).is_some(),
+        "no thumbnail to open:\n{}",
+        card.join("\n")
+    );
+    let screen = click_the_thumbnail(&mut a, w, h);
+    let top = screen
+        .iter()
+        .position(|l| l.contains('╭'))
+        .expect("the popup's top edge");
+    let bottom = top
+        + screen[top..]
+            .iter()
+            .position(|l| l.contains('╰'))
+            .expect("the popup's bottom edge");
+    let left = crate::app::keyhints::cells(&screen[top])
+        .iter()
+        .position(|c| *c == '╭')
+        .expect("the popup's left edge");
+    let (row, col, _, rows) = drawn_box(&screen).expect("no picture on the frame");
+    assert_eq!(
+        (row, col),
+        (top + 1, left + 2),
+        "the picture stands at {row},{col}: not the viewer's first body row ({}) two cells in ({})",
+        top + 1,
+        left + 2
+    );
+    // One picture on the frame and not two: the conversation under the viewer is not drawn, so the
+    // card the picture was opened from is not a block of placeholders of its own.
+    let blocks = thumbnail_rows(&screen)
+        .windows(2)
+        .filter(|w| w[1] != w[0] + 1)
+        .count();
+    assert_eq!(blocks, 0, "a second picture is on the frame");
+    assert!(
+        row + rows <= bottom,
+        "the picture runs past the viewer's bottom edge: {row}+{rows} in a popup ending {bottom}"
+    );
 }
 
 /// The fit follows the pane. A shorter terminal under an open viewer fits the picture again: laid
