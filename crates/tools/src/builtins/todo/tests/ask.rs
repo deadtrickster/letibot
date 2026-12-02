@@ -143,6 +143,12 @@ fn a_refused_ask_writes_nothing_and_says_why() {
         let said = format!("{:?} {}", r.outcome, r.payload);
         assert!(said.contains(why), "{entry}: {said}");
         assert!(said.contains("`ask`"), "the shape is shown too: {said}");
+        // And the half that did NOT happen is said, since a `wait_on` alone moves no row at all:
+        // the sentence must not let the model believe a row of its own was waiting.
+        assert!(
+            said.contains("Nothing was written and the ask was not made"),
+            "{entry}: {said}"
+        );
         assert!(
             board.snapshot()[0].needs.is_empty(),
             "{entry} wrote an edge"
@@ -161,6 +167,165 @@ fn a_refused_ask_writes_nothing_and_says_why() {
             "{entry} wrote an edge"
         );
     }
+}
+
+/// THE ROW IS WRITTEN FIRST, AND THE ROOM IS ASKED SECOND - the order this tool chose, measured
+/// rather than claimed: the fake room snapshots the board as it answers, so what it sees is what a
+/// reader of the board had at that instant. It is the call the operator reported - a row marked in
+/// progress and the wait it is in progress for, in one `todo_write` - with one half of the wait in
+/// a room.
+///
+/// The cost is stated too: such a call bumps the version TWICE, once for the rows and once for the
+/// ask's edge, and both bumps are inside the one call, so the version-gated whole-board flush
+/// still writes and announces one board.
+#[test]
+fn the_row_is_written_before_the_room_is_asked() {
+    let board = Arc::new(TodoBoard::new(Vec::new()));
+    let (tool, room) = ask_tool(board.clone());
+    let before = board.version();
+    let r = invoke(
+        &tool,
+        &json!({
+            "todos": [{"content": ROW, "status": "in_progress"}],
+            "wait_on": [{"content": ROW, "ask": {"session": "lab2x1/s-seren", "room": "host", "question": QUESTION}}]
+        }),
+    );
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
+    let seen = room.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "one ask, one reading: {seen:?}");
+    let then = &seen[0];
+    assert_eq!(
+        then.len(),
+        1,
+        "the row existed when the room was asked: {then:?}"
+    );
+    assert_eq!(
+        then[0].status,
+        TodoStatus::InProgress,
+        "the row's status was on the board BEFORE the question was posted: {then:?}"
+    );
+    assert!(
+        then[0].needs.is_empty(),
+        "and the ask's edge is not on it yet - the id is the room's: {then:?}"
+    );
+    // Afterwards the edge is on, and the two writes are one call's.
+    assert_eq!(board.snapshot()[0].needs, vec![asked(4211)]);
+    assert_eq!(
+        board.version(),
+        before + 2,
+        "two writes inside one call: the rows, then the ask's edge - and one flush, so one board"
+    );
+}
+
+/// The failure a call pays for that order: a room that refuses leaves the row WRITTEN and the ask
+/// not made, and the sentence says which half is which. The alternative - ask first - left a
+/// question standing in the room for a row the board then refused, which is a peer nagged about
+/// something no row of this session will ever settle.
+#[test]
+fn a_refused_ask_leaves_the_row_written_and_the_ask_not_and_says_so() {
+    let board = Arc::new(TodoBoard::new(vec![item(ROW, TodoStatus::Pending)]));
+    let (tool, _room) = ask_tool(board.clone());
+    let before = board.version();
+    let r = invoke(
+        &tool,
+        &json!({
+            "todos": [{"content": ROW, "status": "in_progress"}],
+            "wait_on": [{"content": ROW, "ask": {"session": "this session", "question": QUESTION}}]
+        }),
+    );
+    assert_ne!(r.outcome, ToolOutcome::Ok, "a refused ask was accepted");
+    let said = format!("{:?} {}", r.outcome, r.payload);
+    // The row: written. The board is not rolled back, and it is not left silently wrong either.
+    let row = &board.snapshot()[0];
+    assert_eq!(
+        row.status,
+        TodoStatus::InProgress,
+        "the row was written first, so it stands: {said}"
+    );
+    assert!(row.needs.is_empty(), "and no edge was made: {said}");
+    assert_eq!(
+        board.version(),
+        before + 1,
+        "one write happened (the rows) and no second one"
+    );
+    assert!(said.contains("Your rows WERE written"), "{said}");
+    assert!(said.contains("the ask was not"), "{said}");
+    assert!(
+        said.contains("you cannot wait on your own answer"),
+        "the room's own sentence is there: {said}"
+    );
+    assert!(
+        said.contains("waits on nothing"),
+        "and what the row now is, said rather than left to be guessed: {said}"
+    );
+}
+
+/// A call that carries TWO asks, where the room takes the first and refuses the second: the one it
+/// took is on its row and standing in the room, so the failure names it - a question a peer may be
+/// nagged about must never be something the model has to discover from a row.
+#[test]
+fn a_call_that_loses_its_second_ask_says_the_first_one_stands() {
+    const OTHER: &str = "wire the socket";
+    let board = Arc::new(TodoBoard::new(vec![
+        item(ROW, TodoStatus::Pending),
+        item(OTHER, TodoStatus::Pending),
+    ]));
+    let (tool, room) = ask_tool(board.clone());
+    let r = waits(
+        &tool,
+        json!([
+            {"content": ROW, "ask": {"session": "lab2x1/s-seren", "question": QUESTION}},
+            {"content": OTHER, "ask": {"session": "nobody", "question": QUESTION}}
+        ]),
+    );
+    assert_ne!(r.outcome, ToolOutcome::Ok, "a refused ask was accepted");
+    let said = format!("{:?} {}", r.outcome, r.payload);
+    assert!(
+        said.contains("`nobody` is not a top-level session on this host"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "The wait(s) this call DID take are on their rows and stand: `{ROW}`"
+        )),
+        "the ask it DID take is named: {said}"
+    );
+    assert_eq!(
+        room.asked.lock().unwrap().len(),
+        2,
+        "both questions were put to the room, and the room refused the second"
+    );
+    // Neither row carries an edge: the call's edge write is one write, and it never happened.
+    assert!(
+        board.snapshot().iter().all(|t| t.needs.is_empty()),
+        "{:?}",
+        board.snapshot()
+    );
+}
+
+/// A call that names no `todos` and only asks: the row is still LISTED in the reply, as `wait_on`
+/// alone always has - its edge was attached in the call's second write, and a row that is only
+/// counted away as "waiting on something" is a row the model cannot check.
+#[test]
+fn an_ask_only_write_lists_the_row_it_put_the_question_on() {
+    let board = Arc::new(TodoBoard::new(vec![item(ROW, TodoStatus::InProgress)]));
+    let (tool, _room) = ask_tool(board.clone());
+    let r = invoke(
+        &tool,
+        &json!({"wait_on": [{"content": ROW, "ask": {"session": "lab2x1/s-seren", "room": "host", "question": QUESTION}}]}),
+    );
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
+    assert!(
+        r.payload.contains(ROW),
+        "the row the question was put on is listed: {}",
+        r.payload
+    );
+    assert!(
+        !r.payload.contains("not listed"),
+        "and it is not folded into the not-listed count: {}",
+        r.payload
+    );
+    assert_eq!(board.snapshot()[0].needs, vec![asked(4211)]);
 }
 
 /// A runtime with no room refuses an ask by name rather than not asking: a wait nothing will end

@@ -256,63 +256,8 @@ impl TodoBoard {
         // NOTHING.
         let mut resolved: Vec<(bool, usize, &Wait)> = Vec::with_capacity(plan.len());
         for (asked, wait) in plan {
-            let want = asked.trim();
-            let hits = |half: &[TodoItem]| -> Vec<usize> {
-                half.iter()
-                    .enumerate()
-                    .filter(|(_, t)| t.content.trim() == want)
-                    .map(|(i, _)| i)
-                    .collect()
-            };
-            let (mine, theirs) = (hits(model), hits(operator));
-            match (mine.as_slice(), theirs.as_slice()) {
-                ([one], []) => resolved.push((true, *one, wait)),
-                ([], [one]) => resolved.push((false, *one, wait)),
-                ([], []) => {
-                    // Say WHY a row that is on the board is not reachable, when it is: a
-                    // parent's or the queue's row is there, and *no such row* about it would send
-                    // the model hunting for words it already quoted right.
-                    let elsewhere = |half: &Mutex<Vec<TodoItem>>| {
-                        half.lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .iter()
-                            .any(|t| t.content.trim() == want)
-                    };
-                    if elsewhere(&self.parent) {
-                        return Err(format!(
-                            "`{want}` is a row your PARENT wrote, and its edges are the parent's: it restates them on its next write, so a wait put on it here would vanish under you. Say in your reply what it is waiting on."
-                        ));
-                    }
-                    if elsewhere(&self.queue) {
-                        return Err(format!(
-                            "`{want}` is the merge queue's row, written from the store on every pass — nothing on this board can make it wait."
-                        ));
-                    }
-                    let have: Vec<String> = model
-                        .iter()
-                        .chain(operator.iter())
-                        .map(|t| format!("`{}`", t.content.trim()))
-                        .collect();
-                    return Err(if have.is_empty() {
-                        format!(
-                            "no row says `{want}` — the board has no rows of yours or the operator's at all."
-                        )
-                    } else {
-                        format!(
-                            "no row of yours or the operator's says `{want}`. The rows are: {}",
-                            have.join(", ")
-                        )
-                    });
-                }
-                _ => {
-                    return Err(format!(
-                        "`{want}` is {} rows — {} of yours and {} of the operator's — so which one waits is not something this can know. Quote the one you mean exactly.",
-                        mine.len() + theirs.len(),
-                        mine.len(),
-                        theirs.len()
-                    ));
-                }
-            }
+            let (is_mine, at) = self.resolve_wait_row(model, operator, asked.trim())?;
+            resolved.push((is_mine, at, wait));
         }
         // A question the operator already answered on this row is not asked again. Checked
         // before anything moves, for the all-or-nothing rule above: the answer is quoted back, so
@@ -407,6 +352,84 @@ impl TodoBoard {
             }
         }
         Ok((mine_moved, theirs_moved))
+    }
+
+    /// Which row of the two halves a wait's quote names, and on which half: exactly one row is the
+    /// answer, none is refused with the rows the board does hold, and two are refused with both
+    /// counts. One rule, because [`TodoBoard::wait_lands`] has to answer before a question is asked
+    /// in a room and [`TodoBoard::write`] has to answer before an edge is written.
+    fn resolve_wait_row(
+        &self,
+        model: &[TodoItem],
+        operator: &[TodoItem],
+        want: &str,
+    ) -> Result<(bool, usize), String> {
+        let hits = |half: &[TodoItem]| -> Vec<usize> {
+            half.iter()
+                .enumerate()
+                .filter(|(_, t)| t.content.trim() == want)
+                .map(|(i, _)| i)
+                .collect()
+        };
+        let (mine, theirs) = (hits(model), hits(operator));
+        match (mine.as_slice(), theirs.as_slice()) {
+            ([one], []) => Ok((true, *one)),
+            ([], [one]) => Ok((false, *one)),
+            ([], []) => {
+                // Say WHY a row that is on the board is not reachable, when it is: a parent's or the
+                // queue's row is there, and *no such row* about it would send the model hunting for
+                // words it already quoted right.
+                let elsewhere = |half: &Mutex<Vec<TodoItem>>| {
+                    half.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .any(|t| t.content.trim() == want)
+                };
+                if elsewhere(&self.parent) {
+                    return Err(format!(
+                        "`{want}` is a row your PARENT wrote, and its edges are the parent's: it restates them on its next write, so a wait put on it here would vanish under you. Say in your reply what it is waiting on."
+                    ));
+                }
+                if elsewhere(&self.queue) {
+                    return Err(format!(
+                        "`{want}` is the merge queue's row, written from the store on every pass — nothing on this board can make it wait."
+                    ));
+                }
+                let have: Vec<String> = model
+                    .iter()
+                    .chain(operator.iter())
+                    .map(|t| format!("`{}`", t.content.trim()))
+                    .collect();
+                Err(if have.is_empty() {
+                    format!(
+                        "no row says `{want}` — the board has no rows of yours or the operator's at all."
+                    )
+                } else {
+                    format!(
+                        "no row of yours or the operator's says `{want}`. The rows are: {}",
+                        have.join(", ")
+                    )
+                })
+            }
+            _ => Err(format!(
+                "`{want}` is {} rows — {} of yours and {} of the operator's — so which one waits is not something this can know. Quote the one you mean exactly.",
+                mine.len() + theirs.len(),
+                mine.len(),
+                theirs.len()
+            )),
+        }
+    }
+
+    /// Whether a wait would land on exactly one row of the board as it stands, in the words the
+    /// write itself would refuse with. Asked BEFORE a question goes to a room, so that a call naming
+    /// a row that is not there - or two that answer to it - is refused while nothing has been posted
+    /// and nothing of the call has to be taken back.
+    pub fn wait_lands(&self, content: &str) -> Result<(), String> {
+        // The same lock order `write` takes, or the two would deadlock against each other.
+        let model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
+        let operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
+        self.resolve_wait_row(&model, &operator, content.trim())
+            .map(|_| ())
     }
 
     /// The operator's half alone, for a caller that needs to tell the two apart.
@@ -1175,12 +1198,35 @@ pub enum Wait {
     Detach,
 }
 
-/// One `wait_on` argument, parsed and checked but not yet written: the edges, and the two lists of
-/// things the reply has to say about them.
+/// One `wait_on` argument, parsed and checked but not yet written: the edges, the asks the ROOM has
+/// not been given yet, and the two lists of things the reply has to say about them.
 pub struct Waits {
     pub plan: Vec<(String, Wait)>,
+    /// The asks this call makes - the only part of a `wait_on` that leaves this session, and the
+    /// reason [`TodoWriteTool::post_asks`] runs AFTER the board write rather than inside the parse.
+    pub pending: Vec<PendingAsk>,
     pub steered: Vec<String>,
     pub room_said: Vec<String>,
+}
+
+/// A question this call asks another session, resolved to the row it goes on but not yet asked: the
+/// room's id is what the edge records, and an id is only had by asking, so the edge cannot ride the
+/// board write that carries the call's rows and states. See [`TodoWriteTool::post_asks`].
+pub struct PendingAsk {
+    /// The row the edge goes on, as the call quoted it.
+    pub content: String,
+    /// The seat asked, by the id the room resolves.
+    pub of: String,
+    /// The room the call named, if it named one; the room chooses otherwise, as `say` does.
+    pub room: Option<String>,
+    /// The question, in the model's own words.
+    pub question: String,
+    /// An `external` that names a room seat becomes this ask, and the reply says so: the prefix of
+    /// that sentence, the room's id and room appended when the ask is made.
+    pub because: Option<String>,
+    /// And what the row waits on if the room will not take it - an `external` degrades to the words
+    /// it was given, while a plain `ask` is the call's refusal.
+    pub or_external: Option<String>,
 }
 
 /// One `todo_write` call's whole demand on the board, as [`TodoBoard::write`] takes it: the rows it
@@ -3541,11 +3587,13 @@ impl TodoWriteTool {
                  row, mark it `completed` rather than leaving it out.",
             );
         }
-        // ONE WRITE for the whole call: the states, the list and the waits land together under one
-        // pair of locks and move the board's version once, so no reader sees a row in progress with
-        // the wait it is in progress for still missing - and a call whose wait cannot resolve moves
-        // no row either. See `TodoBoard::write`.
-        let moved = match self.board.write(&Changes {
+        // ONE WRITE for everything this session can settle on its own: the states, the list and the
+        // waits land together under one pair of locks and move the board's version once, so no
+        // reader sees a row in progress with the wait it is in progress for still missing - and a
+        // call whose wait cannot resolve moves no row either. The ASK's edge is the one part that
+        // cannot ride it (its id is the room's), and it is the second write below. See
+        // `TodoBoard::write` and `post_asks`.
+        let mut moved = match self.board.write(&Changes {
             list: Some(&rows),
             mine: &updates,
             theirs: &ops,
@@ -3561,6 +3609,25 @@ impl TodoWriteTool {
                 );
             }
         };
+        // AND THEN THE ROOM, if this call asked anything: the asks are the one part that leaves
+        // this session, and they go after the write so a row that lands is not left waiting on a
+        // question nobody asked, and a refused ask leaves nothing standing in the room. See
+        // `post_asks` on the order both ways round.
+        let mut attached = attached;
+        let wrote = moved.any();
+        let posted = match attached.as_mut() {
+            Some(a) if !a.pending.is_empty() => {
+                match self.post_asks(&a.pending, wrote, &mut a.room_said) {
+                    Ok(posted) => Some(posted),
+                    Err(inv) => return inv,
+                }
+            }
+            _ => None,
+        };
+        if let Some(posted) = posted {
+            moved.waits_mine += posted.waits_mine;
+            moved.waits_theirs += posted.waits_theirs;
+        }
         let (moved_mine, moved_theirs) = (moved.mine, moved.theirs);
         // What this call started with, so the reply can say which rows it did not remove - only
         // when `todos` was sent, since a call that names one row never said what the list is.
@@ -3579,9 +3646,11 @@ impl TodoWriteTool {
         let board = self.board.snapshot();
         let mut wrote: Vec<&str> = rows.iter().map(|(c, _, _)| c.as_str()).collect();
         // A row this call put a wait on is LISTED, not counted away as waiting: it is the row the
-        // model has to see, and the `wait_on`-alone reply has always drawn it.
+        // model has to see, and the `wait_on`-alone reply has always drawn it. The ask's row is one
+        // of them, and its edge is not on `plan` - the id is the room's - so it is named here.
         if let Some(attached) = &attached {
             wrote.extend(attached.plan.iter().map(|(c, _)| c.as_str()));
+            wrote.extend(attached.pending.iter().map(|a| a.content.as_str()));
         }
         let mut out = render_answer(&board, &wrote);
         if !updates.is_empty() {
@@ -3635,6 +3704,7 @@ impl TodoWriteTool {
         if let Some(attached) = &attached {
             out.push_str(&waits_said(
                 &attached.plan,
+                !attached.pending.is_empty(),
                 moved.waits_mine,
                 moved.waits_theirs,
                 &attached.steered,
@@ -3645,11 +3715,22 @@ impl TodoWriteTool {
     }
 }
 
+/// What an `external` wait turns out to be, before anything is asked in a room.
+enum Steered {
+    /// The wait as it stands, and the sentence the reply says about it.
+    Settled(Wait, String),
+    /// A seat the room knows: the ask is posted after the board write, and a room that refuses it
+    /// leaves the row waiting on the words the model gave.
+    Ask { of: String, because: String },
+}
+
 impl TodoWriteTool {
-    /// An `external` wait as it is written: one that names a seat on the roster becomes an ask of
-    /// it, one that names the operator becomes an operator question, and the rest stay external
-    /// with their quiet window starting now. The note says which, for the result.
-    fn steer_external(&self, what: &str, roster: &[(String, String)]) -> (Wait, String) {
+    /// An `external` wait as it is written, before anything is asked: one that names a seat on the
+    /// roster becomes an ask of it, one that names the operator becomes an operator question, and
+    /// the rest stay external with their quiet window starting now. The sentence says which, for the
+    /// result - and an ask is NOT made here, because the room is the call's one side effect and it
+    /// goes after the board write (see [`TodoWriteTool::post_asks`]).
+    fn steer_external(&self, what: &str, roster: &[(String, String)]) -> Steered {
         let external = || {
             Wait::On(TodoNeed::External {
                 what: what.to_string(),
@@ -3658,48 +3739,26 @@ impl TodoWriteTool {
         };
         match external_names(what, roster) {
             Some(Named::Seat { label, id }) => {
-                let Some(link) = &self.asks else {
-                    return (
+                if self.asks.is_none() {
+                    return Steered::Settled(
                         external(),
                         format!(
                             "the `external` names `{label}`, a room seat, but this session has no \
                              room to ask it in, so it stays external"
                         ),
                     );
-                };
+                }
                 // The ask carries the ID: the room refuses a label with the id it means, so an ask
                 // of the name would come back as a refusal instead of a wait.
-                match link.ask(&id, None, what) {
-                    Ok(made) => {
-                        let mut note = format!(
-                            "the `external` names `{label}`, a room seat letibot can track, so it \
-                             became an `ask` of `{id}` (ask #{} in `{}`), settled when they \
-                             answer",
-                            made.id, made.room
-                        );
-                        if let Some(said) = made.note {
-                            note.push_str(&format!(". {said}"));
-                        }
-                        (
-                            Wait::On(TodoNeed::Ask {
-                                ask: made.id,
-                                of: id,
-                                room: made.room,
-                                question: what.to_string(),
-                            }),
-                            note,
-                        )
-                    }
-                    Err(why) => (
-                        external(),
-                        format!(
-                            "the `external` names `{label}`, but the room would not take an ask \
-                             of it ({why}), so it stays external"
-                        ),
+                Steered::Ask {
+                    because: format!(
+                        "the `external` names `{label}`, a room seat letibot can track, so it \
+                         became an `ask` of `{id}`"
                     ),
+                    of: id,
                 }
             }
-            Some(Named::Operator) => (
+            Some(Named::Operator) => Steered::Settled(
                 Wait::On(TodoNeed::Operator {
                     question: what.to_string(),
                     options: STEERED_OPTIONS.iter().map(|o| o.to_string()).collect(),
@@ -3715,7 +3774,7 @@ impl TodoWriteTool {
                         .join(" and ")
                 ),
             ),
-            None => (
+            None => Steered::Settled(
                 external(),
                 format!(
                     "the wait stays `external`, quiet for {}",
@@ -3725,11 +3784,14 @@ impl TodoWriteTool {
         }
     }
 
-    /// The `wait_on` argument, parsed and checked against the world but NOT applied: the edges, and
-    /// the two lists of things to say about them (the `external`s that were steered, and what the
-    /// room said about the `ask`s it took). Parsing apart from writing is what lets one call carry a
-    /// row's status and its wait in one transaction - the edges are resolved here, and land
-    /// [`TodoBoard::write`]'s one write with the status.
+    /// The `wait_on` argument, parsed and checked against the world but NOT applied: the edges, the
+    /// asks the room has not been given yet, and the two lists of things to say about them (the
+    /// `external`s that were steered, and what the room said about the `ask`s it took). Parsing apart
+    /// from writing is what lets one call carry a row's status and its wait in one transaction - the
+    /// edges are resolved here, and land [`TodoBoard::write`]'s one write with the status - and is
+    /// also why an `ask` is only COLLECTED here: the room is a side effect, and it is posted by
+    /// [`TodoWriteTool::post_asks`] once the board holds the call (see that fn for the order and
+    /// why).
     #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
     fn parse_waits(&self, v: &Value, jobs: Option<&dyn JobTable>) -> Result<Waits, Invocation> {
         let refused = |what: String, why: String| {
@@ -3756,9 +3818,11 @@ impl TodoWriteTool {
             return refused("`wait_on` is empty".into(), shape());
         }
         let mut plan: Vec<(String, Wait)> = Vec::with_capacity(list.len());
-        // What the room said about the asks it took - *"not connected now"* - said to the model in
-        // this call, because the grace it starts is a thing the model has to know about.
-        let mut room_said: Vec<String> = Vec::new();
+        // The asks this call makes: collected here and POSTED after the board write, because the
+        // room is the call's one side effect and the row has to be durable first.
+        let mut pending: Vec<PendingAsk> = Vec::new();
+        // What the room says about the asks it took is collected by `post_asks`, after the write.
+        let room_said: Vec<String> = Vec::new();
         // What each `external` became, said back so the model knows which wait its row carries.
         let mut steered: Vec<String> = Vec::new();
         let mut roster: Option<Vec<(String, String)>> = None;
@@ -3828,9 +3892,25 @@ impl TodoWriteTool {
                         let roster = roster.get_or_insert_with(|| {
                             self.asks.as_ref().map(|l| l.roster()).unwrap_or_default()
                         });
-                        let (wait, note) = self.steer_external(what, roster);
-                        steered.push(format!("`{}`: {note}", content.trim()));
-                        wait
+                        match self.steer_external(what, roster) {
+                            Steered::Settled(wait, note) => {
+                                steered.push(format!("`{}`: {note}", content.trim()));
+                                wait
+                            }
+                            // A seat the room knows: what the row waits on is the ask's to say, so
+                            // the edge goes on with the id the room hands back - after the write.
+                            Steered::Ask { of, because } => {
+                                pending.push(PendingAsk {
+                                    content: content.to_string(),
+                                    of,
+                                    room: None,
+                                    question: what.to_string(),
+                                    because: Some(because),
+                                    or_external: Some(what.to_string()),
+                                });
+                                continue;
+                            }
+                        }
                     }
                     _ => {
                         return refused(
@@ -3978,7 +4058,7 @@ impl TodoWriteTool {
                         .and_then(|r| r.as_str())
                         .map(str::trim)
                         .filter(|r| !r.is_empty());
-                    let Some(link) = &self.asks else {
+                    if self.asks.is_none() {
                         return refused(
                             format!("`{of}` cannot be asked anything: this session has no room"),
                             "the todo tool was seated without a room link, so nothing in this \
@@ -3986,24 +4066,20 @@ impl TodoWriteTool {
                              answer needs no room — `\"operator\": {…}` asks them."
                                 .into(),
                         );
-                    };
-                    match link.ask(of, room, question) {
-                        Ok(made) => {
-                            room_said.extend(made.note);
-                            Wait::On(TodoNeed::Ask {
-                                ask: made.id,
-                                of: of.to_string(),
-                                room: made.room,
-                                question: question.to_string(),
-                            })
-                        }
-                        Err(why) => {
-                            return refused(
-                                format!("`{of}` cannot be asked that: {why}"),
-                                ASK_SHAPE.into(),
-                            );
-                        }
                     }
+                    // COLLECTED, not asked: the question is posted by `post_asks` once the board
+                    // holds this call, so a row that cannot be written leaves nothing standing in
+                    // the room and a row that is written is not left waiting on a question nobody
+                    // asked. Nothing about the ask's shape is decided by the room here.
+                    pending.push(PendingAsk {
+                        content: content.to_string(),
+                        of: of.to_string(),
+                        room: room.map(str::to_string),
+                        question: question.to_string(),
+                        because: None,
+                        or_external: None,
+                    });
+                    continue;
                 }
                 "job" => {
                     let Some(asked) = obj.get("job").and_then(|j| j.as_str()) else {
@@ -4074,21 +4150,199 @@ impl TodoWriteTool {
         }
         Ok(Waits {
             plan,
+            pending,
             steered,
             room_said,
         })
+    }
+
+    /// The asks a call carries, posted AFTER the board write - the order this fn exists to state.
+    ///
+    /// The two orders are not the same, and this one is chosen: the board write (the rows, the
+    /// states, every wait that needs no room) lands and announces FIRST, and only then is the room
+    /// asked. The other order - ask, then write - is what this tool used to do, and the window it
+    /// leaves is the worse of the two: a reader of the ROOM saw a question from a session whose row
+    /// did not carry it yet, and an ask posted for a call the board then refused stayed standing, a
+    /// question the peer is nagged about that no row of this session will ever settle or withdraw.
+    ///
+    /// What it costs is said in the failure, never implied: a room that refuses leaves the row
+    /// written and the ask not made, and the sentence names both halves (`wrote` says whether the
+    /// board write before this moved anything, so a `wait_on` alone can say that too). A crash
+    /// between the two leaves the same thing - the row, and no question - which is the state the
+    /// model can see and re-send, where the old order's crash left a question in the room and no row.
+    ///
+    /// The window this order leaves is a reader of the BOARD between the two writes, which sees the
+    /// call's rows without the ask's edge for the length of a room call. That is the half that
+    /// landed - the half the model can act on and re-send - where the other order's window was in
+    /// the ROOM, where a peer is nagged about a question no row of this session will settle. Both
+    /// bumps are inside this one call, and the flush that publishes is version-gated and
+    /// whole-board, so a store reader and a head still see one board.
+    #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+    fn post_asks(
+        &self,
+        pending: &[PendingAsk],
+        wrote: bool,
+        room_said: &mut Vec<String>,
+    ) -> Result<Moved, Invocation> {
+        if pending.is_empty() {
+            return Ok(Moved::default());
+        }
+        let link = self
+            .asks
+            .as_ref()
+            .expect("parse_waits refused an ask without a room");
+        // EVERY quote is read before ANY question is posted: a quote that names no row (or two) is
+        // refused while nothing has been asked, so the room is never left holding a question for a
+        // row that cannot carry the edge, and "the ask was not made" is true of them all.
+        for ask in pending {
+            if let Err(why) = self.board.wait_lands(&ask.content) {
+                return Err(self.ask_failed(ask, wrote, false, &[], &why));
+            }
+        }
+        let mut edges: Vec<(String, Wait)> = Vec::with_capacity(pending.len());
+        for ask in pending {
+            match link.ask(&ask.of, ask.room.as_deref(), &ask.question) {
+                Ok(made) => {
+                    if let Some(because) = &ask.because {
+                        let mut note = format!(
+                            "{because} (ask #{} in `{}`), settled when they answer",
+                            made.id, made.room
+                        );
+                        if let Some(said) = made.note {
+                            note.push_str(&format!(". {said}"));
+                        }
+                        room_said.push(note);
+                    } else {
+                        room_said.extend(made.note.clone());
+                    }
+                    edges.push((
+                        ask.content.clone(),
+                        Wait::On(TodoNeed::Ask {
+                            ask: made.id,
+                            of: ask.of.clone(),
+                            room: made.room,
+                            question: ask.question.clone(),
+                        }),
+                    ));
+                }
+                // An `external` that named a seat degrades to the words it was given - the wait
+                // the model wrote before this change, and one that keeps the row quiet for its
+                // window - while a plain `ask` is this call's refusal.
+                Err(why) => match &ask.or_external {
+                    Some(what) => {
+                        room_said.push(format!(
+                            "the `external` names `{}`, but the room would not take an ask of it \
+                             ({why}), so it stays external",
+                            ask.of
+                        ));
+                        edges.push((
+                            ask.content.clone(),
+                            Wait::On(TodoNeed::External {
+                                what: what.clone(),
+                                since_ms: Some(RunningJobs::none().now_ms()),
+                            }),
+                        ));
+                    }
+                    None => {
+                        return Err(self.ask_failed(
+                            ask,
+                            wrote,
+                            false,
+                            &edges,
+                            &format!("`{}` cannot be asked that: {why}", ask.of),
+                        ));
+                    }
+                },
+            }
+        }
+        match self.board.write(&Changes {
+            waits: &edges,
+            ..Changes::default()
+        }) {
+            Ok(moved) => Ok(moved),
+            // The asks are made and the edges are not: the one arm where the room holds questions
+            // this board does not, said rather than left for somebody to find.
+            Err(why) => {
+                Err(self.ask_failed(&pending[pending.len() - 1], wrote, true, &edges, &why))
+            }
+        }
+    }
+
+    /// The failure a call whose ask did not land is told: ONE sentence naming which half happened,
+    /// because "it failed" about a call that wrote its rows is the wrong half of the news. `made` is
+    /// the edges this call had already built when it failed - empty unless a question of a
+    /// MULTI-ask call was taken before a later one was refused, which is a fact the model must be
+    /// told rather than left to discover from a row that waits on a room nobody can see.
+    fn ask_failed(
+        &self,
+        ask: &PendingAsk,
+        wrote: bool,
+        posted: bool,
+        made: &[(String, Wait)],
+        why: &str,
+    ) -> Invocation {
+        let row = ask.content.trim();
+        let (reason, payload) = match (posted, wrote) {
+            // The order this fn argues for, and the news that goes with it.
+            (false, true) => (
+                format!(
+                    "`{row}` was written and the ask of `{}` was not: {why}",
+                    ask.of
+                ),
+                format!(
+                    "**Your rows WERE written** — the list, the states and every wait that needed \
+                     no room — and **the ask was not**: {why}. `{row}` therefore waits on nothing, \
+                     and nothing of the question is standing in the room; send `wait_on` again if \
+                     the wait still stands."
+                ),
+            ),
+            (false, false) => (
+                format!("`{row}` was not written and neither was the ask: {why}"),
+                format!("**Nothing was written and the ask was not made.** {why}"),
+            ),
+            (true, _) => (
+                format!(
+                    "the ask of `{}` was made and `{row}` does not carry it: {why}",
+                    ask.of
+                ),
+                format!(
+                    "**The question WAS posted to the room and the edge is not on the row** — {why}. \
+                     The room holds a question `{row}` does not record, so the answer will not free \
+                     anything: take the wait's question up from the room, or send `wait_on` again \
+                     to put the edge on."
+                ),
+            ),
+        };
+        let mut payload = payload;
+        if !made.is_empty() {
+            let rows: Vec<String> = made
+                .iter()
+                .map(|(c, _)| format!("`{}`", c.trim()))
+                .collect();
+            payload.push_str(&format!(
+                "\n\nThe wait(s) this call DID take are on their rows and stand: {}.",
+                rows.join(", ")
+            ));
+        }
+        if !posted {
+            payload.push_str(&format!("\n\n{ASK_SHAPE}"));
+        }
+        Invocation::failed(reason, payload)
     }
 
     /// `wait_on` on its own: mark rows already on the board as waiting on a job or a subagent, or
     /// take that off. The handle is checked against what this session actually has - a wait nothing
     /// will ever end would not even keep the row quiet - and anything else is refused by name.
     pub fn wait_on(&self, v: &Value, jobs: Option<&dyn JobTable>) -> Invocation {
-        let waits = match self.parse_waits(v, jobs) {
+        let mut waits = match self.parse_waits(v, jobs) {
             Ok(waits) => waits,
             Err(inv) => return inv,
         };
-        let wrote: Vec<&str> = waits.plan.iter().map(|(c, _)| c.as_str()).collect();
-        let moved = match self.board.write(&Changes {
+        // A row this call puts a wait on is LISTED, not counted away as waiting: it is the row the
+        // model has to see. The asks' rows are named too - their edges are attached below.
+        let mut wrote: Vec<&str> = waits.plan.iter().map(|(c, _)| c.as_str()).collect();
+        wrote.extend(waits.pending.iter().map(|a| a.content.as_str()));
+        let mut moved = match self.board.write(&Changes {
             waits: &waits.plan,
             ..Changes::default()
         }) {
@@ -4100,9 +4354,22 @@ impl TodoWriteTool {
                 );
             }
         };
+        // And the room last, on the order `post_asks` states: a refused ask leaves the rows this
+        // call marked and no question, and the failure says which half happened.
+        if !waits.pending.is_empty() {
+            let wrote_row = moved.any();
+            match self.post_asks(&waits.pending, wrote_row, &mut waits.room_said) {
+                Ok(posted) => {
+                    moved.waits_mine += posted.waits_mine;
+                    moved.waits_theirs += posted.waits_theirs;
+                }
+                Err(inv) => return inv,
+            }
+        }
         let mut out = render_answer(&self.board.snapshot(), &wrote);
         out.push_str(&waits_said(
             &waits.plan,
+            !waits.pending.is_empty(),
             moved.waits_mine,
             moved.waits_theirs,
             &waits.steered,
@@ -4118,6 +4385,7 @@ impl TodoWriteTool {
 /// together says them in the same reply.
 fn waits_said(
     plan: &[(String, Wait)],
+    asked: bool,
     mine: usize,
     theirs: usize,
     steered: &[String],
@@ -4140,8 +4408,10 @@ fn waits_said(
         out.push_str(&format!("{note}\n"));
     }
     // The ask needs its own paragraph: it is the one wait whose edge is also a question in a
-    // room, so the model has to know the id and that a restatement keeps it.
-    if !room_said.is_empty()
+    // room, so the model has to know the id and that a restatement keeps it. `asked` is this call's
+    // own news - an ask's edge is attached after the write, so it is not on `plan`.
+    if asked
+        || !room_said.is_empty()
         || plan
             .iter()
             .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Ask { .. })))

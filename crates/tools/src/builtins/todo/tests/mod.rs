@@ -175,10 +175,18 @@ struct FakeRoom {
     /// Every ask the tool made, in order: the target, the room as the CALL spelled it (so a test
     /// can show the default was left to the link), and the question.
     asked: std::sync::Mutex<Vec<(String, Option<String>, String)>>,
+    /// The board as it stood when each ask ARRIVED: the order a call works in (its rows, then the
+    /// room) is a measurement rather than a claim, since the room is the only side effect a
+    /// `todo_write` has and the row it is asked about is either on the board by then or is not.
+    seen: std::sync::Mutex<Vec<Vec<TodoItem>>>,
+    board: Option<Arc<TodoBoard>>,
 }
 
 impl super::AskLink for FakeRoom {
     fn ask(&self, of: &str, room: Option<&str>, question: &str) -> Result<AskMade, String> {
+        if let Some(board) = &self.board {
+            self.seen.lock().unwrap().push(board.snapshot());
+        }
         self.asked.lock().unwrap().push((
             of.to_string(),
             room.map(str::to_string),
@@ -223,6 +231,8 @@ impl super::AskLink for FakeRoom {
 fn ask_tool(board: Arc<TodoBoard>) -> (TodoWriteTool, Arc<FakeRoom>) {
     let fake = Arc::new(FakeRoom {
         asked: std::sync::Mutex::new(Vec::new()),
+        seen: std::sync::Mutex::new(Vec::new()),
+        board: Some(board.clone()),
     });
     (
         super::TodoWriteTool::new(board).with_asks(fake.clone()),
