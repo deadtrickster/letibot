@@ -106,6 +106,17 @@ pub const MODELS_PENDING_KEY: &str = "models.pending";
 /// the session's and not the box's - `/default-model` is the other scope and a head draws both.
 pub const SUBAGENT_MODEL_KEY: &str = "subagents.model";
 
+/// The window this session's wall is judged against, in the units the header's count is in - the
+/// provider's own on a metered door, the ledger's on a local one. The head draws the context size
+/// AGAINST it, and cannot derive it: `--context-window`, a provider block's `window` and a `/props`
+/// answer are all the daemon's to read.
+pub const CONTEXT_WINDOW_KEY: &str = "context.window";
+
+/// The count at which the header's context size turns: the window less the reserve every round is
+/// decided by (`Config::round_reserve`). The number and the compaction read ONE arithmetic, so the
+/// screen cannot warn about a wall the daemon would not act on.
+pub const CONTEXT_MARK_KEY: &str = "context.mark";
+
 /// One door-tool as the daemon describes it to a head: which field a bare line goes into, and
 /// what that field is, so a head can turn `/web_search` into a call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

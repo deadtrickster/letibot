@@ -4,6 +4,21 @@ use crate::app::*;
 use crate::ui::*;
 use letibot_sessionlog::registry::SessionBrief;
 use rano::agent::header::{Context, GitMark, Header};
+use rano::style::Role;
+
+/// How close the conversation is to the wall its rounds are decided by - the state the header's
+/// context size is drawn in. `None` is a session whose window or count the head does not have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    /// Nothing to judge: no window row, or no count yet.
+    None,
+    /// Room to spare. The count is drawn as it always was.
+    Under,
+    /// At or past the daemon's mark - the window less the reserve a round is judged against.
+    Near,
+    /// At or past the window itself: a round sent now could not fit.
+    Over,
+}
 
 impl App {
     /// The session header: which session, what it is talking to, and how big it has got.
@@ -27,7 +42,7 @@ impl App {
     /// when no path is there: no target is safer than a pane for a tree nobody pointed at.
     pub(crate) fn header_row(&self, w: usize) -> (String, Option<(usize, usize)>) {
         let h = self.header_view();
-        let line = h.line(w);
+        let line = self.ctx_against_the_window(h.line(w));
         // The spans before the path: the name, then `subagent of …` when there is one. The path's
         // span is recognised by its own leading two columns rather than by its index alone, since a
         // frame that dropped the path has the git field's lead or the padding there instead.
@@ -97,14 +112,7 @@ impl App {
         // Live prefill numbers win over the last turn's: while a turn runs, "how big is this
         // prompt" is a question about the prompt being sent. The third element says whether the
         // cache fraction is a measurement, which a kept usage is only if the turn measured it.
-        let usage: Option<(u64, u64, bool)> =
-            match self.turn.as_ref().and_then(|t| t.progress.as_ref()) {
-                Some(pp) if pp.total > 0 => Some((pp.total, pp.cache, true)),
-                _ => self
-                    .usage
-                    .filter(|u| u.prompt_tokens > 0)
-                    .map(|u| (u.prompt_tokens, u.cached_tokens, self.usage_cache_measured)),
-            };
+        let usage: Option<(u64, u64, bool)> = self.context_usage();
         // The meter. Beside the token count, because that is where the
         // question "what is this costing me" is already being asked.
         let spent_micros = self.spent_seen.then_some(self.spent_micros);
@@ -190,6 +198,121 @@ impl App {
 pub(crate) use rano::agent::header::header_model;
 
 impl App {
+    /// How big this conversation is, as the header and its colour both read it: `(tokens, cached,
+    /// whether the cache fraction was measured)`. The live prefill bar wins while a round is being
+    /// prefilled - then "how big is this prompt" is a question about the prompt on the wire - and
+    /// otherwise it is the last ROUND's own count, which `TurnFinished` carries after every round
+    /// and not only at a turn's end.
+    pub(crate) fn context_usage(&self) -> Option<(u64, u64, bool)> {
+        match self.turn.as_ref().and_then(|t| t.progress.as_ref()) {
+            Some(pp) if pp.total > 0 => Some((pp.total, pp.cache, true)),
+            _ => self
+                .usage
+                .filter(|u| u.prompt_tokens > 0)
+                .map(|u| (u.prompt_tokens, u.cached_tokens, self.usage_cache_measured)),
+        }
+    }
+
+    /// The window this session's wall is judged against and the count it turns at, from the daemon's
+    /// own rows (`context.window`, `context.mark`). `None` when the daemon published neither - a
+    /// daemon older than the keys, or a session whose window is unknown - and then the header draws
+    /// the bare count it always did.
+    pub(crate) fn context_mark(&self) -> Option<(u64, u64)> {
+        let row = |key: &str| {
+            self.settings
+                .iter()
+                .find(|r| r.key == key)
+                .and_then(|r| r.value.trim().parse::<u64>().ok())
+        };
+        Some((
+            row(letibot_sessionlog::protocol::CONTEXT_WINDOW_KEY)?,
+            row(letibot_sessionlog::protocol::CONTEXT_MARK_KEY)?,
+        ))
+    }
+
+    /// How close this conversation is to the wall its rounds are decided by - the state the header's
+    /// context size is drawn in. `Near` is the daemon's own mark ([`App::context_mark`]): the window
+    /// less the reserve a round is judged against, so the colour and the compaction agree.
+    pub(crate) fn at_the_context_mark(&self) -> Mark {
+        let Some((window, mark)) = self.context_mark() else {
+            return Mark::None;
+        };
+        let Some((tokens, _, _)) = self.context_usage() else {
+            return Mark::None;
+        };
+        match tokens {
+            t if t >= window => Mark::Over,
+            t if t >= mark => Mark::Near,
+            _ => Mark::Under,
+        }
+    }
+
+    /// The header line with its context size drawn AGAINST the window, and coloured as it nears the
+    /// compaction point. rano's `Header` carries a bare `N ctx` and no window (`rano`'s
+    /// `agent::header::Context` has three fields and none of them is one), so this is the head's
+    /// one pass over the drawn spans - the same shape `header_row` already uses to find the path's.
+    /// Collapses into `header_view` the day rano's `Context` carries the window.
+    fn ctx_against_the_window(&self, line: rano::render::text::Line) -> rano::render::text::Line {
+        let (Some((window, _)), Some((tokens, _, _))) = (self.context_mark(), self.context_usage())
+        else {
+            return line;
+        };
+        let role = match self.at_the_context_mark() {
+            Mark::Over => Some(Role::Failure),
+            Mark::Near => Some(Role::Warning),
+            Mark::Under | Mark::None => None,
+        };
+        let said = format!(
+            "{}/{} ctx",
+            rano::agent::header::thousands(tokens),
+            rano::agent::header::thousands(window)
+        );
+        // rano draws the whole right-hand tail as ONE span - every fact joined by ` · ` - so the
+        // fact is cut out of it and the span split in three, which is also what leaves the colour
+        // on the context size alone rather than on the model and the rate beside it.
+        use rano::render::text::Span;
+        let mut out: Vec<Span> = Vec::with_capacity(line.spans.len() + 2);
+        let mut done = false;
+        for span in line.spans {
+            let Some(i) = span.content.find(" ctx") else {
+                out.push(span);
+                continue;
+            };
+            // A field, not a substring: what follows `ctx` is the separator or the row's end.
+            let rest = &span.content[i + 4..];
+            if done || !(rest.is_empty() || rest.starts_with(" · ")) {
+                out.push(span);
+                continue;
+            }
+            let start = span.content[..i].rfind(" · ").map_or(0, |j| j + 3);
+            let end = (i + 4).min(span.content.len());
+            let before = span.content[..start].to_string();
+            let after = span.content[end..].to_string();
+            let plain = span.style.clone();
+            if !before.is_empty() {
+                out.push(Span {
+                    content: before,
+                    style: plain.clone(),
+                });
+            }
+            out.push(Span {
+                content: said.clone(),
+                style: role.map_or(plain.clone(), rano::render::Style::of),
+            });
+            if !after.is_empty() {
+                out.push(Span {
+                    content: after,
+                    style: plain,
+                });
+            }
+            done = true;
+        }
+        rano::render::text::Line {
+            spans: out,
+            style: line.style,
+        }
+    }
+
     /// What the terminal's window title says: the session's name and the folder, so a tab is told
     /// apart by the conversation in it rather than reading `leticode` like every other tab. The
     /// name is the header's; before a session is attached there is nothing to name but the program.

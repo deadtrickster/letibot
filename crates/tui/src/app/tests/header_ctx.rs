@@ -109,3 +109,85 @@ fn a_reingest_and_a_reseat_move_the_header_ctx() {
         assert!(header.contains("64.0k ctx"), "{detail}: {header}");
     }
 }
+
+/// The window and the mark, as `harnessd` publishes them: two rows, because the head holds no
+/// window and never invents one.
+fn the_windows_rows(window: u64, mark: u64) -> ServerFrame {
+    use letibot_sessionlog::protocol::{CONTEXT_MARK_KEY, CONTEXT_WINDOW_KEY};
+    ServerFrame::Settings {
+        rows: [(CONTEXT_WINDOW_KEY, window), (CONTEXT_MARK_KEY, mark)]
+            .into_iter()
+            .map(|(key, value)| letibot_sessionlog::protocol::SettingRow {
+                key: key.into(),
+                value: value.to_string(),
+                source: "the wall this session plans against".into(),
+                editable: String::new(),
+                choices: Vec::new(),
+                tools: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+/// A long turn is several rounds, and EVERY round ends with its own `TurnFinished`: the header's
+/// context size moves after each one rather than waiting for the turn's end, is drawn AGAINST the
+/// window, and turns at the mark the round's reserve decides by.
+#[test]
+fn every_round_moves_the_headers_context_against_the_window_and_the_mark_colours_it() {
+    let hub = Hub::new("s");
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+    // 262,144 of window and the mark a round's eighth leaves: 229,376.
+    a.apply(the_windows_rows(262_144, 229_376));
+    assert_eq!(
+        a.at_the_context_mark(),
+        crate::ui::header::Mark::None,
+        "no round has counted anything yet"
+    );
+    // Round one: 120k of 262.1k, room to spare.
+    a.apply(ServerFrame::Event(finished(&hub, 120_000)));
+    let round_one = a.header_line(200);
+    assert!(
+        round_one.contains("120.0k/262.1k ctx"),
+        "the count is drawn against the window after the FIRST round: {round_one}"
+    );
+    assert_eq!(a.at_the_context_mark(), crate::ui::header::Mark::Under);
+    // Round two of the same turn: 240k, past the mark and not yet at the window.
+    a.apply(ServerFrame::Event(finished(&hub, 240_000)));
+    let round_two = a.header_line(200);
+    assert!(
+        round_two.contains("240.0k/262.1k ctx"),
+        "the number moved with the round: {round_two}"
+    );
+    assert!(
+        !round_two.contains("120.0k"),
+        "and the round before it is gone: {round_two}"
+    );
+    assert_eq!(
+        a.at_the_context_mark(),
+        crate::ui::header::Mark::Near,
+        "a round at 240k of a 262.1k window is inside the reserve"
+    );
+    // The colour, read off the drawn row: the ctx fact carries the near-the-wall role.
+    use letibot_ui::painter::Sgr;
+    a.cfg.color = true;
+    let palette = a.cfg.palette();
+    let drawn = a.header_row(200).0;
+    let warn = palette.sgr(rano::style::Role::Warning);
+    assert!(
+        !warn.is_empty() && drawn.contains(warn),
+        "the context fact is drawn in the near-the-wall role: {drawn:?}"
+    );
+    // And the plain-text header keeps the same words, so a pipe and a replay are unchanged.
+    a.cfg.color = false;
+    assert!(a.header_line(200).contains("240.0k/262.1k ctx"));
+    // A round that fills the window says so in the louder role.
+    a.apply(ServerFrame::Event(finished(&hub, 262_144)));
+    assert_eq!(a.at_the_context_mark(), crate::ui::header::Mark::Over);
+    a.cfg.color = true;
+    let drawn = a.header_row(200).0;
+    assert!(
+        drawn.contains(palette.sgr(rano::style::Role::Failure)),
+        "at the window itself the fact is the failure role: {drawn:?}"
+    );
+}
