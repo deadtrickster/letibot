@@ -542,6 +542,56 @@ fn a_job_named_in_needs_is_stored_as_its_handle() {
     );
 }
 
+/// The one remaining hole between the two doors, and why it is closed this way: a `job` need
+/// spelled inside `todos` used to accept a handle for a job the table says has ENDED, where
+/// `wait_on`'s `job` refuses one - and each plan restatement then re-armed the same ending for a
+/// second note and a second wake.
+///
+/// So the rule is one rule, with the one exception a restatement needs: a NEW edge on an ended job
+/// is refused in `wait_on`'s own words ("already ended"), and an edge the row ALREADY carries is
+/// kept, because a plan is restated whole and an ending the sweep has not cleared yet must not make
+/// a model's plan unwritable. Once the ending is resolved the edge is off the row, so the restate
+/// that re-sends it is a new edge and is refused - the arm that keeps one ending to one wake.
+#[test]
+fn a_new_job_need_on_an_ended_job_is_refused_and_a_restated_one_is_kept() {
+    let board = Arc::new(TodoBoard::new(vec![waiting_on_a_job(CRITERION, "j7")]));
+    let tool = TodoWriteTool::new(board.clone());
+    let ended = vec![job("j7", None, JobState::Exited { code: 0 })];
+    let v = board.version();
+
+    // A NEW row naming it: refused, and nothing is written - the wait nothing would end.
+    let r = tool.write(
+        &json!({"todos": [{"content": "push", "status": "pending",
+                           "needs": [{"kind": "job", "handle": "j7"}]}]}),
+        Some(&ended),
+    );
+    assert!(!ok(&r), "an edge on an ended job was written");
+    assert!(refusal(&r).contains("already ended"), "{}", refusal(&r));
+    assert!(
+        refusal(&r).contains("nothing was written"),
+        "{}",
+        refusal(&r)
+    );
+    assert_eq!(board.version(), v, "nothing moved");
+
+    // The same row restating the edge it already carries: kept, not refused - the plan is whole.
+    let r = tool.write(
+        &json!({"todos": [{"content": CRITERION, "status": "in_progress",
+                           "needs": [{"kind": "job", "handle": "j7"}]}]}),
+        Some(&ended),
+    );
+    assert!(ok(&r), "a restatement was refused: {}", refusal(&r));
+    let row = &board.snapshot()[0];
+    assert_eq!(row.status, TodoStatus::InProgress, "{row:?}");
+    assert_eq!(
+        row.needs,
+        vec![TodoNeed::Job {
+            handle: "j7".into()
+        }],
+        "the edge it carried is still its own, for the sweep to take off once: {row:?}"
+    );
+}
+
 /// A name no job has is refused, and so is one two jobs share - a wait on a name nothing will
 /// ever end is a wait that reads as already over.
 #[test]

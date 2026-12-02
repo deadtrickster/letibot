@@ -151,6 +151,155 @@ fn a_rows_status_and_its_wait_reach_the_store_in_one_write() {
     );
 }
 
+/// ONE ENDING, ONE WAKE - counted, because a state that comes out equal cannot tell one wake from
+/// two casts of an idempotent apply.
+///
+/// A `job` need on a plan row is freed by the sweep with a note, and a note that finds the row ready
+/// is pushed for the next turn: that push is the wake, so `board_notices` is the count. What would
+/// make one ending two wakes is the edge being arm-able AGAIN after it was freed - a plan is
+/// restated whole, so the model re-sends the `needs` it wrote, and a `todos` write that accepted an
+/// ended handle would re-arm the same ending for a second note and a second turn.
+///
+/// So the measurement is across a restatement: the ending resolves once, the restatement that
+/// re-sends the edge is refused by name, and the sweep after it has nothing left to say.
+#[test]
+fn an_ended_jobs_edge_wakes_once_because_a_restatement_cannot_re_arm_it() {
+    use letibot_tokencore::store::{JobRecord, Store};
+    let dir = Scratch::new("ended-job-one-wake");
+    let Some((mut h, path)) = harness_on_a_store(&dir, "ended-job-one-wake") else {
+        return;
+    };
+    let me = "ended-job-one-wake";
+    // The job's row, written the way a settle writes it: it RAN, and then it ended. The second
+    // connection is the store's own door, so what the harness reads is what a restart would.
+    let store = Store::open_private(&path).expect("a connection of its own");
+    let recorded = |state: &str| JobRecord {
+        handle: "j7".into(),
+        command: "scripts/correctness_gate.sh".into(),
+        how: "asked".into(),
+        state: state.into(),
+        produced: 0,
+        elapsed_ms: 1,
+        redirect: None,
+    };
+    store
+        .put_job(me, &recorded("running"))
+        .expect("the job's row");
+    // The tool as the harness seats it, over a table that says the job is still running.
+    let tool = letibot_tools::builtins::todo::TodoWriteTool::new(h.todos.clone());
+    let running = vec![job_view("j7", letibot_tools::exec::JobState::Running)];
+    let wrote = tool.write(
+        &serde_json::json!({"todos": [{"content": "deploy", "status": "in_progress",
+                       "needs": [{"kind": "job", "handle": "j7"}]}]}),
+        Some(&running),
+    );
+    assert_eq!(
+        wrote.outcome,
+        letibot_transcript::ToolOutcome::Ok,
+        "{:?} {}",
+        wrote.outcome,
+        wrote.payload
+    );
+    assert!(
+        matches!(
+            h.todos.snapshot()[0].needs.as_slice(),
+            [TodoNeed::Job { handle }] if handle == "j7"
+        ),
+        "the row waits on the job: {:?}",
+        h.todos.snapshot()[0]
+    );
+
+    // It ended. The sweep frees the edge and pushes ONE note for the next turn.
+    store
+        .put_job(me, &recorded("exited 0"))
+        .expect("the ending's row");
+    let notices = h.board_notices.len();
+    let freed = h.resolve_ended_waits();
+    assert_eq!(freed.waits, 1, "one wait was freed");
+    assert!(freed.wake, "the row can start now, so it is work again");
+    assert_eq!(
+        h.board_notices.len(),
+        notices + 1,
+        "one ending, one notice - and a notice is what rings a turn"
+    );
+    assert!(
+        h.board_notices.join("\n").contains("j7"),
+        "the note names the job: {:?}",
+        h.board_notices
+    );
+
+    // The model restates its plan, and re-sends the need it wrote - which is what a plan IS.
+    let ended = vec![job_view(
+        "j7",
+        letibot_tools::exec::JobState::Exited { code: 0 },
+    )];
+    let restated = tool.write(
+        &serde_json::json!({"todos": [{"content": "deploy", "status": "in_progress",
+                       "needs": [{"kind": "job", "handle": "j7"}]}]}),
+        Some(&ended),
+    );
+    assert_ne!(
+        restated.outcome,
+        letibot_transcript::ToolOutcome::Ok,
+        "an ended job's edge was armed a second time: {}",
+        restated.payload
+    );
+    assert!(
+        format!("{:?}", restated.outcome).contains("already ended"),
+        "the refusal names the ending: {:?} {}",
+        restated.outcome,
+        restated.payload
+    );
+    assert!(
+        h.todos.snapshot()[0].needs.is_empty(),
+        "and nothing was armed: {:?}",
+        h.todos.snapshot()[0]
+    );
+
+    // So the sweep after it has nothing to say: the count stands at ONE, which is the whole claim.
+    let again = h.resolve_ended_waits();
+    assert_eq!(again.waits, 0, "nothing left to resolve");
+    assert!(!again.wake, "and no turn rung for an ending already told");
+    assert_eq!(
+        h.board_notices.len(),
+        notices + 1,
+        "one ending, one wake, two sweeps later"
+    );
+}
+
+/// A job as this session's table holds it: the handle and the state are the two facts `todo_write`
+/// reads, the rest is what a `JobView` needs to exist.
+fn job_view(handle: &str, state: letibot_tools::exec::JobState) -> letibot_tools::exec::JobView {
+    use letibot_tools::exec::{JobId, JobView, MemoryCap, ScopeId, ScopeKind};
+    let scope = || ScopeId {
+        kind: ScopeKind::Session,
+        name: "s".into(),
+        path: std::path::PathBuf::from("/sys/fs/cgroup/x"),
+    };
+    JobView {
+        id: JobId(handle.into()),
+        command: "scripts/correctness_gate.sh".into(),
+        slug: None,
+        scope: scope(),
+        owner: scope(),
+        cwd: "/".into(),
+        pid: 1,
+        background: Some(letibot_transcript::Backgrounding::Asked),
+        state,
+        elapsed: std::time::Duration::from_secs(1),
+        ran_for: None,
+        produced: 0,
+        since_last_output: None,
+        memory_cap: MemoryCap::NotAsked,
+        memory: None,
+        output_file: None,
+        env_report: None,
+        holding: None,
+        io: None,
+        io_marks: Default::default(),
+    }
+}
+
 /// A todo write the store refused is made by the next flush: `flush_todos` recorded the version BEFORE the write, so a
 /// failure left the next flush seeing nothing to do and a restart reverted the operator's answers and consumed
 /// conditions. The store is made to refuse by moving its `todo` table away, then put back.

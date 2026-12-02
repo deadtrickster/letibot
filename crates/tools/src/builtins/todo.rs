@@ -3545,11 +3545,14 @@ impl TodoWriteTool {
         }
         // The resource bounds are here and not in `upsert_model` because this call is all or
         // nothing: a list refused after both halves moved would leave them drifted. `before` is read
-        // above the moves, and a `job` name or a child's slug is resolved to the id readers key on.
+        // above the moves - and above the resolves, because a `job` need's ending is compared with
+        // the edges the row already carries - and a `job` name or a child's slug is resolved to the
+        // id readers key on.
+        let before = self.board.model_snapshot();
         if let Err(inv) = resolve_child_needs(&mut rows, self.children.as_deref(), jobs) {
             return inv;
         }
-        if let Err(inv) = resolve_job_needs(&mut rows, jobs) {
+        if let Err(inv) = resolve_job_needs(&mut rows, jobs, &before) {
             return inv;
         }
         // And a wait on ANOTHER board is read now, in this call, so a name or a row this project has
@@ -3557,7 +3560,6 @@ impl TodoWriteTool {
         if let Err(inv) = resolve_seat_needs(&mut rows, self.boards.as_deref()) {
             return inv;
         }
-        let before = self.board.model_snapshot();
         if let Err(why) = check_rows(&before, &rows) {
             return Invocation::failed(format!("nothing was written: {why}"), rows_why());
         }
@@ -4637,21 +4639,57 @@ fn parse_moves(v: Option<&Value>, field: &str) -> Result<Vec<(String, TodoStatus
 /// A `job` need's name, turned into the handle every reader asks about. A name the table holds
 /// becomes that job's handle, a name that fits two jobs is refused, and a name it does not hold is
 /// kept only when it is handle-shaped - it may be one this session ran before a restart.
+///
+/// An ENDED job is the one case the table can settle and a restart cannot: an edge this row already
+/// carries is kept (a plan is restated whole, so a restatement must never be refused for an ending
+/// the sweep has not cleared yet), while a NEW edge on it is refused in `wait_on`'s own words. That
+/// is what keeps one ending from being an armed wait twice: once the ending is resolved the edge is
+/// off the row, so the restatement that re-sends it is a new edge on an ended job and is refused
+/// rather than written, and the sweep has nothing left to announce.
 #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
 fn resolve_job_needs(
     rows: &mut [(String, TodoStatus, Vec<TodoNeed>)],
     jobs: Option<&dyn JobTable>,
+    before: &[TodoItem],
 ) -> Result<(), Invocation> {
     let Some(table) = jobs else {
         return Ok(());
     };
     for (content, _, needs) in rows.iter_mut() {
+        // The edges the row already has, which the restatement is keeping.
+        let carried: &[TodoNeed] = before
+            .iter()
+            .find(|t| t.content.trim() == content.trim())
+            .map(|t| t.needs.as_slice())
+            .unwrap_or_default();
         for need in needs.iter_mut() {
             let TodoNeed::Job { handle } = need else {
                 continue;
             };
             match table.look(handle) {
-                Ok(found) => *handle = found.handle,
+                Ok(found) => {
+                    let already = carried
+                        .iter()
+                        .any(|n| matches!(n, TodoNeed::Job { handle } if handle == &found.handle));
+                    if !found.running && !already {
+                        return Err(Invocation::failed(
+                            format!(
+                                "nothing was written: the row `{content}` needs a job `{handle}` \
+                                 that has already ended ({}) — there is nothing to wait for",
+                                found.word
+                            ),
+                            format!(
+                                "read what it said with `job_output {}` and act on the row now, \
+                                 or leave that need off. A wait on a job that has ended is refused \
+                                 rather than written, exactly as `wait_on`'s `job` refuses it: a \
+                                 row that re-armed it would announce the same ending a second \
+                                 time.",
+                                found.handle
+                            ),
+                        ));
+                    }
+                    *handle = found.handle;
+                }
                 // A handle this table does not hold is kept: it may be one the daemon ran before a
                 // restart. A NAME it does not hold is a wait nothing would ever end.
                 Err(JobLookup::Unknown) if job_handle_shaped(handle) => {}
