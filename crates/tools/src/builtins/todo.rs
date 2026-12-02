@@ -4180,7 +4180,14 @@ impl TodoWriteTool {
     /// model can see and re-send, where the old order's crash left a question in the room and no row.
     ///
     /// The window this order leaves is a reader of the BOARD between the two writes, which sees the
-    /// call's rows without the ask's edge for the length of a room call. That is the half that
+    /// call's rows without the ask's edge for the length of a room call. And a crash IN that window
+    /// leaves the ROOM ahead of the board: the questions are posted and no row waits for them, so
+    /// the peer may be nagged about a question this session's board does not show. That is the side
+    /// this order accepts being ahead - the question is answerable and the model can re-send
+    /// `wait_on`, which the reply names - where the other order's crash left a row that no room
+    /// would ever answer. Closing it needs a mark (the edge written unposted, cleared by the
+    /// delivery that posts it, the `pending_intent` pattern); this says the trade rather than
+    /// implying there is none. That is the half that
     /// landed - the half the model can act on and re-send - where the other order's window was in
     /// the ROOM, where a peer is nagged about a question no row of this session will settle. Both
     /// bumps are inside this one call, and the flush that publishes is version-gated and
