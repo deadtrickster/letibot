@@ -290,6 +290,16 @@ fn a_call_that_loses_its_second_ask_says_the_first_one_stands() {
         )),
         "the ask it DID take is named: {said}"
     );
+    // And the same reply must not contradict that: the taken edge IS on its row (written before
+    // the refusal), so "nothing was written" would be the false half of the news.
+    assert!(
+        !said.contains("Nothing was written"),
+        "a call whose first ask landed on its row did write something: {said}"
+    );
+    assert!(
+        said.contains("the ask of `nobody` was not made"),
+        "and the refusal names the ask that was not made, not the whole call: {said}"
+    );
     assert_eq!(
         room.asked.lock().unwrap().len(),
         2,

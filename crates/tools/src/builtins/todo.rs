@@ -4275,26 +4275,26 @@ impl TodoWriteTool {
                         // before the refusal: the sentence that names them is then true, and the
                         // room holds no question this board does not. A write that fails here is
                         // said as well, and then the edges are not claimed.
+                        let mut unlanded: Option<String> = None;
                         let kept = match self.board.write(&Changes {
                             waits: &edges,
                             ..Changes::default()
                         }) {
                             Ok(_) => edges.clone(),
                             Err(also) => {
-                                room_said.push(format!(
-                                    "the wait(s) this call took could not be written either: \
-                                     {also}"
-                                ));
+                                // Said in the refusal, not on a list only the success path renders.
+                                unlanded = Some(also);
                                 Vec::new()
                             }
                         };
-                        return Err(self.ask_failed(
-                            ask,
-                            wrote,
-                            false,
-                            &kept,
-                            &format!("`{}` cannot be asked that: {why}", ask.of),
-                        ));
+                        let mut why = format!("`{}` cannot be asked that: {why}", ask.of);
+                        if let Some(also) = unlanded {
+                            why.push_str(&format!(
+                                "; and the question(s) this call had already taken reached the \
+                                 room, but their edges could not be written: {also}"
+                            ));
+                        }
+                        return Err(self.ask_failed(ask, wrote, false, &kept, &why));
                     }
                 },
             }
@@ -4340,9 +4340,16 @@ impl TodoWriteTool {
                      the wait still stands."
                 ),
             ),
-            (false, false) => (
+            // Nothing of THIS call's rows was written - but a multi-ask call may have put its
+            // earlier questions on their rows before this one was refused, so "nothing was
+            // written" is true only when nothing was taken either.
+            (false, false) if made.is_empty() => (
                 format!("`{row}` was not written and neither was the ask: {why}"),
                 format!("**Nothing was written and the ask was not made.** {why}"),
+            ),
+            (false, false) => (
+                format!("the ask of `{}` was not made: {why}", ask.of),
+                format!("**The ask of `{}` was not made**: {why}.", ask.of),
             ),
             (true, _) => (
                 format!(
@@ -4363,9 +4370,23 @@ impl TodoWriteTool {
                 .iter()
                 .map(|(c, _)| format!("`{}`", c.trim()))
                 .collect();
+            // The same list, two truths: with `posted` the questions reached the room and their
+            // edges did NOT land (the whole-board write refused them), so the sentence may not
+            // claim they stand on rows - it names them as the room's, unbacked here.
             payload.push_str(&format!(
-                "\n\nThe wait(s) this call DID take are on their rows and stand: {}.",
-                rows.join(", ")
+                "\n\n{}",
+                if posted {
+                    format!(
+                        "The question(s) this call DID put to the room, whose edges the board did \
+                         NOT take: {}.",
+                        rows.join(", ")
+                    )
+                } else {
+                    format!(
+                        "The wait(s) this call DID take are on their rows and stand: {}.",
+                        rows.join(", ")
+                    )
+                }
             ));
         }
         if !posted {
