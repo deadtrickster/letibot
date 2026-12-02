@@ -177,6 +177,12 @@ impl Policy {
                     // knows which. Another status's money words are its prose, not a verdict - a
                     // 500 naming a billing service is a server fault worth retrying.
                     Class::Refused
+                } else if Self::names_a_template_exception(body) {
+                    // A server that renders the conversation with the model's own chat template
+                    // refused the shape of it. Deterministic: the same request renders the same
+                    // way, so the six calls a 500 normally earns are six identical refusals -
+                    // measured at SIX in 32 s over one llama-server with Qwen's template.
+                    Class::Refused
                 } else if TRY_AGAIN.contains(code) {
                     Class::TryAgain
                 } else {
@@ -333,6 +339,30 @@ impl Policy {
         }
     }
 
+    /// A refusal no retry can lift, because the server's own chat template would render the
+    /// conversation the same way again: the words a template engine uses when it raises. Every
+    /// phrase names the RENDER, not the server's mood - llama.cpp wraps its Jinja errors as
+    /// `Jinja Exception: …`, Qwen's template raises `System message must be at the beginning` for
+    /// any system message that is not the first, and both arrive as a `500` beside a plain
+    /// "server error" that IS worth retrying.
+    ///
+    /// Read by [`Policy::class`], and by a door deciding whether a later system message may go as
+    /// a `system` turn at all (`crates/provider`), so the one detection is written once.
+    pub fn names_a_template_exception(body: &str) -> bool {
+        const MARKERS: &[&str] = &[
+            // llama.cpp's Jinja (minja) renderer, which prefixes its own exception type.
+            "jinja exception",
+            // Jinja's own way of failing a render, when the server lets the type through.
+            "raise_exception",
+            // Qwen's system-position rule, in the words of the template that raises.
+            "must be at the beginning",
+            // llama.cpp's wrapper around a template it could not apply.
+            "failed to apply chat template",
+        ];
+        let b = body.to_ascii_lowercase();
+        MARKERS.iter().any(|m| b.contains(m))
+    }
+
     /// A refusal no retry can lift: the account behind the key cannot pay. Only phrases naming
     /// MONEY, because a bare `quota` is the transient thing the ladder exists for, and swallowing
     /// it would stop retrying the case it was written around. A body is asked this only on
@@ -398,6 +428,9 @@ impl Policy {
                     "the provider said to try again"
                 } else if code_names_money(*code) && Self::states_a_refusal(body) {
                     "the account behind the key cannot pay for the call"
+                } else if Self::names_a_template_exception(body) {
+                    // Said as what it is: the conversation's shape, which no second call changes.
+                    "the server's own chat template refused the shape of the conversation"
                 } else if TRY_AGAIN.contains(code) {
                     "the provider said to try again"
                 } else {
@@ -704,6 +737,54 @@ mod tests {
             )),
             Some(Trouble::Quota)
         );
+    }
+
+    /// A `500` whose body is the server's template refusing the conversation's shape is the same
+    /// render every time: it ends the turn in ONE call and carries the server's own words.
+    #[test]
+    fn a_500_that_names_a_template_exception_is_a_refusal_and_is_not_retried() {
+        // The measured refusal, verbatim from llama-server with Qwen's template: a system message
+        // that was not the first. Six calls in 32 s, each one the same render.
+        let jinja = "Jinja Exception: System message must be at the beginning";
+        let e = said(500, jinja);
+        assert_eq!(Policy::standard().class(&e), Class::Refused);
+        assert_eq!(
+            Policy::standard().after(&e, 0),
+            None,
+            "a template exception earned a wait"
+        );
+        assert_eq!(
+            Policy::standard().after(&e, 0),
+            None,
+            "and the ladder was asked twice"
+        );
+        let mut ladder = Ladder::new(Policy::standard());
+        assert_eq!(ladder.failed(&e), None, "the first refusal was retried");
+        assert_eq!(ladder.attempts(), 1);
+        // The ending says what happened, and carries the server's own sentence.
+        let ending = ladder.ending(&e);
+        assert!(ending.contains(jinja), "{ending}");
+        assert!(ending.contains("a refusal is not retried"), "{ending}");
+        assert!(
+            !ending.contains("said to try again"),
+            "an ending that says the server asked for a retry: {ending}"
+        );
+        // Every phrase a template engine uses, and only those.
+        for body in [
+            "Jinja Exception: System message must be at the beginning",
+            "TemplateException: raise_exception('No messages provided.')",
+            "System message must be at the beginning.",
+            "Failed to apply chat template: boom",
+        ] {
+            assert!(Policy::names_a_template_exception(body), "{body}");
+            assert_eq!(Policy::standard().class(&said(500, body)), Class::Refused);
+        }
+        // A plain 500 is still the server having a bad minute, and the ladder is the answer.
+        for body in ["", "internal server error", "Loading model"] {
+            assert!(!Policy::names_a_template_exception(body), "{body}");
+            assert_eq!(Policy::standard().class(&said(500, body)), Class::TryAgain);
+            assert!(Policy::standard().after(&said(500, body), 0).is_some());
+        }
     }
 
     /// A spent window the provider put a clock on is the limit rule's on the FIRST call and never

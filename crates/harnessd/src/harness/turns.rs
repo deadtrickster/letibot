@@ -3837,8 +3837,12 @@ impl Harness {
                 this_one >= self.cfg.fallback_after_timeouts.max(1)
             }
             // A stall is a round that is slow, and a round that is slow may still answer; a 5xx is
-            // `model_refused`'s and was the original rule.
-            Some(Trouble::Stall) | None => model_refused(e),
+            // `model_refused`'s and was the original rule - EXCEPT a 5xx that names the template
+            // rule, which is a fact about the conversation's SHAPE that the door has just learned
+            // from: the provider flips that door to `as_user` for the daemon's life, so the next
+            // round on it is sent differently, and moving the session away would spend a metered
+            // model on a refusal this door can now serve.
+            Some(Trouble::Stall) | None => model_refused(e) && !named_a_template_exception(e),
         }
     }
 
@@ -4925,6 +4929,18 @@ pub const MAX_HTTP_RETRIES: u32 = letibot_http::retry::STANDARD_RETRIES;
 /// lives in `letibot_http::retry::Policy::the_model_refused`, beside the retry rule.
 fn model_refused(e: &letibot_turn::HttpError) -> bool {
     letibot_http::retry::Policy::the_model_refused(e)
+}
+
+/// Did the server's own chat template refuse the conversation's shape? The one detection is
+/// `letibot_http::retry::Policy::names_a_template_exception`'s, so the retry rule and the
+/// fallback rule cannot disagree about what this refusal is.
+fn named_a_template_exception(e: &letibot_turn::HttpError) -> bool {
+    match e {
+        letibot_turn::HttpError::Status { body, .. } => {
+            letibot_http::retry::Policy::names_a_template_exception(body)
+        }
+        _ => false,
+    }
 }
 
 /// One outage of one model endpoint: one live line whose count moves, published as
