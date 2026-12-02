@@ -108,6 +108,12 @@ impl TodoBoard {
     /// plan check, the bridge's own board - sees the call's whole effect or none of it, and a call
     /// whose wait cannot resolve moves no row either. The version is the board's publish (the
     /// harness writes and announces when it moves), so one bump is one announcement.
+    ///
+    /// The bump and the store's `put_todos` are NOT one transaction, and nothing here pretends they
+    /// are: the bump is in memory, and `Harness::flush_todos` writes the whole board in one statement
+    /// at the next round boundary. So the store can hold a whole board - this call's or the one
+    /// before it - and never half a call; and a reader of the BOARD rather than the store sees the
+    /// finished call, because both halves are replaced under their locks once every part resolved.
     pub fn write(&self, ch: &Changes<'_>) -> Result<Moved, String> {
         let mut model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
         let mut operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());

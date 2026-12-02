@@ -46,6 +46,14 @@ fn harness_on_a_store(dir: &Scratch, id: &str) -> Option<(Harness, std::path::Pa
 /// FOR lands as one board write and one flush. A crash-shaped test - the store is reopened and read
 /// as a restart would - and the wakes are counted, because one bump is one `TodosUpdated`.
 ///
+/// WHICH claim this proves, exactly: there is no intermediate state for a LATER reader - the store,
+/// read by a connection of its own after the flush, holds the call's whole effect and no third
+/// state. It does not prove that no concurrent reader can ever SEE an intermediate state, and it
+/// cannot: the board's version bump is in memory (`TodoBoard::write`) and `put_todos` comes later,
+/// at the round boundary (`Harness::flush_todos`), so the two are adjacent inside one call and not
+/// one transaction. What makes the store safe is that the flush writes the whole board in one
+/// statement, so what a store reader can see is a whole board - this call's or the one before it.
+///
 /// The refusal is the other half: a call whose wait cannot resolve writes neither, so the store holds
 /// the row as it was and no third state exists.
 #[test]
