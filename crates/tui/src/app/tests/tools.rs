@@ -888,6 +888,29 @@ fn the_diff_verb_sets_the_style_and_redraws_what_is_already_drawn() {
             edits: vec![edit_excerpt()],
         },
     )));
+    // The diff is the ROW's: the pane draws a call's head only, so the change is drawn by the row
+    // that replaces the card - which is what makes the trade between the two cost no line.
+    a.apply(ServerFrame::Event(env(
+        4,
+        testing::appended("r1", "tool_result"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        5,
+        SessionEvent::TranscriptContent {
+            item_id: "r1".into(),
+            item: Box::new(TranscriptItem::ToolResult {
+                call_id: "c1".into(),
+                name: "edit".into(),
+                outcome: letibot_transcript::ToolOutcome::Ok,
+                payload: String::new(),
+                edits: vec![edit_excerpt()],
+                origin: None,
+                media: None,
+                ran_ms: None,
+                decision: None,
+            }),
+        },
+    )));
     let split = a.screen(120, 30).join("\n");
     assert!(
         split.contains("1 - fn a() {}"),
@@ -1267,6 +1290,29 @@ fn the_live_event_path_feeds_the_two_panel_view() {
             spill: None,
             repairs: 0,
             edits: vec![edit_excerpt()],
+        },
+    )));
+    // The diff is the ROW's: the pane draws a call's head only, so the change is drawn by the row
+    // that replaces the card - which is what makes the trade between the two cost no line.
+    a.apply(ServerFrame::Event(env(
+        4,
+        testing::appended("r1", "tool_result"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        5,
+        SessionEvent::TranscriptContent {
+            item_id: "r1".into(),
+            item: Box::new(TranscriptItem::ToolResult {
+                call_id: "c1".into(),
+                name: "edit".into(),
+                outcome: letibot_transcript::ToolOutcome::Ok,
+                payload: String::new(),
+                edits: vec![edit_excerpt()],
+                origin: None,
+                media: None,
+                ran_ms: None,
+                decision: None,
+            }),
         },
     )));
     let screen = a.screen(120, 24).join("\n");

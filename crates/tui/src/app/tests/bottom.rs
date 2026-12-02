@@ -1,91 +1,84 @@
 //! The conversation's foot: between two frames a row moves only when content is appended.
 //!
-//! This is [`App::body_window`]'s stated invariant, and why each source below has a test here.
-//! Two of them were drawn as rows of their own and had to move: a tool call being written (now a
-//! segment of the status row) and the run marker (now the row the reply's air was on). Three are
-//! pinned as they are: a live card, an edit's diff preview and a warning - each already enters once,
-//! at a settle point, and the replay is what says so. The rest of the file is the instrument.
+//! This is [`App::body_window`]'s stated invariant. Two sources were drawn as rows of their own and
+//! had to move - the tool call being written (now a segment of the status row) and the run's count
+//! (now drawn in a line the frame already has) - and the rest are pinned as they hold: a live card,
+//! an edit's diff preview, a warning, and the streaming tail's own re-measure.
 //!
-//! The instrument is the replay: a recorded streaming turn, applied one event at a time with a
-//! frame drawn after each, and three positions read off every frame - the body's height, every
-//! landed row's first line, and the glass row of the conversation's last line. A frame whose
-//! transcript was GIVEN nothing (no row landed, no text or thinking streamed in, no call became
-//! final) must leave all three as they were.
+//! The instrument is a recorded streaming turn applied one event at a time, a frame drawn after
+//! each, and four POSITIONS read off every frame: the body's height, the history's, every landed
+//! row's first line and height, and the glass row of the conversation's last line. The rule is the
+//! brief's, and it is checked on EVERY frame, not only the quiet ones:
+//!
+//! - a frame whose event carries no content must leave all four exactly as they were;
+//! - a frame that does carry content may only move the foot DOWN, a landed row may only APPEND
+//!   (the rows before it keep their lines, a new row starts at the old end or one separator past
+//!   it, and the history ends exactly at its last row);
+//! - and a call's whole life - proposed, started, progressing, finished, its row landed - may cost
+//!   the frame exactly the lines of the row it appends, and nothing else. That last one is
+//!   [`Replay::settle`], and it is what a transient that comes and goes has to survive.
 
 use super::*;
 
 const W: usize = 100;
 const H: usize = 24;
 
-/// What one frame left of the conversation. Three facts, all positions - a spinner's glyph and a
-/// count's number change without moving anything, so nothing here reads the words.
+/// What one frame left of the conversation. Positions only - a spinner's glyph and a count's number
+/// change without moving anything, so nothing here reads the words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Mark {
-    /// Every line of the body, the live pane and the echo included.
+    /// Every line of the body: the history, its separators, the live pane and the echo.
     body: usize,
-    /// Each landed row's first line and how many lines it drew.
+    /// The lines the HISTORY drew - every landed row and the separators between them.
+    hist: usize,
+    /// Each landed row's first line and how many lines it drew, in row order.
     spans: Vec<(usize, usize, usize)>,
+    /// `body` less the history: the live pane AND the blank the frame keeps between the two, which
+    /// the frame drops when the pane draws nothing. This is where a transient lives, and the number
+    /// a card or a count may not add to.
+    pane: usize,
     /// The glass row the conversation's last line was drawn on.
     foot: Option<usize>,
 }
 
-/// What the transcript has been GIVEN: the only facts a frame may grow for. Rows that landed, the
-/// answer and the thinking in flight, and the calls the turn has drawn with whether each ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Given {
-    /// Every row the transcript holds, filled or announced.
-    rows: Vec<String>,
-    /// The rows whose body has arrived.
-    filled: usize,
-    prose: usize,
-    thinking: usize,
-    calls: Vec<(String, bool)>,
+/// What an event is allowed to do to the frame. Read off the EVENT and not off the frame's own
+/// numbers, which is the whole point: a row that opens or settles cannot excuse itself by having
+/// moved something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grows {
+    /// Nothing of the conversation: the frame is the frame before it.
+    Nothing,
+    /// The model's words, a row arriving, or a call proposed (its card enters the pane).
+    Content,
 }
 
-impl Given {
-    /// The transcript was given more, so a frame may lay out differently.
-    fn grew_from(&self, before: &Given) -> bool {
-        self.rows.len() > before.rows.len()
-            || self.filled > before.filled
-            || self.prose > before.prose
-            || self.thinking > before.thinking
-            || self.calls.iter().any(|c| !before.calls.contains(c))
-    }
-}
-
-fn given(a: &App) -> Given {
-    Given {
-        rows: a.items.iter().map(|i| i.item_id.clone()).collect(),
-        filled: a.items.iter().filter(|i| i.item.is_some()).count(),
-        prose: a.turn.as_ref().map_or(0, |t| t.text.raw().len()),
-        thinking: a.turn.as_ref().map_or(0, |t| {
-            if a.visibility.shows(Show::Thinking) {
-                t.reasoning.raw().len()
-            } else {
-                0
-            }
-        }),
-        calls: a
-            .turn
-            .as_ref()
-            .map(|t| {
-                t.calls
-                    .iter()
-                    .map(|c| {
-                        (
-                            c.call_id.clone(),
-                            matches!(c.state, CallState::Finished { .. }),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+fn grows(e: &SessionEvent) -> Grows {
+    match e {
+        // The model's own text and thinking, streaming into the pane. Content - and the one thing
+        // that is allowed to re-measure itself as it grows.
+        SessionEvent::Delta {
+            target: DeltaTarget::Text | DeltaTarget::Reasoning,
+            ..
+        } => Grows::Content,
+        // A row announced, or its body arriving.
+        SessionEvent::TranscriptAppended { .. } | SessionEvent::TranscriptContent { .. } => {
+            Grows::Content
+        }
+        // A call proposed: the pane gains its card and the run's count. Both are rows, and both
+        // must hug a line rather than take one - [`Replay::settle`] is what checks the bill.
+        SessionEvent::ToolCallProposed { .. } => Grows::Content,
+        // Started, progressing, finished, the round's end, the turn's end, the prefill, a warning:
+        // not one line of content between them, so the frame must not move.
+        _ => Grows::Nothing,
     }
 }
 
 fn mark(a: &App, screen: &[String]) -> Mark {
+    let hist = a.hist_lines.len();
     Mark {
         body: a.body_len,
+        hist,
+        pane: a.body_len.saturating_sub(hist),
         spans: a.spans.iter().map(|s| (s.row, s.at, s.lines)).collect(),
         foot: foot_row(screen),
     }
@@ -103,10 +96,10 @@ fn foot_row(screen: &[String]) -> Option<usize> {
     above.iter().rposition(|r| !r.trim().is_empty())
 }
 
-/// One frame, with the facts the next one is checked against.
+/// One frame, with what its event was allowed to do.
 struct Frame {
     step: &'static str,
-    given: Given,
+    grows: Grows,
     mark: Mark,
     screen: Vec<String>,
 }
@@ -123,53 +116,174 @@ impl Replay {
         let screen = app.screen(W, H);
         let frames = vec![Frame {
             step: "attached",
-            given: given(&app),
+            grows: Grows::Nothing,
             mark: mark(&app, &screen),
             screen,
         }];
         Replay { app, frames }
     }
 
-    fn apply(&mut self, step: &'static str, event: SessionEvent) {
+    /// Apply one event and draw one frame. `mark` is the frame's own number, returned so a caller
+    /// can bill a call's whole life to the row it appended.
+    fn apply(&mut self, step: &'static str, event: SessionEvent) -> usize {
+        let grown = grows(&event);
         let seq = self.app.seq;
         self.app.apply(ServerFrame::Event(env(seq + 1, event)));
         let screen = self.app.screen(W, H);
         self.frames.push(Frame {
             step,
-            given: given(&self.app),
+            grows: grown,
             mark: mark(&self.app, &screen),
             screen,
         });
+        self.frames.len() - 1
     }
 
-    /// Every frame pair, checked: a frame the transcript was given nothing for must be the frame
-    /// before it, in every position. The first pair that is not is reported with both screens.
+    fn at(&self, i: usize) -> &Mark {
+        &self.frames[i].mark
+    }
+
+    /// A call's whole life, in the two facts it is made of.
+    ///
+    /// The first is that the TRADE IS ZERO: once the call's row has landed, the body is exactly the
+    /// history's lines - the pane holds nothing of the call. That is the strongest form of *the card
+    /// came and went and cost nothing*, and it catches every leftover: a card left behind, a count
+    /// that stayed, the air under either, and the separator the frame keeps for a pane that drew
+    /// something.
+    ///
+    /// The second is that `hist_from` - the frame just after the round's answer moved into its own
+    /// row - to the end, the history grew by exactly the lines of the row that landed.
+    fn settle(&self, hist_from: usize, what: &str) {
+        let end = self.frames.len() - 1;
+        let a = self.at(end);
+        assert_eq!(
+            a.body,
+            a.hist,
+            "{what}: the pane still holds {} line(s) after the call's row landed\n{}",
+            a.body.saturating_sub(a.hist),
+            self.frames[end].screen.join("\n"),
+        );
+        let appended = self.appended_since(hist_from);
+        let (h, a) = (self.at(hist_from), self.at(end));
+        assert_eq!(
+            a.hist,
+            h.hist + appended,
+            "{what}: the history grew {} line(s) where its rows append {appended}\n{}\n---\n{}",
+            a.hist.saturating_sub(h.hist),
+            self.frames[hist_from].screen.join("\n"),
+            self.frames[end].screen.join("\n"),
+        );
+    }
+
+    /// The lines the rows that landed since frame `before` drew, with the separators the walk put
+    /// between them - read off the drawing, not off the events.
+    fn appended_since(&self, before: usize) -> usize {
+        let old = &self.at(before).spans;
+        let new = &self.at(self.frames.len() - 1).spans;
+        let end = |spans: &[(usize, usize, usize)]| {
+            spans.last().map(|(_, at, lines)| at + lines).unwrap_or(0)
+        };
+        end(new).saturating_sub(end(old))
+    }
+
+    /// Every frame pair, checked. The first pair that is not what the brief allows is reported with
+    /// both screens.
     fn check(&self) {
         for (i, pair) in self.frames.windows(2).enumerate() {
             let (before, after) = (&pair[0], &pair[1]);
-            if after.given.grew_from(&before.given) {
+            let both = || {
+                format!(
+                    "frame {} ({:?} -> {:?}):\n{}\n---\n{}",
+                    i + 1,
+                    before.step,
+                    after.step,
+                    before.screen.join("\n"),
+                    after.screen.join("\n"),
+                )
+            };
+            // A row that has landed keeps its lines, whatever the frame did - the frame may add
+            // below it and never above it.
+            for (b, a) in before.mark.spans.iter().zip(after.mark.spans.iter()) {
+                assert_eq!(
+                    (b.0, b.1, b.2),
+                    (a.0, a.1, a.2),
+                    "a landed row moved with nothing appended to it: {}",
+                    both()
+                );
+            }
+            // And the bottom never goes up on a frame that landed nothing. The one frame it may
+            // shrink on is a row LANDING: the pane's copy of that content leaves as the row takes
+            // it over, and the pane's copy carries air - the blank under a running reply and the
+            // frame's own separator - that the row does not. Measured over the whole replay, the
+            // net of those trades is still the history's own growth, which is why the last check in
+            // this file is a call's whole life rather than any one frame of it.
+            if after.mark.hist == before.mark.hist {
+                assert!(
+                    after.mark.body >= before.mark.body,
+                    "the body shrank with nothing landing: {} -> {} (history {} -> {}, pane {} -> {}) {}",
+                    before.mark.body,
+                    after.mark.body,
+                    before.mark.hist,
+                    after.mark.hist,
+                    before.mark.pane,
+                    after.mark.pane,
+                    both()
+                );
+            }
+            if after.grows == Grows::Nothing {
+                assert_eq!(
+                    (after.mark.body, after.mark.hist),
+                    (before.mark.body, before.mark.hist),
+                    "an event with no content in it moved the conversation: {}",
+                    both()
+                );
+                assert_eq!(after.mark.spans, before.mark.spans, "{}", both());
+                assert_eq!(
+                    after.mark.foot,
+                    before.mark.foot,
+                    "an event with no content in it moved the foot: {}",
+                    both()
+                );
                 continue;
             }
-            let both = format!(
-                "frame {} ({:?} -> {:?}):\n{}\n---\n{}",
-                i + 1,
-                before.step,
-                after.step,
-                before.screen.join("\n"),
-                after.screen.join("\n"),
+            // The pane may only give lines up to the history: a card grows, a card goes, the reply
+            // moves into its row - and never the other way round, because a pane that gained a line
+            // it did not have content for is the jump this file is about.
+            if after.mark.hist == before.mark.hist {
+                assert!(
+                    after.mark.pane >= before.mark.pane,
+                    "the pane lost a line without landing a row: {} -> {} {}",
+                    before.mark.pane,
+                    after.mark.pane,
+                    both()
+                );
+            }
+            // Content: rows may only be appended, and the history must end exactly at its last row.
+            assert!(
+                after.mark.spans.len() >= before.mark.spans.len(),
+                "a row left the history: {}",
+                both()
             );
-            assert_eq!(
-                after.mark.body, before.mark.body,
-                "the body's height changed with nothing appended: {both}"
-            );
-            assert_eq!(
-                after.mark.foot, before.mark.foot,
-                "the foot moved with nothing appended: {both}"
-            );
-            assert_eq!(
-                after.mark.spans, before.mark.spans,
-                "a landed row's lines changed with nothing appended: {both}"
-            );
+            let mut prev_end = before.mark.hist;
+            for (_, at, lines) in after.mark.spans.iter().skip(before.mark.spans.len()) {
+                assert!(
+                    *at >= prev_end && *at <= prev_end + 1,
+                    "an appended row started at {at}, not at the history's end ({prev_end}) or one \
+                     separator past it: {}",
+                    both()
+                );
+                assert!(*lines >= 1, "an appended row drew no lines: {}", both());
+                prev_end = at + lines;
+            }
+            if !after.mark.spans.is_empty() {
+                let (_, at, lines) = after.mark.spans[after.mark.spans.len() - 1];
+                assert_eq!(
+                    after.mark.hist,
+                    at + lines,
+                    "the history drew lines past its last row: {}",
+                    both()
+                );
+            }
         }
     }
 }
@@ -263,19 +377,19 @@ fn result_row(r: &mut Replay, step: &'static str, id: &str) {
     r.apply(named(format!("the body of {id}")), body);
 }
 
-/// The answer a round streams, in one piece: the same words the round's row carries, which is
-/// what lets the row take the pane's copy over (equality, by identity - see `TurnPane::a_row_holds`).
-const ANSWER: &str = "I will check the ledger. Then the queue.";
-
-/// One round of the turn, in the daemon's order: the answer streams, the call's markup streams,
-/// the call is proposed, the round's ROW lands - which is where the pane's copy of the answer goes
-/// - the round ends, the call runs, and its result row lands.
+/// One round of the turn, in the daemon's order: the answer streams, the call's markup streams, the
+/// call is proposed, the round's ROW lands - which is where the pane's copy of the answer goes - the
+/// round ends, the call runs, and its result row lands. The call's whole life is billed to its row.
 fn round(r: &mut Replay, n: u32, name: &str) {
     let turn = format!("t{n}");
     let call = format!("c{n}");
     r.apply(
         named(format!("round {n} starts")),
         testing::turn_started(&turn),
+    );
+    r.apply(
+        named(format!("round {n}: it thinks")),
+        testing::reasoning(&turn, "check the caller before the callee"),
     );
     r.apply(
         named(format!("round {n}: its first line")),
@@ -298,6 +412,22 @@ fn round(r: &mut Replay, n: u32, name: &str) {
         named(format!("round {n}: {call} proposed")),
         testing::proposed_on(&turn, &call, name, "/etc/hosts"),
     );
+    // The round's thinking lands as its own row before the answer does, and the pane hands its
+    // copy over on the same event - which is why the pane's block is not what a frame loses.
+    let thinks = format!("k{n}");
+    r.apply(
+        named(format!("round {n}: its thought is announced")),
+        testing::appended(&thinks, "reasoning"),
+    );
+    let thought = SessionEvent::TranscriptContent {
+        item_id: thinks.clone(),
+        item: Box::new(TranscriptItem::Reasoning {
+            text: "check the caller before the callee".into(),
+            field: letibot_transcript::ReasoningField::ReasoningContent,
+            truncated: false,
+        }),
+    };
+    r.apply(named(format!("round {n}: the thought's body")), thought);
     let row = format!("a{n}");
     r.apply(
         named(format!("round {n}: its row is announced")),
@@ -306,12 +436,15 @@ fn round(r: &mut Replay, n: u32, name: &str) {
     let body = SessionEvent::TranscriptContent {
         item_id: row.clone(),
         item: Box::new(TranscriptItem::Assistant {
-            text: ANSWER.into(),
+            text: "I will check the ledger. Then the queue.".into(),
             tool_calls: Vec::new(),
             truncated: false,
         }),
     };
     r.apply(named(format!("round {n}: the row's body")), body);
+    // The answer has moved out of the pane into its row, so the history's bill starts here -
+    // anything earlier would charge the call for the reply's hand-over.
+    let hist_from = r.frames.len() - 1;
     r.apply(
         named(format!("round {n} ends")),
         testing::turn_finished_round(&turn),
@@ -337,6 +470,49 @@ fn round(r: &mut Replay, n: u32, name: &str) {
         named(format!("round {n}: {call}'s row lands")),
         &format!("r{n}"),
     );
+    r.settle(hist_from, &format!("round {n}, {call}"));
+}
+
+/// One round with no answer at all: the model went straight to a call. This is the case the run's
+/// count has no reply to hug, and the one a card has no text above it.
+fn bare_round(r: &mut Replay, n: u32, name: &str) {
+    let turn = format!("t{n}");
+    let call = format!("c{n}");
+    r.apply(
+        named(format!("bare round {n} starts")),
+        testing::turn_started(&turn),
+    );
+    let before = r.frames.len() - 1;
+    r.apply(
+        named(format!("bare round {n}: {call} proposed")),
+        testing::proposed_on(&turn, &call, name, "/etc/hosts"),
+    );
+    r.apply(
+        named(format!("bare round {n}: {call} starts")),
+        started(&turn, &call, name),
+    );
+    r.apply(
+        named(format!("bare round {n}: {call} reports")),
+        SessionEvent::ToolProgress {
+            turn_id: turn.clone(),
+            call_id: call.clone(),
+            note: "40 of 276 lines".into(),
+        },
+    );
+    r.apply(
+        named(format!("bare round {n}: {call} ends")),
+        finished(&turn, &call),
+    );
+    result_row(
+        r,
+        named(format!("bare round {n}: {call}'s row lands")),
+        &format!("r{n}"),
+    );
+    r.settle(before, &format!("bare round {n}, {call}"));
+    r.apply(
+        named(format!("bare round {n} ends")),
+        testing::turn_finished_round(&turn),
+    );
 }
 
 /// The operator's row, on lab2x1: a prefill bar showing, then the first tool-call delta - and the
@@ -345,7 +521,7 @@ fn round(r: &mut Replay, n: u32, name: &str) {
 ///
 /// Run at both rungs, because the two of them draw the work in flight through different doors: at
 /// the head's default the pane draws a card per call, and at `conversation` (nothing the head made)
-/// it draws the run marker instead - the two rows that come and go.
+/// it draws the run's count instead - the two rows that come and go.
 #[test]
 fn a_turn_streamed_through_three_calls_never_moves_the_foot_with_nothing_appended() {
     for rung in [
@@ -363,6 +539,130 @@ fn a_turn_streamed_through_three_calls_never_moves_the_foot_with_nothing_appende
         r.apply("the turn ends", testing::turn_ended("t3"));
         r.check();
     }
+}
+
+/// The brief's first source, on its own: a round with no reply at all. The card opens when the call
+/// is proposed, does not grow while it runs, and settles into a row of exactly its own height. Every
+/// frame between is a frame with no content in it, so the instrument checks all of them.
+#[test]
+fn the_tool_rows_card_opens_and_settles_without_costing_a_line() {
+    for rung in [
+        Visibility::starting(),
+        Visibility::of(Profile::CONVERSATION),
+    ] {
+        let mut a = conversation();
+        a.visibility = rung;
+        let mut r = Replay::new(a);
+        r.apply("the turn starts", testing::turn_started("t1"));
+        bare_round(&mut r, 1, "read");
+        bare_round(&mut r, 2, "bash");
+        r.check();
+    }
+}
+
+/// The run's count in a round with nothing to hug: on the rung that hides the head's own rows there
+/// is no reply and no card, so the count joins the last line of the conversation above it - the
+/// same door the walk's own markers use - and costs the frame no line. It appears with the first
+/// call and goes when that call's row lands, and [`Replay::settle`] bills both ends.
+#[test]
+fn a_count_with_no_line_under_it_hugs_the_line_above_and_costs_nothing() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    let quiet = r.frames.len() - 1;
+    r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    let marked = &r.frames[r.frames.len() - 1];
+    assert!(
+        marked.screen.iter().any(|row| row.contains("1 tool call")),
+        "the count is not drawn at all:\n{}",
+        marked.screen.join("\n")
+    );
+    assert_eq!(
+        marked.mark.body,
+        r.at(quiet).body,
+        "the count cost the frame a line:\n{}",
+        marked.screen.join("\n")
+    );
+    assert_eq!(
+        marked.mark.hist,
+        r.at(quiet).hist,
+        "the count added a line to the history:\n{}",
+        marked.screen.join("\n")
+    );
+    // And it is ON the history's last line, not on a line of its own.
+    let edge = marked
+        .screen
+        .iter()
+        .position(|row| row.trim_start().starts_with('╭'))
+        .expect("a composer");
+    let counts_at = marked
+        .screen
+        .iter()
+        .position(|row| row.contains("1 tool call"))
+        .expect("the count");
+    assert_eq!(
+        counts_at,
+        edge - 2,
+        "the count is not the conversation's last line:\n{}",
+        marked.screen.join("\n")
+    );
+    r.check();
+}
+
+/// A word longer than the pane re-wraps the tail as it streams, and a re-measure may only APPEND:
+/// the line the tail was on stays where it is, the rows above it keep their lines, and the frame
+/// grows by the wrapped line and nothing else.
+#[test]
+fn a_streaming_tail_remeasured_only_appends() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    // Short enough to sit on one line at 100 columns.
+    r.apply("a short opening", text("t1", "reading "));
+    let one_line = r.frames.len() - 1;
+    // The same paragraph, now twice the pane's width: the tail must wrap, not shrink.
+    r.apply(
+        "and a long word that wraps",
+        text(
+            "t1",
+            "the ledger and the queue and the cache and the prefix and the tail of it, and \
+             the second reading of the same rows, and the third",
+        ),
+    );
+    let wrapped = &r.frames[r.frames.len() - 1];
+    assert!(
+        wrapped.mark.body > r.at(one_line).body,
+        "the wrap drew nothing new:\n{}",
+        wrapped.screen.join("\n")
+    );
+    assert_eq!(
+        wrapped.mark.spans,
+        r.at(one_line).spans,
+        "the wrap moved a landed row:\n{}",
+        wrapped.screen.join("\n")
+    );
+    assert_eq!(
+        wrapped.mark.hist,
+        r.at(one_line).hist,
+        "the wrap wrote into the history:\n{}",
+        wrapped.screen.join("\n")
+    );
+    // Two more deltas that change no row's wrapping cost nothing at all.
+    let quiet = wrapped.mark.body;
+    r.apply("and a full stop", text("t1", "."));
+    r.apply("and another", text("t1", "."));
+    assert_eq!(
+        r.at(r.frames.len() - 1).body,
+        quiet,
+        "the tail's own re-measure moved the frame:\n{}",
+        r.frames.last().expect("a frame").screen.join("\n")
+    );
+    r.check();
 }
 
 /// The call being written is a SEGMENT OF THE STATUS ROW - the choice for that source, because a
@@ -403,12 +703,11 @@ fn a_tool_call_being_written_is_a_status_segment_and_not_a_row() {
     );
     // And nothing above the status row moved, nor grew.
     assert_eq!(
-        mark(&a, &writing_screen).body,
-        before.body,
-        "the body grew for a call being written:\n{}",
+        mark(&a, &writing_screen),
+        before,
+        "an event with no content in it moved the conversation:\n{}",
         writing_screen.join("\n")
     );
-    assert_eq!(mark(&a, &writing_screen).foot, before.foot);
     // The count moves with the markup, and only the count.
     a.apply(ServerFrame::Event(env(4, writing("t1", "sts\"}"))));
     let more = a.screen(W, H);
@@ -417,7 +716,7 @@ fn a_tool_call_being_written_is_a_status_segment_and_not_a_row() {
         "the count does not follow the markup: {:?}",
         more[edge - 1]
     );
-    assert_eq!(mark(&a, &more).body, before.body, "the count cost a row");
+    assert_eq!(mark(&a, &more), before, "the count cost a row");
     // And at the proposal it goes with no row to take away.
     a.apply(ServerFrame::Event(env(
         5,
@@ -431,35 +730,66 @@ fn a_tool_call_being_written_is_a_status_segment_and_not_a_row() {
     );
 }
 
-/// The name in the segment is read off the markup, and a half-received one is not a name.
+/// The tool row's own fold: the live card is ONE line in every state it passes through - proposed,
+/// running, with a note, finished - and its body arrives with the row that replaces it, so the card
+/// never opens and never folds while it is on the screen. That was the fold's whole defect: a
+/// running call drew one line and a finished one three (the payload's size, the diff), so the card
+/// grew under the reader and shrank again when its row landed.
 #[test]
-fn the_call_being_written_is_named_once_the_markup_has_named_it() {
-    use crate::ui::transcript::call::written_name;
-    assert_eq!(written_name("{\"name\": \"read\""), Some("read"));
-    assert_eq!(written_name("{\"name\":\"bash\"}"), Some("bash"));
+fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
+    let mut a = conversation();
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    )));
+    let mut heights: Vec<(usize, usize)> = Vec::new();
+    for (i, e) in [
+        started("t1", "c1", "read"),
+        SessionEvent::ToolProgress {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            note: "40 of 276 lines".into(),
+        },
+        finished("t1", "c1"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.apply(ServerFrame::Event(env(3 + i as u64, e)));
+        let screen = a.screen(W, H);
+        let card: Vec<&String> = screen
+            .iter()
+            .filter(|r| r.contains("Read") || r.contains("Reading"))
+            .collect();
+        assert_eq!(
+            card.len(),
+            1,
+            "the card is not one line at step {i}:\n{}",
+            screen.join("\n")
+        );
+        heights.push((i, mark(&a, &screen).body));
+    }
+    // The two frames that carry no content did not move the frame at all, and the card's own line
+    // is the same line in each: a card that folded would show here as a body that changed.
     assert_eq!(
-        written_name("{\"name\": \"re"),
-        None,
-        "a half-received name"
+        heights[0].1, heights[1].1,
+        "the card grew for a note: {heights:?}"
     );
     assert_eq!(
-        written_name("{\"path\": \"/etc/hosts\"}"),
-        None,
-        "no name yet"
+        heights[1].1, heights[2].1,
+        "the card grew when the call finished: {heights:?}"
     );
-    assert_eq!(written_name("{\"name\": 3}"), None, "not a string");
 }
 
-/// The rung's count - `[1 tool call]` / `[N thinking lines]` - is drawn in the row the reply's air
+/// The rung's count in the ordinary case - a reply under it - is drawn in the row the reply's air
 /// already holds, so a run that starts work costs the frame no line. RESERVED, this source's
-/// choice: the marker appears with the first call and goes when that call's row lands, and a row
-/// of its own moved every line above it on both edges of that.
+/// choice: the marker appears with the first call and goes when that call's row lands.
 #[test]
 fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
     let mut a = conversation();
-    // The rung the operator's screen is on: their messages and the model's answers, nothing the
-    // head did - so the pane has no card for the call and the marker is the only thing it says
-    // about the work in flight.
+    // The rung that keeps the counts and hides the rows they count: the pane then has no card to
+    // draw for the call, and the marker is the only thing it says about the work in flight.
     a.visibility = Visibility::of(Profile::CONVERSATION);
     a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
     a.apply(ServerFrame::Event(env(
@@ -521,13 +851,24 @@ fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
         "the count did not grow:\n{}",
         counted.join("\n")
     );
+    // The count grew and the frame did not: a number is not a line.
+    assert_eq!(
+        mark(&a, &counted).body,
+        before.body,
+        "the thinking count cost the frame a line:\n{}",
+        counted.join("\n")
+    );
 }
 
 /// A warning the daemon raises while the reader follows adds NO row to the conversation: every live
-/// warning is filed beside it (`App::note_beside`) and only `/notes` draws it. This is a SETTLE
-/// POINT's cousin - the row is not drawn at all in the frame it arrives in - and the reason a
-/// mid-history insert cannot happen while a session runs: the only door that anchors a row inside
-/// the history is a restore, which replaces the whole buffer the frame is measured against.
+/// warning is filed beside it (`App::note_beside`) and only `/notes` draws it.
+///
+/// This is the door that does NOT draw, and it is here on purpose: the ask named a notice inserted
+/// mid-history as a source, and this is the answer - a live session has no such door. The one that
+/// anchors a row inside the history is a RESTORE (`ServerFrame::Hello`/`Resync`), which replaces the
+/// whole buffer the frame is measured against, so rows below a restored note are not shifted by it:
+/// they are re-drawn from a new buffer. What a live session can insert is a row, at the tail, which
+/// is an append and is what the replay bills.
 #[test]
 fn a_warning_raised_while_following_moves_nothing() {
     let mut a = conversation();
@@ -559,13 +900,15 @@ fn a_warning_raised_while_following_moves_nothing() {
 }
 
 /// An edit's diff preview appears ONCE, at its settle point: the call finishes and the excerpt
-/// arrives with it, so the block is content appended and never a block that opens under a call
-/// still being written or one that closes again. And the row the preview turns into is the same
-/// height, so replacing the card with the row moves nothing.
+/// arrives with it, so the block belongs to the ROW - the pane draws a call's head only - and the
+/// row that replaces the card draws the change once. The call's whole life costs the frame exactly
+/// the row it appended, which is the trade the ask wanted RESERVED to zero.
 #[test]
-fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_height() {
+fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_cost() {
     let mut a = conversation();
     a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    let started_screen = a.screen(W, H);
+    let before = mark(&a, &started_screen);
     a.apply(ServerFrame::Event(env(
         2,
         testing::proposed_on("t1", "c1", "edit", "crates/ui/src/diff.rs"),
@@ -576,8 +919,6 @@ fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_height()
         "a diff is previewed before the call has a result:\n{}",
         proposed.join("\n")
     );
-    let before = mark(&a, &proposed);
-    // The result, with the two sides of the change.
     a.apply(ServerFrame::Event(env(
         3,
         SessionEvent::ToolFinished {
@@ -605,30 +946,19 @@ fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_height()
         },
     )));
     let drawn = a.screen(W, H);
-    let preview: Vec<&String> = drawn
-        .iter()
-        .filter(|r| r.contains("let d = diff_lines"))
-        .collect();
-    assert_eq!(
-        preview.len(),
-        1,
-        "the change is not previewed once:\n{}",
-        drawn.join("\n")
-    );
-    // Content arrived, so the frame may grow - and the only growth is the diff's own lines.
+    // The pane draws a call's HEAD and never its body: the diff is the row's, and it lands with it.
     assert!(
-        mark(&a, &drawn).body > before.body,
-        "the diff preview drew nothing:\n{}",
+        !drawn.iter().any(|r| r.contains("let d = diff_lines")),
+        "the diff is drawn in the pane, where it will move when the row lands:\n{}",
         drawn.join("\n")
     );
-    // The row that replaces the card draws the same change, once, and the card is gone.
-    let with_card = mark(&a, &drawn).body;
+    let row = "r1";
     a.apply(ServerFrame::Event(env(
         4,
-        testing::appended("r1", "tool_result"),
+        testing::appended(row, "tool_result"),
     )));
     let body = SessionEvent::TranscriptContent {
-        item_id: "r1".into(),
+        item_id: row.into(),
         item: Box::new(TranscriptItem::ToolResult {
             call_id: "c1".into(),
             name: "edit".into(),
@@ -652,18 +982,13 @@ fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_height()
         "the change is drawn twice or not at all once its row lands:\n{}",
         landed.join("\n")
     );
-    // The card left the pane as its row arrived: the trade is one row for the same rows, so the
-    // frame grows by what the row appended and not by a second copy of the change.
-    assert!(
-        mark(&a, &landed).body >= with_card,
-        "the row landing pulled the conversation up:\n{}",
-        landed.join("\n")
-    );
-    assert!(
-        mark(&a, &landed).body - with_card <= 2,
-        "the row cost more than the card it replaced: {} -> {}\n{}",
-        with_card,
-        mark(&a, &landed).body,
+    // The pane gave back exactly what the card took, and the history grew by exactly the row.
+    assert_eq!(
+        mark(&a, &landed).pane,
+        before.pane,
+        "the card did not give its lines back: {} -> {}\n{}",
+        before.pane,
+        mark(&a, &landed).pane,
         landed.join("\n")
     );
 }

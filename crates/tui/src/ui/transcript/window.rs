@@ -90,7 +90,11 @@ impl App {
             self.turn.as_ref().and_then(|t| t.state.as_ref()),
             Some(TurnState::Running) | None
         ) && self.turn.as_ref().is_some_and(|t| {
-            !t.appended.is_empty()
+            // And the transcript has taken over only when every call of the round has its ROW: a
+            // call the pane still draws is the conversation's for as long as the row it will become
+            // is not there, or the card leaves a frame early and the line it held goes with it.
+            t.settled_calls >= t.calls.len()
+                && !t.appended.is_empty()
                 && t.appended.iter().all(|id| {
                     self.items
                         .iter()

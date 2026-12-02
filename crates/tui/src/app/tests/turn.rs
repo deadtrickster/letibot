@@ -895,6 +895,12 @@ fn no_counter_rides_the_status_line_and_a_dead_one_never_did() {
     // The question this once settled is gone: both counters left the row, so what
     // is worth pinning now is their absence - neither the server's counter nor the
     // character fallback reaches this row, through any event that once put one there.
+    //
+    // One figure does ride the row, and this test does not see it because it is on the
+    // ROW and not on the turn line: the length of the call markup arriving right now,
+    // which is a fact about something not yet on the screen. It is pinned by
+    // `the_only_figure_the_status_row_carries_is_the_markup_being_written`, which also
+    // pins that it is the only one.
     let mut a = app();
     a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
     a.apply(ServerFrame::Event(env(
@@ -2258,4 +2264,51 @@ fn the_waiting_line_says_how_long_it_has_held() {
         "{:?}",
         a.turn_status(120)
     );
+}
+
+/// The one figure the status row carries, and its exact shape.
+///
+/// [`no_counter_rides_the_status_line_and_a_dead_one_never_did`] pins the turn LINE bare: no count
+/// of the round's tokens, of the prompt, or of anything the model has already said reaches it. This
+/// pins the single exception and its boundary - the length of the call markup arriving right now,
+/// which is a fact about something that is not on the screen yet, drawn on the status ROW and never
+/// on the turn line, with the call's own name beside it.
+#[test]
+fn the_only_figure_the_status_row_carries_is_the_markup_being_written() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::delta("t1", "an answer\n\n"),
+    )));
+    // Nothing is being written: the row carries no figure at all.
+    let quiet = a.status_row(120).0;
+    assert!(!quiet.contains("chars"), "{quiet}");
+    assert!(!quiet.contains(" tok"), "{quiet}");
+    // The markup starts: one number, with the call's name, and the turn line beneath it bare.
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::Delta {
+            turn_id: "t1".into(),
+            target: DeltaTarget::ToolCall,
+            text: "{\"name\": \"read\", \"path\": \"/etc\"".into(),
+        },
+    )));
+    let writing = a.status_row(120).0;
+    assert!(
+        writing.contains("writing tool call `read` · 31 chars"),
+        "the one figure is not the markup's length: {writing}"
+    );
+    assert_eq!(
+        writing.matches("chars").count(),
+        1,
+        "the row carries one figure, not two: {writing}"
+    );
+    assert!(
+        !a.turn_status(120).contains("chars"),
+        "the figure reached the turn line: {}",
+        a.turn_status(120)
+    );
+    // And no figure of the round's own rides beside it.
+    assert!(!writing.contains(" tok"), "{writing}");
 }

@@ -5210,7 +5210,11 @@ fn settling_call_is_drawn_in_every_frame(tail: bool) {
             edits: vec![edit_excerpt()],
         },
         "finished",
-        &["@@ -1,1 +1,3"],
+        // The pane draws a call's HEAD - one line, in every state - and the diff is the row's: it
+        // is drawn by the row that replaces the card, below. A card that drew the body itself grew
+        // when the call finished and shrank when the row landed, which is the flicker this test is
+        // about, so the frame that must hold still is the card's one line.
+        &["Edited"],
     );
     // 2. The result row announced with its body not yet landed: the row draws its own header and
     // the pane stands down; the diff comes back with the body.
@@ -6831,12 +6835,35 @@ fn read_edits_draws_the_edits_and_conversation_does_not() {
                 edits: vec![edit_excerpt()],
             },
         )));
+        // The diff is the ROW's: the live pane draws a call's head only, so a change is drawn by
+        // the row that replaces the card - and that row is what the rung governs.
+        a.apply(ServerFrame::Event(env(
+            4,
+            testing::appended("r1", "tool_result"),
+        )));
+        a.apply(ServerFrame::Event(env(
+            5,
+            SessionEvent::TranscriptContent {
+                item_id: "r1".into(),
+                item: Box::new(TranscriptItem::ToolResult {
+                    call_id: "c1".into(),
+                    name: "edit".into(),
+                    outcome: letibot_transcript::ToolOutcome::Ok,
+                    payload: String::new(),
+                    edits: vec![edit_excerpt()],
+                    origin: None,
+                    media: None,
+                    ran_ms: None,
+                    decision: None,
+                }),
+            },
+        )));
         a.screen(120, 30).join("\n")
     };
     let read_edits = screen_for(Visibility::of(Profile::READ_EDITS));
     assert!(
         read_edits.contains("1 - fn a() {}"),
-        "`read-edits` hid the edit card it exists for:\n{read_edits}"
+        "`read-edits` hid the edit row it exists for:\n{read_edits}"
     );
     assert!(
         read_edits.contains("let me change it:"),

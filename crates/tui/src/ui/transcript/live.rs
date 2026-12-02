@@ -111,7 +111,25 @@ pub(crate) fn push_turn_pane<'a>(
                 _ => !vis.hides_the_working() || show_calls,
             })
             .collect();
+        // Whether the pane will draw anything under the cards. The cards' air is the separator a
+        // block owes the block under it, and a card group that IS the pane's last block owes
+        // nothing: the blank cost the frame a line, and the row that replaced the card did not.
+        let marker_due =
+            vis.hides_the_working() && live.work() > 0 && !live_joins && !walk_carried_live;
+        let after_cards = !text.is_empty() || (raw && !raw_call.is_empty()) || marker_due;
         if !live_calls.is_empty() {
+            // A card that is the pane's ONLY block gives up the blank the frame keeps between the
+            // history and the pane: it packs against the row above it as the row it will become
+            // packs, so the trade at the settle is exact - one line for one line, no separator on
+            // either side. With anything under it the blank stays: it is the separator that block
+            // is owed.
+            if !after_cards
+                && let Some(Seg::Borrowed(gap)) = segs.last()
+                && gap.len() == 1
+                && gap[0].is_empty()
+            {
+                segs.pop();
+            }
             // Where these cards land in the body, so each row of one can be a click target (see
             // `App::call_rows`). The pane pushes whole `Seg`s and the window is taken off their
             // concatenation, so the only honest line number is the one counted here.
@@ -125,17 +143,23 @@ pub(crate) fn push_turn_pane<'a>(
                 } else {
                     log_now_ms
                 };
-                let lines = step_in(call_card(c, cfg, card_now, tool, diff_split), ind);
+                let lines = card_head(
+                    step_in(call_card(c, cfg, card_now, tool, diff_split), ind),
+                    cfg.width,
+                );
                 for i in 0..lines.len() {
                     cards.push((before + owned.len() + i, c.call_id.clone()));
                 }
                 owned.extend(lines);
             }
-            owned.push(String::new());
+            if after_cards {
+                owned.push(String::new());
+            }
             segs.push(Seg::Owned(owned));
         }
-        // The seg that is the reply's trailing air - the row the run marker may take, below.
-        let mut air: Option<usize> = None;
+        // The pane now ends with the air a running decode owes - the line the run marker below may
+        // take. Every block that can end the pane pushes one: the reasoning block, the call cards,
+        // and the streaming answer.
         if !text.is_empty() {
             let (stable, tail) = text_cache.split(text, cfg, cfg.budget.body_lines);
             segs.push(Seg::Borrowed(stable));
@@ -143,16 +167,10 @@ pub(crate) fn push_turn_pane<'a>(
             // The same air the reasoning block and the call cards already carry. Without it the last
             // line of a running decode touches the top border of the composer, and the blank appears
             // only when the turn ends, so the screen grows by a line at the moment the reader looks.
-            air = Some(segs.len());
             segs.push(Seg::Owned(vec![String::new()]));
         }
         // The rung's own count of the work in flight, after the reply it follows.
-        if !superseded
-            && vis.hides_the_working()
-            && live.work() > 0
-            && !live_joins
-            && !walk_carried_live
-        {
+        if marker_due {
             let painted = Marker::new(
                 live.calls,
                 live.think_lines,
@@ -170,14 +188,11 @@ pub(crate) fn push_turn_pane<'a>(
             // is flush with the prose it continues, so this one is flush too. The reasoning block is
             // indented because it is the model's text under its rail; a count of rows is punctuation.
             //
-            // And it takes the row the reply's air was on: the marker appears when a call starts and
-            // goes when its row lands, so a row of its own moved every line above it twice per call.
-            // RESERVED, this source's choice - the air it takes is already there for a running
-            // decode, so a run that starts work costs the frame no line at all.
-            match air {
-                Some(at) => segs[at] = Seg::Owned(vec![painted]),
-                None => segs.push(Seg::Owned(vec![painted])),
-            }
+            // And it is drawn in a line that is ALREADY THERE - the pane's trailing air, or the last
+            // line of the history the frame borrows - because the marker appears when a call starts
+            // and goes when its row lands, and a line of its own moved every line above it twice per
+            // call. RESERVED, this source's choice. See [`count_at_the_foot`].
+            count_at_the_foot(segs, painted, cfg.width, ind);
         }
         // The call the model is writing right now is NOT a row here: its markup grows by the
         // token, so a row for it moved every row above it and then went away at the proposal.
@@ -191,4 +206,70 @@ pub(crate) fn push_turn_pane<'a>(
         segs.push(Seg::Owned(turn_footer(cfg, s)));
     }
     cards
+}
+
+/// The live pane draws a call's HEAD - exactly one line - and never its body.
+///
+/// A card's body is the transcript's: the payload, the diff and the outcome belong to the row that
+/// lands. Drawn here as well, the card grew when the call finished (a running call was one line and
+/// a finished one three, the payload's size and the diff under it) and shrank when the row replaced
+/// it - every line above it moving twice per call, which is the defect this file is answering.
+///
+/// So the head is the card's first line, and the size the second line carried joins it when that
+/// second line is all there was and the joined line still fits: `● Read · 12 B`, the same single
+/// line a running call takes. A card with a body of its own (an edit's diff) keeps the head alone -
+/// its body arrives with the row, at a settle point.
+fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
+    let Some(first) = lines.first().cloned() else {
+        return lines;
+    };
+    let mut head = first.trim_end().to_string();
+    if lines.len() == 2 {
+        let extra = lines[1].trim();
+        let joined = format!("{head} · {extra}");
+        if !extra.is_empty() && crate::ui::render::visible_width(&joined) <= width {
+            head = joined;
+        }
+    }
+    lines.truncate(1);
+    lines[0] = head;
+    lines
+}
+
+/// Draw the run's count in a line the frame ALREADY has, in this order: the pane's own trailing air
+/// (the blank a running decode, the reasoning block or the call cards leave under themselves), the
+/// last line of the history the frame borrows (the walk's own join - a count hugs the sentence it
+/// continues), and only for a pane with nothing above it at all, a line of its own.
+///
+/// This is what makes the count free. The marker appears when a call is proposed and goes when that
+/// call's row lands, and it is drawn under a reply in the ordinary case - but a round whose model
+/// went straight to a tool call has no reply, no reasoning and, on the rung that hides the head's
+/// own rows, no card either. A count that then took a line of its own would move every line above it
+/// twice per call, which is the defect this file is answering, so it takes the line above it.
+///
+/// The history is COPIED into the seg rather than written: `hist_lines` is the walk's cache, and a
+/// transient that edited it would be baked into the next frame's buffer.
+fn count_at_the_foot(segs: &mut Vec<Seg<'_>>, painted: String, width: usize, ind: usize) {
+    // The pane's own trailing air, when it has one.
+    if let Some(Seg::Owned(lines)) = segs.last_mut()
+        && let Some(last) = lines.last_mut()
+        && last.trim().is_empty()
+    {
+        *last = painted;
+        return;
+    }
+    // The last line of the history, if the count fits on it - the walk's join, one door earlier.
+    if let Some(Seg::Borrowed(history)) = segs.first()
+        && let Some(at) = history.iter().rposition(|l| !l.trim().is_empty())
+    {
+        let joined = format!("{} {}", history[at].trim_end(), painted);
+        if crate::ui::render::visible_width(&joined) <= width {
+            let mut copied = history.to_vec();
+            copied[at] = joined;
+            segs[0] = Seg::Owned(copied);
+            return;
+        }
+    }
+    // Nothing above it: the count is the pane's whole content, and it is content.
+    segs.push(Seg::Owned(step_in(vec![painted], ind)));
 }

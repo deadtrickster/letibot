@@ -426,3 +426,24 @@ pub(crate) fn tilde(path: &str) -> String {
         _ => path.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::written_name;
+
+    /// The name the status row puts beside the call being written is read off the markup as it
+    /// streams, and a half-received one is not a name.
+    #[test]
+    fn the_name_in_the_markup_is_read_only_once_it_is_whole() {
+        assert_eq!(written_name("{\"name\": \"read\""), Some("read"));
+        assert_eq!(written_name("{\"name\":\"bash\"}"), Some("bash"));
+        assert_eq!(written_name("{\"name\": \"re"), None, "half a name");
+        assert_eq!(
+            written_name("{\"path\": \"/etc/hosts\"}"),
+            None,
+            "no name yet"
+        );
+        assert_eq!(written_name("{\"name\": 3}"), None, "not a string");
+        assert_eq!(written_name(""), None);
+    }
+}
