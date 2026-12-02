@@ -1,8 +1,0 @@
-# The gate runs where the apparatus is.
-#
-# `LETIBOT_REQUIRE_APPARATUS=1` is refused outright by a machine without a confinement
-# boundary and a cgroup v2 subtree (this Mac has neither), so a gate here can only ever say
-# UNJUDGED - never red, never green. The Linux box has both, and its ssh key is in the
-# operator's hosts.toml: the queue reads THIS file from main, so this line is the whole switch.
-[queue]
-gate_host = "lab2x1"
