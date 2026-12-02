@@ -771,6 +771,19 @@ fn the_description_declares_exec_and_says_how_to_use_the_tool() {
     assert_eq!(s.access, Access::Exec);
     assert!(!s.access.is_unattended(), "exec must reach the gate");
     assert_eq!(crate::schema::lint_description(&s.description), vec![]);
+    // A model reading the tool learns that a `tmux` here is its own: the session's socket is not
+    // the operator's, and a `kill-server` in a tool call is not last night's incident.
+    assert!(
+        s.description
+            .contains("`tmux` here is the SESSION's own server"),
+        "the description must say whose tmux this is: {}",
+        s.description
+    );
+    assert!(
+        s.description.contains("`tmux kill-server` ends only those"),
+        "and what a kill-server here ends: {}",
+        s.description
+    );
 }
 
 const GIB: u64 = 1 << 30;

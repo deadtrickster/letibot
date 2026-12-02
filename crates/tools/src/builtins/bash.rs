@@ -668,7 +668,10 @@ impl Tool for Bash {
              operator and prints the value on stdout, which is how a secret gets into a \
              command: `letibot-secret ask --for 'sudo on lubuntu1-3' | ssh lubuntu1 'sudo -S -p \"\" apt-get -y upgrade'`. \
              A local `sudo`, an `ssh` password or passphrase and a `git` credential prompt ask \
-             that way by themselves."
+             that way by themselves. **`tmux` here is the SESSION's own server, not the \
+             operator's:** `TMUX_TMPDIR` names a directory of this session's, so `tmux ls` shows \
+             the panes this session started and `tmux kill-server` ends only those - the operator's \
+             server, and every window on it, is out of reach from a command here."
                 + &default_sentence(&self.memory),
             serde_json::json!({
                 "type": "object",

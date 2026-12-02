@@ -1154,6 +1154,9 @@ pub struct HostProcesses {
     /// Behind a lock because the daemon sets it after the host is built and the host is shared
     /// with every tool. `None` on a host nobody wired one to, which spills nothing.
     scratch: Mutex<Option<PathBuf>>,
+    /// The pairs that give this session a tmux server of its own ([`super::tmux`]): `TMUX_TMPDIR`
+    /// into a directory of the session's, and no `TMUX`. Empty on a host nobody wired one to.
+    tmux_env: Mutex<Vec<(String, String)>>,
     /// The shell a command is handed to.
     shell: Vec<String>,
     /// The shell the OPERATOR's own command is handed to, which is theirs and interactive
@@ -1574,6 +1577,7 @@ impl HostProcesses {
             capture_bytes: DEFAULT_CAPTURE_BYTES,
             join_deadline: JOIN_DEADLINE,
             scratch: Mutex::new(None),
+            tmux_env: Mutex::new(Vec::new()),
             shell: vec!["/bin/sh".into(), "-c".into()],
             console_shell: super::console::shell(),
             aggregates: Mutex::new(std::collections::HashMap::new()),
@@ -1687,6 +1691,18 @@ impl HostProcesses {
     /// the session's scratch directory, and only the session's own opener knows it.
     pub fn set_scratch_dir(&self, dir: impl Into<PathBuf>) {
         *self.scratch.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.into());
+    }
+
+    /// Give this session a tmux server of its own. The pairs come from
+    /// [`super::tmux::own_server`], built by the session's opener, because that is the one place
+    /// that knows the session's own directory and this host is shared by every tool.
+    pub fn set_tmux_env(&self, pairs: Vec<(String, String)>) {
+        // `TMUX_TMPDIR` and nothing else: `TMUX` is a client's own socket path and it WINS over
+        // the directory, so a host that was handed one keeps the names it can answer for.
+        *self.tmux_env.lock().unwrap_or_else(|e| e.into_inner()) = pairs
+            .into_iter()
+            .filter(|(k, _)| k == super::tmux::SOCKET_DIR)
+            .collect();
     }
 
     /// Give a run that nothing bounds a file keeping everything it prints, in the session's
@@ -2224,7 +2240,9 @@ impl ProcessHost for HostProcesses {
     }
 
     /// `PATH` as the seat pins it (with the daemon's shim directory in front, which is what makes
-    /// a session's `sudo` ask the head) and the pairs every command of it carries.
+    /// a session's `sudo` ask the head) and the pairs every command of it carries - including this
+    /// session's own tmux socket, because a monitor's command is one of its commands and runs under
+    /// [`CommandCondition::any_in`] with exactly this list.
     fn command_env(&self) -> Option<Vec<(String, String)>> {
         let prefix = self
             .path_prefix
@@ -2243,6 +2261,13 @@ impl ProcessHost for HostProcesses {
         Some(
             std::iter::once(("PATH".to_string(), path))
                 .chain(standing)
+                .chain(
+                    self.tmux_env
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .cloned(),
+                )
                 .collect(),
         )
     }
@@ -2365,14 +2390,27 @@ impl ProcessHost for HostProcesses {
         };
         #[cfg(not(target_os = "linux"))]
         let carried: Vec<(String, String)> = Vec::new();
-        let plan_env: Vec<(String, String)> = carried
-            .iter()
-            .chain(dotenv_env.iter())
-            .chain(seat_env.iter())
-            .chain(secret_env.0.iter())
-            .chain(req.env.iter())
-            .cloned()
-            .collect();
+        // This session's own tmux server, read once: it is the END of both lists below, so what a
+        // project `.env`, a seat, a secret or the call itself says about the socket's two names is
+        // dropped rather than allowed to point a bare `tmux` back at the operator's.
+        let tmux_env = self
+            .tmux_env
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let plan_env: Vec<(String, String)> = super::tmux::without_reserved(
+            carried
+                .iter()
+                .chain(dotenv_env.iter())
+                .chain(seat_env.iter())
+                .chain(secret_env.0.iter())
+                .chain(req.env.iter())
+                .cloned()
+                .collect(),
+        )
+        .into_iter()
+        .chain(tmux_env.iter().cloned())
+        .collect();
         let planned = if req.tty && confined.spares_operator() {
             Ok(Vec::new())
         } else {
@@ -2446,12 +2484,13 @@ impl ProcessHost for HostProcesses {
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
             // The four names bash sources unasked are dropped from the session's pairs too, so a
-            // command cannot set `BASH_ENV` for itself.
+            // command cannot set `BASH_ENV` for itself - and the two the tmux socket is resolved
+            // through, whose answers are this session's own and nobody else's ([`super::tmux`]).
             let keep = |(k, _): &(String, String)| {
                 !matches!(
                     k.as_str(),
                     "BASH_ENV" | "ENV" | "SHELLOPTS" | "BASHOPTS" | "PATH"
-                )
+                ) && !super::tmux::reserved(k)
             };
             // The filter is the session's pairs' alone: run over the pinned `PATH` too, it dropped
             // that as well and every command fell back to the shell's built-in path.
@@ -2462,6 +2501,8 @@ impl ProcessHost for HostProcesses {
                         .chain(plan_env.iter().cloned())
                         .filter(keep),
                 )
+                // Last, so ours is the value the child sees whatever the list above held.
+                .chain(tmux_env.iter().cloned())
                 .collect()
         };
         // The environment trailer, appended only where the caller armed one, the run has no

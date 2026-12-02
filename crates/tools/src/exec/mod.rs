@@ -31,6 +31,7 @@ pub mod store;
 pub mod suite;
 pub mod term;
 pub mod terminal;
+pub mod tmux;
 
 pub use ask::{Waiting, last_line, waiting_for_an_answer};
 pub use confine::{

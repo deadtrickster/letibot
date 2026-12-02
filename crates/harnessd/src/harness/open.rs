@@ -1347,6 +1347,15 @@ impl Harness {
             }
         }
         let backend = backend.with_scratch_dir(&scratch);
+        // Every session's commands resolve a bare `tmux` to a server of its OWN: `TMUX_TMPDIR`
+        // points into a directory of this session's, and no `TMUX` crosses. Measured 2026-12-02 on
+        // lab2x1: a subagent at allow-all ran `tmux kill-server` and took the operator's byobu
+        // server - every window - with it, because a bare `tmux` resolves `/tmp/tmux-<uid>/default`.
+        // One door per exec path: the host below starts the bash tool, a job and a monitor alike.
+        let backend = backend.with_tmux_env(letibot_tools::exec::tmux::own_server(
+            &scratch,
+            Some(&session_tmp),
+        ));
         // Every directory the session was placed in or pointed at is in its view at its own path,
         // and the pairs that point a build at the owner root reach its commands.
         let own =

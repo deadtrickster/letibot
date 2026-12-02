@@ -487,6 +487,16 @@ impl HostBackend {
         self
     }
 
+    /// Give this session a tmux server of its own: [`super::exec::tmux::own_server`] builds the
+    /// pairs from the session's own directory, and the process host puts them on every command it
+    /// starts - the bash tool, a job, a monitor alike, because all three are one spawn.
+    pub fn with_tmux_env(self, pairs: Vec<(String, String)>) -> Self {
+        if let Some(host) = &self.processes {
+            host.set_tmux_env(pairs);
+        }
+        self
+    }
+
     /// Give this session a `/tmp` that outlives one command, by binding `dir` there: otherwise a
     /// confined session's `/tmp` is a fresh tmpfs per command. A new view and a new probe, because
     /// the argv is built once.
