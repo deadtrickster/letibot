@@ -1363,14 +1363,35 @@ pub fn fleet_model_named(provider: &str, file: Option<&std::path::Path>) -> bool
 
 /// Can a RUNNING TURN take this `/models` line up at all? A metered switch is a backend
 /// built and put in place, so the turn may take the line. `local` is yes only when the
-/// session is not on another model's weights
+/// session is not on another model's weights. A `--subagents` line is always yes: it re-seats
+/// nothing here - the children are told, and this session's engine, vocabulary and conversation are
+/// untouched - so neither refusal is about it. Left out, a fleet-model target waited for the turn to
+/// end and the moment the operator asked for was dropped on the way.
 pub fn mid_turn_switch_ok(line: &str, on_foreign_weights: bool) -> bool {
+    mid_turn_switch_ok_in(line, on_foreign_weights, None)
+}
+
+/// [`mid_turn_switch_ok`] against a named `providers.toml`: the file is a parameter for
+/// `subagent_model_in`'s reason - which names this fleet declares is read from it, and a test that
+/// cannot name one is a test of whatever happens to be in the operator's config.
+pub fn mid_turn_switch_ok_in(
+    line: &str,
+    on_foreign_weights: bool,
+    file: Option<&std::path::Path>,
+) -> bool {
     match Slash::parse(line) {
-        Slash::ModelsSet { provider, .. } => {
+        Slash::ModelsSet {
+            provider,
+            subagents,
+            ..
+        } => {
+            if subagents {
+                return true;
+            }
             if provider == "local" {
                 return !on_foreign_weights;
             }
-            !fleet_model_named(&provider, None)
+            !fleet_model_named(&provider, file)
         }
         _ => false,
     }
@@ -2042,6 +2063,43 @@ mod tests {
             Slash::parse("default-model deepseek/deepseek-flash"),
             Slash::DefaultModel(Some(ref m)) if m == "deepseek/deepseek-flash"
         ));
+    }
+
+    /// A running turn takes a `/models` line only when acting on it cannot re-seat the conversation
+    /// under itself. A `--subagents` line never can - it tells the children and leaves this session's
+    /// engine, vocabulary and history alone - so it is taken whatever the target is. Left out, a fleet
+    /// model as a children's target waited for the turn to end, and the moment the operator asked for
+    /// was dropped on the way (`Sessions::slash` owes no moment between turns).
+    #[test]
+    fn a_running_turn_takes_the_childrens_scope_whatever_the_target_is() {
+        // The fleet is a FIXTURE: a name that is one only on the operator's box would make this a test
+        // of that box's `providers.toml`.
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-mid-turn-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let file = dir.join("providers.toml");
+        std::fs::write(
+            &file,
+            "[model.\"dense78\"]\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
+        )
+        .expect("the fixture's fleet");
+        let ok = |line: &str, foreign: bool| mid_turn_switch_ok_in(line, foreign, Some(&file));
+        // A fleet model: refused for THIS conversation (a fleet switch re-seats it) and taken for
+        // the children, whose switch is a line in their queues.
+        assert!(!ok("models dense78", false));
+        assert!(ok("models dense78 --subagents", false));
+        // The same for `local`, which a session on another model's weights cannot take.
+        assert!(!ok("models local", true));
+        assert!(ok("models local --subagents", true));
+        // A metered door is the plain case, in both scopes.
+        assert!(ok("models deepseek/deepseek-flash", false));
+        assert!(ok("models deepseek/deepseek-flash --subagents", false));
+        // And it is the SCOPE that decides: a line that is not a model switch is still not one.
+        assert!(!ok("compact", false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Switching a session writes no standing choice into the operator's `providers.toml`.

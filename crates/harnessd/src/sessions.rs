@@ -1860,6 +1860,10 @@ impl<'a> Sessions<'a> {
                 key,
                 // Between turns no moment is owed: a when-word the picker sent for a turn that
                 // has since ended means the switch is made now, which is the plain line's answer.
+                // The same for a scope of children - with no call in flight there is no moment to be
+                // asked about, and a card nobody was in front of would be a question asked of the
+                // queue. A running turn takes the line FIRST (`mid_turn_switch_ok`), so the moment
+                // the operator chose is not lost to this door.
                 when,
                 subagents,
             } => {

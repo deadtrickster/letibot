@@ -214,7 +214,8 @@ impl App {
                  on START there; a spawn's own `model:` still wins"
                     .to_string(),
                 "this conversation is untouched — `/models inherit --subagents` puts the tree's \
-                 `[subagents] model` back"
+                 `[subagents] model` back for the children spawned from then on, and leaves the \
+                 running ones where they are"
                     .to_string(),
             ],
         }

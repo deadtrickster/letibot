@@ -1210,7 +1210,10 @@ impl Harness {
     /// `/models NAME --subagents`: what this session's CHILDREN run on. The choice is recorded on this
     /// session's row and in the slot every spawn reads - so a child spawned later STARTS on it - and
     /// the running children are told the line, each taking it at its own boundary. `None` is
-    /// `inherit`: the tree's `[subagents] model` decides again. This session's own turns do not move.
+    /// `inherit`: the tree's `[subagents] model` decides again for the children this session spawns
+    /// FROM NOW ON, and the running ones are left where the choice put them - there is no word to send
+    /// them, since which model a child would have inherited is its own role's answer and not this
+    /// session's to guess. This session's own turns never move either way.
     pub(crate) fn apply_subagents_model_choice(
         &mut self,
         target: Option<String>,
@@ -1232,26 +1235,27 @@ impl Harness {
             .subagent_choice
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = target.clone();
-        let said = match &target {
-            Some(m) => format!("this session's subagents run on {m} from now on"),
-            None => format!(
-                "this session's subagents go back to {}; the choice this session made is gone",
+        let Some(m) = target else {
+            // `inherit` tells the running children NOTHING, and says so: `models inherit` at a child
+            // is a conversation switch to a provider of that name, which no box has - so the line
+            // this used to send came back refused and left them on the model the choice had put
+            // them on, under a reply that claimed they had been told.
+            lines.push(format!(
+                "this session's subagents go back to {} for the children it spawns from now on, \
+                 and the choice this session made is gone. The running ones stay on the model they \
+                 were moved to: `/models NAME` at a child moves that one now",
                 self.tree_subagent_choice()
-            ),
+            ));
+            self.publish_settings_quietly();
+            return crate::slash::SlashReply { lines, ok: true };
         };
         // And the running ones, through their own queues: each answers the line as itself, at
         // whatever boundary it is at, which is what makes one moment per child rather than one
         // moment imposed on them all.
-        let Some(m) = target.clone() else {
-            let (told, nothing) = self.tell_the_children(None, when);
-            lines.push(format!("{said}. {}", told_line(told, &nothing)));
-            self.publish_settings_quietly();
-            return crate::slash::SlashReply { lines, ok: true };
-        };
-        let (told, nothing) = self.tell_the_children(Some(&m), when);
+        let (told, nothing) = self.tell_the_children(&m, when);
         lines.push(format!(
-            "{said}; children it spawns later start there, and {} — a spawn's own `model:` still \
-             wins",
+            "this session's subagents run on {m} from now on; children it spawns later start there, \
+             and {} — a spawn's own `model:` still wins",
             told_line(told, &nothing)
         ));
         self.publish_settings_quietly();
@@ -1261,16 +1265,10 @@ impl Harness {
     /// The running children told about a switch, and the ones that could not be: the handles this
     /// session's tree has not finished with, whose hub is still this daemon's. `when` rides into the
     /// line as the moment's word, so a child that is mid-turn answers it through its own card schedule.
-    fn tell_the_children(
-        &self,
-        target: Option<&str>,
-        when: Option<SwitchWhen>,
-    ) -> (usize, Vec<String>) {
-        let line = match (target, when.map(|w| w.word())) {
-            (Some(t), Some(w)) if !w.is_empty() => format!("models {t} {w}"),
-            (Some(t), _) => format!("models {t}"),
-            (None, Some(w)) if !w.is_empty() => format!("models inherit {w}"),
-            (None, _) => "models inherit".to_string(),
+    fn tell_the_children(&self, target: &str, when: Option<SwitchWhen>) -> (usize, Vec<String>) {
+        let line = match when.map(|w| w.word()) {
+            Some(w) if !w.is_empty() => format!("models {target} {w}"),
+            _ => format!("models {target}"),
         };
         let me = format!("agent:{}", self.cfg.session_id);
         let mut told = 0;

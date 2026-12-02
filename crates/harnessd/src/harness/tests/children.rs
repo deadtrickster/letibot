@@ -2440,20 +2440,27 @@ fn the_sessions_subagent_choice_is_recorded_and_every_running_child_is_told() {
     // This session's own turns did not move: the choice was never about them.
     assert_eq!(h.model_name(), "local");
 
-    // `inherit` puts it back: the row is cleared and the children are told the same word.
+    // `inherit` puts the tree's word back for the children SPAWNED FROM NOW ON, and tells the
+    // running ones nothing - because there is nothing honest to tell them: `models inherit` at a
+    // child would be a conversation switch to a provider of that name, which no box has, and the
+    // reply must not claim a child was told.
     let reply = h.apply_subagents_model_choice(None, None, Vec::new());
     assert!(reply.ok, "{:?}", reply.lines);
     assert_eq!(h.subagents_model(), None);
     assert_eq!(store.subagent_model("s-parent").unwrap(), None);
-    let told_again = match child.take_own_work() {
-        letibot_sessionlog::hub::OwnWork::Command(c) => c,
-        other => panic!("the child's queue holds the second line: {other:?}"),
-    };
-    assert_eq!(
-        told_again.kind,
-        letibot_sessionlog::CommandKind::Slash {
-            line: "models inherit".into()
-        }
+    let said = reply.lines.join(" ");
+    assert!(
+        said.contains("spawns from now on") && said.contains("running ones stay"),
+        "the reply says what did and did not move: {said}"
+    );
+    // Nothing was queued at the child: its own reader finds the queue empty, which is what a
+    // deadline of *now* answers.
+    assert!(
+        matches!(
+            child.take_own_work_until(Some(std::time::Instant::now())),
+            letibot_sessionlog::hub::OwnWork::TimedOut
+        ),
+        "THE DEFECT: a `models inherit` line queued at a child, which the child refuses"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2672,15 +2679,12 @@ fn a_when_answer_about_the_children_moves_the_children_and_not_the_session() {
         "inherit put the tree's word back"
     );
     assert_eq!(store.subagent_model("s-asked").unwrap(), None);
-    let queued = match child.take_own_work() {
-        letibot_sessionlog::hub::OwnWork::Command(c) => c,
-        other => panic!("the child's queue: {other:?}"),
-    };
-    assert_eq!(
-        queued.kind,
-        letibot_sessionlog::CommandKind::Slash {
-            line: "models inherit next-round".into()
-        }
+    assert!(
+        matches!(
+            child.take_own_work_until(Some(std::time::Instant::now())),
+            letibot_sessionlog::hub::OwnWork::TimedOut
+        ),
+        "inherit tells the running children nothing: `models inherit` is not a word a child answers"
     );
     assert_eq!(h.model_name(), "local", "still this session's own model");
     let _ = std::fs::remove_dir_all(&dir);

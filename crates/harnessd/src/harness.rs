@@ -1350,8 +1350,10 @@ impl Harness {
                 Some(_) => "this session's choice".to_string(),
                 None => self.tree_subagent_choice(),
             },
-            editable: "`/models NAME --subagents` sets it; `/models inherit --subagents` clears it"
-                .into(),
+            editable:
+                "`/models NAME --subagents` sets it; `/models inherit --subagents` clears it \
+                       for the children spawned from then on (a running child keeps its model)"
+                    .into(),
             choices: Vec::new(),
             tools: Vec::new(),
         });

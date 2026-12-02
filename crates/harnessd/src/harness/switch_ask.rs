@@ -265,7 +265,8 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
     });
     // The conversation's own size prices ITS switch. The subagents' card needs no such fact - each
     // child's cost is that child's, and the card says so rather than borrowing this session's
-    // numbers - so a scope of children is asked whatever this turn has measured.
+    // numbers - so the SCOPE decides the card, and a fact that no round has measured only refuses
+    // the conversation's.
     let facts = ask.facts.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if facts.is_none() && !subagents {
         ask.clear();
@@ -293,10 +294,16 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
         );
         return;
     };
-    let q = match &facts {
-        Some(facts) => the_question(&target, window, facts),
-        // A card is up only when `facts` is, unless the scope is the children's - which needs none.
-        None => children_question(&target, window),
+    // WHICH card is the SCOPE's, and not the facts': a turn notes them at its start, so `facts` is
+    // `Some` for every ask a running turn makes - the one door that sends `when` at all. Asking by
+    // `facts` posed the conversation's card (with this conversation's token count, and rows promising
+    // that THIS session finishes on the model) for a switch that moves the children and leaves this
+    // session where it is.
+    let q = match (subagents, &facts) {
+        (true, _) => children_question(&target, window),
+        (false, Some(facts)) => the_question(&target, window, facts),
+        // Unreachable: the conversation's arm above refused a turn that had measured nothing.
+        (false, None) => return,
     };
     let (when, by, note) = match asker.ask(&q) {
         Ok((a, by)) => match chosen(&a) {
@@ -745,5 +752,121 @@ mod tests {
             Some(SwitchWhen::NextRound)
         );
         assert_eq!(chosen(&a(None, "")), None);
+    }
+
+    /// A questioner that records the card it was handed and answers the middle option. The ask door
+    /// returns at once, so a test can read what the operator WOULD have been shown.
+    struct CardRack(std::sync::Mutex<Vec<String>>);
+
+    impl letibot_tools::builtins::intent::Questioner for CardRack {
+        fn ask(
+            &self,
+            q: &letibot_tools::builtins::intent::Question,
+        ) -> Result<(QuestionAnswer, String), AskError> {
+            // What a reader would see: the question, its rows, and the line under them.
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(format!(
+                    "{}\n{}\n{}",
+                    q.text,
+                    q.options.join("\n"),
+                    q.because
+                ));
+            Ok((
+                QuestionAnswer {
+                    option: Some(1),
+                    note: None,
+                    free: None,
+                    abstain: false,
+                },
+                "dead".into(),
+            ))
+        }
+
+        fn describe(&self) -> String {
+            "a test".into()
+        }
+    }
+
+    /// THE CARD IS THE SCOPE'S. A running turn notes its facts at the start of every turn, so every
+    /// `when` a turn asks - the only door that sends one - arrives with `facts` set. Choosing the card
+    /// by the facts posed the CONVERSATION's question (this conversation's token count, rows promising
+    /// that this session finishes on the model) for a line that moves the CHILDREN and leaves this
+    /// session where it is.
+    #[test]
+    fn the_card_asks_whose_switch_it_is_and_never_borrows_the_other_scopes_numbers() {
+        let asker = Arc::new(CardRack(std::sync::Mutex::new(Vec::new())));
+        let the_card = |line: &str, subagents: bool, facts: Option<SwitchFacts>| -> String {
+            let ask = Arc::new(SwitchAsk::new(
+                Arc::new(std::sync::Mutex::new(Some(
+                    asker.clone() as Arc<dyn letibot_tools::builtins::intent::Questioner>
+                ))),
+                Bell::new(),
+                "s".into(),
+            ));
+            if let Some(facts) = facts {
+                ask.note(facts);
+            }
+            the_ask(ask.clone(), Hub::new("s"), line.to_string());
+            // What the answer left for the turn: the scope it was about, and the moment chosen.
+            match ask.cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                Some(Asked::Answered {
+                    subagents: scope,
+                    when,
+                    ..
+                }) => {
+                    assert_eq!(*scope, subagents, "{line}: the scope of the answer");
+                    assert_eq!(*when, SwitchWhen::NextRound, "{line}");
+                }
+                other => panic!("{line}: the cell holds an answer, not {other:?}"),
+            }
+            asker
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last()
+                .cloned()
+                .unwrap_or_default()
+        };
+        let facts = || SwitchFacts {
+            tokens: 30_000,
+            headroom: 2_048,
+            now: "glm/glm-5.4".into(),
+            local: false,
+        };
+
+        // The children's scope, with the facts a running turn has always noted.
+        // `local` as the target: a card is priced before any key is asked for, so the test needs a
+        // name this box can resolve with no credential.
+        let children = the_card("models local --subagents when", true, Some(facts()));
+        assert!(
+            children.contains("when should this session's subagents switch to"),
+            "THE DEFECT: the conversation's card for a scope of children: {children}"
+        );
+        assert!(
+            !children.contains("this one finishes on") && !children.contains("30000"),
+            "and none of this conversation's rows or numbers: {children}"
+        );
+        assert!(
+            children.contains("every child") && children.contains("its own boundary"),
+            "the choices are the children's: {children}"
+        );
+
+        // The conversation's own scope is the card it always was.
+        let mine = the_card("models local when", false, Some(facts()));
+        assert!(
+            mine.contains("when should this session switch to"),
+            "{mine}"
+        );
+        assert!(mine.contains("this one finishes on glm/glm-5.4"), "{mine}");
+
+        // And the children's scope is asked even by a turn that has measured NOTHING - which is the
+        // case the old `facts`-shaped rule got right, and the only one it did.
+        let unmeasured = the_card("models local --subagents when", true, None);
+        assert!(
+            unmeasured.contains("when should this session's subagents switch to"),
+            "{unmeasured}"
+        );
     }
 }
