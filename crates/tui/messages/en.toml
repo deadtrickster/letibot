@@ -11,6 +11,8 @@
 
 status.waiting_on = "waiting on: {list}"
 status.for = " (for {how})"
+# The wait while the daemon restores this session: its own count, never a bare `delivery`.
+status.restoring = "restoring {name}: {done} of {total} rows"
 # One entry of the list, and the counted form of a kind that repeats three or more times.
 status.one.turn = "turn"
 status.one.calls = "calls"

@@ -291,6 +291,9 @@ impl App {
         // (`App::lift`) read against the run `payload_sel` names - see `App::lifted`, which is
         // the one reader - and it is taken here because `hist_lines` is lent to the frame below.
         let lifted = self.lifted();
+        // Whether the daemon is restoring this session, asked here for `lifted`'s reason: a prompt
+        // queued now waits on the restore, and the echo below says so. See [`App::restore_in_flight`].
+        let restoring = self.restore_in_flight().is_some();
         // Disjoint field borrows, so the history can be lent to the frame while the
         // block caches are still being written to.
         let App {
@@ -385,6 +388,10 @@ impl App {
                 // named, the line says so.
                 let mark = match claimed_by {
                     Some(_) => mark.to_string(),
+                    // A prompt queued while the daemon restores this session waits on the restore,
+                    // and the mark says so ahead of the boot's: it is the more particular wait, and
+                    // the one with a way out. See [`App::restore_in_flight`].
+                    None if mark == QUEUED && restoring => QUEUED_BEHIND_RESTORE.to_string(),
                     // A prompt typed while the daemon boots runs once it has started
                     //: nothing takes it before the worker runs.
                     None if booting && mark == QUEUED => QUEUED_UNTIL_STARTED.to_string(),

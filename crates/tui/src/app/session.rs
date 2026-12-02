@@ -456,6 +456,25 @@ impl App {
         self.booting.is_some() || self.restoring.is_some()
     }
 
+    /// The daemon's own count for the restore, while its `Filling` for one is live: `(rows done,
+    /// rows there are)`. `None` before the first tick, after the last, and during any other fill.
+    pub(crate) fn restore_filling(&self) -> Option<(u64, u64)> {
+        self.filling
+            .as_ref()
+            .filter(|(what, ..)| what == letibot_sessionlog::RESTORING_ROWS)
+            .map(|(_, _, done, total)| (*done, *total))
+    }
+
+    /// The restore this head is waiting on, as `(rows arrived, rows the store holds)`, and `None` when
+    /// none is. The daemon's count once it ticks, and before that the head's own - no row of the store's
+    /// has arrived. A row landing or the last tick ends it, and the wait is an ordinary delivery.
+    pub(crate) fn restore_in_flight(&self) -> Option<(u64, u64)> {
+        match self.restore_filling() {
+            Some(counts) => Some(counts),
+            None => self.restoring.map(|rows| (0, u64::from(rows))),
+        }
+    }
+
     pub(crate) fn session_label(&self, id: &str) -> String {
         let brief = self.sessions.iter().find(|s| s.session_id == id);
         // A shadow is named by the session it watches: its stored title is its job states.

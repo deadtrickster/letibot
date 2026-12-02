@@ -444,6 +444,10 @@ pub(crate) fn echo_mark(unconfirmed: &[String], text: &str, drawn: bool) -> &'st
 /// until the daemon has started, and a bare `queued` read like a daemon that stopped listening.
 pub(crate) const QUEUED_UNTIL_STARTED: &str = "queued — runs when the daemon has started";
 
+/// The mark on a prompt queued while the daemon restores this session: the wait is the restore's,
+/// not a stuck delivery, and Esc takes the prompt out of the lane - see `keys`'s Esc arm.
+pub(crate) const QUEUED_BEHIND_RESTORE: &str = "queued behind the restore · esc drops it";
+
 /// `queued`, and what the daemon is busy with instead, when it has said: `filling` is the `what` of
 /// the `Filling` event it is walking, and a prompt nothing has taken while one runs is waiting
 /// behind that. The words up to a `:` are its short name, so the mark leaves the prompt room.

@@ -10,6 +10,7 @@
 
 status.waiting_on = "ждёт: {list}"
 status.for = " ({how})"
+status.restoring = "восстановление {name}: {done} из {total} стр."
 status.one.turn = "ход"
 status.one.calls = "вызовы"
 status.one.delivery = "доставка"

@@ -560,8 +560,8 @@ impl CommandQueue {
         self.sync();
     }
     /// The next command for the session's reader between turns. A verb queued behind a prompt is taken
-    /// first - `/models X`, `/mode`, a stop: in a plain FIFO the prompt ran on the dead model and was
-    /// spent before the verb that would have saved it. Only a prompt yields; the rest keep their order.
+    /// first - `/models X`, `/mode`, a stop, a take-back: in a plain FIFO the prompt ran on the dead model
+    /// and was spent before the verb that would have saved it. Only a prompt yields; the rest keep their order.
     fn pop_next(&mut self) -> Option<QueuedCommand> {
         let yields = |c: &QueuedCommand| matches!(c.kind, CommandKind::Prompt { .. });
         let jumps = |c: &QueuedCommand| {
@@ -570,6 +570,7 @@ impl CommandQueue {
                 CommandKind::Slash { .. }
                     | CommandKind::Mode { .. }
                     | CommandKind::Interrupt { .. }
+                    | CommandKind::WithdrawPrompts
             )
         };
         let at = match (
@@ -579,7 +580,33 @@ impl CommandQueue {
             (Some(prompt), Some(verb)) if verb > prompt => verb,
             _ => 0,
         };
-        self.remove(at)
+        match self.q.get(at).map(|c| &c.kind) {
+            Some(CommandKind::WithdrawPrompts) => Some(self.withdraw_at(at)),
+            _ => self.remove(at),
+        }
+    }
+    /// The take-back at `at` off the queue, with the issuing head's prompts and shell lines queued
+    /// before it: the whole of the head's queue as it stood, the prefix `0..at`. Those two facts are
+    /// what make the positional rule the whole-queue rule rather than an approximation.
+    fn withdraw_at(&mut self, at: usize) -> QueuedCommand {
+        let cmd = self
+            .q
+            .remove(at)
+            .expect("the index was just found in this deque");
+        let mut kept = VecDeque::with_capacity(self.q.len());
+        for (i, c) in std::mem::take(&mut self.q).into_iter().enumerate() {
+            let named = i < at
+                && c.head_id == cmd.head_id
+                && matches!(
+                    c.kind,
+                    CommandKind::Prompt { .. } | CommandKind::OperatorShell { .. }
+                );
+            if !named {
+                kept.push_back(c);
+            }
+        }
+        self.replace(kept);
+        cmd
     }
     fn remove(&mut self, i: usize) -> Option<QueuedCommand> {
         let c = self.q.remove(i);
@@ -2749,25 +2776,7 @@ impl Hub {
         else {
             return false;
         };
-        let cmd = g
-            .commands
-            .remove(at)
-            .expect("the index was just found in this deque");
-        // The whole of the head's queue as it stood: the prefix `0..at`. Those two facts are what
-        // make the positional rule the whole-queue rule rather than an approximation.
-        let mut kept = VecDeque::with_capacity(g.commands.len());
-        for (i, c) in std::mem::take(&mut g.commands.q).into_iter().enumerate() {
-            let named = i < at
-                && c.head_id == cmd.head_id
-                && matches!(
-                    c.kind,
-                    CommandKind::Prompt { .. } | CommandKind::OperatorShell { .. }
-                );
-            if !named {
-                kept.push_back(c);
-            }
-        }
-        g.commands.replace(kept);
+        g.commands.withdraw_at(at);
         true
     }
 

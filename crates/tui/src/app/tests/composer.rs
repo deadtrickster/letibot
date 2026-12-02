@@ -1803,14 +1803,23 @@ fn a_prompt_queued_behind_a_reseat_says_so() {
 fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
     use letibot_sessionlog::activity::{Activity, Waiting};
     let mut a = app();
-    // The daemon is still opening: the store says the session holds rows and none has arrived.
-    let mut held = brief("s", "one", false);
-    held.stored_items = 971;
-    a.apply(hello("s", vec![held], Hub::new("s").snapshot()));
-    assert!(
-        a.daemon_opening(),
-        "the premise: rows in the store, none in the head"
-    );
+    // A session with nothing stored, so no restore is in flight: the daemon is still opening, and the
+    // wait this test is about is the prompt's own.
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    // The daemon is still opening: its boot's steps are running and nothing takes a command yet.
+    a.apply(ServerFrame::Event(env(
+        9,
+        SessionEvent::Warning {
+            code: "daemon_starting".into(),
+            detail: "starting: resuming the session (971 rows)".into(),
+            compaction: None,
+        },
+    )));
+    assert!(a.daemon_opening(), "the premise: the daemon is opening");
     typed(&mut a, "pull");
     assert!(matches!(a.key(Key::Enter), Some(Action::Prompt(_))));
     // The daemon says the prompt is owed a turn nothing has taken yet.
@@ -1821,7 +1830,7 @@ fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
         },
     )));
     let s = a.screen(100, 30).join("\n");
-    assert!(s.contains("queued · pull"), "{s}");
+    assert!(s.contains("runs when the daemon has started · pull"), "{s}");
     assert!(s.contains("waiting on: delivery"), "{s}");
 
     a.notice = None;
@@ -1846,7 +1855,7 @@ fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
         "said to be on its way, ahead of the prompt: {said}"
     );
     let s = a.screen(100, 30).join("\n");
-    assert!(s.contains("queued · pull"), "{s}");
+    assert!(s.contains("runs when the daemon has started · pull"), "{s}");
     assert!(
         !s.contains("queued · /models"),
         "a slash line is not echoed: {s}"
@@ -1868,14 +1877,27 @@ fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
         a.notice
     );
 
-    // The open ends - a stored row lands, and the boot says so - and a verb leaves the same way with
-    // nothing said: the answer is a moment out, not the open's length.
+    // `/interrupt` is the tree's stop, and the hub takes it ahead of a prompt the same way.
+    a.notice = None;
+    typed(&mut a, "/interrupt");
+    assert!(
+        matches!(a.key(Key::Enter), Some(Action::Interrupt(_))),
+        "{:?} notice {:?}",
+        a.input(),
+        a.notice
+    );
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("still opening this session")),
+        "the stop is said to be on its way too: {:?}",
+        a.notice
+    );
+
+    // The open ends and the boot says so: a verb leaves the same way with nothing said, because the
+    // answer is a moment out and not the open's length.
     a.apply(ServerFrame::Event(env(
         2,
-        testing::appended("s.0", "assistant"),
-    )));
-    a.apply(ServerFrame::Event(env(
-        3,
         SessionEvent::Warning {
             code: "daemon_started".into(),
             detail: "started: the daemon takes prompts now".into(),
@@ -1889,6 +1911,141 @@ fn a_slash_line_typed_behind_a_held_prompt_leaves_at_once() {
     assert!(
         a.notice.is_none(),
         "nothing to say once the session is open"
+    );
+}
+
+/// A prompt held through a restore is told what it waits on. Before the daemon's first tick the status
+/// row names the session and counts the rows with the head's own count; once the daemon ticks, its
+/// progress form carries the row with its count and a bar; and when the fill completes the lane has
+/// its ordinary words back. A bare `waiting on: delivery` is drawn at no point, and the echo names the
+/// way out: `esc` drops the prompt, whose words stay in the composer's history.
+#[test]
+fn a_prompt_held_through_a_restore_is_told_what_it_waits_on_and_the_way_out() {
+    use letibot_sessionlog::activity::{Activity, Waiting};
+    let warn = |code: &str, detail: &str| SessionEvent::Warning {
+        code: code.into(),
+        detail: detail.into(),
+        compaction: None,
+    };
+    let tick = |done: u64| SessionEvent::Filling {
+        what: letibot_sessionlog::RESTORING_ROWS.into(),
+        unit: "rows".into(),
+        done,
+        total: 971,
+    };
+    // The status row: the line directly above the composer's box, which is where the lane is
+    // drawn - `app::tests::statusrow` is the same rule, and the box's own edges are not it.
+    let row = |a: &mut App| {
+        let s = a.screen(120, 30);
+        let at = s
+            .iter()
+            .rposition(|l| l.trim_start().starts_with('╭'))
+            .expect("the composer's box");
+        s[at - 1].clone()
+    };
+    let mut a = app();
+    // A daemon restarted into a session the store holds 971 rows of: the store's count on the brief,
+    // and nothing in the snapshot. The boot's own step is said later, once the fill has finished,
+    // because a transient on the status row takes the counts off it (see `status_row`'s ladder).
+    let mut held = brief("s", "the rano session", false);
+    held.stored_items = 971;
+    a.apply(hello("s", vec![held], Hub::new("s").snapshot()));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::ActivityChanged {
+            activity: Activity::of(vec![Waiting::Delivery]),
+        },
+    )));
+    typed(&mut a, "pull");
+    assert!(matches!(a.key(Key::Enter), Some(Action::Prompt(_))));
+
+    // Before the daemon's first tick: none of the store's 971 rows is here, and that is the count.
+    let r = row(&mut a);
+    assert!(
+        r.contains("restoring the rano session: 0 of 971 rows"),
+        "{r}"
+    );
+    assert!(!r.contains("waiting on: delivery"), "{r}");
+    let s = a.screen(120, 30).join("\n");
+    assert!(
+        s.contains("queued behind the restore · esc drops it · pull"),
+        "{s}"
+    );
+
+    // The daemon ticks: its progress carries the row, with its own count, and the sentence is not
+    // said twice beside it.
+    a.apply(ServerFrame::Event(env(3, tick(411))));
+    let r = row(&mut a);
+    assert!(r.contains("Restoring the stored conversation"), "{r}");
+    assert!(r.contains("411/971 rows"), "{r}");
+    assert!(!r.contains("waiting on: delivery"), "{r}");
+    assert!(
+        !r.contains("restoring the rano session"),
+        "one sentence for one wait: {r}"
+    );
+    a.apply(ServerFrame::Event(env(4, tick(822))));
+    assert!(row(&mut a).contains("822/971 rows"), "the count moves");
+
+    // The walk ends: the last tick, a stored row landing as the daemon appends them, and the boot's
+    // own step - the lane has its ordinary words back, the boot's among them until it says it started.
+    a.apply(ServerFrame::Event(env(5, tick(971))));
+    a.apply(ServerFrame::Event(env(
+        6,
+        testing::appended("s.0", "assistant"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        8,
+        warn(
+            "daemon_starting",
+            "starting: resuming the session (971 rows)",
+        ),
+    )));
+    let r = row(&mut a);
+    assert!(r.contains("waiting on: delivery"), "{r}");
+    assert!(!r.contains("estoring"), "the restore is over: {r}");
+    let s = a.screen(120, 30).join("\n");
+    assert!(
+        s.contains("queued — runs when the daemon has started · pull"),
+        "{s}"
+    );
+    assert!(!s.contains("esc drops it"), "{s}");
+    a.apply(ServerFrame::Event(env(
+        7,
+        warn("daemon_started", "started: the daemon takes prompts now"),
+    )));
+    assert!(
+        a.screen(120, 30).join("\n").contains("queued · pull"),
+        "and then the plain queue"
+    );
+
+    // The way out: esc drops the prompt out of the lane, and its words are not lost.
+    assert_eq!(a.key(Key::Esc), Some(Action::WithdrawPrompts));
+    assert!(a.pending_prompts.is_empty(), "nothing is held any more");
+    let s = a.screen(120, 30).join("\n");
+    assert!(!s.contains("queued ·"), "{s}");
+    assert!(
+        s.contains("dropped the queued prompt — it will not run"),
+        "said, with where the words went: {s}"
+    );
+    a.key(Key::Up);
+    assert_eq!(a.input(), "pull", "Up recalls the words");
+
+    // While a turn runs, esc keeps its own act: the prompt stays in the lane.
+    a.key(Key::CtrlC);
+    assert_eq!(a.input(), "", "ctrl-c cleared the composer");
+    typed(&mut a, "and push");
+    assert!(matches!(a.key(Key::Enter), Some(Action::Prompt(_))));
+    a.apply(ServerFrame::Event(env(
+        8,
+        SessionEvent::ActivityChanged {
+            activity: Activity::of(vec![Waiting::Turn]),
+        },
+    )));
+    assert_eq!(a.key(Key::Esc), None, "the first press arms the interrupt");
+    assert_eq!(
+        a.pending_prompts,
+        vec!["and push".to_string()],
+        "a running turn's esc is not the lane's"
     );
 }
 

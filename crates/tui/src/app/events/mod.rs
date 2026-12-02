@@ -869,6 +869,18 @@ impl App {
             .map(|(n, _)| n.as_str())
     }
 
+    /// Every prompt this head queued, out of the lane: the echoes go, and the caller sends the take-back
+    /// that drops them on the daemon too. A skill load stays - the hub's take-back does not withdraw one.
+    /// The words, oldest first, for the caller to put back. One door for alt-↑'s recall and Esc's drop.
+    pub(crate) fn take_prompts_off_the_lane(&mut self) -> Vec<String> {
+        let (skills, words): (Vec<String>, Vec<String>) = std::mem::take(&mut self.pending_prompts)
+            .into_iter()
+            .partition(|p| self.skill_echo_of(p).is_some());
+        self.after_turn.retain(|u| skills.contains(u));
+        self.pending_prompts = skills;
+        words
+    }
+
     /// The daemon refused a skill load: its echo stands down, as no row will come.
     pub(crate) fn skill_load_refused(&mut self, detail: &str) {
         let refused: Vec<String> = self

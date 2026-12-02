@@ -147,12 +147,23 @@ impl App {
     /// one place a [`Waiting`] is spelled. A child is named by its slug, not its id, and a kind
     /// that repeats is counted - the order stays the daemon's (`Waiting::rank`).
     fn waiting_words(&self) -> String {
+        // A restore is the wait, and the row says so rather than `delivery`: nobody could tell a slow
+        // restore from a stuck delivery. Named here until the bar carries it - a fill under
+        // `MIN_FILLING` draws none, and a row that stood down for one would be blank.
+        let restore = self.restore_in_flight();
+        let bar_draws_it = self
+            .restore_filling()
+            .is_some_and(|(_, total)| total >= crate::ui::loading::MIN_FILLING);
+        if let Some((done, total)) = restore.filter(|_| !bar_draws_it) {
+            return self.restoring_words(done, total);
+        }
         // While a card is up it says its own ask, and the delivery behind it, better than this line.
         let card_up = !self.open.is_empty();
         // A parked turn's own line says the park, in local time; the daemon's words are UTC.
         let parked = self.turn_parked();
         let shown = |w: &&Waiting| match w {
-            Waiting::Delivery => !card_up,
+            // A delivery owed behind a restore is the restore, and the row says that instead.
+            Waiting::Delivery => !card_up && restore.is_none(),
             Waiting::Limit(_) => !parked,
             Waiting::Ask(id) => !self.open.iter().any(|d| &d.req_id == id),
             _ => true,
@@ -198,6 +209,26 @@ impl App {
         crate::i18n::tf(
             "status.waiting_on",
             &[("list", &format!("{}{held}", parts.join(" · ")))],
+        )
+    }
+
+    /// `restoring <session>: N of M rows` - the session as the picker names it, cut short enough that
+    /// the count survives a narrow row, which is cut from the right.
+    fn restoring_words(&self, done: u64, total: u64) -> String {
+        const NAME_ROOM: usize = 40;
+        let name = self.session_label(&self.session_id);
+        let name = if visible_width(&name) > NAME_ROOM {
+            trim_to(&name, NAME_ROOM)
+        } else {
+            name
+        };
+        crate::i18n::tf(
+            "status.restoring",
+            &[
+                ("name", name.as_str()),
+                ("done", &done.to_string()),
+                ("total", &total.to_string()),
+            ],
         )
     }
 

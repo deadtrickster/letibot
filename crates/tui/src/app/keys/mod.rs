@@ -332,17 +332,12 @@ impl App {
         // alt-↑ with an empty composer takes the queued line back for editing: the echo is the
         // operator's own words, and withdrawing them is a separate act from browsing history.
         if matches!(k, Key::AltUp) {
-            // A skill load stays queued: the hub's take-back does not withdraw one.
-            let (skills, words): (Vec<String>, Vec<String>) = self
-                .pending_prompts
-                .iter()
-                .cloned()
-                .partition(|p| self.skill_echo_of(p).is_some());
-            if self.editor.text().is_empty() && self.scroll == 0 && !words.is_empty() {
-                self.after_turn.retain(|u| skills.contains(u));
-                self.pending_prompts = skills;
-                self.set_composer(&words.join("\n"));
-                return Some(Action::WithdrawPrompts);
+            if self.editor.text().is_empty() && self.scroll == 0 {
+                let words = self.take_prompts_off_the_lane();
+                if !words.is_empty() {
+                    self.set_composer(&words.join("\n"));
+                    return Some(Action::WithdrawPrompts);
+                }
             }
             return None;
         }
@@ -441,6 +436,29 @@ impl App {
         }
         if matches!(k, Key::Backspace) && self.backspace_chip() {
             return None;
+        }
+        // Esc on a held prompt, with nothing to close, no turn to stop and nothing typed, drops it: the
+        // way out of a wait the daemon cannot shorten, a restore above all. Every closing arm above keeps
+        // its press, and the words stay in the composer's history, so Up recalls them.
+        if matches!(k, Key::Esc)
+            && self.editor.text().is_empty()
+            && self.prompt.is_none()
+            && !self.thinking_open()
+            && !self.turn_busy()
+            && !self.turn_parked()
+        {
+            let words = self.take_prompts_off_the_lane();
+            if !words.is_empty() {
+                let said = match words.len() {
+                    1 => "dropped the queued prompt — it will not run; Up recalls the words"
+                        .to_string(),
+                    n => format!(
+                        "dropped {n} queued prompts — they will not run; Up recalls the words"
+                    ),
+                };
+                self.say(&said);
+                return Some(Action::WithdrawPrompts);
+            }
         }
         let now = self.now_ms;
         let cols = self.composer_cols();

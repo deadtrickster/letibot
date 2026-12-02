@@ -674,6 +674,77 @@ fn a_slash_verb_never_waits_behind_a_prompt() {
     );
 }
 
+/// A take-back queued behind its own prompt is taken first, between turns, and drops that prompt - the
+/// steering poll always did this mid-turn, and between turns the FIFO pop ran the prompt first. Another
+/// head's prompt, and one typed AFTER the take-back, are not its to drop.
+#[test]
+fn a_take_back_between_turns_drops_the_prompt_it_was_queued_behind() {
+    let hub = Hub::new("s-take-back");
+    let cmd = |head: &str, id: &str, kind: CommandKind| QueuedCommand {
+        head_id: head.into(),
+        identity: "dead".into(),
+        client_request_id: id.into(),
+        at_seq: 0,
+        enqueued_ms: 0,
+        kind,
+    };
+    let prompt = |head: &str, id: &str| {
+        cmd(
+            head,
+            id,
+            CommandKind::Prompt {
+                text: id.into(),
+                attachments: Vec::new(),
+                context: None,
+                from: None,
+                delivery: Default::default(),
+            },
+        )
+    };
+    let queued = [
+        prompt("h2", "theirs"),
+        prompt("h1", "mine"),
+        cmd("h1", "back", CommandKind::WithdrawPrompts),
+        prompt("h1", "later"),
+    ];
+    // Two heads seated, since `submit` answers a head the hub has not attached.
+    let h1 = attach(&hub, 8).head_id;
+    let h2 = attach(&hub, 8).head_id;
+    assert_ne!(h1, h2);
+    let heads = [("h1", &h1), ("h2", &h2)];
+    for q in &queued {
+        let (_, head) = heads
+            .iter()
+            .find(|(name, _)| *name == q.head_id)
+            .expect("a head");
+        let frame = hub.submit(head.as_str(), &q.client_request_id, 0, q.kind.clone());
+        assert!(
+            matches!(frame, ServerFrame::Accepted { .. }),
+            "{} was not accepted: {frame:?}",
+            q.client_request_id
+        );
+    }
+    match hub.take_own_work_until(Some(std::time::Instant::now())) {
+        OwnWork::Command(c) => assert!(
+            matches!(c.kind, CommandKind::WithdrawPrompts),
+            "the take-back goes ahead of the prompt it was typed behind: {c:?}"
+        ),
+        other => panic!("expected the take-back, got {other:?}"),
+    }
+    // `mine` is gone with it; `theirs` is another head's and `later` came after the take-back.
+    let left: Vec<String> = std::iter::from_fn(|| match hub.try_command() {
+        Some(c) => Some(c.client_request_id),
+        None => None,
+    })
+    .collect();
+    assert_eq!(
+        left,
+        ["theirs", "later"],
+        "only the issuing head's earlier prompts go"
+    );
+    assert!(!hub.work_pending(), "and the queue is empty again");
+}
+
 #[test]
 fn a_head_that_was_already_attached_is_sent_the_body_it_was_promised() {
     // The fault this variant exists for. Attaching first is the whole point:
