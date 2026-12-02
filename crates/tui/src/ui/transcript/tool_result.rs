@@ -449,6 +449,52 @@ mod tests {
         }
     }
 
+    /// The operator's card: a `git status --short` listing, under a command whose last word is a
+    /// `.rs`, so the block IS a Rust grid — and every path on it is drawn as the text it is, not
+    /// as a division and a field. A code token that is not a path keeps its role.
+    #[test]
+    fn a_listings_paths_are_text_though_the_command_made_it_rust() {
+        let body = " M crates/harnessd/src/harness.rs\n\
+                    ?? crates/harnessd/src/mergequeue/new.rs\n\
+                    M Cargo.toml\n";
+        let cmd = "git status --short crates/harnessd/src/harness.rs";
+        let drawn = payload_lines(&sentences(body), true, Some(cmd));
+        for (n, line) in drawn.iter().enumerate() {
+            let text = sentences(body)[n];
+            assert_eq!(line.plain(), text, "not a byte of the payload moved");
+            let mask = payload_code::path_columns(text);
+            let mut at = 0;
+            for span in &line.spans {
+                let end = at + span.content.chars().count();
+                if (at..end).any(|i| mask.get(i).copied().unwrap_or(false)) {
+                    assert_eq!(
+                        span.style,
+                        rano::render::Style::new(),
+                        "a path span is plain: {:?}",
+                        line.spans
+                    );
+                }
+                at = end;
+            }
+        }
+    }
+
+    /// And the row the operator saw was a grid's, not a plain listing's: the status letter is
+    /// still a type. So the test above is about the paths and not about the block going plain.
+    #[test]
+    fn the_same_listing_under_no_command_draws_no_role_at_all() {
+        let body = " M crates/harnessd/src/harness.rs\n";
+        let drawn = payload_lines(&sentences(body), true, Some("git status --short"));
+        assert!(
+            drawn[0]
+                .spans
+                .iter()
+                .all(|s| s.style == rano::render::Style::new()),
+            "a listing is no language: {:?}",
+            drawn[0].spans
+        );
+    }
+
     /// A tab is a control byte, so the row has never drawn one: it draws the space `ansi::line` reads
     /// it as, and the roles come from that same text — a tab in a span would be a width nobody knows.
     #[test]

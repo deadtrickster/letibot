@@ -31,6 +31,17 @@ const ENOUGH_STRONG: usize = 2;
 /// Payloads whose grid is kept, so a resize or a fold re-draws a card without parsing it again.
 const KEEP: usize = 8;
 
+/// The extensions a bare `name.ext` is a FILE by. A field has the same shape as a file name
+/// (`self.log`, `harness.rs`), so the only thing that tells them apart is which extensions files
+/// have; the price is the colour of a code token that is a file's extension, never a byte of text.
+const FILE_EXT: &[&str] = &[
+    "rs", "py", "go", "js", "mjs", "cjs", "ts", "tsx", "jsx", "c", "h", "cc", "cpp", "hpp", "java",
+    "rb", "cs", "kt", "swift", "lua", "sh", "bash", "zsh", "fish", "sql", "proto", "toml", "yaml",
+    "yml", "json", "jsonl", "ini", "xml", "html", "css", "md", "txt", "lock", "wasm", "log", "out",
+    "db", "sqlite", "gguf", "csv", "tsv", "sock", "spill", "gz", "tar", "zip", "png", "jpg",
+    "jpeg", "gif", "webp", "pdf", "patch", "diff",
+];
+
 /// One role per character, one row per line, for `lines` read as one text — or `None`, which means
 /// *draw this plain*: no palette, no language, or a grammar that failed under it. `named` is the
 /// command the call ran (or the file it read), which decides the language where the lines cannot.
@@ -51,11 +62,20 @@ pub(crate) fn grid(
 /// characters is a handful of spans and not sixty. A role the grid does not reach is plain: a grid
 /// that came back short says *that row was not understood*, never *that row is gone*.
 pub(crate) fn line(text: &str, roles: &[Role]) -> Line {
+    // A path is not a code token: a grammar reads `src/x.rs` as a division and a field, so the
+    // columns a path covers are drawn plain whatever language the block was read as — bar a
+    // string's or a comment's own role, where the path is that text and not a name.
+    let path = path_columns(text);
     let mut spans: Vec<Span> = Vec::new();
     let mut run = String::new();
     let mut open = Role::Plain;
     for (i, c) in text.chars().enumerate() {
         let r = roles.get(i).copied().unwrap_or(Role::Plain);
+        let r = match r {
+            Role::Comment | Role::StringLit => r,
+            _ if path.get(i).copied().unwrap_or(false) => Role::Plain,
+            _ => r,
+        };
         if r != open {
             if !run.is_empty() {
                 spans.push(span(std::mem::take(&mut run), open));
@@ -68,6 +88,59 @@ pub(crate) fn line(text: &str, roles: &[Role]) -> Line {
         spans.push(span(run, open));
     }
     Line::new(spans)
+}
+
+/// Which columns of one payload line are part of a filesystem path: a word of path characters
+/// holding a `/` (a `/`-separated word, `./x`, `~/x`, `/abs/x`, a glob, `src/*.rs`), or a bare
+/// `name.ext` whose extension is a file's.
+pub(crate) fn path_columns(text: &str) -> Vec<bool> {
+    // No `/`, `.` or `*` in the line and no word can be a path: that is every prose line, and the
+    // empty mask is read as *no path here*.
+    if !text.contains(['/', '.', '*']) {
+        return Vec::new();
+    }
+    let mut mask = Vec::with_capacity(text.len());
+    // The word being read: where its bytes start, and the column it starts at.
+    let mut from: Option<(usize, usize)> = None;
+    for (at, c) in text.char_indices() {
+        if word_char(c) {
+            if from.is_none() {
+                from = Some((at, mask.len()));
+            }
+            mask.push(false);
+            continue;
+        }
+        if let Some((a, col)) = from.take()
+            && is_path(&text[a..at])
+        {
+            mask[col..].fill(true);
+        }
+        mask.push(false);
+    }
+    if let Some((a, col)) = from
+        && is_path(&text[a..])
+    {
+        mask[col..].fill(true);
+    }
+    mask
+}
+
+/// A path's own characters — the head's `app::links::path_char` plus `*`, what `named_paths` reads
+/// a command with — so a quote, a comma, a `:` and a `(` all end a word.
+fn word_char(c: char) -> bool {
+    crate::app::links::path_char(c) || c == '*'
+}
+
+/// Whether one word of path characters is a filesystem path: a `/` anywhere makes it one, and a
+/// bare `name.ext` is one when its extension is a file's. Anything else is the language's.
+fn is_path(word: &str) -> bool {
+    if word.contains('/') {
+        return true;
+    }
+    let Some((name, ext)) = word.split_once('.') else {
+        return false;
+    };
+    !name.is_empty() && !ext.contains('.') && FILE_EXT.iter().any(|e| e.eq_ignore_ascii_case(ext))
 }
 
 /// A plain run is a raw span, and that is load-bearing: the row reads a payload line whose spans are
@@ -890,5 +963,215 @@ impl Pty {
             cold < std::time::Duration::from_secs(1),
             "4 KiB must not cost a second: {cold:?}"
         );
+    }
+
+    /// A `git status --short` listing, which is what the operator photographed under a `Rust` grid:
+    /// a clean checkout and one untracked file.
+    const STATUS: &str = " M crates/harnessd/src/harness.rs\n\
+                          ?? crates/harnessd/src/mergequeue/new.rs\n\
+                          M Cargo.toml\n";
+
+    /// The command that made it a Rust block: the last word of a `git status` names a `.rs`, and
+    /// `named_lang` believes a statement over everything the lines look like.
+    const STATUS_CMD: &str = "git status --short crates/harnessd/src/harness.rs";
+
+    /// The role of every span one drawn line has, with the columns it covers.
+    fn covers(line: &Line) -> Vec<(usize, usize, Role)> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        for s in &line.spans {
+            let n = s.content.chars().count();
+            out.push((at, at + n, s.style.top()));
+            at += n;
+        }
+        out
+    }
+
+    /// Every span that covers a path column is plain, and no path's span was left with the grid's
+    /// role: the card the operator photographed draws nothing but text where a path is.
+    #[test]
+    fn a_path_in_a_listing_is_drawn_plain_though_the_grid_coloured_it() {
+        let lines: Vec<&str> = STATUS.lines().collect();
+        assert_eq!(
+            lang_of(STATUS, Some(STATUS_CMD)),
+            Some(Lang::Rust),
+            "the premise: the command's `.rs` makes this body a Rust block"
+        );
+        // The premise's other half: the grid DOES colour part of a path — `.rs` is a field to a
+        // Rust grammar, `M` and `Cargo` are types — so a plain span is this rule's doing.
+        let grid = grid(&lines, true, Some(STATUS_CMD)).expect("grid");
+        let coloured_paths: usize = lines
+            .iter()
+            .enumerate()
+            .map(|(n, l)| {
+                let mask = path_columns(l);
+                grid[n]
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, r)| mask.get(*i).copied().unwrap_or(false) && **r != Role::Plain)
+                    .count()
+            })
+            .sum();
+        assert!(coloured_paths > 0, "the grid coloured a path: {grid:?}");
+
+        for (n, line) in drawn_named(STATUS, Some(STATUS_CMD)).iter().enumerate() {
+            assert_eq!(line.plain(), lines[n], "not a byte of the payload moved");
+            let mask = path_columns(lines[n]);
+            for (from, to, role) in covers(line) {
+                let on_path = (from..to).any(|i| mask.get(i).copied().unwrap_or(false));
+                if on_path {
+                    assert_eq!(
+                        role,
+                        Role::Plain,
+                        "a path span carries no role: {:?}",
+                        line.spans
+                    );
+                }
+            }
+        }
+    }
+
+    /// A `grep -rn 'use '` listing: a path, a line number, and the line. The leading path is the
+    /// payload's text; `pub(crate)` and `use` are the language's.
+    const USE_LIST: &str = "crates/tui/src/ui/transcript/payload_code.rs:5:use std::collections::hash_map::DefaultHasher;\n\
+                            crates/tui/src/ui/transcript/tool_result.rs:9:pub(crate) use crate::ui::render::row_strings;\n";
+
+    #[test]
+    fn a_path_listing_keeps_its_keywords_and_loses_its_paths() {
+        let drawn = drawn_named(USE_LIST, Some(SED));
+        assert_eq!(drawn.len(), USE_LIST.lines().count());
+        for (n, word) in [(0, "use"), (1, "use"), (1, "pub"), (1, "crate")] {
+            assert_eq!(
+                role_of(&drawn[n], word),
+                Some(Role::Keyword),
+                "`{word}` keeps the language's colour: {:?}",
+                drawn[n].spans
+            );
+        }
+        for (n, line) in drawn.iter().enumerate() {
+            let mask = path_columns(USE_LIST.lines().nth(n).unwrap());
+            for (from, to, role) in covers(line) {
+                if (from..to).any(|i| mask.get(i).copied().unwrap_or(false)) {
+                    assert_eq!(
+                        role,
+                        Role::Plain,
+                        "the leading path is text: {:?}",
+                        line.spans
+                    );
+                }
+            }
+        }
+    }
+
+    /// The role of the one span whose text is exactly `word`.
+    fn role_of(line: &Line, word: &str) -> Option<Role> {
+        line.spans
+            .iter()
+            .find(|s| s.content == word)
+            .map(|s| s.style.top())
+    }
+
+    /// The other half of the operator's rule: a body with no language has no roles at all, so the
+    /// only colour on it is the structure the row draws itself (a diff's `+`/`-`, a heading).
+    #[test]
+    fn a_path_body_with_no_language_has_no_roles_at_all() {
+        let lines: Vec<&str> = STATUS.lines().collect();
+        assert_eq!(
+            lang_of(STATUS, Some("git status --short")),
+            None,
+            "a listing is not code, and `M crates/…` says no language"
+        );
+        assert!(grid(&lines, true, Some("git status --short")).is_none());
+        for line in drawn_of(STATUS) {
+            for (_, _, role) in covers(&line) {
+                assert_eq!(role, Role::Plain, "{:?}", line.spans);
+            }
+        }
+    }
+
+    /// And highlighting is not turned off by the path rule: a real snippet keeps its keywords and
+    /// its number, and a path inside a string keeps the string's own colour.
+    #[test]
+    fn a_real_snippet_is_still_highlighted() {
+        let real = "fn main() {\n    let mut x = 1;\n    println!(\"{x}\");\n}\n";
+        assert_eq!(lang_of(real, None), Some(Lang::Rust));
+        let drawn = drawn_of(real);
+        assert!(
+            roles(&drawn[0]).contains(&Role::Keyword),
+            "{:?}",
+            drawn[0].spans
+        );
+        let second = roles(&drawn[1]);
+        assert!(
+            second.contains(&Role::Keyword) && second.contains(&Role::NumberLit),
+            "`let mut` and `1` keep their roles: {second:?}"
+        );
+        // A one-line snippet is Rust by the COMMAND that read it, not by its shape: `fn ` is
+        // Rust's and `let x = 1;` is JavaScript's, so the probe's two points each are a tie and
+        // `shape`'s own rule leaves a tie plain — what the base answers for this line too.
+        let small = "fn main() {\n    let x = 1;\n}\n";
+        assert_eq!(lang_of(small, None), None, "a tie is not unique");
+        assert_eq!(lang_of(small, Some(SED)), Some(Lang::Rust));
+        assert!(
+            roles(&drawn_named(small, Some(SED))[0]).contains(&Role::Keyword),
+            "and the command's answer draws it"
+        );
+        let quoted = drawn_of("    let p = std::path::Path::new(\"crates/tui/src/lib.rs\");\n");
+        let path: Vec<&Span> = quoted[0]
+            .spans
+            .iter()
+            .filter(|s| s.content.contains("crates/tui/src/lib.rs"))
+            .collect();
+        assert_eq!(path.len(), 1, "{:?}", quoted[0].spans);
+        assert_eq!(
+            path[0].style.top(),
+            Role::StringLit,
+            "a path inside a string is that string: {:?}",
+            quoted[0].spans
+        );
+    }
+
+    /// The two shapes that are a path, and the shapes that only look like one: a field, a method
+    /// call, a float and a `::` path are the language's.
+    #[test]
+    fn a_path_is_a_slash_or_a_file_s_extension() {
+        for yes in [
+            "crates/harnessd/src/harness.rs",
+            "./build.sh",
+            "~/models/qwen.gguf",
+            "/Users/dead/notes.md",
+            "src/*.rs",
+            "harness.rs",
+            "Cargo.toml",
+            "notes.txt",
+        ] {
+            assert!(is_path(yes), "{yes}");
+        }
+        for no in [
+            "self.state",
+            "cfg.width",
+            "lib.display",
+            "1.5",
+            "std::io",
+            "crate::ui::render",
+            "x.rs.old",
+            "spans",
+        ] {
+            assert!(!is_path(no), "{no} is the language's");
+        }
+        // The columns, one character per column: the word is the path, and the quote, the comma
+        // and the float are not.
+        let marked = |t: &str| -> String {
+            t.chars()
+                .zip(path_columns(t))
+                .map(|(c, p)| if p { c } else { '·' })
+                .collect()
+        };
+        assert_eq!(
+            marked("\"crates/x.rs\", 1.5"),
+            "·crates/x.rs······",
+            "the word is the path; the quote, the comma and the float are not"
+        );
+        assert_eq!(marked("M status.go"), "··status.go", "a bare `name.ext`");
     }
 }
