@@ -103,6 +103,14 @@ fn read_loop<R: BufRead, W: Write>(
                 // the first message pushed is read by the relay too.
                 if request["method"] == "notifications/initialized" {
                     bridge.watch_permissions(push.clone());
+                    // The hold is the SEAT's, not this process's: a client that reconnects is a new
+                    // process under the same seat id, and the sessions it started are re-derived
+                    // from the store here, before the first `leticode_send`/`_stop` can name one.
+                    // Said on stderr only when something was owed and could not be taken back.
+                    let reclaimed = bridge.reclaim();
+                    for gone in reclaimed["elsewhere"].as_array().into_iter().flatten() {
+                        eprintln!("letibot-mcp: held session not re-attached: {gone}");
+                    }
                 }
                 // The client has applied `initialize`: from here a channel notification is
                 // legal, so the room's stream may start.

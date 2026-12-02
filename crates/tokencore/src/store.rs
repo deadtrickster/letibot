@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 64;
+pub const SCHEMA_VERSION: i64 = 65;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -293,6 +293,13 @@ pub const NAME_INDEX_SQL: &str = "
 CREATE UNIQUE INDEX IF NOT EXISTS session_live_name
     ON session (workspace_canon, name_slug)
     WHERE name_slug IS NOT NULL AND parent_session_id IS NULL AND archived_ms IS NULL;
+";
+
+/// A seat's sessions, as [`Store::sessions_started_by`] reads them (v65): one seat id, and the
+/// rows that say so. A partial index because the column is NULL on every session no seat opened.
+pub const STARTER_INDEX_SQL: &str = "
+CREATE INDEX IF NOT EXISTS session_by_starter
+    ON session (starter) WHERE starter IS NOT NULL;
 ";
 
 /// [`corpus_counts`], index-only: the four columns the five counts read, so every open's
@@ -404,13 +411,25 @@ CREATE TABLE IF NOT EXISTS session (
                                      -- wrote after the migration, read by its own path.
     name_slug       TEXT,            -- v62; the key a name is filed under (`name_key`), NULL for an
                                      -- unnamed session.
-    subagent_model  TEXT             -- v64; the model THIS session's subagents run on, when the
+    subagent_model  TEXT,            -- v64; the model THIS session's subagents run on, when the
                                      -- operator chose one (`/models NAME --subagents`). NULL = no
                                      -- choice, so a spawn reads the tree's `[subagents] model`.
                                      -- `name/model`, `local` or a fleet entry's name: the spelling
                                      -- `subagent_model` resolves. A session's fact and not the
                                      -- daemon's, so a restart brings it back.
+    starter         TEXT             -- v65; the SEAT that started this session - the room's own
+                                     -- seat id, `<host>/cc-<conversation>`, as the bridge speaks
+                                     -- it. NULL = nobody said: a session opened before the column,
+                                     -- or by a door that is not a seat. A bridge's hold on a
+                                     -- session is this fact and not its process's map, so a
+                                     -- reconnected seat re-derives its holds here; see
+                                     -- `Store::sessions_started_by`.
 );
+
+-- A seat's sessions, for the bridge that re-derives its holds (v65). Partial: the column is NULL
+-- on every session no seat opened, which is most of them.
+CREATE INDEX IF NOT EXISTS session_by_starter
+    ON session (starter) WHERE starter IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS transcript (
     id                   TEXT PRIMARY KEY,
@@ -1034,6 +1053,20 @@ pub struct StoredSession {
     /// the row was written (v62). `None` for a row an older build wrote after the migration, and
     /// a reader then canonicalizes the path itself - see [`names::canonical_folder`].
     pub workspace_canon: Option<String>,
+}
+
+/// One session a seat started, as the seat re-derives its holds from it (v65). The three facts a
+/// reopened bridge needs to act on the session again, and nothing else: which session, which folder
+/// its daemon serves, and whether the operator has since put it out of sight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    pub id: String,
+    pub workspace: String,
+    pub created_ms: i64,
+    /// Archived is not deleted: the row and its rows stay, and a seat that reopens its holds takes
+    /// what is in the list. A hold on a session put out of sight would be a hold on nothing a
+    /// person can see.
+    pub archived: bool,
 }
 
 /// One job's row as the store keeps it: the durable half of the process table, which dies with
@@ -3135,6 +3168,25 @@ impl Store {
                     .execute_batch("ALTER TABLE session ADD COLUMN subagent_model TEXT")?;
             }
         }
+        if from < 65 {
+            // v65: the seat that started a session. Additive: a NULLed column and its index, and
+            // true - no earlier session was written by a bridge that could say whose it was, so
+            // every row already here reads as *nobody said*, which is a hold no seat re-derives.
+            // Guarded by the TABLE and not by the name rule: a fixture's hand-written `session`
+            // table has no name columns and still takes this one, and the index must not be built
+            // on a column the arm did not add.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            if table {
+                if !self
+                    .probe("SELECT 1 FROM pragma_table_info('session') WHERE name = 'starter'")?
+                {
+                    self.conn()
+                        .execute_batch("ALTER TABLE session ADD COLUMN starter TEXT")?;
+                }
+                self.batch_for(file, STARTER_INDEX_SQL)?;
+            }
+        }
         Ok(())
     }
 
@@ -4683,6 +4735,68 @@ impl Store {
             return Err(StoreError::NotFound(format!("session {id}")));
         }
         Ok(())
+    }
+
+    /// The SEAT that started this session, or `None` when nobody said - a row written before v65,
+    /// or one opened by a door that is not a seat.
+    pub fn session_starter(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT starter FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|s: &String| !s.is_empty()))
+    }
+
+    /// Say which seat started this session. Written once, by the door that opened it, and refused
+    /// rather than forgotten when no such session exists: a hold silently recorded against nobody
+    /// is a hold its seat never gets back.
+    pub fn set_session_starter(&self, id: &str, starter: &str) -> Result<()> {
+        let starter = starter.trim();
+        if starter.is_empty() {
+            return Err(StoreError::Refused(
+                "a session's starter is the seat that opened it, and an empty one says nothing"
+                    .into(),
+            ));
+        }
+        let n = self.exec(
+            "UPDATE session SET starter = ?2 WHERE id = ?1",
+            params![id, starter],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// Every session this seat started, newest first: what a bridge re-derives its holds from when
+    /// it starts again, so a hold is the seat's and not one process's map. A session's own row is
+    /// the record - the seat is written once, at the start, by the door that opened it.
+    pub fn sessions_started_by(&self, starter: &str) -> Result<Vec<Started>> {
+        let starter = starter.trim();
+        if starter.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.at("session");
+        let mut stmt = conn.prepare(
+            "SELECT id, workspace_root, created_at, archived_ms FROM session \
+             WHERE starter = ?1 ORDER BY created_at DESC",
+        )?;
+        let mut rows = stmt.query(params![starter])?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            out.push(Started {
+                id: r.get(0)?,
+                workspace: r.get(1)?,
+                created_ms: r.get(2)?,
+                archived: r.get::<_, Option<i64>>(3)?.is_some(),
+            });
+        }
+        Ok(out)
     }
 
     /// The distinct providers this box's sessions were last switched to, most recently used first.

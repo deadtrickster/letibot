@@ -5501,6 +5501,72 @@ fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A session's STARTER is the seat that opened it, written once and kept where every process can
+/// read it back: the bridge's hold on a session is this fact, not a map in the process that made
+/// it. A store walked back to before the column gives every row `None`, which is *nobody said* -
+/// a hold no seat re-derives - rather than a guess made from the parent edge.
+#[test]
+fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
+    let dir = std::env::temp_dir().join(format!("letibot-starter-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sessions.db");
+    let seat = "lab2x1/cc-7c1f";
+    {
+        let s = Store::open(&path).unwrap();
+        seeded(&s);
+        assert_eq!(s.session_starter("sess-1").unwrap(), None);
+        assert!(
+            s.sessions_started_by(seat).unwrap().is_empty(),
+            "a session nobody said started is nobody's hold"
+        );
+        s.set_session_starter("sess-1", seat).unwrap();
+        assert!(
+            s.set_session_starter("sess-1", "  \u{20}").is_err(),
+            "an empty starter says nothing and is refused rather than written"
+        );
+        assert!(
+            s.set_session_starter("sess-nobody", seat).is_err(),
+            "a hold recorded against no session is a hold its seat never gets back"
+        );
+    }
+    {
+        // A second opener - the reconnected seat's own read.
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.session_starter("sess-1").unwrap().as_deref(), Some(seat));
+        let mine = s.sessions_started_by(seat).unwrap();
+        assert_eq!(mine.len(), 1, "{mine:?}");
+        assert_eq!(mine[0].id, "sess-1");
+        assert!(!mine[0].archived);
+        assert!(
+            s.sessions_started_by("lab2x1/cc-other").unwrap().is_empty(),
+            "the hold is the seat's: another seat's read is empty"
+        );
+        assert!(
+            s.sessions_started_by("").unwrap().is_empty(),
+            "a bridge that cannot say who it is holds nothing"
+        );
+    }
+    // And a store walked back to before the column: the migration adds it, and its rows say NULL.
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        // The index first: sqlite refuses to drop a column one of its indexes names.
+        c.execute("DROP INDEX session_by_starter", []).unwrap();
+        c.execute("ALTER TABLE session DROP COLUMN starter", [])
+            .unwrap();
+        c.execute("UPDATE schema_version SET version = 64", [])
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(
+        s.session_starter("sess-1").unwrap(),
+        None,
+        "a row written before v65 does not claim a seat it never named"
+    );
+    assert!(s.sessions_started_by(seat).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `n` sessions of `items` rows each in a SPLIT SET, which is the shape this box's daemon has:
 /// an index file and one project file per project, so a listing fills four columns per row from
 /// the project file with one query each.

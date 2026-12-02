@@ -18,6 +18,45 @@ fn row<'a>(session: &'a str, title: &'a str, parent: Option<&'a str>) -> Row<'a>
     }
 }
 
+/// A session a bridge started hangs off the SEAT's own conversation (`cc-<id>`), which the store
+/// knows as a name and no row answers to. It is a TOP row: the room addresses a member by its id
+/// only at the top level (`Server::is_known`), so drawn as a child of a row nobody has, the seat
+/// that started it could not reach it - measured after an `/mcp` reconnect, where the seat's own
+/// session was `unknown addressee` while the picker drew it at the top.
+#[test]
+fn a_session_whose_parent_is_no_session_is_a_top_row() {
+    let rows = vec![
+        row(
+            "s-1796240626602244915",
+            "the cache tier",
+            Some("cc-1791000000000000000"),
+        ),
+        row("s-plain", "nobody's child", None),
+    ];
+    let members = members_of(&rows, &letibot_room::project_key(PROJECT), |_| {
+        PROJECT.to_string()
+    });
+    let found: Vec<(&str, Group, u32, Option<&str>)> = members
+        .iter()
+        .map(|m| (m.session.as_str(), m.group, m.depth, m.parent.as_deref()))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("s-plain", Group::Top, 0, None),
+            ("s-1796240626602244915", Group::Top, 0, None),
+        ],
+        "a parent this tree does not hold is no parent: the row is at the top"
+    );
+    // And it is addressable by the name a person types, which only a top row gets.
+    assert!(
+        members
+            .iter()
+            .any(|m| m.session == "s-1796240626602244915" && m.handle == "the-cache-tier"),
+        "a top row is named by its slug: {members:?}"
+    );
+}
+
 /// The four kinds of row the operator's sentence names, in one list: the project's own
 /// sessions, a subagent at depth 2, and the review queue's session under `system`.
 #[test]

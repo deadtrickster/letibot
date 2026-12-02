@@ -282,6 +282,12 @@ impl World {
     pub fn worktree(&self) -> String {
         self.dir.path().join("worktree").display().to_string()
     }
+
+    /// The store the daemon writes and the bridge reads: the file the fixture names, which the daemon
+    /// may have split into a set around it (`crate::store::open_read` reads either shape).
+    pub fn store(&self) -> PathBuf {
+        self.dir.path().join("sessions.db")
+    }
 }
 
 impl Drop for World {

@@ -102,6 +102,8 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     // dashes keep every column an older reader reads.
     (63, Arm::Additive), // pending_intent: a new table, which an older reader never names
     (64, Arm::Additive), // session.subagent_model: a NULLed column
+    (65, Arm::Additive), // session.starter and its index: a NULLed column, which an older reader
+                         // never names - so a seat's hold recorded here moves nothing it reads
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],

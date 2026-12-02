@@ -278,16 +278,23 @@ pub fn members_of(
             label: label_of(r),
             handle: String::new(),
             group: group_of(&mine, r),
-            parent: r.parent.map(str::to_string),
+            // A parent this tree does not hold is no parent, exactly as `group_of` reads it: the
+            // row is pushed at the top, and a consumer that drew its edge would draw one to
+            // nothing. A bridge's session hangs off the seat's conversation, which is not a row.
+            parent: r
+                .parent
+                .filter(|p| mine.iter().any(|x| x.session == *p))
+                .map(str::to_string),
             depth: depth_of(&mine, r),
             live: r.live,
         })
         .collect();
     // Only a top-level session is addressed by name. A duplicate slug (two titles that differ only
-    // in punctuation, from before names were unique) leaves the later one to its id.
+    // in punctuation, from before names were unique) leaves the later one to its id. `m.parent` and
+    // not `r.parent`: a parent this tree does not hold is no parent, and the row is at the top.
     let mut seen = std::collections::HashSet::new();
     for (m, r) in out.iter_mut().zip(&mine) {
-        if m.group != Group::Top || r.parent.is_some() {
+        if m.group != Group::Top || m.parent.is_some() {
             continue;
         }
         let slug = letibot_tokencore::store::slug_of(r.title);
@@ -313,11 +320,12 @@ fn root_of(rows: &[Row<'_>], id: &str) -> Option<String> {
 }
 
 /// How far under the project's top level a session sits - 0 for a top-level session, 1 for its
-/// child, 2 for its child's child.
+/// child, 2 for its child's child. A parent no row in the tree answers to is no parent: the chain
+/// ends there, so the row is the top of it.
 fn depth_of(rows: &[&Row<'_>], row: &Row<'_>) -> u32 {
     let mut depth = 0u32;
     let mut at = row.parent;
-    while let Some(parent) = at {
+    while let Some(parent) = at.filter(|p| rows.iter().any(|r| r.session == *p)) {
         depth = depth.saturating_add(1);
         at = rows
             .iter()
@@ -372,7 +380,14 @@ fn group_of(rows: &[&Row<'_>], row: &Row<'_>) -> Group {
             None => break,
         }
     }
-    if row.parent.is_some() {
+    // A parent no row in this tree answers to is not a parent. A session a bridge started hangs
+    // off the SEAT's own conversation (`cc-<id>`), which is not a session at all; drawn as a child
+    // of a row nobody has, the room refused its id as an addressee (`is_known` reads top-level
+    // members only) while the picker drew it at the top. It is at the top: nothing holds it.
+    if row
+        .parent
+        .is_some_and(|p| rows.iter().any(|r| r.session == p))
+    {
         Group::Sub
     } else {
         Group::Top

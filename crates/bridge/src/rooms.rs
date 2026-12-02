@@ -643,6 +643,22 @@ pub fn seat() -> String {
         .clone()
 }
 
+/// The seat this process already speaks as, or `None` when answering would MINT one. Two facts are
+/// enough to know it without writing anything: Claude Code named this conversation, or this folder
+/// was given a seat before. The third case [`mint_seat`] answers - a folder with nothing to go on -
+/// derives the seat from the folder itself and keeps it, which is a write; and a question like *may
+/// I act on this session* must not be the thing that decides a folder's identity.
+pub fn known_seat() -> Option<String> {
+    let dir = data_dir();
+    let here = cwd();
+    let host = letibot_room::id::seat_host(&dir);
+    if let Some(raw) = session_env() {
+        return Some(letibot_room::SeatId::of_bridge(&host, &raw).to_string());
+    }
+    let id = letibot_room::id::read_folder(&dir, &here).filter(|i| i.host() == host)?;
+    Some(id.to_string())
+}
+
 /// A seat of this process alone, for the second bridge of a folder whose id is already held: it is
 /// not kept, because the folder's id is the first bridge's and a twin must not take it back - a
 /// bridge started without a session id that read it again would join the twin's seat and its

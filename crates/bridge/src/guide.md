@@ -98,6 +98,12 @@ watching head: it reads the turn, the last message, the todos, the pending asks 
 ring, and `leticode_send`, `leticode_answer` and `leticode_stop` refuse, because the head that
 holds the session is somebody else's. A reviewer child needs its own attach on its own id.
 
+**A hold belongs to the SEAT, not to one process.** A `/mcp` reconnect starts this server again
+under the same seat id, and the sessions it started are recorded as that seat's in the store, so
+`leticode_send`, `leticode_stop` and the rest work again with no `leticode_attach`. `leticode_list`
+says which sessions it took back and which it could not - a session whose daemon is stopped is
+named there too, because a hold you cannot use is still a fact you are owed.
+
 **Steering one.** `leticode_send` is stored as this seat's line and queued behind a running turn
 as the head's own prompt, so it never loses a race with what the model is doing; the daemon starts
 a turn for it when the current one ends. Correcting a child is this, not stopping it. `queue`
@@ -132,8 +138,10 @@ settles a placement: what a host session committed comes home as `remote/<host>/
 closes. The rows stay on disk, so `letibot --session <id>` or another head reopens it.
 `leticode_collect` fetches that branch when a daemon stopped underneath the session, or died, so
 that no close ever ran. `leticode_archive` puts a session out of sight and lets go of it: nothing
-is deleted, and it comes back by being opened. `leticode_list` lists what this process holds, not
-what the daemon has on disk. `leticode_mode` moves the approval point, and `leticode_model` moves
+is deleted, and it comes back by being opened. `leticode_list` lists what this SEAT holds: a
+reconnect re-derives those from the store before it answers, so the list is what the seat can act
+on, and not everything the daemon has on disk either. `leticode_mode` moves the approval point, and
+`leticode_model` moves
 a running session to another model without restarting it: a switch that arrives mid-turn takes
 effect when the turn ends, never inside one, because the rest of a half-finished turn belongs to
 the model that started it.

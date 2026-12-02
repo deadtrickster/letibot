@@ -31,6 +31,17 @@ pub const EVENTS_LIMIT: usize = 50;
 /// look hung. The daemon keeps the request open past this, so a late answer still applies.
 pub const MODE_PATIENCE: Duration = Duration::from_secs(120);
 
+/// How long the bridge keeps asking the store to record a session's starter, measured from the
+/// start that opened it. The row it is written on is the daemon WORKER's, and the answer to a
+/// new-session is the registry's: on this box the row lands 4 to 6 seconds after the id does, so
+/// the writer runs off the caller's thread and this bound is generous rather than a deadline
+/// anybody waits on. See [`Bridge::record_starter`].
+const STARTER_PATIENCE: Duration = Duration::from_secs(300);
+
+/// How long the writer waits between two attempts: long enough that a slow open costs a handful of
+/// reads, short enough that the record lands within a fraction of a second of the row it needs.
+const STARTER_STEP: Duration = Duration::from_millis(250);
+
 /// How long `leticode_status` waits for the daemon's settings answer before it says null.
 const IDLE_EXIT_PATIENCE: Duration = Duration::from_millis(500);
 /// How long `leticode_todo` waits for the board to show its rows; the daemon writes them between turns.
@@ -85,6 +96,10 @@ pub struct Bridge {
     /// Claude Code conversation a session it makes is FOR. `Some(None)` remembers that nothing named
     /// one, so a folder's records are read once rather than on every call.
     caller: Mutex<Option<Option<String>>>,
+    /// The seat id this process speaks as - `<host>/cc-<conversation>` - asked once and kept: a
+    /// session this bridge starts records it (`session.starter`), so a bridge that starts again
+    /// under the same seat re-derives its holds instead of finding them gone.
+    seat_id: Mutex<Option<String>>,
 }
 
 /// A session dropped because its daemon ended it, with what a reopen needs.
@@ -126,6 +141,7 @@ impl Default for Bridge {
             rules: Mutex::new(None),
             leased: Mutex::default(),
             caller: Mutex::new(None),
+            seat_id: Mutex::new(None),
         }
     }
 }
@@ -364,9 +380,13 @@ impl Bridge {
     /// The session a call this bridge serves is made FOR, or `None` when nothing names one: the local
     /// half of this bridge's own seat - `cc-<the Claude Code session id>` - which is the id the same
     /// conversation's transcript is imported under. Asked once, then kept.
+    ///
+    /// It is the local half of [`Bridge::seat_id`] and not a second look at the room, so the two
+    /// facts cannot disagree: the id a session is FILED under (`session.starter`) and the parent it
+    /// hangs off (`parent_session_id`) are one seat, and [`Bridge::started`] reads both.
     pub fn caller(&self) -> Option<String> {
         let mut g = self.caller.lock().unwrap_or_else(|e| e.into_inner());
-        g.get_or_insert_with(|| seated_caller(&crate::rooms::seat()))
+        g.get_or_insert_with(|| seated_caller(&self.seat_id()))
             .clone()
     }
 
@@ -375,6 +395,42 @@ impl Bridge {
     pub fn with_caller(self, who: Option<&str>) -> Bridge {
         *self.caller.lock().unwrap_or_else(|e| e.into_inner()) = Some(who.map(str::to_string));
         self
+    }
+
+    /// This bridge's seat id, which is the record a session it starts is filed under. Asked once
+    /// and kept; a process that has to mint one writes the folder's seat down, which is why the
+    /// callers are the ones doing REAL work and never a handshake.
+    pub fn seat_id(&self) -> String {
+        if let Some(id) = self.known_seat() {
+            return id;
+        }
+        let id = crate::rooms::seat();
+        *self.seat_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+        id
+    }
+
+    /// The same, said rather than asked - a test's door, for [`Bridge::with_caller`]'s reason.
+    pub fn with_seat_id(self, id: &str) -> Bridge {
+        *self.seat_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.to_string());
+        self
+    }
+
+    /// The seat this process already speaks as, without minting one: the id a test said, else the
+    /// conversation Claude Code named (`CLAUDE_CODE_SESSION_ID`), else the seat this folder was
+    /// given before. `None` when answering would WRITE a new seat down - and a reconnect's
+    /// re-derivation, or a client's handshake, is no place to decide a folder's identity.
+    fn known_seat(&self) -> Option<String> {
+        if let Some(id) = self
+            .seat_id
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Some(id);
+        }
+        let id = crate::rooms::known_seat()?;
+        *self.seat_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+        Some(id)
     }
 
     /// This folder's plugin stack, built on first use. `None` when nothing could be loaded, which is
@@ -550,6 +606,10 @@ impl Bridge {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(session.clone());
+        // WHOSE HOLD THIS IS, in the store and not only in this process's map: the seat id, beside
+        // the session, so the next process under the same seat re-derives the hold (`reclaim`).
+        // Written off this thread: the row it goes on is the daemon's worker's, seconds away.
+        self.record_starter(&session);
         if let Err(why) = placed_as_asked(&placement, h.placement.as_ref()) {
             // Held and briefless: a VM session whose tools would run here must not start work.
             self.hold(&h);
@@ -581,10 +641,17 @@ impl Bridge {
         });
         // A placement this machine could not give is a WARNING and not a failure: the session is
         // up and its brief is running, and what a reader is owed is which fact put it on the host.
+        let mut warnings: Vec<Value> = Vec::new();
         if let Some((code, said)) = &fell_back {
             eprintln!("  letibot-mcp: {said}");
-            answer["warnings"] = json!([{ "code": code, "said": said }]);
+            warnings.push(json!({ "code": code, "said": said }));
         }
+        if !warnings.is_empty() {
+            answer["warnings"] = json!(warnings);
+        }
+        // The seat this session is filed under, said back: a caller that reconnects is the same
+        // seat, and this is the id it can look itself up by.
+        answer["started_by"] = json!(self.seat_id());
         // Each session's model is its own: the daemon's `--provider` is only the default. A session
         // whose tools run elsewhere is QUEUED, not waited for; model, mode and brief go in that
         // order, which the daemon applies in arrival order.
@@ -1495,8 +1562,11 @@ impl Bridge {
         }))
     }
 
-    /// What this bridge is holding, and what each of them is doing.
+    /// What this bridge is holding, and what each of them is doing. The seat's own sessions are
+    /// re-derived from the store first (`reclaim`): a person reading the list after a reconnect must
+    /// see what the seat can act on, not what this process happens to have attached yet.
     pub fn list(&self) -> Value {
+        let reclaimed = self.reclaim();
         let heads: Vec<Arc<Head>> = {
             let g = self.heads.lock().unwrap_or_else(|e| e.into_inner());
             g.values().cloned().collect()
@@ -1527,7 +1597,191 @@ impl Bridge {
                 .unwrap_or_default()
                 .cmp(b["session"].as_str().unwrap_or_default())
         });
-        json!({ "sessions": rows })
+        json!({
+            "seat": reclaimed["seat"].clone(),
+            "sessions": rows,
+            // The ids this very call took back from the store, and the ones it could not (§
+            // `reclaim`): a held session whose daemon is stopped is still the seat's, and the
+            // answer says which those are instead of leaving them out.
+            "reclaimed": reclaimed["reclaimed"].clone(),
+            "elsewhere": reclaimed["elsewhere"].clone(),
+        })
+    }
+
+    /// Say, in the store, that this seat started `session`. The durable half of the hold: a bridge
+    /// that starts again is a new PROCESS under the same seat id, so its map is empty and the
+    /// session's own row is the record it re-derives from ([`Bridge::reclaim`]).
+    ///
+    /// Off the caller's thread, and that is the measured part: the row this is written on is the
+    /// daemon WORKER's to write, and the answer to a new-session is the registry's, so the row lands
+    /// seconds after the id does (4 to 6 s on this box, and `leticode_start` must not wait for it).
+    /// The writer therefore keeps asking until the row is there, up to [`STARTER_PATIENCE`], and a
+    /// session whose row never lands runs no turn either - it says so rather than dying quietly.
+    ///
+    /// A hold does not depend on this landing before a reconnect, either: [`Bridge::started`] reads
+    /// the seat's own half of the parent edge as well, which the daemon writes with the row.
+    fn record_starter(&self, session: &str) {
+        use letibot_tokencore::store::StoreError;
+        let seat = self.seat_id();
+        let store_at = match crate::holds::store_of(self) {
+            Ok(p) => p,
+            Err(why) => {
+                eprintln!(
+                    "letibot-mcp: `{session}` is not recorded as `{seat}`'s ({why}), so a bridge \
+                     that starts again finds it only by the parent edge"
+                );
+                return;
+            }
+        };
+        let session = session.to_string();
+        let named = session.clone();
+        let seat_named = seat.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("mcp-starter-{session}"))
+            .spawn(move || {
+                let store = match crate::store::open(&store_at, "session", None) {
+                    Ok(s) => s,
+                    Err(why) => {
+                        eprintln!(
+                            "letibot-mcp: `{session}` is not recorded as `{seat}`'s: the store at \
+                             {} ({why})",
+                            store_at.display()
+                        );
+                        return;
+                    }
+                };
+                let deadline = Instant::now() + STARTER_PATIENCE;
+                loop {
+                    match store.set_session_starter(&session, &seat) {
+                        Ok(()) => return,
+                        Err(StoreError::NotFound(_)) if Instant::now() < deadline => {
+                            std::thread::sleep(STARTER_STEP);
+                        }
+                        Err(why) => {
+                            eprintln!(
+                                "letibot-mcp: `{session}` is not recorded as `{seat}`'s: {why}, \
+                                 so a bridge that starts again finds it only by the parent edge"
+                            );
+                            return;
+                        }
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("letibot-mcp: no thread to record `{named}` as `{seat_named}`'s: {e}");
+        }
+    }
+
+    /// The holds this seat's sessions are, re-derived from the store: what a bridge does when it
+    /// starts again, because a reconnect is a new process under the same seat id and nothing in
+    /// RAM says which sessions are its. Answers what it took back and what it could not, by id,
+    /// because a hold that is not re-derived is a session the seat can no longer act on.
+    pub fn reclaim(&self) -> Value {
+        let Some(seat) = self.known_seat() else {
+            return json!({
+                "seat": Value::Null,
+                "reclaimed": [],
+                "held": [],
+                "elsewhere": [],
+                "said": "this process cannot say which seat it is - neither `CLAUDE_CODE_SESSION_ID` \
+                          nor a seat this folder was given before is here - so nothing is re-derived",
+            });
+        };
+        let mut out = json!({"seat": seat, "reclaimed": [], "held": [], "elsewhere": []});
+        let rows = match self.started(&seat) {
+            Ok(rows) => rows,
+            // What could not be read is SAID, because an empty list and a store that would not
+            // open look the same from here and mean opposite things to the seat that reconnected.
+            Err(why) => {
+                out["said"] = json!(format!(
+                    "the store could not be read for `{seat}`'s sessions, so nothing is re-derived: \
+                     {why}"
+                ));
+                return out;
+            }
+        };
+        for row in rows {
+            if self.held(&row.id).is_some() {
+                push(&mut out["held"], &row.id);
+                continue;
+            }
+            match self.reattach(&row.id, Path::new(&row.workspace)) {
+                Ok(_) => push(&mut out["reclaimed"], &row.id),
+                Err(why) => push(&mut out["elsewhere"], &format!("{}: {why}", row.id)),
+            }
+        }
+        out
+    }
+
+    /// Every session this seat started, from the store - by the two traces the store keeps.
+    ///
+    /// `session.starter` is the seat written down as such ([`Bridge::record_starter`]), and it is
+    /// the whole answer for a session this bridge opened on a daemon it started itself. The other
+    /// trace is the PARENT EDGE: a session `leticode_start` makes in a daemon that was already up
+    /// hangs off this seat's own conversation (`cc-<id>`, `Bridge::caller`), and the daemon writes
+    /// that in the same row, at the same commit, as the session itself. So a hold is re-derivable
+    /// the moment the session exists, whether or not the bridge's own write has landed yet -
+    /// which matters because that write cannot land before the row does and the row takes seconds.
+    /// The local half is unique to one conversation, so this cannot reach another seat's session.
+    ///
+    /// `Err` when the store could not be read at all: *nothing is recorded* and *the store would
+    /// not open* are different facts and the seat is owed the one that is true.
+    ///
+    /// An archived session is left out: it is one the operator put out of sight, and a hold on it
+    /// would be a hold on nothing a person can see.
+    fn started(&self, seat: &str) -> Result<Vec<letibot_tokencore::store::Started>, String> {
+        let store_at = crate::holds::store_of(self)?;
+        if !crate::store::exists(&store_at) {
+            return Ok(Vec::new());
+        }
+        let store = crate::store::open_read(&store_at, "session", None)
+            .map_err(|why| format!("{}: {why}", store_at.display()))?;
+        let mut rows = store
+            .sessions_started_by(seat)
+            .map_err(|why| format!("{}: {why}", store_at.display()))?;
+        if let Some(local) = letibot_room::SeatId::parse(seat).map(|id| id.local)
+            && let Ok(children) = store.children_of(&local)
+        {
+            for row in children {
+                if row.archived_ms.is_some() || rows.iter().any(|r| r.id == row.id) {
+                    continue;
+                }
+                rows.push(letibot_tokencore::store::Started {
+                    id: row.id,
+                    workspace: row.workspace_root,
+                    created_ms: row.created_ms,
+                    archived: false,
+                });
+            }
+        }
+        rows.retain(|r| !r.archived);
+        Ok(rows)
+    }
+
+    /// Is `session` one this seat started, by either trace the store keeps ([`Bridge::started`])?
+    /// A read and nothing else - the door that ATTACHES is [`Bridge::reclaim`].
+    fn ours(&self, session: &str) -> Result<bool, String> {
+        let Some(seat) = self.known_seat() else {
+            return Ok(false);
+        };
+        Ok(self.started(&seat)?.iter().any(|r| r.id == session))
+    }
+
+    /// Put a full head back on a session of this seat's - one that may prompt and answer, not a
+    /// watcher: the whole point of a re-derived hold is that its verbs work again.
+    fn reattach(&self, session: &str, workspace: &Path) -> Result<Arc<Head>, String> {
+        let d = daemon::resolve(workspace)
+            .map_err(|why| format!("its folder's daemon cannot be found: {why}"))?;
+        if !daemon::is_up(&d.socket) {
+            return Err(format!(
+                "no daemon is serving {} - it is stopped, and a `leticode_start` on that worktree \
+                 opens one",
+                d.workspace.display()
+            ));
+        }
+        let h = Arc::new(Head::attach(&d, session)?);
+        self.hold(&h);
+        Ok(h)
     }
 
     /// One held session, or a refusal naming the ones it does hold - a caller that mistyped
@@ -1537,8 +1791,33 @@ impl Bridge {
         if let Some(h) = g.get(session) {
             return Ok(h.clone());
         }
-        let held: Vec<String> = g.keys().cloned().collect();
         drop(g);
+        // Not held HERE - and this door does NOT attach one, deliberately. The hold is re-derived
+        // where a seat's sessions belong: `notifications/initialized` and `leticode_list`
+        // ([`Bridge::reclaim`]). An attach on a MISS would be a head that may prompt and decide, made
+        // on the strength of a store lookup alone: a folder's seat id is the FOLDER's when
+        // `CLAUDE_CODE_SESSION_ID` is absent (`rooms::known_seat`), so a second bridge in one folder
+        // is `the same seat` and would silently take a live session another head is driving, skipping
+        // the room's `may_prompt` consent that `send_unheld` asks (`prompt_unheld.rs`). What this door
+        // owes a caller is the truth, including where the hold went.
+        let store_said = match self.ours(session) {
+            // It IS this seat's and not held here: the re-derivation has not run, or did not land.
+            // The one call that re-derives it is named rather than done behind the caller's back.
+            Ok(true) => "`leticode_list` re-derives this seat's holds from the store, and this \
+                 session is one of them"
+                .to_string(),
+            Ok(false) => String::new(),
+            // A store that could not be read is a fact the caller is owed, because *it holds none*
+            // would be a wrong answer about a live conversation.
+            Err(why) => why,
+        };
+        let held: Vec<String> = self
+            .heads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
         let ended = self
             .gone
             .lock()
@@ -1546,14 +1825,27 @@ impl Bridge {
             .get(session)
             .map(|g| format!(". `{session}` was dropped because {}", g.said))
             .unwrap_or_default();
+        let asked = if store_said.is_empty() {
+            String::new()
+        } else {
+            format!(". {store_said}")
+        };
         Err(format!(
-            "no session `{session}` is held by this bridge; it holds {}{ended}",
+            "no session `{session}` is held by this bridge; it holds {}{ended}{asked}",
             if held.is_empty() {
                 "none — `leticode_start` opens one".to_string()
             } else {
                 held.join(", ")
             }
         ))
+    }
+}
+
+/// Append to one of a summary's list fields, if it still is one: `reclaim`'s answer is built as
+/// JSON, and a field it renamed would otherwise take an id silently into nothing.
+fn push(into: &mut Value, what: &str) {
+    if let Value::Array(rows) = into {
+        rows.push(json!(what));
     }
 }
 
@@ -1996,8 +2288,9 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_list",
-            "The sessions this process holds right now, with state, pending asks, placement and \
-             whether each is watched.",
+            "The sessions this SEAT holds, with state, pending asks, placement and whether each is \
+             watched. A reconnect re-derives them from the store first, so this names what the seat \
+             can act on rather than only what this process has attached yet.",
             json!({ "type": "object", "properties": {} }),
         ),
         tool(
@@ -2249,6 +2542,10 @@ fn arg_count(args: &Value, key: &str) -> Result<Option<u64>, String> {
 /// seconds from `session.start`, and counting those as work meant no Claude Code seat was ever
 /// nagged. A tool that is not here is work - a new read has to be added, a new writer needs nothing.
 fn only_reads(name: &str) -> bool {
+    // `leticode_list` is here although it may re-derive a hold (`Bridge::list` attaches what the
+    // seat started and this process has not got yet): a pane polls it every few seconds, and a poll
+    // that counted as WORK would hold the seat's plan check off for ever. That check is about a
+    // person's conversation going quiet, and a pane reading a list is not that.
     matches!(
         name,
         "leticode_status"
