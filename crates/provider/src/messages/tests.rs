@@ -5,7 +5,8 @@ use letibot_transcript::{SystemOrigin, ToolCall, ToolOutcome};
 /// says otherwise: the subject is the SHAPE of a request, and a model's eyes are an input to
 /// that shape. The tests about eyes call `super::convert` with their own [`Eyes`].
 fn convert(system: &str, items: &[TranscriptItem], echo_reasoning: bool) -> Vec<Value> {
-    super::convert(
+    with_mid(
+        crate::mid_system::MidSystem::Native,
         system,
         items,
         echo_reasoning,
@@ -14,11 +15,140 @@ fn convert(system: &str, items: &[TranscriptItem], echo_reasoning: bool) -> Vec<
     )
 }
 
+/// [`super::convert`] with the door's answer named, for the tests about WHICH KIND of door is
+/// being talked to: a chat-completions door has always sent `native`, and that is what every
+/// other test here means.
+fn with_mid(
+    mid_system: crate::mid_system::MidSystem,
+    system: &str,
+    items: &[TranscriptItem],
+    echo_reasoning: bool,
+    senses: Senses<'_>,
+    withheld: Withheld<'_>,
+) -> Vec<Value> {
+    super::convert(system, mid_system, items, echo_reasoning, senses, withheld)
+}
+
 /// A real picture, as the reference a row carries: a signature and nothing else is not an
 /// image, and a request carrying one is a placeholder whatever the model's eyes are. Every test
 /// here that expects an `image_url` needs a complete one.
 fn picture_ref() -> String {
     letibot_transcript::testing::data_ref("image/png", &letibot_transcript::testing::png(2, 2))
+}
+
+/// The summary instruction, a `/models` update and a restart notice all arrive this way: a
+/// `System` item appended after the conversation, because rewriting message 0 costs a re-prefill.
+/// The chat-completions list takes one anywhere a row can sit, so a door that says `native` keeps
+/// it. The item here is NOT last, which is the case that broke: a request that ENDS on a system
+/// message already went as a user turn for every vendor ([`trailing_system_becomes_user`]), and
+/// the 355-message summary request that raised on lab2x1 had rows after the instruction - the
+/// pairing pass appends them - so it went out as a `system` turn in the middle of the list.
+#[test]
+fn a_system_item_after_the_first_is_a_system_turn_on_a_door_that_takes_one() {
+    let items = mid_history_system();
+    let msgs = with_mid(
+        crate::mid_system::MidSystem::Native,
+        "be terse",
+        &items,
+        false,
+        Senses::of(Eyes::Sees),
+        Withheld::nothing(),
+    );
+    let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
+    assert_eq!(
+        roles,
+        ["system", "user", "assistant", "system", "user"],
+        "{msgs:?}"
+    );
+    assert_eq!(msgs[3]["content"], "Write the summary now.");
+}
+
+/// And on a door that says `as_user` - a template-rendered server, the messages API, GenAI - the
+/// same item is the harness's words in a user turn. A `system` role past the head is what Qwen's
+/// template raises on, and six identical 500s is what that cost.
+#[test]
+fn a_system_item_after_the_first_is_a_user_turn_on_a_door_that_cannot_take_one() {
+    let items = mid_history_system();
+    let msgs = with_mid(
+        crate::mid_system::MidSystem::AsUser,
+        "be terse",
+        &items,
+        false,
+        Senses::of(Eyes::Sees),
+        Withheld::nothing(),
+    );
+    let roles: Vec<&str> = msgs.iter().map(|m| m["role"].as_str().unwrap()).collect();
+    assert_eq!(
+        roles,
+        ["system", "user", "assistant", "user", "user"],
+        "a door that cannot take a mid-conversation system message was sent one: {msgs:?}"
+    );
+    assert_eq!(msgs[3]["content"], "Write the summary now.");
+    // The words are the harness's and they are not lost: what changed is the ROLE, not the text.
+    assert_eq!(
+        msgs.iter().filter(|m| m["role"] == "system").count(),
+        1,
+        "more than one system message: {msgs:?}"
+    );
+}
+
+/// The head itself is a `system` turn on either door: a transcript that leads with the system
+/// prompt (a resumed store, a fork's base) does not become a user turn just because the door
+/// refuses a LATER one.
+#[test]
+fn a_leading_system_item_stays_a_system_turn_whatever_the_door_says() {
+    for mid in [
+        crate::mid_system::MidSystem::Native,
+        crate::mid_system::MidSystem::AsUser,
+    ] {
+        let items = vec![
+            TranscriptItem::System {
+                text: "you are letibot".into(),
+                origin: SystemOrigin::Bootstrap,
+            },
+            user_item("go"),
+        ];
+        let msgs = with_mid(
+            mid,
+            "be terse",
+            &items,
+            false,
+            Senses::of(Eyes::Sees),
+            Withheld::nothing(),
+        );
+        assert_eq!(msgs[0]["role"], "system", "{mid:?}");
+        assert_eq!(msgs[0]["content"], "you are letibot", "{mid:?}");
+        assert_eq!(
+            msgs.len(),
+            2,
+            "the prompt string was sent beside it: {mid:?}"
+        );
+    }
+}
+
+/// A conversation with the harness's instruction after it and a row after that: the shape the
+/// summary request had when it raised.
+fn mid_history_system() -> Vec<TranscriptItem> {
+    vec![
+        user_item("read the notes"),
+        TranscriptItem::Assistant {
+            text: "read".into(),
+            tool_calls: vec![],
+            truncated: false,
+        },
+        TranscriptItem::System {
+            text: "Write the summary now.".into(),
+            origin: SystemOrigin::Update,
+        },
+        user_item("one more thing"),
+    ]
+}
+
+fn user_item(text: &str) -> TranscriptItem {
+    TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Operator,
+        parts: vec![letibot_transcript::UserPart::Text { text: text.into() }],
+    }
 }
 
 /// The request's tail is the LAST message, and it is not in the transcript. It goes after
@@ -40,6 +170,7 @@ fn the_tail_is_the_last_message_and_is_not_the_transcript() {
     }];
     let msgs = convert_with_tail(
         "be terse",
+        crate::mid_system::MidSystem::Native,
         &items,
         &tail,
         true,
@@ -470,7 +601,8 @@ fn an_unknown_model_is_sent_the_picture() {
             decision: None,
         },
     ];
-    let m = super::convert(
+    let m = with_mid(
+        crate::mid_system::MidSystem::Native,
         "be terse",
         &items,
         false,
@@ -550,7 +682,8 @@ fn a_text_only_model_gets_a_placeholder_and_plain_string_content() {
             },
         ],
     }];
-    let m = super::convert(
+    let m = with_mid(
+        crate::mid_system::MidSystem::Native,
         "be terse",
         &items,
         false,
@@ -582,7 +715,8 @@ fn a_text_only_model_gets_a_placeholder_and_plain_string_content() {
     // And the same bytes twice: the prefix has to be stable per model.
     assert_eq!(
         m,
-        super::convert(
+        with_mid(
+            crate::mid_system::MidSystem::Native,
             "be terse",
             &items,
             false,
@@ -625,7 +759,8 @@ fn a_tool_results_image_becomes_a_placeholder_message_for_a_text_only_model() {
             decision: None,
         },
     ];
-    let m = super::convert(
+    let m = with_mid(
+        crate::mid_system::MidSystem::Native,
         "be terse",
         &items,
         false,
@@ -750,7 +885,8 @@ fn a_retry_withholds_a_picture_it_is_only_trying_and_records_nothing() {
         super::picture_key(&uri),
         "these bytes are not an image".to_string(),
     )];
-    let m = super::convert(
+    let m = with_mid(
+        crate::mid_system::MidSystem::Native,
         "be terse",
         &items,
         false,
@@ -799,7 +935,8 @@ fn a_pdf_on_a_chat_completions_door_is_a_file_part() {
             },
         ],
     }];
-    let m = super::convert(
+    let m = with_mid(
+        crate::mid_system::MidSystem::Native,
         "be terse",
         &items,
         false,
@@ -827,7 +964,8 @@ fn a_pdf_a_door_cannot_take_is_its_text_with_the_reason() {
             filename: "memo.pdf".into(),
         }],
     }];
-    let m = super::convert(
+    let m = with_mid(
+        crate::mid_system::MidSystem::Native,
         "be terse",
         &items,
         false,
@@ -878,7 +1016,8 @@ fn a_tool_result_that_read_a_pdf_attaches_the_document() {
             decision: None,
         },
     ];
-    let m = super::convert(
+    let m = with_mid(
+        crate::mid_system::MidSystem::Native,
         "be terse",
         &items,
         false,

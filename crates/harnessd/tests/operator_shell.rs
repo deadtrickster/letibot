@@ -238,6 +238,7 @@ fn the_turn_the_line_starts_hands_the_model_the_commands_output() {
     // it, and a text-only model would answer a `read` image with a placeholder instead.
     let messages = letibot_provider::messages::convert(
         "be terse",
+        letibot_provider::MidSystem::Native,
         &items,
         false,
         letibot_provider::messages::Senses::of(letibot_provider::messages::Eyes::Sees),

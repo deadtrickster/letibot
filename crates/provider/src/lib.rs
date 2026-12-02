@@ -12,6 +12,7 @@ pub mod keys;
 pub mod kimi;
 pub mod marks;
 pub mod messages;
+pub mod mid_system;
 pub mod name;
 pub mod openai;
 pub mod presets;
@@ -28,6 +29,7 @@ pub mod testing;
 
 pub use anthropic::AnthropicProvider;
 pub use keys::{Credentials, Gatekeeper, KeyError, MemorySection, gatekeeper, memory};
+pub use mid_system::MidSystem;
 pub use openai::OpenAiProvider;
 pub use presets::{Preset, Prices, Protocol};
 pub use responses::ResponsesProvider;

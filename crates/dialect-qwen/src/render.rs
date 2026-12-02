@@ -708,6 +708,50 @@ mod tests {
         );
     }
 
+    /// The own-server route and a chat door agree on the SHAPE of a system message that arrives
+    /// after the conversation has started: ONE system block, and the later item as a user turn.
+    /// Qwen's template raises on the other shape (`System message must be at the beginning.`), so
+    /// the door adapter sends `as_user` for it (`crates/provider/src/messages.rs`) and this
+    /// renderer has always done the same - the `<system-update>` envelope is a user turn.
+    #[test]
+    fn a_system_message_after_the_conversation_is_one_system_block_and_a_user_turn() {
+        let items = vec![
+            user("read the notes"),
+            TranscriptItem::Assistant {
+                text: "read".into(),
+                tool_calls: vec![],
+                truncated: false,
+            },
+            TranscriptItem::System {
+                text: "Write the summary now.".into(),
+                origin: letibot_transcript::SystemOrigin::Update,
+            },
+            user("one more thing"),
+        ];
+        let text = spans_to_string(&QwenRenderer::new().render(&prefix("be terse", &[]), &items));
+        assert_eq!(
+            text.matches("<|im_start|>system").count(),
+            1,
+            "a second system block, which this template raises on: {text}"
+        );
+        assert_eq!(
+            text.matches("<system-update>").count(),
+            1,
+            "the update was not carried: {text}"
+        );
+        // The update sits in a USER turn: the last turn opened before its words is `user`.
+        let at = text
+            .find("Write the summary now.")
+            .expect("the update is there");
+        let before = &text[..at];
+        let last_open = before.rfind("<|im_start|>").expect("a turn before it");
+        assert!(
+            before[last_open..].starts_with("<|im_start|>user"),
+            "the update is not in a user turn: {}",
+            &before[last_open..]
+        );
+    }
+
     #[test]
     fn the_system_turn_matches_the_template_with_no_tools() {
         let r = QwenRenderer::new();

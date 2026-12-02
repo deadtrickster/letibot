@@ -237,6 +237,15 @@ impl ProviderConfig {
         letibot_provider::registry::self_hosted(&self.name, file)
     }
 
+    /// What `providers.toml` says about a system message after the conversation's start on this
+    /// door, when it says anything: `None` leaves the door's own default in force.
+    pub fn mid_system(
+        &self,
+        file: Option<&std::path::Path>,
+    ) -> Option<letibot_provider::MidSystem> {
+        letibot_provider::registry::mid_system(&self.name, file)
+    }
+
     /// This provider's context window, from the catalogue - the same models.dev number
     /// `Harness::retune_window` moves to on `/models`, so a session that STARTS on a provider plans
     /// against the same wall. `None` when the catalogue has no number, which is honest, not large.

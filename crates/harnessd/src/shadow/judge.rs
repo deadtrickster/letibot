@@ -226,7 +226,7 @@ pub fn build_timed(
     let m = crate::harness::subagent_model_in(providers_file, spelling, None)
         .map_err(|lines| lines.join("; "))?;
     if let Some(pc) = m.provider {
-        let notes: letibot_provider::openai::Notes = Arc::new(|_| {});
+        let notes: letibot_provider::openai::Notes = Arc::new(|_, _| {});
         let deadlines = crate::leticode_config::Deadlines {
             slow_notice: deadline,
             first_byte: deadline,

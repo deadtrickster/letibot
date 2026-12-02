@@ -85,6 +85,7 @@ A new door, or a change to a built-in or env door (env-anthropic, env-openai). U
 | `fixed` | list of sampling keys | [] | keys the endpoint refuses; dropped before sending |
 | `aliases` | list | [] | other names for a new door |
 | `hosting` | self \| remote | "remote" | self: the operator runs this server, a cache miss costs prefill time; compaction keeps the prompt warm, and prefill progress comes from its stream (return_progress), its /slots or its /metrics.json |
+| `mid_system` | native \| as_user | the protocol's: native on chat-completions and responses, as_user on anthropic-messages and genai; a `hosting = "self"` door is read from its own /props chat_template once | whether a system message AFTER the first - a summary instruction, a /models update, a restart notice - goes as a `system` turn or as the harness's words in a user turn; a template-rendered server such as Qwen's raises on a later system message (`System message must be at the beginning`), and a refusal that names that rule flips the door to as_user for the daemon's life, said once |
 | `window` | int > 0 | catalogue's | context window when no catalogue has it |
 | `usage` | /path \| URL \| "" | none | the plan's usage endpoint |
 | `effort_field` | string \| "" | the preset's (none for a new door) | body field carrying the effort level; a dotted path (output_config.effort) on a Messages door |

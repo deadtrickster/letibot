@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::catalogue::Catalogue;
 use crate::keys::Credentials;
 use crate::messages::Withheld;
-use crate::openai::{DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, Notes};
+use crate::openai::{DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, Heard, Notes};
 use crate::presets::Preset;
 
 /// The version every model and every compatible endpoint reads, and the last one where the
@@ -423,7 +423,7 @@ impl AnthropicProvider {
     fn note(&self, said: String) {
         eprintln!("  {said}");
         if let Some(notes) = &self.notes {
-            notes(said);
+            notes(Heard::RefusedImages, said);
         }
     }
 

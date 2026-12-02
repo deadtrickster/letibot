@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::keys::Credentials;
 use crate::messages::{self, Eyes, Withheld};
-use crate::openai::{DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, Notes};
+use crate::openai::{DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, Heard, Notes};
 use crate::presets::Preset;
 
 /// `Schema` keywords that are dropped: they describe rather than constrain. `additionalProperties`
@@ -514,7 +514,7 @@ impl GeminiProvider {
     fn say(&self, said: String) {
         eprintln!("  {said}");
         if let Some(notes) = &self.notes {
-            notes(said);
+            notes(Heard::RefusedImages, said);
         }
     }
 }

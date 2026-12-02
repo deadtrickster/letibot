@@ -162,7 +162,7 @@ fn a_fixed_key_in_a_kimi_profile_is_dropped_and_named() {
     let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let heard = said.clone();
     let notes: letibot_provider::openai::Notes =
-        std::sync::Arc::new(move |s: String| heard.lock().unwrap().push(s));
+        std::sync::Arc::new(move |_, s: String| heard.lock().unwrap().push(s));
     let pc = crate::config::ProviderConfig {
         name: "kimi-code-global".into(),
         model: Some("k3.1-pro".into()),

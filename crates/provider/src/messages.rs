@@ -526,9 +526,12 @@ fn budget_drop<'a>(kept: &[bool], said: Option<&'a str>, at: &mut usize) -> Opti
 
 /// The `messages` array. `system` is prepended when non-empty and no `System` item leads the
 /// transcript. `echo_reasoning` is this harness's own choice about how much to send: the caller
-/// computes it, because the caller knows whether `tools` is about to go.
+/// computes it, because the caller knows whether `tools` is about to go. `mid_system` is the
+/// DOOR's fact - whether a system message after the first may go as a `system` role at all
+/// ([`crate::mid_system::MidSystem`]).
 pub fn convert(
     system: &str,
+    mid_system: crate::mid_system::MidSystem,
     items: &[TranscriptItem],
     echo_reasoning: bool,
     senses: Senses<'_>,
@@ -536,6 +539,7 @@ pub fn convert(
 ) -> Vec<Value> {
     convert_with_tail(
         system,
+        mid_system,
         items,
         &[],
         echo_reasoning,
@@ -549,8 +553,11 @@ pub fn convert(
 /// (`TurnRequest::tail`). The tail goes through the SAME walk, because a tail with its own
 /// converter could disagree with the transcript's, and it goes last as an unrefused shape.
 /// `budget` is how many pictures this door will carry: the newest that fit, the rest named.
+#[allow(clippy::too_many_arguments)] // every one of these is a fact about ONE request, and a struct
+// to hold them would be a struct nobody names twice.
 pub fn convert_with_tail(
     system: &str,
+    mid_system: crate::mid_system::MidSystem,
     items: &[TranscriptItem],
     tail: &[TranscriptItem],
     echo_reasoning: bool,
@@ -584,9 +591,25 @@ pub fn convert_with_tail(
     let mut own_author: std::collections::HashSet<String> = std::collections::HashSet::new();
     for item in items.iter().chain(tail.iter()) {
         match item {
-            TranscriptItem::System { text, .. } => {
+            // A `system` role is legal at the head of the array on every door, and past the head
+            // only where the door says so. A server that renders the conversation with the model's
+            // own chat template - llama-server with Qwen's, whose `raise_exception` refuses any
+            // system message but the first - answers a later one with a 500 that no retry can
+            // lift, so on such a door the words go as the harness's own in a user turn: the shape
+            // the anthropic and gemini doors already give them. `out.is_empty()` is the rule
+            // itself, not a position guess - an item that rendered nothing above this one still
+            // leaves the head free.
+            TranscriptItem::System { text, .. } if out.is_empty() => {
                 out.push(json!({"role": "system", "content": text}));
             }
+            TranscriptItem::System { text, .. } => match mid_system {
+                crate::mid_system::MidSystem::Native => {
+                    out.push(json!({"role": "system", "content": text}))
+                }
+                crate::mid_system::MidSystem::AsUser => {
+                    out.push(json!({"role": "user", "content": text}))
+                }
+            },
             // A delivery reaches the model where a notice has always reached it - as a user
             // turn whose words are the harness's own, said as such in the text. A dialect that
             // cannot take a mid-history system message would refuse the other shape.
@@ -984,6 +1007,7 @@ mod pairing_tests {
     fn convert(system: &str, items: &[TranscriptItem], echo_reasoning: bool) -> Vec<Value> {
         super::convert(
             system,
+            crate::mid_system::MidSystem::Native,
             items,
             echo_reasoning,
             Senses::of(Eyes::Sees),

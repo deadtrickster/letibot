@@ -113,6 +113,11 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ("plugin_refused", Class::Routine, Action::Nothing),
     ("plugin_view_refused", Class::Routine, Action::Nothing),
     ("model_refused_images", Class::Routine, Action::Nothing),
+    // A door whose own chat template refuses a system message after the conversation's start: the
+    // summary turn's instruction is the usual one, and the door is flipped to send later system
+    // items as user turns for the rest of the daemon's life. Handled - the refusal is the door
+    // teaching the daemon its shape - and the operator can say it in `providers.toml` instead.
+    ("model_refused_mid_system", Class::Routine, Action::Nothing),
     // A lifecycle layer's `say` (`lifecycle_<event>`, read by its family): the sentence is also
     // sent to the model as a note, so it is that note restated.
     ("lifecycle", Class::Routine, Action::Nothing),

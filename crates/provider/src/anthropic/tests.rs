@@ -1145,7 +1145,7 @@ fn a_refused_thinking_block_is_dropped_once_and_the_request_goes_again() {
     });
     let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = notices.clone();
-    let p = provider_at(&f.url).with_notes(Arc::new(move |said| {
+    let p = provider_at(&f.url).with_notes(Arc::new(move |_, said: String| {
         sink.lock().unwrap().push(said);
     }));
     let carried = vec![

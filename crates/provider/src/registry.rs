@@ -45,6 +45,7 @@ const KEYS: &[&str] = &[
     "fixed",
     "aliases",
     "hosting",
+    "mid_system",
     "window",
     "usage",
     "effort_field",
@@ -87,6 +88,9 @@ struct Entry {
     /// `hosting = "self"`: the operator runs this server, so a cache miss costs prefill time
     /// on their hardware rather than money, and compaction treats it like the daemon's own.
     self_hosted: bool,
+    /// `mid_system = "native" | "as_user"`, when the entry said so: whether a system message
+    /// after the first may go as a `system` turn. `None` is the protocol's own default.
+    mid_system: Option<crate::mid_system::MidSystem>,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -118,6 +122,7 @@ impl Registry {
         for base in ALL {
             let kv = entry_for(base.name);
             let self_hosted = kv.is_some_and(hosting_self);
+            let mid_system = kv.and_then(stated_mid_system);
             let door = match kv {
                 Some(kv) => build(&path, base.name, Some(Spec::of(base)), kv, Origin::Changed),
                 None => Ok(*base),
@@ -127,11 +132,13 @@ impl Registry {
                 door,
                 aliases: Vec::new(),
                 self_hosted,
+                mid_system,
             });
         }
         for (name, spec) in env_doors(env) {
             let kv = entry_for(&name);
             let self_hosted = kv.is_some_and(hosting_self);
+            let mid_system = kv.and_then(stated_mid_system);
             let door = match (spec, kv) {
                 (Ok(spec), Some(kv)) => build(&path, &name, Some(spec), kv, Origin::Changed),
                 (Ok(spec), None) => Ok(intern(spec)),
@@ -142,6 +149,7 @@ impl Registry {
                 door,
                 aliases: Vec::new(),
                 self_hosted,
+                mid_system,
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -156,6 +164,7 @@ impl Registry {
                     .map(|a| crate::keys::word_list(a))
                     .unwrap_or_default(),
                 self_hosted: hosting_self(kv),
+                mid_system: stated_mid_system(kv),
             });
         }
         Registry { entries }
@@ -203,6 +212,21 @@ impl Registry {
             .is_some_and(|e| e.self_hosted && e.door.is_ok())
     }
 
+    /// `mid_system` as this entry stated it, for a door the file was allowed to have an opinion
+    /// about: `None` when it said nothing, which leaves the protocol's default (or, on a door the
+    /// operator hosts, its own `/props` template) to decide.
+    pub fn mid_system(&self, name: &str) -> Option<crate::mid_system::MidSystem> {
+        let want = name.trim();
+        self.entries
+            .iter()
+            .find(|e| {
+                e.name.eq_ignore_ascii_case(want)
+                    || e.aliases.iter().any(|a| a.eq_ignore_ascii_case(want))
+            })
+            .filter(|e| e.door.is_ok())
+            .and_then(|e| e.mid_system)
+    }
+
     /// Every door that can be used, in listing order.
     pub fn doors(&self) -> Vec<&'static Preset> {
         self.entries
@@ -228,6 +252,11 @@ pub fn lookup(name: &str, file: Option<&Path>) -> Result<&'static Preset, String
 /// Whether `name` is a door the operator hosts, by `file`'s `hosting = "self"`.
 pub fn self_hosted(name: &str, file: Option<&Path>) -> bool {
     Registry::read(file).self_hosted(name)
+}
+
+/// What `file`'s `[provider.<name>] mid_system` says about `name`, when it says anything.
+pub fn mid_system(name: &str, file: Option<&Path>) -> Option<crate::mid_system::MidSystem> {
+    Registry::read(file).mid_system(name)
 }
 
 /// Every usable door, with `file`'s entries over the built-ins.
@@ -291,6 +320,14 @@ impl Spec {
 
 fn hosting_self(kv: &BTreeMap<String, String>) -> bool {
     kv.get("hosting").is_some_and(|v| v.trim() == "self")
+}
+
+/// `mid_system` on this entry, when it said so in a word this build knows. A value it does not
+/// know has already refused the entry ([`build`]), so this is what a usable door carries: `None`
+/// means the file left the answer to the protocol.
+fn stated_mid_system(kv: &BTreeMap<String, String>) -> Option<crate::mid_system::MidSystem> {
+    kv.get("mid_system")
+        .and_then(|v| crate::mid_system::MidSystem::parse(v))
 }
 
 /// One `[provider.<name>]` entry over `base` (a built-in or env door), or a door of its own.
@@ -399,6 +436,38 @@ fn build(
     match kv.get("hosting").map(|h| h.trim()) {
         None | Some("self") | Some("remote") => {}
         Some(h) => return Err(at("hosting", format!("`{h}` is not `self` or `remote`"))),
+    }
+    // `mid_system` says whether a system message after the first may go as a `system` turn. Both
+    // halves are refused by name: a word this build does not know, and `native` on a wire that has
+    // nowhere to put the role - a file that says `native` over a messages door is an instruction
+    // this build would have to ignore, which is worse than refusing it here.
+    match kv.get("mid_system").map(|m| m.trim()) {
+        None => {}
+        Some(w) => match crate::mid_system::MidSystem::parse(w) {
+            None => {
+                return Err(at(
+                    "mid_system",
+                    format!("`{w}` is not `native` or `as_user`"),
+                ));
+            }
+            Some(crate::mid_system::MidSystem::Native)
+                if !crate::mid_system::MidSystem::protocol_takes_it(s.protocol) =>
+            {
+                return Err(at(
+                    "mid_system",
+                    format!(
+                        "`native` is not something a `{}` door can send: it has no system role \
+                         after the first message, so this door is `as_user`",
+                        PROTOCOLS
+                            .iter()
+                            .find(|(_, p)| *p == s.protocol)
+                            .map(|(w, _)| *w)
+                            .unwrap_or("?")
+                    ),
+                ));
+            }
+            Some(_) => {}
+        },
     }
     match kv.get("usage").map(|u| u.trim()) {
         Some("") => s.usage_url = None,

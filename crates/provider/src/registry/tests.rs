@@ -308,3 +308,65 @@ fn hosting_self_marks_a_door_the_operator_runs() {
     assert!(why.contains("[provider.odd] hosting"), "{why}");
     assert!(!r.self_hosted("odd"));
 }
+
+/// `mid_system` is the door's answer to whether a system message after the first may go as a
+/// `system` turn. An entry that says so wins over the protocol's default; an entry that says
+/// nothing leaves the default in force; and both a word this build does not know and `native` on a
+/// wire with no place to put the role are refused by name.
+#[test]
+fn mid_system_is_stated_refused_or_left_to_the_protocol() {
+    let f = file(
+        "mid-system",
+        "[provider.tongue]
+protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1\"\n\
+         model = \"m\"\nmid_system = \"as_user\"\naliases = [\"tongue\"]\n\n\
+         [provider.plain]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"\n\n\
+         [provider.letters]\nprotocol = \"anthropic-messages\"\nurl = \"http://127.0.0.1:9/v1/messages\"\n\
+         model = \"m\"\n\n\
+         [provider.typo]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1\"\n\
+         model = \"m\"\nmid_system = \"user\"\n\n\
+         [provider.impossible]\nprotocol = \"anthropic-messages\"\n\
+         url = \"http://127.0.0.1:9/v1/messages\"\nmodel = \"m\"\nmid_system = \"native\"\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    // The file's own answer, by name and by alias.
+    assert_eq!(
+        r.mid_system("tongue"),
+        Some(crate::mid_system::MidSystem::AsUser)
+    );
+    assert_eq!(
+        r.mid_system("Tongue"),
+        Some(crate::mid_system::MidSystem::AsUser)
+    );
+    // Silence is not an answer: the protocol's default decides.
+    assert_eq!(r.mid_system("plain"), None);
+    assert_eq!(
+        crate::mid_system::MidSystem::default_for(r.find("plain").unwrap().protocol),
+        crate::mid_system::MidSystem::Native,
+        "a chat-completions door keeps sending a system turn mid-history"
+    );
+    assert_eq!(
+        crate::mid_system::MidSystem::default_for(r.find("letters").unwrap().protocol),
+        crate::mid_system::MidSystem::AsUser,
+        "the messages API has system at the top level only"
+    );
+    // A word this build does not know, and an instruction the wire cannot carry.
+    let why = r.find("typo").unwrap_err();
+    assert!(why.contains("[provider.typo] mid_system"), "{why}");
+    assert!(
+        why.contains("native"),
+        "the refusal does not say what is taken: {why}"
+    );
+    assert_eq!(
+        r.mid_system("typo"),
+        None,
+        "a refused entry answered anyway"
+    );
+    let why = r.find("impossible").unwrap_err();
+    assert!(
+        why.contains("[provider.impossible] mid_system") && why.contains("as_user"),
+        "{why}"
+    );
+    // And a built-in door is left alone by a file that says nothing about it.
+    assert_eq!(r.mid_system("deepseek"), None);
+}

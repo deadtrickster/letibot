@@ -517,7 +517,9 @@ fn a_generic_parameter_refusal_on_pictures_is_retried_once_with_half_of_them() {
     );
     let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = notices.clone();
-    let p = provider(&f.url).with_notes(Arc::new(move |said| sink.lock().unwrap().push(said)));
+    let p = provider(&f.url).with_notes(Arc::new(move |_, said: String| {
+        sink.lock().unwrap().push(said)
+    }));
     let items: Vec<TranscriptItem> = (0..6u32)
         .map(|i| TranscriptItem::User {
             speaker: Default::default(),
@@ -578,7 +580,7 @@ fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fift
     let sink = notices.clone();
     // ONE session, entered once: its marks are what a daemon's `Scoped` wrapper holds for a session.
     let (_marks, _held) = a_session();
-    let p = provider(&f.url).with_notes(Arc::new(move |said: String| {
+    let p = provider(&f.url).with_notes(Arc::new(move |_, said: String| {
         sink.lock().unwrap().push(said)
     }));
     let items: Vec<TranscriptItem> = (0..51u32)
@@ -738,7 +740,7 @@ fn a_refusal_of_the_picture_is_learned_and_the_request_retried_with_placeholders
         url: Some(f.url.clone()),
     };
     let p = OpenAiProvider::new(&letibot_provider::presets::GLM, Some(MODEL), creds).with_notes(
-        Arc::new(move |said: String| sink.lock().unwrap().push(said)),
+        Arc::new(move |_, said: String| sink.lock().unwrap().push(said)),
     );
     let items = vec![TranscriptItem::User {
         speaker: Default::default(),
@@ -834,7 +836,7 @@ fn a_provider_that_refuses_the_bytes_is_learned_against_the_picture_and_the_requ
         url: Some(f.url.clone()),
     };
     let p = OpenAiProvider::new(&letibot_provider::presets::GLM, Some(MODEL), creds).with_notes(
-        Arc::new(move |said: String| sink.lock().unwrap().push(said)),
+        Arc::new(move |_, said: String| sink.lock().unwrap().push(said)),
     );
     // These bytes are this test's own, so the placeholder's own text can be asserted whole.
     let reference = picture_ref(3, 3);
@@ -953,7 +955,7 @@ fn a_provider_that_refuses_a_pdf_is_learned_against_the_model_and_sent_as_text()
     );
     let p = OpenAiProvider::new(&letibot_provider::presets::GLM, Some(MODEL), creds)
         .with_catalogue(Arc::new(cat))
-        .with_notes(Arc::new(move |said: String| {
+        .with_notes(Arc::new(move |_, said: String| {
             sink.lock().unwrap().push(said)
         }));
     let bytes = letibot_transcript::testing::pdf("the answer is 42");
@@ -1149,7 +1151,7 @@ fn a_retry_that_is_refused_too_records_nothing_and_says_what_the_provider_said()
         url: Some(f.url.clone()),
     };
     let p = OpenAiProvider::new(&letibot_provider::presets::GLM, Some(MODEL), creds).with_notes(
-        Arc::new(move |said: String| sink.lock().unwrap().push(said)),
+        Arc::new(move |_, said: String| sink.lock().unwrap().push(said)),
     );
     let reference = picture_ref(5, 5);
     let items = vec![TranscriptItem::User {

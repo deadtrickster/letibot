@@ -5000,6 +5000,10 @@ pub fn build_provider(
                 // `hosting = "self"`: the door asks for `return_progress`, so its own stream
                 // carries the prefill and nothing polls an endpoint for it.
                 .with_self_hosted(pc.self_hosted(profiles))
+                // Whether a system message after the first may go as a `system` turn: what the
+                // file says, else the protocol's default, else (on a door we host) its own
+                // `/props` template - see `letibot_provider::mid_system`.
+                .with_mid_system(pc.mid_system(profiles))
                 .with_first_byte(deadlines.first_byte)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);
@@ -5094,9 +5098,22 @@ pub(crate) fn provider_notes(
     hub: &std::sync::Arc<letibot_sessionlog::Hub>,
 ) -> letibot_provider::openai::Notes {
     let hub = hub.clone();
-    std::sync::Arc::new(move |said: String| {
-        hub.warn("model_refused_images", said);
-    })
+    // The CODE is the daemon's, not the provider's: the provider says which fact it learned and
+    // this is the table it is filed under.
+    std::sync::Arc::new(
+        move |heard: letibot_provider::openai::Heard, said: String| {
+            match heard {
+                letibot_provider::openai::Heard::RefusedImages => {
+                    hub.warn("model_refused_images", said)
+                }
+                // Once per door per daemon: the flip is learned by the first refusal and the door
+                // keeps the answer, so a second session on it never reaches this arm.
+                letibot_provider::openai::Heard::MidSystem => {
+                    hub.warn("model_refused_mid_system", said)
+                }
+            };
+        },
+    )
 }
 
 /// A cloud model's sampling: its own `[model."<id>"]` profile, then `[model."<preset>/<id>"]` over
@@ -5124,12 +5141,15 @@ pub(crate) fn cloud_sampling(
     };
     let dropped = preset.drop_fixed_sampling(&mut sampling);
     if !dropped.is_empty() {
-        notes(format!(
-            "{}/{model}: not sending {} from providers.toml - this door fixes those keys and \
+        notes(
+            letibot_provider::openai::Heard::RefusedImages,
+            format!(
+                "{}/{model}: not sending {} from providers.toml - this door fixes those keys and \
              refuses any other value",
-            preset.name,
-            dropped.join(" ")
-        ));
+                preset.name,
+                dropped.join(" ")
+            ),
+        );
     }
     serde_json::Value::Object(sampling)
 }

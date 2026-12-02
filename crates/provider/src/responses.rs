@@ -70,6 +70,9 @@ pub struct ResponsesProvider {
 /// chat-completions client takes, so the daemon hands both the same one.
 pub type Notes = crate::openai::Notes;
 
+/// See [`crate::openai::Heard`]: which fact was learned, for the daemon to file.
+pub use crate::openai::Heard;
+
 impl ResponsesProvider {
     pub fn new(preset: &'static Preset, model: Option<&str>, creds: Credentials) -> Self {
         let url = creds.url.clone().unwrap_or_else(|| preset.url.to_string());
@@ -1200,7 +1203,7 @@ impl MessagesBackend for ResponsesProvider {
                 );
                 eprintln!("  {said}");
                 if let Some(notes) = &self.notes {
-                    notes(said);
+                    notes(Heard::RefusedImages, said);
                 }
             }
             let text_only = crate::messages::Senses {
@@ -1228,7 +1231,7 @@ impl MessagesBackend for ResponsesProvider {
                 // The daemon's log first: a session may have no head attached.
                 eprintln!("  {said}");
                 if let Some(notes) = &self.notes {
-                    notes(said);
+                    notes(Heard::RefusedImages, said);
                 }
             }
             return self.round(
@@ -1292,7 +1295,7 @@ impl MessagesBackend for ResponsesProvider {
         };
         eprintln!("  {said}");
         if let Some(notes) = &self.notes {
-            notes(said);
+            notes(Heard::RefusedImages, said);
         }
         second
     }

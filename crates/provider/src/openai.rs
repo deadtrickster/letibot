@@ -60,11 +60,27 @@ pub struct OpenAiProvider {
     /// here is progress: a server on this box is asked for it on the stream (`return_progress`),
     /// which costs a request nobody makes and a poll nobody sends.
     self_hosted: bool,
+    /// What `[provider.<name>] mid_system` said, when it said anything: whether a system item
+    /// that is not the first may go as a `system` turn. `None` reads the default from the
+    /// protocol, and from this door's own `/props` chat template when it is one we host.
+    mid_system: Option<crate::mid_system::MidSystem>,
+}
+
+/// What a provider learned that a person has to read. The KIND is here rather than in the
+/// sentence because the daemon owns the warning table and its codes: this crate says which FACT,
+/// the daemon says what it is called and how loud it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// A picture, a PDF or a model that takes no picture: filed as `model_refused_images`.
+    RefusedImages,
+    /// A system message after the conversation's start, which this door's own template refuses -
+    /// filed as `model_refused_mid_system`, said once, when the door is flipped to `as_user`.
+    MidSystem,
 }
 
 /// Where a provider says something a person has to read. `Arc<dyn Fn>` because the
 /// provider is `Send + Sync` and cloned into a `Box<dyn MessagesBackend>`.
-pub type Notes = std::sync::Arc<dyn Fn(String) + Send + Sync>;
+pub type Notes = std::sync::Arc<dyn Fn(Heard, String) + Send + Sync>;
 
 impl OpenAiProvider {
     pub fn new(preset: &'static Preset, model: Option<&str>, creds: Credentials) -> Self {
@@ -96,6 +112,7 @@ impl OpenAiProvider {
             refusals: None,
             budget: preset.budget,
             self_hosted: false,
+            mid_system: None,
         }
     }
 
@@ -103,6 +120,13 @@ impl OpenAiProvider {
     /// `return_progress`, so the server puts its prompt-processing counters on the stream itself.
     pub fn with_self_hosted(mut self, self_hosted: bool) -> Self {
         self.self_hosted = self_hosted;
+        self
+    }
+
+    /// What `[provider.<name>] mid_system` said, when it said anything - see
+    /// [`crate::mid_system`]. `None` leaves the door's own default in force.
+    pub fn with_mid_system(mut self, mid: Option<crate::mid_system::MidSystem>) -> Self {
+        self.mid_system = mid;
         self
     }
 
@@ -193,6 +217,57 @@ impl OpenAiProvider {
         self
     }
 
+    /// Whether a system item that is not the first may go as a `system` turn on this door, decided
+    /// in the order the facts arrive: a refusal that named the template rule (the server proved
+    /// it), then the operator's `mid_system`, then this door's own `/props` chat template - read
+    /// ONCE for the daemon's life, and only on a door the operator hosts.
+    pub fn mid_system(&self) -> crate::mid_system::MidSystem {
+        use crate::mid_system::MidSystem;
+        if crate::mid_system::flipped(self.preset.name) {
+            return MidSystem::AsUser;
+        }
+        if let Some(stated) = self.mid_system {
+            return stated;
+        }
+        if let Some(read) = crate::mid_system::recall(self.preset.name) {
+            return read;
+        }
+        let probed = if self.self_hosted {
+            match self.props_chat_template() {
+                Some(template) => MidSystem::for_a_template(&template),
+                None => MidSystem::default_for(self.preset.protocol),
+            }
+        } else {
+            MidSystem::default_for(self.preset.protocol)
+        };
+        crate::mid_system::remember(self.preset.name, probed)
+    }
+
+    /// The chat template the server renders with, from its `/props`, or `None` when it does not
+    /// answer one - a proxy, an older build, or a door that is not llama.cpp at all. A door that
+    /// says nothing keeps its protocol's default rather than being guessed at.
+    fn props_chat_template(&self) -> Option<String> {
+        let props = origin_of(&self.url).map(|o| format!("{o}/props"))?;
+        let resp = crate::agent::build(
+            ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                // A `/props` is a small local answer: seconds, not the turn's own patience. A
+                // server too slow to say is not evidence about its template.
+                .timeout_connect(Some(Duration::from_secs(5)))
+                .timeout_global(Some(Duration::from_secs(10)))
+                .build(),
+        )
+        .get(&props)
+        .call()
+        .ok()?;
+        if !(200..300).contains(&resp.status().as_u16()) {
+            return None;
+        }
+        let text = resp.into_body().read_to_string().ok()?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        v.get("chat_template")?.as_str().map(str::to_string)
+    }
+
     /// Pictures as the catalogue says, and a PDF as a document only when it lists `pdf` input for
     /// this model and no provider has refused one. Absent is a NO: a `file` part a door cannot take
     /// refuses the turn, where the document's text is always readable.
@@ -243,6 +318,7 @@ impl OpenAiProvider {
             "model": self.model,
             "messages": crate::messages::convert_with_tail(
                 req.system,
+                self.mid_system(),
                 req.items,
                 req.tail,
                 echo,
@@ -318,6 +394,22 @@ impl OpenAiProvider {
         }
         Ok(body)
     }
+}
+
+/// The origin of an endpoint address - `http://127.0.0.1:8080/v1/chat/completions` becomes
+/// `http://127.0.0.1:8080` - which is where a llama-server's `/props` lives. `None` for anything
+/// without a scheme and an authority, which is a door whose `/props` nobody can ask for.
+fn origin_of(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme.is_empty() || !matches!(scheme, "http" | "https") {
+        return None;
+    }
+    let end = rest.find('/').unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if authority.is_empty() {
+        return None;
+    }
+    Some(&url[..scheme.len() + 3 + end])
 }
 
 /// The SHAPE of a request that was refused: roles in order, which fields each message carries, and
@@ -457,7 +549,7 @@ impl MessagesBackend for OpenAiProvider {
         {
             eprintln!("  {note}");
             if let Some(notes) = &self.notes {
-                notes(note.clone());
+                notes(Heard::RefusedImages, note.clone());
             }
         }
         let senses = self.senses(req);
@@ -502,7 +594,7 @@ impl MessagesBackend for OpenAiProvider {
                 );
                 eprintln!("  {said}");
                 if let Some(notes) = &self.notes {
-                    notes(said);
+                    notes(Heard::RefusedImages, said);
                 }
             }
             // One retry, never a ladder: a second refusal is the answer, and it comes back from
@@ -538,7 +630,7 @@ impl MessagesBackend for OpenAiProvider {
                 // line that says why every later request carries placeholders.
                 eprintln!("  {said}");
                 if let Some(notes) = &self.notes {
-                    notes(said);
+                    notes(Heard::RefusedImages, said);
                 }
             }
             return self.round(
@@ -567,7 +659,7 @@ impl MessagesBackend for OpenAiProvider {
             );
             eprintln!("  {said}");
             if let Some(notes) = &self.notes {
-                notes(said);
+                notes(Heard::RefusedImages, said);
             }
             let second = self.round(
                 req,
@@ -589,7 +681,7 @@ impl MessagesBackend for OpenAiProvider {
                 );
                 eprintln!("  {kept_said}");
                 if let Some(notes) = &self.notes {
-                    notes(kept_said);
+                    notes(Heard::RefusedImages, kept_said);
                 }
             }
             return second;
@@ -660,7 +752,7 @@ impl MessagesBackend for OpenAiProvider {
         // attempted. The daemon's log first: a session may have no head attached.
         eprintln!("  {said}");
         if let Some(notes) = &self.notes {
-            notes(said);
+            notes(Heard::RefusedImages, said);
         }
         second
     }
@@ -770,6 +862,30 @@ impl OpenAiProvider {
                     budget,
                 },
             );
+            // A 500 whose body is the server's own template refusing the conversation's shape is a
+            // fact about THIS DOOR, not about this request: nothing in it will change by being sent
+            // again. The door is flipped to `as_user` for the rest of the daemon's life - the next
+            // request on it puts a system message after the first into a user turn - and the
+            // operator is told ONCE, in the server's own words. `flip` answers whether this call is
+            // what learned it, which is what makes it once.
+            if (500..600).contains(&status)
+                && letibot_http::retry::Policy::names_a_template_exception(&message)
+                && crate::mid_system::flip(self.preset.name)
+                && let Some(note) = &self.notes
+            {
+                note(
+                    Heard::MidSystem,
+                    format!(
+                        "{} refused a system message after the start of the conversation ({status}: \
+                         {message}). Until this daemon restarts, a later system message on this \
+                         door goes as a user turn instead - the shape its own chat template takes \
+                         - and the request is not sent again as it was: the same conversation \
+                         renders the same way every time. Set mid_system in [provider.{}] to say \
+                         this in the file rather than wait for a refusal.",
+                        self.preset.name, self.preset.name
+                    ),
+                );
+            }
             return Err(BackendError::Refused {
                 status,
                 body: message,
