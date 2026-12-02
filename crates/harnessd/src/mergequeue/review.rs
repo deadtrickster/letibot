@@ -620,7 +620,13 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
                     verdict(p, &r, &child, &open.req.cwd, answer.verdict)?;
                 }
                 // A run that ended without `structured_output`, and a run the queue ended at its
-                // time limit: neither judged anything, and both are one attempt spent.
+                // time limit: neither judged anything, and both are one attempt spent. A limit of
+                // the run's own MODEL is one too, on purpose: a letibot reviewer's limit is a WAIT
+                // because its session ROW names the model and the reset and is asked again on every
+                // pass (`model_limit`), while a Claude run is a process this daemon knows as an exit
+                // status and a clipped stderr - no reset instant, no row, no endpoint - so a hold
+                // here could only be a guess nothing could lift early. Pinned by
+                // `a_run_that_dies_on_its_own_usage_limit_spends_the_attempt`.
                 claude::Polled::Failed(why) | claude::Polled::TimedOut(why) => {
                     out.moved = true;
                     p.keep_the_conversation(&r, None)?;

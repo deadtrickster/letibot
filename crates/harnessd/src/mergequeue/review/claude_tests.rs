@@ -625,6 +625,42 @@ fn a_run_without_structured_output_is_a_failed_review() {
     );
 }
 
+/// A run that dies on its own USAGE LIMIT spends the attempt and is not held. The queue can name
+/// neither the model that refused nor the instant it resets here - a Claude run publishes no reset,
+/// and there is no session row or usage door to ask again - so the attempt is what a person reading
+/// the row has to go on. What the run said is kept, verbatim.
+#[test]
+fn a_run_that_dies_on_its_own_usage_limit_spends_the_attempt() {
+    let dir = TempDir::new("claude-limit");
+    let (store, _repo, _head) = claimed(&dir);
+    let binary = stub(
+        &dir,
+        "claude",
+        "echo '{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\
+         \"result\":\"Claude AI usage limit reached|1764662400\",\"session_id\":\"cc-3\"}'\nexit 1",
+    );
+    let mut f = Fixture::new(&store, settings_with(&binary, 60), &NoChild);
+    f.until("the attempt is counted", |s| {
+        s.review_row(ID).unwrap().unwrap().attempts == 1
+    });
+    let row = f.row();
+    assert_eq!(
+        row.state,
+        ReviewState::Waiting,
+        "one attempt of three: {row:?}"
+    );
+    assert_eq!(row.attempts, 1);
+    assert_eq!(
+        row.deadline_ms, None,
+        "no hold: nothing here names a reset to hold it to"
+    );
+    assert!(
+        row.failure.contains("usage limit reached"),
+        "the run's own words are what the row carries: {}",
+        row.failure
+    );
+}
+
 /// A re-review of the same review resumes the conversation the last run left: `--resume <id>` with
 /// the id the store kept, and no resume at all on the first run.
 #[test]
