@@ -22,6 +22,7 @@ impl App {
         self.picture_refs.clear();
         self.view_top = 0;
         self.view_room = room;
+        self.view_pad = 0;
         let elapsed = self.now_ms.saturating_sub(self.attach_started_ms);
         let mut rows = row_strings(
             &rano::agent::screens::attaching(elapsed, room, cfg.width),
@@ -426,6 +427,9 @@ impl App {
         // The call cards this frame draws, and the call each row belongs to - recorded here
         // and turned into window rows below, with every other `*_rows` record.
         let mut cards: Vec<(usize, String)> = Vec::new();
+        // Where the live pane's rows would start, for the trim below: its own trailing air is a blank
+        // that is the pane's, and a frame where the pane drew nothing has only separators at its foot.
+        let pane_at: usize = segs.iter().map(Seg::len).sum();
         if let Some(t) = turn
             && !parked
         {
@@ -506,7 +510,18 @@ impl App {
             }
         }
 
-        let total: usize = segs.iter().map(Seg::len).sum();
+        // A separator with nothing after it is not a line. The history keeps a blank under its last row
+        // and the frame keeps another between itself and the live pane; a frame whose pane drew nothing
+        // - the model is thinking, the round has not streamed yet - ends with those, and drawn they were
+        // a band of blank rows between the conversation and the status row: the operator's, with a
+        // fold's line under it. The pane's own air after a running decode is the pane's, not a
+        // separator's, and a frame it drew in is left alone.
+        let mut total: usize = segs.iter().map(Seg::len).sum();
+        if total == pane_at {
+            while total > 0 && line_at_seg(&segs, total - 1).trim().is_empty() {
+                total -= 1;
+            }
+        }
         self.body_len = total;
         // Clamped so the window stays full, not so the last line stays on screen: `total - 1` left a one-line
         // window at the top, and the banner below overwrites the last line, so the screen went blank.
@@ -615,10 +630,53 @@ impl App {
             self.picture_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
         }
-        if !self.following() && total > 0 {
-            // The banner is the PANE's last row and not the content's. A conversation shorter than the
-            // room leaves blank rows under it, and a sentence written where the content ends sits in the
-            // middle of the screen with that band of nothing between it and the status row below it.
+        // The banner is the PANE's last row, so it is the one row the conversation may not have - and it
+        // is placed below, after the pad, so that the content ends on the row above it.
+        let banner = !self.following() && total > 0;
+        // A HELD view is drawn down to its banner: a hold whose rows end above the foot pads ABOVE here,
+        // not below in the caller - padded under the content the banner stood under a band of nothing,
+        // with the conversation above it ending in mid-air. Nothing is below the content, so nothing is
+        // held back under the viewport. A FOLLOWING conversation keeps the tree's own shape and is not
+        // padded: it grows downward, so a row that lands goes under the ones already said and moves none
+        // of them - and a short one therefore sits at the top
+        // (`a_conversation_shorter_than_the_pane_sits_at_its_top`).
+        let pad = if self.following() {
+            0
+        } else {
+            room.saturating_sub(usize::from(banner))
+                .saturating_sub(out.len())
+        };
+        self.view_pad = pad;
+        if pad > 0 {
+            // The rows, and every map keyed by them, move down together - a click on a picture or a card
+            // is measured against the row the frame DREW it on, not against the content's own offset.
+            for (r, _) in self.file_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.notice_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.task_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.card_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.call_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.picture_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.payload_rows.iter_mut() {
+                *r += pad;
+            }
+            for m in self.marker_rows.iter_mut() {
+                m.y += pad;
+            }
+            out.splice(0..0, std::iter::repeat_n(String::new(), pad));
+        }
+        if banner {
             while out.len() < room {
                 out.push(String::new());
             }
@@ -712,6 +770,20 @@ impl Seg<'_> {
             Seg::Owned(v) => &v[i],
         }
     }
+}
+
+/// Line `i` of the concatenation - the one reader of a line the window has not taken yet, so the
+/// trim at the foot of the content asks the same table `take_window` draws from.
+pub(crate) fn line_at_seg<'a>(segs: &'a [Seg<'a>], i: usize) -> &'a str {
+    let mut base = 0usize;
+    for s in segs {
+        let n = s.len();
+        if i < base + n {
+            return s.get(i - base);
+        }
+        base += n;
+    }
+    ""
 }
 
 /// Lines `[start, end)` of the concatenation, and only those.

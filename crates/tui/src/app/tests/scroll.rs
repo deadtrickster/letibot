@@ -2855,6 +2855,19 @@ fn words_at(a: &App, row: usize) -> String {
         .unwrap_or_else(|| panic!("no words at row {row}"))
 }
 
+/// The reader is looking at the row they hold: the pane's first line IS the line the hold names.
+/// `into` counts lines OF the row - its words and the blank it keeps under them - so a hold taken on
+/// the blank puts the row's words one line above the pane, which is what a hold on that line means.
+fn pane_starts_on_the_held_row(a: &App, frame: &[String]) {
+    let now = a.anchor.clone().expect("the reader is holding a row");
+    let at = a.span_for(&now.item_id).expect("the held row is drawn");
+    assert_eq!(
+        a.view_top,
+        at.at + now.into,
+        "the pane's first line is not the line the reader holds: {frame:#?}"
+    );
+}
+
 /// A carry that lengthens the transcript leaves the reader on their row, not their index: the fork's note
 /// goes in front of the rows it carried, so the integer the viewport held names a different row.
 #[test]
@@ -2862,7 +2875,9 @@ fn a_carry_that_lengthens_the_transcript_leaves_the_reader_on_their_row() {
     let mut a = scrolled_up(40);
     let held = a.anchor.clone().expect("a held row");
     let was = words_at(&a, held.ordinal);
-    assert_eq!(was, "row 19 says a thing", "the fixture's held row moved");
+    // Six notches of three lines above the foot, and the foot is the last row's own line: the separator
+    // a history leaves under it is not a line, so the reader lands on `row 18` and not on `row 19`.
+    assert_eq!(was, "row 18 says a thing", "the fixture's held row moved");
 
     // The carry: the conversation carried across under the new transcript's ids, with the
     // re-seat's own note in front of it and twenty rows arrived after it.
@@ -2892,7 +2907,8 @@ fn a_carry_that_lengthens_the_transcript_leaves_the_reader_on_their_row() {
         "the viewport did not move with the row"
     );
     assert_eq!(
-        now.item_id, "t.21",
+        now.item_id,
+        format!("t.{}", now.ordinal),
         "and it is holding the new transcript's id"
     );
     assert_eq!(
@@ -2900,12 +2916,8 @@ fn a_carry_that_lengthens_the_transcript_leaves_the_reader_on_their_row() {
         was,
         "and the row it holds says the same thing"
     );
-    // And the reader is looking at it. The frame is the contract, not the field.
-    let screen = frame.join("\n");
-    assert!(
-        screen.contains(&was),
-        "the row the reader was reading is not on the screen: {screen}"
-    );
+    // And the reader is looking at it: the pane's first line is the line they hold.
+    pane_starts_on_the_held_row(&a, &frame);
     // Nothing was said, because nothing was lost. A row that is found again is not a row
     // that went missing, and the old code announced it as lost on the way past.
     assert!(
@@ -3166,7 +3178,12 @@ fn a_carry_whose_bodies_are_still_coming_holds_the_window_and_then_the_row() {
 
     // The bodies, the way the daemon publishes them - every one but the reader's, and the
     // ones below it first, so the buffer grows under the held window before the row that
-    // names it has anything to match.
+    // names it has anything to match. Which row is the reader's is read off the words the
+    // fixture carried, not assumed: the window's foot is a content line and the number moved
+    // when the separator under it stopped being one.
+    let mine = (0..60u64)
+        .find(|i| format!("row {i} says a thing") == was)
+        .expect("the reader's row is one the carry carries");
     let body = |i: u64| SessionEvent::TranscriptContent {
         item_id: format!("t.{i}"),
         item: Box::new(TranscriptItem::Assistant {
@@ -3175,7 +3192,7 @@ fn a_carry_whose_bodies_are_still_coming_holds_the_window_and_then_the_row() {
             truncated: false,
         }),
     };
-    for i in (20..60u64).chain(0..19) {
+    for i in (20..60u64).chain((0..mine).chain(mine + 1..20)) {
         a.apply(ServerFrame::Event(env(2000 + i, body(i))));
         a.screen(100, 30);
     }
@@ -3197,13 +3214,17 @@ fn a_carry_whose_bodies_are_still_coming_holds_the_window_and_then_the_row() {
 
     // The reader's own row lands, and it is placed under the new transcript's id - at the
     // line it was at, because the conversation carried across is the same one.
-    a.apply(ServerFrame::Event(env(2100, body(19))));
+    a.apply(ServerFrame::Event(env(2100, body(mine))));
     let frame = a.screen(100, 30);
     let now = a
         .anchor
         .clone()
         .expect("the reader is holding the row again");
-    assert_eq!(now.item_id, "t.19", "placed under the new transcript's id");
+    assert_eq!(
+        now.item_id,
+        format!("t.{mine}"),
+        "placed under the new transcript's id"
+    );
     assert_eq!(
         words_at(&a, now.ordinal),
         was,
@@ -3220,10 +3241,8 @@ fn a_carry_whose_bodies_are_still_coming_holds_the_window_and_then_the_row() {
         "the row was carried, so there is nothing to say: {:?}",
         a.notice
     );
-    assert!(
-        frame.join("\n").contains(&was),
-        "and the row is on the screen"
-    );
+    // And the pane starts on the line the reader holds.
+    pane_starts_on_the_held_row(&a, &frame);
 }
 
 // A live fork: the rows are replaced under an attached head, and a `/reseat` on a live session sends
@@ -3338,7 +3357,8 @@ fn a_live_fork_leaves_the_reader_on_the_row_they_were_on() {
     let mut a = scrolled_up(40);
     let held = a.anchor.clone().expect("a held row");
     let was = words_at(&a, held.ordinal);
-    assert_eq!(was, "row 19 says a thing", "the fixture's held row moved");
+    // The foot is the last row's own line, not the separator under it - see the sibling fixture.
+    assert_eq!(was, "row 18 says a thing", "the fixture's held row moved");
 
     // The carry: the same conversation under the new transcript's ids, with the re-seat's own
     // note in front of it - so the integer the viewport holds names a different row.
@@ -3366,18 +3386,18 @@ fn a_live_fork_leaves_the_reader_on_the_row_they_were_on() {
         held.ordinal + 2,
         "a live fork moved the viewport off the row the reader was on"
     );
-    assert_eq!(now.item_id, "t.21", "and it holds the new transcript's id");
+    assert_eq!(
+        now.item_id,
+        format!("t.{}", now.ordinal),
+        "and it holds the new transcript's id"
+    );
     assert_eq!(
         words_at(&a, now.ordinal),
         was,
         "and the row it holds says the same thing"
     );
-    // And the reader is looking at it. The frame is the contract, not the field.
-    let screen = frame.join("\n");
-    assert!(
-        screen.contains(&was),
-        "the row the reader was reading is not on the screen: {screen}"
-    );
+    // And the reader is looking at it: the pane's first line is the line they hold.
+    pane_starts_on_the_held_row(&a, &frame);
     // Nothing was said, because nothing was lost. A row that is found again is not a row
     // that went missing, and the ordinal fallback announced it as lost on the way past.
     assert!(
@@ -3843,6 +3863,218 @@ fn a_hold_is_taken_only_where_there_is_something_to_scroll() {
     // And down past the last row is the tail again, which is the banner's own promise.
     a.key(Key::Down);
     assert!(a.following(), "↓ did not return the reader to the stream");
+}
+
+/// The row the status row's progress is drawn on. A blank status row cannot tell a band of blanks from
+/// nothing at all, so every test here draws the compaction line the operator's screen had.
+fn status_at(screen: &[String], needle: &str) -> usize {
+    screen
+        .iter()
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no status row holding {needle:?}: {screen:#?}"))
+}
+
+/// The operator's correction to the hold banner's own fix: the banner was moved to the pane's last row,
+/// and the band under the conversation stayed - the CONVERSATION was not rendered down to the status
+/// line. A long turn with a fold's line above the composer, a full pane, and following: the last row of
+/// the transcript is the row above the status row, with nothing between them.
+#[test]
+fn a_full_pane_follows_the_transcript_down_to_the_status_row() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    // Twenty rows of conversation, each two lines: taller than the body of a 30-row frame.
+    rows(&mut a, 0, 20);
+    a.apply(ServerFrame::Event(env(
+        900,
+        SessionEvent::CompactionProgress {
+            half: 2,
+            halves: 2,
+            prompt_tokens: 232_800,
+            processed: 232_800,
+            written: 1_400,
+            unit: "tokens".into(),
+        },
+    )));
+    a.apply(ServerFrame::Event(env(901, testing::turn_started("t1"))));
+    let screen = a.screen(100, 30);
+    assert!(a.following(), "the premise: the reader follows the tail");
+    let status = status_at(&screen, "Compacting half 2 of 2");
+    assert!(
+        screen[status - 1].contains("row 19 says a thing"),
+        "the row above the status line must be the transcript's last row and is {:?}: {screen:#?}",
+        screen[status - 1]
+    );
+    // The window is the room's own height and ends on the last line of content, so there is no pad
+    // between the last row and the status row: the separator the history puts after a row is not a
+    // row, and drawn it was a band of one blank.
+    assert_eq!(
+        (status, a.view_top, a.view_room, a.body_len),
+        (25, 15, 24, 39),
+        "the window is full and its last line is the content's last"
+    );
+}
+
+/// The same in hold mode: a hold anchored with nothing new below it draws the conversation down to its
+/// own banner - the banner is the pane's last row, and the row above it is the transcript's last row.
+#[test]
+fn a_held_view_draws_its_last_row_on_the_row_above_the_banner() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    // Forty rows of conversation in a 30-row window: taller than the body, so the wheel parks the view.
+    rows(&mut a, 0, 20);
+    a.apply(ServerFrame::Event(env(
+        900,
+        SessionEvent::CompactionProgress {
+            half: 2,
+            halves: 2,
+            prompt_tokens: 232_800,
+            processed: 232_800,
+            written: 1_400,
+            unit: "tokens".into(),
+        },
+    )));
+    a.screen(100, 30);
+    a.key(Key::WheelUp);
+    assert!(!a.following(), "the wheel parked the reader");
+    // A taller window than the conversation: every row fits, so the hold has nothing below it and the
+    // whole of what arrived is on the pane - the state the operator's band was drawn in.
+    let screen = a.screen(100, 60);
+    let banner = screen
+        .iter()
+        .position(|l| l.contains("holding your place"))
+        .unwrap_or_else(|| panic!("the reader is holding a place: {screen:#?}"));
+    assert!(
+        screen[banner].contains("0 line(s) below"),
+        "the premise - nothing is below this hold: {}",
+        screen[banner]
+    );
+    assert_eq!(
+        status_at(&screen, "Compacting half 2 of 2"),
+        banner + 1,
+        "the banner is the pane's last row, directly above the status line: {screen:#?}"
+    );
+    assert!(
+        screen[banner - 1].contains("row 19 says a thing"),
+        "and the row above the banner is the transcript's last row, not a blank: {:?}",
+        screen[banner - 1]
+    );
+}
+
+/// Scrolling reaches the last line in each mode and leaves nothing under it: no row of the conversation
+/// is held back below the viewport, and coming down to the foot is the tail again.
+#[test]
+fn scrolling_reaches_the_last_row_and_leaves_nothing_under_it() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    rows(&mut a, 0, 40);
+    a.apply(ServerFrame::Event(env(
+        900,
+        SessionEvent::CompactionProgress {
+            half: 2,
+            halves: 2,
+            prompt_tokens: 232_800,
+            processed: 232_800,
+            written: 1_400,
+            unit: "tokens".into(),
+        },
+    )));
+    // FOLLOWING, at the foot: the last row, and the row above the status line.
+    let screen = a.screen(100, 30);
+    let status = status_at(&screen, "Compacting half 2 of 2");
+    assert!(
+        screen[status - 1].contains("row 39 says a thing"),
+        "the tail is the newest row: {:?}",
+        screen[status - 1]
+    );
+    // HELD: a page up goes back, a page down comes down, and the wheel-down at the foot is the tail.
+    let at_tail = a.view_top;
+    a.key(Key::PageUp);
+    assert!(!a.following(), "a page up parks the reader");
+    let screen = a.screen(100, 30);
+    assert!(
+        a.view_top < at_tail,
+        "the page up moved the window from {at_tail} to {}",
+        a.view_top
+    );
+    assert!(
+        screen[..status_at(&screen, "Compacting half 2 of 2")]
+            .iter()
+            .any(|l| l.contains("holding your place")),
+        "the banner is the held pane's last row: {screen:#?}"
+    );
+    a.key(Key::PageDown);
+    let screen = a.screen(100, 30);
+    assert!(a.following(), "a page down to the foot is the stream again");
+    let status = status_at(&screen, "Compacting half 2 of 2");
+    assert!(
+        screen[status - 1].contains("row 39 says a thing"),
+        "and the last row is the same row it was: {:?}",
+        screen[status - 1]
+    );
+    // The wheel, from a parked view: down at the foot is the tail and the same last row.
+    a.key(Key::WheelUp);
+    assert!(!a.following(), "the wheel parks the reader");
+    a.key(Key::WheelDown);
+    let screen = a.screen(100, 30);
+    assert!(
+        screen[status_at(&screen, "Compacting half 2 of 2") - 1].contains("row 39 says a thing"),
+        "a notch down from the hold is still the newest row: {screen:#?}"
+    );
+}
+
+/// A conversation shorter than the pane keeps the shape this tree gives it, which is the TOP: a
+/// conversation grows downward, so a row that lands goes under the ones already said and moves none of
+/// them - the property `a_reply_streamed_while_a_prompt_lands_is_drawn_once_below_it` pins. It says
+/// WHICH: following, the top; and a HELD view is the one place the room above is given to the pad,
+/// because there the banner is the pane's floor (`a_held_view_draws_its_last_row_on_the_row_above_the_banner`).
+/// What it may not do is end on a separator: the last drawn line is a line of the conversation.
+#[test]
+fn a_conversation_shorter_than_the_pane_sits_at_its_top() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    rows(&mut a, 0, 1);
+    a.apply(ServerFrame::Event(env(
+        900,
+        SessionEvent::CompactionProgress {
+            half: 2,
+            halves: 2,
+            prompt_tokens: 232_800,
+            processed: 232_800,
+            written: 1_400,
+            unit: "tokens".into(),
+        },
+    )));
+    let screen = a.screen(100, 30);
+    let status = status_at(&screen, "Compacting half 2 of 2");
+    assert!(
+        screen[1].contains("row 0 says a thing"),
+        "the conversation starts under the header, and that row is {:?}",
+        screen[1]
+    );
+    assert_eq!(
+        a.body_len, 1,
+        "the content is one line, not one line and its separator"
+    );
+    assert!(
+        screen[2..status].iter().all(|l| l.trim().is_empty()),
+        "and the room it does not need is BELOW it: {screen:#?}"
+    );
 }
 
 /// A hold a selection took ends when the reader acts elsewhere - it was the selection's, so

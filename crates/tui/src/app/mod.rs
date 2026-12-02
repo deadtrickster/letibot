@@ -1239,6 +1239,11 @@ pub struct App {
     /// frame drew rather than forming a second opinion about the person's screen.
     pub(crate) view_top: usize,
     pub(crate) view_room: usize,
+    /// The blank rows the last frame put ABOVE the conversation, between the pane's top and the window's
+    /// first line: a conversation shorter than the pane is drawn down to the status row, so `view_top` is
+    /// no longer the line drawn on the pane's first row - it is that line minus this. Every reader that
+    /// turns a terminal row back into a body line goes through [`App::line_at`], which subtracts it.
+    pub(crate) view_pad: usize,
     /// Names this head's door calls so the daemon can tell them apart: the `call_id` is
     /// `{head}-{n}` with the count per head, which makes it unique within the session, the only
     /// property the daemon's pending set needs.
@@ -1801,6 +1806,7 @@ impl App {
             spans: Vec::new(),
             view_top: 0,
             view_room: 0,
+            view_pad: 0,
             head_run_seq: 0,
             stopping: None,
             rooms: rooms::RoomsView::default(),

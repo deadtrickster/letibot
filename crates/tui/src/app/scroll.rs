@@ -638,14 +638,18 @@ impl App {
 
     /// The body line drawn at terminal row `y`, as the last frame numbered it. The click handlers ask
     /// this to tell a row's header from its own lines; the frame's `view_top` answers where the window
-    /// starts, which is the only honest source between two frames.
+    /// starts, which is the only honest source between two frames. The rows the frame padded ABOVE the
+    /// conversation hold no line, so a row inside them is nobody's ([`App::view_pad`]).
     pub(crate) fn line_at(&self, y: u16) -> Option<usize> {
         let top = self
             .hits
             .iter()
             .find(|h| h.target == Target::Conversation)
             .map(|h| h.rect.y)?;
-        let line = usize::from(y).checked_sub(top).map(|r| self.view_top + r)?;
+        let line = usize::from(y)
+            .checked_sub(top)?
+            .checked_sub(self.view_pad)
+            .map(|r| self.view_top + r)?;
         let i = self
             .spans
             .partition_point(|sp| sp.at <= line)

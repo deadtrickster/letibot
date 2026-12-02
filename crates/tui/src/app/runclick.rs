@@ -208,15 +208,9 @@ impl App {
         let Some(id) = self.payload_sel.as_deref().filter(|_| self.run_is_open()) else {
             return false;
         };
-        let Some(top) = self
-            .hits
-            .iter()
-            .find(|h| h.target == Target::Conversation)
-            .map(|h| h.rect.y)
-        else {
-            return false;
-        };
-        let Some(line) = usize::from(y).checked_sub(top).map(|r| self.view_top + r) else {
+        // The row's own line, read through the one door that knows where the window starts and how many
+        // rows were padded above it - a second opinion here is what drew the hand over the wrong row.
+        let Some(line) = self.line_at(y) else {
             return false;
         };
         // Past the history is the live pane, and its rows are the pane's, not the run's: the
