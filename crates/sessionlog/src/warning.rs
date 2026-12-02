@@ -1230,6 +1230,12 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ),
     // The other half: the beacon is getting out again. A report, and nothing is asked.
     ("beacon_back", Class::Routine, Action::Nothing),
+    // The switch card asked when to switch and got no answer: each of the three ways that can
+    // happen says so once, and the switch waits - nothing was moved on nobody's word.
+    ("model_switch_not_asked", Class::Routine, Action::Nothing),
+    ("model_switch_defaulted", Class::Routine, Action::Nothing),
+    // A `now` the operator asked for could not cancel a call that had already finished.
+    ("model_switch_cancelled", Class::Routine, Action::Nothing),
     // The guard behind the gate did not answer when the daemon started, asked once there: every
     // call it would judge comes back refused until it does, so the reader is told at the start and
     // not on a reviewer's card days later (`oracle::say_the_silent_at_start`).
@@ -1921,16 +1927,16 @@ mod the_register_census {
     /// without a thought fails here rather than silently changing what a reader is taught by
     /// the colour of the screen.
     #[test]
-    fn the_table_is_108_routine_16_refused_and_125_failures() {
+    fn the_table_is_111_routine_16_refused_and_125_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The census, kept where it cannot drift. Each assert below is a register's count;
         // a code moved or added without a thought fails here rather than silently changing what
         // a reader is taught by the colour of the screen.
-        assert_eq!(TABLE.len(), 249, "the table's size");
+        assert_eq!(TABLE.len(), 252, "the table's size");
         // 102, plus the shadow's two: a job that stopped answering, and the one that says it is
         // back - the queue's reviewer waiting on its model's limit, and the messages a stopped
         // child took with it.
-        assert_eq!(count(Class::Routine), 108, "the limits are routine");
+        assert_eq!(count(Class::Routine), 111, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
         // 120, the fork whose name could not be written, the guard silent at the daemon's start,
         // and the two a restart loses when the store refused to keep them: a message, a switch.
