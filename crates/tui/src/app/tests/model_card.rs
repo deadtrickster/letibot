@@ -13,6 +13,9 @@ struct Wire {
     keyless: Vec<&'static str>,
     doors: Vec<(&'static str, &'static str)>,
     recent: Vec<&'static str>,
+    /// What the daemon says THIS session's subagents run on (`subagents.model`): `inherit` until the
+    /// operator chose one, which is what every daemon before the scope said by saying nothing at all.
+    subagents: &'static str,
 }
 
 impl Default for Wire {
@@ -43,6 +46,7 @@ impl Default for Wire {
                 ("gemini", "google"),
             ],
             recent: Vec::new(),
+            subagents: "inherit",
         }
     }
 }
@@ -89,6 +93,11 @@ impl Wire {
                 row(
                     letibot_sessionlog::protocol::MODEL_RECENT_KEY,
                     &self.recent.join(","),
+                    Vec::new(),
+                ),
+                row(
+                    letibot_sessionlog::protocol::SUBAGENT_MODEL_KEY,
+                    self.subagents,
                     Vec::new(),
                 ),
             ],
@@ -409,6 +418,7 @@ fn a_keyed_provider_sorts_above_an_unkeyed_one_unfiltered_and_in_a_search() {
         keyless: Vec::new(),
         doors: vec![("acme", "acme"), ("zeta", "zeta")],
         recent: Vec::new(),
+        subagents: "inherit",
     };
     let mut a = card(&wire);
     assert_eq!(provider_order(&a), vec!["zeta", NOT_CONNECTED]);
@@ -997,4 +1007,140 @@ fn the_picker_asks_for_a_poll_only_from_a_daemon_that_echoed_it() {
     });
     assert_eq!(a.command("models"), Some(Action::Settings));
     assert!(a.queued.contains(&Action::PollUsage), "{:?}", a.queued);
+}
+
+/// The card says which scope it applies to, at every opening: `this conversation` - or `this child`
+/// when the head is standing in a subagent's own session - and, on Tab, `all subagents of <session>`.
+/// Nobody has to guess where a choice landed, and the standing verb is named beside it.
+#[test]
+fn the_model_card_says_which_scope_a_choice_applies_to() {
+    let wire = Wire {
+        subagents: "inherit",
+        ..Wire::default()
+    };
+    let mut a = card(&wire);
+    let first = rows(&a, 110);
+    let all = first.join("\n");
+    assert!(
+        a.model_scope_line()
+            .contains("applies to: this conversation"),
+        "{all}"
+    );
+    assert!(
+        all.contains("applies to: this conversation"),
+        "the scope is drawn on the card and not only in a field: {all}"
+    );
+    assert!(
+        all.contains("/default-model"),
+        "and it names the verb that owns the standing choice: {all}"
+    );
+    // Tab at the top level walks the scope; under a provider it still walks the doors.
+    a.key(Key::Tab);
+    assert_eq!(a.model_scope, ModelScope::Subagents);
+    assert!(
+        a.model_scope_line()
+            .contains("applies to: all subagents of"),
+        "{}",
+        a.model_scope_line()
+    );
+    let redrawn = rows(&a, 110);
+    let all = redrawn.join("\n");
+    assert!(
+        all.contains("this session's subagents: the running ones are told"),
+        "the consequence line is the children's, not the conversation's: {all}"
+    );
+    assert!(
+        !all.contains("this conversation only, from the next turn"),
+        "and the conversation's line is gone: {all}"
+    );
+    a.key(Key::Tab);
+    assert_eq!(
+        a.model_scope,
+        ModelScope::Conversation,
+        "Tab is a walk, not a toggle on"
+    );
+
+    // A head standing in a SUBAGENT's session: the conversation scope is that child, and it says so.
+    let mut a = card(&wire);
+    let mut sub = brief("s-sub", "the child", true);
+    sub.parent_session_id = Some("s1".into());
+    a.apply(ServerFrame::Sessions {
+        sessions: vec![sub],
+        current: "s-sub".into(),
+        created: None,
+        archived: Vec::new(),
+    });
+    a.session_id = "s-sub".into();
+    assert!(a.in_a_subagent(), "the fixture's session has a parent");
+    assert!(
+        a.model_scope_line().contains("this child"),
+        "{}",
+        a.model_scope_line()
+    );
+    a.key(Key::Tab);
+    assert!(
+        a.model_scope_line().contains("all subagents of the child"),
+        "{}",
+        a.model_scope_line()
+    );
+}
+
+/// Taking a row in the subagents scope sends the flag, and in the conversation scope does not: the
+/// line is what the daemon reads the scope from, so a card that drew one scope and sent another
+/// would be the guessing this scope exists to remove.
+#[test]
+fn taking_a_model_for_the_subagents_sends_the_scope_flag() {
+    let wire = Wire::default();
+    let mut a = card(&wire);
+    let Some(Action::Slash { line }) = a.take_pick("glm/glm-5.3".into()) else {
+        panic!("taking a model row is a slash line");
+    };
+    assert_eq!(
+        line, "models glm/glm-5.3",
+        "the conversation's scope is the plain line it always was"
+    );
+
+    // The subagents' scope, and the SAME row: one flag, and the secret says whose model it is.
+    let mut a = card(&wire);
+    a.model_scope = ModelScope::Subagents;
+    let said = a.take_pick("glm/glm-5.3".into());
+    let Some(Action::Slash { line }) = said else {
+        panic!("taking a model row is a slash line");
+    };
+    assert_eq!(line, "models glm/glm-5.3 --subagents");
+    // And what the operator was told names the scope too.
+    let notice = a.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("switching all subagents of"),
+        "the `say` names what moved: {notice}"
+    );
+}
+
+/// What the cursor and the `← now` mark sit on follow the SCOPE: a session that chose a model for
+/// its subagents opens that scope ON it, and `inherit` is a value the card can mark at all.
+#[test]
+fn the_subagents_scope_marks_what_that_scope_is_on() {
+    let wire = Wire {
+        subagents: "glm/glm-5.3",
+        ..Wire::default()
+    };
+    let mut a = card(&wire);
+    a.model_scope = ModelScope::Subagents;
+    let (drawn, _, takes) = a.model_card_rows();
+    assert_eq!(drawn.now.as_deref(), Some("glm/glm-5.3"));
+    assert_eq!(a.model_scope_current(), "glm/glm-5.3");
+    assert_eq!(
+        takes.get(a.mode_sel).map(|t| t.name().to_string()),
+        Some("glm/glm-5.3".to_string()),
+        "the cursor seeded on this scope's model, not the conversation's"
+    );
+    assert_eq!(
+        a.model_rows().1[a.mode_sel].name(),
+        "glm/glm-5.3",
+        "and the mark is on the row the cursor is"
+    );
+    // A session that chose nothing: `inherit` is the value, and the card draws it as one.
+    let mut still = card(&Wire::default());
+    still.model_scope = ModelScope::Subagents;
+    assert_eq!(still.model_scope_current(), "inherit");
 }

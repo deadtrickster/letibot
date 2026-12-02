@@ -23,6 +23,12 @@ impl App {
             self.card_note(&takes),
             w,
         ));
+        // What taking a row applies to, under the field and above the list: the card is one list and
+        // the scope is the fact a reader would otherwise have to infer from where they are standing.
+        out.push(rano::agent::pane::faint(format!(
+            "  {}",
+            self.model_scope_line()
+        )));
         // Why the card is up, when the head opened it (`app::reach`): the model a message was about
         // to go to could not be reached. Under the field and above the list, because it is the
         // reason to be reading it.
@@ -67,8 +73,8 @@ impl App {
             }
         }
         // What taking a row does, last: one fact per line, and the same sentence whatever level it is
-        // read from, since taking a model is one act.
-        for line in Pick::Model.consequence() {
+        // read from, since taking a model is one act - in the scope the card is on.
+        for line in self.model_consequences() {
             out.push(rano::agent::pane::faint(format!("  {line}")));
         }
         (row_strings(&out, self.cfg.palette()), spans)

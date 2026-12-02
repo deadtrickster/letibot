@@ -357,10 +357,19 @@ impl App {
                             // plain switch keeps, so the header names what answers now.
                             self.queued.push(Action::Settings);
                             // And, when the chooser was opened because the local model could not be
-                            // reached, the default and the held message after it - `app::reach`.
-                            self.took_cloud_row(&ask.choice);
+                            // reached, the default and the held message after it - `app::reach`. Not
+                            // for a scope of children: that is not this conversation's default.
+                            if self.model_scope == ModelScope::Conversation {
+                                self.took_cloud_row(&ask.choice);
+                            }
+                            // The scope the card was on rides into the line, as it does on the plain
+                            // path: a key pasted for a session's subagents is still theirs.
+                            let scope = match self.model_scope {
+                                ModelScope::Conversation => "",
+                                ModelScope::Subagents => " --subagents",
+                            };
                             ControlFlow::Break(Some(Action::Slash {
-                                line: format!("models {} --key {}", ask.choice, key),
+                                line: format!("models {} --key {}{scope}", ask.choice, key),
                             }))
                         }
                         // `/flowy login [SEAT] [--addr URL] --token …`: the words the operator
@@ -708,9 +717,27 @@ impl App {
                 self.model_query.clear();
                 self.mode_sel = 0;
             }
-            // The door a provider's models are spelled by: two doors of one catalogue serve the same
-            // models, and which wire answers is the operator's call.
-            Key::Tab => self.model_next_door(),
+            // Tab has ONE meaning per level, and the card's own line names which: under an open
+            // provider it walks that provider's doors (two doors of one catalogue serve the same
+            // models, and which wire answers is the operator's call); at the top level it walks the
+            // card's SCOPE, because a model taken here applies to the conversation or to the
+            // session's subagents and nothing on the screen said which.
+            Key::Tab => match self.model_open.is_some() {
+                true => self.model_next_door(),
+                false => {
+                    if self.model_scope_row_of(ModelScope::Subagents).is_some() {
+                        self.model_scope = self.model_scope.next();
+                        // New scope, new in-force row: the mark and the cursor move with it, or the
+                        // card would point at a model that is not this scope's.
+                        self.seed_pick();
+                    } else {
+                        self.say(
+                            "this daemon has no scope for this session's subagents — `/models NAME \
+                             --subagents` needs a newer daemon",
+                        );
+                    }
+                }
+            },
             Key::Char(c) if !c.is_control() => {
                 self.model_query.push(*c);
                 // A new query is a new list, so the cursor starts at its best hit again.

@@ -341,7 +341,10 @@ impl App {
         // Ready first, and the daemon's own order under that: a provider this box can reach is the
         // one a reader is looking for, and one it cannot is a row about a key.
         providers.sort_by_key(|p| !p.ready);
-        let now = self.pick_current();
+        // What the `← now` mark sits on, for the SCOPE the card is on: the model answering this
+        // conversation, or the one this session's subagents run on. One reading for the mark, the
+        // cursor's seed and the line Enter sends.
+        let now = self.model_scope_current();
         let card = ModelCard {
             providers,
             now: None,

@@ -770,6 +770,10 @@ pub struct App {
     /// The door a provider's models are spelled with, when a reader chose one with Tab: a group key
     /// to an index into that provider's doors.
     pub(crate) model_door: std::collections::BTreeMap<String, usize>,
+    /// What the model card's choice is about: the conversation in front of you (a CHILD's own
+    /// session when this head is in one), or every subagent of that session. Drawn on the card, so
+    /// where a choice landed is read and not guessed; `tab` at the card's top level changes it.
+    pub(crate) model_scope: ModelScope,
     /// Which row the setting card's cursor was on at the last frame's scroll decision, so a cursor
     /// that MOVED takes the window with it and a window scrolled by hand is not pulled back every
     /// frame. `None` while no setting card is drawn.
@@ -1629,6 +1633,7 @@ impl App {
             model_query: String::new(),
             model_open: None,
             model_door: std::collections::BTreeMap::new(),
+            model_scope: ModelScope::Conversation,
             pick_sel_at: None,
             mode_hits: Vec::new(),
             drawn_card: None,

@@ -2290,3 +2290,36 @@ fn a_running_childs_mark_is_green_and_a_queued_childs_mark_stays_yellow() {
         "the count beside a parked child: {edge:?}"
     );
 }
+
+/// The pane says which model each child runs on. A session that chose a model for its subagents runs
+/// a tree of children on models of their own, and a pane that drew only *running* would leave the
+/// operator unable to see where a choice landed - which is the other half of the scope it names.
+#[test]
+fn the_subagents_pane_says_which_model_each_child_runs_on() {
+    let mut a = app();
+    a.session_id = "s".into();
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "running".into(),
+            prompt: "port the widgets".into(),
+            role: "coder".into(),
+            task: "port the widgets".into(),
+            model: "glm-coding/glm-5.4".into(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    let rows = a.subagents_lines(120).join("\n");
+    assert!(
+        rows.contains("on glm-coding/glm-5.4"),
+        "the child's model is not on its row: {rows}"
+    );
+    // And the fact the pane draws is the daemon's own: the view it is built from carries it.
+    assert_eq!(
+        a.subagents_view().agents[0].model,
+        "glm-coding/glm-5.4",
+        "the row handed to the drawing names the model"
+    );
+}

@@ -152,6 +152,97 @@ impl App {
         }
     }
 
+    /// The daemon's row for the scope the card is on: the model answering this conversation, or the
+    /// one this session's subagents run on. `None` for a daemon that sends neither.
+    pub(crate) fn model_scope_row_of(
+        &self,
+        scope: ModelScope,
+    ) -> Option<&letibot_sessionlog::protocol::SettingRow> {
+        let key = match scope {
+            ModelScope::Conversation => letibot_sessionlog::protocol::MODEL_KEY,
+            ModelScope::Subagents => letibot_sessionlog::protocol::SUBAGENT_MODEL_KEY,
+        };
+        self.settings.iter().find(|r| r.key == key)
+    }
+
+    /// Whether the session this head is standing in is a SUBAGENT's own: read off the daemon's list,
+    /// which carries the parent edge. A head in a child is looking at that child, and the card says
+    /// so - `this conversation` under a child's name would be the same words as its parent's.
+    pub(crate) fn in_a_subagent(&self) -> bool {
+        self.sessions
+            .iter()
+            .any(|s| s.session_id == self.session_id && s.parent_session_id.is_some())
+    }
+
+    /// What the model card is about, in the card's own words: `this conversation`, `this child`,
+    /// `all subagents of <session>`. Composed here and not by the drawing, so the row, the `say` on
+    /// Enter and the line sent are one spelling.
+    pub(crate) fn model_scope_words(&self) -> String {
+        let me = self.session_label(&self.session_id);
+        match (self.model_scope, self.in_a_subagent()) {
+            (ModelScope::Conversation, false) => "this conversation".to_string(),
+            (ModelScope::Conversation, true) => format!("this child, {me}"),
+            (ModelScope::Subagents, false) => format!("all subagents of {me}"),
+            (ModelScope::Subagents, true) => format!("all subagents of {me} (this child's)"),
+        }
+    }
+
+    /// The card's scope line: what a model taken here applies to, the key that changes it, and the
+    /// verb that owns the STANDING choice - so nobody has to guess where a choice landed.
+    pub(crate) fn model_scope_line(&self) -> String {
+        // A daemon older than this row has no subagents scope to offer, and the card says so rather
+        // than offering a key that would send a flag the daemon refuses.
+        let scope = match self.model_scope_row_of(ModelScope::Subagents).is_some() {
+            true => self.model_scope_words(),
+            false => "this conversation".to_string(),
+        };
+        format!("applies to: {scope} · tab changes · /default-model is what new sessions start on")
+    }
+
+    /// What taking a row DOES, for the scope the card is on: one fact per line, trimmed not wrapped.
+    /// The conversation's two lines are [`Pick::Model::consequence`]'s; a scope of children has its
+    /// own, because *from the next turn* is not true of a child that is mid-turn elsewhere.
+    pub(crate) fn model_consequences(&self) -> Vec<String> {
+        match self.model_scope {
+            ModelScope::Conversation => Pick::Model
+                .consequence()
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            ModelScope::Subagents => vec![
+                "this session's subagents: the running ones are told, and children spawned from now \
+                 on START there; a spawn's own `model:` still wins"
+                    .to_string(),
+                "this conversation is untouched — `/models inherit --subagents` puts the tree's \
+                 `[subagents] model` back"
+                    .to_string(),
+            ],
+        }
+    }
+
+    /// What the `← now` mark sits on for the scope the card is on: what answers this conversation,
+    /// or what this session's subagents run on - `inherit` when the session has chosen none.
+    pub(crate) fn model_scope_current(&self) -> String {
+        match self.model_scope {
+            ModelScope::Conversation => self.pick_current_of_model(),
+            ModelScope::Subagents => self
+                .model_scope_row_of(ModelScope::Subagents)
+                .map(|r| r.value.clone())
+                .unwrap_or_else(|| "inherit".to_string()),
+        }
+    }
+
+    /// The model row's own current value, which is the daemon's `model` row and not the card's.
+    fn pick_current_of_model(&self) -> String {
+        let Some(r) = self.model_scope_row_of(ModelScope::Conversation) else {
+            return String::new();
+        };
+        match named_choice(&r.value, &r.choices) {
+            Some(c) => c.to_string(),
+            None => r.value.clone(),
+        }
+    }
+
     /// The `model` row's choices with the facts the daemon sent beside them, in step. A facts
     /// row of a different length is dropped rather than zipped: a misaligned line would give a
     /// model another one's window, which is worse than showing none.
@@ -359,15 +450,21 @@ impl App {
                     return None;
                 }
                 // While a turn is in flight the daemon asks WHEN, through the question door, with
-                // each moment's cost on its own row; the card is this Enter's reply.
+                // each moment's cost on its own row; the card is this Enter's reply. The SCOPE rides
+                // on the line, so the daemon knows whose moment it is being asked about.
+                let scope = match self.model_scope {
+                    ModelScope::Conversation => "",
+                    ModelScope::Subagents => " --subagents",
+                };
+                let whose = self.model_scope_words();
                 let line = match self.turn_busy() {
                     true => {
-                        self.say(&format!("switching to {name} — the card asks when"));
-                        format!("models {name} when")
+                        self.say(&format!("switching {whose} to {name} — the card asks when"));
+                        format!("models {name}{scope} when")
                     }
                     false => {
-                        self.say(&format!("switching to {name}…"));
-                        format!("models {name}")
+                        self.say(&format!("switching {whose} to {name}…"));
+                        format!("models {name}{scope}")
                     }
                 };
                 // The switch, then a re-read of the rows it changed - in that order, which
@@ -375,8 +472,11 @@ impl App {
                 // answered a moment ago.
                 self.queued.push(Action::Settings);
                 // A cloud row taken because the local model could not be reached becomes the
-                // default, and the message held for it follows the switch - `app::reach`.
-                if !self.keyless_choices().iter().any(|k| k == &name) {
+                // default, and the message held for it follows the switch - `app::reach`. Not for a
+                // scope of children: that is not this conversation's default and holds no message.
+                if self.model_scope == ModelScope::Conversation
+                    && !self.keyless_choices().iter().any(|k| k == &name)
+                {
                     self.took_cloud_row(&name);
                 }
                 Some(Action::Slash { line })
@@ -438,6 +538,9 @@ impl App {
         self.mode_sel = match self.pick {
             Some(Pick::Model) => {
                 let (_, takes) = self.model_rows();
+                // The cursor seeds on what is in force for the SCOPE the card is on: the model
+                // answering this conversation, or the one this session's subagents run on.
+                let now = self.model_scope_current();
                 takes.iter().position(|t| t.name() == now).unwrap_or(0)
             }
             // The newest turn is the row a person usually wants, so the card opens at the foot of
@@ -643,6 +746,30 @@ impl Pick {
 
 /// The repo card's first row: no pin - the header follows the newest edit or command.
 pub(crate) const FOLLOW: &str = "follow the work";
+
+/// What the model card's choice is about. The card has always had one scope in it and never said
+/// which: a model taken while a head stands in a SUBAGENT applied to that child, and a model taken
+/// for a session's children did not exist at all. The word is drawn on the card, so nobody has to
+/// guess where a choice landed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ModelScope {
+    /// The conversation in front of you - which IS that child's own session when this head is in one.
+    #[default]
+    Conversation,
+    /// Every subagent of this session: the running ones are told, and the ones spawned later start
+    /// on it. `/models NAME --subagents`, and the choice lives on the session's row.
+    Subagents,
+}
+
+impl ModelScope {
+    /// The other one, for the one key the card gives it.
+    pub(crate) fn next(self) -> ModelScope {
+        match self {
+            ModelScope::Conversation => ModelScope::Subagents,
+            ModelScope::Subagents => ModelScope::Conversation,
+        }
+    }
+}
 
 /// A repository's name on the card: its folder's.
 pub(crate) fn repo_name(p: &std::path::Path) -> String {
