@@ -3719,6 +3719,61 @@ fn a_held_view_moves_for_the_readers_keys_and_not_for_the_stream() {
     );
 }
 
+/// A hold with nothing under it draws no band: the banner belongs on the pane's LAST row, and written
+/// where the content ended it left the composer's blank rows between itself and the status row under it
+/// - the operator's screen, under a fold, was a sentence, four rows of nothing, and the fold's line.
+#[test]
+fn a_hold_with_nothing_below_draws_no_band_under_it() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    // Forty rows of conversation: taller than a 30-row window's body, so the wheel parks the view.
+    rows(&mut a, 0, 20);
+    // The fold that was on the operator's status row, which is what the banner is measured against:
+    // a row of blanks is not a row to say the band is zero.
+    a.apply(ServerFrame::Event(env(
+        900,
+        SessionEvent::CompactionProgress {
+            half: 2,
+            halves: 2,
+            prompt_tokens: 232_800,
+            processed: 232_800,
+            written: 1_400,
+            unit: "tokens".into(),
+        },
+    )));
+    a.screen(100, 30);
+    a.key(Key::WheelUp);
+    assert!(!a.following(), "the wheel parked the reader");
+    // And the window is now a taller one than the conversation: the hold is still the reader's, the
+    // forty rows all fit, and `behind` is zero - the state the operator's sentence was in.
+    let screen = a.screen(100, 60);
+    let banner = screen
+        .iter()
+        .position(|l| l.contains("holding your place"))
+        .unwrap_or_else(|| panic!("the reader is holding a place: {screen:#?}"));
+    assert!(
+        screen[banner].contains("0 line(s) below"),
+        "the premise - nothing is below this hold: {}",
+        screen[banner]
+    );
+    assert!(
+        screen[banner + 1].contains("Compacting half 2 of 2"),
+        "the rows between the hold row and the status line must be none, and the row under the \
+         banner is {:?}: {screen:#?}",
+        screen[banner + 1]
+    );
+    assert!(
+        screen[..banner]
+            .iter()
+            .any(|l| l.contains("row 19 says a thing")),
+        "and the conversation is whole above it: {screen:#?}"
+    );
+}
+
 /// A hold a selection took ends when the reader acts elsewhere - it was the selection's, so
 /// that the text under it stayed put while it was made; a wheel afterwards is the reader moving
 /// on, and leaves the view moving and following as it did before the drag.

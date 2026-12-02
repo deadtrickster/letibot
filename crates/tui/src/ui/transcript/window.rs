@@ -615,7 +615,13 @@ impl App {
             self.picture_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
         }
-        if !self.following() && !out.is_empty() {
+        if !self.following() && total > 0 {
+            // The banner is the PANE's last row and not the content's. A conversation shorter than the
+            // room leaves blank rows under it, and a sentence written where the content ends sits in the
+            // middle of the screen with that band of nothing between it and the status row below it.
+            while out.len() < room {
+                out.push(String::new());
+            }
             let behind = total - end;
             let last = out.len().saturating_sub(1);
             // The state, and the act that undoes it - the rule for a disclosure, and
