@@ -606,6 +606,7 @@ impl Harness {
                 "review",
                 &r.id,
                 &r.branch,
+                since,
                 &mut out,
             );
         }
@@ -632,6 +633,7 @@ impl Harness {
                 "merge",
                 &m.id,
                 &m.branch,
+                since,
                 &mut out,
             );
         }
@@ -745,8 +747,14 @@ fn lifecycle_moves(
     queue: &str,
     id: &str,
     branch: &str,
+    since: u64,
     out: &mut Vec<String>,
 ) {
+    // A row seen for the first time brings its whole history - the birth, an old reviewer's claim,
+    // days of it - and moves older than the day this reading covers are not news to an author
+    // who asked nothing yet: the first look marks those told and says nothing; what moved within
+    // the day, and what moves after, is news.
+    let first_look = told_once(told, store, me, format!("lifecycle:{queue}:{id}:seen"));
     let history = store.transitions(queue, id).unwrap_or_default();
     for (i, t) in history.iter().enumerate() {
         let before = i.checked_sub(1).and_then(|j| history.get(j));
@@ -757,6 +765,9 @@ fn lifecycle_moves(
         // news again, and a move another daemon already told stays told across a restart.
         let key = format!("lifecycle:{queue}:{id}:{}:{}", t.seq, t.to_state);
         if !told_once(told, store, me, key) {
+            continue;
+        }
+        if first_look && t.at_ms < since {
             continue;
         }
         out.push(said);
