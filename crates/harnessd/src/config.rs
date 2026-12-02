@@ -1420,6 +1420,16 @@ fn headroom_of(w: u64) -> u64 {
     (w / 16).max(2048).min(w / 4)
 }
 
+/// The most one ROUND may add to the window - see [`Config::output_room`] for the two door
+/// kinds. An eighth of `w` on a door the operator runs, floored at 2k and capped at a quarter for
+/// the reasons [`headroom_of`] is bounded; the turn's own sixteenth on a metered one.
+fn output_room_of(w: u64, own_server: bool) -> u64 {
+    match own_server {
+        true => (w / 8).max(2048).min(w / 4),
+        false => headroom_of(w),
+    }
+}
+
 /// The last ratio this session measured, on a model it has since switched away from. A switch
 /// clears `Config::ledger_scale`, rightly, but the cleared count then refused a turn before it left
 /// the machine - so it converts counts as a named estimate, never as a measurement.
@@ -1592,6 +1602,68 @@ impl Config {
         headroom_of(self.planning_window().unwrap_or(0))
     }
 
+    /// The most one ROUND may add to the window after the check that let it run: what this door
+    /// will let a round generate.
+    ///
+    /// The turn's reserve ([`Config::headroom`], a sixteenth) is checked once per turn, and one
+    /// round can outgrow it: measured on a `[provider.darwin]` door, a turn added 21,457 tokens on
+    /// a 235k-token context against a 16,384 reserve, and the next request generated straight into
+    /// the window (`n_tokens 262143`, `truncated=1`) - the compaction fired only after the wall.
+    /// Hence a reserve of the round's own, and an eighth rather than a sixteenth on a door the
+    /// OPERATOR runs, for a reason that is in the body we send: `crates/turn/src/completion.rs` has
+    /// no `n_predict` anywhere, so nothing bounds one round's generation but the window itself - the
+    /// server prefills to its edge and truncates. A metered door's body carries the vendor's cap, and
+    /// a request that overruns it comes back refused, which `WallWhy::Refused` answers; its reserve
+    /// stays the sixteenth it always was, so a cloud session's compaction is not made eager.
+    pub fn output_room(&self) -> u64 {
+        output_room_of(self.planning_window().unwrap_or(0), self.own_server())
+    }
+
+    /// The reserve a round ABOUT TO RUN is decided by: what this door may generate, plus `pending` -
+    /// the tool results already in hand and to be sent, measured off the last round's own growth -
+    /// and never less than the turn's headroom, so a round is never reserved for less than a turn.
+    pub fn round_reserve(&self, pending: u64) -> u64 {
+        pending
+            .saturating_add(self.output_room())
+            .max(self.headroom())
+    }
+
+    /// The share of the window a fold's verbatim tail takes on THIS session's door, in per-mille.
+    ///
+    /// Three answers, most specific first, and the order is this tree's config ladder - the session's
+    /// files over `providers.toml`: the session's `[compaction] tail_share`, else the door's
+    /// `[provider.<name>] tail_share`, else what the KIND of door makes a tail worth. On a door the
+    /// operator runs that is [`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`], a third of the own
+    /// server's [`letibot_turn::LOCAL_TAIL_PER_MILLE`], because both bases are cold (the record's new
+    /// bytes sit immediately after the system prefix, so a positional cache reuses the prefix and
+    /// nothing behind the record) and the tail is bought there with prefill seconds of their
+    /// hardware. A metered door never asks: its tail is `tail_budget`'s quarter-of-the-window clamp.
+    pub fn tail_share_per_mille(&self) -> u64 {
+        if let Some(n) = self.leticode.tail_share_per_mille() {
+            return n;
+        }
+        if let Some(p) = &self.provider
+            && let Some(n) =
+                letibot_provider::registry::tail_share(&p.name, self.providers_file.as_deref())
+        {
+            return n;
+        }
+        match &self.provider {
+            None => letibot_turn::LOCAL_TAIL_PER_MILLE,
+            Some(_) => letibot_turn::SELF_HOSTED_TAIL_PER_MILLE,
+        }
+    }
+
+    /// Whether this session's turns go to hardware the operator runs: their own daemon's server, or
+    /// a `[provider.<name>] hosting = "self"` door. `Harness::cloud_cache`'s question, asked on the
+    /// config so a reserve can be sized without a harness.
+    pub fn own_server(&self) -> bool {
+        match &self.provider {
+            None => true,
+            Some(p) => p.self_hosted(self.providers_file.as_deref()),
+        }
+    }
+
     /// The window and its reserve as a line prints them - in the units the window was given in
     /// which on a metered session are the provider's. `shown_tokens(planning_window)` was the old
     /// spelling, and a round trip through a ratio is not the identity.
@@ -1687,7 +1759,18 @@ impl Config {
         let Some(w) = self.planning_window() else {
             return false;
         };
-        resident_tokens + self.headroom() >= w
+        crate::harness::over_the_window(resident_tokens, self.headroom(), w)
+    }
+
+    /// Is a ROUND about to run at the wall - wider than a turn's wall by the round's own reserve,
+    /// because one round can add what a turn's sixteenth reserved for. `pending` is the tool results
+    /// already in hand ([`Config::round_reserve`]); the arithmetic is `over_the_window`'s, the one
+    /// the switch card and the window line are also decided by.
+    pub fn at_the_wall_for_a_round(&self, resident_tokens: u64, pending: u64) -> bool {
+        let Some(w) = self.planning_window() else {
+            return false;
+        };
+        crate::harness::over_the_window(resident_tokens, self.round_reserve(pending), w)
     }
 
     /// The PRE-EMPTIVE question: would the next turn not fit, so should something be tidied
@@ -1695,6 +1778,13 @@ impl Config {
     /// A refusal that has already happened is the other question - see [`Config::at_the_wall`].
     pub fn should_compact(&self, resident_tokens: u64) -> bool {
         self.auto_compact && self.at_the_wall(resident_tokens)
+    }
+
+    /// [`Config::should_compact`] for a ROUND: the same flag, over the round's reserve. The door a
+    /// round is compacted at reads this one, so the decision that stops a round and the decision
+    /// that compacts before it cannot disagree about how much room the round needs.
+    pub fn should_compact_a_round(&self, resident_tokens: u64, pending: u64) -> bool {
+        self.auto_compact && self.at_the_wall_for_a_round(resident_tokens, pending)
     }
 
     /// The pre-emptive door's question, for a session that may be metered. [`Config::should_compact`],
@@ -1706,16 +1796,35 @@ impl Config {
         metered: bool,
         reported: Option<&ReportedUsage>,
     ) -> bool {
+        self.pre_emptive_compact_a_round(resident, metered, reported, 0)
+    }
+
+    /// [`Config::pre_emptive_compact`] for the round about to run: the same three facts plus the
+    /// round's pending tool results, so the reserve is the round's own ([`Config::round_reserve`]).
+    /// A caller with no round in hand passes zero and gets the turn's answer.
+    pub fn pre_emptive_compact_a_round(
+        &self,
+        resident: u64,
+        metered: bool,
+        reported: Option<&ReportedUsage>,
+        pending: u64,
+    ) -> bool {
         if metered && self.ledger_scale.is_none() {
             // No window is still no reason to act, and the estimate needs none invented for it.
             let Some(w) = self.context_window else {
                 return false;
             };
-            // The reserve is the window's own: the count is already in the provider's units.
+            // The reserve is the window's own: the count is already in the provider's units, and
+            // `pending` is a ledger count, so it is not added to one - the round's own generation
+            // alone is what this door can reserve in units it counts in.
             return self.auto_compact
-                && estimated_before_a_scale(reported, resident) + headroom_of(w) >= w;
+                && crate::harness::over_the_window(
+                    estimated_before_a_scale(reported, resident),
+                    output_room_of(w, self.own_server()),
+                    w,
+                );
         }
-        self.should_compact(resident)
+        self.should_compact_a_round(resident, pending)
     }
 
     /// Would a turn starting at `resident` tokens fit, with the headroom reserved? The gate the wall
@@ -1723,7 +1832,7 @@ impl Config {
     /// guard turns off without freeing anything. Measured off the ledger.
     pub fn room_for_next_turn(&self, resident_tokens: u64) -> bool {
         match self.planning_window() {
-            Some(w) => resident_tokens + self.headroom() < w,
+            Some(w) => !crate::harness::over_the_window(resident_tokens, self.headroom(), w),
             None => false,
         }
     }
@@ -4068,6 +4177,136 @@ mod compaction_trigger_tests {
         }
     }
 
+    /// The reserve is the ROUND's: what this door may generate plus the tool results already in
+    /// hand. The operator's measured failure, as numbers - a turn added 21,457 tokens on a
+    /// 235k-token conversation against a 16,384 reserve, and the next request generated into the
+    /// window (`n_tokens 262143`, `truncated=1`).
+    #[test]
+    fn a_round_reserves_its_own_generation_and_the_results_in_hand() {
+        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        // The door the failure was measured on: the operator's own llama-server, whose body carries
+        // no `n_predict` at all, so one round's generation is bounded by the window alone.
+        cfg.context_window = Some(262_144);
+        assert!(cfg.own_server(), "a daemon's own server is the operator's");
+        assert_eq!(cfg.output_room(), 32_768, "an eighth of the window");
+        assert_eq!(cfg.round_reserve(0), 32_768);
+        assert_eq!(
+            cfg.headroom(),
+            16_384,
+            "the turn's reserve is the sixteenth it was"
+        );
+        // 235k + a sixteenth is inside the window: the turn's own rule says nothing is wrong yet.
+        assert!(!cfg.at_the_wall(235_000));
+        // And 235k + an eighth is over it: the round about to run must not be sent.
+        assert!(cfg.at_the_wall_for_a_round(235_000, 0));
+        assert!(cfg.should_compact_a_round(235_000, 0));
+        // The results already in hand are the reserve's other half, measured and added.
+        assert_eq!(cfg.round_reserve(21_457), 32_768 + 21_457);
+        assert!(cfg.at_the_wall_for_a_round(228_000, 21_457));
+        assert!(
+            !cfg.at_the_wall_for_a_round(228_000, 0),
+            "228k + 32,768 is 260,768 of 262,144 - inside"
+        );
+        // A round is never reserved for less than a turn, whatever the door.
+        for w in [262_144u64, 8_192, 4_096, 1_000_000] {
+            cfg.context_window = Some(w);
+            assert!(cfg.round_reserve(0) >= cfg.headroom(), "window {w}");
+            assert!(!cfg.at_the_wall_for_a_round(0, 0), "window {w}");
+        }
+    }
+
+    /// A metered door keeps the sixteenth it had: its body carries the vendor's own cap, and a
+    /// request that overruns it is refused cheaply. Only a door the operator runs gets the eighth.
+    #[test]
+    fn a_metered_door_keeps_the_turn_s_reserve() {
+        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        // No providers file of this box's own: a built-in door with no `hosting = "self"`.
+        cfg.providers_file = Some(std::path::PathBuf::from("/nonexistent/providers.toml"));
+        cfg.provider = Some(ProviderConfig {
+            name: "deepseek".into(),
+            ..Default::default()
+        });
+        cfg.context_window = Some(262_144);
+        assert!(!cfg.own_server());
+        assert_eq!(cfg.output_room(), cfg.headroom());
+        assert_eq!(cfg.round_reserve(0), 16_384);
+        assert!(
+            !cfg.at_the_wall_for_a_round(235_000, 0),
+            "a metered turn's own rule is unchanged"
+        );
+    }
+
+    /// The tail's share, and the three answers it can come from: a `hosting = "self"` door's own
+    /// `tail_share`, the session's `[compaction] tail_share` over it, and the kind of door's
+    /// default under both. Measured as TOKENS of a 262,144 window, so the test never restates the
+    /// constant it is checking.
+    #[test]
+    fn a_self_hosted_door_s_tail_is_smaller_and_the_files_can_say_otherwise() {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-tail-share-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let file = dir.join("providers.toml");
+        std::fs::write(
+            &file,
+            "[provider.selfy]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nhosting = \"self\"\n\n[provider.away]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\n\n[provider.tuned]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nhosting = \"self\"\ntail_share = 90\n",
+        )
+        .expect("a providers file");
+        let mut cfg = Config::for_this_box("/tmp");
+        // This box's own `leticode.toml` is nobody's fixture.
+        cfg.leticode = Default::default();
+        cfg.providers_file = Some(file.clone());
+        cfg.context_window = Some(262_144);
+        let tail = |cfg: &Config| {
+            letibot_turn::tail_budget_with_share(
+                cfg.planning_window(),
+                8_000,
+                cfg.headroom(),
+                cfg.tail_share_per_mille(),
+            )
+            .expect("this window allows a tail")
+        };
+        // The daemon's own server, and then a door the operator runs.
+        let own = tail(&cfg);
+        cfg.provider = Some(ProviderConfig {
+            name: "selfy".into(),
+            ..Default::default()
+        });
+        let hosted = tail(&cfg);
+        assert!(
+            hosted < own,
+            "a door the operator runs carries a smaller tail: {hosted} against {own} tokens"
+        );
+        // The door's own number, when it has one.
+        cfg.provider = Some(ProviderConfig {
+            name: "tuned".into(),
+            ..Default::default()
+        });
+        assert_eq!(cfg.tail_share_per_mille(), 90);
+        assert_eq!(tail(&cfg), 262_144 * 90 / 1_000, "the door's share, whole");
+        // And the session's word over the door's, which is this tree's ladder: leticode.toml is
+        // read for the session, providers.toml for the door.
+        let mut session = crate::leticode_config::LeticodeConfig::default();
+        session.compaction.tail_share = Some(120);
+        cfg.leticode = session;
+        assert_eq!(cfg.tail_share_per_mille(), 120);
+        assert_eq!(tail(&cfg), 262_144 * 120 / 1_000);
+        // A metered door never asks (its tail is `tail_budget`'s clamp), and it is `own_server`
+        // that says which kind this is.
+        assert!(cfg.own_server(), "the tuned door is the operator's");
+        cfg.provider = Some(ProviderConfig {
+            name: "away".into(),
+            ..Default::default()
+        });
+        assert!(!cfg.own_server(), "a door with no `hosting` is metered");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Not knowing the window is not a reason to act. A metered provider has no
     /// `/props`, and inventing a number would compact conversations that had room.
     #[test]
@@ -4202,7 +4441,10 @@ mod compaction_trigger_tests {
         local.ledger_scale = None;
         local.provider = None;
         assert!(local.pre_emptive_compact(2_431_232, false, None));
-        assert!(!local.pre_emptive_compact(900_000, false, None));
+        // And the boundary is the ROUND's on a local door: nine tenths of the window plus an
+        // eighth reserved is over it, where the turn's sixteenth alone would have been inside.
+        assert!(local.pre_emptive_compact(900_000, false, None));
+        assert!(!local.pre_emptive_compact(800_000, false, None));
     }
 
     /// The wall-continuation gate measures the window, not the flag. `should_compact` folds in

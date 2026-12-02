@@ -286,6 +286,32 @@ pub fn reseated_for_the_model(summarise: bool, r: &ReseatReport) -> String {
 }
 
 impl Harness {
+    /// The rows appended since the prompt the last round SENT was measured: the tool results already
+    /// in hand, which the round about to run will carry, and which no count has yet judged. Zero
+    /// when nothing has measured this transcript (an opening session, or one that just forked), since
+    /// then the whole ledger is the prompt and reserving for it twice would fold a conversation that
+    /// fits.
+    pub(crate) fn pending_since_the_last_round(&self) -> u64 {
+        let len = self.session.ledger.len() as u64;
+        self.wall_anchor
+            .as_ref()
+            .filter(|a| a.transcript == self.session.transcript_id)
+            .map(|a| len.saturating_sub(a.ledger))
+            .unwrap_or(0)
+    }
+
+    /// What the base a fold just opened costs the FIRST request after it: the record and the tail it
+    /// carries, which are new bytes behind the system prefix and so cannot come back from the prefix
+    /// cache. `ForkReport::base_tokens` is the prefix plus the record and the tail, so the cold part
+    /// is what that leaves over the prefix this session speaks under now.
+    fn fold_reread_said(&self, fork: &ForkReport) -> String {
+        let prefix = self.session.ledger.prefix_len() as u64;
+        reread_said(
+            (fork.base_tokens as u64).saturating_sub(prefix),
+            self.prefill_rate,
+        )
+    }
+
     /// How big this conversation is in the units its wall is in, and the pair every `Config` conversion reads.
     /// Called before every wall decision, since the ledger moves between rounds and a stale pair would convert
     /// those rows by a ratio they have nothing to do with. With nothing measured, it is the estimate.
@@ -457,15 +483,21 @@ impl Harness {
         // provider's count against the provider's window.
         let now = self.measure_resident();
         let resident = self.session.ledger.len() as u64;
+        // The tool results in hand, which the round about to run carries: the one count this door needs
+        // and could not derive, since it is a fact about the rounds and not about the ledger.
+        let pending = self.pending_since_the_last_round();
         // The one gate the two questions differ by: the pre-emptive door reads `auto_compact` and the threshold,
         // and the refused door reads neither. Which fold, and whether the pre-emptive door stands down, is the wall
-        // controller's: one state, changed only by measured counts.
+        // controller's: one state, changed only by measured counts. The threshold is the ROUND's - a round can
+        // add what a turn's sixteenth did not reserve for, and this door has to compact for the round that
+        // called it, not for a turn in the abstract.
         let refused = matches!(why, WallWhy::Refused);
         if !refused
-            && !self.cfg.pre_emptive_compact(
+            && !self.cfg.pre_emptive_compact_a_round(
                 resident,
                 self.provider.is_some(),
                 self.reported_now().as_ref(),
+                pending,
             )
         {
             return false;
@@ -563,11 +595,13 @@ impl Harness {
                 };
                 // The log carries the screen's sentence, plus the cut remark only this door has to
                 // say. It printed `compacted_line` here, a shorter account of the same compaction,
-                // so one compaction was two accounts.
+                // so one compaction was two accounts. And the cost, ONCE per fold: what the base it
+                // just opened reads again cold, at this session's own measured prefill rate.
                 eprintln!(
-                    "  {}: {}",
+                    "  {}: {}{}",
                     self.cfg.session_id,
-                    compaction_logged(&sentence, cut)
+                    compaction_logged(&sentence, cut),
+                    self.fold_reread_said(&report.fork)
                 );
             }
             Err(e) => {
@@ -610,10 +644,11 @@ impl Harness {
         // model does when its window allows a tail (`local_tail_budget`) - a window too small for one
         // carries the record alone, so there is nothing for that rung to halve.
         let shrinks_a_tail = self.provider.is_some()
-            || local_tail_budget(
+            || letibot_turn::tail_budget_with_share(
                 self.cfg.planning_window(),
                 self.session.ledger.prefix_len() as u64,
                 self.cfg.headroom(),
+                self.cfg.tail_share_per_mille(),
             )
             .is_some();
         let transcript = self.session.transcript_id.clone();
@@ -1400,13 +1435,16 @@ impl Harness {
                 // The tail's budget, halved by the smaller-tail fold, and the local rule's own reason when it
                 // allowed none: no window to size a tail to, or one too small for prefix, record, tail and a
                 // turn. A local model's window is its `n_ctx`, so the tail is room between folds, not VRAM added.
+                // The SHARE is the session's door's (`Config::tail_share_per_mille`): smaller on a door the
+                // operator runs, where the base is prefilled cold and the tail is their seconds.
                 let (tail_allowance, mut no_tail): (Option<u64>, Option<&'static str>) = if remote {
                     (Some(tail_budget(window)), None)
                 } else {
-                    match local_tail_budget(
+                    match letibot_turn::tail_budget_with_share(
                         self.cfg.planning_window(),
                         prefix_tokens,
                         self.cfg.headroom(),
+                        self.cfg.tail_share_per_mille(),
                     ) {
                         Some(b) => (Some(b), None),
                         None => (
@@ -2250,19 +2288,21 @@ pub(crate) fn recovered_scale(
 }
 
 /// Whether the round about to be sent stops at the wall: `resident` is the ledger count of the prompt it would
-/// send and `window` the planning window in the same units. Round 0 stops only past the window itself and only where
-/// a compaction could make room, since a prompt whose message zero alone is past it is a session no summary rescues.
+/// send, `reserve` what that round may ADD before the next check - `Config::round_reserve`, which is the door's own
+/// generation room plus the tool results already in hand - and `window` the planning window, in the same units.
+/// Round 0 stops only past the window itself and only where a compaction could make room, since a prompt whose
+/// message zero alone is past it is a session no summary rescues.
 pub(crate) fn wall_stops_round(
     round: usize,
     resident: u64,
     prefix: u64,
-    headroom: u64,
+    reserve: u64,
     window: u64,
 ) -> bool {
     if round == 0 {
-        resident > window && prefix + headroom < window
+        resident > window && prefix + reserve < window
     } else {
-        resident + headroom >= window
+        super::models::over_the_window(resident, reserve, window)
     }
 }
 
@@ -2273,14 +2313,14 @@ pub(crate) fn wall_stops_this_round(
     round: usize,
     resident: u64,
     prefix: u64,
-    headroom: u64,
+    reserve: u64,
     window: u64,
     basis: crate::config::WallBasis<'_>,
 ) -> bool {
     if round == 0 && basis == crate::config::WallBasis::Unmeasured {
         return false;
     }
-    wall_stops_round(round, resident, prefix, headroom, window)
+    wall_stops_round(round, resident, prefix, reserve, window)
 }
 
 /// Where the smaller-tail fold splits: the ordinary fold's split moved later until the verbatim part is at most
@@ -2326,6 +2366,29 @@ pub(crate) fn record_estimate(window: u64, prefix_tokens: u64, headroom: u64) ->
 /// tail sits at the wall frees nothing, and its summary turn is spent proving it.
 pub(crate) fn fold_leaves_room(prefix_tokens: u64, tail: u64, window: u64, headroom: u64) -> bool {
     prefix_tokens + tail + record_estimate(window, prefix_tokens, headroom) + headroom < window
+}
+
+/// What a fold's new base costs to read again, said once per fold: the tokens after the system prefix -
+/// the record and the verbatim tail, which a positional prefix cache cannot reuse because they sit
+/// behind the prefix at new offsets - at the prefill rate this session's own rounds measured.
+/// Nothing when the base holds nothing past the prefix, and the tokens alone when no round has
+/// measured a prefill (a rate nobody took is worse than a count).
+fn reread_said(cold_tokens: u64, rate: Option<f64>) -> String {
+    if cold_tokens == 0 {
+        return String::new();
+    }
+    match rate.filter(|r| *r > 0.0) {
+        Some(rate) => {
+            let secs = cold_tokens as f64 / rate;
+            format!(
+                " A fold re-reads ~{cold_tokens} tokens, ~{secs:.0}s at this door's measured {rate:.0} tok/s prefill."
+            )
+        }
+        None => format!(
+            " A fold re-reads ~{cold_tokens} tokens of record and tail, cold: no round here has \
+             measured a prefill rate yet."
+        ),
+    }
 }
 
 /// The split a fold runs, and what the fold the size called for would have left - so the line that

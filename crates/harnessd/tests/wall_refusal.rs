@@ -1129,3 +1129,209 @@ fn compact_self_is_pending_then_runs_first_and_the_next_request_is_smaller() {
         "the request after the compaction carries less: {before} bytes before, {after} after"
     );
 }
+
+/// The store, the config and the vocabulary for a session whose turn reads one big file ten times.
+/// The window is left at forty times the prompt - unreachable - because the tests below derive it
+/// from what the turn actually leaves: `read` numbers every line it renders, so the file's own
+/// bytes under-count the rows by a third.
+fn a_reading_session(tag: &str) -> (TempDir, Config, Parts) {
+    let dir = TempDir::new(tag);
+    let path = dir.path().join("sessions.db");
+    let session_id = format!("{tag}-test");
+    {
+        let s = Store::open(&path).expect("seeding");
+        s.put_session(&SessionRecord {
+            id: session_id.clone(),
+            title: None,
+            model_id: "m".into(),
+            dialect_sha: "sha".into(),
+            workspace_root: dir.path().display().to_string(),
+            owner: "dead".into(),
+            role: None,
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .expect("the session row");
+    }
+    let mut cfg = config(&path, &session_id);
+    cfg.workspace = dir.path().to_path_buf();
+    let parts = Parts::load(&cfg).expect("the vocabulary must load");
+    cfg.context_window =
+        Some(the_prompt_this_box_composes(&format!("{tag}-prompt"), &parts, &cfg) * 40);
+    write_the_big_file(&dir, &mut cfg);
+    (dir, cfg, parts)
+}
+
+/// The ledger the ten reads of one turn leave, measured once for the whole binary: a probe session
+/// at a window nothing can reach, the scripted turn, and the ledger's own length. Estimating it
+/// instead is what the first cut did, and `read` renders a third more than the file holds.
+fn the_reads_ledger_length() -> u64 {
+    static MEASURED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MEASURED.get_or_init(|| {
+        let (_dir, mut cfg, parts) = a_reading_session("harnessd-reads-measure");
+        let vocab = &parts.vocab;
+        let scripts = vec![
+            Reply::Frames(a_turn_of_ten_reads(vocab, "big.txt")),
+            Reply::Frames(a_plain_answer_turn(
+                vocab,
+                "reading",
+                "the file is read",
+                30,
+            )),
+        ];
+        let serv = canned::Canned::serve_replies(scripts, 4);
+        cfg.endpoint = serv.endpoint.clone();
+        let hub = Hub::new(&cfg.session_id);
+        let mut h = Harness::open(&parts, cfg.clone(), hub).expect("the probe opens");
+        h.submit_operator("read big.txt and fill the context")
+            .expect("the probe turn runs");
+        h.tokens().len() as u64
+    })
+}
+
+/// The round's own reserve, decided at the ROUND BOUNDARY: the ten reads of one turn leave the
+/// conversation where a sixteenth of the window still fits and an eighth does not, and the next
+/// round must not be sent - a compaction runs first, and then the round does. That is the
+/// operator's measured shape (235k resident, 16,384 reserved, and a round that added 21,457).
+#[test]
+fn a_round_that_cannot_fit_compacts_at_the_round_boundary_and_runs() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let resident = the_reads_ledger_length();
+    let (_dir, mut cfg, parts) = a_reading_session("harnessd-round-reserve");
+    // Two lines 2.5% apart, and the conversation between them: a turn's reserve still fits, the
+    // round's does not.
+    let window = resident + resident / 10;
+    cfg.context_window = Some(window);
+    assert!(
+        !cfg.at_the_wall(resident),
+        "a turn's own reserve still fits: {resident} + {} of {window}",
+        cfg.headroom()
+    );
+    assert!(
+        cfg.at_the_wall_for_a_round(resident, 0),
+        "the round's does not: {resident} + {} of {window}",
+        cfg.round_reserve(0)
+    );
+
+    let vocab = &parts.vocab;
+    let scripts = vec![
+        Reply::Frames(a_turn_of_ten_reads(vocab, "big.txt")),
+        Reply::Frames(a_plain_answer_turn(
+            vocab,
+            "summarising",
+            "the operator asked for a file; it was read ten times; the work continues",
+            30,
+        )),
+        Reply::Frames(a_plain_answer_turn(
+            vocab,
+            "summarising",
+            "the earlier history: the same file, read again; nothing else happened",
+            30,
+        )),
+        Reply::Frames(a_plain_answer_turn(
+            vocab,
+            "reading",
+            "the file is read",
+            30,
+        )),
+        Reply::Frames(a_plain_answer_turn(
+            vocab,
+            "reading",
+            "the file is read",
+            30,
+        )),
+    ];
+    let serv = canned::Canned::serve_replies(scripts, 6);
+    cfg.endpoint = serv.endpoint.clone();
+    let hub = Hub::new(&cfg.session_id);
+    let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
+
+    let out = h
+        .submit_operator("read big.txt and fill the context")
+        .expect("the round that cannot fit compacts and runs instead of stopping the turn");
+    assert!(
+        !out.truncated,
+        "the round ran on the folded base, not into the window"
+    );
+    assert_eq!(out.rounds, 2, "the turn's two rounds, both taken");
+    assert_eq!(
+        h.transcript_id(),
+        format!("{}#t1", cfg.session_id),
+        "the round after the fold ran on the compaction's base"
+    );
+
+    // The fold is the round boundary's and not the turn tail's: it lands before the round it made
+    // room for.
+    let warnings = warnings_of(&hub);
+    let compacted = at(&warnings, "compacted", "tokens");
+    let events: Vec<SessionEvent> = hub.retained().iter().map(|e| e.event.clone()).collect();
+    let round_one = events
+        .iter()
+        .rposition(|e| matches!(e, SessionEvent::TurnStarted { .. }))
+        .expect("both rounds ran");
+    assert!(
+        compacted < round_one,
+        "the compaction precedes the round it made room for: compacted at {compacted}, its round at \
+         {round_one}"
+    );
+    // And nothing generated into the window: the base the round ran on leaves this door its
+    // generation room, which is the whole of what the reserve buys.
+    let after = h.tokens().len() as u64;
+    assert!(
+        after + cfg.output_room() < window,
+        "the base the round ran on is {after} of {window}, with {} generation room to spare",
+        cfg.output_room()
+    );
+}
+
+/// The other half of the same rule: a round that FITS compacts nothing. The identical turn, with a
+/// window twice the conversation's, spends no summary turn and no fork.
+#[test]
+fn a_round_that_fits_compacts_nothing() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let resident = the_reads_ledger_length();
+    let (_dir, mut cfg, parts) = a_reading_session("harnessd-round-fits");
+    // Four times the conversation, and not twice: a round's reserve now carries the round's own
+    // pending payload - the ten reads, tens of thousands of tokens - on top of this door's
+    // generation room, so "fits" has to leave room for both.
+    cfg.context_window = Some(resident * 4);
+    assert!(
+        !cfg.at_the_wall_for_a_round(resident, 0),
+        "four times the conversation leaves room for a round"
+    );
+    let vocab = &parts.vocab;
+    let scripts = vec![
+        Reply::Frames(a_turn_of_ten_reads(vocab, "big.txt")),
+        Reply::Frames(a_plain_answer_turn(
+            vocab,
+            "reading",
+            "the file is read",
+            30,
+        )),
+    ];
+    let serv = canned::Canned::serve_replies(scripts, 4);
+    cfg.endpoint = serv.endpoint.clone();
+    let hub = Hub::new(&cfg.session_id);
+    let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
+
+    let out = h
+        .submit_operator("read big.txt and fill the context")
+        .expect("the turn runs");
+    assert_eq!(out.rounds, 2, "both rounds ran");
+    assert_eq!(
+        h.transcript_id(),
+        format!("{}#t0", cfg.session_id),
+        "nothing forked: the conversation is still the one it opened with"
+    );
+    let warnings = warnings_of(&hub);
+    assert!(
+        !warnings
+            .iter()
+            .any(|(c, _)| c == "compacted" || c == "compacting"),
+        "a round that fits compacts nothing: {warnings:#?}"
+    );
+}

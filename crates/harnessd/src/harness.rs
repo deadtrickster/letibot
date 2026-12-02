@@ -44,9 +44,8 @@ use letibot_transcript::{SystemOrigin, ToolCall, TranscriptItem, UserPart};
 use letibot_turn::{
     CompactionOutcome, Endpoint, EventSink, Harvest, OverrunPlan, PrefixWitness, Session,
     SteeringMessage, SteeringSource, TailPlan, TailSplit, TurnEngine, TurnEvent, TurnFailure,
-    TurnMetrics, TurnOk, local_no_tail_because, local_tail_budget, plan_cut, plan_fold,
-    plan_overrun, plan_tail, summarise_first_half, summarise_overrun, tail_because, tail_budget,
-    tail_split_of,
+    TurnMetrics, TurnOk, local_no_tail_because, plan_cut, plan_fold, plan_overrun, plan_tail,
+    summarise_first_half, summarise_overrun, tail_because, tail_budget, tail_split_of,
 };
 use sha2::{Digest, Sha256};
 
@@ -263,6 +262,10 @@ pub struct Harness {
     /// rolled forward from, with `cfg.ledger_scale` as the pair `measure_resident` computed. `None`
     /// with a scale set is one this session did not measure, and it keeps the old ratio reading.
     wall_anchor: Option<WallAnchor>,
+    /// The newest round that prefilled anything, as tokens per second of prompt: what a fold's new
+    /// base costs to read again, said once per fold. `None` until a round reports a prefill, because
+    /// a rate nobody measured is worse on that line than the token count alone.
+    prefill_rate: Option<f64>,
     /// The last round's own report of this conversation - see [`ReportedUsage`]. What
     /// `measure_resident` estimates from while no round has measured the ledger's ratio. The
     /// transcript is checked where it is read, so a fork retires it rather than rolling it onto a
@@ -1338,6 +1341,27 @@ impl Harness {
             tools: Vec::new(),
         });
         rows.extend(self.usage_row());
+        // The wall this session is judged against, and the count it turns at, so the head can draw
+        // its context size AGAINST the window and colour it before the compaction - the same
+        // arithmetic the round's reserve decides with (`Config::round_reserve`), published rather
+        // than re-derived on the other side of the wire.
+        {
+            use letibot_sessionlog::protocol::{CONTEXT_MARK_KEY, CONTEXT_WINDOW_KEY};
+            let (window, _) = self.cfg.shown_wall();
+            if window > 0 {
+                let mark = window.saturating_sub(self.cfg.shown_tokens(self.cfg.round_reserve(0)));
+                for (key, value) in [(CONTEXT_WINDOW_KEY, window), (CONTEXT_MARK_KEY, mark)] {
+                    rows.push(letibot_sessionlog::protocol::SettingRow {
+                        key: key.into(),
+                        value: value.to_string(),
+                        source: "the wall this session plans against".into(),
+                        editable: String::new(),
+                        choices: Vec::new(),
+                        tools: Vec::new(),
+                    });
+                }
+            }
+        }
         // What this session's subagents run on, for the head's model card: its scope row reads this
         // rather than the daemon's config, so a choice made for the session and one inherited from
         // the tree's `[subagents] model` are told apart on the screen.
@@ -2157,8 +2181,8 @@ pub(crate) use models::switch_back_said;
 pub use models::{LocalSwitch, TurnModelBack, local_switch_decision, local_url_authority};
 pub(crate) use models::{
     NO_MODEL_CHOSEN, OwnServer, PendingSwitch, SwitchBack, SwitchWhen, key_is_missing,
-    key_is_replaceable, leftover_hint, model_name_of, parse_local_url, seat_local_model,
-    superseded, told_once, vocab_differs,
+    key_is_replaceable, leftover_hint, model_name_of, over_the_window, parse_local_url,
+    seat_local_model, superseded, told_once, vocab_differs,
 };
 pub(crate) use open::{
     STORE_BUSY_PATIENCE, first_sentence, latest_box_stop, load_gguf, persist_marks, provider_notes,

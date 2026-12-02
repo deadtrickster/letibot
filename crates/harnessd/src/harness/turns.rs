@@ -2069,13 +2069,12 @@ impl Harness {
         Ok(())
     }
 
-    /// The wall, checked between two rounds rather than only at a turn's boundary - and
-    /// the whole turn stopped when it has been reached, which is the honest half a `Harness`
-    /// can do on its own.
+    /// The wall, checked between two rounds rather than only at a turn's boundary: the round that
+    /// cannot fit with its own reserve compacts FIRST and runs, and a wall no round-sized compaction
+    /// can clear stops the turn, which is the honest half a `Harness` can do alone.
     fn stop_the_turn_at_the_wall(&mut self, round: usize) -> Result<(), HarnessError> {
         // The wall can arrive MID-TURN, and the turn boundary is too late: a tool result between rounds can put
-        // the conversation past `n_ctx` and lose the next round whole. This stops the turn instead of compacting,
-        // since building the new base reaches the store and the registry. Round 0 is checked against the window.
+        // the conversation past `n_ctx` and lose the next round whole. Round 0 is checked against the window.
         let now = (!self.compacting).then(|| self.measure_resident());
         // Not on an estimate of a folded base, at round 0, on a metered session: that count is the fork's
         // re-based estimate, and the one round that would replace it with the provider's is this one. Stopping on
@@ -2091,17 +2090,63 @@ impl Harness {
         {
             let resident = self.session.ledger.len() as u64;
             let prefix = u64::from(self.session.ledger.prefix_len());
+            // The reserve is the ROUND's, not the turn's: the tool results already in hand plus what
+            // this door may generate (see `Config::round_reserve`). A turn's sixteenth was measured
+            // smaller than one round - 21,457 tokens against 16,384 - and the round after it
+            // generated straight into the window.
+            let pending = self.pending_since_the_last_round();
+            let reserve = self.cfg.round_reserve(pending);
             if wall_stops_this_round(
                 round,
                 resident,
                 prefix,
-                self.cfg.headroom(),
+                reserve,
                 window,
                 self.cfg.wall_basis(),
             ) {
+                // And a round that cannot fit compacts FIRST, then runs: the reserve exists so a
+                // big round does not generate into the window, and losing the round to a turn-ending
+                // stop is the half this closes. Only where the ROUND is what did not fit - a
+                // conversation already within a turn's headroom of the window keeps the established
+                // path, where the turn ends, the tail's compaction runs and the continuation re-runs
+                // the round with what the turn had in hand.
+                let only_the_round = !super::wall::wall_stops_round(
+                    round,
+                    resident,
+                    prefix,
+                    self.cfg.headroom(),
+                    window,
+                );
+                if only_the_round {
+                    self.compact_if_at_the_wall();
+                    // Measured again: the fork moved the base, and a compaction that freed enough
+                    // is the round's permission to run. Anything else - a fold that did not help, a
+                    // refusal, a stood-down controller - falls through to the stop below.
+                    let after = self.measure_resident();
+                    let resident = self.session.ledger.len() as u64;
+                    if !self.compacting
+                        && !self.cfg.wall.is_stuck()
+                        && !wall_stops_this_round(
+                            round,
+                            resident,
+                            prefix,
+                            self.cfg.round_reserve(self.pending_since_the_last_round()),
+                            window,
+                            self.cfg.wall_basis(),
+                        )
+                    {
+                        eprintln!(
+                            "  {}: round {round} runs on the base the compaction just made: {} of \
+                             {window} ledger tokens, less than the reserve it needs",
+                            self.cfg.session_id, after.tokens,
+                        );
+                        return Ok(());
+                    }
+                }
                 // In the units the operator's header shows, and the count the decision was made on. The ledger's
                 // own figures are named once at the end, because three conversions in one sentence is not a sentence.
-                let (w, h) = self.cfg.shown_wall();
+                let (w, _) = self.cfg.shown_wall();
+                let h = self.cfg.shown_tokens(reserve);
                 let r = now.map(|n| n.tokens).unwrap_or(resident);
                 let unit = self.token_unit();
                 let here = self
@@ -2465,6 +2510,13 @@ impl Harness {
             // was part of the prompt the provider counted.
             let echoed = self.echoes_reasoning();
             if ok.metrics.prompt_tokens > 0 {
+                // This round's own prefill rate, for the ONE line a later fold prints about what its
+                // new base costs to read again. Only a round that actually processed tokens has
+                // one: a prompt served whole from the cache measured nothing.
+                if ok.metrics.prompt_processed > 0 && ok.metrics.prompt_ms > 0.0 {
+                    self.prefill_rate =
+                        Some(ok.metrics.prompt_processed as f64 * 1000.0 / ok.metrics.prompt_ms);
+                }
                 self.wall_anchor = Some(WallAnchor {
                     transcript: self.session.transcript_id.clone(),
                     ledger: rendered_at,
