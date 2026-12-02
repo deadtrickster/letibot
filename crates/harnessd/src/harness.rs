@@ -1290,6 +1290,17 @@ impl Harness {
     /// head's `Settings` from. On open and on every runtime change, so a head draws what is
     /// running rather than the rows it read when it attached.
     fn publish_settings(&self) {
+        self.publish_settings_polling(true);
+    }
+
+    /// The same rows, without arming a usage read. A change made INSIDE a turn - a switch put on
+    /// the pending line - must not send a request to any door: the rows are what the head draws,
+    /// and a poll is what a picker opening asks for.
+    fn publish_settings_quietly(&self) {
+        self.publish_settings_polling(false);
+    }
+
+    fn publish_settings_polling(&self, poll: bool) {
         let mut rows = self.cfg.settings(
             &self.mode_source,
             self.gate().supervising(),
@@ -1322,13 +1333,20 @@ impl Harness {
         // nothing pending, which is what clears the line on a head that attached mid-turn.
         rows.extend(SwitchWhen::row(self.pending_switch.as_ref()));
         self.install_limits_source();
-        self.install_usage_poll();
+        // The usage read is the PICKER's, not every republish's: `install_usage_poll` asks each
+        // keyed door, and a publish made inside a turn (the pending switch's row) must send no
+        // request at all - the base e2e counts what reaches a door in a turn.
+        if poll {
+            self.install_usage_poll();
+        }
         // The list row's model follows the seat: a resume reseats before any turn.
         self.session_registry
             .set_model(&self.cfg.session_id, &self.cfg.prompt_model_name());
         self.session_registry
             .set_settings(&self.cfg.session_id, rows);
-        self.watch_usage();
+        if poll {
+            self.watch_usage();
+        }
     }
 
     /// What a head needs to offer the door without holding a schema, derived from this session's

@@ -197,13 +197,19 @@ impl SwitchAsk {
 /// fleet model is refused the way a running turn refuses it.
 fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String), String> {
     let crate::slash::Slash::ModelsSet {
-        provider, model, ..
+        provider,
+        model,
+        key,
+        ..
     } = crate::slash::Slash::parse(line)
     else {
         return Err(format!("/{line}: not a model switch"));
     };
-    let (choice, _) = crate::slash::models_choice(&provider, model.as_deref(), None, None)
-        .map_err(|lines| lines.join("; "))?;
+    // The key a line pasted is stored here, as it is on the base path: a credential is not a
+    // preference, and a switch that dropped it would make somebody paste it twice.
+    let (choice, _) =
+        crate::slash::models_choice(&provider, model.as_deref(), key.as_deref(), None)
+            .map_err(|lines| lines.join("; "))?;
     match choice {
         crate::slash::ModelChoice::Metered(pc) => {
             let target = model_name_of(&Some(pc.clone()));

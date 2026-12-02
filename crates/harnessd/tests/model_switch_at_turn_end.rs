@@ -124,6 +124,7 @@ fn model(script: &'static [Act]) -> Model {
             let Ok(mut s) = stream else { continue };
             let (line, body) = read_request(s.try_clone().expect("clone the socket"));
             // The daemon's probe of the door is no round: answered, never a body, never a slot.
+            // (This is the `:722` trace too: on the old door it is a connect with no body.)
             if is_probe(&line, &body) {
                 let _ = answer_probe(s);
                 continue;
