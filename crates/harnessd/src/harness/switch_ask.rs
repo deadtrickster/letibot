@@ -400,6 +400,9 @@ pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFact
              to end, as `/models {target}` always has",
             facts.tokens
         ),
+        // None of these three options carries an operator verb: the answer is the moment, and
+        // the switch is this session's own act.
+        verbs: vec![None; 3],
         default: None,
         timeout: Some(WHEN_PATIENCE),
     }
