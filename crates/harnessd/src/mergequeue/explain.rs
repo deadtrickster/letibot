@@ -9,7 +9,7 @@ use letibot_tokencore::store::{
     TargetHealth,
 };
 
-use super::desk::{dur_human, parked, parked_merge, short_sha};
+use super::desk::{dur_human, on_somebody, parked_merge, short_sha};
 use super::gate::now_ms;
 use super::lease::LEASE_TTL_MS;
 use super::{capacity, git, serve};
@@ -87,7 +87,7 @@ impl Facts {
 pub fn explain(f: &Facts, cap: Option<usize>) -> String {
     let mut out = String::from("why each entry is where it is\n");
     let mut lines: Vec<String> = Vec::new();
-    for r in f.reviews.iter().filter(|r| parked(r.state)) {
+    for r in f.reviews.iter().filter(|r| on_somebody(r, &f.merges)) {
         lines.push(format!(
             "  review `{}` ({}): {}\n",
             r.id,
@@ -220,6 +220,26 @@ fn review_why(f: &Facts, r: &ReviewRow) -> String {
                 .unwrap_or("no reason recorded"),
             short_sha(r.reviewed_sha.as_deref().unwrap_or(&r.head_sha))
         ),
+        ReviewState::Approved => match super::desk::landing_of(r, &f.merges) {
+            Some(m) => format!(
+                "approved at {} and nothing is landing it: its landing `{}` {} since {} ({}). \
+                 `/queue rm {}` takes the row out of the queue and leaves the branch where it is, \
+                 and putting the branch up again (`queue` `enqueue`) lands it as it stands when the \
+                 change is still the one that was judged.",
+                short_sha(r.reviewed_sha.as_deref().unwrap_or(&r.head_sha)),
+                m.id,
+                m.state.as_str(),
+                since(f, m.state_ms),
+                m.evidence.lines().next().unwrap_or_default(),
+                r.id
+            ),
+            None => format!(
+                "approved at {} and no landing was ever opened for it. `/queue rm {}` takes the \
+                 row out of the queue.",
+                short_sha(r.reviewed_sha.as_deref().unwrap_or(&r.head_sha)),
+                r.id
+            ),
+        },
         ReviewState::CannotDecide => format!(
             "the reviewer asked for a person{}. The operator decides: `/queue approve {}` or \
              `/queue veto {} WHY`.",
@@ -422,10 +442,7 @@ fn next(f: &Facts) -> String {
         }
     );
     let now = if !f.served()
-        && (f
-            .reviews
-            .iter()
-            .any(|r| parked(r.state) && r.state.is_open())
+        && (f.reviews.iter().any(|r| r.state.is_open())
             || f.merges.iter().any(|m| m.state.is_open()))
     {
         "nothing: no daemon holds the lease. Starting `letibot` in this repository takes it; a \

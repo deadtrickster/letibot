@@ -258,9 +258,12 @@ const TAIL_STILL_MS: u64 = 10 * 60 * 1000;
 
 /// The states rows are counted in, in the queue's own order - the flow, not the alphabet: what waits
 /// what is running, what is parked on a person.
-const FLOW: [&str; 10] = [
+const FLOW: [&str; 11] = [
     "waiting",
     "reviewing",
+    // In this list only when a person has to move it: a row that is still being landed is the
+    // day's success and counted as `approved today` (`count_word` says which is which).
+    "approved",
     "queued",
     "gating",
     "blocked",
@@ -272,10 +275,24 @@ const FLOW: [&str; 10] = [
 ];
 
 /// A review row somebody still has to deal with - the queue's business (open) or a person's (a verdict
-/// that needs a decision). `pub(super)` for `mergequeue::stuck`, which counts the half of it that is
-/// nobody's: one rule, so the census's numbers are a sub-line of `status`'s.
+/// that needs a decision, or an `approved` row nothing is landing). `pub(super)` for
+/// `mergequeue::stuck`, which counts the half of it that is nobody's: one rule, so the census's
+/// numbers are a sub-line of `status`'s.
 pub(super) fn parked(r: ReviewState) -> bool {
     r.is_open() || matches!(r, ReviewState::Rejected | ReviewState::CannotDecide)
+}
+
+/// [`parked`] for a row a status can name: an `approved` row is somebody's business exactly while
+/// nothing is landing it ([`super::stranded`]), which is a fact about its landings and not about its
+/// state - so the predicate that decides what a status prints takes them both.
+pub(super) fn on_somebody(r: &ReviewRow, merges: &[MergeRow]) -> bool {
+    parked(r.state) || super::stranded(r, merges)
+}
+
+/// The landing a line about `r` should name: the one in line while something is, and otherwise the
+/// newest it had - what a row that is approved and landing nothing did last.
+pub(super) fn landing_of<'a>(r: &ReviewRow, merges: &'a [MergeRow]) -> Option<&'a MergeRow> {
+    super::landing_in_line(merges, &r.id).or_else(|| super::newest_landing(merges, &r.id))
 }
 
 /// A landing row somebody still has to deal with, the same rule one queue over.
@@ -459,7 +476,7 @@ fn every(store: &Store) -> Result<String, String> {
         let open = states_of(
             reviews
                 .iter()
-                .filter(|r| r.repository == *repo && parked(r.state))
+                .filter(|r| r.repository == *repo && on_somebody(r, &merges))
                 .map(|r| r.state.as_str())
                 .chain(
                     merges
@@ -512,7 +529,8 @@ fn bounded(store: &Store, repo: &str) -> Result<String, String> {
     let today = midnight_ms(now_ms());
     let approved = reviews
         .iter()
-        .filter(|r| r.state == ReviewState::Approved && r.state_ms >= today)
+        .filter(|r| r.state == ReviewState::Approved && !super::stranded(r, &merges))
+        .filter(|r| r.state_ms >= today)
         .count();
     let landed = merges
         .iter()
@@ -530,7 +548,7 @@ fn bounded(store: &Store, repo: &str) -> Result<String, String> {
         counted(
             reviews
                 .iter()
-                .filter(|r| parked(r.state))
+                .filter(|r| on_somebody(r, &merges))
                 .map(|r| r.state.as_str()),
             approved,
             "approved"
@@ -616,19 +634,21 @@ pub fn status(store: &Store, repository: Option<&str>) -> Result<String, String>
     let gate_seen = gate.as_ref().map(|(g, machine)| (g, machine.as_str()));
     let mut out = targets(&healths, None, gate_seen);
     let reviews = store.review_rows(None).map_err(|e| e.to_string())?;
+    // Read before the rows are chosen: whether an `approved` row is one of them is a fact about its
+    // landings, and a row that is approved with nothing landing it is exactly what must be printed.
+    let merges = store.merge_rows(None).map_err(|e| e.to_string())?;
     let open_reviews: Vec<&ReviewRow> = reviews
         .iter()
-        .filter(|r| here(&r.repository) && parked(r.state))
+        .filter(|r| here(&r.repository) && on_somebody(r, &merges))
         .collect();
     out.push_str(&format!(
         "review queue: {} open or parked\n",
         how_many(open_reviews.len(), "row", "rows")
     ));
     for r in open_reviews {
-        out.push_str(&review_line(r, None));
+        out.push_str(&review_line(r, None, landing_of(r, &merges)));
         out.push('\n');
     }
-    let merges = store.merge_rows(None).map_err(|e| e.to_string())?;
     let open_merges: Vec<&MergeRow> = merges
         .iter()
         .filter(|m| here(&m.repository) && parked_merge(m.state))
@@ -873,15 +893,16 @@ fn first_rows(
     gate: Option<(&LiveGate, &str)>,
 ) -> (Vec<String>, usize) {
     let mut lines: Vec<((u8, usize, u64), String)> = Vec::new();
-    for r in reviews.iter().filter(|r| parked(r.state)) {
+    for r in reviews.iter().filter(|r| on_somebody(r, merges)) {
         let band = match r.state {
             ReviewState::Rejected | ReviewState::CannotDecide | ReviewState::Blocked => 0,
+            ReviewState::Approved => 0,
             ReviewState::Reviewing => 1,
             _ => 2,
         };
         lines.push((
             (band, r.priority.rank(), r.state_ms),
-            review_line(r, Some(SHOWN_EVIDENCE)),
+            review_line(r, Some(SHOWN_EVIDENCE), landing_of(r, merges)),
         ));
     }
     for m in merges.iter().filter(|m| parked_merge(m.state)) {
@@ -951,24 +972,66 @@ fn judged_by(verdict_by: Option<&str>) -> String {
 
 /// One review row as one line - the id, what state it is in and who put it there, the branch and
 /// the target, and what the queue said. `cap` is the bounded answer's limit on the row's own words.
-fn review_line(r: &ReviewRow, cap: Option<usize>) -> String {
+///
+/// `landing` is the row's landing, and it is what an APPROVED row has to say: `approved` on its own
+/// reads *waiting to land*, which is a lie for a row nothing is landing, and that row was invisible
+/// here while the operator could not clear it by any door.
+fn review_line(r: &ReviewRow, cap: Option<usize>, landing: Option<&MergeRow>) -> String {
+    // An `approved` row says what its landing did, because the state word alone says the opposite:
+    // `plain_state` reads `approved` as *waiting to land*, and this one is waiting for nothing.
+    let clause = match (r.state, landing) {
+        (ReviewState::Approved, Some(m)) => format!(
+            ", and nothing is landing it: its landing `{}` {}",
+            m.id,
+            landing_did(m)
+        ),
+        (ReviewState::Approved, None) => {
+            ", and nothing is landing it: no landing was ever opened for it".to_string()
+        }
+        _ => String::new(),
+    };
+    let word = match r.state {
+        ReviewState::Approved => "approved".to_string(),
+        other => plain_state(other.as_str()),
+    };
+    let said = if r.failure.is_empty() {
+        &r.evidence
+    } else {
+        &r.failure
+    };
+    let why = match landing.filter(|_| r.state == ReviewState::Approved) {
+        Some(m) => format!(
+            "{said} — the landing: {}",
+            m.evidence.lines().next().unwrap_or_default()
+        ),
+        None => said.clone(),
+    };
     format!(
-        "  `{}` {}{} `{}` → `{}` at {}: {}",
+        "  `{}` {}{}{} `{}` → `{}` at {}: {}",
         r.id,
-        plain_state(r.state.as_str()),
+        word,
         judged_by(r.verdict_by.as_deref()),
+        clause,
         r.branch,
         r.target,
         short_sha(&r.head_sha),
-        shorten(
-            if r.failure.is_empty() {
-                &r.evidence
-            } else {
-                &r.failure
-            },
-            cap
-        )
+        shorten(&why, cap)
     )
+}
+
+/// What a landing did, as a clause after its id - `was withdrawn`, not `withdrawn`: the sentence is
+/// *its landing `m-x` was withdrawn*, and a state word on its own reads as the review's.
+fn landing_did(m: &MergeRow) -> String {
+    match m.state {
+        MergeState::Withdrawn => "was withdrawn".to_string(),
+        MergeState::Failed => "failed its gate".to_string(),
+        MergeState::TimedOut => "ran past its gate's deadline".to_string(),
+        MergeState::Conflict => "conflicted on the target".to_string(),
+        MergeState::Moved => "was replaced by a newer one".to_string(),
+        MergeState::Landed => "landed".to_string(),
+        MergeState::LandedLocal => "landed locally and was not pushed".to_string(),
+        other => plain_state(other.as_str()),
+    }
 }
 
 /// One landing row as one line, the same shape one queue over.
@@ -1026,9 +1089,12 @@ pub(super) fn states_of(states: impl Iterator<Item = &'static str>) -> Vec<Strin
 }
 
 /// A state as a COUNT on a summary line, where a row says the whole sentence: `1 timed out` beside
-/// `the gate timed out`, and never the store's `timed_out` or a bare `cannot_decide`.
+/// `the gate timed out`, and never the store's `timed_out` or a bare `cannot_decide`. `approved` is
+/// in a state list only when a person has to move it, so the count says which kind of approved it
+/// is - the rows that are still landing are the day's successes and counted separately.
 fn count_word(state: &str) -> String {
     match state {
+        "approved" => "approved, not landing".to_string(),
         "cannot_decide" => "undecided".to_string(),
         "rejected" => "refused".to_string(),
         "conflict" => "in conflict".to_string(),
@@ -2056,5 +2122,105 @@ mod tests {
             assert!(!said.contains(placeholder), "{said}");
             assert!(!full.contains(placeholder), "{full}");
         }
+    }
+
+    /// The row that started this: approved, its landing withdrawn, the bookkeeping otherwise clean. It
+    /// was not in EITHER queue of a `status` - `parked` asks only the state - so a person reading the
+    /// queue saw nothing at all while every door refused the row.
+    #[test]
+    fn an_approved_row_nothing_is_landing_is_printed_with_what_its_landing_did() {
+        let dir = TempDir::new("desk-stranded");
+        let mine = a_repo(&dir.0, "mine", None);
+        let db = dir.0.join("sessions.db");
+        let store = Store::open(&db).unwrap();
+        a_review(&store, &mine, "r-stranded", "put up by a child", 10);
+        assert!(
+            store
+                .approve_review(
+                    "r-stranded",
+                    &letibot_tokencore::store::Approval {
+                        expect: ReviewState::Waiting,
+                        expect_owner: None,
+                        reviewed_sha: "ec3cb01e8a6f4d2c9b1a".into(),
+                        by: "reviewer:sub-1".into(),
+                        reasons: vec!["fine".into()],
+                        files: vec![],
+                        commands: vec![],
+                        why: "accepted".into(),
+                        merge_id: "m-stranded".into(),
+                    },
+                    11,
+                )
+                .unwrap()
+        );
+        assert!(
+            store
+                .move_merge(
+                    "m-stranded",
+                    MergeState::Queued,
+                    MergeState::Withdrawn,
+                    &letibot_tokencore::store::Move::new(
+                        "operator:s-op",
+                        "withdrawn by the operator; the branch and its worktree stay"
+                    ),
+                    12,
+                )
+                .unwrap()
+        );
+
+        let said = status(&store, Some(&mine)).unwrap();
+        let row = said
+            .lines()
+            .find(|l| l.contains("`r-stranded`"))
+            .unwrap_or_else(|| panic!("the stranded row: {said}"));
+        assert!(
+            row.starts_with(
+                "  `r-stranded` approved by sub-1, and nothing is landing it: its landing \
+                 `m-stranded` was withdrawn"
+            ),
+            "{row}"
+        );
+        assert!(row.contains("`feat/r-stranded` → `main`"), "{row}");
+        assert!(
+            row.ends_with(
+                "accepted — the landing: withdrawn by the operator; the branch and its \
+                           worktree stay"
+            ),
+            "the row's own words and the landing's: {row}"
+        );
+        // It is a ROW a person has to move, so the queue counts it as one and says which kind.
+        let count = said
+            .lines()
+            .find(|l| l.starts_with("review queue: "))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert_eq!(count, "review queue: 1 row open or parked", "{said}");
+        // …and the merge queue holds nothing: a withdrawn landing is history.
+        assert!(
+            said.contains("merge queue: 0 rows open or parked"),
+            "{said}"
+        );
+
+        // `repository: "<name>"` is the shape that adds the why block, and it names the landing
+        // that ended and the door that takes the row out.
+        let named = a_desk(&db, &dir.0.join("mine"))
+            .status(false, Some(&mine))
+            .unwrap();
+        assert!(
+            named.contains("`m-stranded` withdrawn since")
+                && named.contains("`/queue rm r-stranded`"),
+            "{named}"
+        );
+
+        // The bounded default prints it too, and the count line there says how many are not landing.
+        let desk = a_desk(&db, &dir.0.join("mine"));
+        let bounded = desk.status(false, None).unwrap();
+        assert!(
+            bounded.contains("`r-stranded` approved by sub-1, and nothing is landing it"),
+            "{bounded}"
+        );
+        assert!(
+            bounded.contains("review queue: 1 approved, not landing"),
+            "{bounded}"
+        );
     }
 }
