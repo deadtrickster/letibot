@@ -3774,6 +3774,77 @@ fn a_hold_with_nothing_below_draws_no_band_under_it() {
     );
 }
 
+/// A hold is a place in a conversation that goes on below it, and one the pane holds whole has none:
+/// the step moved nothing and left a banner offering `↑↓ pgup/pgdn` over a screen that could not move,
+/// which is the operator's *scrolling does not work*. A taller conversation still holds and still moves.
+#[test]
+fn a_hold_is_taken_only_where_there_is_something_to_scroll() {
+    // The operator's screen: four rows of conversation in a 24-row pane.
+    let mut short = app();
+    short.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    rows(&mut short, 0, 2);
+    short.screen(100, 30);
+    for k in [Key::WheelUp, Key::Up, Key::PageUp] {
+        short.key(k.clone());
+        assert!(
+            short.following(),
+            "{k:?} entered a hold over a conversation with no line below it"
+        );
+        assert_eq!(
+            (short.scroll, short.view_top),
+            (0, 0),
+            "{k:?} moved a view with nowhere to move"
+        );
+        // Up may yet be the composer's - its own history is not the transcript's business - so what is
+        // asked of the frame is only that no banner was drawn over it.
+        assert!(
+            !short
+                .screen(100, 30)
+                .iter()
+                .any(|l| l.contains("holding your place")),
+            "{k:?} drew a hold banner over a view that cannot move"
+        );
+    }
+
+    // Taller than the pane: the hold is a hold, the banner stays up, and each key moves the offset.
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    rows(&mut a, 0, 40);
+    a.screen(100, 30);
+    // Parked the way a wheel parks: from a held view the arrows are the transcript's, where at the tail
+    // the first Up is the composer's own line history.
+    a.key(Key::WheelUp);
+    assert!(!a.following(), "the wheel parked the reader");
+    for (k, further_up) in [(Key::Up, true), (Key::PageUp, true), (Key::PageDown, false)] {
+        let top = a.view_top;
+        a.key(k.clone());
+        let screen = a.screen(100, 30);
+        assert!(!a.following(), "{k:?} left the held view");
+        assert!(
+            screen.iter().any(|l| l.contains("holding your place")),
+            "{k:?} took the banner off a held view: {screen:#?}"
+        );
+        assert_eq!(
+            a.view_top < top,
+            further_up,
+            "{k:?} moved the view from {top} to {}: {}",
+            a.view_top,
+            if further_up { "up" } else { "down" }
+        );
+    }
+    // And down past the last row is the tail again, which is the banner's own promise.
+    a.key(Key::Down);
+    assert!(a.following(), "↓ did not return the reader to the stream");
+}
+
 /// A hold a selection took ends when the reader acts elsewhere - it was the selection's, so
 /// that the text under it stayed put while it was made; a wheel afterwards is the reader moving
 /// on, and leaves the view moving and following as it did before the drag.

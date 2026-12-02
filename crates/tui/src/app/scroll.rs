@@ -1400,6 +1400,18 @@ impl App {
     /// nowhere else. Reaching the bottom returns the reader to following, which is an act they took, while
     /// arriving content never does.
     pub(crate) fn hold(&mut self, delta: isize) {
+        // A conversation the pane holds whole has no place to hold: the step moves nothing, and the
+        // anchor it left drew a banner promising `↑↓ pgup/pgdn` over a view that cannot move. What is
+        // below, or not yet drawn, is not in `body_len` - so the floor, the ceiling and the room ask.
+        if delta < 0
+            && self.view_room > 0
+            && self.hist_floor == 0
+            && self.hist_ceiling.is_none()
+            && self.items_below == 0
+            && self.body_len <= self.view_room
+        {
+            return;
+        }
         // The row being held must be drawable before the hold can move off it - or the
         // step is spent on a span table an arriving row just wiped, which is the pin this
         // answers. See [`App::render_held`].
