@@ -1,10 +1,10 @@
 //! The conversation's foot: between two frames a row moves only when content is appended.
 //!
-//! This is [`App::body_window`]'s stated invariant, and why each source below has a test here: a
-//! tool call being written, a live card opening, a run marker appearing, a notice landing
-//! mid-history, and a row re-wrapping all moved rows that content had already put on the screen.
-//! Each fix is one of two things - the row RESERVES its final height when it is first drawn, or it
-//! is drawn only at a SETTLE POINT - and each test says which it is.
+//! This is [`App::body_window`]'s stated invariant, and why each source below has a test here.
+//! Two of them were drawn as rows of their own and had to move: a tool call being written (now a
+//! segment of the status row) and the run marker (now the row the reply's air was on). Three are
+//! pinned as they are: a live card, an edit's diff preview and a warning - each already enters once,
+//! at a settle point, and the replay is what says so. The rest of the file is the instrument.
 //!
 //! The instrument is the replay: a recorded streaming turn, applied one event at a time with a
 //! frame drawn after each, and three positions read off every frame - the body's height, every
