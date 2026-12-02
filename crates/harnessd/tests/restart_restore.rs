@@ -252,6 +252,9 @@ fn old_daemon_beating(store: &Store) {
 struct Stub {
     endpoint: Endpoint,
     gate: Arc<(Mutex<(usize, usize)>, Condvar)>,
+    /// Set by [`Stub::hang_up`]: a held request is answered by closing the connection, with no
+    /// response at all - the shape a daemon's stop makes of an in-flight call.
+    hangup: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Stub {
@@ -269,6 +272,8 @@ impl Stub {
         // (arrived, released)
         let gate = Arc::new((Mutex::new((0usize, 0usize)), Condvar::new()));
         let g = gate.clone();
+        let hangup = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hung = hangup.clone();
         std::thread::spawn(move || {
             while let Ok((stream, _)) = listener.accept() {
                 let (line, _) = read_request(stream.try_clone().unwrap());
@@ -279,6 +284,7 @@ impl Stub {
                 let body = body.clone();
                 let g = g.clone();
                 let held = held.clone();
+                let hung = hung.clone();
                 std::thread::spawn(move || {
                     let (lock, cv) = &*g;
                     let mut st = lock.lock().unwrap();
@@ -289,6 +295,12 @@ impl Stub {
                         st = cv.wait(st).unwrap();
                     }
                     drop(st);
+                    // No response at all, not a short one: the client's read fails and the turn
+                    // ends as an error rather than as the partial answer an interrupt gives.
+                    if hung.load(std::sync::atomic::Ordering::SeqCst) {
+                        drop(stream);
+                        return;
+                    }
                     let _ = write_body(stream, &body);
                 });
             }
@@ -296,6 +308,7 @@ impl Stub {
         Stub {
             endpoint: Endpoint::new(addr.ip().to_string(), addr.port()),
             gate,
+            hangup,
         }
     }
 
@@ -307,6 +320,12 @@ impl Stub {
         let (lock, cv) = &*self.gate;
         lock.lock().unwrap().1 = usize::MAX;
         cv.notify_all();
+    }
+
+    /// Every held request from here on is hung up instead of answered.
+    fn hang_up(&self) {
+        self.hangup.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.release();
     }
 }
 
@@ -568,6 +587,172 @@ fn a_child_running_when_the_daemon_stopped_resumes_and_its_answer_reaches_the_pa
     wait_until("the delivery to be recorded", || {
         store.subagent_run(&handle).unwrap().unwrap().delivered
     });
+    two.stop(None);
+}
+
+/// `git` in `dir`, its answer trimmed - for the assertions that read a tree rather than change it.
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = letibot_tools::testing::git(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A child stopped mid-turn keeps a worktree that holds NOTHING: no commit over the base it was
+/// cut from, and a clean tree - which is the whole of what a child still reading has. The stop is
+/// the daemon's ending and not the child's: its row stays `running` and the next daemon resumes it
+/// INTO that tree, so a stop that reaped the empty tree left the child to be abandoned by its own
+/// record, as *its worktree is gone*, by the daemon that replaced it.
+#[test]
+fn a_stopped_childs_fresh_worktree_survives_the_stop_and_is_resumed_into() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let Some(_) = room::room_for("eighteen daemons and their children in parallel", 1024) else {
+        return;
+    };
+    let dir = Scratch::new("restart-fresh-tree");
+    let parts = parts_for(&config(
+        &dir.repo(),
+        &dir.store(),
+        Endpoint::new("127.0.0.1", 1),
+    ));
+    // The child's first turn is held at the model, and the stop hangs the connection up: the turn
+    // ends as an ERROR, which is the door a stop can reach when the call is in flight.
+    let stub = Stub::new(plain(&parts.vocab, ANSWER), 1);
+    let cfg = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
+    let one = a_daemon(&parts, &cfg);
+    let life = Lifeline::start(cfg.store.clone(), one.registry.clone());
+    let started = one.call(
+        "task_start",
+        serde_json::json!({"prompt": "read the tree and say what it does", "slug": "fresh-tree"}),
+    );
+    let handle = match &started.outcome {
+        letibot_transcript::ToolOutcome::Backgrounded { handle, .. } => handle.clone(),
+        other => panic!(
+            "task_start did not start a child: {other:?} {}",
+            started.payload
+        ),
+    };
+    wait_until("the child's first turn to reach the model", || {
+        stub.arrived() >= 1
+    });
+    let store = Store::open(&dir.store()).unwrap();
+    let recorded = store
+        .subagent_run(&handle)
+        .unwrap()
+        .expect("the child is recorded");
+    let placement = RecordedSpec::from_json(&recorded.spec_json)
+        .unwrap()
+        .worktree
+        .expect("the worktree is recorded");
+    let worktree = PathBuf::from(&placement.path);
+    assert!(worktree.is_dir(), "{}", placement.path);
+    // The tree holds nothing at all: not one commit over the base it was cut from, and clean.
+    assert_eq!(
+        git_in(&worktree, &["status", "--porcelain"]),
+        "",
+        "a child reading has written nothing yet"
+    );
+    assert_eq!(
+        git_in(
+            &worktree,
+            &[
+                "rev-list",
+                "--count",
+                &format!("{}..HEAD", placement.base_sha)
+            ]
+        ),
+        "0",
+        "the child has committed nothing"
+    );
+
+    // `cli.rs`'s order - the registry first, then the children - with the in-flight call failing
+    // between them, which is when a stop reaches a child that is mid-turn. The daemon goes by
+    // value, as `Daemon::stop` takes it: the next daemon cannot open the same session while this
+    // one holds its writer claim.
+    let old_instance = one.registry.instance().to_string();
+    one.registry.close();
+    stub.hang_up();
+    let _ = one.parent.stop_children();
+    assert!(
+        one.parent.wait_for_children(PATIENCE),
+        "a child thread outlived its daemon's stop"
+    );
+    life.stopped();
+    drop(one);
+
+    // The tree, its branch, and the row the next daemon reads: all three must survive a stop.
+    assert!(
+        worktree.is_dir(),
+        "the daemon's orderly stop removed a running child's worktree {}",
+        placement.path
+    );
+    assert_eq!(
+        git_in(
+            &dir.repo(),
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/heads/{}", placement.branch)
+            ]
+        )
+        .len(),
+        40,
+        "the branch `{}` goes only when the child's own session ends",
+        placement.branch
+    );
+    let after_stop = store.subagent_run(&handle).unwrap().unwrap();
+    assert_eq!(
+        after_stop.state, "running",
+        "an orderly stop must leave the child to be resumed: {after_stop:?}"
+    );
+
+    // --- daemon two: the same store, a new registry, and the child resumed into that tree ---
+    let stub2 = Stub::new(plain(&parts.vocab, ANSWER), 0);
+    let cfg2 = config(&dir.repo(), &dir.store(), stub2.endpoint.clone());
+    let mut two = a_daemon(&parts, &cfg2);
+    let notice = two
+        .parent
+        .restore_after_restart()
+        .expect("the parent had a child to bring back");
+    assert!(
+        !notice.contains("is gone"),
+        "the child was abandoned because its worktree went with the stop: {notice}"
+    );
+    assert!(
+        notice.contains(&format!("subagent `fresh-tree · {handle}`"))
+            && notice.contains("resumed."),
+        "{notice}"
+    );
+    wait_until("the resumed child to be in the new registry", || {
+        two.registry.get(&handle).is_some()
+    });
+    assert_eq!(
+        store
+            .session(&handle)
+            .unwrap()
+            .expect("the child's session row")
+            .workspace_root,
+        placement.path,
+        "the resumed child works in the worktree it was started in"
+    );
+    assert!(worktree.is_dir(), "the resumed child's worktree is there");
+    assert!(
+        store
+            .life(&old_instance)
+            .unwrap()
+            .unwrap()
+            .stopped_ms
+            .is_some(),
+        "the old daemon's life row says it stopped"
+    );
     two.stop(None);
 }
 

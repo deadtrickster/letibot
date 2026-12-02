@@ -555,6 +555,63 @@ fn a_failed_childs_empty_tree_is_retired_and_one_with_work_is_kept() {
     ));
 }
 
+/// The same empty tree, and a daemon that is stopping: it stays. A stop is the daemon's ending and
+/// not the child's - its row keeps saying `running` and the next daemon resumes it INTO this tree -
+/// so an empty tree at that moment is a child that has not written anything yet, not debris. The
+/// other half of the rule is above: a child that ended on its own still has its empty tree retired.
+#[test]
+fn a_daemon_that_is_stopping_does_not_retire_a_running_childs_empty_tree() {
+    let Some(fx) = Fixture::new("reap-empty-stopping") else {
+        return;
+    };
+    let (root, base_sha, _branches) = repo_with_children(fx.dir.path(), &[]);
+    let reading = root.join("worktrees").join("still-reading");
+    let branch = "agent/still-reading".to_string();
+    git(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            reading.to_str().expect("a utf-8 temp path"),
+            "-b",
+            &branch,
+            "main",
+        ],
+    );
+    let placed: Vec<PlacedChild> = [PlacedChild::of(
+        "s-parent-sub-1",
+        "reading the tree",
+        &WorktreePlacement {
+            path: reading.display().to_string(),
+            branch: branch.clone(),
+            base_sha,
+            main_tree: false,
+        },
+    )]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert_eq!(
+        placed.len(),
+        1,
+        "the fixture records the child: with no placed child the retire is a no-op and this test \
+         would pass for the wrong reason"
+    );
+    let runner = fx.runner(placed);
+    // The orderly stop, before the child's turn winds down.
+    fx.registry.close();
+    runner.retire_an_empty_tree("s-parent-sub-1");
+    assert!(
+        reading.exists(),
+        "a stop removed the worktree the next daemon resumes this child into"
+    );
+    assert!(
+        git_ok(&root, &["rev-parse", "--verify", "--quiet", &branch]),
+        "and the branch stays with it: the child's own session ends its branch, not the daemon's stop"
+    );
+}
+
 /// A branch with nothing on it is refused by name, and leaves no row: a child in a VM commits inside the VM's copy and
 /// one whose work was never committed leaves the branch where it started, and reading the head with a default made
 /// either a review row whose `head_sha` was the base.

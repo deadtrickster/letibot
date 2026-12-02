@@ -4356,6 +4356,13 @@ impl HarnessTaskRunner {
     /// A tree with nothing in it is nobody's deliverable: a child that ended without answering leaves a worktree nothing reaps.
     /// [`git::retire_if_empty`] is the rule: a commit over base or a dirty tree is kept, only the empty clean tree goes.
     pub(crate) fn retire_an_empty_tree(&self, handle: &str) {
+        // A stop during an orderly shutdown is the daemon's ending and not the child's: its row
+        // stays `running` and the next daemon resumes it INTO this tree (see `subagent_record`'s
+        // `settled`), so an empty tree here is the one a resumed child has not written into yet.
+        // The same rule `finish_child_thread` keeps for a failed child.
+        if self.registry.is_stopping() {
+            return;
+        }
         let Some(child) = self
             .placed
             .lock()
@@ -5117,8 +5124,19 @@ impl HarnessTaskRunner {
                 // The tree goes first: a survivor handed to the parent keeps its directory, which the following reap removes.
                 let mut why = said_failure(&e);
                 let heir = self.heir();
+                // The daemon's own stop is what ended this turn, not the child: its row stays
+                // `running` and the next daemon resumes it into this tree, so the tree is not
+                // debris. `retire_an_empty_tree` keeps the same rule (`finish_child_thread` is
+                // where it was first written).
+                let stopped = self.registry.is_stopping();
                 let said = a_failed_childs_ending(
-                    || deliverable::reap_failed(the_deliverable.as_ref()),
+                    || {
+                        if stopped {
+                            Ok(())
+                        } else {
+                            deliverable::reap_failed(the_deliverable.as_ref())
+                        }
+                    },
                     || {
                         // Only a host child's leftovers can outlive it; a VM's die with the VM.
                         (placement == Placement::Host)
