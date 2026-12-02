@@ -2143,3 +2143,135 @@ fn a_limit_wait_and_the_review_that_follows_are_told_once_each() {
         "said ONCE - the key is the transition, not its words"
     );
 }
+
+/// The day this door reads is the STORE's bound, not a filter over the whole table: a branch whose
+/// last move is older than the day is not read at all, and a landing that moves today is its
+/// author's news even though the approval it was born of is two days old - the age read there is
+/// the merge row's own, and its author is a point read of the review row.
+#[test]
+fn the_day_is_the_stores_bound_and_a_landing_today_keeps_its_author() {
+    let Some(f) = Fixture::new("lifecycle-day") else {
+        return;
+    };
+    let now = crate::mergequeue::gate::now_ms();
+    let day: u64 = 24 * 60 * 60 * 1000;
+    let two_days_ago = now - 2 * day;
+    let s = f.store();
+    let enqueue = |id: &str, branch: &str, at: u64| {
+        s.enqueue_review(
+            &NewReview {
+                id: id.into(),
+                repository: "/the/repository".into(),
+                target: "main".into(),
+                kind: ReviewKind::Branch,
+                session_id: "s-parent".into(),
+                branch: branch.into(),
+                worktree: None,
+                base_sha: "base".into(),
+                head_sha: "head".into(),
+                brief: "the ask".into(),
+                priority: MergePriority::Subagent,
+                fixes: None,
+                evidence: String::new(),
+            },
+            "test",
+            at,
+        )
+        .unwrap();
+    };
+    let reviewing = Move::new("queue", "claimed for review at head by test");
+    // A branch whose whole life is older than the day.
+    enqueue("r-stale", "agent/stale", two_days_ago);
+    assert!(
+        s.move_review(
+            "r-stale",
+            ReviewState::Waiting,
+            ReviewState::Reviewing,
+            &reviewing,
+            two_days_ago + 1,
+        )
+        .unwrap()
+    );
+    // A branch approved two days ago whose LANDING moves today.
+    enqueue("r-landed", "agent/landed", two_days_ago);
+    assert!(
+        s.move_review(
+            "r-landed",
+            ReviewState::Waiting,
+            ReviewState::Reviewing,
+            &reviewing,
+            two_days_ago + 1,
+        )
+        .unwrap()
+    );
+    assert!(
+        s.approve_review(
+            "r-landed",
+            &Approval {
+                expect: ReviewState::Reviewing,
+                expect_owner: None,
+                reviewed_sha: "head".into(),
+                by: "reviewer:sub-1".into(),
+                reasons: vec![],
+                files: vec![],
+                commands: vec![],
+                why: "accepted".into(),
+                merge_id: "m-landed".into(),
+            },
+            two_days_ago + 2,
+        )
+        .unwrap()
+    );
+    assert!(
+        s.move_merge(
+            "m-landed",
+            MergeState::Queued,
+            MergeState::Gating,
+            &Move::new("queue", "the gate is running"),
+            now - 1000,
+        )
+        .unwrap()
+    );
+    let mut sessions = Sessions::open_first(&f.parts, f.cfg.clone(), f.registry.clone())
+        .expect("the session opens");
+    let project = sessions.held("s-parent").expect("the project's session");
+    let said = project.review_lifecycle_notices();
+    assert_eq!(
+        said.len(),
+        1,
+        "today's move of the landing, and nothing of the branch that closed two days ago: {said:#?}"
+    );
+    assert!(
+        said[0].contains("the gate is running `agent/landed`"),
+        "{}",
+        said[0]
+    );
+}
+
+/// The door asks the store for a DAY. Nothing deletes a queue row, so the unbounded reading is the
+/// whole of the box's history on every wake of every session - and the two shapes answer the same
+/// rows, so no store can tell them apart. This reads the source at compile time, and the guard
+/// below fails loudly if the door moved rather than passing on an empty slice.
+#[test]
+fn the_lifecycle_door_asks_the_store_for_a_day() {
+    let src = include_str!("queue.rs");
+    let start = src
+        .find("pub fn review_lifecycle_notices(&mut self)")
+        .expect("the lifecycle door - it moved, and this census is blind until it is found");
+    let rest = &src[start + 1..];
+    let end = rest.find("\n    pub fn ").unwrap_or(rest.len());
+    let body = &rest[..end];
+    assert!(
+        body.contains("now_ms().saturating_sub(day_ms)"),
+        "the door still reads a day at all: {body}"
+    );
+    for asked in ["review_rows_since(since)", "merge_rows_since(since)"] {
+        assert!(body.contains(asked), "the door must ask `{asked}`: {body}");
+    }
+    for whole in ["review_rows(None)", "merge_rows(None)"] {
+        assert!(
+            !body.contains(whole),
+            "`{whole}` is every row the box ever wrote: {body}"
+        );
+    }
+}

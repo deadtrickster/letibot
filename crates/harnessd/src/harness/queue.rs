@@ -594,11 +594,10 @@ impl Harness {
             crate::mergequeue::root_session(store, session) == me
         };
         let mut out = Vec::new();
-        let reviews = store.review_rows(None).unwrap_or_default();
-        for r in reviews
-            .iter()
-            .filter(|r| r.updated_ms >= since && mine(store, &r.session_id))
-        {
+        // The day is the QUERY's bound, not a filter over the whole table: nothing deletes a queue
+        // row, so the unbounded reading is the whole of the box's history on every wake.
+        let reviews = store.review_rows_since(since).unwrap_or_default();
+        for r in reviews.iter().filter(|r| mine(store, &r.session_id)) {
             lifecycle_moves(
                 &mut self.gate_told,
                 store,
@@ -614,19 +613,15 @@ impl Harness {
         }
         // A merge row names no session of its own - the review row that became it does - so whose
         // branch it is is answered through that row, and a row whose review is gone is nobody's.
-        let author = |m: &letibot_tokencore::store::MergeRow| {
-            reviews
-                .iter()
-                .find(|r| r.id == m.review_id)
-                .map(|r| r.session_id.clone())
-        };
-        for m in store.merge_rows(None).unwrap_or_default() {
-            if m.updated_ms < since {
-                continue;
-            }
-            match author(&m) {
-                Some(s) if mine(store, &s) => {}
+        // Its age is the MERGE's: a branch approved days ago still lands today, so the author is a
+        // point read and not a lookup in the day's reviews.
+        for m in store.merge_rows_since(since).unwrap_or_default() {
+            let author = match store.review_row(&m.review_id) {
+                Ok(Some(r)) => r.session_id,
                 _ => continue,
+            };
+            if !mine(store, &author) {
+                continue;
             }
             lifecycle_moves(
                 &mut self.gate_told,

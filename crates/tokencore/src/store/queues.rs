@@ -968,6 +968,22 @@ impl Store {
         rows.into_iter().collect()
     }
 
+    /// The review rows whose `updated_ms` is at or after `since_ms` - [`Self::review_rows`] bounded
+    /// by AGE, for the reader that wants only the recent life of a row. Every move touches
+    /// `updated_ms`, so it is the age a lifecycle reader means; a row nothing has touched since the
+    /// bound is a row whose whole history is older than the day being read.
+    pub fn review_rows_since(&self, since_ms: u64) -> Result<Vec<ReviewRow>> {
+        let sql = format!(
+            "SELECT {REVIEW_COLUMNS} FROM review_queue WHERE updated_ms >= ?1 ORDER BY created_ms, id"
+        );
+        let conn = self.conn();
+        let mut st = conn.prepare(&sql)?;
+        let rows: Vec<Result<ReviewRow>> = st
+            .query_map(params![since_ms as i64], review_from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.into_iter().collect()
+    }
+
     pub fn review_row(&self, id: &str) -> Result<Option<ReviewRow>> {
         let sql = format!("SELECT {REVIEW_COLUMNS} FROM review_queue WHERE id = ?1");
         let row = self
@@ -1169,6 +1185,20 @@ impl Store {
                 .query_map([], merge_from_row)?
                 .collect::<rusqlite::Result<_>>()?,
         };
+        rows.into_iter().collect()
+    }
+
+    /// [`Self::merge_rows`] bounded by AGE, on the same fact as [`Self::review_rows_since`]:
+    /// `updated_ms` is the row's newest move.
+    pub fn merge_rows_since(&self, since_ms: u64) -> Result<Vec<MergeRow>> {
+        let sql = format!(
+            "SELECT {MERGE_COLUMNS} FROM merge_queue WHERE updated_ms >= ?1 ORDER BY created_ms, id"
+        );
+        let conn = self.conn();
+        let mut st = conn.prepare(&sql)?;
+        let rows: Vec<Result<MergeRow>> = st
+            .query_map(params![since_ms as i64], merge_from_row)?
+            .collect::<rusqlite::Result<_>>()?;
         rows.into_iter().collect()
     }
 

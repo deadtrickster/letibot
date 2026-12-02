@@ -122,6 +122,100 @@ fn only_the_states_asked_for_are_read_and_an_old_row_never_comes_back() {
     assert_eq!(s.review_rows(None).unwrap().len(), 6);
 }
 
+/// The age a bounded reading means is the row's LAST move: a row born days ago and touched now is
+/// recent, and a row nothing has touched since the bound is not read at all - both queues, because
+/// a wake reads the two the same way.
+#[test]
+fn only_the_rows_touched_inside_the_bound_are_read() {
+    let d = TempDir::new("since");
+    let s = Store::open(&d.db()).unwrap();
+    // A wall clock, so `now - a day` is a real instant rather than a number below the epoch.
+    let day: u64 = 24 * 60 * 60 * 1000;
+    let now: u64 = 2_000_000_000_000;
+    let since = now - day;
+    let old = since - 5 * day;
+    let ids = |rows: Vec<ReviewRow>| -> Vec<String> { rows.into_iter().map(|r| r.id).collect() };
+    assert!(
+        s.enqueue_review(&review("r-old", "/repo"), "test", old)
+            .unwrap()
+    );
+    assert!(
+        s.enqueue_review(&review("r-new", "/repo"), "test", now)
+            .unwrap()
+    );
+    assert_eq!(
+        ids(s.review_rows_since(since).unwrap()),
+        vec!["r-new".to_string()],
+        "the row whose last move is five days before the bound is not read"
+    );
+    // Touched inside the bound, and it is read - the birth is not what its age is.
+    assert!(
+        s.move_review(
+            "r-old",
+            ReviewState::Waiting,
+            ReviewState::Reviewing,
+            &Move::new("d", "on it"),
+            now - 1,
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        ids(s.review_rows_since(since).unwrap()),
+        vec!["r-old".to_string(), "r-new".to_string()],
+        "oldest first, as the whole table is read"
+    );
+    assert_eq!(s.review_rows(None).unwrap().len(), 2, "nothing is deleted");
+
+    // The merge queue's half: a landing born of an approval days ago, and one born now.
+    for (id, merge, at) in [("r-mold", "m-old", old), ("r-mnew", "m-new", now)] {
+        assert!(s.enqueue_review(&review(id, "/repo"), "test", at).unwrap());
+        assert!(
+            s.approve_review(
+                id,
+                &Approval {
+                    expect: ReviewState::Waiting,
+                    expect_owner: None,
+                    reviewed_sha: "head1".into(),
+                    by: "reviewer:g#1".into(),
+                    reasons: vec![],
+                    files: vec![],
+                    commands: vec![],
+                    why: "accepted".into(),
+                    merge_id: merge.into(),
+                },
+                at,
+            )
+            .unwrap()
+        );
+    }
+    let merges: Vec<String> = s
+        .merge_rows_since(since)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(merges, vec!["m-new".to_string()]);
+    assert_eq!(s.merge_rows(None).unwrap().len(), 2);
+    // A landing that moves today is read today, whatever the age of the approval it was born of.
+    assert!(
+        s.move_merge(
+            "m-old",
+            MergeState::Queued,
+            MergeState::Gating,
+            &Move::new("d", "the gate is running it"),
+            now - 2,
+        )
+        .unwrap()
+    );
+    let merges: Vec<String> = s
+        .merge_rows_since(since)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(merges, vec!["m-old".to_string(), "m-new".to_string()]);
+}
+
 /// A move is conditional on the state it expects, and every move that happened is history.
 /// On v23 `put_merge_entry` overwrote the whole row from a snapshot, so a second writer's stale
 /// view silently undid the first's move and no record said either had happened.
