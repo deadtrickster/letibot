@@ -863,18 +863,20 @@ impl Harness {
 
     /// The row a session that MOVED carries: which model is limited, until when, and where the
     /// turns go instead. `None` when nothing is limited or the session is on it.
-    fn limit_row_while_moved(&self) -> Option<String> {
+    pub(crate) fn limit_row_while_moved(&self) -> Option<String> {
+        // Only a session a limit MOVED says so: one the operator put on another model is not
+        // "on X until then", however long the old model stays limited.
         let now = self.limit_now_ms();
         let here = self.model_name();
-        let (model, at) = self
-            .limited
-            .iter()
-            .filter(|(model, at)| **at > now && **model != here)
-            .min_by_key(|(_, at)| **at)?;
+        let back = self.limit_return.as_ref()?;
+        let at = self.limited.get(&back.model).copied().unwrap_or(back.at_ms);
+        if at <= now || back.model == here {
+            return None;
+        }
         Some(switch_words(
-            model,
+            &back.model,
             now,
-            *at,
+            at,
             self.cfg.wait_if_within,
             &here,
         ))
