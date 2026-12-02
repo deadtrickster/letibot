@@ -36,10 +36,11 @@ pub(crate) fn superseded(name: &str) -> String {
 
 /// When a switch the operator asked for takes effect, relative to the turn in flight. One enum
 /// for the daemon's three moments; the line's words are [`crate::slash::ModelsWhen`]'s.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum SwitchWhen {
     /// Where the prompt span closes: `/models X` typed with a name, the card's default, a fallback.
+    #[default]
     TurnEnd,
     /// At the next round boundary: the call in flight and its tool calls finish, and the next call
     /// goes to the new model - the fallback's move, with an operator's ask behind it.
@@ -47,12 +48,6 @@ pub(crate) enum SwitchWhen {
     /// The call in flight is cancelled and the round asked again on the new model, once; what the
     /// turn already produced stays.
     Now,
-}
-
-impl Default for SwitchWhen {
-    fn default() -> Self {
-        Self::TurnEnd
-    }
 }
 
 impl SwitchWhen {
