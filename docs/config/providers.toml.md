@@ -95,7 +95,7 @@ A new door, or a change to a built-in or env door (env-anthropic, env-openai). U
 | `reasoning_required` | bool | false | tool-call messages carry reasoning_content, empty if none was recorded |
 | `tool_schema` | plain \| typed-enum | "plain" | typed-enum gives every untyped enum a type |
 | `json_object` | bool | the preset's (false) | the door takes response_format json_object |
-| `cache_key` | bool | on when `hosting = "self"`, else the preset's (false) | send prompt_cache_key: the SESSION's id on a door the operator hosts, so a router keeps a conversation on the instance holding its prefix; the per-instance `letibot-<pid>-<n>` on a metered door whose preset asks for one (Kimi's implicit cache) |
+| `cache_key` | bool | on when hosting = "self", else the preset's (false) | send prompt_cache_key: the SESSION's id on a door the operator hosts, so a router keeps a conversation on the instance holding its prefix; the per-instance `letibot-<pid>-<n>` on a metered door whose preset asks for one (Kimi's implicit cache) |
 | `client_gate` | bool | the preset's (false) | send User-Agent letibot/<version> and explain a 403 as the endpoint's client gate |
 | `thinking_locked` | list of model substrings | the preset's ([]) | models never sent thinking disabled; the field is left out |
 
