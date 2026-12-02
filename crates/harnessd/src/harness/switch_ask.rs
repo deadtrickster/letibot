@@ -477,6 +477,7 @@ impl Harness {
         self.apply_a_pending_switch(
             PendingSwitch::at(asked.choice, asked.target, asked.when),
             &format!("{promoted}{said}"),
+            "for the moment this switch asked for",
         );
         Ok(true)
     }

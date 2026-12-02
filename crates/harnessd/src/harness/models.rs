@@ -130,6 +130,7 @@ impl PendingSwitch {
         when: SwitchWhen,
     ) -> Self {
         PendingSwitch {
+            id: None,
             choice,
             model,
             when,
@@ -861,6 +862,7 @@ impl Harness {
             );
             return;
         };
+        let when = payload.when;
         let choice = payload.into_choice();
         let target = model_name_of(&choice);
         if target == self.model_name() {
@@ -871,16 +873,19 @@ impl Harness {
             id: Some(open.id),
             choice,
             model: target.clone(),
-            when: payload.when,
+            when,
         });
         self.hub.warn(
             "model_switch_pending",
             format!(
                 "turns go to {target} {}; the daemon restarted with the switch waiting for a turn \
                  that died with it",
-                match payload.when {
+                match when {
                     SwitchWhen::TurnEnd => "from the next turn on".to_string(),
-                    other => format!("{}, when the turn that died would have reached it", other.missed()),
+                    other => format!(
+                        "{}, when the turn that died would have reached it",
+                        other.missed()
+                    ),
                 }
             ),
         );
@@ -1510,12 +1515,14 @@ impl Harness {
 
     /// [`Harness::apply_pending_switch`] and [`Harness::apply_a_switch_that_waited`]: `stands` opens
     /// the sentence that says it was made, `waited_for` closes the one that says it was not.
-    fn apply_the_waiting_switch(&mut self, _stands: &str, waited_for: &str) {
+    fn apply_the_waiting_switch(&mut self, stands: &str, waited_for: &str) {
         let Some(pending) = self.pending_switch.take() else {
             return;
         };
+        // Turn's end is the moment a typed line always meant, and the caller's sentence for it is
+        // the one the base has always said; a moment that was MISSED is the new case, and says so.
         let how = match pending.when {
-            SwitchWhen::TurnEnd => "the turn has ended, so the switch stands".to_string(),
+            SwitchWhen::TurnEnd => stands.to_string(),
             other => format!(
                 "the turn ended before the switch could be made {}, so it stands now",
                 other.missed()
