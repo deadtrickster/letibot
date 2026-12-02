@@ -1322,6 +1322,19 @@ model_by_path() {
   done <<<"$MODEL_PATHS"
   return 0
 }
+# The row whose ALIAS is $1 exactly, else empty: what a model named in providers.toml is, when
+# the server has not been asked yet.
+model_by_alias() {
+  local glob dialect alias vocab
+  while IFS='|' read -r glob dialect alias vocab; do
+    [ -n "$glob" ] || continue
+    [ "$alias" = "$1" ] && {
+      printf '%s|%s|%s\n' "$dialect" "$alias" "$vocab"
+      return 0
+    }
+  done <<<"$MODEL_PATHS"
+  return 0
+}
 # Every row, one line each, for a refusal that names what the table knows.
 model_paths_known() {
   local glob dialect alias vocab
@@ -1331,17 +1344,97 @@ model_paths_known() {
   done <<<"$MODEL_PATHS"
 }
 
-# The starting model: the three env vars, else the Qwen flash default. --glm/--dense
-# overwrite all three in the flag loop; /props detection refines them only when neither env
-# nor a flag has spoken.
+# Every `[model."local.*"]` block with an address, `alias<TAB>name<TAB>host:port` a line in file
+# order, read as `model_home` reads a block: the alias is the block's `model` value, else its name.
+# This is the list of local models the box DECLARES, which is what the default is taken from
+# when `[default]` does not name one (`box_local_model`).
+local_homes() {
+  providers_kv | awk -F '\t' '
+    function hp(s) {
+      sub(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "", s)
+      sub(/\/.*$/, "", s)
+      return s
+    }
+    $1 !~ /^model\."?local\./ { next }
+    {
+      sec = substr($1, 7)
+      gsub(/^"+|"+$/, "", sec)
+      if (!(sec in seen)) { seen[sec] = 1; order[++n] = sec }
+      if ($2 == "url") u[sec] = $3
+      else if ($2 == "endpoint") e[sec] = $3
+      else if ($2 == "model") m[sec] = $3
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        sec = order[i]
+        addr = (u[sec] != "" ? u[sec] : e[sec])
+        if (addr != "") printf "%s\t%s\t%s\n", (m[sec] != "" ? m[sec] : sec), sec, hp(addr)
+      }
+    }
+  '
+}
+
+# The local model this box's providers.toml means by default: `ALIAS<TAB>WHERE` for the first
+# source that speaks, else empty, and then the constant stands.
+#
+#   * `[default] model = "ALIAS"`, when ALIAS is a declared local model -- a `[model."…"]` block
+#     with an address serves it (`model_home`). `[default]` is the sentence the operator wrote
+#     ABOUT the default, so it is asked first, whatever provider it names beside the model: a
+#     `[default]` naming a cloud door's model (`provider = "deepseek"`, `model = "deepseek-chat"`)
+#     is about the turns and has no block, so it does not count and is not a refusal either.
+#   * the one `[model."local.*"]` block with an address, when there is exactly one: a box that
+#     declares a single local model means it. Two are a choice the file has not made.
+#
+# Why the file and not `/props` first: the server can only be asked once an address is known, and
+# the address comes from the block named for the model -- so the file decides WHICH server to ask,
+# and the server decides what it serves (`model_by_path`, below). `LETIBOT_MODEL`, `--model` and
+# `--glm`/`--dense` all win over everything here.
+box_local_model() {
+  local m homes name
+  m="$(default_provider model)"
+  if [ -n "$m" ] && [ -n "$(model_home "$m")" ]; then
+    printf '%s\t[default] model = "%s" in %s\n' "$m" "$m" "$PROVIDERS"
+    return 0
+  fi
+  homes="$(local_homes)"
+  case "$homes" in
+    '' | *$'\n'*) return 0 ;;
+  esac
+  name="${homes#*$'\t'}"
+  name="${name%%$'\t'*}"
+  printf '%s\tthe one [model."local.*"] block (%s) in %s\n' "${homes%%$'\t'*}" "$name" "$PROVIDERS"
+}
+
+# The starting model, in the order that wins: a flag (--glm, --dense, --model; the loop below),
+# then $LETIBOT_MODEL with $LETIBOT_DIALECT/$LETIBOT_VOCAB beside it, then what the server at the
+# resolved endpoint says it serves (/props, below), then the box's providers.toml (`box_local_model`),
+# then the constant. A model taken from the file brings its row's dialect and vocabulary when the
+# table knows its alias: a file naming glm-5.3-flash means GLM's template too. --glm/--dense
+# overwrite all three in the flag loop; /props refines them only when neither env nor a flag
+# has spoken.
 DIALECT="${LETIBOT_DIALECT:-qwen}"
-MODEL="${LETIBOT_MODEL:-qwen-3.8-flash-next}"
-VOCAB="${LETIBOT_VOCAB:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL.gguf}"
+MODEL="${LETIBOT_MODEL:-}"
+VOCAB=""
+MODEL_FROM_FILE=""
+if [ -z "$MODEL" ]; then
+  MODEL_FROM_FILE="$(box_local_model)"
+  MODEL="${MODEL_FROM_FILE%%$'\t'*}"
+  if [ -n "$MODEL" ]; then
+    ROW="$(model_by_alias "$MODEL")"
+    if [ -n "$ROW" ]; then
+      DIALECT="${ROW%%|*}"
+      VOCAB="${ROW##*|}"
+    fi
+  fi
+  [ -n "$MODEL" ] || MODEL=qwen-3.8-flash-next
+fi
+[ -n "$VOCAB" ] || VOCAB="${LETIBOT_VOCAB:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL.gguf}"
 # MODEL_FLAG is the flag that settled the model, if any: it silences /props detection and
 # is quoted by an unresolved-endpoint refusal. MODEL_FROM names whatever chose the model (a
-# flag, $LETIBOT_MODEL, or the default) for the same refusal.
+# flag, $LETIBOT_MODEL, the file's sentence, or the default) for the same refusal.
 MODEL_FLAG=""
 MODEL_FROM="${LETIBOT_MODEL:+\$LETIBOT_MODEL}"
+[ -n "$MODEL_FROM" ] || MODEL_FROM="${MODEL_FROM_FILE#*$'\t'}"
 [ -n "$MODEL_FROM" ] || MODEL_FROM="the default (no flag chose one)"
 
 # --force only means something with --stop, and saying so beats silently

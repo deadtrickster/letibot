@@ -577,13 +577,15 @@ out="$(run "$LOCAL_ONLY" "one question")"
 refuse "a home with nothing serving and no provider is not refused" "$out" "nothing serving"
 expect "  ...and the daemon is started on that home" "$out" "^harnessd .*--endpoint 127.0.0.1:59999"
 
-# THE /props TABLE, AND A MISS THAT NAMES ITS ROWS. The launcher read the server's `model_path`
-# through a `case` with a silent fall-through, so a server serving anything but three known
-# families was bound as the qwen dialect with the flash-next vocabulary -- and every turn on it
-# would come back http 400, because a daemon submits token ids. lab2x1's darwin (darwin.service
-# on 8083, `[model."local.darwin"]` alias `darwin-180b`) was such a server. A server answers
-# through a stub `curl` that prints $STUB_PROPS for `/props` (and answers `/health` when it is
-# set), so these cases need nothing listening, on any box.
+# THE BOX'S LOCAL MODEL IS THE FILE'S, NOT A CONSTANT. lab2x1 switched its box model to darwin
+# (darwin.service on 8083, `[model."local.darwin"]` alias `darwin-180b`, `[default] model` naming it)
+# and `letibot` there still bound `--model qwen-3.8-flash-next`: the default was a constant, and the
+# endpoint lookup ran for the CONSTANT, so `/props` was never asked on a box with no block for it.
+# The order that wins, each pinned below: a flag (--model, --glm, --dense) > $LETIBOT_MODEL > what
+# the server at the resolved endpoint says it serves (/props) > `[default] model` when it names a
+# declared local model > the one [model."local.*"] block > the constant. A server answers through a
+# stub `curl` that prints $STUB_PROPS for `/props` (and answers `/health` when it is set), so these
+# cases need nothing listening, on any box.
 mkdir -p "$T/curlbin"
 cat >"$T/curlbin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -599,6 +601,84 @@ chmod +x "$T/curlbin/curl"
 CURLB="$T/curlbin:"
 PROPS_DARWIN='{"model_path":"/build/models/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf","model_alias":"darwin-180b"}'
 PROPS_UNKNOWN='{"model_path":"/srv/mystery-7b/mystery-7b-Q4.gguf","model_alias":"mystery-7b"}'
+
+# (b) With no local model in the file, the constant stands -- and with no file at all.
+out="$(run "$DEFAULT_ONLY" "one question")"
+expect "with no local model in the file, the constant stands" "$out" "--model qwen-3\.8-flash-next( |$)"
+out="$(run '' "one question")"
+expect "  ...and with no file at all" "$out" "--model qwen-3\.8-flash-next( |$)"
+
+# The one [model."local.*"] block: a box that declares a single local model means it, and the
+# table's row for its alias gives the dialect and vocabulary (a file naming glm-5.3-flash means
+# GLM's template). The server is silent here, so nothing but the alias could have said glm.
+ONE_LOCAL='[model."local.glm"]
+url = "http://127.0.0.1:8080"
+model = "glm-5.3-flash"
+'
+out="$(RUN_PATH_EXTRA="$CURLB" run "$ONE_LOCAL" "one question")"
+expect "the one [model.\"local.*\"] block is the default when [default] names no local model" "$out" \
+  "^harnessd --dialect glm --model glm-5\.3-flash .*--endpoint 127\.0\.0\.1:8080( |$)"
+
+# Two blocks are a choice the file has not made: the constant stands, on the constant's own home.
+TWO_LOCAL='[model."local.glm"]
+url = "http://127.0.0.1:8080"
+model = "glm-5.3-flash"
+
+[model."local.flash"]
+url = "http://127.0.0.1:59999"
+model = "qwen-3.8-flash-next"
+'
+out="$(RUN_PATH_EXTRA="$CURLB" run "$TWO_LOCAL" "one question")"
+expect "two local blocks and no [default]: the constant stands, on its own home" "$out" \
+  "^harnessd --dialect qwen --model qwen-3\.8-flash-next .*--endpoint 127\.0\.0\.1:59999( |$)"
+
+# (a) `[default] model` naming a declared local model is lab2x1's own shape (four blocks there), and
+# wins over all of them: the daemon is bound to darwin with Qwen's dialect, on darwin's port.
+DARWIN_FILE='[deepseek]
+key = "sk-x"
+
+[provider.darwin]
+protocol = "chat-completions"
+url = "http://127.0.0.1:8083/v1"
+model = "darwin-180b"
+
+[default]
+model = "darwin-180b"
+provider = "darwin"
+
+[model."local.glm"]
+url = "http://127.0.0.1:8080"
+model = "glm-5.3-flash"
+
+[model."local.darwin"]
+url = "http://127.0.0.1:8083"
+model = "darwin-180b"
+'
+out="$(RUN_PATH_EXTRA="$CURLB" run "$DARWIN_FILE" "one question")"
+expect "a [default] model naming a declared local model is what the daemon is bound to" "$out" \
+  "^harnessd --dialect qwen --model darwin-180b .*--endpoint 127\.0\.0\.1:8083( |$)"
+refuse "  ...and not the constant" "$out" "--model qwen-3\.8-flash-next( |$)"
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_ENV="LETIBOT_MODEL=glm-5.3-flash" run "$DARWIN_FILE" "one question")"
+expect "  ...and \$LETIBOT_MODEL still wins over it" "$out" "--model glm-5\.3-flash .*--endpoint 127\.0\.0\.1:8080( |$)"
+refuse "  ...and the file's choice is not the model then" "$out" "--model darwin-180b( |$)"
+
+# A `[default]` naming a CLOUD door's model is about the turns, not the local vocabulary: with one
+# local block beside it, that block is still the default (the constant's own alias here, so the
+# proof is that nothing is refused and the home is the block's).
+DEFAULT_CLOUD_MODEL='[deepseek]
+
+[default]
+provider = "deepseek"
+model = "deepseek-chat"
+
+[model."local.flash"]
+url = "http://127.0.0.1:59999"
+model = "qwen-3.8-flash-next"
+'
+out="$(RUN_PATH_EXTRA="$CURLB" run "$DEFAULT_CLOUD_MODEL" "one question")"
+expect "a [default] naming a cloud model leaves the one local block the default" "$out" \
+  "^harnessd .*--model qwen-3\.8-flash-next .*--endpoint 127\.0\.0\.1:59999( |$)"
+refuse "  ...and is no refusal" "$out" "no endpoint for this run"
 
 # (c) What the server SAYS wins over the file: the block names flash-next on 59997, the server on it
 # names POCKET-Darwin -- darwin's row: alias darwin-180b, dialect qwen. Its vocab is darwin's own
