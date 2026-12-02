@@ -33,9 +33,12 @@ struct Mark {
     hist: usize,
     /// Each landed row's first line and how many lines it drew, in row order.
     spans: Vec<(usize, usize, usize)>,
-    /// `body` less the history: the live pane AND the blank the frame keeps between the two, which
-    /// the frame drops when the pane draws nothing. This is where a transient lives, and the number
-    /// a card or a count may not add to.
+    /// `body` less the history and less the MARGIN: the live pane's own lines. This is where a
+    /// transient lives, and the number a card or a count may not add to.
+    ///
+    /// The margin is a line of the body and not of either side: the window gives one row up for it
+    /// (`window = room - 1`), so `body_len` carries it and neither the history nor the pane does.
+    /// Counting it as the pane's is how a correct frame reads as a call that left a line behind.
     pane: usize,
     /// The glass row the conversation's last line was drawn on.
     foot: Option<usize>,
@@ -75,13 +78,27 @@ fn grows(e: &SessionEvent) -> Grows {
 
 fn mark(a: &App, screen: &[String]) -> Mark {
     let hist = a.hist_lines.len();
+    // The margin: the blank row between the conversation and the status row. The layout keeps
+    // exactly one, in every state, so it is the blank directly above the status row.
+    let margin = margin_row(screen);
     Mark {
         body: a.body_len,
         hist,
-        pane: a.body_len.saturating_sub(hist),
+        pane: a.body_len.saturating_sub(hist + margin),
         spans: a.spans.iter().map(|s| (s.row, s.at, s.lines)).collect(),
         foot: foot_row(screen),
     }
+}
+
+/// 1 if the body's last row is the margin the window gives up, which is the blank row directly
+/// above the status row. Never more: the layout keeps exactly one, so a band is a defect the
+/// other assertions catch.
+fn margin_row(screen: &[String]) -> usize {
+    let edge = screen
+        .iter()
+        .position(|r| r.trim_start().starts_with('╭'))
+        .unwrap_or(screen.len());
+    usize::from(edge >= 2 && screen[edge - 2].trim().is_empty())
 }
 
 /// The glass row the conversation's last line was drawn on: the last row above the status row that
@@ -157,10 +174,16 @@ impl Replay {
         let end = self.frames.len() - 1;
         let a = self.at(end);
         assert_eq!(
-            a.body,
-            a.hist,
+            a.pane,
+            0,
             "{what}: the pane still holds {} line(s) after the call's row landed\n{}",
-            a.body.saturating_sub(a.hist),
+            a.pane,
+            self.frames[end].screen.join("\n"),
+        );
+        assert_eq!(
+            a.body,
+            a.hist + margin_row(&self.frames[end].screen),
+            "{what}: the body is not the history and its margin\n{}",
             self.frames[end].screen.join("\n"),
         );
         let appended = self.appended_since(hist_from);
@@ -593,20 +616,15 @@ fn a_count_with_no_line_under_it_hugs_the_line_above_and_costs_nothing() {
         "the count added a line to the history:\n{}",
         marked.screen.join("\n")
     );
-    // And it is ON the history's last line, not on a line of its own.
-    let edge = marked
-        .screen
-        .iter()
-        .position(|row| row.trim_start().starts_with('╭'))
-        .expect("a composer");
+    // And it is ON the history's last line, not on a line of its own - the row above the margin.
     let counts_at = marked
         .screen
         .iter()
         .position(|row| row.contains("1 tool call"))
         .expect("the count");
     assert_eq!(
-        counts_at,
-        edge - 2,
+        foot_row(&marked.screen),
+        Some(counts_at),
         "the count is not the conversation's last line:\n{}",
         marked.screen.join("\n")
     );
