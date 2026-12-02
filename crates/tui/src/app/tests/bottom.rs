@@ -495,10 +495,13 @@ fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
         .iter()
         .position(|r| r.contains("1 tool call"))
         .unwrap_or_else(|| panic!("no marker:\n{}", marked.join("\n")));
+    // It IS the pane's last line - which is what taking the air means, said as the drawing's own
+    // fact rather than as a row index, so a change to how many rows sit between the conversation
+    // and the status row (`the-margin-above-the-status-line-stays`) cannot falsify it.
     assert_eq!(
-        at,
-        edge - 2,
-        "the marker is not on the row the air was on:\n{}",
+        foot_row(&marked),
+        Some(at),
+        "the marker is not the pane's last line:\n{}",
         marked.join("\n")
     );
     assert_eq!(
