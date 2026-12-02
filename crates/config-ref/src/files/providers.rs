@@ -14,8 +14,8 @@ pub const PROVIDERS: File = File {
             note: "Below both leticode.toml levels.",
             needs: "",
             keys: &[
-                k("provider", "string", "local", "", "preset a daemon starts on without --provider; \"local\" = the local server", "\"glm\""),
-                k("model", "string", "the preset's default", "", "model for that preset", "\"glm-5.3\""),
+                k("provider", "string", "local", "", "preset a daemon starts on without --provider - a door, a door's alias, `PROVIDER/MODEL`, or a `[model.\"…\"]` entry's own name; \"local\" = the local server", "\"glm\""),
+                k("model", "string", "the preset's default", "", "model for that preset, or a `[model.\"…\"]` entry's own name under provider = \"local\"", "\"glm-5.3\""),
             ],
         },
         Table {

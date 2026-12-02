@@ -1338,10 +1338,7 @@ pub fn default_model(want: Option<&str>, file: Option<&std::path::Path>) -> Slas
         };
     }
     // The model as it was typed, for a door: the pair's second half, or none for a bare word.
-    let model = match want.split_once('/') {
-        Some((_, m)) => Some(m),
-        None => None,
-    };
+    let model = want.split_once('/').map(|(_, m)| m);
     // The word goes through the door a START goes through, so it may be a fleet entry's own name as well as a
     // door, a door's alias or a `PROVIDER/MODEL` pair, and a name nothing answers to is refused with `/models`' lines.
     // The entry is written under its name alone: its block names the model it serves, and nothing asks it for a key.

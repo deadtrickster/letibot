@@ -20,7 +20,7 @@ use letibot_sessionlog::registry::{Registry, SessionWiring};
 use letibot_tokencore::Vocab;
 use letibot_tokencore::apparatus;
 use letibot_tokencore::store::{SessionRecord, Store};
-use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+use letibot_transcript::TranscriptItem;
 
 use support::canned::Frame;
 use support::qwen::{IM_END, THINK_CLOSE, spoken};
@@ -296,7 +296,9 @@ fn child_hub(registry: &Registry, mine: &str) -> Arc<letibot_sessionlog::hub::Hu
     }
 }
 
-/// The assistant rows of a session's log.
+/// The assistant rows a session's own log holds: what a child's turn actually said, read off the
+/// session it ran in rather than off the parent's copy of it. A `task` child's answer reaches its
+/// parent's transcript at the parent's next turn, and this fixture never runs one.
 fn answers(hub: &letibot_sessionlog::hub::Hub) -> Vec<String> {
     hub.retained()
         .iter()
@@ -308,19 +310,6 @@ fn answers(hub: &letibot_sessionlog::hub::Hub) -> Vec<String> {
                 TranscriptItem::Assistant { text, .. } => Some(text.clone()),
                 _ => None,
             },
-            _ => None,
-        })
-        .collect()
-}
-
-fn user_rows(h: &Harness) -> Vec<(Speaker, String)> {
-    h.items()
-        .iter()
-        .filter_map(|i| match i {
-            TranscriptItem::User { speaker, parts } => parts.iter().find_map(|p| match p {
-                UserPart::Text { text } => Some((speaker.clone(), text.clone())),
-                _ => None,
-            }),
             _ => None,
         })
         .collect()
@@ -414,6 +403,8 @@ fn a_daemon_on_a_fleet_default_starts_on_it_and_so_do_its_children() {
          started on the daemon's own server instead"
     );
     fleet.release();
+    // The child's own answer is what proves its turn ran on the entry: a child that was only ROUTED
+    // there would never have said anything.
     let began = Instant::now();
     while answers(&child).is_empty() {
         assert!(
@@ -427,20 +418,12 @@ fn a_daemon_on_a_fleet_default_starts_on_it_and_so_do_its_children() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The child ran to an answer and the parent was told, which is a child that really ran there.
+    // A child that has answered is parked for the next message rather than ended, so the harness is
+    // asked to stop it; `wait_for_children` is what proves the thread really went.
+    let _ = h.stop_children();
     assert!(
         h.wait_for_children(PATIENCE),
         "the child's thread did not end"
-    );
-    let told: Vec<String> = user_rows(&h)
-        .into_iter()
-        .filter(|(s, _)| *s == Speaker::Agent)
-        .map(|(_, t)| t)
-        .collect();
-    assert!(
-        told.iter()
-            .any(|t| t.contains("forty-two") || t.contains("subagent")),
-        "the parent was told what the child said: {told:?}"
     );
     let _ = registry.remove(&session_id);
     registry.close();
@@ -627,8 +610,9 @@ fn a_daemon_whose_default_names_nothing_does_not_start() {
     );
 }
 
-/// `[default] provider = "<a fleet entry's own name>"`: the daemon comes up ON the entry - its
-/// banner names the entry's address under the standing choice, and its session is served from there.
+/// `[default]` names a fleet entry: the daemon comes up ON it - its banner names the entry's address
+/// under the standing choice, and its session is served from there. Both spellings of the block are
+/// the entry: the name on `provider`, and the name on `model` under `provider = "local"`.
 #[test]
 fn a_daemon_on_a_fleet_default_comes_up_on_the_entry() {
     let Some(_) = apparatus::present(
@@ -638,32 +622,48 @@ fn a_daemon_on_a_fleet_default_comes_up_on_the_entry() {
         return;
     };
     let gguf = support::vocab::gguf().expect("present above");
-    let fleet = Fleet::held(&gguf);
-    let mut d = start(
-        "fleet-default-served",
-        &format!(
-            "[model.\"local.qwe\"]\nurl = \"{}\"\nmodel = \"qwe-alias\"\nwindow = 32768\n\n\
-             [default]\nprovider = \"local.qwe\"\n",
-            fleet.url()
+    for (tag, block) in [
+        (
+            "fleet-default-served",
+            "[default]\nprovider = \"local.qwe\"\n",
         ),
-    );
-    let line = d
-        .says(|l| l.contains("  model    qwe-alias via "))
-        .unwrap_or_else(|| panic!("the daemon never said what answers its turns:\n{}", d.log()));
-    assert!(
-        line.contains(&format!("via 127.0.0.1:{} ", fleet.port)) && line.contains("providers.toml"),
-        "THE DEFECT: the daemon did not come up on the entry its standing choice names: {line}"
-    );
-    assert!(
-        d.socket.exists(),
-        "the daemon is serving, its socket bound:\n{}",
-        d.log()
-    );
-    d.terminate();
-    let status = d.ended().expect("SIGTERM ends the daemon");
-    assert!(
-        status.success(),
-        "the orderly stop's status: {status}\n{}",
-        d.log()
-    );
+        (
+            "fleet-default-by-model",
+            "[default]\nprovider = \"local\"\nmodel = \"local.qwe\"\n",
+        ),
+    ] {
+        let fleet = Fleet::held(&gguf);
+        let mut d = start(
+            tag,
+            &format!(
+                "[model.\"local.qwe\"]\nurl = \"{}\"\nmodel = \"qwe-alias\"\nwindow = 32768\n\n{block}",
+                fleet.url()
+            ),
+        );
+        let line = d
+            .says(|l| l.contains("  model    qwe-alias via "))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{tag}: the daemon never said what answers its turns:\n{}",
+                    d.log()
+                )
+            });
+        assert!(
+            line.contains(&format!("via 127.0.0.1:{} ", fleet.port))
+                && line.contains("providers.toml"),
+            "{tag}: THE DEFECT: the daemon did not come up on the entry its standing choice names: {line}"
+        );
+        assert!(
+            d.socket.exists(),
+            "{tag}: the daemon is serving, its socket bound:\n{}",
+            d.log()
+        );
+        d.terminate();
+        let status = d.ended().expect("SIGTERM ends the daemon");
+        assert!(
+            status.success(),
+            "{tag}: the orderly stop's status: {status}\n{}",
+            d.log()
+        );
+    }
 }

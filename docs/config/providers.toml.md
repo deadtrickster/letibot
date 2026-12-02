@@ -16,8 +16,8 @@ Below both leticode.toml levels.
 
 | key | type | default | meaning |
 |---|---|---|---|
-| `provider` | string | local | preset a daemon starts on without --provider; "local" = the local server |
-| `model` | string | the preset's default | model for that preset |
+| `provider` | string | local | preset a daemon starts on without --provider - a door, a door's alias, `PROVIDER/MODEL`, or a `[model."…"]` entry's own name; "local" = the local server |
+| `model` | string | the preset's default | model for that preset, or a `[model."…"]` entry's own name under provider = "local" |
 
 ## `[fallback]`
 

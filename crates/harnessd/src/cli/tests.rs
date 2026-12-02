@@ -837,6 +837,69 @@ fn a_default_that_names_a_fleet_entry_seats_the_daemon_on_it() {
     );
 }
 
+/// `[default] model = "<a fleet entry's own name>"` - under `provider = "local"`, or with no provider line at all -
+/// is that entry and not the local server's alias: the daemon is seated on the block's address, as it is for the
+/// name on `provider`. A `model` that is no entry's name stays the local server, which is what it meant before.
+#[test]
+fn a_default_model_naming_a_fleet_entry_seats_the_daemon_on_it() {
+    let dir = TempDir::new();
+    let gguf = "/m/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf";
+    let port = props_stub(gguf);
+    let file = dir.0.join("fleet-model.toml");
+    for (tag, block) in [
+        ("no provider line", "[default]\nmodel = \"local.qwe\"\n"),
+        (
+            "provider = local",
+            "[default]\nprovider = \"local\"\nmodel = \"local.qwe\"\n",
+        ),
+    ] {
+        std::fs::write(
+            &file,
+            format!(
+                "[model.\"local.qwe\"]\nurl = \"http://127.0.0.1:{port}\"\nmodel = \"qwe-alias\"\n\n{block}"
+            ),
+        )
+        .expect("the fixture providers file");
+        let mut cfg = Config::for_this_box("/tmp");
+        apply_default_choice(&mut cfg, Some(&file)).expect("the entry resolves");
+        assert_eq!(
+            cfg.endpoint.authority(),
+            format!("127.0.0.1:{port}"),
+            "{tag}: the daemon's address is the entry's"
+        );
+        assert_eq!(cfg.model, "qwe-alias", "{tag}: and its alias the block's");
+        assert!(
+            cfg.provider.is_none(),
+            "{tag}: a fleet entry is the local path"
+        );
+        assert_eq!(
+            cfg.model_source.value.as_deref(),
+            Some("local.qwe"),
+            "{tag}: the record names the entry, not the local server"
+        );
+    }
+
+    // A word that is no entry's name is the local server's own alias, and the choice stays the own server.
+    std::fs::write(
+        &file,
+        "[model.\"local.qwe\"]\nurl = \"http://127.0.0.1:9\"\n\n\
+         [default]\nprovider = \"local\"\nmodel = \"qwen-3.8-27b\"\n",
+    )
+    .expect("the fixture providers file");
+    let mut cfg = Config::for_this_box("/tmp");
+    apply_default_choice(&mut cfg, Some(&file)).expect("no standing choice is no refusal");
+    assert!(
+        cfg.provider.is_none() && cfg.endpoint.authority() != "127.0.0.1:9",
+        "the own server: {:?}",
+        cfg.endpoint.authority()
+    );
+    assert_eq!(
+        cfg.model_source.value.as_deref(),
+        Some(cfg.model.as_str()),
+        "and the disclosure says it is the server this daemon was launched against"
+    );
+}
+
 /// `[default] provider = "<a name nothing answers to>"` refuses the start with `/models`' own lines - the
 /// lookup's sentence and the fleet's list - and moves nothing: no provider is put on and no address moves,
 /// so no built-in door answers in the choice's place.

@@ -457,8 +457,12 @@ impl std::fmt::Display for Unreadable {
 impl std::error::Error for Unreadable {}
 
 /// The operator's standing choice, from `[default]`: which provider and model answer when a
-/// daemon starts without `--provider`. `Ok(None)` is no file, no section or no provider, and `Err`
-/// is the fault: the file exists and could not be read.
+/// daemon starts without `--provider`. `Ok(None)` is no file, no section, no provider, or the local
+/// server; `Err` is the fault - the file exists and could not be read.
+///
+/// `model` may name a fleet entry: `[default] model = "local.qwe"` under `provider = "local"` (or
+/// under none) is how a box says *start on the model I declared*, where the entry's own block
+/// carries the address. Any other word there is the local server's alias, which the daemon has.
 pub fn default_choice(file: Option<&Path>) -> Result<Option<DefaultChoice>, Unreadable> {
     let file = file.map(Path::to_path_buf).unwrap_or_else(config_file);
     let parsed = if file.is_file() {
@@ -472,19 +476,23 @@ pub fn default_choice(file: Option<&Path>) -> Result<Option<DefaultChoice>, Unre
     let Some(d) = parsed.as_ref().and_then(|p| p.sections.get("default")) else {
         return Ok(None);
     };
-    let Some(provider) = d.get("provider") else {
-        return Ok(None);
-    };
-    let provider = provider.trim().to_string();
+    let provider = d.get("provider").map_or("", |p| p.trim());
+    let model = d.get("model").map_or("", |m| m.trim());
     if provider.is_empty() || provider == "local" {
-        return Ok(None);
+        // A `[model."…"]` block the operator declared, under the local provider: the entry IS the
+        // answer, and its block carries the address. Any other word here is the local server's own
+        // alias, which the daemon already has from its launch.
+        return Ok(local_models(Some(&file))
+            .into_iter()
+            .find(|m| m.name == model)
+            .map(|m| DefaultChoice {
+                provider: m.name,
+                model: None,
+            }));
     }
     Ok(Some(DefaultChoice {
-        provider,
-        model: d
-            .get("model")
-            .map(|m| m.trim().to_string())
-            .filter(|m| !m.is_empty()),
+        provider: provider.to_string(),
+        model: Some(model.to_string()).filter(|m| !m.is_empty()),
     }))
 }
 
@@ -1477,6 +1485,51 @@ mod tests {
     fn provider_local_is_a_silent_no_standing_choice() {
         let f = tmp_providers("local_is_a_choice", "[default]\nprovider = \"local\"\n");
         assert_eq!(default_choice(Some(&f)), Ok(None));
+    }
+
+    /// `[default] model` names a fleet entry under the local provider - `provider = "local"` or no
+    /// provider at all - so a box with no account can make the model it declared the default. A word
+    /// that is no entry's name is the local server's own alias, and stays no standing choice.
+    #[test]
+    fn a_default_model_may_name_a_fleet_entry_and_nothing_else_is_read() {
+        let f = tmp_providers(
+            "default_model_fleet",
+            "[model.\"local.qwe\"]\nurl = \"http://127.0.0.1:8082\"\nmodel = \"qwe-alias\"\n\n\
+             [default]\nmodel = \"local.qwe\"\n",
+        );
+        assert_eq!(
+            default_choice(Some(&f)),
+            Ok(Some(DefaultChoice {
+                provider: "local.qwe".into(),
+                model: None,
+            })),
+            "no provider line, and the entry's name is the whole choice"
+        );
+        std::fs::write(
+            &f,
+            "[model.\"dense78\"]\nurl = \"http://192.168.1.78:8082\"\n\n\
+             [default]\nprovider = \"local\"\nmodel = \"dense78\"\n",
+        )
+        .expect("the fixture providers file");
+        assert_eq!(
+            default_choice(Some(&f)),
+            Ok(Some(DefaultChoice {
+                provider: "dense78".into(),
+                model: None,
+            })),
+            "the local provider and a declared entry"
+        );
+        std::fs::write(
+            &f,
+            "[model.\"dense78\"]\nurl = \"http://192.168.1.78:8082\"\nmodel = \"qwen-3.8-27b\"\n\n\
+             [default]\nprovider = \"local\"\nmodel = \"qwen-3.8-27b\"\n",
+        )
+        .expect("the fixture providers file");
+        assert_eq!(
+            default_choice(Some(&f)),
+            Ok(None),
+            "an alias the local server answers, not an entry's name: the daemon's own server"
+        );
     }
 
     /// A well-formed file still gives the choice: the reader's job is saying a fault, not
