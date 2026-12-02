@@ -188,6 +188,10 @@ pub enum Slash {
         /// When the switch takes, relative to a turn in flight. One word after the name; absent
         /// is today's line, so a typed `/models NAME` and a tool's are unchanged.
         when: ModelsWhen,
+        /// `--subagents`: the model this session's SUBAGENTS run on, and not what answers this
+        /// conversation. Running children are told the line; children spawned later start on it.
+        /// The name, the key and the moment mean the same thing either way.
+        subagents: bool,
     },
     /// What a new session starts on, in `providers.toml`. `None` reports it.
     DefaultModel(Option<String>),
@@ -488,29 +492,40 @@ impl Slash {
                         .into(),
                 ),
             },
-            Some("models") | Some("model") => match words.get(1).copied() {
-                None | Some("list") => Slash::Models,
-                Some(spec) => {
-                    let (provider, model) = split_model_name(spec);
-                    let key_at = words
-                        .iter()
-                        .position(|w| *w == "--key" || *w == "--api-key");
-                    let key = key_at
-                        .and_then(|i| words.get(i + 1))
-                        .map(|s| s.to_string());
-                    // The when-word is a whole word after the name, and never the key's value.
-                    let when = words
-                        .iter()
-                        .skip(2)
-                        .enumerate()
-                        .filter(|(i, _)| Some(2 + *i) != key_at.map(|k| k + 1))
-                        .find_map(|(_, w)| ModelsWhen::of_word(w))
-                        .unwrap_or(ModelsWhen::Unasked);
-                    Slash::ModelsSet {
-                        provider,
-                        model,
-                        key,
-                        when,
+            Some("models") | Some("model") => {
+                // `--subagents` names the SCOPE and is not part of the name, the key or the moment:
+                // it is taken out here, so every word after it keeps the meaning it had.
+                let subagents = words[1..].contains(&"--subagents");
+                let argv: Vec<&str> = words[1..]
+                    .iter()
+                    .copied()
+                    .filter(|w| *w != "--subagents")
+                    .collect();
+                match argv.first().copied() {
+                    None | Some("list") => Slash::Models,
+                    Some(spec) => {
+                        let (provider, model) = split_model_name(spec);
+                        let key_at = argv
+                            .iter()
+                            .position(|w| *w == "--key" || *w == "--api-key");
+                        let key = key_at
+                            .and_then(|i| argv.get(i + 1))
+                            .map(|s| s.to_string());
+                        // The when-word is a whole word after the name, and never the key's value.
+                        let when = argv
+                            .iter()
+                            .enumerate()
+                            .skip(1)
+                            .filter(|(i, _)| Some(*i) != key_at.map(|k| k + 1))
+                            .find_map(|(_, w)| ModelsWhen::of_word(w))
+                            .unwrap_or(ModelsWhen::Unasked);
+                        Slash::ModelsSet {
+                            provider,
+                            model,
+                            key,
+                            when,
+                            subagents,
+                        }
                     }
                 }
             },
@@ -1085,6 +1100,78 @@ pub fn models_choice(
         }),
         notes,
     ))
+}
+
+impl ModelChoice {
+    /// What this choice is called in `/models`' own spelling: the word a stored row keeps and the word
+    /// a child is told. One function, so a session's record and the line its children receive cannot
+    /// spell the same model two ways.
+    pub fn target(&self) -> String {
+        match self {
+            ModelChoice::OwnServer => "local".to_string(),
+            ModelChoice::Local(m) => m.name.clone(),
+            ModelChoice::Metered(pc) => match &pc.model {
+                Some(m) => format!("{}/{m}", pc.name),
+                None => pc.name.clone(),
+            },
+        }
+    }
+}
+
+/// The word that puts a session's subagents back on the tree's `[subagents] model`:
+/// `/models inherit --subagents`. A word nothing else can be, since no door and no fleet entry is
+/// called `inherit` and a typo here would otherwise read as an unknown provider.
+pub const INHERIT: &str = "inherit";
+
+/// What one `/models …` line asks for, with its scope settled: this conversation's answering model,
+/// or the model a session's SUBAGENTS run on. One resolution for the three doors that carry such a
+/// line - the worker's, a running turn's, and a subagent's own - so a scope cannot be read one way
+/// by the door that answers it and another by the door that forwards it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelsRequest {
+    /// What answers this conversation: `/models NAME`. Boxed for the size: a `ModelChoice` carries a
+    /// whole `ProviderConfig` and the other arm is two small fields, and an enum pays the largest.
+    Conversation(Box<ModelChoice>, Vec<String>),
+    /// What this session's subagents run on: `/models NAME --subagents`, the target in `/models`'
+    /// spelling, or `None` for `inherit` - the tree's `[subagents] model` decides again.
+    Subagents {
+        target: Option<String>,
+        notes: Vec<String>,
+    },
+}
+
+/// [`ModelsRequest`] from the words a parsed line carries.
+pub fn models_request(
+    provider: &str,
+    model: Option<&str>,
+    key: Option<&str>,
+    subagents: bool,
+    file: Option<&std::path::Path>,
+) -> Result<ModelsRequest, Vec<String>> {
+    if !subagents {
+        let (choice, notes) = models_choice(provider, model, key, file)?;
+        return Ok(ModelsRequest::Conversation(Box::new(choice), notes));
+    }
+    if provider.trim() == INHERIT || provider.trim().is_empty() {
+        // A key needs the door it belongs to, and `inherit` names none: refused rather than dropped,
+        // since a credential somebody typed is not something to discard in silence.
+        if key.is_some() {
+            return Err(vec![
+                "a key belongs to a provider: `/models PROVIDER/MODEL --key PASTE`, and `inherit` \
+                 names none. Nothing was stored and nothing changed"
+                    .to_string(),
+            ]);
+        }
+        return Ok(ModelsRequest::Subagents {
+            target: None,
+            notes: Vec::new(),
+        });
+    }
+    let (choice, notes) = models_choice(provider, model, key, file)?;
+    Ok(ModelsRequest::Subagents {
+        target: Some(choice.target()),
+        notes,
+    })
 }
 
 /// The lines that answer a name `registry::lookup` refused: the lookup's own sentence, the entry
@@ -1775,14 +1862,50 @@ mod tests {
                 model,
                 key,
                 when,
+                subagents,
             } => {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-reasoner"));
                 assert_eq!(key.as_deref(), Some("k1"));
                 assert_eq!(when, ModelsWhen::Unasked);
+                assert!(!subagents, "a plain line is this conversation's");
             }
             _ => panic!(),
         }
+        // The scope flag is a word of its own: the name, the key and the moment keep their meaning
+        // whichever side of it they stand on, and a bare `/models --subagents` is still the listing.
+        for (line, want_when, want_key) in [
+            ("models deepseek --subagents", ModelsWhen::Unasked, None),
+            ("models --subagents deepseek", ModelsWhen::Unasked, None),
+            ("models deepseek --subagents now", ModelsWhen::Now, None),
+            (
+                "models deepseek --subagents when --key k1",
+                ModelsWhen::Ask,
+                Some("k1"),
+            ),
+            (
+                "models dense78 --key k1 --subagents",
+                ModelsWhen::Unasked,
+                Some("k1"),
+            ),
+        ] {
+            match Slash::parse(line) {
+                Slash::ModelsSet {
+                    provider,
+                    key,
+                    when,
+                    subagents,
+                    ..
+                } => {
+                    assert!(subagents, "{line}: the scope is what the flag named");
+                    assert!(!provider.is_empty(), "{line}");
+                    assert_eq!(key.as_deref(), want_key, "{line}");
+                    assert_eq!(when, want_when, "{line}");
+                }
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        assert!(matches!(Slash::parse("models --subagents"), Slash::Models));
         assert!(matches!(Slash::parse("models"), Slash::Models));
         // The when-word is a whole word after the name, never the key's value and never a model's.
         for (line, when) in [
@@ -1894,11 +2017,16 @@ mod tests {
                 model,
                 key,
                 when,
+                subagents,
             } => {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-flash"));
                 assert!(key.is_none());
                 assert_eq!(when, ModelsWhen::Unasked);
+                assert!(
+                    !subagents,
+                    "this conversation is the scope when the line names none"
+                );
             }
             other => panic!("{other:?}"),
         }

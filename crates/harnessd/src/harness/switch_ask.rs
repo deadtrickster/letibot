@@ -46,6 +46,9 @@ pub(crate) enum Asked {
         target: String,
         when: SwitchWhen,
         by: String,
+        /// The line was `/models … --subagents`: the moment belongs to this session's CHILDREN and
+        /// this session's own turns do not move.
+        subagents: bool,
     },
 }
 
@@ -56,6 +59,9 @@ pub(crate) struct AskedSwitch {
     pub(crate) when: SwitchWhen,
     /// Who chose: the head's identity, or `shortcut` for the pending line's own two.
     pub(crate) by: String,
+    /// `--subagents`: the target is what this session's children run on, and `inherit` means *back
+    /// to the tree's `[subagents] model`*. The turn forwards it; its own model does not move.
+    pub(crate) subagents: bool,
 }
 
 /// The rendezvous, one per session and shared by the harness, every `HubSteering` and the asking
@@ -125,20 +131,23 @@ impl SwitchAsk {
                 target,
                 when,
                 by,
+                subagents,
             } => Some(Ok(AskedSwitch {
                 choice,
                 target,
                 when,
                 by,
+                subagents,
             })),
-            Asked::Line { line, when } => {
-                Some(resolve_line(&line).map(|(choice, target)| AskedSwitch {
+            Asked::Line { line, when } => Some(resolve_line(&line).map(
+                |(choice, target, subagents)| AskedSwitch {
                     choice,
                     target,
                     when,
                     by: "shortcut".into(),
-                }))
-            }
+                    subagents,
+                },
+            )),
             Asked::Open { .. } => None,
         }
     }
@@ -193,13 +202,15 @@ impl SwitchAsk {
     }
 }
 
-/// `models NAME [when-word]` resolved: the choice and its switch name, through the one rule. A
-/// fleet model is refused the way a running turn refuses it.
-fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String), String> {
+/// `models NAME [when-word]` resolved: the choice and its switch name, through the one rule, and
+/// which SCOPE the line is about. A fleet model is refused the way a running turn refuses it - in the
+/// conversation's scope; for the subagents' it is a legitimate target and the last member is the name.
+fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String, bool), String> {
     let crate::slash::Slash::ModelsSet {
         provider,
         model,
         key,
+        subagents,
         ..
     } = crate::slash::Slash::parse(line)
     else {
@@ -207,20 +218,26 @@ fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String), String> 
     };
     // The key a line pasted is stored here, as it is on the base path: a credential is not a
     // preference, and a switch that dropped it would make somebody paste it twice.
-    let (choice, _) =
-        crate::slash::models_choice(&provider, model.as_deref(), key.as_deref(), None)
-            .map_err(|lines| lines.join("; "))?;
-    match choice {
-        crate::slash::ModelChoice::Metered(pc) => {
-            let target = model_name_of(&Some(pc.clone()));
-            Ok((Some(pc), target))
-        }
-        crate::slash::ModelChoice::OwnServer => Ok((None, "local".into())),
-        crate::slash::ModelChoice::Local(m) => Err(format!(
-            "`{}` is a fleet model, and switching to it re-seats the conversation, which a turn \
-             in flight cannot carry",
-            m.name
+    match crate::slash::models_request(&provider, model.as_deref(), key.as_deref(), subagents, None)
+        .map_err(|lines| lines.join("; "))?
+    {
+        crate::slash::ModelsRequest::Subagents { target, .. } => Ok((
+            None,
+            target.unwrap_or_else(|| crate::slash::INHERIT.to_string()),
+            true,
         )),
+        crate::slash::ModelsRequest::Conversation(choice, _) => match *choice {
+            crate::slash::ModelChoice::Metered(pc) => {
+                let target = model_name_of(&Some(pc.clone()));
+                Ok((Some(pc), target, false))
+            }
+            crate::slash::ModelChoice::OwnServer => Ok((None, "local".into(), false)),
+            crate::slash::ModelChoice::Local(m) => Err(format!(
+                "`{}` is a fleet model, and switching to it re-seats the conversation, which a turn \
+                 in flight cannot carry",
+                m.name
+            )),
+        },
     }
 }
 
@@ -228,7 +245,7 @@ fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String), String> 
 /// and leave the answer for the turn to apply where its moment comes.
 fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
     let echo = crate::slash::echo(&line);
-    let (choice, target) = match resolve_line(&echo) {
+    let (choice, target, subagents) = match resolve_line(&echo) {
         Ok(x) => x,
         Err(why) => {
             ask.clear();
@@ -246,7 +263,11 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
                 )
             })
     });
-    let Some(facts) = ask.facts.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+    // The conversation's own size prices ITS switch. The subagents' card needs no such fact - each
+    // child's cost is that child's, and the card says so rather than borrowing this session's
+    // numbers - so a scope of children is asked whatever this turn has measured.
+    let facts = ask.facts.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if facts.is_none() && !subagents {
         ask.clear();
         hub.warn(
             "model_switch_not_asked",
@@ -272,7 +293,11 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
         );
         return;
     };
-    let q = the_question(&target, window, &facts);
+    let q = match &facts {
+        Some(facts) => the_question(&target, window, facts),
+        // A card is up only when `facts` is, unless the scope is the children's - which needs none.
+        None => children_question(&target, window),
+    };
     let (when, by, note) = match asker.ask(&q) {
         Ok((a, by)) => match chosen(&a) {
             Some(when) => (when, by, None),
@@ -314,8 +339,9 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
         target: target.clone(),
         when,
         by,
+        subagents,
     });
-    if when == SwitchWhen::Now {
+    if when == SwitchWhen::Now && !subagents {
         ask.abort.store(true, Ordering::SeqCst);
     }
     // Between turns the worker is asleep on the bell; a court's own reader is woken apart.
@@ -350,6 +376,46 @@ fn chosen(a: &QuestionAnswer) -> Option<SwitchWhen> {
         Some(SwitchWhen::TurnEnd)
     } else {
         None
+    }
+}
+
+/// The card for a scope of CHILDREN: three choices, each in the child's own terms. No wall or cache
+/// arithmetic is borrowed from this session - every number on it would be one conversation's, and a
+/// child that moves pays for its own - so each row says what happens to the children and when.
+pub(crate) fn children_question(target: &str, window: Option<u64>) -> Question {
+    let wall = match window {
+        Some(w) => format!(
+            " A child that moves is planned against {target}'s {w}-token window, so one already over \
+             it compacts at the wall before it goes on there."
+        ),
+        None => String::new(),
+    };
+    Question {
+        text: format!("when should this session's subagents switch to {target}?"),
+        options: vec![
+            "after each child's current turn — every running child finishes on the model it is on, \
+             and the change stands where its own turn ends; children spawned from now on start \
+             there"
+                .to_string(),
+            format!(
+                "at each child's next round — the call in flight and its tool calls finish, and \
+                 that child's next call goes to {target}"
+            ),
+            format!(
+                "now, in every child — each call in flight is cancelled and asked again on \
+                 {target} once, and only the half answer is lost"
+            ),
+        ],
+        because: format!(
+            "the choice is this session's and every running child is told it, each at its own \
+             boundary; the conversation in front of you does not move. Each child that moves pays its \
+             own cache miss, re-sending its own conversation on {target}.{wall} If nobody answers by \
+             the deadline, the running children switch as their turns end, as `/models {target} \
+             --subagents` does"
+        ),
+        verbs: vec![None; 3],
+        default: None,
+        timeout: Some(WHEN_PATIENCE),
     }
 }
 
@@ -445,6 +511,9 @@ impl Harness {
             }
         };
         self.switch_ask.stand_down();
+        if asked.subagents {
+            return Ok(self.apply_the_asked_children_switch(asked));
+        }
         if asked.when == SwitchWhen::TurnEnd {
             self.pend_switch(asked.choice, asked.target);
             return Ok(true);
@@ -485,6 +554,32 @@ impl Harness {
         Ok(true)
     }
 
+    /// The answer a card gave about this session's SUBAGENTS: the choice recorded and the running
+    /// children told, with the moment's word forwarded to each. This session's own model does not
+    /// move, so nothing here pends a switch for it.
+    pub(crate) fn apply_the_asked_children_switch(&mut self, asked: AskedSwitch) -> bool {
+        let target = match asked.target.as_str() {
+            crate::slash::INHERIT => None,
+            other => Some(other.to_string()),
+        };
+        let reply = self.apply_subagents_model_choice(target, Some(asked.when), Vec::new());
+        let code = if reply.ok { "slash" } else { "slash_refused" };
+        // The line the head typed, as it would have typed it: the moment's word only when it has one.
+        let word = match asked.when.word() {
+            "" => String::new(),
+            w => format!(" {w}"),
+        };
+        self.hub.warn(
+            code,
+            format!(
+                "/models {}{word} --subagents\n{}",
+                asked.target,
+                reply.lines.join("\n")
+            ),
+        );
+        true
+    }
+
     /// The local path's `now`: the engine kept the half answer and the turn ends with it, as any
     /// interrupt does. The switch is recorded for that end and the cancel is said once.
     pub(crate) fn the_call_was_kept_for_a_switch(&mut self) {
@@ -492,6 +587,13 @@ impl Harness {
             return;
         };
         self.switch_ask.stand_down();
+        // The children's scope never raises this cancel, so a line that reached here is the
+        // conversation's - but an answer that IS the children's is forwarded all the same rather
+        // than applied to a session it was not about.
+        if asked.subagents {
+            self.apply_the_asked_children_switch(asked);
+            return;
+        }
         self.hub.warn(
             "model_switch_cancelled",
             format!(
@@ -521,6 +623,23 @@ impl Harness {
             Err(_) => "models".into(),
         };
         let reply = match read {
+            Ok(asked) if asked.subagents => {
+                let target = match asked.target.as_str() {
+                    crate::slash::INHERIT => None,
+                    other => Some(other.to_string()),
+                };
+                let mut reply =
+                    self.apply_subagents_model_choice(target, Some(asked.when), Vec::new());
+                reply.lines.insert(
+                    0,
+                    format!(
+                        "the turn had ended before the switch to {} was chosen, so the running \
+                         children were told now",
+                        asked.target
+                    ),
+                );
+                reply
+            }
             Ok(asked) => {
                 let choice = match asked.choice {
                     Some(pc) => crate::slash::ModelChoice::Metered(pc),

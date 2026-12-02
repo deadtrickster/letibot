@@ -526,6 +526,12 @@ impl Harness {
             return;
         };
         self.switch_ask.stand_down();
+        // The children's scope is not this session's to pend: the choice is recorded and every
+        // running child is told the moment that was chosen, now that this turn is over.
+        if asked.subagents {
+            self.apply_the_asked_children_switch(asked);
+            return;
+        }
         if self.pending_switch.is_none() || asked.when != SwitchWhen::TurnEnd {
             self.pending_switch = Some(PendingSwitch::at(asked.choice, asked.target, asked.when));
         }
@@ -3589,16 +3595,16 @@ impl Harness {
                     provider,
                     model,
                     key,
-                    when: _,
-                } => match crate::slash::models_choice(
+                    when,
+                    subagents,
+                } => self.apply_models_line(
                     &provider,
                     model.as_deref(),
                     key.as_deref(),
-                    None,
-                ) {
-                    Ok((choice, lines)) => self.apply_model_choice(choice, lines),
-                    Err(lines) => crate::slash::SlashReply { lines, ok: false },
-                },
+                    subagents,
+                    SwitchWhen::of_line(when),
+                    Vec::new(),
+                ),
                 // The picker only says yes to a model switch, so this is a bug in the predicate rather than a verb.
                 // Answered rather than dropped: the command has been taken out of the queue, and a command that
                 // vanishes without a word is the failure this tree keeps deleting.

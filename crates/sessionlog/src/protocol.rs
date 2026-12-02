@@ -100,6 +100,12 @@ pub const MODEL_RECENT_KEY: &str = "models.recent";
 /// Absent with nothing pending; a head re-reads this and never parses the warning's sentence.
 pub const MODELS_PENDING_KEY: &str = "models.pending";
 
+/// What THIS session's subagents run on: the value is the model in `/models`' spelling, or the word
+/// `inherit` when the session has chosen none and the tree's `[subagents] model` decides, and
+/// `source` says which. A row of this session's own, like `models.pending`, because the choice is
+/// the session's and not the box's - `/default-model` is the other scope and a head draws both.
+pub const SUBAGENT_MODEL_KEY: &str = "subagents.model";
+
 /// One door-tool as the daemon describes it to a head: which field a bare line goes into, and
 /// what that field is, so a head can turn `/web_search` into a call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

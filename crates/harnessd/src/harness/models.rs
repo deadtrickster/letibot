@@ -1106,6 +1106,201 @@ impl Harness {
         }
     }
 
+    /// What this session's SUBAGENTS run on, as it stands in the slot every spawn reads: the
+    /// `/models` spelling (`name/model`, `local`, a fleet entry's name), or `None` for *the tree's
+    /// `[subagents] model` decides*, which is what a session that never chose gets.
+    pub fn subagents_model(&self) -> Option<String> {
+        self.subagent_choice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// What a spawn would run on with nothing named, for the line that says where a session's
+    /// subagents go when nobody chose: the tree's `[subagents] model` in the words the operator
+    /// writes it in, or *the parent's own model* when the tree names none.
+    pub(crate) fn tree_subagent_choice(&self) -> String {
+        match self.cfg.leticode.subagent_model.as_deref() {
+            Some(m) => format!("the tree's [subagents] model, `{m}`"),
+            None => "their parent's own model (this tree names no `[subagents] model`)".to_string(),
+        }
+    }
+
+    /// The one line `/models` prints about this scope, and the value the head's settings row
+    /// carries: what this session's subagents run on, and whose choice that is.
+    pub fn subagents_model_line(&self) -> String {
+        match self.subagents_model() {
+            Some(m) => format!("subagents: {m} — this session's choice"),
+            None => format!("subagents: inherit — {}", self.tree_subagent_choice()),
+        }
+    }
+
+    /// The answer to a bare `/models`: what answers this conversation, the providers, and what this
+    /// session's subagents run on. One function for the daemon's own verb and a subagent's, so a
+    /// child's listing cannot say a different set of facts from its parent's.
+    pub fn models_listing_reply(&self) -> crate::slash::SlashReply {
+        let mut lines = crate::slash::models_listing(&self.provider_line());
+        lines.push(self.subagents_model_line());
+        crate::slash::SlashReply { lines, ok: true }
+    }
+
+    /// The whole ACT of one parsed `/models …` line, scope and all - the one door every caller of a
+    /// typed line goes through (`Sessions::slash` between turns, a running turn's queue, and a
+    /// subagent's own thread). The line is resolved once, here, so a scope cannot be read one way by
+    /// the door that answers it and another by the door that forwards it.
+    pub(crate) fn apply_models_line(
+        &mut self,
+        provider: &str,
+        model: Option<&str>,
+        key: Option<&str>,
+        subagents: bool,
+        when: Option<SwitchWhen>,
+        mut lines: Vec<String>,
+    ) -> crate::slash::SlashReply {
+        match crate::slash::models_request(provider, model, key, subagents, None) {
+            Ok(crate::slash::ModelsRequest::Conversation(choice, more)) => {
+                lines.extend(more);
+                self.apply_model_choice(*choice, lines)
+            }
+            Ok(crate::slash::ModelsRequest::Subagents {
+                target,
+                notes: more,
+            }) => {
+                lines.extend(more);
+                self.apply_subagents_model_choice(target, when, lines)
+            }
+            Err(mut why) => {
+                why.extend(lines);
+                crate::slash::SlashReply {
+                    lines: why,
+                    ok: false,
+                }
+            }
+        }
+    }
+
+    /// [`Harness::apply_models_line`] for a line as it was typed or queued, which is what a subagent's
+    /// own thread holds: the parse and the act in one.
+    pub(crate) fn apply_a_models_line(&mut self, line: &str) -> crate::slash::SlashReply {
+        match crate::slash::Slash::parse(line) {
+            crate::slash::Slash::Models => self.models_listing_reply(),
+            crate::slash::Slash::ModelsSet {
+                provider,
+                model,
+                key,
+                subagents,
+                ..
+            } => self.apply_models_line(
+                &provider,
+                model.as_deref(),
+                key.as_deref(),
+                subagents,
+                None,
+                Vec::new(),
+            ),
+            other => crate::slash::SlashReply {
+                lines: vec![format!(
+                    "/{line}: {other:?} is not a model verb this session answers"
+                )],
+                ok: false,
+            },
+        }
+    }
+
+    /// `/models NAME --subagents`: what this session's CHILDREN run on. The choice is recorded on this
+    /// session's row and in the slot every spawn reads - so a child spawned later STARTS on it - and
+    /// the running children are told the line, each taking it at its own boundary. `None` is
+    /// `inherit`: the tree's `[subagents] model` decides again. This session's own turns do not move.
+    pub(crate) fn apply_subagents_model_choice(
+        &mut self,
+        target: Option<String>,
+        when: Option<SwitchWhen>,
+        mut lines: Vec<String>,
+    ) -> crate::slash::SlashReply {
+        // The durable half first: a choice the row refused is a choice a restart would lose, so it is
+        // not made at all rather than made until the process ends.
+        if let Some(store) = &self.store
+            && let Err(e) = store.set_subagent_model(&self.cfg.session_id, target.as_deref())
+        {
+            lines.push(format!(
+                "this session's subagents were not moved: the choice could not be written to the \
+                 session row ({e})"
+            ));
+            return crate::slash::SlashReply { lines, ok: false };
+        }
+        *self
+            .subagent_choice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = target.clone();
+        let said = match &target {
+            Some(m) => format!("this session's subagents run on {m} from now on"),
+            None => format!(
+                "this session's subagents go back to {}; the choice this session made is gone",
+                self.tree_subagent_choice()
+            ),
+        };
+        // And the running ones, through their own queues: each answers the line as itself, at
+        // whatever boundary it is at, which is what makes one moment per child rather than one
+        // moment imposed on them all.
+        let Some(m) = target.clone() else {
+            let (told, nothing) = self.tell_the_children(None, when);
+            lines.push(format!("{said}. {}", told_line(told, &nothing)));
+            self.publish_settings_quietly();
+            return crate::slash::SlashReply { lines, ok: true };
+        };
+        let (told, nothing) = self.tell_the_children(Some(&m), when);
+        lines.push(format!(
+            "{said}; children it spawns later start there, and {} — a spawn's own `model:` still \
+             wins",
+            told_line(told, &nothing)
+        ));
+        self.publish_settings_quietly();
+        crate::slash::SlashReply { lines, ok: true }
+    }
+
+    /// The running children told about a switch, and the ones that could not be: the handles this
+    /// session's tree has not finished with, whose hub is still this daemon's. `when` rides into the
+    /// line as the moment's word, so a child that is mid-turn answers it through its own card schedule.
+    fn tell_the_children(
+        &self,
+        target: Option<&str>,
+        when: Option<SwitchWhen>,
+    ) -> (usize, Vec<String>) {
+        let line = match (target, when.map(|w| w.word())) {
+            (Some(t), Some(w)) if !w.is_empty() => format!("models {t} {w}"),
+            (Some(t), _) => format!("models {t}"),
+            (None, Some(w)) if !w.is_empty() => format!("models inherit {w}"),
+            (None, _) => "models inherit".to_string(),
+        };
+        let me = format!("agent:{}", self.cfg.session_id);
+        let mut told = 0;
+        let mut nothing = Vec::new();
+        for (handle, slot) in self
+            .tree_slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            if slot.has_exited() {
+                continue;
+            }
+            match self.session_registry.get(handle) {
+                Some(hub)
+                    if hub.submit_daemon(
+                        me.clone(),
+                        "subagents-model",
+                        letibot_sessionlog::CommandKind::Slash { line: line.clone() },
+                    ) =>
+                {
+                    told += 1
+                }
+                Some(_) => nothing.push(format!("{handle} (its queue is closed)")),
+                None => nothing.push(format!("{handle} (no session yet)")),
+            }
+        }
+        (told, nothing)
+    }
+
     /// `/effort`: this session's level on the one scale. A cloud door is rebuilt with it, the
     /// measured scale kept, since the model is the same. A local dialect renders effort into the
     /// prefix, so there it is refused rather than forking the conversation.
@@ -2057,6 +2252,21 @@ pub(crate) fn pending_said(now: &str, target: &str, when: SwitchWhen) -> String 
             "the call in flight on {now} is cancelled and asked again on {target} once; what this \
              turn already produced stays"
         ),
+    }
+}
+
+/// What came of telling a session's running children about a model: `told` of them took the line,
+/// and `nothing` names the ones that could not and why - so the operator's reply never says *every
+/// child* when one queue was shut.
+pub(crate) fn told_line(told: usize, nothing: &[String]) -> String {
+    let took = match told {
+        0 => "no running subagent".to_string(),
+        1 => "1 running subagent was told".to_string(),
+        n => format!("{n} running subagents were told"),
+    };
+    match nothing.is_empty() {
+        true => took,
+        false => format!("{took}; {} could not be", nothing.join(", ")),
     }
 }
 

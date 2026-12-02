@@ -2577,6 +2577,17 @@ impl Harness {
         // harness writes it where the fact changes (`set_provider_now`), a restored switch included.
         let live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>> =
             Arc::new(std::sync::Mutex::new(cfg.provider.clone()));
+        // The model this session's SUBAGENTS run on, when the operator chose one: seeded from the
+        // session's own row, which is where `/models NAME --subagents` wrote it, so a restart brings
+        // the choice back with the session. `None` is *no choice* and the tree's `[subagents] model`
+        // decides, which is what every session did before there was a choice to make.
+        let subagent_choice: Arc<std::sync::Mutex<Option<String>>> =
+            Arc::new(std::sync::Mutex::new(
+                store
+                    .as_ref()
+                    .and_then(|s| s.subagent_model(&cfg.session_id).ok())
+                    .flatten(),
+            ));
         // This session's handle list, in one place: the runner is what `task` and `task_result`
         // ask, and the tree entry is what the daemon's worker asks when it runs a parked child's
         // turn - see `crates::trees`. One map, or the two would hand out different children.
@@ -2615,6 +2626,7 @@ impl Harness {
                 merge_store: Arc::new(std::sync::Mutex::new(None)),
                 plugin_slot: plugin_slot.clone(),
                 live_model: live_model.clone(),
+                subagent_choice: subagent_choice.clone(),
                 hubs: parts.hubs.clone(),
             });
         // Cloned before `with_session_tools` takes it: `digest` folds its findings through the same
@@ -4317,6 +4329,8 @@ impl Harness {
             // `plugin scaffold`/`build` only, and says so by name (see the field).
             plugin_slot: plugin_slot.clone(),
             live_model: live_model.clone(),
+            subagent_choice,
+            tree_slots: tree_slots.clone(),
             // Nothing has asked for a confirmation yet - and a request outlives no restart by
             // design: a card is about now, and the head that was waiting for the answer is a
             // process that stopped with the daemon.

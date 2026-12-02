@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 63;
+pub const SCHEMA_VERSION: i64 = 64;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -402,10 +402,14 @@ CREATE TABLE IF NOT EXISTS session (
     workspace_canon TEXT,            -- v62; the canonical folder the name is unique in, from
                                      -- `workspace_root` at insert. NULL = a row an older build
                                      -- wrote after the migration, read by its own path.
-    name_slug       TEXT             -- v62; the key a name is filed under (`name_key`), NULL for an
-                                     -- unnamed session. No comma in the comment above: sqlite's
-                                     -- DROP COLUMN of a last column cuts at the last comma
-                                     -- before it.
+    name_slug       TEXT,            -- v62; the key a name is filed under (`name_key`), NULL for an
+                                     -- unnamed session.
+    subagent_model  TEXT             -- v64; the model THIS session's subagents run on, when the
+                                     -- operator chose one (`/models NAME --subagents`). NULL = no
+                                     -- choice, so a spawn reads the tree's `[subagents] model`.
+                                     -- `name/model`, `local` or a fleet entry's name: the spelling
+                                     -- `subagent_model` resolves. A session's fact and not the
+                                     -- daemon's, so a restart brings it back.
 );
 
 CREATE TABLE IF NOT EXISTS transcript (
@@ -3118,6 +3122,19 @@ impl Store {
             // true - no earlier daemon kept one.
             self.batch_for(file, intents::INTENTS_SQL)?;
         }
+        if from < 64 {
+            // v64: the model a session's subagents run on, when the operator chose one. Additive: a
+            // NULLed column, and true - no earlier session could choose one, so every row already
+            // here reads as *the tree's `[subagents] model` decides*, which is what it did.
+            if self.name_rule_ready()?
+                && !self.probe(
+                    "SELECT 1 FROM pragma_table_info('session') WHERE name = 'subagent_model'",
+                )?
+            {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN subagent_model TEXT")?;
+            }
+        }
         Ok(())
     }
 
@@ -4631,6 +4648,35 @@ impl Store {
     pub fn set_provider_choice(&self, id: &str, choice: Option<&str>) -> Result<()> {
         let n = self.exec(
             "UPDATE session SET provider_choice = ?2 WHERE id = ?1",
+            params![id, choice],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// The model this session's SUBAGENTS were told to run on, or `None` for a session that never
+    /// chose - and then a spawn reads the tree's `[subagents] model`, which is what it always did.
+    pub fn subagent_model(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT subagent_model FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|s: &String| !s.is_empty()))
+    }
+
+    /// Record the model this session's subagents run on, or clear it with `None`. Beside
+    /// [`Store::set_provider_choice`] and for its reason: the choice belongs to the session, so a
+    /// daemon that dies does not take the operator's decision with it.
+    pub fn set_subagent_model(&self, id: &str, choice: Option<&str>) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET subagent_model = ?2 WHERE id = ?1",
             params![id, choice],
         )?;
         if n == 0 {

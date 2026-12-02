@@ -1456,6 +1456,37 @@ fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
     }
 }
 
+/// `/models` is a door a child DOES own: a child is a session with a model of its own, so the line
+/// the operator types while looking at it is about that conversation (or that child's own
+/// subagents) and nobody else's. Left as its parent's machinery, `/models` where the operator was
+/// standing was a verb that could not be used.
+#[test]
+fn a_child_answers_models_itself_for_its_own_conversation_and_its_own_children() {
+    use letibot_sessionlog::CommandKind as K;
+    for line in [
+        "models",
+        "models list",
+        "models deepseek/deepseek-flash",
+        "models deepseek/deepseek-flash when",
+        "models dense78 --subagents",
+        "models inherit --subagents now",
+    ] {
+        assert_eq!(
+            child_command(&K::Slash { line: line.into() }),
+            ChildCommand::Models,
+            "{line}"
+        );
+    }
+    // And the verbs that are NOT the child's stay left: the rule narrowed, it did not open.
+    for line in ["reseat", "compact", "mode allow-all", "permissions"] {
+        assert_eq!(
+            child_command(&K::Slash { line: line.into() }),
+            ChildCommand::Leave("a door a child does not own"),
+            "{line}"
+        );
+    }
+}
+
 /// What the head attached to a subagent is told about a command the child leaves: the line it typed, named back, and where to send it instead.
 #[test]
 fn a_command_a_child_leaves_is_named_back_to_its_head() {
@@ -2291,4 +2322,366 @@ fn a_failed_childs_tree_goes_before_its_survivors_are_handed_over() {
         "the survivors were handed into a tree that was about to go"
     );
     assert!(said.is_none(), "a child with nothing left says nothing");
+}
+
+/// `/models NAME --subagents` is the operator's choice for this session's CHILDREN, and it is three
+/// facts at once: the session's row (so a restart brings it back), the slot every spawn reads (so a
+/// child spawned later STARTS there), and a line in every running child's own queue (so a running
+/// one moves at its own boundary). This session's own model does not move, and `inherit` puts
+/// everything back the way the tree's `[subagents] model` had it.
+#[test]
+fn the_sessions_subagent_choice_is_recorded_and_every_running_child_is_told() {
+    use crate::harness::children::TaskSlot;
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("subagent-choice-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let db = dir.join("sessions.db");
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-parent".into();
+    base.store = Some(db.clone());
+    let mut parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    // This session's tree, as the daemon hands it over: one child that has not finished.
+    let slots: crate::harness::children::TaskSlots = Default::default();
+    parts.tree_slots = Some(slots.clone());
+    let registry = letibot_sessionlog::registry::Registry::new();
+    // A child the daemon HOLDS: registered under this session, as `task`'s spawn registers one -
+    // `new_hub` alone makes a hub nothing can find.
+    let child = registry
+        .create_under(
+            "s-child",
+            "the child",
+            Default::default(),
+            Some("s-parent".into()),
+        )
+        .expect("the child's hub");
+    child.owned_by_its_own_thread();
+    slots.lock().unwrap().push((
+        "s-child".into(),
+        std::sync::Arc::new(TaskSlot::new("s-parent")),
+    ));
+    // And a child whose thread HAS ended: it is told nothing, and the reply does not count it.
+    slots.lock().unwrap().push((
+        "s-gone".into(),
+        std::sync::Arc::new(TaskSlot::recorded("s-parent", None)),
+    ));
+    slots
+        .lock()
+        .unwrap()
+        .last()
+        .expect("the second slot")
+        .1
+        .mark_exited();
+
+    // `open_with_registry`, because `Harness::open` builds a FRESH EMPTY registry: the children a
+    // spawn would register in are this daemon's own, and the fixture has to hand over the same one.
+    let mut h = Harness::open_with_registry(
+        &parts,
+        base,
+        Hub::new("s-parent"),
+        None,
+        None,
+        registry.clone(),
+    )
+    .expect("the session opens");
+    assert_eq!(h.subagents_model(), None, "nothing chosen yet");
+    assert!(
+        h.subagents_model_line().contains("inherit"),
+        "the listing says where an unchosen session's subagents go: {}",
+        h.subagents_model_line()
+    );
+
+    let reply = h.apply_subagents_model_choice(
+        Some("glm-coding/glm-5.4".into()),
+        Some(crate::harness::models::SwitchWhen::NextRound),
+        Vec::new(),
+    );
+    assert!(reply.ok, "{:?}", reply.lines);
+    let said = reply.lines.join(" ");
+    assert!(said.contains("glm-coding/glm-5.4"), "{said}");
+    assert!(
+        said.contains("1 running subagent was told"),
+        "the running child is counted and the ended one is not: {said}"
+    );
+    assert!(
+        said.contains("model:` still wins"),
+        "the one thing that beats the choice is named: {said}"
+    );
+    // The row, which is what a restart reads.
+    let store = letibot_tokencore::store::Store::open(&db).expect("the store");
+    assert_eq!(
+        store.subagent_model("s-parent").unwrap().as_deref(),
+        Some("glm-coding/glm-5.4")
+    );
+    // The slot every spawn reads, with the moment's word forwarded - the child answers it itself.
+    assert_eq!(
+        h.subagents_model().as_deref(),
+        Some("glm-coding/glm-5.4"),
+        "the spawn slot"
+    );
+    // The child's own reader takes it, which is the queue its thread reads: an owned hub has no
+    // worker to hand the command to.
+    let queued = match child.take_own_work() {
+        letibot_sessionlog::hub::OwnWork::Command(c) => c,
+        other => panic!("the child's own queue holds the line: {other:?}"),
+    };
+    assert_eq!(
+        queued.kind,
+        letibot_sessionlog::CommandKind::Slash {
+            line: "models glm-coding/glm-5.4 next-round".into()
+        },
+        "the moment rides into the child's own line, so the child applies it at ITS boundary"
+    );
+    assert_eq!(
+        queued.identity, "agent:s-parent",
+        "and the child's queue says who moved it"
+    );
+    // This session's own turns did not move: the choice was never about them.
+    assert_eq!(h.model_name(), "local");
+
+    // `inherit` puts it back: the row is cleared and the children are told the same word.
+    let reply = h.apply_subagents_model_choice(None, None, Vec::new());
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(h.subagents_model(), None);
+    assert_eq!(store.subagent_model("s-parent").unwrap(), None);
+    let told_again = match child.take_own_work() {
+        letibot_sessionlog::hub::OwnWork::Command(c) => c,
+        other => panic!("the child's queue holds the second line: {other:?}"),
+    };
+    assert_eq!(
+        told_again.kind,
+        letibot_sessionlog::CommandKind::Slash {
+            line: "models inherit".into()
+        }
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A restart brings the operator's choice back with the session: the row is the whole record, and a
+/// daemon that resumes the session seeds the slot every spawn reads from it. Written the way a
+/// previous daemon would have left it - the row exists, the choice is on it - and read by an open
+/// that has never heard of the choice.
+#[test]
+fn a_restart_brings_back_the_sessions_subagent_choice() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("subagent-choice-restart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let db = dir.join("sessions.db");
+    {
+        let store = letibot_tokencore::store::Store::open(&db).expect("the store");
+        store
+            .put_session(&letibot_tokencore::store::SessionRecord {
+                id: "s-restarted".into(),
+                title: None,
+                model_id: "qwen".into(),
+                dialect_sha: "00".repeat(32),
+                workspace_root: dir.display().to_string(),
+                owner: "test".into(),
+                role: None,
+                approvers: vec![],
+                parent_session_id: None,
+            })
+            .expect("the session row");
+        store
+            .set_subagent_model("s-restarted", Some("local"))
+            .expect("the choice");
+    }
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-restarted".into();
+    base.store = Some(db.clone());
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let h = Harness::open(&parts, base, Hub::new("s-restarted")).expect("the session opens");
+    assert_eq!(
+        h.subagents_model().as_deref(),
+        Some("local"),
+        "THE DEFECT: a restart forgets the model the operator chose for this session's subagents"
+    );
+    // And a spawn that names none reads THAT, before the tree's `[subagents] model`.
+    assert_eq!(
+        crate::harness::children::spawn_model_named(None, h.subagents_model().as_deref(), None),
+        Some("local")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The first scope: `/models` typed while looking at a SUBAGENT is about that child's own
+/// conversation - and about that child's own subagents when the line says `--subagents` - and the
+/// two rows it writes are the child's. It reached the child as a door it did not own, so the verb
+/// could not be used where the operator was standing.
+#[test]
+fn a_childs_models_line_moves_that_child_and_no_other_session() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("child-models-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let db = dir.join("sessions.db");
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        "[deepseek]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\n\
+         [glm-coding]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
+    )
+    .expect("the fixture's providers");
+    let mut cfg = Config::for_this_box(&dir);
+    at_always_ask(&mut cfg);
+    cfg.session_id = "s-child-of-s-one".into();
+    cfg.parent_session_id = Some("s-one".into());
+    cfg.store = Some(db.clone());
+    cfg.providers_file = Some(file);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h = Harness::open(&parts, cfg, Hub::new("s-child-of-s-one")).expect("the child opens");
+    assert_eq!(h.model_name(), "local", "the daemon's own server to start");
+
+    // `/models deepseek` ON THE CHILD: the child's conversation moves, and its own row says so.
+    let reply = h.apply_a_models_line("models deepseek/deepseek-flash");
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(h.model_name(), "deepseek/deepseek-flash");
+    let store = letibot_tokencore::store::Store::open(&db).expect("the store");
+    assert_eq!(
+        store
+            .provider_choice("s-child-of-s-one")
+            .unwrap()
+            .as_deref(),
+        Some("deepseek/deepseek-flash"),
+        "the CHILD's row, which is where a head switching to it reads what it is on"
+    );
+    assert_eq!(
+        store.provider_choice("s-one").unwrap(),
+        None,
+        "and nothing was written for its parent"
+    );
+
+    // `/models NAME --subagents` ON THE CHILD: the child's own subagents, on the child's row - the
+    // scope is per session, so a child that spawns children can name theirs without touching its
+    // parent's.
+    let reply = h.apply_a_models_line("models glm-coding --subagents");
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(h.subagents_model().as_deref(), Some("glm-coding/glm-5.4"));
+    assert_eq!(
+        store.subagent_model("s-child-of-s-one").unwrap().as_deref(),
+        Some("glm-coding/glm-5.4")
+    );
+    assert_eq!(store.subagent_model("s-one").unwrap(), None);
+    assert_eq!(
+        h.model_name(),
+        "deepseek/deepseek-flash",
+        "and the child's own turns were not moved by the children's scope"
+    );
+
+    // The listing a head in the child draws says both facts, and where the unchosen one comes from.
+    let listing = h.models_listing_reply();
+    let text = listing.lines.join("\n");
+    assert!(
+        text.contains("now answering: deepseek/deepseek-flash"),
+        "{text}"
+    );
+    assert!(text.contains("subagents: glm-coding/glm-5.4"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The "when" card answered for a scope of CHILDREN: the choice and the moment go to the running
+/// children, and this session's own model does not move - which is the one thing a shared `Asked`
+/// cell could get wrong, since every other answer in it is a switch of this conversation.
+#[test]
+fn a_when_answer_about_the_children_moves_the_children_and_not_the_session() {
+    use crate::harness::models::SwitchWhen;
+    use crate::harness::switch_ask::{Asked, ReadAs};
+    use letibot_tokencore::store::Store;
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("children-when-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let db = dir.join("sessions.db");
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-asked".into();
+    base.parent_session_id = None;
+    base.store = Some(db.clone());
+    let mut parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let slots: crate::harness::children::TaskSlots = Default::default();
+    parts.tree_slots = Some(slots.clone());
+    let registry = letibot_sessionlog::registry::Registry::new();
+    let child = registry
+        .create_under(
+            "s-asked-child",
+            "the child",
+            Default::default(),
+            Some("s-asked".into()),
+        )
+        .expect("the child's hub");
+    child.owned_by_its_own_thread();
+    slots.lock().unwrap().push((
+        "s-asked-child".into(),
+        std::sync::Arc::new(crate::harness::children::TaskSlot::new("s-asked")),
+    ));
+    let mut h =
+        Harness::open_with_registry(&parts, base, Hub::new("s-asked"), None, None, registry)
+            .expect("the session opens");
+
+    // The card answered "now, in every child".
+    *h.switch_ask.cell.lock().unwrap() = Some(Asked::Answered {
+        choice: None,
+        target: "glm-coding/glm-5.4".into(),
+        when: SwitchWhen::Now,
+        by: "dead".into(),
+        subagents: true,
+    });
+    assert!(
+        h.read_the_asked_switch(ReadAs::Boundary).expect("read"),
+        "the turn acts on the answer"
+    );
+    assert_eq!(
+        h.model_name(),
+        "local",
+        "THE DEFECT: an answer about the children switching THIS conversation"
+    );
+    assert!(
+        h.pending_switch.is_none(),
+        "and nothing is left waiting for this session's turns to end"
+    );
+    assert_eq!(h.subagents_model().as_deref(), Some("glm-coding/glm-5.4"));
+    let store = Store::open(&db).expect("the store");
+    assert_eq!(
+        store.subagent_model("s-asked").unwrap().as_deref(),
+        Some("glm-coding/glm-5.4")
+    );
+    let queued = match child.take_own_work() {
+        letibot_sessionlog::hub::OwnWork::Command(c) => c,
+        other => panic!("the child's queue: {other:?}"),
+    };
+    assert_eq!(
+        queued.kind,
+        letibot_sessionlog::CommandKind::Slash {
+            line: "models glm-coding/glm-5.4 now".into()
+        },
+        "the moment the operator chose rides into each child's own line"
+    );
+
+    // And a SHORTCUT line (not the card) is read the same way: the scope is resolved from the line.
+    *h.switch_ask.cell.lock().unwrap() = Some(Asked::Line {
+        line: "models inherit --subagents next-round".into(),
+        when: SwitchWhen::NextRound,
+    });
+    assert!(h.read_the_asked_switch(ReadAs::Boundary).expect("read"));
+    assert_eq!(
+        h.subagents_model(),
+        None,
+        "inherit put the tree's word back"
+    );
+    assert_eq!(store.subagent_model("s-asked").unwrap(), None);
+    let queued = match child.take_own_work() {
+        letibot_sessionlog::hub::OwnWork::Command(c) => c,
+        other => panic!("the child's queue: {other:?}"),
+    };
+    assert_eq!(
+        queued.kind,
+        letibot_sessionlog::CommandKind::Slash {
+            line: "models inherit next-round".into()
+        }
+    );
+    assert_eq!(h.model_name(), "local", "still this session's own model");
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1844,17 +1844,13 @@ impl<'a> Sessions<'a> {
                     },
                 }
             }
-            Slash::Models => {
-                let current = self
-                    .open
-                    .get(session_id)
-                    .map(|h| h.provider_line())
-                    .unwrap_or_else(|| "(session not open)".into());
-                SlashReply {
-                    lines: crate::slash::models_listing(&current),
-                    ok: true,
-                }
-            }
+            Slash::Models => match self.open.get(session_id) {
+                Some(h) => h.models_listing_reply(),
+                None => SlashReply {
+                    lines: vec![format!("session {session_id} is not open")],
+                    ok: false,
+                },
+            },
             // Switches this session and nothing else. The standing choice is
             // `/default-model`'s; see `Slash::ModelsSet` for the three goes it
             // took to separate them.
@@ -1864,24 +1860,27 @@ impl<'a> Sessions<'a> {
                 key,
                 // Between turns no moment is owed: a when-word the picker sent for a turn that
                 // has since ended means the switch is made now, which is the plain line's answer.
-                when: _,
+                when,
+                subagents,
             } => {
-                let (choice, mut lines) = match crate::slash::models_choice(
+                let Some(h) = self.open.get_mut(session_id) else {
+                    return SlashReply {
+                        lines: vec![format!("session {session_id} is not open")],
+                        ok: false,
+                    };
+                };
+                // The act itself is the harness's - `Harness::apply_models_line`, the ONE
+                // implementation of this verb, scoped or not. The harness's own slash door and a
+                // subagent's are its other callers.
+                let _ = when;
+                h.apply_models_line(
                     &provider,
                     model.as_deref(),
                     key.as_deref(),
+                    subagents,
                     None,
-                ) {
-                    Ok(x) => x,
-                    Err(lines) => return SlashReply { lines, ok: false },
-                };
-                let Some(h) = self.open.get_mut(session_id) else {
-                    lines.push(format!("session {session_id} is not open"));
-                    return SlashReply { lines, ok: false };
-                };
-                // The act itself is the harness's - `Harness::apply_model_choice`, the ONE
-                // implementation of this verb. The harness's own slash door is its other caller.
-                h.apply_model_choice(choice, lines)
+                    Vec::new(),
+                )
             }
         }
     }

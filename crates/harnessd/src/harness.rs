@@ -517,6 +517,15 @@ pub struct Harness {
     /// child with no model named follows a fallback's move instead of inheriting the model the
     /// session opened on - which, when that was a dead account, is the model it just left.
     live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>>,
+    /// The model this session's SUBAGENTS run on, when the operator chose one
+    /// (`/models NAME --subagents`): the slot the runner holds (`HarnessTaskRunner::subagent_choice`),
+    /// seeded from the session row at open so a restart brings the choice back. `None` = no choice,
+    /// and then a spawn reads the tree's `[subagents] model`.
+    subagent_choice: Arc<std::sync::Mutex<Option<String>>>,
+    /// This session's children as its own tree holds them: the handles it started and whether each
+    /// thread has ended. The one place a per-child fact (a model to move, a queue to tell) can be
+    /// enumerated from, since a finished child's hub may outlive its thread.
+    tree_slots: children::TaskSlots,
     /// The mode confirmation a head asked for and nobody has answered
     /// (`PROTOCOL_VERSION` 54, B8). One per session: a second ask supersedes it.
     mode_confirm: Option<PendingModeConfirm>,
@@ -1329,6 +1338,23 @@ impl Harness {
             tools: Vec::new(),
         });
         rows.extend(self.usage_row());
+        // What this session's subagents run on, for the head's model card: its scope row reads this
+        // rather than the daemon's config, so a choice made for the session and one inherited from
+        // the tree's `[subagents] model` are told apart on the screen.
+        rows.push(letibot_sessionlog::protocol::SettingRow {
+            key: letibot_sessionlog::protocol::SUBAGENT_MODEL_KEY.into(),
+            value: self
+                .subagents_model()
+                .unwrap_or_else(|| crate::slash::INHERIT.to_string()),
+            source: match self.subagents_model() {
+                Some(_) => "this session's choice".to_string(),
+                None => self.tree_subagent_choice(),
+            },
+            editable: "`/models NAME --subagents` sets it; `/models inherit --subagents` clears it"
+                .into(),
+            choices: Vec::new(),
+            tools: Vec::new(),
+        });
         // The switch waiting for its moment, for the head that draws its shortcuts: absent with
         // nothing pending, which is what clears the line on a head that attached mid-turn.
         rows.extend(SwitchWhen::row(self.pending_switch.as_ref()));
@@ -2129,9 +2155,8 @@ pub(crate) use models::switch_back_said;
 pub use models::{LocalSwitch, TurnModelBack, local_switch_decision, local_url_authority};
 pub(crate) use models::{
     NO_MODEL_CHOSEN, OwnServer, PendingSwitch, SwitchBack, SwitchWhen, key_is_missing,
-    key_is_replaceable, leftover_hint, model_name_of, parse_local_url, seat_local_model, superseded,
-    told_once,
-    vocab_differs,
+    key_is_replaceable, leftover_hint, model_name_of, parse_local_url, seat_local_model,
+    superseded, told_once, vocab_differs,
 };
 pub(crate) use open::{
     STORE_BUSY_PATIENCE, first_sentence, latest_box_stop, load_gguf, persist_marks, provider_notes,

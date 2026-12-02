@@ -5448,6 +5448,59 @@ fn a_history_batch_fills_every_row_of_its_page() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A session's subagent model is a fact of the SESSION (`session.subagent_model`): it reads back
+/// through a reopen, `None` says *never chosen* rather than *the local server*, and clearing it is
+/// a write like any other. A row written before the column existed reads `None`, which is what
+/// every session that never chose one is.
+#[test]
+fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
+    let dir = std::env::temp_dir().join(format!("letibot-subagent-model-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sessions.db");
+    {
+        let s = Store::open(&path).unwrap();
+        seeded(&s);
+        assert_eq!(
+            s.subagent_model("sess-1").unwrap(),
+            None,
+            "a session that never chose inherits the tree's `[subagents] model`"
+        );
+        s.set_subagent_model("sess-1", Some("deepseek/deepseek-flash"))
+            .unwrap();
+    }
+    {
+        // A second opener - the restart - and the write is still there.
+        let s = Store::open(&path).unwrap();
+        assert_eq!(
+            s.subagent_model("sess-1").unwrap().as_deref(),
+            Some("deepseek/deepseek-flash")
+        );
+        s.set_subagent_model("sess-1", None).unwrap();
+        assert_eq!(s.subagent_model("sess-1").unwrap(), None);
+    }
+    // And a store walked back to before the column: the migration adds it, and its rows say NULL.
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute("ALTER TABLE session DROP COLUMN subagent_model", [])
+            .unwrap();
+        c.execute("UPDATE schema_version SET version = 63", [])
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(
+        s.subagent_model("sess-1").unwrap(),
+        None,
+        "a row written before v64 is not a choice the operator made"
+    );
+    // An id this store does not hold is refused rather than silently written nowhere.
+    assert!(
+        s.set_subagent_model("sess-nobody", Some("local")).is_err(),
+        "a write against a missing row says so"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `n` sessions of `items` rows each in a SPLIT SET, which is the shape this box's daemon has:
 /// an index file and one project file per project, so a listing fills four columns per row from
 /// the project file with one query each.

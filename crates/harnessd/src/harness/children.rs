@@ -782,6 +782,11 @@ pub(crate) enum ChildCommand {
     /// on this thread (`ChildTurns::nag`) and nowhere else. A child is a session, and the
     /// operator's pause is per session: see [`crate::nag_pause`].
     Nag,
+    /// `/models …` - the model answering this child, or the one its OWN subagents run on. A child is
+    /// a session with a model of its own, so `/models` typed while looking at it is about that
+    /// conversation and has to be answered here; refused as a door it does not own, it was a verb the
+    /// operator could not use where they were standing.
+    Models,
 }
 
 pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind) -> ChildCommand {
@@ -817,6 +822,16 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind) -> ChildComm
             ) =>
         {
             ChildCommand::Nag
+        }
+        // `/models`: what answers THIS child, and what its own subagents run on. Both are this
+        // harness's fields and this session's row, and the thread that owns the harness is here.
+        K::Slash { line }
+            if matches!(
+                crate::slash::Slash::parse(line),
+                crate::slash::Slash::Models | crate::slash::Slash::ModelsSet { .. }
+            ) =>
+        {
+            ChildCommand::Models
         }
         // The rest is a session's own machinery - a compaction, a re-seat, a mode, the operator's
         // door - and a child inherits all of it from its parent rather than owning a copy.
@@ -1659,6 +1674,20 @@ pub(crate) fn serve_child_with(
                 hub.warn(code, detail);
                 turns.rearm(sub, true);
             }
+            // `/models` on this child: the model that answers IT, or the one its own subagents run
+            // on. Both are the harness this thread owns and the session row it writes, so the verb
+            // is answered here, in the same two publications the worker makes for a root.
+            ChildCommand::Models => {
+                let line = match &kind {
+                    letibot_sessionlog::CommandKind::Slash { line } => line.clone(),
+                    _ => unreachable!("`child_command` answers `/models` and nothing else"),
+                };
+                let reply = sub.apply_a_models_line(&line);
+                let (code, detail) = reply.warning(&line);
+                hub.warn(code, detail);
+                // A model switch is not a turn: the child's clock keeps its own anchor.
+                turns.rearm(sub, true);
+            }
             ChildCommand::Leave(why) => {
                 eprintln!(
                     "  {sub_id}: left a command in this subagent's queue — {why}. A child's \
@@ -2007,6 +2036,11 @@ pub(crate) struct HarnessTaskRunner {
     /// child dispatched for this fix inherited the dead account that way and failed on its first
     /// call. `None` until the harness is opened; then the parent's own choice, `None` included.
     pub(crate) live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>>,
+    /// The model this session's SUBAGENTS run on when the operator chose one for them
+    /// (`/models NAME --subagents`): the same slot shape as `live_model`, written by
+    /// `Harness::apply_subagents_model_choice` and read by every spawn that no `model:` and no role
+    /// overrides. `None` = no choice, and the tree's `[subagents] model` decides as it always did.
+    pub(crate) subagent_choice: Arc<std::sync::Mutex<Option<String>>>,
     /// The daemon's hubs, so a child's card reaches a head attached to any session of this daemon -
     /// `tree_watch`'s shape, one level over.
     pub(crate) hubs:
@@ -2114,6 +2148,20 @@ pub(crate) fn inherited_spawn_model(
         Some(pc) => provider_model(pc.clone()),
         None => subagent_model("local", local_window),
     }
+}
+
+/// Which model a spawn names, in the order the tree promises: the call's own `model:`, then what the
+/// operator chose for THIS session's subagents (`/models NAME --subagents`), then the role's. The
+/// session's choice is the operator's and beats the tree's own words - a choice a `[roles.<seat>]
+/// model` silently overrode would be a scope nobody could aim - and only a `model:` named on the
+/// spawn itself beats the operator. The tree's `[subagents] model` is the caller's last fallback, and
+/// `None` here is *nobody named one*: the child inherits the model its parent is running on.
+pub(crate) fn spawn_model_named<'a>(
+    call: Option<&'a str>,
+    session: Option<&'a str>,
+    role: Option<&'a str>,
+) -> Option<&'a str> {
+    call.or(session).or(role)
 }
 
 /// See [`SubagentModel`]. `want` is `local`, a declared local model, or
@@ -4154,6 +4202,13 @@ impl HarnessTaskRunner {
         // The opening choice, as the real builder seeds it: a spawn through this constructor
         // would read the model `base` says, and from the one place every spawn reads.
         let opening = base.provider.clone();
+        // And the session's own choice for its subagents, off the row a restarted daemon reads: a
+        // fixture that seeds one goes through the same path the real open does.
+        let seeded_choice = base
+            .store_at()
+            .and_then(|at| at.open().ok())
+            .and_then(|s| s.subagent_model(&base.session_id).ok())
+            .flatten();
         Self {
             vocab: parts.vocab.clone(),
             wiring: parts.wiring.clone(),
@@ -4187,6 +4242,9 @@ impl HarnessTaskRunner {
             // inherit: an empty slot is the same answer a session with no layers gives.
             plugin_slot: Default::default(),
             live_model: Arc::new(std::sync::Mutex::new(opening)),
+            // The session's own choice for its subagents, read off the row here so a fixture that
+            // seeds one spawns on it exactly as a restarted daemon would.
+            subagent_choice: Arc::new(std::sync::Mutex::new(seeded_choice)),
             // And the daemon's hub list: a test that starts no child needs no other session's.
             hubs: parts.hubs.clone(),
             // No spawn runs through this constructor, so no child's estate is ever settled
@@ -4610,13 +4668,20 @@ impl HarnessTaskRunner {
         let parent = self.base.session_id.clone();
 
         // Publish the state on the parent's hub so a head attached there sees the spawn and finish. The
-        // model is the call's, then the role's, the seat's, the parent's; an absent `model:` must not
-        // keep the parent's window while the daemon's own server answered.
-        let named = spec
-            .model
-            .as_deref()
-            .or(profile.model.as_deref())
-            .or_else(|| self.base.leticode.spawn_model(seat.as_str()));
+        // model is the call's, then what the operator chose for this session's subagents, then the role's
+        // and the tree's; an absent `model:` must not keep the parent's window while the daemon's own
+        // server answered.
+        let session_choice = self
+            .subagent_choice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let named = spawn_model_named(
+            spec.model.as_deref(),
+            session_choice.as_deref(),
+            profile.model.as_deref(),
+        )
+        .or_else(|| self.base.leticode.spawn_model(seat.as_str()));
         // And measure the local window when nobody remembered one: `retune_window` fills it only on the way
         // out to a first provider, so a session that STARTED on one never measured its own server. `served_ctx`
         // is the same `/props` read the daemon's start makes.
@@ -5747,6 +5812,67 @@ mod subagent_model_tests {
             "THE DEFECT: a local child of a cloud session never inherits the cloud window"
         );
         assert!(!runs_on_the_parents_model(&ds("deepseek-flash"), &None));
+    }
+
+    /// The order a spawn's model is chosen in, which is a promise to the operator: a `model:` on the
+    /// call wins, then what they chose for this session's subagents (`/models NAME --subagents`),
+    /// then the role's `[roles.<seat>] model`. The session's choice is the operator's word and sits
+    /// above the tree's, because a scope a config silently overrode is one nobody could aim.
+    #[test]
+    fn a_spawn_takes_the_calls_model_then_the_sessions_then_the_roles() {
+        // The call's own word wins over everything.
+        assert_eq!(
+            spawn_model_named(
+                Some("deepseek/deepseek-pro"),
+                Some("local"),
+                Some("glm/glm-5.4")
+            ),
+            Some("deepseek/deepseek-pro")
+        );
+        // With no `model:` on the call, the session's choice is what a spawn takes - NOT the role's,
+        // which is the tree's own word and is what the choice exists to override.
+        assert_eq!(
+            spawn_model_named(None, Some("local"), Some("glm/glm-5.4")),
+            Some("local"),
+            "THE DEFECT: a session's choice for its subagents overridden by `[roles.<seat>] model`"
+        );
+        // A session that never chose keeps the tree's behaviour: the role's, if the tree names one.
+        assert_eq!(
+            spawn_model_named(None, None, Some("glm/glm-5.4")),
+            Some("glm/glm-5.4")
+        );
+        // And with nothing named anywhere, `None` is *nobody named one*, which the spawn answers by
+        // inheriting its parent's live model - not by picking a model of its own.
+        assert_eq!(spawn_model_named(None, None, None), None);
+    }
+
+    /// The stored spelling is what a spawn reads back: `target()` is the one rule the record, the
+    /// line a child is told and the settings row all go through, so a session's choice of `local`
+    /// reads `local` and a door's reads `door/model`.
+    #[test]
+    fn a_choice_is_recorded_in_the_spelling_a_spawn_reads() {
+        use crate::slash::ModelChoice;
+        assert_eq!(ModelChoice::OwnServer.target(), "local");
+        assert_eq!(
+            ModelChoice::Metered(crate::config::ProviderConfig {
+                name: "deepseek".into(),
+                model: Some("deepseek-flash".into()),
+                ..Default::default()
+            })
+            .target(),
+            "deepseek/deepseek-flash"
+        );
+        // A door named without its model: the stored word is the door, and a spawn resolves its
+        // default, exactly as `/models door` does.
+        assert_eq!(
+            ModelChoice::Metered(crate::config::ProviderConfig {
+                name: "deepseek".into(),
+                model: None,
+                ..Default::default()
+            })
+            .target(),
+            "deepseek"
+        );
     }
 }
 

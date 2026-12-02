@@ -101,6 +101,7 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     // columns, a backfill OF THEM, and a new index. The rows the backfill
     // dashes keep every column an older reader reads.
     (63, Arm::Additive), // pending_intent: a new table, which an older reader never names
+    (64, Arm::Additive), // session.subagent_model: a NULLed column
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],
