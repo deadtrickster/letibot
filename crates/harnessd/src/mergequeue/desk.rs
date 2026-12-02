@@ -132,15 +132,24 @@ impl QueueDesk for SessionQueue {
             to: row.state.as_str().into(),
             why: row.evidence.clone(),
         });
-        Ok((
-            row.id.clone(),
-            format!(
+        // An `approved` row that comes back out of this door is the approval CARRIED over a rebase:
+        // `enqueue` of a branch whose head still carries the change that was judged, with nothing in
+        // line landing it, lands it rather than reviewing it again.
+        let said = match row.state {
+            ReviewState::Approved => format!(
+                "`{}` is still approved as `{}`: its new head carries the change the verdict judged, \
+                 so the approval carried and it goes straight to landing onto `{}`. `queue` with \
+                 `action: \"status\"` shows where it is and why.",
+                row.branch, row.id, row.target
+            ),
+            _ => format!(
                 "`{}` is in the review queue as `{}` onto `{}`: a reviewer judges it against the \
                  work you named, the merge queue then rebases it, gates it and lands it. \
                  `queue` with `action: \"status\"` shows where it is and why.",
                 row.branch, row.id, row.target
             ),
-        ))
+        };
+        Ok((row.id.clone(), said))
     }
 
     fn restart(&self, id: &str) -> Result<String, String> {

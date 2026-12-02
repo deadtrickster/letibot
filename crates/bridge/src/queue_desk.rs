@@ -75,16 +75,27 @@ pub fn call(bridge: &Bridge, args: &Value) -> Result<Value, String> {
                 &by,
                 letibot_tools::lifecycle::now_ms().max(0) as u64,
             )?;
+            // An `approved` row out of this door is an approval CARRIED over a rebase (the head still
+            // carries the change that was judged), and it goes straight to landing.
+            let said = match row.state {
+                letibot_tokencore::store::ReviewState::Approved => format!(
+                    "`{}` is still approved as `{}`: its new head carries the change the verdict \
+                     judged, so it goes straight to landing onto `{}`. `queue` with `action: \"status\"` \
+                     and this `id` reads it.",
+                    row.branch, row.id, row.target
+                ),
+                _ => format!(
+                    "`{}` is in the review queue as `{}` onto `{}`. The queue reviews, gates and \
+                     lands it; `queue` with `action: \"status\"` and this `id` reads it.",
+                    row.branch, row.id, row.target
+                ),
+            };
             Ok(json!({
                 "id": row.id,
                 "branch": row.branch,
                 "target": row.target,
                 "state": row.state.as_str(),
-                "said": format!(
-                    "`{}` is in the review queue as `{}` onto `{}`. The queue reviews, gates and \
-                     lands it; `queue` with `action: \"status\"` and this `id` reads it.",
-                    row.branch, row.id, row.target
-                ),
+                "said": said,
             }))
         }
         Some("status") => match arg(args, "id") {

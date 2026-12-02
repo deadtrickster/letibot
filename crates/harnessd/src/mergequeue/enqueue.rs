@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use letibot_tokencore::store::{
-    MergePriority, NewReview, ReviewKind, ReviewRow, ReviewState, Store,
+    MergePriority, MergeState, NewReview, ReviewKind, ReviewRow, ReviewState, Store,
 };
 
 use super::{gate, git, settings};
@@ -16,6 +16,23 @@ fn slug(branch: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     s.trim_matches('-').chars().take(40).collect()
+}
+
+/// The `approved` row holding `branch`, if one does - the newest, because a branch that was put up
+/// again after an older approval may carry both on the books.
+fn approved_for<'a>(rows: &'a [ReviewRow], branch: &str) -> Option<&'a ReviewRow> {
+    rows.iter()
+        .filter(|r| r.branch == branch && r.state == ReviewState::Approved)
+        .max_by_key(|r| r.state_ms)
+}
+
+/// The head an approval judged: `reviewed_sha`, or the head the row was queued at for a row approved
+/// by a build that did not record it.
+fn judged_head(r: &ReviewRow) -> String {
+    r.reviewed_sha
+        .clone()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| r.head_sha.clone())
 }
 
 /// Put `branch` of `repo` up for review onto `target` (the project's when `None`), for `brief`.
@@ -96,10 +113,12 @@ pub fn enqueue_branch(
         head.chars().take(8).collect::<String>()
     );
     let existing = store.review_rows(Some(&key)).map_err(|e| e.to_string())?;
-    if let Some(r) = existing
-        .iter()
-        .find(|r| r.id == id || (r.branch == branch && r.state.is_open()))
-    {
+    if let Some(r) = existing.iter().find(|r| {
+        // An `approved` row is not *held* here - the next arm is the one that says whether its
+        // approval still holds the branch, which is a fact about its landings.
+        r.state != ReviewState::Approved
+            && (r.id == id || (r.branch == branch && r.state.is_open()))
+    }) {
         return Err(format!(
             "`{branch}` is already held as `{}` ({}): {}. `queue` with `action: \"status\"` shows \
              why it is where it is",
@@ -108,14 +127,86 @@ pub fn enqueue_branch(
             r.evidence.lines().next().unwrap_or_default()
         ));
     }
-    if let Some(r) = existing
-        .iter()
-        .find(|r| r.branch == branch && r.state == ReviewState::Approved)
-    {
-        return Err(format!(
-            "`{branch}` is approved as `{}` and waiting to land",
-            r.id
-        ));
+    if let Some(r) = approved_for(&existing, branch) {
+        let merges = store.merge_rows(Some(&key)).map_err(|e| e.to_string())?;
+        let landing = super::landing_in_line(&merges, &r.id);
+        let judged = judged_head(r);
+        // The verdict is a judgement of a CHANGE, not of a sha (decision 6, and the same
+        // `change_id` the landing's own check uses), so a rebase of the branch still carries it.
+        let same = judged == head
+            || matches!(
+                (
+                    git::change_id(repo, &tip, &head),
+                    git::change_id(repo, &tip, &judged)
+                ),
+                (Some(a), Some(b)) if !a.is_empty() && a == b
+            );
+        if let Some(m) = landing.filter(|_| same) {
+            return Err(format!(
+                "`{branch}` is approved as `{}` and `{}` is landing it{}",
+                r.id,
+                m.id,
+                match m.state {
+                    MergeState::Blocked => format!(
+                        ": its landing is `blocked`, so `restart {}` puts it back in line or \
+                         `rm {}` takes it out",
+                        m.id, m.id
+                    ),
+                    other => format!(" (`{}`)", other.as_str()),
+                }
+            ));
+        }
+        // A gate running the head it approved is the one that decides what happens to a branch
+        // that moved: its `land` sends the row back to review, or carries it. A door that moved
+        // both rows underneath it would have two writers on one branch.
+        if let Some(m) = landing.filter(|m| m.state == MergeState::Gating) {
+            return Err(format!(
+                "`{branch}` moved after its approval (approved {}, now {head}) and `{}` is gating \
+                 the head it approved: that gate's `land` is what sends the branch back to review",
+                r.head_sha, m.id
+            ));
+        }
+        if same {
+            let merge_id = format!("m-{}-{now}", r.id);
+            let why = format!(
+                "the approval of `{branch}` carried to {head}: it is a rebase of the change judged \
+                 at {judged}, so the verdict stands and this head goes straight to landing"
+            );
+            let carried = store
+                .carry_approval(&r.id, &judged, &head, session, &why, &merge_id, now)
+                .map_err(|e| format!("the approval could not be carried: {e}"))?;
+            if !carried {
+                return Err(format!("`{}` moved while you asked; look again", r.id));
+            }
+        } else {
+            let why = format!(
+                "`{branch}` moved after its approval (approved {judged}, now {head}): the change \
+                 is not the one that was judged, so it goes back to review"
+            );
+            let again = store
+                .review_again(&r.id, &head, session, &why, now)
+                .map_err(|e| format!("the row could not go back to review: {e}"))?;
+            if !again {
+                return Err(format!("`{}` moved while you asked; look again", r.id));
+            }
+        }
+        let row = store
+            .review_row(&r.id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("`{}` was moved and read back as nothing", r.id))?;
+        if let Err(e) = super::waits::watch(
+            store,
+            &row.repository,
+            &super::waits::Waiting::Row(row.id.clone()),
+            session,
+        ) {
+            eprintln!(
+                "  merge queue: `{}` is queued and the wait for its gate could not be written: \
+                 {e}",
+                row.id
+            );
+        }
+        return Ok(row);
     }
     let base = git::git(repo, &["merge-base", &tip, &head])
         .map(|s| s.trim().to_string())
@@ -165,6 +256,7 @@ pub fn enqueue_branch(
 mod tests {
     use super::*;
     use crate::mergequeue::serve::tests::{TempDir, commit, repo, sh};
+    use letibot_tokencore::store::{Approval, Move};
 
     fn go(
         store: &Store,
@@ -173,6 +265,152 @@ mod tests {
         target: Option<&str>,
     ) -> Result<ReviewRow, String> {
         enqueue_branch(store, repo, branch, target, "wire the thing", "s-me", 5)
+    }
+
+    /// An approved row and its landing, the pair `approve_review` writes in one transaction.
+    fn approve(store: &Store, id: &str, head: &str, merge_id: &str) {
+        assert!(
+            store
+                .approve_review(
+                    id,
+                    &Approval {
+                        expect: ReviewState::Waiting,
+                        expect_owner: None,
+                        reviewed_sha: head.into(),
+                        by: "reviewer:sub-1".into(),
+                        reasons: vec!["fine".into()],
+                        files: vec![],
+                        commands: vec![],
+                        why: "accepted by a reviewer".into(),
+                        merge_id: merge_id.into(),
+                    },
+                    6,
+                )
+                .unwrap()
+        );
+    }
+
+    /// The door that started this: a branch approved, its landing withdrawn, the branch then force-pushed
+    /// to a rebase. The verdict judges a CHANGE (decision 6), so the rebase carries it and the new head
+    /// goes straight to landing - where every door used to refuse the row for ever.
+    #[test]
+    fn a_rebase_after_approval_carries_the_approval_to_the_new_head() {
+        let (_dir, repo, store) = fixture("enqueue-carry");
+        let key = repo.display().to_string();
+        sh(&repo, &["checkout", "-q", "-b", "feat/r"]);
+        let judged = commit(&repo, "r.txt", "r\n", "work");
+        sh(&repo, &["checkout", "-q", "main"]);
+
+        let q = go(&store, &repo, "feat/r", None).expect("queued");
+        approve(&store, &q.id, &judged, "m-r-first");
+        assert!(
+            store
+                .move_merge(
+                    "m-r-first",
+                    MergeState::Queued,
+                    MergeState::Withdrawn,
+                    &Move::new("operator:s-op", "the author withdrew the landing"),
+                    7,
+                )
+                .unwrap()
+        );
+
+        // `main` moves and the branch is rebased onto it: the same patch under a new sha.
+        commit(&repo, "other.txt", "other\n", "somebody else's work");
+        sh(&repo, &["checkout", "-q", "feat/r"]);
+        sh(&repo, &["rebase", "-q", "main"]);
+        let moved = sh(&repo, &["rev-parse", "HEAD"]);
+        assert_ne!(moved, judged);
+
+        let row = go(&store, &repo, "feat/r", None).expect("the new head is taken");
+        assert_eq!(row.state, ReviewState::Approved, "carried: {row:?}");
+        assert_eq!(row.id, q.id, "one branch is one row");
+        assert_eq!(row.head_sha, moved);
+        assert_eq!(row.reviewed_sha.as_deref(), Some(moved.as_str()));
+        assert!(row.evidence.contains("carried"), "{}", row.evidence);
+        let landings = store.merge_rows(Some(&key)).unwrap();
+        let fresh = landings
+            .iter()
+            .find(|m| m.approved_sha == moved)
+            .unwrap_or_else(|| panic!("a landing at the new head: {landings:?}"));
+        assert_eq!(fresh.state, MergeState::Queued, "{fresh:?}");
+        assert_eq!(fresh.review_id, q.id);
+        assert_eq!(
+            landings.len(),
+            2,
+            "the withdrawn landing is history, not a second one: {landings:?}"
+        );
+    }
+
+    /// A commit nobody judged is not the change that was approved: the row goes back to review at the
+    /// new head, and the landing it still had in line ends `moved` - `send_back_to_review`'s rule, said
+    /// by the door that noticed instead of by the next pass of a gate nobody is running.
+    #[test]
+    fn a_branch_that_moves_with_a_new_change_goes_back_to_review() {
+        let (_dir, repo, store) = fixture("enqueue-moved");
+        let key = repo.display().to_string();
+        sh(&repo, &["checkout", "-q", "-b", "feat/m"]);
+        let judged = commit(&repo, "m.txt", "m\n", "work");
+        sh(&repo, &["checkout", "-q", "main"]);
+
+        let q = go(&store, &repo, "feat/m", None).expect("queued");
+        approve(&store, &q.id, &judged, "m-m-first");
+        sh(&repo, &["checkout", "-q", "feat/m"]);
+        let moved = commit(&repo, "m2.txt", "more\n", "unreviewed");
+
+        let row = go(&store, &repo, "feat/m", None).expect("the new head is taken");
+        assert_eq!(row.state, ReviewState::Waiting, "{row:?}");
+        assert_eq!(row.id, q.id);
+        assert_eq!(row.head_sha, moved);
+        assert!(row.reviewed_sha.is_none(), "no verdict to inherit: {row:?}");
+        assert!(row.verdict.is_none(), "{row:?}");
+        assert!(
+            row.evidence.contains("goes back to review"),
+            "{}",
+            row.evidence
+        );
+        assert_eq!(
+            store.review_rows(Some(&key)).unwrap().len(),
+            1,
+            "one branch is one row"
+        );
+        let landing = store.merge_row("m-m-first").unwrap().unwrap();
+        assert_eq!(landing.state, MergeState::Moved, "{landing:?}");
+    }
+
+    /// A landing still in line is already doing it, so the branch is not put up a second time - and a
+    /// rebase of the judged change is `land`'s own decision (decision 6) to make, not this door's.
+    #[test]
+    fn a_landing_still_in_line_is_not_put_up_twice() {
+        let (_dir, repo, store) = fixture("enqueue-inline");
+        let key = repo.display().to_string();
+        sh(&repo, &["checkout", "-q", "-b", "feat/l"]);
+        let judged = commit(&repo, "l.txt", "l\n", "work");
+        sh(&repo, &["checkout", "-q", "main"]);
+
+        let q = go(&store, &repo, "feat/l", None).expect("queued");
+        approve(&store, &q.id, &judged, "m-l-first");
+        assert_eq!(
+            go(&store, &repo, "feat/l", None).unwrap_err(),
+            format!(
+                "`feat/l` is approved as `{}` and `m-l-first` is landing it (`queued`)",
+                q.id
+            )
+        );
+
+        commit(&repo, "other.txt", "other\n", "a hand commit");
+        sh(&repo, &["checkout", "-q", "feat/l"]);
+        sh(&repo, &["rebase", "-q", "main"]);
+        let why = go(&store, &repo, "feat/l", None).unwrap_err();
+        assert!(
+            why.contains("is approved as") && why.contains("is landing it"),
+            "{why}"
+        );
+        assert_eq!(
+            store.merge_rows(Some(&key)).unwrap().len(),
+            1,
+            "no second landing was born"
+        );
     }
 
     fn fixture(name: &str) -> (TempDir, std::path::PathBuf, Store) {

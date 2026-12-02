@@ -1300,6 +1300,183 @@ impl Store {
         })
     }
 
+    /// The approval carried to a new head of the SAME change: a rebase is not a move (decision 6),
+    /// so the verdict still judges the branch and what it needs is a landing for the head the branch
+    /// is at now. One transaction, and the review row's shas move with the merge row that carries
+    /// them, so no reader sees a landing whose approval names another head.
+    ///
+    /// `false` when the row is not `approved`, or when the head it judged is no longer
+    /// `expect_sha`: somebody else moved it, and this is not the question that was asked.
+    #[allow(clippy::too_many_arguments)]
+    pub fn carry_approval(
+        &self,
+        review_id: &str,
+        expect_sha: &str,
+        new_head: &str,
+        by: &str,
+        why: &str,
+        merge_id: &str,
+        now_ms: u64,
+    ) -> Result<bool> {
+        self.write_tx(|tx| {
+            let Some(row) = tx
+                .query_row(
+                    &format!("SELECT {REVIEW_COLUMNS} FROM review_queue WHERE id = ?1"),
+                    params![review_id],
+                    review_from_row,
+                )
+                .optional()?
+                .transpose()?
+            else {
+                return Ok(false);
+            };
+            let judged = row
+                .reviewed_sha
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&row.head_sha)
+                .to_string();
+            if row.state != ReviewState::Approved || judged != expect_sha {
+                return Ok(false);
+            }
+            let n = tx.execute(
+                "UPDATE review_queue SET head_sha = ?2, reviewed_sha = ?2, evidence = ?3,
+                 state_ms = ?4, updated_ms = ?4
+              WHERE id = ?1 AND state = 'approved'",
+                params![review_id, new_head, why, now_ms as i64],
+            )?;
+            if n != 1 {
+                return Ok(false);
+            }
+            record(
+                tx,
+                "review",
+                review_id,
+                &row.repository,
+                Some(ReviewState::Approved.as_str()),
+                ReviewState::Approved.as_str(),
+                now_ms,
+                by,
+                why,
+            )?;
+            let born = format!("approved at {new_head} by {by}");
+            tx.execute(
+                "INSERT INTO merge_queue
+               (id, review_id, repository, target, branch, worktree, approved_sha, approved_by,
+                priority, fixes, state, owner, evidence, created_ms, state_ms, updated_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'queued', '', ?11, ?12, ?12, ?12)",
+                params![
+                    merge_id,
+                    review_id,
+                    row.repository,
+                    row.target,
+                    row.branch,
+                    row.worktree,
+                    new_head,
+                    by,
+                    row.priority.as_str(),
+                    row.fixes,
+                    born,
+                    now_ms as i64,
+                ],
+            )?;
+            record(
+                tx,
+                "merge",
+                merge_id,
+                &row.repository,
+                None,
+                MergeState::Queued.as_str(),
+                now_ms,
+                by,
+                &born,
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// The branch moved after its approval and is NOT the change the verdict judged: the review row
+    /// goes back to `waiting` at the new head and every landing it still had in line ends `moved`.
+    /// [`Store::send_back_to_review`]'s rule, said by the door that noticed rather than by a pass of
+    /// the gate; the branch is in one queue at every instant, as there.
+    pub fn review_again(
+        &self,
+        review_id: &str,
+        new_head: &str,
+        by: &str,
+        why: &str,
+        now_ms: u64,
+    ) -> Result<bool> {
+        self.write_tx(|tx| {
+            let Some(row) = tx
+                .query_row(
+                    &format!("SELECT {REVIEW_COLUMNS} FROM review_queue WHERE id = ?1"),
+                    params![review_id],
+                    review_from_row,
+                )
+                .optional()?
+                .transpose()?
+            else {
+                return Ok(false);
+            };
+            if row.state != ReviewState::Approved {
+                return Ok(false);
+            }
+            let n = tx.execute(
+                "UPDATE review_queue SET state = 'waiting', head_sha = ?2, verdict = NULL,
+                 verdict_by = NULL, reviewed_sha = NULL, reviewer = NULL, owner = '',
+                 deadline_ms = NULL, attempts = 0, failure = '', evidence = ?3,
+                 state_ms = ?4, updated_ms = ?4
+              WHERE id = ?1 AND state = 'approved'",
+                params![review_id, new_head, why, now_ms as i64],
+            )?;
+            if n != 1 {
+                return Ok(false);
+            }
+            record(
+                tx,
+                "review",
+                review_id,
+                &row.repository,
+                Some(ReviewState::Approved.as_str()),
+                ReviewState::Waiting.as_str(),
+                now_ms,
+                by,
+                why,
+            )?;
+            // The rows first, then the moves: a statement cannot be stepped while another one
+            // reads the table it writes.
+            let in_line: Vec<(String, String)> = {
+                let mut st = tx.prepare(
+                    "SELECT id, state FROM merge_queue
+                      WHERE review_id = ?1 AND state IN ('queued', 'gating', 'blocked')",
+                )?;
+                let rows = st.query_map(params![review_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            for (id, from) in in_line {
+                tx.execute(
+                    "UPDATE merge_queue SET state = 'moved', owner = '', evidence = ?3,
+                     state_ms = ?4, updated_ms = ?4
+                  WHERE id = ?1 AND state = ?2",
+                    params![id, from, why, now_ms as i64],
+                )?;
+                record(
+                    tx,
+                    "merge",
+                    &id,
+                    &row.repository,
+                    Some(&from),
+                    MergeState::Moved.as_str(),
+                    now_ms,
+                    by,
+                    why,
+                )?;
+            }
+            Ok(true)
+        })
+    }
+
     // ===== History =====
 
     /// One row's moves, oldest first.

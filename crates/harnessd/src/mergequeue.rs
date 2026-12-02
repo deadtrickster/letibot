@@ -68,6 +68,33 @@ pub fn repository_of_row(path: &Path, id: &str) -> Option<String> {
         .map(|m| m.repository)
 }
 
+/// The landing a review row still has in line - the row's business now, and the reason an
+/// `approved` review holds its branch. `None` when no merge row born from it is in a state the
+/// queue or a person can still move, which is a row that is approved and landing NOTHING.
+pub fn landing_in_line<'a>(merges: &'a [MergeRow], review_id: &str) -> Option<&'a MergeRow> {
+    merges
+        .iter()
+        .filter(|m| m.review_id == review_id && m.state.is_open())
+        .max_by_key(|m| m.created_ms)
+}
+
+/// The newest landing born from a review row, in line or not: what the row's approval DID, which is
+/// what a status line says when nothing is landing it any more.
+pub fn newest_landing<'a>(merges: &'a [MergeRow], review_id: &str) -> Option<&'a MergeRow> {
+    merges
+        .iter()
+        .filter(|m| m.review_id == review_id)
+        .max_by_key(|m| m.created_ms)
+}
+
+/// An `approved` review row nothing is landing: the state that reads *waiting to land* and has
+/// nothing doing it. It is a person's to clear (`mergequeue::verbs::withdraw_by`), and one a status
+/// must print - the row that started this was invisible everywhere and the operator had no door.
+pub fn stranded(r: &ReviewRow, merges: &[MergeRow]) -> bool {
+    r.state == letibot_tokencore::store::ReviewState::Approved
+        && landing_in_line(merges, &r.id).is_none()
+}
+
 pub fn root_session(store: &Store, session: &str) -> String {
     let mut cur = session.to_string();
     for _ in 0..32 {
