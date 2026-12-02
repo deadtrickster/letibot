@@ -4291,6 +4291,7 @@ impl Harness {
             stale_told: None,
             monitor_told: Default::default(),
             auto_reseat_refused: None,
+            notes_said: None,
             unsealed_fork: None,
             meter: Default::default(),
             intent,

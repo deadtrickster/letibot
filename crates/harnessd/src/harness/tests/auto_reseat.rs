@@ -1,5 +1,7 @@
 //! A session no person answers moves onto the current prompt before its turn; the operator's own
-//! session keeps the card. Byte vocabulary, temp stores, a provider that answers without a server.
+//! session keeps the card. A change to the standing notes does neither: it is a tail row, and the
+//! section folds in at the next base rebuild. Byte vocabulary, temp stores, a provider that answers
+//! without a server.
 
 use super::*;
 
@@ -72,6 +74,56 @@ impl letibot_backend::MessagesBackend for Answers {
 /// The review queue's own session id for some workspace key.
 const QUEUE: &str = "s-gatekeeper-0123456789ab";
 
+/// What each round was SENT, as the model reads it: the prompt's system bytes and the rows under
+/// them. The cache question is a question about these bytes, so a fixture records them rather than
+/// trusting the harness's own story about the prompt.
+#[derive(Clone, Default)]
+struct Sent(Arc<std::sync::Mutex<Vec<(String, usize)>>>);
+
+struct Recorded(Sent);
+
+impl letibot_backend::MessagesBackend for Recorded {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "deepseek"
+    }
+    fn model(&self) -> &str {
+        "not-called"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        self.0
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((req.system.to_string(), req.items.len()));
+        Ok(letibot_backend::Completion {
+            text: "done".into(),
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: letibot_backend::Finish::Stop,
+            cost: letibot_backend::TurnCost {
+                meter: letibot_backend::Meter::Metered,
+                prompt_tokens: 10,
+                cached_tokens: 0,
+                generated_tokens: 1,
+                wall_ms: 1,
+                micros_usd: None,
+            },
+            raw_usage: None,
+            thoughts: Vec::new(),
+        })
+    }
+}
+
 /// A session on `dir`'s store, opened with `system` as the base prompt when given.
 fn open(dir: &Scratch, id: &str, system: Option<&str>) -> Harness {
     open_pinned(dir, id, system, &[])
@@ -79,6 +131,21 @@ fn open(dir: &Scratch, id: &str, system: Option<&str>) -> Harness {
 
 /// [`open`] with the operator's `[skills] pin` set to `pins`.
 fn open_pinned(dir: &Scratch, id: &str, system: Option<&str>, pins: &[&str]) -> Harness {
+    let (mut h, _) = opened(dir, id, system, pins);
+    h.provider = Some(Box::new(Answers(Asked::default())));
+    h
+}
+
+/// [`open_pinned`] whose provider RECORDS what it was sent, and the record handed back with the
+/// session - the bytes the cache question is about.
+fn open_recording(dir: &Scratch, id: &str) -> (Harness, Sent) {
+    let (mut h, sent) = opened(dir, id, None, &[]);
+    h.provider = Some(Box::new(Recorded(sent.clone())));
+    (h, sent)
+}
+
+/// The session, and the box its rounds' prompts would be recorded in.
+fn opened(dir: &Scratch, id: &str, system: Option<&str>, pins: &[&str]) -> (Harness, Sent) {
     let mut cfg = Config::for_this_box(&dir.0);
     cfg.dialect = crate::Dialect::Qwen;
     cfg.store = Some(dir.0.join("sessions.db"));
@@ -94,10 +161,9 @@ fn open_pinned(dir: &Scratch, id: &str, system: Option<&str>, pins: &[&str]) -> 
     // A registry that knows the session, so the card it is handed can be read back.
     let hub = Hub::new(id);
     let registry = letibot_sessionlog::registry::Registry::of(hub.clone());
-    let mut h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
+    let h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
         .expect("the session opens");
-    h.provider = Some(Box::new(Answers(Asked::default())));
-    h
+    (h, Sent::default())
 }
 
 /// A session whose stored prompt an older build composed: one turn under `old`, then reopened
@@ -287,24 +353,32 @@ fn repinned(dir: &Scratch, id: &str) -> Harness {
 }
 
 #[test]
-fn a_changed_skill_pin_reseats_an_automatic_session_at_its_next_turn() {
+fn a_changed_skill_pin_is_a_row_and_the_prompt_stays_where_it_was() {
     let dir = Scratch::new("auto-reseat-pin");
     let mut h = repinned(&dir, QUEUE);
+    let was = h.prefix.clone();
+    let id = h.prefix_id.clone();
     h.submit_operator("review this").expect("the turn runs");
-    assert_eq!(reseat_rows(&h).len(), 1, "{:#?}", h.items());
-    let said = warned(&h, "reseated");
-    assert_eq!(said.len(), 1, "{said:?}");
     assert!(
-        said[0].starts_with("reseated: the standing notes or skill pins changed."),
-        "only the notes moved: {said:?}"
+        reseat_rows(&h).is_empty(),
+        "a pin is a note, and a note is never a re-seat: {:#?}",
+        h.items()
     );
-    assert!(h.prefix.system.contains("`ghost-skill`"));
+    assert!(warned(&h, "reseated").is_empty(), "nothing was re-seated");
+    assert_eq!(h.prefix, was, "the prompt is byte for byte what it was");
+    assert_eq!(h.prefix_id, id, "and no new prefix row was written");
+    let rows = notes_rows(&h);
+    assert_eq!(rows.len(), 1, "one row says it: {:#?}", h.items());
+    assert!(
+        rows[0].contains("the skills index"),
+        "and says which part of the section moved: {}",
+        rows[0]
+    );
     h.submit_operator("again").expect("the next turn runs");
-    assert_eq!(
-        reseat_rows(&h).len(),
-        1,
-        "a current prompt is not reseated again"
-    );
+    assert_eq!(notes_rows(&h).len(), 1, "said once, not once a turn");
+    // And the change reaches the prompt where the prompt is rebuilt anyway.
+    h.reingest().expect("a re-seat that happens anyway");
+    assert!(h.prefix.system.contains("`ghost-skill`"));
 }
 
 #[test]
@@ -331,29 +405,194 @@ fn an_unchanged_reopen_has_no_card() {
     assert_eq!(h.session_registry.stale_prefix(id), None);
 }
 
+/// The row a notes change is delivered as: what moved, said first, and the list capped because it is
+/// one line of a transcript. The sentence after it is the one the model must not have to infer - the
+/// prompt it is reading is the old copy.
 #[test]
-fn a_changed_note_reseats_an_automatic_session_and_gives_an_operator_no_card() {
-    for (id, reseats) in [(QUEUE, true), ("s-operator-note", false)] {
-        let dir = Scratch::new("auto-reseat-note");
-        std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
-        let mut h = open(&dir, id, None);
-        h.submit_operator("first").expect("the first turn runs");
-        drop(h);
-        std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
-        let mut h = open(&dir, id, None);
-        assert!(
-            h.config().system.contains("note-two"),
-            "the note is composed"
-        );
-        assert_eq!(
-            h.session_registry.stale_prefix(id),
-            None,
-            "a note is no card"
-        );
-        h.submit_operator("next").expect("the turn runs");
-        assert_eq!(reseat_rows(&h).len(), usize::from(reseats), "{id}");
-        assert_eq!(h.prefix.system.contains("note-two"), reseats, "{id}");
-    }
+fn the_notes_row_names_what_moved_and_caps_the_list() {
+    use crate::standing_notes::Moved;
+    let said = notes_moved_row(&[("AGENTS.md".into(), Moved::Changed)]);
+    assert!(
+        said.starts_with("Standing notes updated (edited AGENTS.md)."),
+        "{said}"
+    );
+    assert!(
+        said.contains("system update") && said.contains("the files on disk are the ones in force"),
+        "{said}"
+    );
+    let many: Vec<(String, Moved)> = (0..9)
+        .map(|n| (format!("n{n}.md"), Moved::Added))
+        .chain([("gone.md".to_string(), Moved::Gone)])
+        .collect();
+    let said = notes_moved_row(&many);
+    assert!(
+        said.contains("(new n0.md, n1.md, n2.md, n3.md, n4.md, n5.md; and 4 more)"),
+        "{said}"
+    );
+    // Nothing named at all still says the one thing that matters.
+    let said = notes_moved_row(&[]);
+    assert!(said.starts_with("Standing notes updated. "), "{said}");
+}
+
+/// Every row the harness wrote as a mid-conversation SYSTEM UPDATE, which is what a notes change
+/// is delivered as - `SystemOrigin::Bootstrap` is message 0 and not this. A compaction writes one
+/// of these too (its summary note), so the notes rows are counted apart.
+fn updates(h: &Harness) -> Vec<String> {
+    h.items()
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::System {
+                text,
+                origin: SystemOrigin::Update,
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The rows that say the standing notes moved.
+fn notes_rows(h: &Harness) -> Vec<String> {
+    updates(h)
+        .into_iter()
+        .filter(|t| t.starts_with("Standing notes updated"))
+        .collect()
+}
+
+/// A note written mid-conversation is a ROW and never a re-seat. The defect this pins: a session
+/// that wrote its own notes reseated at its next turn, and the re-seat is a full re-prefill of the
+/// whole conversation (measured: 219 102 tokens, 85 s).
+#[test]
+fn a_changed_note_is_a_row_and_the_prefix_is_byte_identical() {
+    let dir = Scratch::new("note-row");
+    std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
+    let (mut h, sent) = open_recording(&dir, QUEUE);
+    h.submit_operator("first").expect("the first turn runs");
+    let was = h.prefix.clone();
+    let id = h.prefix_id.clone();
+
+    std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
+    h.submit_operator("next").expect("the turn runs");
+
+    assert!(
+        reseat_rows(&h).is_empty(),
+        "a note is not a reason to move the prompt: {:#?}",
+        h.items()
+    );
+    assert!(warned(&h, "reseated").is_empty(), "nothing was re-seated");
+    // The prefix record, byte for byte, and no new row in the store: this is the cache.
+    assert_eq!(h.prefix, was, "the prompt moved, and it must not");
+    assert_eq!(h.prefix_id, id, "no new prefix row was written");
+    assert_eq!(
+        crate::standing_notes::carried(&h.prefix.system),
+        crate::standing_notes::carried(&was.system),
+        "the section the model is reading is the one it opened with"
+    );
+    // And what the provider was SENT: the same bytes on both rounds, one cold prefill and not two.
+    let sent = sent.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(sent.len() >= 2, "two rounds: {sent:?}");
+    assert_eq!(sent[0].0, sent[1].0, "the second round re-used the prefix");
+    assert!(sent[1].1 > sent[0].1, "and carried the new row under it");
+
+    // The change is in the conversation as a system update, naming what moved.
+    let rows = notes_rows(&h);
+    assert_eq!(rows.len(), 1, "{:#?}", h.items());
+    assert!(
+        rows[0].starts_with("Standing notes updated (edited AGENTS.md)."),
+        "{}",
+        rows[0]
+    );
+    assert!(
+        rows[0].contains("system update") && rows[0].contains("next compaction"),
+        "it says what it is and where it lands: {}",
+        rows[0]
+    );
+
+    // Once, not once a turn: the section is re-read before every turn.
+    h.submit_operator("again").expect("the next turn runs");
+    assert_eq!(notes_rows(&h).len(), 1, "{:#?}", h.items());
+}
+
+/// The fold: the next base rebuild - a compaction, `/reseat`, a prune, a model switch - carries the
+/// note into the prompt, and it is ONE re-seat, not a re-seat for the note and another for the
+/// reason.
+#[test]
+fn the_next_base_rebuild_folds_the_note_in() {
+    let dir = Scratch::new("note-fold");
+    std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
+    let mut h = open(&dir, QUEUE, None);
+    h.submit_operator("first").expect("the first turn runs");
+    std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
+    h.submit_operator("next").expect("the turn runs");
+    assert!(!h.prefix.system.contains("note-two"));
+
+    // A compaction is the ordinary rebuild, and it forks onto `reseat_target`.
+    h.compact().expect("the compaction runs");
+    assert!(
+        h.prefix.system.contains("note-two"),
+        "the note is in the prefix now"
+    );
+    assert!(reseat_rows(&h).is_empty(), "and no re-seat row was written");
+    // A second turn has nothing further to say: the prompt carries the note.
+    h.submit_operator("after").expect("the turn runs");
+    assert_eq!(notes_rows(&h).len(), 1, "said once, folded once");
+}
+
+/// The change that must still re-seat, named: message 0's INSTRUCTIONS, outside the notes section.
+/// A tail row cannot replace them - the model would be following two sets of rules at once, and the
+/// prompt is the one place this tree puts a rule. The note that moved in the same breath rides that
+/// fork, which is the fold, and there is no second re-seat.
+#[test]
+fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
+    let dir = Scratch::new("note-and-rule");
+    std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
+    let mut h = open(&dir, QUEUE, None);
+    h.submit_operator("first").expect("the first turn runs");
+    std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
+    h.cfg.system = format!("{}\nA rule read live.", h.cfg.system);
+    h.submit_operator("next").expect("the turn runs");
+
+    assert_eq!(reseat_rows(&h).len(), 1, "one re-seat: {:#?}", h.items());
+    let said = warned(&h, "reseated");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with(
+            "reseated: the system instructions changed; the standing notes or skill pins changed."
+        ),
+        "{said:?}"
+    );
+    assert!(h.prefix.system.contains("A rule read live."));
+    assert!(
+        h.prefix.system.contains("note-two"),
+        "the note rode the fork it was not the reason for"
+    );
+}
+
+/// A session a person answers never re-seated on a note, and still does not: the card is about the
+/// prompt's INSTRUCTIONS, and the note waits for a rebuild like everybody else's.
+#[test]
+fn a_changed_note_gives_an_operator_session_no_card_and_no_reseat() {
+    let dir = Scratch::new("auto-reseat-note");
+    let id = "s-operator-note";
+    std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
+    let mut h = open(&dir, id, None);
+    h.submit_operator("first").expect("the first turn runs");
+    drop(h);
+    std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
+    let mut h = open(&dir, id, None);
+    assert!(
+        h.config().system.contains("note-two"),
+        "the note is composed"
+    );
+    assert_eq!(
+        h.session_registry.stale_prefix(id),
+        None,
+        "a note is no card"
+    );
+    let was = h.prefix.clone();
+    h.submit_operator("next").expect("the turn runs");
+    assert!(reseat_rows(&h).is_empty());
+    assert_eq!(h.prefix, was, "the operator's prompt is theirs to move");
+    assert!(!h.prefix.system.contains("note-two"));
 }
 
 /// The `[meanwhile]` rows of the transcript, which is what the operator read twice.

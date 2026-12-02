@@ -232,6 +232,57 @@ fn grown_schemas(was: &[String], is: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Did what the model is SENT move, with the standing notes left out of it? The notes and the skill
+/// pins ride one section, re-read off disk at every base rebuild, so a change there is delivered as
+/// a tail row instead of a fork: rewriting message 0 costs a full re-prefill of the conversation.
+/// What is left is the instructions outside that section and the tool schemas - the changes a
+/// re-seat exists for, since a schema the model cannot call is not a row it can read.
+fn prompt_moved(was: &StablePrefix, is: &StablePrefix) -> bool {
+    is.tools_json != was.tools_json || instructions_of(&is.system) != instructions_of(&was.system)
+}
+
+/// The row a notes change is delivered as, in place of moving the prompt. The names are
+/// `standing_notes::moved`'s, capped because this is one line of a transcript, and the sentence is
+/// the one thing the model must not have to infer: the prompt it is reading is the OLD copy, and
+/// the files on disk are the ones in force.
+pub(crate) fn notes_moved_row(names: &[(String, crate::standing_notes::Moved)]) -> String {
+    use crate::standing_notes::Moved;
+    const MOST: usize = 6;
+    let mut said: Vec<String> = Vec::new();
+    let mut shown = 0usize;
+    for (word, how) in [
+        ("new", Moved::Added),
+        ("edited", Moved::Changed),
+        ("gone", Moved::Gone),
+    ] {
+        let all: Vec<&str> = names
+            .iter()
+            .filter(|(_, m)| *m == how)
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let take: Vec<&str> = all.iter().copied().take(MOST - shown).collect();
+        if take.is_empty() {
+            continue;
+        }
+        shown += take.len();
+        said.push(format!("{word} {}", take.join(", ")));
+    }
+    if shown < names.len() {
+        said.push(format!("and {} more", names.len() - shown));
+    }
+    let names = match said.is_empty() {
+        true => String::new(),
+        false => format!(" ({})", said.join("; ")),
+    };
+    format!(
+        "Standing notes updated{names}. A system update arrives as a row like this one and not as \
+         a rewrite of the prompt: message 0 is frozen for this conversation, and moving it would \
+         re-prefill the whole of it. The prompt's own copy is rebuilt where it is rebuilt anyway \
+         — at the next compaction, or at a re-seat that happens for another reason — and until \
+         then the files on disk are the ones in force; `read` one to see it in full."
+    )
+}
+
 /// The row an automatic reseat leaves: what changed, in the stale card's terms.
 pub(crate) fn auto_reseated_line(instructions: bool, notes: bool, r: &ReseatReport) -> String {
     let mut moved: Vec<String> = Vec::new();
@@ -851,21 +902,7 @@ impl Harness {
     /// caller with a check to make first. `reingest` once refused an over-window carry after the prompt had moved
     /// and a row had been written, so every refused attempt left an orphan. `None` when unchanged or storeless.
     fn reseat_candidate(&mut self) -> Option<StablePrefix> {
-        let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
-        // The same sources the open read: instruction files through the session's backend, the
-        // project's notes from the notes checkout.
-        let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
-            .with_notes(self.cfg.project_notes())
-            .with_guidance(open::role_guidance(&self.cfg));
-        let notes = crate::standing_notes::section_with_skills(
-            &files,
-            &self.cfg.global_notes(),
-            &self.cfg.box_dirs,
-            self.engine.vocab(),
-            Some(self.skills.as_ref()),
-            declared.as_deref(),
-        );
-        let system = crate::standing_notes::replace(&self.cfg.system, notes.as_deref());
+        let system = self.system_with_live_notes();
         let next = StablePrefix {
             system,
             tools_json: self.render.tools_json(&self.runtime.registry.schemas()),
@@ -879,6 +916,63 @@ impl Harness {
         // the fork keeps the old one.
         self.store.as_ref()?;
         Some(next)
+    }
+
+    /// The prompt this daemon would compose now: `cfg.system` with the standing notes and the skill
+    /// pins re-read off disk. The ONE place the section is refreshed, so every base rebuild - the
+    /// compaction, `/reseat`, a re-ingest, `/clear`, a prune and a model switch - lands on the same
+    /// notes, and a notes change therefore needs no re-seat of its own: it rides whichever rebuild
+    /// comes next.
+    fn system_with_live_notes(&self) -> String {
+        self.system_with_live_notes_measured(self.engine.vocab())
+    }
+
+    /// [`Self::system_with_live_notes`] with the counter named, for the one caller whose engine is
+    /// not `self.engine` yet: a model switch measures the section with the vocabulary it is moving
+    /// TO, which is what every later base rebuild will measure it with.
+    pub(super) fn system_with_live_notes_measured(
+        &self,
+        vocab: &letibot_tokencore::Vocab,
+    ) -> String {
+        let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
+        // The same sources the open read: instruction files through the session's backend, the
+        // project's notes from the notes checkout.
+        let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
+            .with_notes(self.cfg.project_notes())
+            .with_guidance(open::role_guidance(&self.cfg));
+        let notes = crate::standing_notes::section_with_skills(
+            &files,
+            &self.cfg.global_notes(),
+            &self.cfg.box_dirs,
+            vocab,
+            Some(self.skills.as_ref()),
+            declared.as_deref(),
+        );
+        crate::standing_notes::replace(&self.cfg.system, notes.as_deref())
+    }
+
+    /// The row a notes change is delivered as, and `None` when this one has already been said. The
+    /// section is re-read before every turn and the prompt is not moved for it, so without the mark
+    /// every turn of the session would say the same thing again.
+    fn notes_moved_before_turn(&mut self, next: &StablePrefix) -> Option<TranscriptItem> {
+        let said = notes_fingerprint(next);
+        // Nothing about the notes moved - the prompt differs only where `instructions_of` masks it,
+        // which is the scratch directory's pid - or this exact change has already been said.
+        if said == notes_fingerprint(&self.prefix)
+            || self.notes_said.as_deref() == Some(said.as_str())
+        {
+            return None;
+        }
+        let names = crate::standing_notes::moved(
+            crate::standing_notes::carried(&self.prefix.system),
+            crate::standing_notes::carried(&next.system),
+            &self.cfg.workspace,
+        );
+        self.notes_said = Some(said);
+        Some(TranscriptItem::System {
+            text: notes_moved_row(&names),
+            origin: SystemOrigin::Update,
+        })
     }
 
     /// Record the prompt [`Self::reseat_candidate`] decided: its `stable_prefix` row, and
@@ -1068,6 +1162,10 @@ impl Harness {
     /// Before a turn of a session no person answers: when the prompt it speaks is stale by the
     /// same fingerprint the open's card reads, carry the conversation onto the current one. Returns
     /// the model's `[reseat]` line for the turn to open with. A refusal is said once per target.
+    ///
+    /// A change confined to the standing notes - which carry the skill pins - is NOT this: moving
+    /// message 0 re-prefills the whole conversation, so the change is a tail row instead, and the
+    /// section rides the next base rebuild that happens for another reason (`system_with_live_notes`).
     pub(crate) fn auto_reseat_before_turn(&mut self) -> Option<TranscriptItem> {
         if self.cfg.on_stale() != crate::config::OnStale::Reseat
             || self.compacting
@@ -1077,6 +1175,9 @@ impl Harness {
             return None;
         }
         let next = self.reseat_candidate()?;
+        if !prompt_moved(&self.prefix, &next) {
+            return self.notes_moved_before_turn(&next);
+        }
         // Two fingerprints, because a skill pin or a note is frozen in message 0 too and the
         // card's own one strips them.
         let want = format!(

@@ -353,6 +353,10 @@ pub struct Harness {
     /// The prompt an automatic reseat last failed onto, by fingerprint: the same target is not
     /// tried again before every turn, only a prompt that moved since.
     auto_reseat_refused: Option<String>,
+    /// The standing notes' fingerprint as the model was last TOLD about them, not as the prompt
+    /// carries them: a notes change is a tail row and never a re-seat, so the same change must not
+    /// be said again on every turn before a compaction folds it into the prompt.
+    notes_said: Option<String>,
     /// A fork whose rows are not all stored yet - sealed by [`Harness::seal_fork`]
     /// once they are.
     unsealed_fork: Option<UnsealedFork>,
@@ -2212,8 +2216,8 @@ pub(crate) use turns::{SWEPT_ROWS, SweptCalls};
 pub use wall::{CompactReport, ForkReport, ForkTail, ReseatReport, reseated_for_the_model};
 #[cfg(test)]
 pub(crate) use wall::{
-    Resident, fold_leaves_room, fold_split_with_room, grown_with_how, roll_resident, schema_change,
-    smaller_tail, wall_stops_round,
+    Resident, fold_leaves_room, fold_split_with_room, grown_with_how, notes_moved_row,
+    roll_resident, schema_change, smaller_tail, wall_stops_round,
 };
 pub(crate) use wall::{
     UnsealedFork, WallAnchor, compacted_line, reasoning_text, recovered_scale, round_backstop,

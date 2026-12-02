@@ -431,9 +431,11 @@ impl Harness {
 
         // The fork's prefix, keyed by the NEW dialect's template sha: that is the key a resume
         // checks before reusing a rendering, so this row is what stops another dialect's cache row
-        // being reused, here or by a daemon that resumes the session later.
+        // being reused, here or by a daemon that resumes the session later. The notes are re-read
+        // here rather than carried from `cfg.system`: this fork re-renders message 0 anyway, so a
+        // notes change rides it instead of asking for a re-seat of its own.
         let next = StablePrefix {
-            system: self.cfg.system.clone(),
+            system: self.system_with_live_notes_measured(engine.vocab()),
             tools_json: wiring.tools_json(&self.runtime.registry.schemas()),
         };
         let measured = engine
@@ -1509,8 +1511,10 @@ impl Harness {
             ))
         })?;
         engine.media_marker = own.media_marker.clone();
+        // The notes are re-read here for the same reason as the other direction: this fork re-renders
+        // message 0, so a notes change rides it rather than asking for a re-seat of its own.
         let next = StablePrefix {
-            system: self.cfg.system.clone(),
+            system: self.system_with_live_notes_measured(engine.vocab()),
             tools_json: own.wiring.tools_json(&self.runtime.registry.schemas()),
         };
         let measured = engine
