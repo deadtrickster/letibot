@@ -2184,10 +2184,10 @@ impl RepoQueue {
             // The child's own row answers first: a limit it no longer holds is a lifted limit, and
             // costs no request. Only a limit it still holds is worth asking the door about.
             let waited = super::model_limit::the_limit_it_waits_for(&self.store, r, now);
-            if let Some(limit) = &waited {
-                if !self.env.door.limit_has_room(&limit.model) {
-                    continue;
-                }
+            if let Some(limit) = &waited
+                && !self.env.door.limit_has_room(&limit.model)
+            {
+                continue;
             }
             let model = waited.map(|l| l.model);
             // The clause goes with the hold: left on the row it would be asked again next pass.

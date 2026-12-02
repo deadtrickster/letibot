@@ -352,9 +352,9 @@ impl Pool<'_> {
         }
     }
 
-    /// The reviewer's model refused with a limit that has a reset: not an attempt, and not a block
-    /// - the branch was never judged, and the clock that lifts it is the provider's. The row waits
-    /// to the reset (bounded), keeps naming the child, and is re-asked by the pass in [`super::serve`].
+    /// The reviewer's model refused with a limit that has a reset: not an attempt, and not a block -
+    /// the branch was never judged, and the clock that lifts it is the provider's. The row waits to
+    /// the reset (bounded), keeps naming the child, and is re-asked by the pass in [`super::serve`].
     fn wait_for_limit(
         &self,
         r: &ReviewRow,

@@ -602,11 +602,13 @@ impl Harness {
             lifecycle_moves(
                 &mut self.gate_told,
                 store,
-                &me,
-                "review",
-                &r.id,
-                &r.branch,
-                since,
+                RowRef {
+                    me: &me,
+                    queue: "review",
+                    id: &r.id,
+                    branch: &r.branch,
+                    since,
+                },
                 &mut out,
             );
         }
@@ -629,11 +631,13 @@ impl Harness {
             lifecycle_moves(
                 &mut self.gate_told,
                 store,
-                &me,
-                "merge",
-                &m.id,
-                &m.branch,
-                since,
+                RowRef {
+                    me: &me,
+                    queue: "merge",
+                    id: &m.id,
+                    branch: &m.branch,
+                    since,
+                },
                 &mut out,
             );
         }
@@ -737,19 +741,32 @@ fn mute_hint(several: bool, repository: &str) -> String {
     )
 }
 
+/// One row as `lifecycle_moves` reads it: who is reading (the once-marks are theirs), which row,
+/// and the day the reading covers.
+struct RowRef<'a> {
+    me: &'a str,
+    queue: &'a str,
+    id: &'a str,
+    branch: &'a str,
+    since: u64,
+}
+
 /// The moves of one row this session has not been told yet, oldest first, as sentences. A free
 /// function rather than a method: the caller holds the store out of `self.store` and the door needs
 /// `self.gate_told` to answer with, and the two are disjoint fields of one struct.
 fn lifecycle_moves(
     told: &mut std::collections::HashSet<String>,
     store: &letibot_tokencore::store::Store,
-    me: &str,
-    queue: &str,
-    id: &str,
-    branch: &str,
-    since: u64,
+    row: RowRef<'_>,
     out: &mut Vec<String>,
 ) {
+    let RowRef {
+        me,
+        queue,
+        id,
+        branch,
+        since,
+    } = row;
     // A row seen for the first time brings its whole history - the birth, an old reviewer's claim,
     // days of it - and moves older than the day this reading covers are not news to an author
     // who asked nothing yet: the first look marks those told and says nothing; what moved within
