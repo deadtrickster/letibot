@@ -78,7 +78,13 @@ pub(crate) fn written_name(raw: &str) -> Option<&str> {
 /// they saw two status rows stacked. A row of its own cannot reserve a height for something that
 /// then disappears, so the fact lives in the one row that is already reserved and always one line.
 pub(crate) fn writing_call_words(app: &App) -> Option<String> {
-    let t = app.turn.as_ref().filter(|t| t.writing_call)?;
+    // Busy as well as writing: the segment rides the row's own turn line, and an idle row (waiting on
+    // a job, a restore) is not the turn's - a `writing tool call` under it would name work nobody is
+    // doing.
+    let t = app
+        .turn
+        .as_ref()
+        .filter(|t| t.writing_call && app.turn_busy())?;
     let chars = t.raw_call.chars().count();
     // The name is the markup's own, once the markup has it: without it the segment says only that a
     // call is being written, which is worth saying on a round whose markup opens with its arguments.
