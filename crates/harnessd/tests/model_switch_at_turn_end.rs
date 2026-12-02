@@ -121,6 +121,13 @@ fn model(script: &'static [Act]) -> Model {
         for stream in listener.incoming() {
             let Ok(mut s) = stream else { continue };
             let body = read_request(&mut s);
+            // A connection that asks for nothing is a liveness/usage probe, not a request to a
+            // model: it advances no script and is recorded nowhere, because every assertion here is
+            // about what a MODEL was sent. Answering it keeps a probe from holding the accept loop.
+            if body.is_empty() {
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                continue;
+            }
             seen.lock().unwrap_or_else(|e| e.into_inner()).push(body);
             let at = counter.fetch_add(1, Ordering::SeqCst) as usize;
             let act = script[at.min(script.len() - 1)];

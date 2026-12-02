@@ -47,10 +47,12 @@ pub fn echo(line: &str) -> String {
 }
 
 /// When a `/models NAME` switch takes effect relative to the turn in flight: the one word the
-/// picker's Enter and the pending line's shortcuts put after the name. Absent is [`Self::TurnEnd`],
-/// which is what a typed line has always meant.
+/// picker's Enter and the pending line's shortcuts put after the name. Absent is [`Self::Unasked`],
+/// which is a typed line and applies exactly as it always has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelsWhen {
+    /// A typed line with no when-word: the plain switch, unchanged (`/models NAME`).
+    Unasked,
     /// Ask through the question door - the picker's Enter while a turn is in flight (`when`).
     Ask,
     /// The turn in flight finishes on the model it started on; the switch stands where it ends.
@@ -63,11 +65,11 @@ pub enum ModelsWhen {
 }
 
 impl ModelsWhen {
-    /// The word `/models` takes for it, after the name. [`Self::TurnEnd`] has none.
+    /// The word `/models` takes for it, after the name. Neither a typed line nor a TurnEnd has one.
     pub fn word(self) -> &'static str {
         match self {
+            ModelsWhen::Unasked | ModelsWhen::TurnEnd => "",
             ModelsWhen::Ask => "when",
-            ModelsWhen::TurnEnd => "",
             ModelsWhen::NextRound => "next-round",
             ModelsWhen::Now => "now",
         }
@@ -503,7 +505,7 @@ impl Slash {
                         .enumerate()
                         .filter(|(i, _)| Some(2 + *i) != key_at.map(|k| k + 1))
                         .find_map(|(_, w)| ModelsWhen::of_word(w))
-                        .unwrap_or(ModelsWhen::TurnEnd);
+                        .unwrap_or(ModelsWhen::Unasked);
                     Slash::ModelsSet {
                         provider,
                         model,
@@ -1531,7 +1533,7 @@ mod tests {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-reasoner"));
                 assert_eq!(key.as_deref(), Some("k1"));
-                assert_eq!(when, ModelsWhen::TurnEnd);
+                assert_eq!(when, ModelsWhen::Unasked);
             }
             _ => panic!(),
         }
@@ -1540,9 +1542,9 @@ mod tests {
         for (line, when) in [
             ("models deepseek/deepseek-flash when", ModelsWhen::Ask),
             ("models deepseek now --key k1", ModelsWhen::Now),
-            ("models deepseek --key next-round", ModelsWhen::TurnEnd),
-            ("models when", ModelsWhen::TurnEnd),
-            ("models fleet/now", ModelsWhen::TurnEnd),
+            ("models deepseek --key next-round", ModelsWhen::Unasked),
+            ("models when", ModelsWhen::Unasked),
+            ("models fleet/now", ModelsWhen::Unasked),
         ] {
             assert!(
                 matches!(
@@ -1650,7 +1652,7 @@ mod tests {
                 assert_eq!(provider, "deepseek");
                 assert_eq!(model.as_deref(), Some("deepseek-flash"));
                 assert!(key.is_none());
-                assert_eq!(when, ModelsWhen::TurnEnd);
+                assert_eq!(when, ModelsWhen::Unasked);
             }
             other => panic!("{other:?}"),
         }

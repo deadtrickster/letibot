@@ -57,11 +57,11 @@ impl SwitchWhen {
         }
     }
 
-    /// The moment a `/models` line's when-word names. `None` for `when` itself, which is the ask
-    /// and not a moment.
+    /// The moment a `/models` line's when-word names. `None` for a word that is not a moment - the ask,
+    /// and a plain typed line, which keeps the base path and its reply row.
     pub(crate) fn of_line(when: crate::slash::ModelsWhen) -> Option<Self> {
         match when {
-            crate::slash::ModelsWhen::Ask => None,
+            crate::slash::ModelsWhen::Unasked | crate::slash::ModelsWhen::Ask => None,
             crate::slash::ModelsWhen::TurnEnd => Some(SwitchWhen::TurnEnd),
             crate::slash::ModelsWhen::NextRound => Some(SwitchWhen::NextRound),
             crate::slash::ModelsWhen::Now => Some(SwitchWhen::Now),
@@ -630,7 +630,7 @@ impl Harness {
                     gone.model
                 );
                 self.hub.warn("model_switch_pending", said.clone());
-                self.publish_settings();
+                self.publish_settings_quietly();
                 return Ok(said);
             }
         }
@@ -681,7 +681,7 @@ impl Harness {
             when,
         });
         self.hub.warn("model_switch_pending", said.clone());
-        self.publish_settings();
+        self.publish_settings_quietly();
         said
     }
 
@@ -1327,7 +1327,7 @@ impl Harness {
                 );
             }
         }
-        self.publish_settings();
+        self.publish_settings_quietly();
     }
 
     /// The switch, on the session row, so a restart brings the session back on what it was switched to. Called where
