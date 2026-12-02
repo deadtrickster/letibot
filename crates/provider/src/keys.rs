@@ -429,6 +429,16 @@ pub struct DefaultChoice {
     pub model: Option<String>,
 }
 
+impl DefaultChoice {
+    /// The choice as the ONE string every model door takes: `provider`, or `provider/model`.
+    pub fn spec(&self) -> String {
+        match &self.model {
+            Some(m) => format!("{}/{}", self.provider, m),
+            None => self.provider.clone(),
+        }
+    }
+}
+
 /// The file is there and the parser could not read it: a fault rather than an absence, said
 /// with the file and the parser's own message, because a daemon that comes up local while
 /// the file says otherwise is a fault the operator cannot find from outside.

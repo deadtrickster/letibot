@@ -96,10 +96,7 @@ impl ShadowConfig {
         let lines = letibot_provider::keys::shadow(file).map_err(|e| e.to_string())?;
         let default = letibot_provider::keys::default_choice(file)
             .map_err(|e| e.to_string())?
-            .map(|d| match d.model {
-                Some(m) => format!("{}/{m}", d.provider),
-                None => d.provider,
-            })
+            .map(|d| d.spec())
             .unwrap_or_else(|| "local".to_string());
         ShadowConfig::from_lines(lines, default)
     }

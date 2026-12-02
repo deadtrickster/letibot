@@ -191,6 +191,100 @@ pub(crate) fn cli_door_model(cfg: &mut Config, given: &str) -> CliModel {
     CliModel::Door { said: r.said }
 }
 
+/// `[default]` in providers.toml applied to a daemon's config: the model every session that never chose starts on,
+/// through `/models`' own door, so it may name a door, a `PROVIDER/MODEL` pair, a door's alias or a fleet entry.
+/// `Err` is a name nothing answers to, with `/models`' lines, and `cfg` is untouched - never a built-in door in its place.
+pub fn apply_default_choice(
+    cfg: &mut Config,
+    file: Option<&std::path::Path>,
+) -> Result<(), Vec<String>> {
+    let path = file
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(letibot_provider::keys::config_file);
+    // What the disclosure says when the daemon's own server answers: the model it was launched on.
+    let on_the_own_server = |cfg: &Config, origin: String| crate::config::ModelSource {
+        level: crate::leticode_config::Level::Builtin,
+        value: Some(cfg.model.clone()),
+        file: None,
+        origin,
+        note: None,
+    };
+    let d = match letibot_provider::keys::default_choice(file) {
+        Ok(Some(d)) => d,
+        Ok(None) => {
+            cfg.model_source = on_the_own_server(
+                cfg,
+                format!(
+                    "the local server this daemon was launched against, {}",
+                    cfg.endpoint.authority()
+                ),
+            );
+            return Ok(());
+        }
+        Err(u) => {
+            eprintln!(
+                "  {u} — the standing choice could not be read, so new sessions \
+                 start on the local server this daemon was launched against"
+            );
+            cfg.model_source = on_the_own_server(
+                cfg,
+                format!(
+                    "the local server this daemon was launched against, {} — the \
+                     `[default]` block could not be read",
+                    cfg.endpoint.authority()
+                ),
+            );
+            return Ok(());
+        }
+    };
+    let (choice, notes) = crate::slash::start_choice(&d.spec(), file)?;
+    for note in &notes {
+        eprintln!("  providers.toml [default]: {note}");
+    }
+    match choice {
+        // A door goes on `provider` as the file wrote it: a bare door's model stays the door's default.
+        crate::slash::ModelChoice::Metered(pc) => cfg.provider = Some(pc),
+        // A fleet entry seats the daemon on it the way a child is seated on one, so every session
+        // it opens starts there and `/models local` is a return to it. One `/props` probe decides
+        // which weights answer, before anything moves; its refusal names the key that asserts it.
+        crate::slash::ModelChoice::Local(m) => {
+            let want = crate::harness::parse_local_url(&m.url)
+                .map_err(|e| vec![format!("[model.\"{}\"] {e}", m.name)])?;
+            let switch =
+                crate::harness::local_switch_decision(&want, &m, cfg.vocab_gguf.as_deref())
+                    .map_err(|why| vec![why])?;
+            cfg.provider = None;
+            crate::harness::seat_local_model(cfg, &want, &m, &switch);
+            // A window the block states beats the probe, as `--context-window` does; none stated is
+            // read off the entry's own `/props` where the daemon's window always was.
+            if cfg.context_window.is_none() {
+                cfg.context_window = m.profile.window;
+            }
+        }
+        // `provider = "local"` is no standing choice, which the reader already answered; a word the
+        // resolver folded onto the own server means the same thing.
+        crate::slash::ModelChoice::OwnServer => {
+            cfg.model_source = on_the_own_server(
+                cfg,
+                format!(
+                    "the local server this daemon was launched against, {}",
+                    cfg.endpoint.authority()
+                ),
+            );
+            return Ok(());
+        }
+    }
+    let origin = format!("[default] in {}", path.display());
+    cfg.model_source = crate::config::ModelSource {
+        level: crate::leticode_config::Level::Builtin,
+        value: Some(d.spec()),
+        file: Some(path),
+        origin,
+        note: None,
+    };
+    Ok(())
+}
+
 /// What `--spill-inline VALUE` and `--spill-lines VALUE` do to a `Config` - the flags' whole
 /// body, in a function so the one thing they must get right is a value a test can read. Each flag
 /// names one cap and leaves the other as the files set it; `--spill-inline 0` is the whole cap off,
@@ -1655,59 +1749,13 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     // what `/models NAME` writes - is the daemon's standing choice, and it is read here rather
     // than before the files so that a line the operator wrote in `leticode.toml` outranks it.
     if cfg.model_source.level == crate::leticode_config::Level::Builtin {
-        match letibot_provider::keys::default_choice(None) {
-            Ok(Some(d)) => {
-                let origin = format!(
-                    "[default] in {}",
-                    letibot_provider::keys::config_file().display()
-                );
-                let model = Some(match &d.model {
-                    Some(m) => format!("{}/{m}", d.provider),
-                    None => d.provider.clone(),
-                });
-                cfg.provider = Some(crate::config::ProviderConfig {
-                    name: d.provider,
-                    model: d.model,
-                    api_key: None,
-                    thinking: false,
-                });
-                cfg.model_source = crate::config::ModelSource {
-                    level: crate::leticode_config::Level::Builtin,
-                    value: model,
-                    file: Some(letibot_provider::keys::config_file()),
-                    origin,
-                    note: None,
-                };
-            }
-            Ok(None) => {
-                cfg.model_source = crate::config::ModelSource {
-                    level: crate::leticode_config::Level::Builtin,
-                    value: Some(cfg.model.clone()),
-                    file: None,
-                    origin: format!(
-                        "the local server this daemon was launched against, {}",
-                        cfg.endpoint.authority()
-                    ),
-                    note: None,
-                };
-            }
-            Err(u) => {
-                eprintln!(
-                    "  {u} — the standing choice could not be read, so new sessions \
-                     start on the local server this daemon was launched against"
-                );
-                cfg.model_source = crate::config::ModelSource {
-                    level: crate::leticode_config::Level::Builtin,
-                    value: Some(cfg.model.clone()),
-                    file: None,
-                    origin: format!(
-                        "the local server this daemon was launched against, {} — the \
-                         `[default]` block could not be read",
-                        cfg.endpoint.authority()
-                    ),
-                    note: None,
-                };
-            }
+        let file = cfg.providers_file.clone();
+        if let Err(lines) = apply_default_choice(&mut cfg, file.as_deref()) {
+            // A standing choice nothing here resolves refuses the daemon: never a built-in door in
+            // its place, and said where the operator reads why a daemon did not come up.
+            let why = boot.failed(lines.join("\n"));
+            daemon.shutdown();
+            return Err(why);
         }
     }
 

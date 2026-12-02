@@ -717,6 +717,220 @@ fn a_providers_toml_model_line_is_what_a_bare_door_sends() {
     );
 }
 
+/// A `/props` answering on a loopback socket, with the GGUF path the stub says it serves and qwen's
+/// own chat template. The start asks it once, and the bound keeps a wedged test's thread short-lived.
+fn props_stub(model_path: &str) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback socket");
+    let port = listener.local_addr().unwrap().port();
+    let body = format!(
+        r#"{{"modalities":{{"vision":false}},"default_generation_settings":{{"n_ctx":57344}},"model_path":"{model_path}","chat_template":{}}}"#,
+        serde_json::to_string(&Dialect::Qwen.wiring(None).spec().template)
+            .expect("the template serialises")
+    );
+    std::thread::spawn(move || {
+        for _ in 0..4 {
+            let Ok((mut sock, _)) = listener.accept() else {
+                return;
+            };
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf);
+            let _ = write!(
+                sock,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(body.as_bytes());
+            let _ = sock.shutdown(std::net::Shutdown::Both);
+        }
+    });
+    port
+}
+
+/// `[default] provider = "<a fleet entry's own name>"` seats the daemon on the entry: the address, the alias, the
+/// block's sampling and its window move, and a daemon with no vocabulary of its own takes the weights the entry
+/// reports - so every session it opens, and every child spawned without a `model:`, starts there. Same weights: the address alone.
+#[test]
+fn a_default_that_names_a_fleet_entry_seats_the_daemon_on_it() {
+    let dir = TempDir::new();
+    let gguf = "/m/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf";
+    let port = props_stub(gguf);
+    let file = dir.0.join("fleet.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "[model.\"local.qwe\"]\nurl = \"http://127.0.0.1:{port}\"\nmodel = \"qwe-alias\"\n\
+             temperature = 0.7\nwindow = 65536\n\n[default]\nprovider = \"local.qwe\"\n"
+        ),
+    )
+    .expect("the fixture providers file");
+    let mut cfg = Config::for_this_box("/tmp");
+    apply_default_choice(&mut cfg, Some(&file)).expect("the entry resolves");
+    assert!(
+        cfg.provider.is_none(),
+        "a fleet entry is the local path: no provider"
+    );
+    assert_eq!(cfg.endpoint.authority(), format!("127.0.0.1:{port}"));
+    assert_eq!(cfg.model, "qwe-alias");
+    assert_eq!(
+        cfg.dialect,
+        Dialect::Qwen,
+        "the entry serves qwen's template"
+    );
+    assert_eq!(
+        cfg.vocab_gguf.as_deref(),
+        Some(std::path::Path::new(gguf)),
+        "no vocabulary of this daemon's own, so the weights the entry reports are its"
+    );
+    assert_eq!(
+        cfg.sampling["temperature"].as_f64(),
+        Some(0.7),
+        "the block's sampling, which replaces the daemon's"
+    );
+    assert_eq!(
+        cfg.context_window,
+        Some(65536),
+        "a window the block states beats the probe"
+    );
+    assert_eq!(cfg.model_source.value.as_deref(), Some("local.qwe"));
+    assert!(
+        cfg.model_source.origin.contains("[default]"),
+        "{:?}",
+        cfg.model_source
+    );
+    assert_eq!(cfg.model_source.file.as_deref(), Some(file.as_path()));
+
+    // The same weights by file name, on another box: the address alone moves.
+    let same = props_stub("/elsewhere/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf");
+    std::fs::write(
+        &file,
+        format!(
+            "[model.\"local.qwe\"]\nurl = \"http://127.0.0.1:{same}\"\nwindow = 65536\n\n\
+             [default]\nprovider = \"local.qwe\"\n"
+        ),
+    )
+    .expect("the fixture providers file");
+    let mut cfg = Config::for_this_box("/tmp");
+    cfg.dialect = Dialect::Glm;
+    cfg.vocab_gguf = Some(std::path::PathBuf::from(
+        "/here/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf",
+    ));
+    cfg.context_window = Some(4096);
+    apply_default_choice(&mut cfg, Some(&file)).expect("same weights resolve");
+    assert_eq!(cfg.endpoint.authority(), format!("127.0.0.1:{same}"));
+    assert_eq!(
+        cfg.model, "local.qwe",
+        "the block's own name is the alias it did not state"
+    );
+    assert_eq!(cfg.dialect, Dialect::Glm, "same weights keep the dialect");
+    assert_eq!(
+        cfg.vocab_gguf.as_deref(),
+        Some(std::path::Path::new(
+            "/here/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf"
+        )),
+        "and the vocabulary"
+    );
+    assert_eq!(
+        cfg.context_window,
+        Some(4096),
+        "the launcher's window beats the block's"
+    );
+}
+
+/// `[default] provider = "<a name nothing answers to>"` refuses the start with `/models`' own lines - the
+/// lookup's sentence and the fleet's list - and moves nothing: no provider is put on and no address moves,
+/// so no built-in door answers in the choice's place.
+#[test]
+fn a_default_nobody_resolves_refuses_the_start_and_moves_nothing() {
+    let dir = TempDir::new();
+    let file = dir.0.join("none.toml");
+    std::fs::write(
+        &file,
+        "[model.\"dense78\"]\nurl = \"http://192.168.1.78:8082\"\n\n[default]\nprovider = \"no-such-entry\"\n",
+    )
+    .expect("the fixture providers file");
+    let mut cfg = Config::for_this_box("/tmp");
+    let before = (
+        cfg.provider.clone(),
+        cfg.endpoint.authority(),
+        cfg.model.clone(),
+        cfg.vocab_gguf.clone(),
+    );
+    let lines = apply_default_choice(&mut cfg, Some(&file)).expect_err("a name nothing answers to");
+    let said = lines.join("\n");
+    assert!(
+        said.contains("`no-such-entry` is not a provider this box knows")
+            && said.contains("this fleet declares: dense78"),
+        "the refusal names the word and what this fleet has: {said}"
+    );
+    // Line for line what `/models` says to the same word.
+    let models = crate::slash::models_choice_named("no-such-entry", None, Some(&file)).err();
+    assert_eq!(Some(lines), models, "one resolution, one sentence");
+    assert_eq!(
+        (
+            cfg.provider.clone(),
+            cfg.endpoint.authority(),
+            cfg.model.clone(),
+            cfg.vocab_gguf.clone()
+        ),
+        before,
+        "nothing moved"
+    );
+}
+
+/// A door goes on `provider` as the file wrote it - a pair with its model, a bare door with none, which
+/// stays the door's default wherever the model is sent - and a declared door's alias is the door's own
+/// name. No key is asked: a missing one is the first turn's card, not a refusal at the start.
+#[test]
+fn a_default_that_names_a_door_goes_on_provider_as_written() {
+    let dir = TempDir::new();
+    let mut env = letibot_testenv::EnvGuard::lock();
+    let (cat, file) = door_fixture(&dir, "default", "");
+    env.set("LETIBOT_MODELS_JSON", &cat);
+    let mut cfg = Config::for_this_box("/tmp");
+    std::fs::write(
+        &file,
+        "[deepseek]\nkey = \"sk-probe\"\n\n[default]\nprovider = \"deepseek/deepseek-flash\"\n",
+    )
+    .expect("the fixture providers file");
+    apply_default_choice(&mut cfg, Some(&file)).expect("a pair resolves");
+    let pc = cfg.provider.clone().expect("the door answers the turns");
+    assert_eq!(
+        (pc.name.as_str(), pc.model.as_deref()),
+        ("deepseek", Some("deepseek-flash"))
+    );
+    assert!(
+        pc.api_key.is_none(),
+        "the key is resolved along the usual path"
+    );
+    assert_eq!(
+        cfg.model_source.value.as_deref(),
+        Some("deepseek/deepseek-flash")
+    );
+
+    std::fs::write(&file, "[deepseek]\n\n[default]\nprovider = \"deepseek\"\n")
+        .expect("the fixture providers file");
+    apply_default_choice(&mut cfg, Some(&file)).expect("a bare door resolves with no key anywhere");
+    assert_eq!(
+        cfg.provider.as_ref().and_then(|p| p.model.clone()),
+        None,
+        "a bare door is the door's default, read wherever the model is sent"
+    );
+
+    std::fs::write(
+        &file,
+        "[provider.darwin-local]\nprotocol = \"anthropic-messages\"\nurl = \"http://127.0.0.1:12345/v1/messages\"\n\
+         key = \"k\"\nmodel = \"Darwin-R3\"\naliases = [\"darwin\"]\n\n[default]\nprovider = \"darwin\"\n",
+    )
+    .expect("the fixture providers file");
+    apply_default_choice(&mut cfg, Some(&file)).expect("an alias resolves to its door");
+    assert_eq!(
+        cfg.provider.as_ref().map(|p| p.name.as_str()),
+        Some("darwin-local"),
+        "the row and the record name the door, not the alias"
+    );
+}
+
 /// A catalogue carrying deepseek's two models and a providers.toml that holds its key, both in
 /// their own directory under `dir`. The windows are larger than the vendored floor's, which `load`
 /// merges under any file: an equal window would let the snapshot's own models decide the rule. The

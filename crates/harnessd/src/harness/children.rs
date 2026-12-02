@@ -2446,14 +2446,12 @@ pub(crate) fn mint_sub_id_at(
 }
 
 /// The target's own tokenizer and dialect, for a child seated on other weights: built by the spawn path from
-/// the same decision a session switch makes, with the child's `Parts`, config and row all derived from these
-/// facts so nothing about the child still names the daemon's weights.
+/// the same decision a session switch makes, so the child's `Parts` and row name the target and not the
+/// daemon's weights. The config is seated from the decision itself (`seat_local_model`), as a daemon's start is.
 struct ForeignWeights {
     vocab: Arc<Vocab>,
     wiring: Arc<Wiring>,
     dialect: crate::dialect::Dialect,
-    gguf: PathBuf,
-    media_marker: Option<String>,
 }
 
 impl HarnessTaskRunner {
@@ -3126,7 +3124,6 @@ impl HarnessTaskRunner {
         &self,
         gguf: &std::path::Path,
         dialect: crate::dialect::Dialect,
-        props: &letibot_turn::serving::ServedProps,
         want_at: &Endpoint,
     ) -> Result<ForeignWeights, String> {
         if !gguf.is_file() {
@@ -3187,8 +3184,6 @@ impl HarnessTaskRunner {
             vocab,
             wiring,
             dialect,
-            gguf: gguf.to_path_buf(),
-            media_marker: props.media_marker.clone(),
         })
     }
 }
@@ -4507,7 +4502,7 @@ impl HarnessTaskRunner {
         placement: &Placement,
         sub_endpoint: &Option<Endpoint>,
         sub_local: &Option<letibot_provider::keys::LocalModel>,
-        sub_foreign: &Option<ForeignWeights>,
+        sub_switch: &Option<LocalSwitch>,
         sub_window: Option<Option<u64>>,
         seat: Seat,
     ) {
@@ -4552,25 +4547,11 @@ impl HarnessTaskRunner {
         // The parent's acceptance check rides to the child's VM the same way: on the spec, into
         // the child's config at the spawn, and from there onto `firecode up` (`Harness::open`).
         cfg.vm_verify = spec.vm_verify.clone();
-        // And the local model's own address, alias and sampling, after the spread,
-        // because `..base.clone()` would otherwise put the parent's back.
-        if let (Some(e), Some(m)) = (&sub_endpoint, &sub_local) {
-            cfg.endpoint = e.clone();
-            cfg.model = m.model.clone();
-            if !m.profile.sampling.is_empty() {
-                cfg.sampling = serde_json::Value::Object(m.profile.sampling.clone());
-            }
-            if let Some(eff) = &m.profile.effort {
-                cfg.effort = Some(eff.clone());
-            }
-        }
-        // And the foreign weights' own vocabulary, dialect and marker, when the declared model serves other
-        // weights: the child's engine, prefix and row are all built from these three, and `cfg.dialect` is
-        // what its own spawns compare against, so the fact travels down the tree.
-        if let Some(f) = &sub_foreign {
-            cfg.dialect = f.dialect;
-            cfg.vocab_gguf = Some(f.gguf.clone());
-            cfg.media_marker = f.media_marker.clone();
+        // And the local model's own address, alias and sampling, after the spread, because `..base.clone()`
+        // would otherwise put the parent's back - and the other weights' vocabulary, dialect and marker when
+        // the probe said so: the child's engine, prefix and row are built from these, its spawns compare them.
+        if let (Some(e), Some(m), Some(switch)) = (&sub_endpoint, &sub_local, &sub_switch) {
+            seat_local_model(cfg, e, m, switch);
         }
         if let Some(w) = sub_window {
             cfg.context_window = w;
@@ -4657,30 +4638,23 @@ impl HarnessTaskRunner {
         // THEIR vocabulary and dialect, or it would render one template onto another's weights. The window is
         // this box's, so a block stating none is probed rather than inherited.
         let mut sub_foreign: Option<ForeignWeights> = None;
-        let (sub_endpoint, sub_window) = match &sub_local {
+        let (sub_endpoint, sub_window, sub_switch) = match &sub_local {
             Some(m) => {
                 let want_at =
                     parse_local_url(&m.url).map_err(|e| format!("[model.\"{}\"] {e}", m.name))?;
                 // The switch's own decision, on the parent's vocabulary, which is optional as everywhere else: a
                 // byte-vocabulary parent cannot give a child SAME weights, so the child gets the target's own.
-                match local_switch_decision(&want_at, m, self.base.vocab_gguf.as_deref()) {
-                    Ok(LocalSwitch::SameWeights) => {}
-                    Ok(LocalSwitch::OtherWeights {
-                        props,
-                        dialect,
-                        gguf,
-                    }) => {
-                        sub_foreign = Some(self.foreign_weights(&gguf, dialect, &props, &want_at)?);
-                    }
-                    Err(why) => return Err(why),
+                let switch = local_switch_decision(&want_at, m, self.base.vocab_gguf.as_deref())?;
+                if let LocalSwitch::OtherWeights { dialect, gguf, .. } = &switch {
+                    sub_foreign = Some(self.foreign_weights(gguf, *dialect, &want_at)?);
                 }
                 let w = match sub_window {
                     Some(Some(w)) => Some(Some(w)),
                     _ => Some(letibot_turn::serving::served_ctx(&want_at)),
                 };
-                (Some(want_at), w)
+                (Some(want_at), w, Some(switch))
             }
-            None => (None, sub_window),
+            None => (None, sub_window, None),
         };
         // And a window nobody can name may still be the parent's own, if the child runs on the parent's own
         // MODEL: same model, same window, which is the case the catalogue cannot answer. A child on a different
@@ -4881,7 +4855,7 @@ impl HarnessTaskRunner {
             &placement,
             &sub_endpoint,
             &sub_local,
-            &sub_foreign,
+            &sub_switch,
             sub_window,
             seat,
         );

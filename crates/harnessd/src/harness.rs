@@ -2129,7 +2129,8 @@ pub(crate) use models::switch_back_said;
 pub use models::{LocalSwitch, TurnModelBack, local_switch_decision, local_url_authority};
 pub(crate) use models::{
     NO_MODEL_CHOSEN, OwnServer, PendingSwitch, SwitchBack, SwitchWhen, key_is_missing,
-    key_is_replaceable, leftover_hint, model_name_of, parse_local_url, superseded, told_once,
+    key_is_replaceable, leftover_hint, model_name_of, parse_local_url, seat_local_model, superseded,
+    told_once,
     vocab_differs,
 };
 pub(crate) use open::{

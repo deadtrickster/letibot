@@ -1225,6 +1225,41 @@ pub fn models_choice_named(
     Ok((choice, notes))
 }
 
+/// What a session that never chose starts on: `spec` through the resolution `/models` gives it, with no key
+/// asked - a missing key is the first turn's own card (`Harness::obtain_key`), not a refusal at a daemon's start.
+/// A name nothing answers to is refused with `models_choice`'s own lines.
+pub fn start_choice(
+    spec: &str,
+    file: Option<&std::path::Path>,
+) -> Result<(ModelChoice, Vec<String>), Vec<String>> {
+    let cat = letibot_provider::catalogue::Catalogue::load();
+    // The model as it was written, for a door: a bare door keeps meaning *its default*, read
+    // wherever the model is sent, and not the default of the day this daemon started on.
+    let written = spec
+        .trim()
+        .split_once('/')
+        .map(|(_, m)| m.trim())
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    match resolve_named(spec, file, &cat) {
+        Named::Door { name, said, .. } => Ok((
+            ModelChoice::Metered(ProviderConfig {
+                name: name.to_string(),
+                model: written,
+                api_key: None,
+                thinking: false,
+            }),
+            said.into_iter().collect(),
+        )),
+        // Neither is a door, so `models_choice` refuses each with the lookup's own words before it
+        // would ask for any key: a provider nothing here knows, a bare word no fleet entry declares.
+        Named::Unknown { provider, model } => {
+            models_choice(&provider, model.as_deref(), None, file)
+        }
+        Named::Local(alias) => models_choice(&alias, None, None, file),
+    }
+}
+
 /// Is this name a model the fleet declares - a `[model."…"]` block with an address? The
 /// same list [`models_choice`] looks in, so the two cannot disagree about which names take
 /// the fleet path.
@@ -1262,9 +1297,8 @@ pub fn default_model(want: Option<&str>, file: Option<&std::path::Path>) -> Slas
             lines: vec![
                 match now {
                     Ok(Some(d)) => format!(
-                        "new sessions start on {}{}, from [default] in {path}",
-                        d.provider,
-                        d.model.map(|m| format!("/{m}")).unwrap_or_default()
+                        "new sessions start on {}, from [default] in {path}",
+                        d.spec()
                     ),
                     Ok(None) => format!(
                         "no standing choice in {path}, so a new session starts on the \
@@ -1303,22 +1337,37 @@ pub fn default_model(want: Option<&str>, file: Option<&std::path::Path>) -> Slas
             },
         };
     }
-    let (provider, model) = match want.split_once('/') {
-        Some((p, m)) => (p, Some(m)),
-        None => (want, None),
+    // The model as it was typed, for a door: the pair's second half, or none for a bare word.
+    let model = match want.split_once('/') {
+        Some((_, m)) => Some(m),
+        None => None,
     };
-    let preset = match letibot_provider::registry::lookup(provider, file) {
-        Ok(p) => p,
-        Err(e) => {
+    // The word goes through the door a START goes through, so it may be a fleet entry's own name as well as a
+    // door, a door's alias or a `PROVIDER/MODEL` pair, and a name nothing answers to is refused with `/models`' lines.
+    // The entry is written under its name alone: its block names the model it serves, and nothing asks it for a key.
+    let (name, model, door) = match start_choice(want, file) {
+        Ok((ModelChoice::Metered(pc), _)) => (pc.name.clone(), model, Some(pc.name)),
+        Ok((ModelChoice::Local(m), _)) => (m.name, None, None),
+        Ok((ModelChoice::OwnServer, _)) => ("local".to_string(), None, None),
+        Err(lines) => {
+            return SlashReply { lines, ok: false };
+        }
+    };
+    // The key is checked before the choice is written, so a default nothing can authenticate is
+    // never left for the next daemon to discover at its first turn. Only a door has one.
+    let preset = match door.map(|d| letibot_provider::registry::lookup(&d, file)) {
+        Some(Ok(p)) => Some(p),
+        Some(Err(e)) => {
             return SlashReply {
                 lines: vec![e],
                 ok: false,
             };
         }
+        None => None,
     };
-    // The key is checked before the choice is written, so a default nothing can authenticate is
-    // never left for the next daemon to discover at its first turn.
-    if let Err(e) = letibot_provider::keys::resolve(preset, None, file) {
+    if let Some(preset) = preset
+        && let Err(e) = letibot_provider::keys::resolve(preset, None, file)
+    {
         return SlashReply {
             lines: vec![
                 format!("{e}"),
@@ -1330,19 +1379,26 @@ pub fn default_model(want: Option<&str>, file: Option<&std::path::Path>) -> Slas
             ok: false,
         };
     }
-    match letibot_provider::keys::set_default(file, preset.name, model) {
+    // What the next session starts on, in the spelling the report below reads back: a door and
+    // its model, or the fleet entry's own name.
+    let starts = match (&preset, model) {
+        (Some(p), Some(m)) => format!("{}/{}", p.name, m),
+        (Some(p), None) => format!(
+            "{}/{}",
+            p.name,
+            letibot_provider::name::default_model(
+                p,
+                file,
+                &letibot_provider::catalogue::Catalogue::load(),
+            )
+        ),
+        (None, _) => name.clone(),
+    };
+    match letibot_provider::keys::set_default(file, &name, model) {
         Ok(f) => SlashReply {
             lines: vec![
                 format!(
-                    "new sessions start on {}/{}, written to [default] in {}",
-                    preset.name,
-                    model.map(str::to_string).unwrap_or_else(|| {
-                        letibot_provider::name::default_model(
-                            preset,
-                            file,
-                            &letibot_provider::catalogue::Catalogue::load(),
-                        )
-                    }),
+                    "new sessions start on {starts}, written to [default] in {}",
                     f.display()
                 ),
                 "This conversation is unchanged — `/models` switches the one you are in.".into(),
@@ -1503,6 +1559,72 @@ mod tests {
             why.contains("`nonesuch` is not a provider this box knows")
                 && why.contains("this fleet declares: dense78"),
             "{why}"
+        );
+    }
+
+    /// `/default-model NAME` takes a fleet entry's own name and writes it under that name; the report
+    /// names the entry back, and what a start resolves for it is the entry - the verb, the report and
+    /// the daemon's start are one resolution.
+    #[test]
+    fn a_fleet_entry_is_a_standing_choice() {
+        let f = fleet_file("a_fleet_entry_is_a_standing_choice");
+        let set = default_model(Some("dense78"), Some(&f));
+        assert!(set.ok, "{:?}", set.lines);
+        assert!(
+            set.lines[0].starts_with("new sessions start on dense78, written to [default] in "),
+            "{:?}",
+            set.lines
+        );
+        assert!(
+            set.lines[1].contains("This conversation is unchanged"),
+            "{:?}",
+            set.lines
+        );
+        let written = letibot_provider::keys::default_choice(Some(&f))
+            .expect("the file reads")
+            .expect("the choice was written");
+        assert_eq!(written.spec(), "dense78");
+        let report = default_model(None, Some(&f));
+        assert!(
+            report.lines[0].starts_with("new sessions start on dense78, from [default] in "),
+            "{:?}",
+            report.lines
+        );
+        let (choice, _) = start_choice(&written.spec(), Some(&f)).expect("the start resolves it");
+        assert!(
+            matches!(&choice, ModelChoice::Local(m) if m.name == "dense78" && m.model == "qwen-3.8-27b"),
+            "{choice:?}"
+        );
+        // A word nothing answers to is refused, with `/models`' lines and not a bare lookup.
+        let refused = default_model(Some("dense97"), Some(&f));
+        assert!(!refused.ok, "{:?}", refused.lines);
+        assert!(
+            refused
+                .lines
+                .iter()
+                .any(|l| l.contains("this fleet declares")),
+            "{:?}",
+            refused.lines
+        );
+    }
+
+    /// What a start resolves refuses a name the way `/models` does, line for line, and resolves a door
+    /// with no key anywhere: the missing key is the first turn's card, never a daemon that would not start.
+    #[test]
+    fn a_start_refuses_with_the_models_lines_and_asks_no_key() {
+        let f = fleet_file("a_start_refuses");
+        let start = start_choice("dense97", Some(&f)).unwrap_err();
+        let models = models_choice_named("dense97", None, Some(&f)).unwrap_err();
+        assert_eq!(start, models, "one resolution, one sentence");
+        let (choice, _) =
+            start_choice("deepseek/deepseek-flash", Some(&f)).expect("a pair resolves");
+        let ModelChoice::Metered(pc) = choice else {
+            panic!("a pair is a door");
+        };
+        assert_eq!(
+            (pc.name.as_str(), pc.model.as_deref(), pc.api_key.as_deref()),
+            ("deepseek", Some("deepseek-flash"), None),
+            "the door and its model as written, and no key asked for"
         );
     }
 

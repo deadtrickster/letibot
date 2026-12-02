@@ -1868,6 +1868,35 @@ pub(crate) fn parse_local_url(url: &str) -> Result<Endpoint, String> {
     Ok(Endpoint::new(host, port))
 }
 
+/// Point a config at a declared local model: its address, the alias to send, the block's sampling and effort, and -
+/// when the probe said other weights - their dialect, vocabulary and marker. The one seating a START goes through,
+/// so a daemon whose `[default]` names the entry and a child spawned on it seat a session the same way.
+pub(crate) fn seat_local_model(
+    cfg: &mut Config,
+    want: &Endpoint,
+    m: &letibot_provider::keys::LocalModel,
+    switch: &LocalSwitch,
+) {
+    cfg.endpoint = want.clone();
+    cfg.model = m.model.clone();
+    if !m.profile.sampling.is_empty() {
+        cfg.sampling = serde_json::Value::Object(m.profile.sampling.clone());
+    }
+    if let Some(eff) = &m.profile.effort {
+        cfg.effort = Some(eff.clone());
+    }
+    if let LocalSwitch::OtherWeights {
+        props,
+        dialect,
+        gguf,
+    } = switch
+    {
+        cfg.dialect = *dialect;
+        cfg.vocab_gguf = Some(gguf.clone());
+        cfg.media_marker = props.media_marker.clone();
+    }
+}
+
 /// Do stored ids mean something else under this vocabulary? Yes when one side is the byte vocabulary and the other is
 /// not, or both are byte tables of different literals. Two GGUFs are not decided here, and an empty stored source is a
 /// row from before the column was filled, taken to be a GGUF.
