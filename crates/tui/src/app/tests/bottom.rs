@@ -347,16 +347,27 @@ fn round(r: &mut Replay, n: u32, name: &str) {
 /// The operator's row, on lab2x1: a prefill bar showing, then the first tool-call delta - and the
 /// conversation's last line jumped up three rows for a `Writing a tool call …` row of its own.
 /// This is the replay's first case and it is measured, not hypothetical.
+///
+/// Run at both rungs, because the two of them draw the work in flight through different doors: at
+/// the head's default the pane draws a card per call, and at `conversation` (nothing the head made)
+/// it draws the run marker instead - the two rows that come and go.
 #[test]
 fn a_turn_streamed_through_three_calls_never_moves_the_foot_with_nothing_appended() {
-    let mut r = Replay::new(conversation());
-    r.apply("the turn starts", testing::turn_started("t1"));
-    r.apply("prefill 95%", testing::progress("t1"));
-    round(&mut r, 1, "read");
-    round(&mut r, 2, "bash");
-    round(&mut r, 3, "todo");
-    r.apply("the turn ends", testing::turn_ended("t3"));
-    r.check();
+    for rung in [
+        Visibility::starting(),
+        Visibility::of(Profile::CONVERSATION),
+    ] {
+        let mut a = conversation();
+        a.visibility = rung;
+        let mut r = Replay::new(a);
+        r.apply("the turn starts", testing::turn_started("t1"));
+        r.apply("prefill 95%", testing::progress("t1"));
+        round(&mut r, 1, "read");
+        round(&mut r, 2, "bash");
+        round(&mut r, 3, "todo");
+        r.apply("the turn ends", testing::turn_ended("t3"));
+        r.check();
+    }
 }
 
 /// The call being written is a SEGMENT OF THE STATUS ROW - the choice for that source, because a
