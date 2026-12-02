@@ -2875,9 +2875,10 @@ fn a_carry_that_lengthens_the_transcript_leaves_the_reader_on_their_row() {
     let mut a = scrolled_up(40);
     let held = a.anchor.clone().expect("a held row");
     let was = words_at(&a, held.ordinal);
-    // Six notches of three lines above the foot, and the foot is the last row's own line: the separator
-    // a history leaves under it is not a line, so the reader lands on `row 18` and not on `row 19`.
-    assert_eq!(was, "row 18 says a thing", "the fixture's held row moved");
+    // Six notches of three lines above the foot, and the foot is the last row's own line with the one
+    // margin under it: the row's separator and the frame's are not lines, so the reader lands on
+    // `row 19` and not on `row 20`.
+    assert_eq!(was, "row 19 says a thing", "the fixture's held row moved");
 
     // The carry: the conversation carried across under the new transcript's ids, with the
     // re-seat's own note in front of it and twenty rows arrived after it.
@@ -3357,8 +3358,8 @@ fn a_live_fork_leaves_the_reader_on_the_row_they_were_on() {
     let mut a = scrolled_up(40);
     let held = a.anchor.clone().expect("a held row");
     let was = words_at(&a, held.ordinal);
-    // The foot is the last row's own line, not the separator under it - see the sibling fixture.
-    assert_eq!(was, "row 18 says a thing", "the fixture's held row moved");
+    // The foot is the last row's own line with the one margin under it - see the sibling fixture.
+    assert_eq!(was, "row 19 says a thing", "the fixture's held row moved");
 
     // The carry: the same conversation under the new transcript's ids, with the re-seat's own
     // note in front of it - so the integer the viewport holds names a different row.
@@ -3739,9 +3740,9 @@ fn a_held_view_moves_for_the_readers_keys_and_not_for_the_stream() {
     );
 }
 
-/// A hold with nothing under it draws no band: the banner belongs on the pane's LAST row, and written
-/// where the content ended it left the composer's blank rows between itself and the status row under it
-/// - the operator's screen, under a fold, was a sentence, four rows of nothing, and the fold's line.
+/// A hold with nothing under it draws no band: the banner is a SEGMENT of the fixed status row, so a
+/// sentence is on the status row and the conversation above it ends on the same row it ends on for
+/// every other state - two above, with the one margin between.
 #[test]
 fn a_hold_with_nothing_below_draws_no_band_under_it() {
     let mut a = app();
@@ -3781,16 +3782,14 @@ fn a_hold_with_nothing_below_draws_no_band_under_it() {
         screen[banner]
     );
     assert!(
-        screen[banner + 1].contains("Compacting half 2 of 2"),
-        "the rows between the hold row and the status line must be none, and the row under the \
-         banner is {:?}: {screen:#?}",
-        screen[banner + 1]
+        screen[banner].contains("Compacting half 2 of 2"),
+        "the fold the banner is measured against is joined on the SAME row, which is {:?}: {screen:#?}",
+        screen[banner]
     );
     assert!(
-        screen[..banner]
-            .iter()
-            .any(|l| l.contains("row 19 says a thing")),
-        "and the conversation is whole above it: {screen:#?}"
+        screen[banner - 2].contains("row 19 says a thing") && screen[banner - 1].trim().is_empty(),
+        "and the conversation is whole above it, its last row two above the banner with the one \
+         margin between: {screen:#?}"
     );
 }
 
@@ -3874,10 +3873,9 @@ fn status_at(screen: &[String], needle: &str) -> usize {
         .unwrap_or_else(|| panic!("no status row holding {needle:?}: {screen:#?}"))
 }
 
-/// The operator's correction to the hold banner's own fix: the banner was moved to the pane's last row,
-/// and the band under the conversation stayed - the CONVERSATION was not rendered down to the status
-/// line. A long turn with a fold's line above the composer, a full pane, and following: the last row of
-/// the transcript is the row above the status row, with nothing between them.
+/// The operator's margin, and the one rule the foot of the conversation has: the transcript's last
+/// row ends on `status_row - 2`, `status_row - 1` is blank, and the only blanks above it are the ones
+/// every history row carries under itself. `547d7025e` removed the empty BAND and took this row.
 #[test]
 fn a_full_pane_follows_the_transcript_down_to_the_status_row() {
     let mut a = app();
@@ -3904,22 +3902,39 @@ fn a_full_pane_follows_the_transcript_down_to_the_status_row() {
     assert!(a.following(), "the premise: the reader follows the tail");
     let status = status_at(&screen, "Compacting half 2 of 2");
     assert!(
-        screen[status - 1].contains("row 19 says a thing"),
-        "the row above the status line must be the transcript's last row and is {:?}: {screen:#?}",
+        screen[status - 2].contains("row 19 says a thing"),
+        "the transcript's last row is two above the status row and is {:?}: {screen:#?}",
+        screen[status - 2]
+    );
+    assert!(
+        screen[status - 1].trim().is_empty(),
+        "the row above the status row is the MARGIN and is {:?}: {screen:#?}",
         screen[status - 1]
     );
-    // The window is the room's own height and ends on the last line of content, so there is no pad
-    // between the last row and the status row: the separator the history puts after a row is not a
-    // row, and drawn it was a band of one blank.
+    // No band beyond that one row: the blank above the last row is the separator every history row
+    // keeps under itself, and the words above it are the row before - not an empty row added.
+    assert!(
+        screen[status - 3].trim().is_empty(),
+        "row 19's own separator, and not a second margin: {:?}",
+        screen[status - 3]
+    );
+    assert!(
+        screen[status - 4].contains("row 18 says a thing"),
+        "the second-to-last transcript row is four above the status row and is {:?}: {screen:#?}",
+        screen[status - 4]
+    );
+    // The window is the room's own height and ends on the margin, so there is no pad between it and
+    // the status row - and no band either.
     assert_eq!(
         (status, a.view_top, a.view_room, a.body_len),
-        (25, 15, 24, 39),
-        "the window is full and its last line is the content's last"
+        (25, 16, 24, 40),
+        "the window is full and its last line is the margin"
     );
 }
 
-/// The same in hold mode: a hold anchored with nothing new below it draws the conversation down to its
-/// own banner - the banner is the pane's last row, and the row above it is the transcript's last row.
+/// A held view ends its conversation on the same row a following one does: the banner is a SEGMENT of
+/// the fixed status row now, so it takes no body row at all - the transcript's last row is two above
+/// the status row with the one margin between them, held or followed.
 #[test]
 fn a_held_view_draws_its_last_row_on_the_row_above_the_banner() {
     let mut a = app();
@@ -3958,18 +3973,23 @@ fn a_held_view_draws_its_last_row_on_the_row_above_the_banner() {
     );
     assert_eq!(
         status_at(&screen, "Compacting half 2 of 2"),
-        banner + 1,
-        "the banner is the pane's last row, directly above the status line: {screen:#?}"
+        banner,
+        "the banner IS the status row - one row, with the compaction's words joined on it: {screen:#?}"
     );
     assert!(
-        screen[banner - 1].contains("row 19 says a thing"),
-        "and the row above the banner is the transcript's last row, not a blank: {:?}",
+        screen[banner - 2].contains("row 19 says a thing"),
+        "the transcript's last row is two above it and is {:?}: {screen:#?}",
+        screen[banner - 2]
+    );
+    assert!(
+        screen[banner - 1].trim().is_empty(),
+        "with the one margin between them, and that row is {:?}",
         screen[banner - 1]
     );
 }
 
-/// Scrolling reaches the last line in each mode and leaves nothing under it: no row of the conversation
-/// is held back below the viewport, and coming down to the foot is the tail again.
+/// Scrolling reaches the last line in each mode and leaves nothing under it but the ONE margin: no row
+/// of the conversation is held back below the viewport, and coming down to the foot is the tail again.
 #[test]
 fn scrolling_reaches_the_last_row_and_leaves_nothing_under_it() {
     let mut a = app();
@@ -3990,12 +4010,17 @@ fn scrolling_reaches_the_last_row_and_leaves_nothing_under_it() {
             unit: "tokens".into(),
         },
     )));
-    // FOLLOWING, at the foot: the last row, and the row above the status line.
+    // FOLLOWING, at the foot: the newest row, the margin under it, and nothing else.
     let screen = a.screen(100, 30);
     let status = status_at(&screen, "Compacting half 2 of 2");
     assert!(
-        screen[status - 1].contains("row 39 says a thing"),
+        screen[status - 2].contains("row 39 says a thing"),
         "the tail is the newest row: {:?}",
+        screen[status - 2]
+    );
+    assert!(
+        screen[status - 1].trim().is_empty(),
+        "and the only row under it is the margin: {:?}",
         screen[status - 1]
     );
     // HELD: a page up goes back, a page down comes down, and the wheel-down at the foot is the tail.
@@ -4009,18 +4034,21 @@ fn scrolling_reaches_the_last_row_and_leaves_nothing_under_it() {
         a.view_top
     );
     assert!(
-        screen[..status_at(&screen, "Compacting half 2 of 2")]
-            .iter()
-            .any(|l| l.contains("holding your place")),
-        "the banner is the held pane's last row: {screen:#?}"
+        screen[status_at(&screen, "Compacting half 2 of 2")].contains("holding your place"),
+        "the banner is a segment of the status row, which is the held pane's last row: {screen:#?}"
     );
     a.key(Key::PageDown);
     let screen = a.screen(100, 30);
     assert!(a.following(), "a page down to the foot is the stream again");
     let status = status_at(&screen, "Compacting half 2 of 2");
     assert!(
-        screen[status - 1].contains("row 39 says a thing"),
+        screen[status - 2].contains("row 39 says a thing"),
         "and the last row is the same row it was: {:?}",
+        screen[status - 2]
+    );
+    assert!(
+        screen[status - 1].trim().is_empty(),
+        "with the same one margin under it: {:?}",
         screen[status - 1]
     );
     // The wheel, from a parked view: down at the foot is the tail and the same last row.
@@ -4028,18 +4056,16 @@ fn scrolling_reaches_the_last_row_and_leaves_nothing_under_it() {
     assert!(!a.following(), "the wheel parks the reader");
     a.key(Key::WheelDown);
     let screen = a.screen(100, 30);
+    let status = status_at(&screen, "Compacting half 2 of 2");
     assert!(
-        screen[status_at(&screen, "Compacting half 2 of 2") - 1].contains("row 39 says a thing"),
-        "a notch down from the hold is still the newest row: {screen:#?}"
+        screen[status - 2].contains("row 39 says a thing") && screen[status - 1].trim().is_empty(),
+        "a notch down from the hold is still the newest row over the one margin: {screen:#?}"
     );
 }
 
-/// A conversation shorter than the pane keeps the shape this tree gives it, which is the TOP: a
-/// conversation grows downward, so a row that lands goes under the ones already said and moves none of
-/// them - the property `a_reply_streamed_while_a_prompt_lands_is_drawn_once_below_it` pins. It says
-/// WHICH: following, the top; and a HELD view is the one place the room above is given to the pad,
-/// because there the banner is the pane's floor (`a_held_view_draws_its_last_row_on_the_row_above_the_banner`).
-/// What it may not do is end on a separator: the last drawn line is a line of the conversation.
+/// A conversation shorter than the pane keeps the shape this tree gives it, which is the TOP: it grows
+/// downward, so a landed row goes under the ones already said and moves none of them
+/// (`a_reply_streamed_while_a_prompt_lands_is_drawn_once_below_it`). A HELD one pads above instead.
 #[test]
 fn a_conversation_shorter_than_the_pane_sits_at_its_top() {
     let mut a = app();
@@ -4068,12 +4094,240 @@ fn a_conversation_shorter_than_the_pane_sits_at_its_top() {
         screen[1]
     );
     assert_eq!(
-        a.body_len, 1,
-        "the content is one line, not one line and its separator"
+        a.body_len, 2,
+        "the content is its one line and the ONE margin under it, not a band"
     );
     assert!(
         screen[2..status].iter().all(|l| l.trim().is_empty()),
-        "and the room it does not need is BELOW it: {screen:#?}"
+        "and the room it does not need is BELOW it, out to the margin at the foot: {screen:#?}"
+    );
+}
+
+/// The row the composer's top edge is drawn on, less one: the status row is ALWAYS the row directly
+/// above the box, whichever state it is in - which is what "one fixed row" means and what a test has
+/// to find rather than assume, since the state with nothing in it has no words to search for.
+fn status_row_of(screen: &[String]) -> usize {
+    let top = screen
+        .iter()
+        .position(|l| l.contains('╭'))
+        .unwrap_or_else(|| panic!("no composer box on this frame: {screen:#?}"));
+    top.checked_sub(1)
+        .unwrap_or_else(|| panic!("the box is the body's first row: {screen:#?}"))
+}
+
+/// The layout rule, as the operator stated it, over a TABLE of states: the status row is ONE row in
+/// the same place whatever it says, the conversation ends with exactly ONE blank row above it, and no
+/// state moves the transcript's bottom. A test per state would have agreed with each of them.
+#[test]
+fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
+    use letibot_sessionlog::activity::{Activity, Waiting};
+
+    // The states, and the combinations, in the order a turn goes through them: nothing, a list the
+    // daemon is owed, the prefill bar, the call being written (the operator's two stacked rows), both
+    // at once, a compaction, and a compaction beside a call.
+    let about = |text: &str| SessionEvent::Delta {
+        turn_id: "t1".into(),
+        target: DeltaTarget::ToolCall,
+        text: text.into(),
+    };
+    let prefill = SessionEvent::PromptProgress {
+        turn_id: "t1".into(),
+        progress: letibot_sessionlog::event::PromptProgress {
+            total: 1_000,
+            cache: 0,
+            processed: 370,
+            time_ms: 900,
+        },
+    };
+    let compacting = SessionEvent::CompactionProgress {
+        half: 2,
+        halves: 2,
+        prompt_tokens: 232_800,
+        processed: 232_800,
+        written: 1_400,
+        unit: "tokens".into(),
+    };
+    let owed = |list: Vec<Waiting>| SessionEvent::ActivityChanged {
+        activity: Activity::of(list),
+    };
+    let states: Vec<(&str, Vec<SessionEvent>)> = vec![
+        ("nothing", vec![]),
+        (
+            "waiting on a job",
+            vec![owed(vec![Waiting::Job("j8032".into())])],
+        ),
+        (
+            "the prefill bar",
+            vec![testing::turn_started("t1"), prefill.clone()],
+        ),
+        (
+            "writing tool call",
+            vec![
+                testing::turn_started("t1"),
+                about("<function=bash><parameter=command>\ncargo"),
+            ],
+        ),
+        (
+            "the prefill bar and a call being written",
+            vec![
+                testing::turn_started("t1"),
+                prefill.clone(),
+                about("<function=bash><parameter=command>\ncargo test"),
+            ],
+        ),
+        ("a compaction", vec![compacting.clone()]),
+        (
+            "a compaction and a call being written",
+            vec![
+                compacting,
+                about("<function=read><parameter=path>\nsrc/main.rs"),
+            ],
+        ),
+    ];
+
+    // What every state is measured against: the first one.
+    let mut fixed: Option<(usize, usize)> = None;
+    let mut frames: Vec<(&str, Vec<String>)> = Vec::new();
+    for (name, events) in &states {
+        let mut a = app();
+        a.apply(hello(
+            "s",
+            vec![brief("s", "one", false)],
+            Hub::new("s").snapshot(),
+        ));
+        rows(&mut a, 0, 20);
+        for (i, e) in events.iter().enumerate() {
+            a.apply(ServerFrame::Event(env(100 + i as u64, e.clone())));
+        }
+        // Wide enough for the widest state to draw BOTH of its segments: a row that has to give one
+        // up still holds the layout rule, but the table is about what the row says as well as where.
+        let screen = a.screen(120, 30);
+        assert!(a.following(), "{name}: the reader follows the tail");
+        let status = status_row_of(&screen);
+        match fixed {
+            None => fixed = Some((status, a.view_room)),
+            Some((row, room)) => {
+                assert_eq!(status, row, "{name}: the status row MOVED: {screen:#?}");
+                assert_eq!(
+                    a.view_room, room,
+                    "{name}: the conversation's window is a different height: {screen:#?}"
+                );
+            }
+        }
+        assert!(
+            screen[status - 1].trim().is_empty(),
+            "{name}: the row above the status row must be the one margin and is {:?}: {screen:#?}",
+            screen[status - 1]
+        );
+        assert!(
+            screen[status - 2].contains("row 19 says a thing"),
+            "{name}: the transcript's last row must be two above the status row and is {:?}: {screen:#?}",
+            screen[status - 2]
+        );
+        frames.push((name, screen));
+    }
+
+    // And the states COMBINE on that one row rather than stacking: the operator's own sentence, one
+    // segment per fact, joined with ` · `, the bar kept.
+    let joined = |name: &str| -> String {
+        let (_, screen) = frames
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("no state called {name}"));
+        screen[status_row_of(screen)].clone()
+    };
+    let both = joined("the prefill bar and a call being written");
+    assert!(
+        both.contains("prefill 37%"),
+        "the bar's words went: {both:?}"
+    );
+    assert!(
+        both.contains("writing tool call `bash`"),
+        "the call being written is not on the same row: {both:?}"
+    );
+    assert!(
+        both.contains(" · "),
+        "the segments are joined by one separator: {both:?}"
+    );
+    assert!(
+        both.contains('▐') && both.contains('▓'),
+        "the bar itself must survive the join: {both:?}"
+    );
+    let written = joined("writing tool call");
+    assert!(
+        written.contains("writing tool call `bash`") && written.contains(" chars"),
+        "the count of what has arrived is on the row: {written:?}"
+    );
+}
+
+/// The operator's repro, as a sequence: the prefill bar is up, the first tool-call delta arrives, and
+/// NOTHING moves - one row with both facts joined on it, the bar kept, and the transcript's last row
+/// where it was. The call used to be a pane row that landed on the bar and pushed the glass up.
+#[test]
+fn the_first_tool_call_delta_adds_a_segment_and_moves_nothing() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    rows(&mut a, 0, 20);
+    a.apply(ServerFrame::Event(env(900, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        901,
+        SessionEvent::PromptProgress {
+            turn_id: "t1".into(),
+            progress: letibot_sessionlog::event::PromptProgress {
+                total: 1_000,
+                cache: 400,
+                processed: 370,
+                time_ms: 900,
+            },
+        },
+    )));
+    let before = a.screen(100, 30);
+    let status = status_row_of(&before);
+    let window = (a.view_top, a.view_room, a.body_len);
+    assert!(
+        before[status].contains("prefill"),
+        "the premise - the bar is up: {:?}",
+        before[status]
+    );
+
+    // The first delta of a call's arguments.
+    a.apply(ServerFrame::Event(env(
+        902,
+        SessionEvent::Delta {
+            turn_id: "t1".into(),
+            target: DeltaTarget::ToolCall,
+            text: "<function=bash><parameter=command>\ncargo test".into(),
+        },
+    )));
+    let after = a.screen(100, 30);
+    assert_eq!(
+        status_row_of(&after),
+        status,
+        "the status row moved when the call began: {after:#?}"
+    );
+    assert!(
+        after[status].contains("prefill") && after[status].contains("writing tool call `bash`"),
+        "ONE row, both facts on it: {:?}",
+        after[status]
+    );
+    assert!(
+        !after
+            .iter()
+            .any(|l| l.contains("writing tool call") && !l.contains("prefill")),
+        "a second row said the same thing: {after:#?}"
+    );
+    assert_eq!(
+        (a.view_top, a.view_room, a.body_len),
+        window,
+        "the window moved under the reader when the call began"
+    );
+    assert!(
+        after[status - 2].contains("row 19 says a thing") && after[status - 1].trim().is_empty(),
+        "the transcript's last row and its one margin are where they were: {after:#?}"
     );
 }
 

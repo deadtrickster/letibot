@@ -88,10 +88,34 @@ pub(crate) fn writing_call_words(app: &App) -> Option<String> {
     let chars = t.raw_call.chars().count();
     // The name is the markup's own, once the markup has it: without it the segment says only that a
     // call is being written, which is worth saying on a round whose markup opens with its arguments.
-    Some(match written_name(&t.raw_call) {
+    Some(match named_call(&t.raw_call) {
         Some(name) => format!("writing tool call `{name}` · {chars} chars"),
         None => format!("writing a tool call · {chars} chars"),
     })
+}
+
+/// The name a call's markup names, in either of the two shapes a model writes one: qwen's
+/// `<function=NAME>` or the JSON `"name": "NAME"` [`written_name`] reads. `None` while the markup is
+/// still arriving, and the model's own text is stripped and cut short before it reaches the row.
+fn named_call(raw: &str) -> Option<String> {
+    const LONGEST: usize = 32;
+    let cut = |name: &str| {
+        let name: String = name
+            .chars()
+            .filter(|c| !c.is_control() && *c != '`')
+            .take(LONGEST)
+            .collect();
+        (!name.is_empty()).then_some(name)
+    };
+    if let Some(at) = raw.find("<function=") {
+        let rest = &raw[at + "<function=".len()..];
+        if let Some(end) = rest.find(|c: char| c == '>' || c.is_whitespace())
+            && let Some(name) = cut(&rest[..end])
+        {
+            return Some(name);
+        }
+    }
+    cut(written_name(raw)?)
 }
 
 /// The raw, unparsed text of a tool call, behind `ctrl-x`. Fenced and faint because it is

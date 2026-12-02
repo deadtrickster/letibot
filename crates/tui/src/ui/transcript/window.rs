@@ -2,7 +2,7 @@
 //! anchor the reader holds or the bottom they follow.
 
 use crate::app::*;
-use crate::ui::render::{RenderConfig, row, row_strings, trim_to, visible_width};
+use crate::ui::render::{RenderConfig, row_strings, trim_to, visible_width};
 use crate::ui::*;
 use letibot_sessionlog::view::{CallState, TurnState};
 use letibot_transcript::TranscriptItem;
@@ -445,9 +445,6 @@ impl App {
         // The call cards this frame draws, and the call each row belongs to - recorded here
         // and turned into window rows below, with every other `*_rows` record.
         let mut cards: Vec<(usize, String)> = Vec::new();
-        // Where the live pane's rows would start, for the trim below: its own trailing air is a blank
-        // that is the pane's, and a frame where the pane drew nothing has only separators at its foot.
-        let pane_at: usize = segs.iter().map(Seg::len).sum();
         if let Some(t) = turn
             && !parked
         {
@@ -528,17 +525,18 @@ impl App {
             }
         }
 
-        // A separator with nothing after it is not a line. The history keeps a blank under its last row
-        // and the frame keeps another between itself and the live pane; a frame whose pane drew nothing
-        // - the model is thinking, the round has not streamed yet - ends with those, and drawn they were
-        // a band of blank rows between the conversation and the status row: the operator's, with a
-        // fold's line under it. The pane's own air after a running decode is the pane's, not a
-        // separator's, and a frame it drew in is left alone.
+        // A trailing separator is the MARGIN between the conversation and the status row, and it is
+        // the one the layout has always had. The history keeps a blank under its last row and the frame
+        // keeps another between itself and the live pane; counted, they were a band that grew with
+        // whatever drew last, and 547d7025e trimmed the band away and took the margin with it. Keep
+        // ONE, drop the rest - in every state, so the transcript's last row is always `room - 2`.
         let mut total: usize = segs.iter().map(Seg::len).sum();
-        if total == pane_at {
-            while total > 0 && line_at_seg(&segs, total - 1).trim().is_empty() {
-                total -= 1;
-            }
+        let drawn = total;
+        while total > 0 && line_at_seg(&segs, total - 1).trim().is_empty() {
+            total -= 1;
+        }
+        if total > 0 && total < drawn {
+            total += 1;
         }
         self.body_len = total;
         // Clamped so the window stays full, not so the last line stays on screen: `total - 1` left a one-line
@@ -648,21 +646,17 @@ impl App {
             self.picture_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
         }
-        // The banner is the PANE's last row, so it is the one row the conversation may not have - and it
-        // is placed below, after the pad, so that the content ends on the row above it.
-        let banner = !self.following() && total > 0;
-        // A HELD view is drawn down to its banner: a hold whose rows end above the foot pads ABOVE here,
-        // not below in the caller - padded under the content the banner stood under a band of nothing,
-        // with the conversation above it ending in mid-air. Nothing is below the content, so nothing is
-        // held back under the viewport. A FOLLOWING conversation keeps the tree's own shape and is not
-        // padded: it grows downward, so a row that lands goes under the ones already said and moves none
-        // of them - and a short one therefore sits at the top
-        // (`a_conversation_shorter_than_the_pane_sits_at_its_top`).
+        // A HELD view is drawn down to the status row: a hold whose rows end above the foot pads ABOVE
+        // here, not below in the caller. A FOLLOWING conversation keeps the tree's own shape and is not
+        // padded: it grows downward, so a short one sits at the top
+        // (`a_conversation_shorter_than_the_pane_sits_at_its_top`). Neither mode gives a row up: the
+        // margin is the content's own last line, so a held view and a following one end the
+        // conversation on the same row, and the banner is a segment of the status row
+        // (`App::with_hold_banner`).
         let pad = if self.following() {
             0
         } else {
-            room.saturating_sub(usize::from(banner))
-                .saturating_sub(out.len())
+            room.saturating_sub(out.len())
         };
         self.view_pad = pad;
         if pad > 0 {
@@ -693,25 +687,6 @@ impl App {
                 m.y += pad;
             }
             out.splice(0..0, std::iter::repeat_n(String::new(), pad));
-        }
-        if banner {
-            while out.len() < room {
-                out.push(String::new());
-            }
-            let behind = total - end;
-            let last = out.len().saturating_sub(1);
-            // The state, and the act that undoes it - the rule for a disclosure, and
-            // for the reader who cannot tell pinned from following.
-            out[last] = row(&rano::agent::screens::holding(behind), self.cfg.palette());
-            // The banner took that row, so it is no longer a row of any file.
-            self.file_rows.retain(|(r, _)| *r != last);
-            self.notice_rows.retain(|(r, _)| *r != last);
-            self.task_rows.retain(|(r, _)| *r != last);
-            self.card_rows.retain(|(r, _)| *r != last);
-            self.call_rows.retain(|(r, _)| *r != last);
-            self.marker_rows.retain(|m| m.y != last);
-            self.picture_rows.retain(|(r, _)| *r != last);
-            self.payload_rows.retain(|(r, _)| *r != last);
         }
         out
     }

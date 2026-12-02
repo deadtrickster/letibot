@@ -452,9 +452,9 @@ fn the_raw_markup_of_a_tool_call_is_never_on_the_screen_by_default() {
         "the answer went missing with it:\n{default}"
     );
     // …and the reader is told something is happening, which is the only thing
-    // the markup was accidentally conveying.
+    // the markup was accidentally conveying - and WHICH call, from the markup's own `<function=read>`.
     assert!(
-        default.contains("writing a tool call"),
+        default.contains("writing tool call `read`"),
         "nothing stood in for the call being written:\n{default}"
     );
 

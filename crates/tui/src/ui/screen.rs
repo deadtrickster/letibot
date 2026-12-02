@@ -330,11 +330,9 @@ impl App {
         let pane = self
             .pane_behind()
             .map(|line| row(&screens::pane_behind(&line, w), self.cfg.palette()));
-        // The turn's status is a row of its own immediately above the composer: an edge truncates, so a
-        // legend in the border would lose the words that matter to a trim.
-        let (status, click) = self.status_row(w);
-        let row_clicks = click.is_some();
-        self.status_click = click;
+        // The turn's status is a row of its own immediately above the composer, and it is COMPOSED after
+        // the body: its hold banner counts the lines below, which only the body's arithmetic knows. The
+        // row is reserved here (`notice_at`) and filled in once `main_area` has run.
         let mut notice_at: Option<usize> = None;
         // Live slash-command matches, one dim row above the composer. A SLOT and not an appearance, because a
         // row that came and went would take a line from the transcript and move the reader's page. An editor
@@ -421,7 +419,7 @@ impl App {
         // to the line being typed is the one row here that must not move.
         if show_status {
             notice_at = Some(chrome.len());
-            chrome.push(status);
+            chrome.push(String::new());
         }
         let mut box_top_at: Option<(usize, BoxTopLabels)> = None;
         if boxed {
@@ -482,6 +480,14 @@ impl App {
             .saturating_sub(chrome.len() + usize::from(header.is_some()))
             .max(1);
         let mut out = self.main_area(w, room, header.is_some());
+        // Composed once the body has answered where its window is: the banner's `N line(s) below` is
+        // `body_len` less the window's own rows, and asking before it answers from the LAST frame.
+        let (status, click) = self.status_row(w);
+        let row_clicks = click.is_some();
+        self.status_click = click;
+        if let Some(at) = notice_at.and_then(|at| at.checked_sub(pre_chrome - chrome.len())) {
+            chrome[at] = status;
+        }
         // The frame's click record starts here, with what `main_area` just drew - its stop
         // rows and its scroll are this frame's. See `app::hits`.
         self.record_main_hits(gutter, term_w, usize::from(header.is_some()), room);

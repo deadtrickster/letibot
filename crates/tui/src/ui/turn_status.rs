@@ -66,10 +66,11 @@ impl App {
         self.usage_first(line, w)
     }
 
-    /// The plan's usage at column 0, then `rest`: the figure stays put while the spinner and the
-    /// clock change width, and a narrow row cuts `rest` before it. Its own span, in its
-    /// thresholds' colour.
+    /// The plan's usage at column 0, then `rest`, led by the hold banner ([`App::with_hold_banner`]:
+    /// the one door both of this row's shapes take). The figure stays put while the spinner and the
+    /// clock change width, and a narrow row cuts `rest` before it.
     fn usage_first(&self, rest: Line, w: usize) -> Line {
+        let rest = self.with_hold_banner(rest);
         let Some((_, used)) = self.plan_usage() else {
             return rano::render::text::truncate_owned(rest, w);
         };
@@ -81,6 +82,40 @@ impl App {
                 .extend(rano::render::text::truncate_owned(rest, room).spans);
         }
         rano::render::text::truncate_owned(line, w)
+    }
+
+    /// The hold banner, leading the row, or `rest` untouched while the reader follows the tail. It
+    /// leads because it is the one fact that explains the screen - nothing else says the conversation
+    /// stopped moving because a PERSON stopped it, and no other row carries the way out.
+    ///
+    /// It is a SEGMENT of this row and not a row of the body: a body row cost the conversation its last
+    /// row, so the same transcript ended one row higher held than followed.
+    fn with_hold_banner(&self, rest: Line) -> Line {
+        let Some(behind) = self.held_behind() else {
+            return rest;
+        };
+        let mut line = Line::new(vec![Span::role(
+            format!("holding your place · {behind} line(s) below · ↓ or esc follows again"),
+            Role::Pending,
+        )]);
+        if rest.width() > 0 {
+            line.spans.push(Span::role(" · ", Role::Faint));
+            line.spans.extend(rest.spans);
+        }
+        line
+    }
+
+    /// The lines below a held window, as the last frame drew it: `None` while the reader follows.
+    /// Read off the frame's own fields rather than recomputed, because a second copy of the window's
+    /// arithmetic is a count that can disagree with the screen it is describing.
+    pub(crate) fn held_behind(&self) -> Option<usize> {
+        if self.following() {
+            return None;
+        }
+        Some(
+            self.body_len
+                .saturating_sub(self.view_top.saturating_add(self.view_room)),
+        )
     }
 
     /// The switch waiting for its moment, in the head's own short words - the daemon's row names the
