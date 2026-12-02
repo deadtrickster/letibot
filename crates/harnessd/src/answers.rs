@@ -971,11 +971,9 @@ impl HeadQuestioner {
     }
 }
 
-/// The first option whose verb the operator could not type, in the words that refuse the ask.
-/// The shape check in the tools crate cannot name a verb, so the verb's namespace is decided
-/// here by the daemon's own `Slash::parse` - the one vocabulary the queued line will meet when the
-/// person chooses it: a host-side verb (`read`, `web-search`) or a builtin's (`todo`) parses to
-/// `Unknown` here and is refused now, not answered "no such verb" after the keystroke.
+/// The first option whose verb the operator could not type, in the words that refuse the ask. The
+/// verb's namespace is the daemon's own `Slash::parse` - the one vocabulary the queued line meets:
+/// a host-side verb (`read`) or a builtin's (`todo`) is refused now, not after the keystroke.
 fn untypeable_verb(q: &Question) -> Option<String> {
     for i in 0..q.options.len() {
         let Some(verb) = q.verb(i) else { continue };

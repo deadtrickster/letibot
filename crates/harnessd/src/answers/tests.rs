@@ -262,9 +262,8 @@ fn a_verb_the_daemon_does_not_answer_is_refused_at_ask_time() {
 }
 
 /// Every tool `intent::register_into` seats on a session must pass the provider's schema door:
-/// Gemini refuses `oneOf` by name, and the ask tool's option union was spelled that way once,
-/// so every round on a Gemini session failed (the review). The whole set is walked, so the next
-/// tool with a refused spelling is caught here rather than on a live session.
+/// Gemini refuses `oneOf` by name, and the ask tool's union was spelled that way once, so every
+/// round on a Gemini session failed. The whole set is walked, so the next bad spelling is caught here.
 #[test]
 fn every_seated_intent_tool_schema_passes_the_gemini_door() {
     let mut reg = letibot_tools::Registry::new();
