@@ -126,7 +126,10 @@ fn a_completion_request_names_the_session_it_belongs_to() {
         body["prompt_cache_key"], "s-alpha",
         "and the body carries the same value the router reads: {body}"
     );
-    assert_eq!(body["cache_prompt"], true, "llama.cpp's own field is untouched");
+    assert_eq!(
+        body["cache_prompt"], true,
+        "llama.cpp's own field is untouched"
+    );
 
     let beta: serde_json::Value = serde_json::from_slice(&bodies[1]).unwrap();
     assert_eq!(beta["prompt_cache_key"], "s-beta");
