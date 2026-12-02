@@ -485,7 +485,7 @@ mod tests {
         for (n, line) in drawn.iter().enumerate() {
             let text = sentences(body)[n];
             assert_eq!(line.plain(), text, "not a byte of the payload moved");
-            let mask = payload_code::path_columns(text);
+            let mask = payload_code::plain_columns(text);
             let mut at = 0;
             for span in &line.spans {
                 let end = at + span.content.chars().count();

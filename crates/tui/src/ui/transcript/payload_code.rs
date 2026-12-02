@@ -62,10 +62,11 @@ pub(crate) fn grid(
 /// characters is a handful of spans and not sixty. A role the grid does not reach is plain: a grid
 /// that came back short says *that row was not understood*, never *that row is gone*.
 pub(crate) fn line(text: &str, roles: &[Role]) -> Line {
-    // A path is not a code token: a grammar reads `src/x.rs` as a division and a field, so the
-    // columns a path covers are drawn plain whatever language the block was read as — bar a
-    // string's or a comment's own role, where the path is that text and not a name.
-    let path = path_columns(text);
+    // A word is not a code token: a grammar reads `src/x.rs` as a division and a field, and
+    // `check-fmt` as `check - fmt`, so the columns [`plain_columns`] names are drawn plain
+    // whatever language the block was read as — bar a string's or a comment's own role, where
+    // the word is that text and not a name.
+    let plain = plain_columns(text);
     let mut spans: Vec<Span> = Vec::new();
     let mut run = String::new();
     let mut open = Role::Plain;
@@ -73,7 +74,7 @@ pub(crate) fn line(text: &str, roles: &[Role]) -> Line {
         let r = roles.get(i).copied().unwrap_or(Role::Plain);
         let r = match r {
             Role::Comment | Role::StringLit => r,
-            _ if path.get(i).copied().unwrap_or(false) => Role::Plain,
+            _ if plain.get(i).copied().unwrap_or(false) => Role::Plain,
             _ => r,
         };
         if r != open {
@@ -90,13 +91,13 @@ pub(crate) fn line(text: &str, roles: &[Role]) -> Line {
     Line::new(spans)
 }
 
-/// Which columns of one payload line are part of a filesystem path: a word of path characters
-/// holding a `/` (a `/`-separated word, `./x`, `~/x`, `/abs/x`, a glob, `src/*.rs`), or a bare
-/// `name.ext` whose extension is a file's.
-pub(crate) fn path_columns(text: &str) -> Vec<bool> {
-    // No `/`, `.` or `*` in the line and no word can be a path: that is every prose line, and the
-    // empty mask is read as *no path here*.
-    if !text.contains(['/', '.', '*']) {
+/// Which columns of one payload line are a WORD drawn as text rather than as the language's
+/// tokens: a word of path characters holding a `/` (a `/`-separated word, `./x`, `~/x`, `/abs/x`,
+/// a glob, `src/*.rs`), a bare `name.ext` whose extension is a file's, or a word carrying a `-`.
+pub(crate) fn plain_columns(text: &str) -> Vec<bool> {
+    // No `/`, `.`, `*` or `-` in the line and no word can be a path or a hyphenated word: that is
+    // most prose, and the empty mask is read as *no such word here*.
+    if !text.contains(['/', '.', '*', '-']) {
         return Vec::new();
     }
     let mut mask = Vec::with_capacity(text.len());
@@ -111,24 +112,34 @@ pub(crate) fn path_columns(text: &str) -> Vec<bool> {
             continue;
         }
         if let Some((a, col)) = from.take()
-            && is_path(&text[a..at])
+            && is_text(&text[a..at])
         {
             mask[col..].fill(true);
         }
         mask.push(false);
     }
     if let Some((a, col)) = from
-        && is_path(&text[a..])
+        && is_text(&text[a..])
     {
         mask[col..].fill(true);
     }
     mask
 }
 
-/// A path's own characters — the head's `app::links::path_char` plus `*`, what `named_paths` reads
-/// a command with — so a quote, a comma, a `:` and a `(` all end a word.
+/// A word's own characters — the head's `app::links::path_char` plus `*`, the class a command's
+/// file names are read by — so a quote, a comma, a `:` and a `(` all end a word.
 fn word_char(c: char) -> bool {
     crate::app::links::path_char(c) || c == '*'
+}
+
+/// Whether one word of path characters is drawn as text: a path ([`is_path`]), or a word carrying
+/// a `-` — a name a shell or a log spells `check-fmt`, `--kebab-flag`, `agent/x-does-y`, and which
+/// a grammar reads as `check`, `-`, `fmt`. A lone `-` is the operator it looks like, so
+/// `a - b` keeps its colour; a `-` with no spaces round it (`a-b`) is drawn plain, because nothing
+/// but the language tells a subtraction from a file name and a coloured hyphen in a name is the
+/// worse of the two.
+fn is_text(word: &str) -> bool {
+    is_path(word) || (word.contains('-') && word != "-")
 }
 
 /// Whether one word of path characters is a filesystem path: a `/` anywhere makes it one, and a
@@ -1004,7 +1015,7 @@ impl Pty {
             .iter()
             .enumerate()
             .map(|(n, l)| {
-                let mask = path_columns(l);
+                let mask = plain_columns(l);
                 grid[n]
                     .iter()
                     .enumerate()
@@ -1016,7 +1027,7 @@ impl Pty {
 
         for (n, line) in drawn_named(STATUS, Some(STATUS_CMD)).iter().enumerate() {
             assert_eq!(line.plain(), lines[n], "not a byte of the payload moved");
-            let mask = path_columns(lines[n]);
+            let mask = plain_columns(lines[n]);
             for (from, to, role) in covers(line) {
                 let on_path = (from..to).any(|i| mask.get(i).copied().unwrap_or(false));
                 if on_path {
@@ -1049,7 +1060,7 @@ impl Pty {
             );
         }
         for (n, line) in drawn.iter().enumerate() {
-            let mask = path_columns(USE_LIST.lines().nth(n).unwrap());
+            let mask = plain_columns(USE_LIST.lines().nth(n).unwrap());
             for (from, to, role) in covers(line) {
                 if (from..to).any(|i| mask.get(i).copied().unwrap_or(false)) {
                     assert_eq!(
@@ -1131,6 +1142,137 @@ impl Pty {
         );
     }
 
+    /// The operator's payload: a `check-fmt` run's log, under the command that made it, whose last
+    /// file is a `.rs` — so the block IS a Rust grid and the word is the highlighter's to cut.
+    const CHECK_FMT: &str = "check-fmt: all formatted\n\
+                             check-fmt: 2 files checked\n";
+
+    /// The command, which names `todo.rs` last: `named_lang` believes it over the lines.
+    const CHECK_FMT_CMD: &str = "cd /Users/dead/Projects/letibot/letibot && git diff --stat \
+                                 crates/tools/src/builtins/todo.rs";
+
+    /// The spans that cover the columns `from..to`, in order — the instrument for *is this word one
+    /// token*, which a check on the drawn string cannot answer.
+    fn covering(line: &Line, from: usize, to: usize) -> Vec<&Span> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        for s in &line.spans {
+            let n = s.content.chars().count();
+            if at < to && at + n > from {
+                out.push(s);
+            }
+            at += n;
+        }
+        out
+    }
+
+    /// The operator's rule: a word is one token. `check-fmt` is a name and not `check - fmt`, so
+    /// every span covering it is plain — and the body is still a Rust block, so this is the word
+    /// rule and not the grid going plain. At this pin Rust draws that word plain already (it is
+    /// [`a_word_the_tokeniser_cuts_is_one_plain_span`] that this rule is proved by), so this test
+    /// is the regression pin for the rule itself.
+    #[test]
+    fn a_hyphenated_word_in_a_rust_payload_is_one_plain_token() {
+        let lines: Vec<&str> = CHECK_FMT.lines().collect();
+        assert_eq!(
+            lang_of(CHECK_FMT, Some(CHECK_FMT_CMD)),
+            Some(Lang::Rust),
+            "the premise: the command's `.rs` makes this body a Rust block"
+        );
+        assert!(
+            grid(&lines, true, Some(CHECK_FMT_CMD)).is_some(),
+            "and a grid was built for it"
+        );
+        for (n, line) in drawn_named(CHECK_FMT, Some(CHECK_FMT_CMD))
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(line.plain(), lines[n], "not a byte of the payload moved");
+            let at = lines[n].find("check-fmt").expect("the word is on the line");
+            let end = at + "check-fmt".len();
+            let spans = covering(line, at, end);
+            assert_eq!(
+                spans.len(),
+                1,
+                "one span holds the whole word: {:?}",
+                line.spans
+            );
+            assert_eq!(
+                spans[0].style,
+                rano::render::Style::new(),
+                "a hyphen inside a word is no operator: {:?}",
+                line.spans
+            );
+        }
+    }
+
+    /// The cut this rule exists for. Measured at this pin's base, a Rust grid, `-Dkebab-case` was
+    /// `("-", Plain), ("Dkebab", TypeName), ("-case", Plain)` — three spans, the middle one
+    /// coloured — and a `check-fmt` under a Ruby grid is `check`|`-`|`fmt` the same way.
+    #[test]
+    fn a_word_the_tokeniser_cuts_is_one_plain_span() {
+        for word in [
+            "check-fmt",
+            "x-y",
+            "agent/x-does-y",
+            "--kebab-flag",
+            "-Dkebab-case",
+            "check-fmt.sh",
+        ] {
+            let drawn = drawn_named(word, Some(CHECK_FMT_CMD));
+            assert_eq!(drawn.len(), 1, "{word}: one payload line in");
+            assert_eq!(drawn[0].plain(), word, "{word}: not a byte moved");
+            assert_eq!(
+                drawn[0].spans.len(),
+                1,
+                "{word}: one token, got {:?}",
+                drawn[0].spans
+            );
+            assert_eq!(
+                drawn[0].spans[0].style,
+                rano::render::Style::new(),
+                "{word} is text, not the language's"
+            );
+        }
+    }
+
+    /// The other half of the operator's rule: a hyphen with spaces round it IS the language's
+    /// operator, and the mask leaves it alone. A `-` with no space round it is a word the rule
+    /// takes — the price, since nothing but the language tells `a-b` from a file name, and a
+    /// coloured hyphen inside a name is the worse of the two.
+    #[test]
+    fn a_spaced_hyphen_is_still_the_language_s_operator() {
+        for text in ["a - b", "let x = a - b;", "x = y - z"] {
+            assert!(
+                !plain_columns(text).iter().any(|p| *p),
+                "{text}: a spaced `-` is the language's, not a word's"
+            );
+        }
+        // And the row draws the role the grid gave that column. Rust's own answer for `a - b` is
+        // plain, so the role here is this test's own — what it proves is that the mask did not
+        // touch the column.
+        let roles = [
+            Role::Plain,
+            Role::Plain,
+            Role::Strong,
+            Role::Plain,
+            Role::Plain,
+        ];
+        let drawn = line("a - b", &roles);
+        assert_eq!(
+            role_of(&drawn, "-"),
+            Some(Role::Strong),
+            "the operator keeps its span: {:?}",
+            drawn.spans
+        );
+        // `a-b` is marked, and that is the trade the brief names: a lost operator highlight against
+        // a coloured hyphen inside a file name.
+        assert!(
+            plain_columns("a-b").iter().all(|p| *p),
+            "a `-` with no space round it is a word"
+        );
+    }
+
     /// The two shapes that are a path, and the shapes that only look like one: a field, a method
     /// call, a float and a `::` path are the language's.
     #[test]
@@ -1163,7 +1305,7 @@ impl Pty {
         // and the float are not.
         let marked = |t: &str| -> String {
             t.chars()
-                .zip(path_columns(t))
+                .zip(plain_columns(t))
                 .map(|(c, p)| if p { c } else { '·' })
                 .collect()
         };
@@ -1173,5 +1315,11 @@ impl Pty {
             "the word is the path; the quote, the comma and the float are not"
         );
         assert_eq!(marked("M status.go"), "··status.go", "a bare `name.ext`");
+        // The mask the word rule extends: a hyphenated word is marked whole, and the stand-alone
+        // operator between two spaces is not marked at all.
+        let m = marked("check-fmt: all formatted");
+        assert_eq!(&m[.."check-fmt".len()], "check-fmt");
+        assert!(m["check-fmt".len()..].chars().all(|c| c == '·'), "{m}");
+        assert_eq!(marked("a - b"), "·····", "a spaced `-` is no word");
     }
 }
