@@ -33,13 +33,17 @@ struct Mark {
     hist: usize,
     /// Each landed row's first line and how many lines it drew, in row order.
     spans: Vec<(usize, usize, usize)>,
-    /// `body` less the history and less the MARGIN: the live pane's own lines. This is where a
-    /// transient lives, and the number a card or a count may not add to.
+    /// `body` less the history, less the MARGIN and less the marker's own row: the live pane's own
+    /// lines. This is where a transient lives, and the number a card or a count may not add to.
     ///
     /// The margin is a line of the body and not of either side: the window gives one row up for it
     /// (`window = room - 1`), so `body_len` carries it and neither the history nor the pane does.
     /// Counting it as the pane's is how a correct frame reads as a call that left a line behind.
     pane: usize,
+    /// 1 while the frame keeps the row `App::marker_row` reserves for the run's marker - the air the
+    /// reply ends with - and 0 otherwise. That row is the FRAME's: it is neither the history's nor
+    /// the pane's, and it is there whether or not a marker is drawn in it.
+    marker: usize,
     /// The glass row the conversation's last line was drawn on.
     foot: Option<usize>,
 }
@@ -67,8 +71,9 @@ fn grows(e: &SessionEvent) -> Grows {
         SessionEvent::TranscriptAppended { .. } | SessionEvent::TranscriptContent { .. } => {
             Grows::Content
         }
-        // A call proposed: the pane gains its card and the run's count. Both are rows, and both
-        // must hug a line rather than take one - [`Replay::settle`] is what checks the bill.
+        // A call proposed: the pane gains its card and the run's count. Both are rows, and the count
+        // takes the row the frame keeps for it rather than a new one - [`Replay::settle`] is what
+        // checks the bill.
         SessionEvent::ToolCallProposed { .. } => Grows::Content,
         // Started, progressing, finished, the round's end, the turn's end, the prefill, a warning:
         // not one line of content between them, so the frame must not move.
@@ -81,10 +86,12 @@ fn mark(a: &App, screen: &[String]) -> Mark {
     // The margin: the blank row between the conversation and the status row. The layout keeps
     // exactly one, in every state, so it is the blank directly above the status row.
     let margin = margin_row(screen);
+    let marker = usize::from(a.marker_row);
     Mark {
         body: a.body_len,
         hist,
-        pane: a.body_len.saturating_sub(hist + margin),
+        pane: a.body_len.saturating_sub(hist + margin + marker),
+        marker,
         spans: a.spans.iter().map(|s| (s.row, s.at, s.lines)).collect(),
         foot: foot_row(screen),
     }
@@ -163,10 +170,12 @@ impl Replay {
     /// A call's whole life, in the two facts it is made of.
     ///
     /// The first is that the TRADE IS ZERO: once the call's row has landed, the body is exactly the
-    /// history's lines - the pane holds nothing of the call. That is the strongest form of *the card
-    /// came and went and cost nothing*, and it catches every leftover: a card left behind, a count
-    /// that stayed, the air under either, and the separator the frame keeps for a pane that drew
-    /// something.
+    /// history's lines and the frame's own - the pane holds nothing of the call. That is the strongest
+    /// form of *the card came and went and cost nothing*, and it catches every leftover: a card left
+    /// behind, a count that stayed, the air under either, and the separator the frame keeps for a pane
+    /// that drew something. The frame's own is the row `App::marker_row` reserves for the run's
+    /// marker: a row that is neither the history's nor the pane's, and the marker's whether it is
+    /// drawn or not (`Mark::pane`).
     ///
     /// The second is that `hist_from` - the frame just after the round's answer moved into its own
     /// row - to the end, the history grew by exactly the lines of the row that landed.
@@ -182,8 +191,8 @@ impl Replay {
         );
         assert_eq!(
             a.body,
-            a.hist + margin_row(&self.frames[end].screen),
-            "{what}: the body is not the history and its margin\n{}",
+            a.hist + margin_row(&self.frames[end].screen) + a.marker,
+            "{what}: the body is not the history, its margin and the marker's row\n{}",
             self.frames[end].screen.join("\n"),
         );
         let appended = self.appended_since(hist_from);
@@ -583,51 +592,61 @@ fn the_tool_rows_card_opens_and_settles_without_costing_a_line() {
     }
 }
 
-/// The run's count in a round with nothing to hug: on the rung that hides the head's own rows there
-/// is no reply and no card, so the count joins the last line of the conversation above it - the
-/// same door the walk's own markers use - and costs the frame no line. It appears with the first
-/// call and goes when that call's row lands, and [`Replay::settle`] bills both ends.
+/// The run's count in a round with no reply at all: on the rung that hides the head's own rows
+/// there is no reply and no card, so the count has nothing above it to continue. It takes the row
+/// the frame keeps for it (`App::marker_row`) - the row above the margin - and starts at the LEFT
+/// EDGE of it, which is the conversation's own left edge.
+///
+/// It used to be GLUED to the last line of the conversation above it, and that is the operator's
+/// defect of 2026-12-03: on a wide pane the counts sat wherever that line ended - two thirds
+/// across, floating in the middle of the screen - and they moved again the moment a line above
+/// re-wrapped. The frame keeps the row instead, so the count appearing, growing and going costs the
+/// conversation nothing above it: `hist` does not move, and no landed row moves.
 #[test]
-fn a_count_with_no_line_under_it_hugs_the_line_above_and_costs_nothing() {
+fn a_count_with_no_line_under_it_takes_the_frames_own_row_at_its_left_edge() {
     let mut a = conversation();
     a.visibility = Visibility::of(Profile::CONVERSATION);
     let mut r = Replay::new(a);
     r.apply("the turn starts", testing::turn_started("t1"));
-    let quiet = r.frames.len() - 1;
+    // The quiet frame's own numbers, read before anything is applied to it.
+    let quiet_hist = r.at(r.frames.len() - 1).hist;
+    let quiet_spans = r.at(r.frames.len() - 1).spans.clone();
     r.apply(
         "c1 proposed",
         testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
     );
     let marked = &r.frames[r.frames.len() - 1];
-    assert!(
-        marked.screen.iter().any(|row| row.contains("1 tool call")),
-        "the count is not drawn at all:\n{}",
-        marked.screen.join("\n")
-    );
+    // One row of its own, at the conversation's left edge - the same column its own prose is set at
+    // (two here: the body's gutter), and its bracket is the first thing on that row.
+    let counts_at = the_markers_own_row(&marked.screen, "1 tool call", "the count");
+    // Nothing the conversation had drawn moved: every landed row keeps its lines and its place in
+    // the buffer, and the history grew no line. (A FULL pane scrolls as a row arrives below it, so
+    // the glass rows above are not the measure - the rows' own places are.)
     assert_eq!(
-        marked.mark.body,
-        r.at(quiet).body,
-        "the count cost the frame a line:\n{}",
+        marked.mark.spans,
+        quiet_spans,
+        "the count moved a landed row:\n{}",
         marked.screen.join("\n")
     );
-    assert_eq!(
-        marked.mark.hist,
-        r.at(quiet).hist,
-        "the count added a line to the history:\n{}",
-        marked.screen.join("\n")
-    );
-    // And it is ON the history's last line, not on a line of its own - the row above the margin.
-    let counts_at = marked
-        .screen
-        .iter()
-        .position(|row| row.contains("1 tool call"))
-        .expect("the count");
     assert_eq!(
         foot_row(&marked.screen),
         Some(counts_at),
         "the count is not the conversation's last line:\n{}",
         marked.screen.join("\n")
     );
+    assert_eq!(
+        marked.mark.hist,
+        quiet_hist,
+        "the count added a line to the history:\n{}",
+        marked.screen.join("\n")
+    );
+    // And it goes with the call's row without leaving a line behind - [`Replay::settle`]'s bill,
+    // which is where the row it took is measured.
+    r.apply("c1 starts", started("t1", "c1", "read"));
+    r.apply("c1 ends", finished("t1", "c1"));
+    r.apply("the round ends", testing::turn_finished_round("t1"));
+    result_row(&mut r, "c1's row lands", "r1");
+    r.settle(r.frames.len() - 2, "the count's round");
     r.check();
 }
 
@@ -1028,6 +1047,44 @@ fn row_with(screen: &[String], needle: &str) -> Option<usize> {
     screen.iter().position(|r| r.contains(needle))
 }
 
+/// The column a row's own text starts in: its first non-blank cell. The conversation is set in from
+/// the terminal's edge (the gutter), so "the left edge" is read off a drawing rather than assumed.
+fn left_edge(row: &str) -> Option<usize> {
+    row.chars().position(|c| !c.is_whitespace())
+}
+
+/// Where the run marker is DRAWN, as `(row, column)` - found by its own opening bracket before the
+/// words, so a marker glued to the end of a line answers its real column and not the line's.
+fn marker_at(screen: &[String], needle: &str) -> Option<(usize, usize)> {
+    let y = row_with(screen, needle)?;
+    let at = screen[y].find(needle)?;
+    Some((y, screen[y][..at].rfind('[')?))
+}
+
+/// The marker is on a row of its OWN, at the left edge of the conversation: nothing but blanks in
+/// front of it, and its bracket is the first thing on the row. This is the defect the operator
+/// reported on 2026-12-03 - `[21 thinking lines]` drawn around two thirds across a wide pane,
+/// because it was GLUED to the last line the walk drew - so every frame of a marker is checked for
+/// the column, not just for the words (`row_with` would pass on a glued marker).
+fn the_markers_own_row(screen: &[String], needle: &str, what: &str) -> usize {
+    let (y, col) = marker_at(screen, needle)
+        .unwrap_or_else(|| panic!("{what}: no marker:\n{}", screen.join("\n")));
+    assert_eq!(
+        left_edge(&screen[y]),
+        Some(col),
+        "{what}: the marker is not the first thing on its row - it starts at column {col} of a row\
+         that starts at {:?}:\n{}",
+        left_edge(&screen[y]),
+        screen.join("\n")
+    );
+    assert!(
+        screen[y][col..].starts_with('['),
+        "{what}: the marker does not open its row with its own bracket:\n{}",
+        screen.join("\n")
+    );
+    y
+}
+
 /// The foot's own three rows, as the layout fixes them: the transcript's last row on `status - 2` -
 /// the run marker's row, drawn or not - the one margin blank on `status - 1`, and nothing under it.
 fn at_the_foot(f: &Frame, marker: usize, what: &str) {
@@ -1042,6 +1099,14 @@ fn at_the_foot(f: &Frame, marker: usize, what: &str) {
     assert!(
         f.screen[status - 1].trim().is_empty(),
         "{what}: the margin under the marker is gone:\n{}",
+        f.screen.join("\n")
+    );
+    // And the row it is on is its own: nothing in front of the counts but the conversation's own
+    // left edge, never a line it was glued to.
+    let first = left_edge(&f.screen[marker]).unwrap_or(0);
+    assert!(
+        f.screen[marker][first..].starts_with('['),
+        "{what}: the marker is not at the left edge of its own row:\n{}",
         f.screen.join("\n")
     );
 }
@@ -1226,4 +1291,296 @@ fn the_run_markers_row_stays_at_the_foot_through_the_whole_turn() {
         }
     }
     r.check();
+}
+
+// A picture the reply's own markdown named. `REPLY_IMAGES` is one map for the whole process keyed
+// by `(item, target)`, so the pair is this test's own: two tests naming one row with two pictures
+// draw each other's.
+const PIC_ITEM: &str = "the-marker-picture-row";
+const PIC_TARGET: &str = "the-marker-picture.png";
+
+/// One event and one frame at a size of the test's own choosing: the replay's `W`/`H` are the 100×24
+/// the rest of this file measures against, and a defect about a WIDE pane needs a wider one.
+fn frame(a: &mut App, w: usize, h: usize, e: SessionEvent) -> Vec<String> {
+    let seq = a.seq;
+    a.apply(ServerFrame::Event(env(seq + 1, e)));
+    a.screen(w, h)
+}
+
+/// The rows of a drawing that ARE a picture: a terminal fills them from bytes it holds, and until it
+/// does they are one placeholder cell each. Nothing of the head's is ever drawn on one.
+fn picture_rows(screen: &[String]) -> Vec<String> {
+    screen
+        .iter()
+        .filter(|l| l.contains('\u{10EEEE}'))
+        .cloned()
+        .collect()
+}
+
+/// The same rows of the HISTORY - the walk's own buffer, not the glass. A full pane scrolls as rows
+/// arrive below it, so a picture's GLASS rows move for a reason that is not a defect; what must not
+/// move is what the transcript drew, and a marker glued into a picture's row changes this.
+fn picture_history(a: &App) -> Vec<String> {
+    a.hist_lines
+        .iter()
+        .filter(|l| l.contains('\u{10EEEE}'))
+        .cloned()
+        .collect()
+}
+
+/// The marker on a pane wide enough that the old layout was unmissable, in the operator's own
+/// sequence: a reply with thinking, then the first tool call.
+///
+/// The counts used to be GLUED to the last line the walk drew, so on a wide pane they sat wherever
+/// that line ended - MEASURED 2026-12-03 at 160 columns: column 80, two thirds across, with nothing
+/// under them. That is the operator's *floating in the middle of the screen*. The frame keeps a row
+/// for them instead (`App::marker_row`), the air the reply ends with, and they start at its own left
+/// edge - the same column the reply above them is set at.
+#[test]
+fn the_run_markers_row_is_the_left_edge_of_its_own_row() {
+    let (w, h) = (160, 30);
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    a.screen(w, h);
+    let reply = "I will check the ledger.";
+    for e in [
+        testing::turn_started("t1"),
+        testing::reasoning("t1", "check the caller before the callee"),
+        text("t1", reply),
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+        started("t1", "c1", "read"),
+        finished("t1", "c1"),
+        testing::turn_finished_round("t1"),
+        testing::appended("a1", "assistant"),
+    ] {
+        frame(&mut a, w, h, e);
+    }
+    // The reply's row LANDS: its words leave the pane and the counts are the walk's own now. This is
+    // the frame the old layout glued them to the end of that line.
+    let landed = frame(
+        &mut a,
+        w,
+        h,
+        SessionEvent::TranscriptContent {
+            item_id: "a1".into(),
+            item: Box::new(TranscriptItem::Assistant {
+                text: reply.into(),
+                tool_calls: Vec::new(),
+                truncated: false,
+            }),
+        },
+    );
+    let prose = row_with(&landed, reply).expect("the reply's own row");
+    let mine = the_markers_own_row(&landed, "tool call", "the counts under a landed reply");
+    assert_ne!(
+        mine,
+        prose,
+        "the counts are on the reply's line:\n{}",
+        landed.join("\n")
+    );
+    assert_eq!(
+        left_edge(&landed[mine]),
+        left_edge(&landed[prose]),
+        "the counts are not at the reply's own left edge:\n{}",
+        landed.join("\n")
+    );
+    // And a hidden row landing under them moves neither the counts nor a row above them.
+    frame(&mut a, w, h, testing::appended("k1", "reasoning"));
+    let after = frame(
+        &mut a,
+        w,
+        h,
+        SessionEvent::TranscriptContent {
+            item_id: "k1".into(),
+            item: Box::new(TranscriptItem::Reasoning {
+                text: "check the caller before the callee".into(),
+                field: letibot_transcript::ReasoningField::ReasoningContent,
+                truncated: false,
+            }),
+        },
+    );
+    let same = the_markers_own_row(&after, "tool call", "the counts after a hidden row landed");
+    assert_eq!(
+        (same, left_edge(&after[same])),
+        (mine, left_edge(&landed[mine])),
+        "the counts moved when a hidden row landed:\n{}",
+        after.join("\n")
+    );
+    assert_eq!(
+        &after[..same],
+        &landed[..mine],
+        "a hidden row moved the conversation above the counts:\n{}",
+        after.join("\n")
+    );
+}
+
+/// The same, with a reply whose LAST prose line is long enough to wrap and whose final line is short
+/// enough that the old join would have fitted on it: the counts still open a row of their own at the
+/// conversation's left edge, and are not on any line of the reply.
+#[test]
+fn a_run_marker_under_a_reply_whose_last_line_wraps_still_opens_its_own_row() {
+    let (w, h) = (160, 30);
+    let reply = "The two readings of the row disagree, and only the file settles which one the \
+                 daemon took - so I read it, and then I read the caller it names, and then I read \
+                 the queue the caller writes to, because none of the three is an answer on its own.\n\
+                 And that is that.";
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    a.screen(w, h);
+    for e in [
+        testing::turn_started("t1"),
+        text("t1", reply),
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+        testing::turn_finished_round("t1"),
+        testing::appended("a1", "assistant"),
+    ] {
+        frame(&mut a, w, h, e);
+    }
+    let landed = frame(
+        &mut a,
+        w,
+        h,
+        SessionEvent::TranscriptContent {
+            item_id: "a1".into(),
+            item: Box::new(TranscriptItem::Assistant {
+                text: reply.into(),
+                tool_calls: Vec::new(),
+                truncated: false,
+            }),
+        },
+    );
+    // The premise: the reply wrapped, and its last line is short - `And that is that.` - which is
+    // exactly the shape a glued marker used to sit at the end of.
+    let last = row_with(&landed, "And that is that.").expect("the reply's last line");
+    let mine = the_markers_own_row(&landed, "tool call", "the counts under a wrapped reply");
+    assert!(
+        mine > last,
+        "the counts are not under the reply:\n{}",
+        landed.join("\n")
+    );
+    assert_eq!(
+        left_edge(&landed[mine]),
+        left_edge(&landed[last]),
+        "the counts are not at the reply's own left edge:\n{}",
+        landed.join("\n")
+    );
+    assert!(
+        !landed[last].contains("tool call"),
+        "the counts are glued to the reply's last line:\n{}",
+        landed.join("\n")
+    );
+}
+
+/// A reply that ENDS in a picture, and then a tool call - the operator's second report of the same
+/// day, where the counts came off the picture's row and landed on a new line under it the moment a
+/// call was proposed. The picture's rows are the conversation's, so they must not move, and the
+/// counts take the frame's own air BELOW them, at the left edge - never the picture's own row.
+#[test]
+fn a_run_marker_under_a_reply_that_ends_in_a_picture_is_on_one_row_and_moves_nothing() {
+    let (w, h) = (160, 30);
+    let reply = format!("The screenshot is the whole of the answer:\n\n![shot]({PIC_TARGET})");
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    // The one form this head draws: the kitty protocol's placeholders, which are ordinary rows.
+    a.set_proto(rano::term::Proto::Kitty);
+    a.screen(w, h);
+    // The upload pass reads the file and remembers the picture; the renderer only reads the memory,
+    // so this test states it - and the box is cut from the shape alone.
+    crate::ui::render::remember_reply_image(
+        PIC_ITEM,
+        PIC_TARGET,
+        (0x00_5150, Some(320), Some(200)),
+    );
+    for e in [
+        testing::turn_started("t1"),
+        testing::appended(PIC_ITEM, "assistant"),
+    ] {
+        frame(&mut a, w, h, e);
+    }
+    let landed = frame(
+        &mut a,
+        w,
+        h,
+        SessionEvent::TranscriptContent {
+            item_id: PIC_ITEM.into(),
+            item: Box::new(TranscriptItem::Assistant {
+                text: reply,
+                tool_calls: Vec::new(),
+                truncated: false,
+            }),
+        },
+    );
+    let picture = picture_rows(&landed);
+    assert!(
+        picture.len() >= 2,
+        "the fixture did not draw a picture:\n{}",
+        landed.join("\n")
+    );
+    let drew = picture_history(&a);
+    assert!(
+        drew.len() >= 2,
+        "the fixture did not draw a picture:\n{}",
+        landed.join("\n")
+    );
+    // A call is proposed under it: the counts arrive, and the picture does not move.
+    let marked = frame(
+        &mut a,
+        w,
+        h,
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    assert_eq!(
+        picture_history(&a),
+        drew,
+        "the picture's own rows changed when the counts arrived:\n{}",
+        marked.join("\n")
+    );
+    let mine = the_markers_own_row(&marked, "tool call", "the counts under a picture");
+    assert!(
+        !marked[mine].contains('\u{10EEEE}'),
+        "the counts are drawn on the picture's own row:\n{}",
+        marked.join("\n")
+    );
+    // Under the picture, above the margin: the frame's own air row, which is the row above the
+    // margin in every state (`the-margin-above-the-status-line-stays`).
+    let status = status_row(&marked).expect("a composer");
+    assert_eq!(
+        mine + 2,
+        status,
+        "the counts are not the conversation's last row, two above the status row:\n{}",
+        marked.join("\n")
+    );
+    assert!(
+        marked[status - 1].trim().is_empty(),
+        "the margin under the counts is gone:\n{}",
+        marked.join("\n")
+    );
+    // And a hidden thought landing under them moves neither the counts nor the picture.
+    frame(&mut a, w, h, testing::appended("k-pic", "reasoning"));
+    let after = frame(
+        &mut a,
+        w,
+        h,
+        SessionEvent::TranscriptContent {
+            item_id: "k-pic".into(),
+            item: Box::new(TranscriptItem::Reasoning {
+                text: "check the caller before the callee".into(),
+                field: letibot_transcript::ReasoningField::ReasoningContent,
+                truncated: false,
+            }),
+        },
+    );
+    assert_eq!(
+        picture_history(&a),
+        drew,
+        "the picture changed when a hidden row landed:\n{}",
+        after.join("\n")
+    );
+    let same = the_markers_own_row(&after, "tool call", "the counts after a hidden row landed");
+    assert_eq!(
+        (same, left_edge(&after[same])),
+        (mine, left_edge(&marked[mine])),
+        "the counts moved when a hidden row landed:\n{}",
+        after.join("\n")
+    );
 }

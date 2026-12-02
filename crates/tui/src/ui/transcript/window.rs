@@ -173,16 +173,36 @@ impl App {
         // Last frame's foot marker is last frame's: the walk below finds this frame's, and the pane's
         // count is added after it.
         self.foot_marker = None;
+        // Is a run of hidden ROWS the transcript's foot - a marker owed with no reply to stand under
+        // it? The newest stretch of undrawn rows reaching the end of `items` is the only run that is:
+        // `newest_unseen_run` answers a stretch that either hides a row or carries the live tail, and
+        // `facts.run`'s `items.len()` spelling means the live work has no row yet (the pane's count,
+        // not a run). Measured 2026-12-03: with a landed reply over 21 hidden thoughts, the marker was
+        // GLUED to the last line the walk drew and sat at column 80 of a 160-column pane.
+        let run_at_the_foot = facts.run.is_some_and(|start| {
+            start < self.items.len()
+                && unseen_run_at(&self.runs_index(), live, start)
+                    .is_some_and(|(s0, end)| s0 == start && end == self.items.len())
+        });
         // Does this frame keep a ROW for the run marker - the air the reply ends with? The rung that
-        // hides the working, a reply streaming into the pane (whose trailing air IS that row), and a
-        // reader on the tail. Nowhere else: a marker with no reply to stand under has no row to take,
-        // and the walk draws it as a line of its own as it always has. ONE answer, read by the walk
-        // (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
+        // hides the working, a reader on the tail, and something for the marker to say: a reply
+        // streaming into the pane (whose trailing air IS that row), work in flight with no row yet
+        // (the pane's count), or a run of hidden rows at the foot. ONE answer, read by the walk
+        // (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot. In every
+        // one of those states the row is the frame's whether or not a marker is drawn, which is what
+        // makes the marker's appearance, its count changing and its going cost nothing - and what
+        // keeps it at the LEFT EDGE of that row instead of glued to the last line above it.
+        //
+        // Armed by a fact that arrives with CONTENT (a call proposed, a byte streamed, a row landed), so
+        // the row it adds is never a row a quiet frame grew. `run_at_the_foot` outlives both the turn
+        // and `superseded`: a landed run of hidden rows owes its marker either way, and a frame that
+        // dropped the row on the frame its last row landed would cost the conversation a line for it.
+        let work_is_drawn = !superseded
+            && (live.work() > 0 || self.turn.as_ref().is_some_and(|t| !t.text.is_empty()));
         self.marker_row = self.visibility.hides_the_working()
             && self.hist_ceiling.is_none()
             && self.items_below == 0
-            && !superseded
-            && self.turn.as_ref().is_some_and(|t| !t.text.is_empty());
+            && (run_at_the_foot || work_is_drawn);
         self.walk_history(
             &cfg,
             think,
@@ -241,6 +261,10 @@ impl App {
             && self.hist_ceiling.is_none()
             && self.items_below == 0
             && self.visibility.hides_the_working()
+            // And not over a frame that keeps a row for the marker (`App::marker_row`): one marker,
+            // one row - a join here would put a second copy of the counts inside a prose line while
+            // the reserved row stood empty.
+            && !self.marker_row
             && self
                 .spans
                 .last()
@@ -279,8 +303,13 @@ impl App {
         // line (`foot_run`, above), and it cannot be remembered as a painted string either: the walk is
         // incremental, so a frame that appends a row BELOW the run - a reply's row announced, which draws
         // nothing - never walks the run again, and the marker blinked out on the next frame.
+        //
+        // The ONE exception is an OPEN run: its marker is the header of the rows it lifted, and it is
+        // drawn in place as the run's first line - the same predicate the walk reads, or the counts
+        // would be drawn twice, once over the rows and once under them.
         if let Some(start) = self.foot_run {
-            let at_the_foot = self.marker_row;
+            let open_run = run_open_at(&runs, live, self.payload_sel.as_deref(), start);
+            let at_the_foot = self.marker_row && !open_run;
             let still = at_the_foot
                 .then(|| unseen_run_at(&runs, live, start))
                 .flatten()
@@ -557,7 +586,9 @@ impl App {
         // air under the history, or - for a frame with nothing above it at all - a line of its own
         // ([`count_at_the_foot`]). Drawing it here rather than in either source is what makes ONE row
         // of it: the walk's marker for a run of hidden rows and the pane's count are the same thing to
-        // the frame, and the row is reserved for whichever arrives.
+        // the frame, and the row is reserved for whichever arrives. `reserve` is that reservation, and
+        // it is what forbids gluing the counts to a line above: a marker with a row of its own starts at
+        // that row's left edge, which is the left edge of the prose.
         if let Some(painted) = self.foot_marker.take() {
             if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
                 eprintln!("MARKER foot draws: {painted}");
@@ -567,7 +598,7 @@ impl App {
                 painted,
                 cfg.width,
                 activity_indent(cfg.width),
-                true,
+                reserve,
             );
         }
 
@@ -1212,21 +1243,33 @@ impl App {
                         );
                         // Glued to the sentence it continues when there is one: the last drawn row is
                         // [`RowClass::Speech`] and the joined line still fits the frame. Otherwise it stands alone,
-                        // which is the honest degradation.
+                        // which is the honest degradation. NEVER at the foot, where the frame keeps a row of
+                        // its own for the counts: a join puts them wherever that line ended - measured,
+                        // `[21 thinking lines]` at column 80 of a 160-column pane, floating mid-screen, and
+                        // on a picture's own row when the reply ended in one.
                         let painted = marker.painted(cfg);
                         // Is this run the conversation's FOOT - nothing drawn under it, at the rung that
                         // hides the working? Then its marker's row is the air the reply ends with, which
-                        // the frame keeps whether or not the marker is drawn (`App::foot_marker`), and no
+                        // the frame keeps whether or not the marker is drawn (`App::marker_row`), and no
                         // line is written here: a line is a line the frame did not have, and it moved every
-                        // row above it - the operator's `[ ]` block lifted by a tool call.
+                        // row above it - the operator's `[ ]` block lifted by a tool call. The row is the
+                        // frame's for a run of hidden ROWS too, with no reply streaming.
                         let at_the_foot = self.marker_row
+                            // An OPEN run's marker is the header of the rows it lifted, and it is drawn
+                            // in place: the frame's air would put the counts UNDER the rows they open.
+                            && !open_run
                             && end == items.len()
                             && hist_ceiling.is_none()
                             && self.items_below == 0;
                         if at_the_foot {
                             self.foot_run = Some(start);
                         }
-                        let joined = if joinable && *hist_class == Some(RowClass::Speech) {
+                        // The join is for a run inside the conversation: the counts continue the
+                        // sentence above them and the line they join keeps its place. At the foot the
+                        // frame keeps a ROW for them instead, so there is nothing to glue to.
+                        let joins =
+                            joinable && !at_the_foot && *hist_class == Some(RowClass::Speech);
+                        let joined = if joins {
                             hist_lines
                                 .iter()
                                 .rposition(|l| !l.trim().is_empty())

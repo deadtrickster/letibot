@@ -181,13 +181,28 @@ fn a_row_landing_later_in_a_run_recounts_its_marker_at_once() {
     // The second round: a call-only assistant row (no prose), and its result.
     row(&mut a, "s.2", "assistant", assistant(""));
     row(&mut a, "s.3", "tool_result", result("c2"));
+    // The marker stands at the foot in a row the frame keeps for it (`App::marker_row`), at the
+    // conversation's left edge - it is NOT glued to the sentence above it, which is what put the
+    // counts wherever that line ended.
+    let marker = |screen: &[String]| -> String {
+        screen
+            .iter()
+            .find(|l| l.contains("tool calls") || l.contains("thinking"))
+            .cloned()
+            .unwrap_or_default()
+    };
     let screen = a.screen(120, 30);
-    let line = screen
-        .iter()
-        .find(|l| l.contains("Looking:"))
-        .unwrap()
-        .clone();
+    let line = marker(&screen);
     assert!(line.contains("[2 tool calls]"), "the premise: {line}");
+    assert!(
+        !screen
+            .iter()
+            .find(|l| l.contains("Looking:"))
+            .unwrap()
+            .contains('['),
+        "the marker is glued to the sentence above it:\n{}",
+        screen.join("\n")
+    );
     // A later round's thinking lands - no turn is live, so nothing but the row can move it.
     row(&mut a, "s.4", "assistant", assistant(""));
     row(
@@ -201,11 +216,7 @@ fn a_row_landing_later_in_a_run_recounts_its_marker_at_once() {
         },
     );
     let screen = a.screen(120, 30);
-    let line = screen
-        .iter()
-        .find(|l| l.contains("Looking:"))
-        .unwrap()
-        .clone();
+    let line = marker(&screen);
     assert!(
         line.contains("thinking"),
         "the marker counts the row that landed, at once: {line}"

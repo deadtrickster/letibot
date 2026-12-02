@@ -331,6 +331,11 @@ fn hovering_a_part_of_the_marker_lights_it() {
 /// No light is left on what a click opened: the light comes from the frame that is drawn, so the
 /// rows a click put under the pointer are lit only if they are clickable. The marker IS drawn again
 /// - an open run's header and its clauses are the toggle - and only the content it opened stays dark.
+///
+/// The marker's ROW moves with the run: closed at the foot it takes the frame's air (`App::marker_row`),
+/// and open it is the header of the rows the click lifted. So the pointer, which the click left where
+/// the marker was, is aimed at the marker's own row before the last question is asked - and nothing
+/// under the old pointer is lit, because nothing there is clickable.
 #[test]
 fn a_click_that_opens_a_run_leaves_no_light_on_what_it_opened() {
     let mut a = a_run();
@@ -343,7 +348,18 @@ fn a_click_that_opens_a_run_leaves_no_light_on_what_it_opened() {
     );
     a.key(Key::Click { x: x + 1, y });
     let open = a.screen(200, 40);
-    let (_, marker) = find(&open, "thinking lines");
+    let (mx, marker) = find(&open, "thinking lines");
+    assert!(
+        !open[y as usize].contains("\x1b[22m"),
+        "the row the pointer was left on is lit, and nothing there is clickable: {:?}",
+        open[y as usize]
+    );
+    // The marker, drawn again as the header of the rows the click lifted: the one row a light may be.
+    a.key(Key::Hover {
+        x: mx + 1,
+        y: marker,
+    });
+    let open = a.screen(200, 40);
     for (i, l) in open.iter().enumerate() {
         if i == marker as usize {
             continue;
