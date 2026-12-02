@@ -360,6 +360,13 @@ pub fn restart_by(
                     super::capacity::gist(&r.failure)
                 ));
             }
+            if !held && r.state == ReviewState::Approved {
+                return Err(format!(
+                    "`{}` is `approved`, not parked: `rm {}` takes it out of the queue and leaves \
+                     the branch where it is",
+                    r.id, r.id
+                ));
+            }
             if !held
                 && !matches!(
                     r.state,
@@ -709,7 +716,26 @@ pub fn withdraw_by(
     let who = who.to_string();
     match find(store, id)? {
         Found::Review(r) => {
-            if !matches!(
+            // An `approved` row is withdrawable when NOTHING is landing it: the row that started
+            // this was approved, its landing withdrawn, its branch force-pushed, and then every
+            // door refused - the state read *waiting to land* for ever and not even the operator
+            // could clear it. What is still landing the branch is the landing's to take out
+            // (`rm m-…`), so this names that row rather than moving both underneath it.
+            if r.state == ReviewState::Approved {
+                let merges = store
+                    .merge_rows(Some(&r.repository))
+                    .map_err(|e| e.to_string())?;
+                if let Some(m) = super::landing_in_line(&merges, &r.id) {
+                    return Err(format!(
+                        "`{}` is approved and `{}` is still landing it ({}): `rm {}` takes the \
+                         landing out of line, and then this row is clearable",
+                        r.id,
+                        m.id,
+                        m.state.as_str(),
+                        m.id
+                    ));
+                }
+            } else if !matches!(
                 r.state,
                 ReviewState::Waiting
                     | ReviewState::Reviewing
@@ -1608,5 +1634,92 @@ mod tests {
         let live = store.live_gate("/r").unwrap().unwrap();
         assert!(live.stopping());
         assert_eq!(live.stop_by, "agent:s-r");
+    }
+
+    /// The row that started this: approved, its landing withdrawn, its branch force-pushed. Every door
+    /// refused it, so not even the operator could clear it. `rm` takes it out and leaves the branch
+    /// where it is - and while something IS landing it, `rm` names that row instead.
+    #[test]
+    fn a_stranded_approval_can_be_taken_out_and_the_branch_stays() {
+        use crate::mergequeue::serve::tests::{commit, sh};
+        let dir = TempDir::new("verbs-stranded");
+        let repo = repo(&dir.0);
+        let key = repo.display().to_string();
+        let store = Store::open(&dir.0.join("sessions.db")).unwrap();
+        sh(&repo, &["checkout", "-q", "-b", "agent/stranded"]);
+        let head = commit(&repo, "s.txt", "s\n", "work");
+        sh(&repo, &["checkout", "-q", "main"]);
+        store
+            .enqueue_review(
+                &NewReview {
+                    id: "r-stranded".into(),
+                    repository: key.clone(),
+                    target: "main".into(),
+                    kind: ReviewKind::Branch,
+                    session_id: "s-x".into(),
+                    branch: "agent/stranded".into(),
+                    worktree: None,
+                    base_sha: String::new(),
+                    head_sha: head.clone(),
+                    brief: "brief".into(),
+                    priority: MergePriority::Subagent,
+                    fixes: None,
+                    evidence: "enqueued".into(),
+                },
+                "test",
+                1,
+            )
+            .unwrap();
+        assert!(
+            store
+                .approve_review(
+                    "r-stranded",
+                    &Approval {
+                        expect: ReviewState::Waiting,
+                        expect_owner: None,
+                        reviewed_sha: head.clone(),
+                        by: "reviewer:sub-1".into(),
+                        reasons: vec!["fine".into()],
+                        files: vec![],
+                        commands: vec![],
+                        why: "accepted".into(),
+                        merge_id: "m-stranded".into(),
+                    },
+                    2,
+                )
+                .unwrap()
+        );
+
+        // While the landing is in line, the review row is not the thing to take out.
+        let refused = remove(&store, "r-stranded", "s-1", &|_| {}).unwrap_err();
+        assert!(
+            refused.contains("`m-stranded` is still landing it")
+                && refused.contains("`rm m-stranded`"),
+            "{refused}"
+        );
+        // An `approved` row is not *parked*: `restart` names the door that clears it.
+        let why = restart(&store, "r-stranded", "s-1", &|_| {}).unwrap_err();
+        assert!(why.contains("`rm r-stranded`"), "{why}");
+
+        // The author withdrew the landing, the branch did not move, and the row is stranded.
+        assert!(
+            store
+                .move_merge(
+                    "m-stranded",
+                    MergeState::Queued,
+                    MergeState::Withdrawn,
+                    &Move::new("operator:s-op", "the author withdrew the landing"),
+                    3,
+                )
+                .unwrap()
+        );
+        let said = remove(&store, "r-stranded", "s-1", &|_| {}).unwrap();
+        assert!(said.contains("withdrawn from the review queue"), "{said}");
+        assert_eq!(state(&store, "r-stranded"), ReviewState::Withdrawn);
+        assert_eq!(
+            git::branch_head(&repo, "agent/stranded").as_deref(),
+            Some(head.as_str()),
+            "the branch stays where it is"
+        );
     }
 }
