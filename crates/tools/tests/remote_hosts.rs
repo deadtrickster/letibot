@@ -2908,6 +2908,75 @@ fn a_perimeters_env_reaches_a_remote_command_and_a_job() {
     );
 }
 
+#[test]
+fn a_remote_placements_commands_carry_their_own_tmux_socket() {
+    // The same defect one box over: the operator runs a tmux on the machine a session is placed on,
+    // so a bare `tmux kill-server` there must reach the session's own server and not theirs.
+    let mut rig = Rig::new("tmux-own");
+    let b = rig.place();
+    let out = b
+        .run(&Command {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                "printf '%s|%s' \"$TMUX_TMPDIR\" \"${TMUX-unset}\"\n".into(),
+            ],
+            cwd: String::new(),
+            env: Vec::new(),
+        })
+        .expect("the command runs");
+    assert_eq!(out.exit, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (base, client) = said.split_once('|').expect("two fields");
+    assert!(
+        !base.is_empty(),
+        "a remote command was handed no TMUX_TMPDIR, so a bare `tmux` there is the operator's: {said}"
+    );
+    assert_eq!(client, "unset", "`TMUX` wins over the directory: {said}");
+    // A directory of this session's own on that machine, made before any command runs: a base that
+    // is not there is not an error to tmux, it is the operator's socket.
+    assert!(
+        Path::new(base).is_dir()
+            && base.contains(SHORT)
+            && Path::new(base).join("owner.json").is_file(),
+        "the session's own home there, made and used: {base}"
+    );
+
+    // And a job, which is a launcher FILE on that machine rather than this command's environment.
+    let host = b.processes_arc().expect("this backend starts processes");
+    let id = host
+        .spawn(&SpawnRequest {
+            command: "printf 'job=%s' \"$TMUX_TMPDIR\"".into(),
+            slug: Some("the-tmux-pair".into()),
+            cwd: String::new(),
+            scope: ScopeKind::Session,
+            scope_name: None,
+            background: true,
+            env: Vec::new(),
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .expect("the job starts");
+    let _ = host.wait_job(&id, Duration::from_secs(30));
+    let waited = Instant::now();
+    let mut seen = String::new();
+    while waited.elapsed() < Duration::from_secs(20) {
+        seen = host
+            .output(&id, 0, 4096)
+            .map(|s| s.text().to_string())
+            .unwrap_or_default();
+        if seen.contains("job=") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        seen.contains(&format!("job={base}")),
+        "the job's command did not carry the session's socket: {seen}"
+    );
+}
+
 /// A pair whose VALUE is a secret is never on an argv on either machine, whatever it is called:
 /// one the file spelled under a secret's name, and one a file or a command gave under a name that
 /// says nothing. Both ride the descriptor the command's own secrets already use.

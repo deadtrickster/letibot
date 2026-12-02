@@ -125,6 +125,45 @@ fn stop_ends_the_process() {
     );
 }
 
+/// A started program is one of the SESSION's commands, tmux included: `screen start` builds its own
+/// environment list and `exec/term.rs` clears the child's before it applies it, so a bare `tmux` in
+/// a screen would otherwise resolve the operator's socket. The pairs come from the host, read the
+/// same way a `bash` call's do.
+#[test]
+fn a_started_program_receives_the_sessions_own_tmux_socket() {
+    let Some(mut h) = seat() else { return };
+    let host = h
+        .processes
+        .clone()
+        .expect("the seated harness has a process host");
+    let base = letibot_tools::exec::tmux::own_server(
+        &h.root().join("s-screen").join("tmp").join("spill"),
+        None,
+    );
+    host.set_tmux_env(base.clone());
+    let mine = base[0].1.clone();
+
+    let start = call(
+        &mut h,
+        serde_json::json!({"action": "start", "cols": 100, "rows": 6,
+            "cmd": "printf 'tmux=[%s] client=[%s]' \"$TMUX_TMPDIR\" \"${TMUX-unset}\"; sleep 20"}),
+    );
+    assert_eq!(start.outcome, ToolOutcome::Ok, "{}", start.payload);
+    let id = id_of(&start.payload);
+    let read = call(&mut h, serde_json::json!({"action": "read", "id": id}));
+    assert!(
+        read.payload.contains(&format!("tmux=[{mine}]")),
+        "the program was not handed the session's socket: {}",
+        read.payload
+    );
+    assert!(
+        read.payload.contains("client=[unset]"),
+        "and `TMUX` must not cross into it: {}",
+        read.payload
+    );
+    call(&mut h, serde_json::json!({"action": "stop", "id": id}));
+}
+
 #[test]
 fn the_description_is_inside_the_budget_and_lints_clean() {
     let schema = ScreenTool::new();

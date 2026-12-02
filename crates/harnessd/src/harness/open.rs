@@ -1460,6 +1460,15 @@ impl Harness {
             // file lands in this daemon's scratch directory, where the model's `read` can open it.
             if let Some(h) = fc.host_processes() {
                 h.set_scratch_dir(&scratch);
+                // And a tmux server of its own, from THIS box's directory: the guest is another
+                // machine, but a monitor's `command` is not - [`letibot_tools::exec::monitor::CommandCondition`]
+                // spawns it here, through this host's `command_env`, so without these pairs a VM
+                // session's `monitor command "tmux kill-server"` would reach the operator's socket.
+                // A `bash` call of the same session runs in the guest, whose own `/tmp` is nobody's.
+                h.set_tmux_env(letibot_tools::exec::tmux::own_server(
+                    &scratch,
+                    Some(&session_tmp),
+                ));
                 // A VM's jobs cannot outlive the VM, so a restart says so and ends them; a plain
                 // stop leaves them to the VM's own teardown, as before.
                 let running = Arc::clone(h);

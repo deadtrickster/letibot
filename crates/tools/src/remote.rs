@@ -4829,6 +4829,32 @@ impl SshBackend {
                 env.push((k, v));
             }
         }
+        // This session's own tmux server on THAT machine, as on this one: a bare `tmux` there
+        // resolves that host's `/tmp/tmux-<uid>/default`, which is the operator's server there -
+        // the same command, the same failure, one box over. The base is the session's own home on
+        // that machine (`<root>/.letibot-home/<id>`, where its `owner.json` is), which the stamp
+        // above has already made and which is in the view at its own path, so a confined command
+        // and an unconfined one name the same directory and its socket path is far inside
+        // `sun_path`. LAST, so neither a perimeter pair nor the build wrapper's own sets it back;
+        // one it replaced is said, not dropped in silence. A guest gets none: `firecode in` runs
+        // the command on another machine again, whose own `/tmp` is nobody's, and a pair naming
+        // THIS box's directory there would be a path that does not exist.
+        if !spec.vm {
+            let dir = crate::remote::owner_home(&root, &spec.name);
+            let theirs = env.len();
+            env.retain(|(k, _)| {
+                k != crate::exec::tmux::SOCKET_DIR && k != crate::exec::tmux::CLIENT
+            });
+            if env.len() != theirs {
+                notes.push(format!(
+                    "a `{}` or `{}` pair for this placement was replaced with this session's own \
+                     tmux socket on {host}",
+                    crate::exec::tmux::SOCKET_DIR,
+                    crate::exec::tmux::CLIENT
+                ));
+            }
+            env.push((crate::exec::tmux::SOCKET_DIR.to_string(), dir));
+        }
         // The project's `.env` pairs, for a host the operator named. A value a FILE gave is a
         // secret, so it rides the descriptor a secret rides and never an argv - and it comes FIRST,
         // so a perimeter pair of the same name still wins. A VM has no second channel (`firecode

@@ -340,6 +340,16 @@ pub trait ProcessHost: Send + Sync {
         None
     }
 
+    /// The pairs that give this session a tmux server of its own ([`super::tmux`]): `TMUX_TMPDIR`
+    /// naming a directory of the session's, and never `TMUX`. Empty on a host nobody wired one to.
+    ///
+    /// An exec path that builds its OWN list - a `screen` start, whose program runs under
+    /// `env_clear()` in [`super::term`] - asks here rather than building one, so the answer stays
+    /// in one place. Every path that goes through [`Self::spawn`] gets them without asking.
+    fn tmux_env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     fn spawn(&self, req: &SpawnRequest) -> Result<JobId, ExecError>;
 
     /// Arm a run's deadline, so that something other than the run enforces it. Required
@@ -2237,6 +2247,15 @@ impl ProcessHost for HostProcesses {
             self.tree.describe(),
             self.confinement_describe()
         )
+    }
+
+    /// The same pairs a `spawn` of this host puts on a child, for an exec path that builds its own
+    /// list: one answer, read by both.
+    fn tmux_env(&self) -> Vec<(String, String)> {
+        self.tmux_env
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// `PATH` as the seat pins it (with the daemon's shim directory in front, which is what makes
