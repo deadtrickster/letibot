@@ -443,3 +443,218 @@ fn the_call_being_written_is_named_once_the_markup_has_named_it() {
     );
     assert_eq!(written_name("{\"name\": 3}"), None, "not a string");
 }
+
+/// The rung's count - `[1 tool call]` / `[N thinking lines]` - is drawn in the row the reply's air
+/// already holds, so a run that starts work costs the frame no line. RESERVED, this source's
+/// choice: the marker appears with the first call and goes when that call's row lands, and a row
+/// of its own moved every line above it on both edges of that.
+#[test]
+fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
+    let mut a = conversation();
+    // The rung the operator's screen is on: their messages and the model's answers, nothing the
+    // head did - so the pane has no card for the call and the marker is the only thing it says
+    // about the work in flight.
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::delta("t1", "I will check the ledger."),
+    )));
+    let alone = a.screen(W, H);
+    let edge = alone
+        .iter()
+        .position(|r| r.trim_start().starts_with('╭'))
+        .expect("a composer");
+    // The premise: the reply is on the pane, one line, with its air under it.
+    assert!(
+        alone[..edge]
+            .iter()
+            .any(|r| r.contains("I will check the ledger."))
+    );
+    assert_eq!(
+        alone[edge - 2].trim(),
+        "",
+        "the air the reply owes is not there:\n{}",
+        alone.join("\n")
+    );
+    let before = mark(&a, &alone);
+    // A call, proposed and running: the marker's whole life, and no row of the transcript yet.
+    a.apply(ServerFrame::Event(env(
+        3,
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    )));
+    a.apply(ServerFrame::Event(env(4, started("t1", "c1", "read"))));
+    let marked = a.screen(W, H);
+    let at = marked
+        .iter()
+        .position(|r| r.contains("1 tool call"))
+        .unwrap_or_else(|| panic!("no marker:\n{}", marked.join("\n")));
+    assert_eq!(
+        at,
+        edge - 2,
+        "the marker is not on the row the air was on:\n{}",
+        marked.join("\n")
+    );
+    assert_eq!(
+        mark(&a, &marked).body,
+        before.body,
+        "the marker cost the frame a line:\n{}",
+        marked.join("\n")
+    );
+    // And the counts moving inside that one row move nothing else - the thinking line joins it.
+    a.apply(ServerFrame::Event(env(
+        5,
+        testing::reasoning("t1", "check the caller before the callee"),
+    )));
+    let counted = a.screen(W, H);
+    assert!(
+        counted.iter().any(|r| r.contains("thinking line")),
+        "the count did not grow:\n{}",
+        counted.join("\n")
+    );
+}
+
+/// A warning the daemon raises while the reader follows adds NO row to the conversation: every live
+/// warning is filed beside it (`App::note_beside`) and only `/notes` draws it. This is a SETTLE
+/// POINT's cousin - the row is not drawn at all in the frame it arrives in - and the reason a
+/// mid-history insert cannot happen while a session runs: the only door that anchors a row inside
+/// the history is a restore, which replaces the whole buffer the frame is measured against.
+#[test]
+fn a_warning_raised_while_following_moves_nothing() {
+    let mut a = conversation();
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::delta("t1", "I will check the ledger."),
+    )));
+    let first = a.screen(W, H);
+    let before = mark(&a, &first);
+    a.apply(ServerFrame::Event(env(
+        3,
+        testing::warn("the daemon could not read the ledger"),
+    )));
+    let after = a.screen(W, H);
+    assert!(
+        !after
+            .iter()
+            .any(|r| r.contains("could not read the ledger")),
+        "the warning was drawn as a row of the conversation:\n{}",
+        after.join("\n")
+    );
+    assert_eq!(
+        mark(&a, &after),
+        before,
+        "a warning moved the conversation:\n{}",
+        after.join("\n")
+    );
+}
+
+/// An edit's diff preview appears ONCE, at its settle point: the call finishes and the excerpt
+/// arrives with it, so the block is content appended and never a block that opens under a call
+/// still being written or one that closes again. And the row the preview turns into is the same
+/// height, so replacing the card with the row moves nothing.
+#[test]
+fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_height() {
+    let mut a = conversation();
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::proposed_on("t1", "c1", "edit", "crates/ui/src/diff.rs"),
+    )));
+    let proposed = a.screen(W, H);
+    assert!(
+        !proposed.iter().any(|r| r.contains("let d = diff_lines")),
+        "a diff is previewed before the call has a result:\n{}",
+        proposed.join("\n")
+    );
+    let before = mark(&a, &proposed);
+    // The result, with the two sides of the change.
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::ToolFinished {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload_digest: "fnv1a:1".into(),
+            inline_bytes: 40,
+            full_bytes: 40,
+            spill: None,
+            repairs: 0,
+            edits: vec![letibot_transcript::ToolEditExcerpt {
+                path: "crates/ui/src/diff.rs".into(),
+                created: false,
+                before_start: 22,
+                after_start: 22,
+                before_lines: 790,
+                after_lines: 791,
+                truncated: false,
+                before: "pub fn render(old: &[&str]) -> Vec<String> {".into(),
+                after: "pub fn render(old: &[&str]) -> Vec<String> {\n    let d = diff_lines(old, new);"
+                    .into(),
+                note: String::new(),
+            }],
+        },
+    )));
+    let drawn = a.screen(W, H);
+    let preview: Vec<&String> = drawn
+        .iter()
+        .filter(|r| r.contains("let d = diff_lines"))
+        .collect();
+    assert_eq!(
+        preview.len(),
+        1,
+        "the change is not previewed once:\n{}",
+        drawn.join("\n")
+    );
+    // Content arrived, so the frame may grow - and the only growth is the diff's own lines.
+    assert!(
+        mark(&a, &drawn).body > before.body,
+        "the diff preview drew nothing:\n{}",
+        drawn.join("\n")
+    );
+    // The row that replaces the card draws the same change, once, and the card is gone.
+    let with_card = mark(&a, &drawn).body;
+    a.apply(ServerFrame::Event(env(
+        4,
+        testing::appended("r1", "tool_result"),
+    )));
+    let body = SessionEvent::TranscriptContent {
+        item_id: "r1".into(),
+        item: Box::new(TranscriptItem::ToolResult {
+            call_id: "c1".into(),
+            name: "edit".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "edited 1 file".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        }),
+    };
+    a.apply(ServerFrame::Event(env(5, body)));
+    let landed = a.screen(W, H);
+    assert_eq!(
+        landed
+            .iter()
+            .filter(|r| r.contains("let d = diff_lines"))
+            .count(),
+        1,
+        "the change is drawn twice or not at all once its row lands:\n{}",
+        landed.join("\n")
+    );
+    // The card left the pane as its row arrived: the trade is one row for the same rows, so the
+    // frame grows by what the row appended and not by a second copy of the change.
+    assert!(
+        mark(&a, &landed).body >= with_card,
+        "the row landing pulled the conversation up:\n{}",
+        landed.join("\n")
+    );
+    assert!(
+        mark(&a, &landed).body - with_card <= 2,
+        "the row cost more than the card it replaced: {} -> {}\n{}",
+        with_card,
+        mark(&a, &landed).body,
+        landed.join("\n")
+    );
+}

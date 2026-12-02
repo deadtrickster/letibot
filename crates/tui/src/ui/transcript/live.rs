@@ -134,6 +134,8 @@ pub(crate) fn push_turn_pane<'a>(
             owned.push(String::new());
             segs.push(Seg::Owned(owned));
         }
+        // The seg that is the reply's trailing air - the row the run marker may take, below.
+        let mut air: Option<usize> = None;
         if !text.is_empty() {
             let (stable, tail) = text_cache.split(text, cfg, cfg.budget.body_lines);
             segs.push(Seg::Borrowed(stable));
@@ -141,6 +143,7 @@ pub(crate) fn push_turn_pane<'a>(
             // The same air the reasoning block and the call cards already carry. Without it the last
             // line of a running decode touches the top border of the composer, and the blank appears
             // only when the turn ends, so the screen grows by a line at the moment the reader looks.
+            air = Some(segs.len());
             segs.push(Seg::Owned(vec![String::new()]));
         }
         // The rung's own count of the work in flight, after the reply it follows.
@@ -166,16 +169,20 @@ pub(crate) fn push_turn_pane<'a>(
             // Not indented, because this marker and the walk's are the same kind of row: the walk's
             // is flush with the prose it continues, so this one is flush too. The reasoning block is
             // indented because it is the model's text under its rail; a count of rows is punctuation.
-            segs.push(Seg::Owned(vec![painted]));
-            // And the air every other block in this pane already carries: the reasoning block ends
-            // with a blank and so does the streaming answer. Without it the counts sat on whatever
-            // came next - the `Responding` row, or the model's first line.
-            segs.push(Seg::Owned(vec![String::new()]));
+            //
+            // And it takes the row the reply's air was on: the marker appears when a call starts and
+            // goes when its row lands, so a row of its own moved every line above it twice per call.
+            // RESERVED, this source's choice - the air it takes is already there for a running
+            // decode, so a run that starts work costs the frame no line at all.
+            match air {
+                Some(at) => segs[at] = Seg::Owned(vec![painted]),
+                None => segs.push(Seg::Owned(vec![painted])),
+            }
         }
         // The call the model is writing right now is NOT a row here: its markup grows by the
         // token, so a row for it moved every row above it and then went away at the proposal.
-        // The status row says it instead ([`App::writing_call_words`]), and the markup itself is
-        // still reachable through `ctrl-x` below.
+        // The status row says it instead ([`crate::ui::transcript::call::writing_call_words`]), and
+        // the markup itself is still reachable through `ctrl-x` below.
         if raw && !raw_call.is_empty() {
             segs.push(Seg::Owned(raw_call_lines(cfg, raw_call)));
         }
