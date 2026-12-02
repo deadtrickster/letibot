@@ -98,6 +98,7 @@ A new door, or a change to a built-in or env door (env-anthropic, env-openai). U
 | `cache_key` | bool | on for hosting = "self", else the preset's | send prompt_cache_key: the SESSION's id on a door the operator hosts, so a router keeps a conversation on the instance holding its prefix; the per-instance `letibot-<pid>-<n>` on a metered door whose preset asks for one (Kimi's implicit cache is the only one that does) |
 | `client_gate` | bool | the preset's (false) | send User-Agent letibot/<version> and explain a 403 as the endpoint's client gate |
 | `thinking_locked` | list of model substrings | the preset's ([]) | models never sent thinking disabled; the field is left out |
+| `tail_share` | int 1..250 | a `hosting = "self"` door 40, the daemon's own server 150, or `[compaction] tail_share` when the session sets one | per-mille of this door's window a compaction's verbatim tail may take. The base a fold opens is prefilled COLD after the record, so the tail is what the first request after a fold re-reads: smaller on a door the operator runs, where that is seconds of their own hardware |
 
 ## `[model.<name>]`
 

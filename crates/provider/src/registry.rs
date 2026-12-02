@@ -58,6 +58,7 @@ const KEYS: &[&str] = &[
     "cache_key",
     "client_gate",
     "thinking_locked",
+    "tail_share",
 ];
 
 /// Sampling keys `fixed` may name: the ones a cloud request carries.
@@ -91,6 +92,11 @@ struct Entry {
     /// `mid_system = "native" | "as_user"`, when the entry said so: whether a system message
     /// after the first may go as a `system` turn. `None` is the protocol's own default.
     mid_system: Option<crate::mid_system::MidSystem>,
+    /// `tail_share`, in per-mille: how much of its window a fold's verbatim tail may take on this
+    /// door. `None` is this build's answer for the door's kind - a third of the own server's on a
+    /// door the operator runs (`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`), because the fold's new
+    /// base is prefilled cold and that prefill is their seconds.
+    tail_share: Option<u64>,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -133,6 +139,7 @@ impl Registry {
                 aliases: Vec::new(),
                 self_hosted,
                 mid_system,
+                tail_share: kv.and_then(stated_tail_share),
             });
         }
         for (name, spec) in env_doors(env) {
@@ -150,6 +157,7 @@ impl Registry {
                 aliases: Vec::new(),
                 self_hosted,
                 mid_system,
+                tail_share: kv.and_then(stated_tail_share),
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -165,6 +173,7 @@ impl Registry {
                     .unwrap_or_default(),
                 self_hosted: hosting_self(kv),
                 mid_system: stated_mid_system(kv),
+                tail_share: stated_tail_share(kv),
             });
         }
         Registry { entries }
@@ -227,6 +236,21 @@ impl Registry {
             .and_then(|e| e.mid_system)
     }
 
+    /// `tail_share` as this entry stated it, in per-mille: how much of its window a fold's verbatim
+    /// tail may take on `name`. `None` when the file said nothing, which leaves this build's answer
+    /// for the door's kind in force.
+    pub fn tail_share(&self, name: &str) -> Option<u64> {
+        let want = name.trim();
+        self.entries
+            .iter()
+            .find(|e| {
+                e.name.eq_ignore_ascii_case(want)
+                    || e.aliases.iter().any(|a| a.eq_ignore_ascii_case(want))
+            })
+            .filter(|e| e.door.is_ok())
+            .and_then(|e| e.tail_share)
+    }
+
     /// Every door that can be used, in listing order.
     pub fn doors(&self) -> Vec<&'static Preset> {
         self.entries
@@ -257,6 +281,12 @@ pub fn self_hosted(name: &str, file: Option<&Path>) -> bool {
 /// What `file`'s `[provider.<name>] mid_system` says about `name`, when it says anything.
 pub fn mid_system(name: &str, file: Option<&Path>) -> Option<crate::mid_system::MidSystem> {
     Registry::read(file).mid_system(name)
+}
+
+/// What `file`'s `[provider.<name>] tail_share` says about `name`, in per-mille, when it says
+/// anything. `None` leaves this build's default for the door's kind in force.
+pub fn tail_share(name: &str, file: Option<&Path>) -> Option<u64> {
+    Registry::read(file).tail_share(name)
 }
 
 /// Every usable door, with `file`'s entries over the built-ins.
@@ -320,6 +350,13 @@ impl Spec {
 
 fn hosting_self(kv: &BTreeMap<String, String>) -> bool {
     kv.get("hosting").is_some_and(|v| v.trim() == "self")
+}
+
+/// `tail_share` on this entry, in per-mille, when it said so in a number [`build`] accepted. A
+/// value it refused never reaches here: a refused entry carries no answer at all.
+fn stated_tail_share(kv: &BTreeMap<String, String>) -> Option<u64> {
+    kv.get("tail_share")
+        .and_then(|v| v.trim().parse::<u64>().ok())
 }
 
 /// `mid_system` on this entry, when it said so in a word this build knows. A value it does not
@@ -436,6 +473,20 @@ fn build(
     match kv.get("hosting").map(|h| h.trim()) {
         None | Some("self") | Some("remote") => {}
         Some(h) => return Err(at("hosting", format!("`{h}` is not `self` or `remote`"))),
+    }
+    // `tail_share` is per-mille of the window, and a share the watch cannot honour is refused by
+    // name: above 250 is a tail that spends a quarter of the window on one fold, and zero is a
+    // number that reads as a choice while doing what "no tail" already does.
+    if let Some(s) = kv.get("tail_share") {
+        match s.trim().parse::<u64>() {
+            Ok(n) if (1..=250).contains(&n) => {}
+            _ => {
+                return Err(at(
+                    "tail_share",
+                    format!("`{s}` is not a share of the window in per-mille (1 to 250)"),
+                ));
+            }
+        }
     }
     // `mid_system` says whether a system message after the first may go as a `system` turn. Both
     // halves are refused by name: a word this build does not know, and `native` on a wire that has

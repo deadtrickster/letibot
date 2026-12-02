@@ -331,6 +331,14 @@ Present: this project's reviewers are `claude -p` runs.
 | `permission_mode` | string | "default" | project only | --permission-mode |
 | `timeout_seconds` | int >= 1 | 3600 | project only | deadline for one review |
 
+## `[compaction]`
+
+What a fold carries. The base a compaction opens is prefilled cold after the record, so the tail's tokens are what the first request after a fold re-reads.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `tail_share` | int 1..250 | the door's: a `hosting = "self"` provider 40, the daemon's own server 150 | both, project wins | per-mille of the window a fold's verbatim tail may take. Smaller on a door the operator runs: there the tail is bought with prefill seconds rather than money |
+
 ## `[ui]`
 
 Read by the head.

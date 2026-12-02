@@ -1174,6 +1174,16 @@ pub fn tail_budget(window: u64) -> u64 {
 /// coding session - enough that the model does not re-read its files to find where it was.
 pub const LOCAL_TAIL_PER_MILLE: u64 = 150;
 
+/// How much of its window a SELF-HOSTED door's verbatim tail takes, in per-mille, when neither the
+/// door nor the session names a share. Smaller than the own server's, and the reason is what a fold
+/// costs on each door kind: both bases are cold (the record's new bytes sit directly after the
+/// system prefix, so a positional prefix cache can reuse the prefix and nothing behind the record),
+/// so the tail is bought with PREFILL SECONDS on hardware the operator runs. Measured on a
+/// `[provider.darwin]` door at a 262,144-token window: a 150-per-mille tail carried 39,322 tokens
+/// that were then prefilled cold with the record - 70,230 tokens in 25 s. Forty per mille is 10,486
+/// there, a third of the prefill for the two or three exchanges that tell the model where it was.
+pub const SELF_HOSTED_TAIL_PER_MILLE: u64 = 40;
+
 /// A LOCAL model's verbatim tail: [`LOCAL_TAIL_PER_MILLE`] of its window, less what the prefix, a
 /// record ([`MAX_SUMMARY_TOKENS`]) and a turn's room take - `headroom`, and never less than
 /// [`WRITE_ROOM`], so the next summary can be written in place. `None` when there is no window to size
@@ -1181,9 +1191,21 @@ pub const LOCAL_TAIL_PER_MILLE: u64 = 150;
 /// No clamp above: the window is the server's `n_ctx`, whose cache is allocated whole whatever the
 /// base holds, so the tail costs no VRAM - only the room the session has to work in before the next fold.
 pub fn local_tail_budget(window: Option<u64>, prefix_tokens: u64, headroom: u64) -> Option<u64> {
+    tail_budget_with_share(window, prefix_tokens, headroom, LOCAL_TAIL_PER_MILLE)
+}
+
+/// [`local_tail_budget`] with the share named: a door the operator runs may be told, per door and
+/// per session, how much of its window the tail is worth (`[compaction] tail_share`,
+/// `[provider.<name>] tail_share`). The arithmetic is one: the share, less what the prefix, a
+/// record and a turn's room take, and nothing at all under [`MIN_TAIL_TOKENS`].
+pub fn tail_budget_with_share(
+    window: Option<u64>,
+    prefix_tokens: u64,
+    headroom: u64,
+    per_mille: u64,
+) -> Option<u64> {
     let window = window?;
-    let share =
-        (window as u128 * LOCAL_TAIL_PER_MILLE as u128 / 1_000).min(u64::MAX as u128) as u64;
+    let share = (window as u128 * per_mille as u128 / 1_000).min(u64::MAX as u128) as u64;
     let room = window
         .saturating_sub(prefix_tokens)
         .saturating_sub(MAX_SUMMARY_TOKENS)
@@ -1605,6 +1627,29 @@ mod the_tail_and_the_template {
             plan_tail(&items, &tokens, tail_budget(262_144)),
             TailPlan::Whole { .. }
         ));
+    }
+
+    /// A door the operator runs carries a smaller tail than the daemon's own server, and a named
+    /// share is honoured whole: the two numbers the operator's measured fold is about - 15% of a
+    /// 262,144-token window put 39,322 tokens of tail through a COLD prefill of 25 s.
+    #[test]
+    fn a_self_hosted_doors_tail_is_the_share_it_is_given() {
+        let w = 262_144u64;
+        let named = tail_budget_with_share(Some(w), 6_880, 16_384, SELF_HOSTED_TAIL_PER_MILLE)
+            .expect("this window allows a tail");
+        let own = tail_budget_with_share(Some(w), 6_880, 16_384, LOCAL_TAIL_PER_MILLE)
+            .expect("this window allows a tail");
+        assert_eq!(named, w * SELF_HOSTED_TAIL_PER_MILLE / 1_000);
+        assert_eq!(own, w * LOCAL_TAIL_PER_MILLE / 1_000);
+        assert!(
+            named < own,
+            "a door the operator runs carries less: {named} against {own} tokens"
+        );
+        // And a share the window cannot hold still answers `None` rather than an invented floor: the
+        // record alone is the base then, which is the same answer `local_tail_budget` gives.
+        assert_eq!(tail_budget_with_share(Some(32_768), 6_880, 2_048, 40), None);
+        // A share of nothing is a window with no tail at all, and not a panic.
+        assert_eq!(tail_budget_with_share(None, 6_880, 16_384, 40), None);
     }
 
     /// What 15 per cent of a 262,144-token window is, and what it costs: 39,321 tokens of base the

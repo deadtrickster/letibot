@@ -375,6 +375,14 @@ pub const LETICODE: File = File {
             ],
         },
         Table {
+            path: "compaction",
+            note: "What a fold carries. The base a compaction opens is prefilled cold after the record, so the tail's tokens are what the first request after a fold re-reads.",
+            needs: "",
+            keys: &[
+                k("tail_share", "int 1..250", "the door's: a `hosting = \"self\"` provider 40, the daemon's own server 150", PW, "per-mille of the window a fold's verbatim tail may take. Smaller on a door the operator runs: there the tail is bought with prefill seconds rather than money", "80"),
+            ],
+        },
+        Table {
             path: "ui",
             note: "Read by the head.",
             needs: "",

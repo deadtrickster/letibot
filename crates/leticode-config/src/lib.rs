@@ -484,6 +484,9 @@ pub struct LeticodeConfig {
     pub automode: AutomodeKeys,
     /// The `[queue]` table's two census numbers. See [`QueueKeys`].
     pub queue: QueueKeys,
+    /// The `[compaction]` table: how much of its window a fold's verbatim tail may take. See
+    /// [`CompactionKeys`].
+    pub compaction: CompactionKeys,
     /// The `[room]` table: the model the room's tie-breaker arbitrates on.
     pub room: RoomKeys,
     /// The `[peering]` table: whether this box peers with the other boxes on its LAN, and whether
@@ -2677,6 +2680,19 @@ pub struct QueueKeys {
     pub mute: Vec<String>,
 }
 
+/// `[compaction]` in a `leticode.toml`: how much of its window a fold's verbatim tail may take,
+/// in per-mille. `None` is the door's own answer - `[provider.<name>] tail_share`, and failing that
+/// this build's default for the door's kind (`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE` on a door
+/// the operator runs, `LOCAL_TAIL_PER_MILLE` on the daemon's own server). The share is what a fold
+/// costs to read again: the base it opens is prefilled cold after the record, so a bigger tail is
+/// more prefill seconds (or money) for a gap the model does not have to re-read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompactionKeys {
+    /// Per-mille of the window. A zero is refused at load: an absent tail is `plan_tail`'s own
+    /// `None`, and a zero that reads as a choice is the shape that made this a key.
+    pub tail_share: Option<u64>,
+}
+
 /// `[nag]` in a `leticode.toml`: the idle plan-check's window, the shortest re-arm an operator
 /// add earns, and the ceiling a repeated check retreats to. `None` is the daemon's
 /// own, which is [`letibot_tools::builtins::todo::NagTimings::default`].
@@ -3491,6 +3507,42 @@ fn nag_keys(value: &toml::Value, path: &Path, text: &str, user: bool) -> Result<
     Ok(out)
 }
 
+/// `[compaction]` in a `leticode.toml`: one key, and a zero is refused rather than read as "no
+/// tail" - the share is a share of the window, and an absent tail is what a window too small for
+/// one already says.
+fn compaction_keys(
+    value: &toml::Value,
+    path: &Path,
+    text: &str,
+    user: bool,
+) -> Result<CompactionKeys, String> {
+    let keys = "the keys are `tail_share` (per-mille of the window, 1 to 250)";
+    let table = table_at(value, path, text, "compaction", keys)?;
+    let mut out = CompactionKeys::default();
+    for (key, v) in table {
+        let from = at(path, text, key, user);
+        match key.as_str() {
+            "tail_share" => {
+                let n = v.as_integer().unwrap_or(-1);
+                if !(1..=250).contains(&n) {
+                    return Err(format!(
+                        "{from}: [compaction] tail_share = {n} is not a share of the window in \
+                         per-mille (1 to 250) - a fold's verbatim tail is that much of the window, \
+                         and it is read again cold after the record"
+                    ));
+                }
+                out.tail_share = Some(n as u64);
+            }
+            other => {
+                return Err(format!(
+                    "{from}: [compaction] `{other}` is not a key; {keys}"
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn automode_keys(
     value: &toml::Value,
     path: &Path,
@@ -3713,6 +3765,10 @@ impl LeticodeConfig {
             queue: match &file.queue {
                 Some(v) => queue_keys(v, path, text, level == Level::User)?,
                 None => QueueKeys::default(),
+            },
+            compaction: match &file.compaction {
+                Some(v) => compaction_keys(v, path, text, level == Level::User)?,
+                None => CompactionKeys::default(),
             },
             room: match &file.room {
                 Some(v) => room_keys(v, path, text, level == Level::User)?,
@@ -4026,6 +4082,12 @@ impl LeticodeConfig {
                     m
                 },
             },
+            // The project's word wins, for the reason the language's does: a repository that says
+            // how much of its window a fold's tail is worth is saying it for the conversations
+            // that run in it.
+            compaction: CompactionKeys {
+                tail_share: other.compaction.tail_share.or(self.compaction.tail_share),
+            },
             room: RoomKeys {
                 tie_breaker: other
                     .room
@@ -4095,6 +4157,12 @@ impl LeticodeConfig {
     /// beside the constant (`mergequeue::stuck::STUCK_AFTER_MS`).
     pub fn stuck_after_seconds(&self) -> Option<u64> {
         self.queue.stuck_after_seconds
+    }
+
+    /// `[compaction] tail_share`, per-mille of the window: how much of it a fold's verbatim tail may
+    /// take. `None` is the door's own answer, and then this build's for the door's kind.
+    pub fn tail_share_per_mille(&self) -> Option<u64> {
+        self.compaction.tail_share
     }
 
     /// The `[queue] mute` names, both levels unioned.
@@ -4397,6 +4465,9 @@ struct LeticodeConfigFile {
     /// (`harnessd/src/mergequeue/settings.rs`), which refuses a name neither knows.
     #[serde(default)]
     queue: Option<toml::Value>,
+    /// The `[compaction]` table, see [`CompactionKeys`].
+    #[serde(default)]
+    compaction: Option<toml::Value>,
     /// The `[nag]` table, see [`NagKeys`].
     #[serde(default)]
     nag: Option<toml::Value>,
