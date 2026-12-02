@@ -11,14 +11,27 @@ use letibot_transcript::{TranscriptItem, UserPart};
 pub(crate) struct PictureRef {
     /// The row that carries it - the only durable name a picture has.
     pub(crate) item_id: String,
-    /// Which image part of that row, so two pictures in one prompt are two pictures.
-    pub(crate) part: usize,
-    /// The id the bytes were uploaded under (`ui::render::USER_PART` of the key).
+    /// Which of the row's two spellings of a picture holds these bytes.
+    pub(crate) body: PictureBody,
+    /// The id the bytes were uploaded under (`ui::render::USER_PART` of the key, or a tool row's
+    /// own for its media).
     pub(crate) id: u32,
+    /// The box the conversation DREW it in, in cells - what the viewer adopts, so its first frame
+    /// is a placement of bytes the terminal already holds.
+    pub(crate) cells: (u32, u32),
     /// Pixels, when the header gave them - what the popup's box keeps its aspect from.
     pub(crate) px: (Option<u32>, Option<u32>),
     /// The PNG's own size, for the popup's edge.
     pub(crate) bytes: usize,
+}
+
+/// Where a row keeps a picture: the two spellings are one mechanism on two kinds of row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PictureBody {
+    /// An operator row's `Image` part, by index, so two pictures in one prompt are two pictures.
+    Part(usize),
+    /// A tool result's own `media` - a call that read a picture, one to a row.
+    Media,
 }
 
 impl App {
@@ -46,6 +59,8 @@ impl App {
     /// The pictures among the conversation rows on this window, as `(screen row, picture)`; the
     /// sibling of `file_rows_in`. A thumbnail is the LAST `rows` lines of its row's span, and the
     /// arithmetic is the renderer's own, because a box measured otherwise is not what was drawn.
+    /// Two rows carry one: the operator's own prompt, as an `Image` part, and a tool result whose
+    /// call read a picture, as its `media`.
     pub(crate) fn picture_rows_in(&self, start: usize, end: usize) -> Vec<(usize, PictureRef)> {
         let end = end.min(self.hist_lines.len());
         let mut out = Vec::new();
@@ -63,40 +78,73 @@ impl App {
             }) else {
                 continue;
             };
-            let TranscriptItem::User {
-                parts,
-                speaker: letibot_transcript::Speaker::Operator,
-            } = item
-            else {
-                continue;
-            };
-            // From the row's last line backwards, one picture at a time: the renderer appends
-            // them in part order under the block, so the last picture is the row's last lines.
-            let mut back = sp.at + sp.lines;
-            for (k, p) in parts.iter().enumerate().rev() {
-                if !matches!(p, UserPart::Image { .. }) {
-                    continue;
+            match item {
+                TranscriptItem::User {
+                    parts,
+                    speaker: letibot_transcript::Speaker::Operator,
+                } => {
+                    // From the row's last line backwards, one picture at a time: the renderer appends
+                    // them in part order under the block, so the last picture is the row's last lines.
+                    let mut back = sp.at + sp.lines;
+                    for (k, p) in parts.iter().enumerate().rev() {
+                        if !matches!(p, UserPart::Image { .. }) {
+                            continue;
+                        }
+                        let Some((id, cols, rows, px)) =
+                            crate::ui::render::user_picture_box(&it.item_id, k, self.cfg.width)
+                        else {
+                            continue;
+                        };
+                        let at = back.saturating_sub(rows as usize);
+                        if line >= at && line < back {
+                            out.push((
+                                line - start,
+                                PictureRef {
+                                    item_id: it.item_id.clone(),
+                                    body: PictureBody::Part(k),
+                                    id,
+                                    cells: (cols, rows),
+                                    px,
+                                    bytes: bytes_of(p),
+                                },
+                            ));
+                            break;
+                        }
+                        back = at;
+                    }
                 }
-                let Some((id, _cols, rows, px)) =
-                    crate::ui::render::user_picture_box(&it.item_id, k, self.cfg.width)
-                else {
-                    continue;
-                };
-                let at = back.saturating_sub(rows as usize);
-                if line >= at && line < back {
-                    out.push((
-                        line - start,
-                        PictureRef {
-                            item_id: it.item_id.clone(),
-                            part: k,
-                            id,
-                            px,
-                            bytes: bytes_of(p),
-                        },
-                    ));
-                    break;
+                // A tool that read a picture draws it under its own card, at the box the upload
+                // pass placed it in and only where the terminal can fill the placeholders - the
+                // same three facts `tool_result_row_lines` draws from, read the same way.
+                TranscriptItem::ToolResult { media: Some(m), .. }
+                    if self.cfg.images && m.mime == "image/png" =>
+                {
+                    let (cols, rows) = rano::term::graphics::image_cells(
+                        m.width,
+                        m.height,
+                        rano::term::graphics::image_box(self.cfg.width),
+                    );
+                    // A row too short to have drawn the whole box did not draw the picture: the
+                    // rows are the box's, not the card's header counting as one.
+                    let (rows, back) = (rows as usize, sp.at + sp.lines);
+                    if rows == 0 || sp.lines <= rows {
+                        continue;
+                    }
+                    if line >= back - rows {
+                        out.push((
+                            line - start,
+                            PictureRef {
+                                item_id: it.item_id.clone(),
+                                body: PictureBody::Media,
+                                id: rano::term::graphics::image_id(&it.item_id),
+                                cells: (cols, rows as u32),
+                                px: (m.width, m.height),
+                                bytes: m.bytes,
+                            },
+                        ));
+                    }
                 }
-                back = at;
+                _ => {}
             }
         }
         out
@@ -105,37 +153,43 @@ impl App {
     /// Open a picture whole: the popup the change and the notice open in, with the picture cut to
     /// the frame and its bytes sent at that box (see `ui::diff_popup`'s `Picture` arm).
     pub(crate) fn open_picture(&mut self, r: &PictureRef) {
-        let part = self
+        let row = self
             .items
             .iter()
             .find(|it| it.item_id == r.item_id)
-            .and_then(|it| it.item.as_ref())
-            .and_then(|item| match item {
-                TranscriptItem::User { parts, .. } => parts.get(r.part),
-                _ => None,
-            })
-            .cloned();
-        let Some(UserPart::Image {
-            media_type,
-            data_ref,
-        }) = part
-        else {
+            .and_then(|it| it.item.as_ref());
+        let bytes = match (row, r.body) {
+            (Some(TranscriptItem::User { parts, .. }), PictureBody::Part(k)) => {
+                match parts.get(k) {
+                    Some(UserPart::Image {
+                        media_type,
+                        data_ref,
+                    }) => Some((
+                        media_type.clone(),
+                        letibot_transcript::media::wire_payload(data_ref).to_string(),
+                    )),
+                    _ => None,
+                }
+            }
+            (Some(TranscriptItem::ToolResult { media: Some(m), .. }), PictureBody::Media) => {
+                Some((m.mime.clone(), m.wire_base64().to_string()))
+            }
+            _ => None,
+        };
+        let Some((media_type, png)) = bytes else {
             return;
         };
         self.open_popup(crate::app::diff_popup::PopupBody::Picture {
             id: r.id,
-            png: letibot_transcript::media::wire_payload(&data_ref).to_string(),
+            png,
             media_type,
             px: r.px,
             bytes: r.bytes,
         });
         // After the popup is open, because opening one closes the last and closing gives back what
-        // that view held - this picture's bytes are not the previous view's to free.
-        if let Some((_, cols, rows, _)) =
-            crate::ui::render::user_picture_box(&r.item_id, r.part, self.cfg.width)
-        {
-            self.pictures.adopt(r.id, (cols, rows));
-        }
+        // that view held - this picture's bytes are not the previous view's to free. The box is the
+        // one the conversation drew it in, so the terminal is already holding it at that size.
+        self.pictures.adopt(r.id, r.cells);
     }
 
     /// The newest picture the last frame drew, by the row it is on - `Enter`'s answer where a

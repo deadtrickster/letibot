@@ -23,12 +23,18 @@ fn a_prompt_with_picture(item_id: &str, png: Vec<u8>) -> App {
         vec![brief("s", "one", false)],
         Hub::new("s").snapshot(),
     ));
+    add_prompt_with_picture(&mut a, item_id, png, 1);
+    a
+}
+
+/// The operator's row `item_id` holding `png`, appended to an app that already has its session.
+fn add_prompt_with_picture(a: &mut App, item_id: &str, png: Vec<u8>, seq: u64) {
     a.apply(ServerFrame::Event(env(
-        1,
+        seq,
         testing::appended(item_id, "user"),
     )));
     a.apply(ServerFrame::Event(env(
-        2,
+        seq + 1,
         SessionEvent::TranscriptContent {
             item_id: item_id.into(),
             item: Box::new(TranscriptItem::User {
@@ -48,7 +54,6 @@ fn a_prompt_with_picture(item_id: &str, png: Vec<u8>) -> App {
             }),
         },
     )));
-    a
 }
 
 fn a_prompt_with_a_picture() -> App {
@@ -212,6 +217,317 @@ fn a_picture_taller_than_the_pane_is_fitted_to_it() {
     assert!(
         edge.contains("esc closes") && !edge.contains("pgup"),
         "the picture's edge offers paging: {edge}"
+    );
+}
+
+// ---- a picture a TOOL returned, which is the same door -------------------------------------
+
+/// A call that read a picture, as the daemon stores it: the bytes on the row's own `media`, which
+/// is where a tool result's picture lives - an operator row carries them as an `Image` part, the
+/// other spelling of one thing.
+fn a_tool_result_with_picture(item_id: &str, png: Vec<u8>) -> App {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    add_tool_result_with_picture(&mut a, item_id, png, 1);
+    a
+}
+
+/// The same row, appended to an app that already has its session.
+fn add_tool_result_with_picture(a: &mut App, item_id: &str, png: Vec<u8>, seq: u64) {
+    let media = letibot_transcript::media::Media::of("shot.png", &png)
+        .expect("a complete PNG is a picture");
+    let line = format!(
+        "/tmp/{item_id}.png — {}",
+        letibot_transcript::media::Media::summary(&media)
+    );
+    shell_row(
+        a,
+        seq,
+        item_id,
+        "tool_result",
+        TranscriptItem::ToolResult {
+            call_id: "c0".into(),
+            name: "read".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: line,
+            edits: Vec::new(),
+            origin: None,
+            media: Some(media),
+            ran_ms: None,
+            decision: None,
+        },
+    );
+}
+
+/// The same, on a terminal that fills placeholders, its frame drawn and the upload taken: the
+/// state the operator clicks from.
+fn a_tool_picture_on_a_kitty_terminal(item_id: &str, png: Vec<u8>, w: usize, h: usize) -> App {
+    let mut a = a_tool_result_with_picture(item_id, png);
+    a.set_proto(rano::term::Proto::Kitty);
+    let _ = a.screen(w, h);
+    let _ = a.take_image_uploads();
+    a
+}
+
+/// The id a tool result's picture is uploaded and drawn under: the row's own, with no part index.
+fn tool_picture_id(item_id: &str) -> u32 {
+    rano::term::graphics::image_id(item_id)
+}
+
+/// The screen row of the picture `id` is, off the last frame's picture map - `None` when that
+/// picture is not a door.
+fn picture_row_with(a: &App, id: u32) -> Option<usize> {
+    a.picture_rows
+        .iter()
+        .find(|(_, k)| a.picture_refs.get(*k).is_some_and(|p| p.id == id))
+        .map(|(r, _)| *r)
+}
+
+/// The id the viewer has open, when what is open is a picture.
+fn picture_open(a: &App) -> Option<u32> {
+    a.diff_popup.as_ref().and_then(|p| match &p.body {
+        PopupBody::Picture { id, .. } => Some(*id),
+        _ => None,
+    })
+}
+
+/// The operator's row: a `Read` that returned a picture draws its thumbnail inline in the
+/// transcript, and a click on it opens the whole picture - the viewer a posted picture opens, at
+/// the same fit. Read off the placement it emits, not off a drawn string.
+#[test]
+fn a_click_on_a_tool_results_picture_opens_the_viewer() {
+    let (w, h) = (100, 26);
+    let shot = (320, 200);
+    let mut a = a_tool_picture_on_a_kitty_terminal("tool.pic", png_header(shot.0, shot.1), w, h);
+    let screen = a.screen(w, h);
+    let drawn = thumbnail_rows(&screen);
+    let first = *drawn
+        .first()
+        .unwrap_or_else(|| panic!("no thumbnail under the tool's row:\n{}", screen.join("\n")));
+    // Where the click door stopped: the thumbnail's rows are not a target of their own, so a click
+    // on one went to the conversation under it and opened nothing.
+    assert!(
+        a.picture_rows.iter().any(|(r, _)| *r == first),
+        "the tool result's picture is not a click target: rows {:?} of the frame, picture rows {:?}",
+        drawn,
+        a.picture_rows
+    );
+    a.key(Key::Click {
+        x: 3,
+        y: first as u16,
+    });
+    let screen = a.screen(w, h);
+    let opened = match a.diff_popup.as_ref().map(|p| &p.body) {
+        Some(PopupBody::Picture { id, .. }) => *id,
+        _ => panic!(
+            "the click on the tool's picture opened no viewer:\n{}",
+            screen.join("\n")
+        ),
+    };
+    assert_eq!(
+        opened,
+        tool_picture_id("tool.pic"),
+        "the viewer opened something other than the row's own picture"
+    );
+    // The box is the viewer's fit of the PANE, the same arithmetic a posted picture gets - and the
+    // bytes are the row's own: a placement, not a second upload of them.
+    let (pane_cols, pane_rows) = pane(&screen);
+    let told = words(&mut a);
+    let (cols, rows) =
+        placed(&told).unwrap_or_else(|| panic!("the viewer placed no box of its own: {told:?}"));
+    assert_eq!(
+        (cols as u32, rows as u32),
+        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows),
+        "the viewer placed a box the fit did not compute"
+    );
+    assert!(
+        told.iter().all(|b| !b.contains("a=t,")),
+        "the picture's bytes were uploaded again instead of placed: {told:?}"
+    );
+}
+
+/// One `Esc` leaves it, and the row keeps its thumbnail where it was - the landed behaviour for a
+/// posted picture, asked of a tool result's.
+#[test]
+fn one_esc_leaves_a_tool_results_picture_and_the_row_keeps_its_thumbnail() {
+    let (w, h) = (100, 26);
+    let shot = (320, 200);
+    let mut a = a_tool_picture_on_a_kitty_terminal("tool.esc", png_header(shot.0, shot.1), w, h);
+    let thumb = thumbnail_rows(&a.screen(w, h));
+    let first = *thumb.first().expect("a thumbnail to open") as u16;
+    a.key(Key::Click { x: 3, y: first });
+    assert!(a.diff_popup.is_some(), "the click opened no picture");
+    let _ = a.screen(w, h);
+    let _ = words(&mut a);
+    a.key(Key::Esc);
+    assert!(a.diff_popup.is_none(), "one esc left the picture open");
+    let told = words(&mut a);
+    assert!(
+        told.iter().all(|b| !b.contains("a=d,d=I")),
+        "the picture's bytes were freed under the row that draws them: {told:?}"
+    );
+    let (cols, rows) = rano::term::graphics::image_cells(
+        Some(shot.0),
+        Some(shot.1),
+        rano::term::graphics::image_box(a.cfg.width),
+    );
+    assert_eq!(
+        told,
+        vec![place(tool_picture_id("tool.esc"), cols, rows)],
+        "the thumbnail's box was not placed again"
+    );
+    assert_eq!(
+        thumbnail_rows(&a.screen(w, h)),
+        thumb,
+        "the row's picture rows moved"
+    );
+}
+
+/// Two pictures, two rows, two doors: a prompt the operator posted with a picture and a call that
+/// returned one. Each opens its own, and neither is the other's.
+#[test]
+fn a_posted_picture_and_a_tool_results_each_open_their_own() {
+    let (w, h) = (100, 40);
+    let shot = (SCREENSHOT.0, SCREENSHOT.1);
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    add_prompt_with_picture(&mut a, "viewer.both", png_header(shot.0, shot.1), 1);
+    add_tool_result_with_picture(&mut a, "tool.both", png_header(shot.0, shot.1), 3);
+    a.set_proto(rano::term::Proto::Kitty);
+    let _ = a.screen(w, h);
+    let _ = a.take_image_uploads();
+    let screen = a.screen(w, h);
+    // Both rows are doors, each named by the id its own bytes went under.
+    let (own_id, _, _, _) = crate::ui::render::user_picture_box("viewer.both", 1, a.cfg.width)
+        .expect("the prompt's picture is registered");
+    let tool = picture_row_with(&a, tool_picture_id("tool.both")).unwrap_or_else(|| {
+        panic!(
+            "the tool's picture is not a click target:\n{}",
+            screen.join("\n")
+        )
+    });
+    let own = picture_row_with(&a, own_id).unwrap_or_else(|| {
+        panic!(
+            "the operator's picture is not a click target:\n{}",
+            screen.join("\n")
+        )
+    });
+    a.key(Key::Click {
+        x: 3,
+        y: tool as u16,
+    });
+    assert_eq!(
+        picture_open(&a),
+        Some(tool_picture_id("tool.both")),
+        "the click on the tool's picture opened another row's"
+    );
+    a.key(Key::Esc);
+    let _ = a.screen(w, h);
+    // And the operator's own, which is the door that already worked. The click above did not move
+    // the conversation, so the row is the one the first frame drew it on.
+    assert_eq!(
+        picture_row_with(&a, own_id),
+        Some(own),
+        "the operator's picture left the frame"
+    );
+    a.key(Key::Click {
+        x: 3,
+        y: own as u16,
+    });
+    assert_eq!(
+        picture_open(&a),
+        Some(own_id),
+        "the operator's picture no longer opens, or opened the tool's"
+    );
+}
+
+/// A click on a row that is not a picture opens no viewer: the tool's own header line, and a call
+/// that returned prose.
+#[test]
+fn a_click_that_is_not_a_picture_opens_no_viewer() {
+    let (w, h) = (100, 30);
+    let mut a = a_tool_picture_on_a_kitty_terminal("tool.prose", png_header(320, 200), w, h);
+    let screen = a.screen(w, h);
+    let header = screen
+        .iter()
+        .position(|l| l.contains("Read"))
+        .unwrap_or_else(|| panic!("no tool row:\n{}", screen.join("\n")));
+    let payload = screen
+        .iter()
+        .position(|l| l.contains("/tmp/tool.prose.png"))
+        .unwrap_or_else(|| panic!("no payload line under the card:\n{}", screen.join("\n")));
+    let picture = *thumbnail_rows(&screen).first().expect("a thumbnail");
+    assert!(
+        !a.picture_rows
+            .iter()
+            .any(|(r, _)| *r == header || *r == payload),
+        "the tool's own header or payload is a picture target: {:?}",
+        a.picture_rows
+    );
+    assert!(
+        header < picture && payload < picture,
+        "the card should be above the picture: header {header}, payload {payload}, picture {picture}"
+    );
+    for y in [header, payload] {
+        a.key(Key::Click { x: 3, y: y as u16 });
+        assert!(
+            a.diff_popup.is_none(),
+            "a click on line {y} of the tool's card opened the viewer"
+        );
+    }
+    // A call that returned prose: no picture on the row, so nothing opens it whole.
+    let mut prose = app();
+    prose.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    shell_row(
+        &mut prose,
+        1,
+        "tool.plain",
+        "tool_result",
+        TranscriptItem::ToolResult {
+            call_id: "c0".into(),
+            name: "bash".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "$ ls\ncrates\nscripts\n".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        },
+    );
+    prose.set_proto(rano::term::Proto::Kitty);
+    let screen = prose.screen(w, h);
+    let line = screen
+        .iter()
+        .position(|l| l.contains("Ran"))
+        .unwrap_or_else(|| panic!("no bash row:\n{}", screen.join("\n")));
+    assert!(
+        prose.picture_rows.is_empty(),
+        "a row with no picture is a picture target: {:?}",
+        prose.picture_rows
+    );
+    prose.key(Key::Click {
+        x: 3,
+        y: line as u16,
+    });
+    assert!(
+        !matches!(
+            prose.diff_popup.as_ref().map(|p| &p.body),
+            Some(PopupBody::Picture { .. })
+        ),
+        "a click on a call that returned prose opened a viewer"
     );
 }
 
