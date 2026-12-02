@@ -187,15 +187,19 @@ impl App {
         ControlFlow::Continue(())
     }
 
-    /// A password field owns the keyboard: while `sudo` is waiting, characters and pastes go into the
-    /// buffer, Enter sends it and Ctrl+C refuses. Esc puts the card away and sends nothing, and nothing
-    /// reaches the composer, the ladder or the scrollback, so a password cannot land in a prompt.
+    /// A password field owns the keyboard: while a command is waiting, characters and pastes go
+    /// into the buffer, Enter sends it and Ctrl+C refuses. Esc puts the card away and sends
+    /// nothing, and nothing reaches the composer, the ladder or the scrollback, so a password
+    /// cannot land in a prompt.
     pub(crate) fn key_secret(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if let Some(ask) = &self.secret
             && !self.secret_away
         {
             let req_id = ask.req_id.clone();
             let keep = ask.keep_ms;
+            // What the put-away sentence says is still waiting. Named off the command, because
+            // the field is every program's ask and not `sudo`'s.
+            let who = crate::ui::cards::asks::asker_name(&ask.command);
             match k {
                 Key::Char(c) => self.secret_buf.push(*c),
                 Key::Paste(s) => self.secret_buf.push_str(s.trim_end_matches(['\n', '\r'])),
@@ -232,9 +236,9 @@ impl App {
                     // nothing into the field - so no keystroke aimed elsewhere sends it.
                     self.secret_buf.clear();
                     self.secret_away = true;
-                    self.say(
-                        "the password card is put away — sudo keeps waiting · alt-a brings it back",
-                    );
+                    self.say(&format!(
+                        "the password card is put away — {who} keeps waiting · alt-a brings it back"
+                    ));
                     return ControlFlow::Break(None);
                 }
                 Key::CtrlC => {

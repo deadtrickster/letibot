@@ -187,6 +187,106 @@ fn the_password_card_is_a_card_and_says_it_once() {
     }
 }
 
+/// The operator's row: a `git clone` behind a password raised the masked card, the password
+/// reached git's stdin, the clone worked — and the card said "sudo wants a password", because
+/// rano's card says that for every ask with a command. The card names the program the command
+/// runs now, and `sudo` is nowhere on it; the answer still leaves as the same `Action::Secret`.
+#[test]
+fn a_git_clone_asking_for_a_password_names_git_and_never_sudo() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::SecretRequested {
+            req_id: "secret-s-git".into(),
+            prompt: "Username for 'https://github.com': ".into(),
+            command: "git clone https://github.com/deadtrickster/letibot repo".into(),
+            deadline: 1_000_000,
+            // The askpass door sends the program's own prompt as `--for` too, so the card drew
+            // it twice; it is drawn once, as the program's words.
+            for_what: "Username for 'https://github.com': ".into(),
+            key: None,
+            keep_ms: None,
+            host: String::new(),
+            waiting: 1,
+        },
+    )));
+    let card = a.screen(100, 24).join("\n");
+    assert!(card.contains("git wants a password"), "{card}");
+    assert!(
+        !card.contains("sudo"),
+        "a git ask must not read as sudo's: {card}"
+    );
+    // The program's own words, once, and the command as the thing being authorised.
+    assert_eq!(
+        card.matches("Username for 'https://github.com':").count(),
+        1,
+        "the prompt is on the card twice: {card}"
+    );
+    assert!(
+        card.contains("run: git clone https://github.com/deadtrickster/letibot repo"),
+        "{card}"
+    );
+    assert!(
+        card.contains("its own prompt is below"),
+        "it says whose prompt it is: {card}"
+    );
+    // The answer path is untouched: the masked field still sends what was typed, once, for this
+    // request.
+    for c in "hunter2".chars() {
+        assert!(a.key(Key::Char(c)).is_none());
+    }
+    assert!(
+        !a.screen(100, 24).join("\n").contains("hunter2"),
+        "the value is masked"
+    );
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::Secret {
+            req_id: "secret-s-git".into(),
+            secret: Some("hunter2".into()),
+            keep_ms: None,
+        })
+    );
+}
+
+/// A command whose text names several programs (a chain, a pipeline) does not say which of them
+/// ran the askpass helper, so the card says it cannot tell rather than picking one - the guess
+/// that made a `git clone` read as `sudo`.
+#[test]
+fn an_ask_from_a_command_with_several_programs_says_it_cannot_tell() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::SecretRequested {
+            req_id: "secret-s-chain".into(),
+            prompt: "Password for 'https://dead@github.com': ".into(),
+            command: "cd /tmp && git clone https://github.com/o/r repo".into(),
+            deadline: 1_000_000,
+            for_what: String::new(),
+            key: None,
+            keep_ms: None,
+            host: String::new(),
+            waiting: 1,
+        },
+    )));
+    let card = a.screen(110, 24).join("\n");
+    assert!(card.contains("your command wants a password"), "{card}");
+    assert!(
+        card.contains("cannot tell which of its programs asked"),
+        "the card says what it does not know: {card}"
+    );
+    assert!(!card.contains("sudo"), "{card}");
+    // It still names everything it does know: the program's own words and the command.
+    assert!(
+        card.contains("Password for 'https://dead@github.com':"),
+        "{card}"
+    );
+    assert!(
+        card.contains("run: cd /tmp && git clone https://github.com/o/r repo"),
+        "{card}"
+    );
+}
+
 /// `sudo` wants a password: the card names the command, the keys are the
 /// field's alone, the screen shows dots and never the text, Enter sends it
 /// once as an `Action::Secret`, and the composer's history never had it.
