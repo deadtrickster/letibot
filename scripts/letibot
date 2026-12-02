@@ -1308,7 +1308,7 @@ model_home() { # model_home ALIAS — matching blocks, `name<TAB>host:port` each
 # attention and keeps Qwen's tokenizer; its own shard 1 is the 10.9 MB file darwin.service loads
 # on lab2x1, which is where that box keeps it.
 MODEL_PATHS="glm-5.3-flash|glm|glm-5.3-flash|${LETIBOT_GLM_GGUF:-$HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf}
-flash-next|qwen|qwen-3.8-flash-next|${LETIBOT_VOCAB_GGUF:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL.gguf}
+flash-next|qwen|qwen-3.8-flash-next|${LETIBOT_VOCAB_GGUF:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}
 qwen3.8-27b|qwen|qwen-3.8-27b|$HOME/models/Qwen3.8-27B-UD-Q6_K_XL.gguf
 pocket-darwin|qwen|darwin-180b|${LETIBOT_VOCAB_GGUF:-/build/models/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf}"
 # $1 = model_path from /props -> its row's "dialect|alias|vocab", else empty. The first row whose
