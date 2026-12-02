@@ -1256,7 +1256,12 @@ pub fn start_choice(
         Named::Unknown { provider, model } => {
             models_choice(&provider, model.as_deref(), None, file)
         }
-        Named::Local(alias) => models_choice(&alias, None, None, file),
+        Named::Local { alias, .. } => models_choice(&alias, None, None, file),
+        // Nothing was chosen between the addresses that answer the word; the refusal names every
+        // one of them rather than `models_choice` refusing it as an unknown provider.
+        Named::Ambiguous { model, names } => Err(vec![letibot_provider::name::serving_sentence(
+            &model, &names,
+        )]),
     }
 }
 
