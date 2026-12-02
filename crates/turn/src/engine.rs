@@ -1185,6 +1185,26 @@ impl TurnEngine {
         let mut reasoning_guard = TextRepeat::new("reasoning");
         let mut guard_trip: Option<Trip> = None;
         let mut on_delta = |d: &Delta| -> StreamFlow {
+            // A server we run reports the prompt it is processing on the stream (`return_progress`).
+            // It is the prefill bar and nothing else: not the round speaking, so neither the
+            // first-token clock nor a text loop has anything to say about it.
+            if let Delta::Progress {
+                total,
+                cache,
+                processed,
+            } = d
+            {
+                sink.emit(TurnEvent::PromptProgress {
+                    turn_id: turn_id.clone(),
+                    progress: crate::completion::PromptProgress {
+                        total: *total,
+                        cache: *cache,
+                        processed: *processed,
+                        time_ms: started.elapsed().as_millis() as u64,
+                    },
+                });
+                return StreamFlow::Continue;
+            }
             if first_byte_ms.is_none() {
                 first_byte_ms = Some(started.elapsed().as_millis() as u64);
             }
@@ -1205,7 +1225,7 @@ impl TurnEngine {
                     });
                     reasoning_guard.observe(t)
                 }
-                Delta::ToolCall { .. } => None,
+                Delta::ToolCall { .. } | Delta::Progress { .. } => None,
             };
             if let Some(t) = tripped {
                 guard_trip = Some(t);

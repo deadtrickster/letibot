@@ -117,6 +117,14 @@ pub enum Delta {
         name: Option<String>,
         arguments: String,
     },
+    /// The prompt being processed, as a server we run publishes it on the stream itself
+    /// (`return_progress: true`, llama.cpp's `prompt_progress`). Not text: it says nothing about
+    /// the answer, and no head draws it as one.
+    Progress {
+        total: u64,
+        cache: u64,
+        processed: u64,
+    },
 }
 
 /// Why the answer stopped, in the API's own terms.
@@ -239,6 +247,13 @@ pub trait MessagesBackend: Send + Sync {
     /// has to name it: read from the URL the request is posted to, not stored
     /// beside it where it could drift away from the daemon's configuration.
     fn authority(&self) -> String;
+
+    /// Whether this backend asked its door for progress ON THE STREAM (`return_progress`), so
+    /// nothing has to poll an endpoint for it. A wrapper must forward this answer: the daemon
+    /// reads it to decide whether a round reports progress of its own.
+    fn progress_on_the_stream(&self) -> bool {
+        false
+    }
 
     /// One completion over the request, streaming deltas to `on_delta` as they
     /// arrive. `StreamFlow::Stop` from the callback closes the connection and

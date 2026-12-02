@@ -4997,6 +4997,9 @@ pub fn build_provider(
             let mut p = letibot_provider::OpenAiProvider::new(preset, pc.model.as_deref(), creds)
                 .with_notes(notes)
                 .with_effort(effort)
+                // `hosting = "self"`: the door asks for `return_progress`, so its own stream
+                // carries the prefill and nothing polls an endpoint for it.
+                .with_self_hosted(pc.self_hosted(profiles))
                 .with_first_byte(deadlines.first_byte)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);

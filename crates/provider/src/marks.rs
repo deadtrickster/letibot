@@ -248,6 +248,12 @@ impl MessagesBackend for Scoped {
         self.inner.authority()
     }
 
+    /// Forwarded, and it must be: a wrapper that answered `false` would make the daemon poll a
+    /// door that already reports its own progress.
+    fn progress_on_the_stream(&self) -> bool {
+        self.inner.progress_on_the_stream()
+    }
+
     fn complete(
         &self,
         req: &TurnRequest<'_>,

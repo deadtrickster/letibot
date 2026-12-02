@@ -56,6 +56,10 @@ pub struct OpenAiProvider {
     /// How many pictures one request may carry: the door's own, over the operator's `[provider]
     /// max_images`, over none at all.
     budget: crate::budget::Budget,
+    /// The operator runs this door (`hosting = "self"` in providers.toml). The one thing it changes
+    /// here is progress: a server on this box is asked for it on the stream (`return_progress`),
+    /// which costs a request nobody makes and a poll nobody sends.
+    self_hosted: bool,
 }
 
 /// Where a provider says something a person has to read. `Arc<dyn Fn>` because the
@@ -91,7 +95,15 @@ impl OpenAiProvider {
             effort_said: std::sync::atomic::AtomicBool::new(false),
             refusals: None,
             budget: preset.budget,
+            self_hosted: false,
         }
+    }
+
+    /// Mark this door as one the operator runs (`hosting = "self"`): its request asks for
+    /// `return_progress`, so the server puts its prompt-processing counters on the stream itself.
+    pub fn with_self_hosted(mut self, self_hosted: bool) -> Self {
+        self.self_hosted = self_hosted;
+        self
     }
 
     /// The picture budget this door's requests run under: the operator's, which is where a number
@@ -243,6 +255,12 @@ impl OpenAiProvider {
         });
         if carries_tools {
             body["tools"] = Value::Array(tools);
+        }
+        // A server we run reports the prompt being processed on the stream itself - llama.cpp's
+        // `prompt_progress`, ignored by a door that does not know the field. A metered door is not
+        // asked: the field means nothing there, and a strict one may refuse a body it did not expect.
+        if self.self_hosted {
+            body["return_progress"] = json!(true);
         }
         // Kimi's implicit cache is keyed by this, and it is a hint: a miss costs a re-prefill.
         if let Some(key) = &self.cache_key {
@@ -421,6 +439,10 @@ impl MessagesBackend for OpenAiProvider {
             .next()
             .unwrap_or(&self.url)
             .to_string()
+    }
+
+    fn progress_on_the_stream(&self) -> bool {
+        self.self_hosted
     }
 
     fn complete(
@@ -885,6 +907,17 @@ impl Accumulator {
         }
         if let Some(u) = chunk.get("usage").filter(|u| !u.is_null()) {
             self.usage = Some(u.clone());
+        }
+        // A server we run answers `return_progress` with the prompt's own counters on the stream
+        // (`{total, cache, processed, time_ms}`), on a chunk that carries no text at all. Read
+        // before the choices loop because it is a fact about the CHUNK, not about one choice.
+        if let Some(p) = chunk.get("prompt_progress").filter(|p| !p.is_null()) {
+            let n = |k: &str| p.get(k).and_then(Value::as_u64).unwrap_or(0);
+            out.push(Delta::Progress {
+                total: n("total"),
+                cache: n("cache"),
+                processed: n("processed"),
+            });
         }
         let Some(choices) = chunk.get("choices").and_then(|c| c.as_array()) else {
             return out;
@@ -1466,6 +1499,94 @@ mod tests {
             a2.get("reasoning_content").is_none(),
             "without tools the field is not sent: {a2:#?}"
         );
+    }
+
+    /// A self-hosted door is asked for its progress on the stream, and a metered one is not: the
+    /// field means nothing to a cloud API, and a strict one may refuse a body it did not expect.
+    #[test]
+    fn a_self_hosted_door_is_asked_for_the_progress_and_a_metered_one_is_not() {
+        let creds = Credentials {
+            key: "k".into(),
+            from: "test".into(),
+            prices: Default::default(),
+            url: None,
+        };
+        let req = TurnRequest {
+            system: "be terse",
+            tools_json: &[],
+            items: &[],
+            tail: &[],
+            max_output_tokens: None,
+            thinking: None,
+            json: false,
+        };
+        let cloud = OpenAiProvider::new(
+            &crate::presets::DEEPSEEK,
+            Some("deepseek-flash"),
+            creds.clone(),
+        );
+        let body = cloud.body(&req).expect("the body builds");
+        assert!(
+            body.get("return_progress").is_none(),
+            "a metered door is not asked for a llama.cpp field: {body:#?}"
+        );
+        assert!(!MessagesBackend::progress_on_the_stream(&cloud));
+
+        let self_hosted =
+            OpenAiProvider::new(&crate::presets::DEEPSEEK, Some("deepseek-flash"), creds)
+                .with_self_hosted(true);
+        let body = self_hosted.body(&req).expect("the body builds");
+        assert_eq!(
+            body["return_progress"], true,
+            "a server on this box puts the prefill on the stream: {body:#?}"
+        );
+        assert!(
+            MessagesBackend::progress_on_the_stream(&self_hosted),
+            "and the daemon must not poll an endpoint for it"
+        );
+    }
+
+    /// `llama.cpp`'s `prompt_progress` chunk, verbatim in shape from its own unit test
+    /// (`tools/server/tests/unit/test_chat_completion.py`): a chunk with no text at all, whose
+    /// counters are the prefill bar.
+    #[test]
+    fn a_prompt_progress_chunk_is_a_progress_delta_and_no_text() {
+        let mut acc = Accumulator::default();
+        let deltas = acc.absorb(&json!({
+            "choices": [{"index": 0, "finish_reason": null,
+                         "delta": {"role": "assistant", "content": null}}],
+            "prompt_progress": {"total": 4000, "cache": 100, "processed": 1024, "time_ms": 71},
+        }));
+        assert_eq!(
+            deltas,
+            vec![Delta::Progress {
+                total: 4000,
+                cache: 100,
+                processed: 1024,
+            }]
+        );
+        assert!(acc.text.is_empty(), "the bar is not the answer");
+
+        // The last frame of a prefill is processed == total, which is what takes the bar down.
+        let deltas = acc.absorb(&json!({
+            "choices": [{"index": 0, "finish_reason": null, "delta": {"content": null}}],
+            "prompt_progress": {"total": 4000, "cache": 100, "processed": 4000, "time_ms": 900},
+        }));
+        assert_eq!(
+            deltas,
+            vec![Delta::Progress {
+                total: 4000,
+                cache: 100,
+                processed: 4000,
+            }]
+        );
+        // A chunk that carries both keeps the two apart: the text is the answer, the counters
+        // are the wait.
+        let deltas = acc.absorb(&json!({
+            "choices": [{"index": 0, "delta": {"content": "hi"}}],
+            "prompt_progress": {"total": 4000, "cache": 0, "processed": 4000, "time_ms": 900},
+        }));
+        assert!(deltas.contains(&Delta::Text("hi".into())), "{deltas:?}");
     }
 
     /// A cheap request turns thinking off where the preset can say so, and its cap is a ceiling
