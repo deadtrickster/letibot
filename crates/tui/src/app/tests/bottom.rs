@@ -172,11 +172,6 @@ impl Replay {
             );
         }
     }
-
-    /// The last frame's screen.
-    fn screen(&self) -> &[String] {
-        &self.frames.last().expect("a replay has a frame").screen
-    }
 }
 
 /// A conversation of LANDED rows, long enough that the pane is full and following: a turn whose
