@@ -51,6 +51,9 @@ pub(crate) fn tool_result_row_lines(
     // The payload's first line, kept before the payload is drawn: a document's card names the file
     // the call read, and a row with no display target has only this to name it by.
     let first_line = payload.lines().next().unwrap_or("").to_string();
+    // The payload's text, kept before it is drawn: a markdown card reads the document out of it, and
+    // below this line the name `payload` is the window's rows rather than the text they came from.
+    let payload_text = payload.as_str();
     // The picture itself, where the terminal can draw one (kitty graphics, Unicode placeholders):
     // rows of text the terminal fills with the image the head uploaded under this row's id. PNG only,
     // because the protocol takes it as it is; every other format keeps the line the payload says.
@@ -145,6 +148,12 @@ pub(crate) fn tool_result_row_lines(
         .as_ref()
         .filter(|m| m.is_document())
         .map(|_| crate::ui::transcript::pdf::tool_name(&target, &first_line));
+    // A markdown file this call read: the card is the reading of the payload, and the payload keeps
+    // the text whole. Only a `read` of a name that says markdown, and only when the row carries no
+    // document - a PDF is the document card's, whatever its name says.
+    let md_file = (media.is_none() && name == "read" && !payload_text.is_empty())
+        .then(|| crate::ui::transcript::markdown_card::of_target(&target).map(str::to_string))
+        .flatten();
     // The payload's own window: `payload_view` carries *which* row, because several
     // payloads can be unfolded on one screen and a bare offset would page all of them.
     let window = payload_view
@@ -212,6 +221,20 @@ pub(crate) fn tool_result_row_lines(
             document,
             name,
             at,
+            ctx,
+        ));
+    }
+    // A markdown file this call read: the header and the first lines of it, rendered as the reply
+    // above it is. Under the row's own card and never instead of it - the payload is the text, and
+    // this is the reading of it.
+    if let Some(file) = md_file.as_deref() {
+        let at = rendered.len();
+        rendered.extend(crate::ui::transcript::markdown_card::tool_card(
+            &it.item_id,
+            file,
+            &crate::ui::transcript::markdown_card::body_of(payload_text),
+            at,
+            w,
             ctx,
         ));
     }

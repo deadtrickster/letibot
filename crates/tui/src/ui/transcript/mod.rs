@@ -9,6 +9,7 @@ pub mod item;
 pub mod job_card;
 pub mod line_cards;
 pub mod live;
+pub mod markdown_card;
 pub mod markers;
 pub mod notice_card;
 pub mod offer_card;

@@ -355,6 +355,7 @@ impl App {
                     &ItemCtx {
                         cards: &cards,
                         pdf: &self.pdf,
+                        preview: &self.preview,
                         cfg: &row_cfg,
                         pending: &self.pending_rows,
                         think: if open_run {

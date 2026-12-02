@@ -153,6 +153,9 @@ pub(crate) struct ItemCtx<'a> {
     /// the last draw put each card. The draw READS the cards and RECORDS the geometry, which is why
     /// the record is a `RefCell` - the same bargain `payload_max` makes with a `Cell`.
     pub(crate) pdf: &'a crate::app::pdf::PdfCards,
+    /// The markdown documents in the conversation, and where the last draw put each card: the row's
+    /// payload is the document, so there is nothing to hold but the geometry a click reads.
+    pub(crate) preview: &'a crate::app::preview::Previews,
 }
 
 /// The question the row at `k` answers, when the row before it is the session's question

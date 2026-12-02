@@ -530,6 +530,16 @@ pub struct App {
     /// The documents in the conversation, one page at a time: which page each is on, the pages
     /// rendered so far, and where the last frame drew them. See `app::pdf`.
     pub(crate) pdf: PdfCards,
+    /// The markdown cards the last frame drew, by the row they are on, and where they were drawn:
+    /// what a click on one opens. See `app::preview`.
+    pub(crate) preview: Previews,
+    /// The markdown cards' rows the last frame drew, as `(screen row, index into document_refs)`,
+    /// and the rows those name - the same pair `picture_rows`/`picture_refs` is, and for the same
+    /// reason: the card is drawn from a row, and a click acts on what the frame put there.
+    pub(crate) document_rows: Vec<(usize, usize)>,
+    /// One entry per row of a card, naming the row it belongs to: a card is several rows and every
+    /// one of them is a door to the same document.
+    pub(crate) document_refs: Vec<String>,
     /// The page render in flight. One at a time: a rasterizer runs under the renderer's own time and
     /// memory caps, and two of them against one cache is nothing a reader can see.
     pub(crate) pdf_job: Option<Job>,
@@ -1570,6 +1580,9 @@ impl App {
             pdf: PdfCards::default(),
             pdf_job: None,
             pdf_reader: std::sync::Arc::new(crate::app::pdf::read_page),
+            preview: Previews::default(),
+            document_rows: Vec::new(),
+            document_refs: Vec::new(),
             picture_rows: Vec::new(),
             picture_refs: Vec::new(),
             prompt: None,
@@ -2038,6 +2051,7 @@ mod pictures;
 mod plugin;
 mod pointer;
 mod prefs;
+pub(crate) mod preview;
 /// The one query a list is narrowed by - a `"phrase"`, a `re:` pattern, and the ladder - shared by
 /// the session list, every pane a `/` filter narrows and the model card.
 pub(crate) mod query;
@@ -2084,6 +2098,7 @@ pub(crate) use pick::*;
 pub(crate) use pictures::*;
 pub(crate) use plugin::*;
 pub(crate) use prefs::*;
+pub(crate) use preview::Previews;
 pub(crate) use query::Query;
 pub(crate) use scroll::*;
 pub use session::*;

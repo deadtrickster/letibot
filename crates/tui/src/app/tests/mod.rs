@@ -488,6 +488,7 @@ fn item_rendered(
     let ctx = ItemCtx {
         cards: &Cards::readers_only(),
         pdf: &crate::app::pdf::PdfCards::default(),
+        preview: &crate::app::preview::Previews::default(),
         cfg: &cfg,
         pending: &Default::default(),
         think: Fold::Open,
@@ -1429,6 +1430,7 @@ mod livecall;
 mod markerclick;
 mod markerexpand;
 mod markerorder;
+mod mdpreview;
 mod misc;
 mod model_card;
 mod monitors;

@@ -654,6 +654,10 @@ impl App {
         // nothing left to draw them in.
         self.pdf
             .retain_rows(&held.iter().map(|id| id.to_string()).collect());
+        // And a markdown card's geometry, for the same reason: a row the window let go leaves where
+        // the draw put it with nothing to point at.
+        self.preview
+            .retain_rows(&held.iter().map(|id| id.to_string()).collect());
     }
 
     /// The header's context after a fork: the new base, sized by the daemon. No round has run on it, so

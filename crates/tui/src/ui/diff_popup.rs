@@ -39,6 +39,7 @@ impl App {
                 PopupBody::Notice {
                     text, jobs, answer, ..
                 } => self.notice_popup_layout(text, jobs, answer.as_deref(), inner),
+                PopupBody::Preview { text, .. } => self.preview_popup_layout(text, inner),
                 PopupBody::Picture { id, png, px, .. } => {
                     let laid =
                         self.picture_popup_layout(*id, png, *px, inner, room.saturating_sub(2));
@@ -166,6 +167,22 @@ impl App {
                     "esc closes".to_string(),
                 )
             }
+            // A markdown preview names its file, the way a change does, and says how much of it
+            // this frame holds: the count is the card's own, so the two readings cannot disagree.
+            PopupBody::Preview { path, lines, .. } => (
+                Line::new(vec![
+                    path_span(self.cfg.links.as_deref(), path, Style::of(Role::Strong)),
+                    Span::raw(format!(
+                        " · {lines} line{} · rendered by rano",
+                        if *lines == 1 { "" } else { "s" }
+                    )),
+                ]),
+                if deciding {
+                    "esc closes · pgup/pgdn".to_string()
+                } else {
+                    "esc closes · ↑↓ pgup/pgdn home/end".to_string()
+                },
+            ),
         };
         let keys = Line::new(vec![Span::raw(keys)]);
         let mut out = Vec::with_capacity(room);

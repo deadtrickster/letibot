@@ -740,6 +740,16 @@ impl App {
             .enumerate()
             .map(|(k, (y, _))| (*y, k))
             .collect();
+        // And which of them are a markdown card's rows, for a click to open the document whole
+        // (`app::preview`). The record of where each card was drawn is the drawing side's; this is
+        // the same spans read back, so the row a click lands on is the row the frame drew.
+        let documents = self.document_rows_in(start, end);
+        self.document_refs = documents.iter().map(|(_, id)| id.clone()).collect();
+        self.document_rows = documents
+            .iter()
+            .enumerate()
+            .map(|(k, (y, _))| (*y, k))
+            .collect();
         // And the live pane's own marker - the turn in flight is drawn below the history, so
         // its clauses are read off this frame's rows (`live_marker_rows`).
         let live = self.live_marker_rows(start, &out);
@@ -759,6 +769,7 @@ impl App {
             self.call_rows.retain(|(r, _)| *r != 0);
             self.marker_rows.retain(|m| m.y != 0);
             self.picture_rows.retain(|(r, _)| *r != 0);
+            self.document_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
         }
         // A HELD view is drawn down to the status row: a hold whose rows end above the foot pads ABOVE
@@ -793,6 +804,9 @@ impl App {
                 *r += pad;
             }
             for (r, _) in self.picture_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.document_rows.iter_mut() {
                 *r += pad;
             }
             for (r, _) in self.payload_rows.iter_mut() {
@@ -1116,6 +1130,7 @@ impl App {
                         &ItemCtx {
                             cards: &cards,
                             pdf: &self.pdf,
+                            preview: &self.preview,
                             cfg: &row_cfg,
                             pending: &self.pending_rows,
                             think: if open_run {

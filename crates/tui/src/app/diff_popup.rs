@@ -11,6 +11,11 @@ use super::editor::FileRef;
 use super::*;
 use crate::ui::transcript::job_card::{EndedJob, JobTail, TAIL_BYTES, notice_jobs};
 
+/// The most rows a markdown preview lays out before it says it stopped. A preview is a reading, not
+/// the file: a long document's whole is the payload under the card, and a frame of thirty thousand
+/// rows is one nobody scrolls to the end of anyway.
+pub(crate) const PREVIEW_ROWS: usize = 4000;
+
 /// The popup's state: what it shows, where the reader is in it, and the rows it last laid out
 /// (kept per width and diff shape, because a file is re-diffed only when either changes).
 #[derive(Debug, Clone)]
@@ -73,6 +78,17 @@ pub(crate) enum PopupBody {
         px: (Option<u32>, Option<u32>),
         /// The PNG's own size, for the edge.
         bytes: usize,
+    },
+    /// A markdown file a call read, as rano renders markdown: the whole of what the conversation's
+    /// card could only show the first lines of. The text is the row's own payload, so this is what
+    /// the tool returned and never a second read of the disk.
+    Preview {
+        /// The file the call named, for the top edge - it may be relative to the workspace.
+        path: String,
+        /// The document, whole, as `markdown_card::body_of` read it out of the payload.
+        text: String,
+        /// How many lines it has, for the edge: the card's own count, so the two agree.
+        lines: usize,
     },
 }
 
@@ -622,6 +638,42 @@ impl App {
             rows,
             first: 0,
             note: None,
+        }
+    }
+
+    /// The rows a markdown preview draws: the document whole, through rano's markdown renderer at
+    /// the popup's width - the same engine, options and width rule an assistant reply's body goes
+    /// through. Bounded at [`PREVIEW_ROWS`] with a note rather than silently: a frame nobody can
+    /// scroll to the end of is still a frame that says what it left out.
+    pub(crate) fn preview_popup_layout(&self, text: &str, width: usize) -> Layout {
+        use letibot_ui::text::without_control_lines;
+        let text = without_control_lines(text);
+        let opts = crate::ui::render::md_options(&self.cfg, PREVIEW_ROWS);
+        let mut rows: Vec<Line> = Vec::new();
+        let mut left = None;
+        for block in rano::markdown::lex(&text) {
+            if rows.len() >= PREVIEW_ROWS {
+                left = Some(0);
+                break;
+            }
+            let before = rows.len();
+            rows.extend(rano::markdown::render_bounded(&block, width, &opts));
+            if rows.len() >= PREVIEW_ROWS {
+                left = Some(rows.len() - before);
+            }
+        }
+        if rows.len() > PREVIEW_ROWS {
+            rows.truncate(PREVIEW_ROWS);
+        }
+        let note = left.map(|_| {
+            format!("this preview stops at {PREVIEW_ROWS} rows; the payload on the row has the whole file")
+        });
+        Layout {
+            width,
+            split: self.diff_split,
+            rows,
+            first: 0,
+            note,
         }
     }
 

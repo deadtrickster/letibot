@@ -31,9 +31,11 @@ impl App {
             // The editor's column and its border are there only while the frame drew them: a key
             // earlier in the same read can have closed the pane.
             Target::EditorColumn | Target::EditorBorder => self.editor_col > 0 && self.editor_up(),
-            Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture => {
-                self.drawn() == Drawn::Conversation
-            }
+            Target::Conversation
+            | Target::Notice
+            | Target::NoteCard
+            | Target::Picture
+            | Target::Document => self.drawn() == Drawn::Conversation,
             // A finished child's line is a row of the conversation - the same test, and for
             // the same reason: a key earlier in the same read can have put a pane over it.
             Target::TaskAgent => self.drawn() == Drawn::Conversation,
@@ -286,6 +288,14 @@ impl App {
                 }
                 return ControlFlow::Break(None);
             }
+            // A markdown card opens the document whole: rano's markdown renderer over the
+            // conversation, in the popup Esc closes. The row stays exactly where it was drawn.
+            (Target::Document, Some(k)) => {
+                if let Some(id) = self.document_refs.get(k).cloned() {
+                    self.open_preview(&id);
+                }
+                return ControlFlow::Break(None);
+            }
             // A line of the open window takes the reader there - the act is the offset the
             // arrows and the wheel move, not a second cursor. A row of the window that carries no
             // line (the header, the `… +N lines` seam) is the window's and moves nothing.
@@ -294,7 +304,14 @@ impl App {
                 return ControlFlow::Break(None);
             }
             (Target::PayloadLine, None) => return ControlFlow::Break(None),
-            (Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture, None) => {
+            (
+                Target::Conversation
+                | Target::Notice
+                | Target::NoteCard
+                | Target::Picture
+                | Target::Document,
+                None,
+            ) => {
                 return ControlFlow::Continue(());
             }
             (_, None) => return ControlFlow::Break(None),
@@ -376,6 +393,7 @@ impl App {
             // A window, not an open run - a run is the conversation's own rows and the
             // conversation scrolls under it (see [`App::run_is_open`]).
             Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture
+            | Target::Document
             | Target::TaskAgent
             | Target::PayloadLine
             | Target::LiveCall
@@ -384,6 +402,7 @@ impl App {
                 self.page_payload(up, NOTCH)
             }
             Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture
+            | Target::Document
             | Target::TaskAgent
             // A wheel over a live call's card scrolls the conversation - the card is a row of
             // it, and a notch that stopped dead over one would read as a frozen head.

@@ -110,6 +110,9 @@ pub(crate) enum Target {
     /// over the block the picture was drawn in. A click opens the picture larger, in the popup the
     /// change and the notice open in.
     Picture,
+    /// A markdown card's rows in the conversation (`app::preview`): the header and the excerpt it
+    /// drew. A click opens the document whole, in the popup the change and the picture open in.
+    Document,
     /// One line of the open payload window; a click puts that line at the top of the window
     /// (`App::payload_click`), the same offset the arrows and the wheel move. The header and the
     /// seam are not this target: they are not lines of the payload.
@@ -411,6 +414,20 @@ impl App {
                             h: 1,
                         },
                         target: Target::Picture,
+                        stops: vec![(y, k)],
+                    });
+                }
+                // A markdown card's rows, over the block they were drawn in - one rectangle a row,
+                // like a picture's, because the whole card is the door and not a word in it.
+                for (y, k) in self.document_rows.clone() {
+                    self.hits.push(Hit {
+                        rect: Rect {
+                            x: 0,
+                            y,
+                            w: term_w,
+                            h: 1,
+                        },
+                        target: Target::Document,
                         stops: vec![(y, k)],
                     });
                 }
