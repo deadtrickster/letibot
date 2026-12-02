@@ -1305,9 +1305,9 @@ impl Store {
     /// is at now. One transaction, and the review row's shas move with the merge row that carries
     /// them, so no reader sees a landing whose approval names another head.
     ///
-    /// `false` when the row is not `approved`, or when the head it judged is no longer
-    /// `expect_sha`: somebody else moved it, and this is not the question that was asked.
-    #[allow(clippy::too_many_arguments)]
+    /// `false` when the row is not `approved`, when the head it judged is no longer `expect_sha`,
+    /// or when a landing at `new_head` is already in line: somebody else moved it, and this is not
+    /// the question that was asked.
     pub fn carry_approval(
         &self,
         review_id: &str,
@@ -1315,7 +1315,6 @@ impl Store {
         new_head: &str,
         by: &str,
         why: &str,
-        merge_id: &str,
         now_ms: u64,
     ) -> Result<bool> {
         self.write_tx(|tx| {
@@ -1339,6 +1338,28 @@ impl Store {
             if row.state != ReviewState::Approved || judged != expect_sha {
                 return Ok(false);
             }
+            // A landing at this head already in line is this same carry asked twice (two doors
+            // racing one branch): the first answer stands, rather than two landings carrying one
+            // approval.
+            let already: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM merge_queue
+                  WHERE review_id = ?1 AND approved_sha = ?2
+                    AND state IN ('queued', 'gating', 'blocked')",
+                params![review_id, new_head],
+                |r| r.get(0),
+            )?;
+            if already > 0 {
+                return Ok(false);
+            }
+            // The landing's id is this store's to make, and it cannot collide: a retry inside one
+            // millisecond would otherwise fail the INSERT rather than answer `false`, and a row id
+            // is a thing a person reads back off the pane.
+            let born_before: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM merge_queue WHERE review_id = ?1",
+                params![review_id],
+                |r| r.get(0),
+            )?;
+            let merge_id = format!("m-{review_id}-{now_ms}-{born_before}");
             let n = tx.execute(
                 "UPDATE review_queue SET head_sha = ?2, reviewed_sha = ?2, evidence = ?3,
                  state_ms = ?4, updated_ms = ?4
@@ -1383,7 +1404,7 @@ impl Store {
             record(
                 tx,
                 "merge",
-                merge_id,
+                &merge_id,
                 &row.repository,
                 None,
                 MergeState::Queued.as_str(),

@@ -87,12 +87,32 @@ pub fn newest_landing<'a>(merges: &'a [MergeRow], review_id: &str) -> Option<&'a
         .max_by_key(|m| m.created_ms)
 }
 
-/// An `approved` review row nothing is landing: the state that reads *waiting to land* and has
-/// nothing doing it. It is a person's to clear (`mergequeue::verbs::withdraw_by`), and one a status
-/// must print - the row that started this was invisible everywhere and the operator had no door.
+/// An `approved` review row that nothing is landing and that did NOT land: the state that reads
+/// *waiting to land* with nothing doing it. It is a person's to clear
+/// (`mergequeue::verbs::withdraw_by`), and one a status must print - the row that started this was
+/// invisible everywhere and the operator had no door.
+///
+/// The `approved` state is TERMINAL for the review queue: a row keeps it for ever as the record of
+/// the verdict, and `serve::landed` touches only the landing. So the landing's ending is the whole
+/// of the test: a row whose last landing is `landed` (or `landed_local`, whose own row is parked
+/// and says a person must push it) is a finished success - counting it here made every branch that
+/// ever landed a permanent "approved, and nothing is landing it: its landing `m-x` landed", which
+/// is history, not somebody's business, and grows without bound.
 pub fn stranded(r: &ReviewRow, merges: &[MergeRow]) -> bool {
-    r.state == letibot_tokencore::store::ReviewState::Approved
-        && landing_in_line(merges, &r.id).is_none()
+    if r.state != letibot_tokencore::store::ReviewState::Approved
+        || landing_in_line(merges, &r.id).is_some()
+    {
+        return false;
+    }
+    matches!(
+        newest_landing(merges, &r.id).map(|m| m.state),
+        Some(
+            letibot_tokencore::store::MergeState::Withdrawn
+                | letibot_tokencore::store::MergeState::Failed
+                | letibot_tokencore::store::MergeState::TimedOut
+                | letibot_tokencore::store::MergeState::Conflict
+        )
+    )
 }
 
 pub fn root_session(store: &Store, session: &str) -> String {

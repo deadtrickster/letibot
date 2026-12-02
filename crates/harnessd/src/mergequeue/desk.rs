@@ -2223,4 +2223,85 @@ mod tests {
             "{bounded}"
         );
     }
+
+    /// `approved` is TERMINAL for the review queue: a row keeps it for ever after its branch lands,
+    /// as the record of the verdict (`serve::landed` moves only the landing). So a status that read
+    /// `approved` with no landing in line as *not landing* grew one row per landing that ever
+    /// happened - oldest first, banded with the rows a person must move, and `unserved` said about a
+    /// healthy repository with history. The landing's own ending is what tells the two apart.
+    #[test]
+    fn a_row_that_landed_is_history_and_not_a_row_a_person_has_to_move() {
+        let dir = TempDir::new("desk-landed");
+        let mine = a_repo(&dir.0, "mine", None);
+        let db = dir.0.join("sessions.db");
+        let store = Store::open(&db).unwrap();
+        let now = now_ms();
+        a_review(&store, &mine, "r-landed", "put up by a child", now);
+        assert!(
+            store
+                .approve_review(
+                    "r-landed",
+                    &letibot_tokencore::store::Approval {
+                        expect: ReviewState::Waiting,
+                        expect_owner: None,
+                        reviewed_sha: "ec3cb01e8a6f4d2c9b1a".into(),
+                        by: "reviewer:sub-1".into(),
+                        reasons: vec!["fine".into()],
+                        files: vec![],
+                        commands: vec![],
+                        why: "accepted".into(),
+                        merge_id: "m-landed".into(),
+                    },
+                    now,
+                )
+                .unwrap()
+        );
+        assert!(
+            store
+                .move_merge(
+                    "m-landed",
+                    MergeState::Queued,
+                    MergeState::Landed,
+                    &letibot_tokencore::store::Move::new("queue", "landed on `main`"),
+                    now,
+                )
+                .unwrap()
+        );
+        // The review row is still `approved` - that is the state and the reason for this test.
+        assert_eq!(
+            store.review_row("r-landed").unwrap().unwrap().state,
+            ReviewState::Approved
+        );
+
+        let said = status(&store, Some(&mine)).unwrap();
+        assert!(
+            !said.contains("r-landed"),
+            "a row that landed is history, not a row to move: {said}"
+        );
+        assert!(!said.contains("approved, not landing"), "{said}");
+        assert!(
+            said.contains("review queue: 0 rows open or parked"),
+            "{said}"
+        );
+
+        // The bounded default counts the day's success on both queues instead of inventing a row.
+        let bounded = a_desk(&db, &dir.0.join("mine"))
+            .status(false, None)
+            .unwrap();
+        assert!(
+            bounded.contains("review queue: 1 approved today"),
+            "{bounded}"
+        );
+        assert!(bounded.contains("merge queue: 1 landed today"), "{bounded}");
+        assert!(!bounded.contains("not landing"), "{bounded}");
+
+        // And a repository whose only rows are its history is not `unserved`.
+        let all = a_desk(&db, &dir.0.join("mine")).status(true, None).unwrap();
+        let line = all
+            .lines()
+            .find(|l| l.starts_with("mine  "))
+            .unwrap_or_else(|| panic!("{all}"));
+        assert_eq!(line, "mine  no target · 0 open", "{all}");
+        assert!(!all.contains("unserved"), "{all}");
+    }
 }

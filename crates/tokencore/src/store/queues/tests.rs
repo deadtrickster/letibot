@@ -446,16 +446,8 @@ fn an_approval_carries_to_a_rebased_head_and_a_move_back_ends_the_landing() {
     // The head it remembers is the only one it carries, and a row that is not approved is not
     // this door's business at all - a second writer must not move a row another door moved.
     assert!(
-        !s.carry_approval(
-            "r1",
-            "somebody-else",
-            "head2",
-            "op",
-            "carried",
-            "m-r1-2",
-            12
-        )
-        .unwrap()
+        !s.carry_approval("r1", "somebody-else", "head2", "op", "carried", 12)
+            .unwrap()
     );
     assert!(
         !s.review_again("nobody", "head2", "op", "moved", 12)
@@ -464,29 +456,38 @@ fn an_approval_carries_to_a_rebased_head_and_a_move_back_ends_the_landing() {
     assert_eq!(s.merge_rows(Some("/repo")).unwrap().len(), 1);
 
     assert!(
-        s.carry_approval(
-            "r1",
-            "head1",
-            "head2",
-            "op",
-            "carried to the rebase",
-            "m-r1-2",
-            13
-        )
-        .unwrap()
+        s.carry_approval("r1", "head1", "head2", "op", "carried to the rebase", 13)
+            .unwrap()
     );
     let r = s.review_row("r1").unwrap().unwrap();
     assert_eq!(r.state, ReviewState::Approved, "the verdict stands");
     assert_eq!(r.head_sha, "head2");
     assert_eq!(r.reviewed_sha.as_deref(), Some("head2"));
-    let fresh = s.merge_row("m-r1-2").unwrap().unwrap();
-    assert_eq!(fresh.state, MergeState::Queued);
+    let landings = s.merge_rows(Some("/repo")).unwrap();
     assert_eq!(
-        fresh.approved_sha, "head2",
-        "the landing is bound to the new head"
+        landings.len(),
+        2,
+        "the born one beside `m-r1`: {landings:?}"
     );
+    let fresh = landings
+        .iter()
+        .find(|m| m.approved_sha == "head2")
+        .unwrap_or_else(|| panic!("a landing at the new head: {landings:?}"));
+    assert_eq!(fresh.state, MergeState::Queued);
     assert_eq!(fresh.review_id, "r1");
     assert_eq!(fresh.approved_by, "op");
+    // The id is the store's own, and one landing is one id - the row this test then reads back.
+    let born_id = fresh.id.clone();
+    assert!(born_id.starts_with("m-r1-"), "{born_id}");
+    assert_ne!(born_id, "m-r1");
+
+    // The same carry asked a second time (two doors on one branch, or a retry inside a
+    // millisecond) is `false` rather than a second landing at the head already in line.
+    assert!(
+        !s.carry_approval("r1", "head2", "head2", "op", "carried again", 13)
+            .unwrap()
+    );
+    assert_eq!(s.merge_rows(Some("/repo")).unwrap().len(), 2);
 
     // A commit nobody judged: the row waits again at the new head, and the landing it had in line
     // ends `moved` in the same transaction - the branch is in one queue at every instant.
@@ -495,14 +496,14 @@ fn an_approval_carries_to_a_rebased_head_and_a_move_back_ends_the_landing() {
             .unwrap()
     );
     assert_eq!(
-        s.merge_row("m-r1-2").unwrap().unwrap().state,
+        s.merge_row(&born_id).unwrap().unwrap().state,
         MergeState::Moved
     );
     let r = s.review_row("r1").unwrap().unwrap();
     assert_eq!(r.state, ReviewState::Waiting);
     assert_eq!(r.head_sha, "head3");
     assert!(r.reviewed_sha.is_none() && r.verdict.is_none() && r.verdict_by.is_none());
-    let last = s.transitions("merge", "m-r1-2").unwrap();
+    let last = s.transitions("merge", &born_id).unwrap();
     assert_eq!(last.last().unwrap().to_state, "moved");
 }
 

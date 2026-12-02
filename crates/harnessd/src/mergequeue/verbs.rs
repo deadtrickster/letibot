@@ -361,11 +361,27 @@ pub fn restart_by(
                 ));
             }
             if !held && r.state == ReviewState::Approved {
-                return Err(format!(
-                    "`{}` is `approved`, not parked: `rm {}` takes it out of the queue and leaves \
-                     the branch where it is",
-                    r.id, r.id
-                ));
+                // Which door takes it depends on where the approval is: an `rm` of the review row
+                // refuses while a landing holds the branch, so naming it blindly sent the person
+                // into a second refusal.
+                let merges = store
+                    .merge_rows(Some(&r.repository))
+                    .map_err(|e| e.to_string())?;
+                return Err(match super::landing_in_line(&merges, &r.id) {
+                    Some(m) => format!(
+                        "`{}` is `approved`, not parked, and `{}` is landing it ({}): that is the \
+                         row to move - `rm {}` takes the landing out of line",
+                        r.id,
+                        m.id,
+                        m.state.as_str(),
+                        m.id
+                    ),
+                    None => format!(
+                        "`{}` is `approved`, not parked: `rm {}` takes it out of the queue and \
+                         leaves the branch where it is",
+                        r.id, r.id
+                    ),
+                });
             }
             if !held
                 && !matches!(
@@ -1697,9 +1713,15 @@ mod tests {
                 && refused.contains("`rm m-stranded`"),
             "{refused}"
         );
-        // An `approved` row is not *parked*: `restart` names the door that clears it.
+        // An `approved` row is not *parked*, and `restart` names the row that IS the thing to
+        // move: the landing, while one is in line.
         let why = restart(&store, "r-stranded", "s-1", &|_| {}).unwrap_err();
-        assert!(why.contains("`rm r-stranded`"), "{why}");
+        assert!(
+            why.contains("`m-stranded` is landing it")
+                && why.contains("`rm m-stranded`")
+                && !why.contains("`rm r-stranded`"),
+            "{why}"
+        );
 
         // The author withdrew the landing, the branch did not move, and the row is stranded.
         assert!(
@@ -1713,6 +1735,10 @@ mod tests {
                 )
                 .unwrap()
         );
+        // Now nothing is landing it, so the row itself is the door's: `restart` says so and `rm`
+        // takes it out.
+        let why = restart(&store, "r-stranded", "s-1", &|_| {}).unwrap_err();
+        assert!(why.contains("`rm r-stranded`"), "{why}");
         let said = remove(&store, "r-stranded", "s-1", &|_| {}).unwrap();
         assert!(said.contains("withdrawn from the review queue"), "{said}");
         assert_eq!(state(&store, "r-stranded"), ReviewState::Withdrawn);

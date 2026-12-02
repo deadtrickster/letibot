@@ -167,13 +167,12 @@ pub fn enqueue_branch(
             ));
         }
         if same {
-            let merge_id = format!("m-{}-{now}", r.id);
             let why = format!(
                 "the approval of `{branch}` carried to {head}: it is a rebase of the change judged \
                  at {judged}, so the verdict stands and this head goes straight to landing"
             );
             let carried = store
-                .carry_approval(&r.id, &judged, &head, session, &why, &merge_id, now)
+                .carry_approval(&r.id, &judged, &head, session, &why, now)
                 .map_err(|e| format!("the approval could not be carried: {e}"))?;
             if !carried {
                 return Err(format!("`{}` moved while you asked; look again", r.id));
