@@ -170,6 +170,19 @@ impl App {
         {
             self.hist_lines[at] = original;
         }
+        // Last frame's foot marker is last frame's: the walk below finds this frame's, and the pane's
+        // count is added after it.
+        self.foot_marker = None;
+        // Does this frame keep a ROW for the run marker - the air the reply ends with? The rung that
+        // hides the working, a reply streaming into the pane (whose trailing air IS that row), and a
+        // reader on the tail. Nowhere else: a marker with no reply to stand under has no row to take,
+        // and the walk draws it as a line of its own as it always has. ONE answer, read by the walk
+        // (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
+        self.marker_row = self.visibility.hides_the_working()
+            && self.hist_ceiling.is_none()
+            && self.items_below == 0
+            && !superseded
+            && self.turn.as_ref().is_some_and(|t| !t.text.is_empty());
         self.walk_history(
             &cfg,
             think,
@@ -261,6 +274,78 @@ impl App {
                 }
             }
         }
+
+        // The walk's foot marker, repainted from the run it stands for. The walk does not draw it as a
+        // line (`foot_run`, above), and it cannot be remembered as a painted string either: the walk is
+        // incremental, so a frame that appends a row BELOW the run - a reply's row announced, which draws
+        // nothing - never walks the run again, and the marker blinked out on the next frame.
+        if let Some(start) = self.foot_run {
+            let at_the_foot = self.marker_row;
+            let still = at_the_foot
+                .then(|| unseen_run_at(&runs, live, start))
+                .flatten()
+                .filter(|(s0, e0)| *s0 == start && *e0 == self.items.len());
+            match still {
+                Some((s0, e0)) => {
+                    let live_here =
+                        facts.run == Some(s0) && run_carries_live(&self.items, &turn_rows, s0, e0);
+                    self.foot_marker = Some(
+                        hidden_run_marker(
+                            &self.items,
+                            s0,
+                            e0,
+                            self.visibility,
+                            &self.cfg,
+                            facts.run == Some(s0),
+                            facts,
+                            live_here,
+                            think,
+                        )
+                        .painted(&self.cfg),
+                    );
+                }
+                None => {
+                    // Not the foot's any more, or not a run at all. The walk draws it where it belongs
+                    // on the next frame, and this says so rather than leaving a line behind.
+                    self.foot_run = None;
+                    if start < self.items.len() {
+                        let from = self.round_head(start);
+                        self.invalidate_history_from(from);
+                    }
+                }
+            }
+        }
+
+        // The frame owes a run marker at its foot when no run of rows has carried the work in
+        // flight: the pane's own count. One row, one door - the walk's marker (`foot_marker`, set
+        // above) or this one - and `window::body_window` draws whichever the frame has.
+        let pane_foot = !superseded
+            && self.visibility.hides_the_working()
+            && live.work() > 0
+            && !live_joins
+            && !walk_carried_live
+            && self.hist_ceiling.is_none()
+            && self.items_below == 0;
+        if pane_foot && self.foot_marker.is_none() {
+            self.foot_marker = Some(
+                Marker::new(
+                    live.calls,
+                    live.think_lines,
+                    // No events: this marker stands for work with no row yet, and an event is
+                    // a row the rung DID hide. See [`COUNT_RUNGS`].
+                    0,
+                    true,
+                    marker_carries_live(live),
+                    marker_room(self.cfg.width),
+                )
+                .painted(&self.cfg),
+            );
+        }
+        // The reply's air is the marker's row, and the MARGIN is the blank under it. While a reply is
+        // streaming at the rung that hides the working, the frame keeps BOTH - so the marker appearing,
+        // counting or going moves nothing, and the transcript still ends on `room - 2` with its blank
+        // on `room - 1` in every state. See the trim below and [`App::foot_marker`].
+        let reserve = self.marker_row;
 
         // Scrolling up back-fills: a belt to `scroll_up`'s braces, catching anything that moved the scroll
         // without a key - a click, a restore, a test setting `scroll` directly. It asks for a screen beyond
@@ -461,12 +546,28 @@ impl App {
                 raw,
                 now_ms,
                 self.diff_split,
-                live,
                 vis,
                 superseded,
-                live_joins,
-                walk_carried_live,
                 lifted,
+                self.foot_marker.is_some(),
+            );
+        }
+
+        // And the marker itself, in the row the reply ends with: the pane's own trailing air, the frame's
+        // air under the history, or - for a frame with nothing above it at all - a line of its own
+        // ([`count_at_the_foot`]). Drawing it here rather than in either source is what makes ONE row
+        // of it: the walk's marker for a run of hidden rows and the pane's count are the same thing to
+        // the frame, and the row is reserved for whichever arrives.
+        if let Some(painted) = self.foot_marker.take() {
+            if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
+                eprintln!("MARKER foot draws: {painted}");
+            }
+            count_at_the_foot(
+                &mut segs,
+                painted,
+                cfg.width,
+                activity_indent(cfg.width),
+                true,
             );
         }
 
@@ -534,12 +635,22 @@ impl App {
         // keeps another between itself and the live pane; counted, they were a band that grew with
         // whatever drew last, and 547d7025e trimmed the band away and took the margin with it. Keep
         // ONE, drop the rest - in every state, so the transcript's last row is always `room - 2`.
+        //
+        // The one exception is the run marker's row: the air a reply ends with IS that row
+        // (`App::foot_marker`), so at the rung that hides the working and while a reply streams, the
+        // frame keeps the row AND the margin under it - the marker fills a row the frame already had,
+        // and the row above it does not move when the marker appears or goes.
         let mut total: usize = segs.iter().map(Seg::len).sum();
         let drawn = total;
+        let mut blanks = 0usize;
         while total > 0 && line_at_seg(&segs, total - 1).trim().is_empty() {
             total -= 1;
+            blanks += 1;
         }
-        if total > 0 && total < drawn {
+        if reserve {
+            // The marker's row, when it is a blank in this frame, and the margin under it.
+            total += usize::from(blanks > 0) + 1;
+        } else if total > 0 && total < drawn {
             total += 1;
         }
         self.body_len = total;
@@ -1088,6 +1199,18 @@ impl App {
                         // [`RowClass::Speech`] and the joined line still fits the frame. Otherwise it stands alone,
                         // which is the honest degradation.
                         let painted = marker.painted(cfg);
+                        // Is this run the conversation's FOOT - nothing drawn under it, at the rung that
+                        // hides the working? Then its marker's row is the air the reply ends with, which
+                        // the frame keeps whether or not the marker is drawn (`App::foot_marker`), and no
+                        // line is written here: a line is a line the frame did not have, and it moved every
+                        // row above it - the operator's `[ ]` block lifted by a tool call.
+                        let at_the_foot = self.marker_row
+                            && end == items.len()
+                            && hist_ceiling.is_none()
+                            && self.items_below == 0;
+                        if at_the_foot {
+                            self.foot_run = Some(start);
+                        }
                         let joined = if joinable && *hist_class == Some(RowClass::Speech) {
                             hist_lines
                                 .iter()
@@ -1109,6 +1232,9 @@ impl App {
                         };
                         match joined {
                             Some(line) => {
+                                // Glued to the sentence it continues, which is a line the row already
+                                // has: the foot owes nothing of its own for this run.
+                                self.foot_run = None;
                                 let at = hist_lines
                                     .iter()
                                     .rposition(|l| !l.trim().is_empty())
@@ -1126,16 +1252,22 @@ impl App {
                                 )
                             }
                             None => {
-                                let mut rows = vec![painted];
-                                rows.extend(body);
-                                (
-                                    if open_run {
-                                        body_class
-                                    } else {
-                                        RowClass::Activity
-                                    },
-                                    rows,
-                                )
+                                if at_the_foot {
+                                    (body_class, body)
+                                } else {
+                                    // A line of its own: it is not the foot's, so the foot stops owing it.
+                                    self.foot_run = None;
+                                    let mut rows = vec![painted];
+                                    rows.extend(body);
+                                    (
+                                        if open_run {
+                                            body_class
+                                        } else {
+                                            RowClass::Activity
+                                        },
+                                        rows,
+                                    )
+                                }
                             }
                         }
                     }

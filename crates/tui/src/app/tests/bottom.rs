@@ -802,7 +802,9 @@ fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
 
 /// The rung's count in the ordinary case - a reply under it - is drawn in the row the reply's air
 /// already holds, so a run that starts work costs the frame no line. RESERVED, this source's
-/// choice: the marker appears with the first call and goes when that call's row lands.
+/// choice: the air row is the marker's whether or not the marker is drawn (`App::foot_marker`), and
+/// the MARGIN is the blank under it - so the marker appearing, counting or going moves nothing, and
+/// the transcript still ends on the row above the margin.
 #[test]
 fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
     let mut a = conversation();
@@ -1009,4 +1011,219 @@ fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_cost() {
         mark(&a, &landed).pane,
         landed.join("\n")
     );
+}
+
+/// The glass row of the STATUS ROW: the one directly above the composer's top edge. The foot's own
+/// layout is read against it, so a test can say where the conversation ends without counting the
+/// header and the composer.
+fn status_row(screen: &[String]) -> Option<usize> {
+    screen
+        .iter()
+        .position(|r| r.trim_start().starts_with('╭'))
+        .map(|edge| edge.saturating_sub(1))
+}
+
+/// The glass row the frame drew `needle` on.
+fn row_with(screen: &[String], needle: &str) -> Option<usize> {
+    screen.iter().position(|r| r.contains(needle))
+}
+
+/// The foot's own three rows, as the layout fixes them: the transcript's last row on `status - 2` -
+/// the run marker's row, drawn or not - the one margin blank on `status - 1`, and nothing under it.
+fn at_the_foot(f: &Frame, marker: usize, what: &str) {
+    let status = status_row(&f.screen)
+        .unwrap_or_else(|| panic!("{what}: no composer\n{}", f.screen.join("\n")));
+    assert_eq!(
+        marker + 2,
+        status,
+        "{what}: the marker is not the transcript's last row, two above the status row:\n{}",
+        f.screen.join("\n")
+    );
+    assert!(
+        f.screen[status - 1].trim().is_empty(),
+        "{what}: the margin under the marker is gone:\n{}",
+        f.screen.join("\n")
+    );
+}
+
+/// The operator's own sequence, on the rung that hides the working: a reply with thinking, then the
+/// first tool call. The count at the foot of a reply is drawn in the AIR THE REPLY ENDS WITH, and
+/// that row is the marker's whether or not a marker is drawn - so the pane's count and the walk's
+/// marker are one row, and a hidden row landing costs nothing.
+///
+/// At the base the walk drew its marker as a line of its own behind a separator, on the frame the
+/// run's first hidden row landed: the `[ ]` block lifted, the reply moved down with it and the frame
+/// grew two lines. That frame is `its thought is announced`, and it draws nothing at all.
+#[test]
+fn a_run_marker_is_drawn_in_the_row_the_reply_ends_with() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    r.apply(
+        "it thinks",
+        testing::reasoning("t1", "check the caller before the callee"),
+    );
+    r.apply("its reply", text("t1", "I will check the ledger."));
+    r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    // The pane's own count, in the air the reply ends with: the transcript's last row, with the one
+    // margin under it.
+    let pane = r.frames.len() - 1;
+    let marker = row_with(&r.frames[pane].screen, "tool call")
+        .unwrap_or_else(|| panic!("no count:\n{}", r.frames[pane].screen.join("\n")));
+    at_the_foot(&r.frames[pane], marker, "the pane's count");
+    // The round's thought lands. It is HIDDEN at this rung, so it draws no line - and the run's
+    // marker is the WALK's now, drawn in the row the count already had.
+    let thought = r.apply(
+        "its thought is announced",
+        testing::appended("k1", "reasoning"),
+    );
+    assert_eq!(
+        r.at(thought),
+        r.at(pane),
+        "a hidden row moved the conversation:\n{} \n---\n{}",
+        r.frames[pane].screen.join("\n"),
+        r.frames[thought].screen.join("\n")
+    );
+    assert_eq!(
+        row_with(&r.frames[thought].screen, "tool call"),
+        Some(marker),
+        "the marker left the row it was drawn in:\n{}",
+        r.frames[thought].screen.join("\n")
+    );
+    let body = r.apply(
+        "its thought's body",
+        SessionEvent::TranscriptContent {
+            item_id: "k1".into(),
+            item: Box::new(TranscriptItem::Reasoning {
+                text: "check the caller before the callee".into(),
+                field: letibot_transcript::ReasoningField::ReasoningContent,
+                truncated: false,
+            }),
+        },
+    );
+    assert_eq!(
+        r.at(body),
+        r.at(pane),
+        "the body of a hidden row moved the conversation"
+    );
+    at_the_foot(&r.frames[body], marker, "the walk's marker");
+    r.check();
+}
+
+/// A number is not a line: the marker's count moving from one call to two changes what the row says
+/// and nothing about the frame.
+#[test]
+fn the_run_markers_count_changing_moves_nothing() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    r.apply("its reply", text("t1", "I will check the ledger."));
+    r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    let one = r.frames.len() - 1;
+    let marker = row_with(&r.frames[one].screen, "1 tool call")
+        .unwrap_or_else(|| panic!("no count:\n{}", r.frames[one].screen.join("\n")));
+    let two = r.apply(
+        "c2 proposed",
+        testing::proposed_on("t1", "c2", "bash", "cargo test"),
+    );
+    let screen = &r.frames[two].screen;
+    assert!(
+        screen.iter().any(|r| r.contains("2 tool calls")),
+        "the count did not grow:\n{}",
+        screen.join("\n")
+    );
+    assert_eq!(
+        r.at(two),
+        r.at(one),
+        "the count moved the conversation:\n{}",
+        screen.join("\n")
+    );
+    assert_eq!(
+        row_with(screen, "2 tool calls"),
+        Some(marker),
+        "the count moved its own row:\n{}",
+        screen.join("\n")
+    );
+    at_the_foot(&r.frames[two], marker, "the marker's count");
+    r.check();
+}
+
+/// The whole of the operator's turn, to its end: the marker's row is the transcript's last row and
+/// the margin is the blank under it in EVERY frame - drawn by the pane at first, then by the walk,
+/// then glued to the reply's own row as its row lands, then gone with the work. Whatever the marker
+/// does, the two rows stay where they are.
+#[test]
+fn the_run_markers_row_stays_at_the_foot_through_the_whole_turn() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    r.apply(
+        "it thinks",
+        testing::reasoning("t1", "check the caller before the callee"),
+    );
+    r.apply("its reply", text("t1", "I will check the ledger."));
+    r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    let from = r.frames.len() - 1;
+    r.apply(
+        "its thought is announced",
+        testing::appended("k1", "reasoning"),
+    );
+    r.apply(
+        "its thought's body",
+        SessionEvent::TranscriptContent {
+            item_id: "k1".into(),
+            item: Box::new(TranscriptItem::Reasoning {
+                text: "check the caller before the callee".into(),
+                field: letibot_transcript::ReasoningField::ReasoningContent,
+                truncated: false,
+            }),
+        },
+    );
+    r.apply("the row is announced", testing::appended("a1", "assistant"));
+    r.apply(
+        "the row's body",
+        SessionEvent::TranscriptContent {
+            item_id: "a1".into(),
+            item: Box::new(TranscriptItem::Assistant {
+                text: "I will check the ledger.".into(),
+                tool_calls: Vec::new(),
+                truncated: false,
+            }),
+        },
+    );
+    r.apply("the round ends", testing::turn_finished_round("t1"));
+    r.apply("c1 starts", started("t1", "c1", "read"));
+    result_row(&mut r, "c1's row lands", "r1");
+    r.apply("the turn ends", testing::turn_ended("t1"));
+    // The row the marker is on, frame by frame: it is the transcript's last row every time, and the
+    // margin under it is never taken.
+    for f in &r.frames[from..] {
+        match row_with(&f.screen, "tool call") {
+            Some(marker) => at_the_foot(f, marker, f.step),
+            // The marker has gone - the work it counted is in rows now - and the row it was drawn in
+            // is the frame's own air, still above the margin.
+            None => {
+                let status = status_row(&f.screen).expect("a composer");
+                assert!(
+                    f.screen[status - 1].trim().is_empty(),
+                    "{}: the margin under the marker's row is gone:\n{}",
+                    f.step,
+                    f.screen.join("\n")
+                );
+            }
+        }
+    }
+    r.check();
 }

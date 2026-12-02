@@ -1125,6 +1125,22 @@ pub struct App {
     /// painted into. [`hidden_run_marker`] reads this value and has no other door to now, so a fact
     /// the marker draws is a fact the key holds and the row cannot go stale behind it.
     pub(crate) marker_facts: MarkerFacts,
+    /// The run marker this frame owes at its FOOT, painted: a run of hidden rows reaching the end of
+    /// the transcript (`walk_history` finds it), or the pane's own count of the work in flight. The
+    /// row it is drawn in is the air the reply ends with, which the frame keeps whether or not the
+    /// marker is drawn - so its appearing, its count moving and its going all cost nothing.
+    pub(crate) foot_marker: Option<String>,
+    /// The run whose marker is drawn in the foot row, by its first row: the walk finds it, and the
+    /// frame repaints the marker from it every time because the walk is INCREMENTAL - a frame that
+    /// appends a row below the run does not walk the run again, and a marker that only lived in a line
+    /// the walk drew blinked out on the next frame (measured: the reply's own row announced).
+    pub(crate) foot_run: Option<usize>,
+    /// Does this frame keep a ROW for the run marker - the air the reply ends with? The rung that hides
+    /// the working, a reply streaming into the pane, and a reader on the tail: one answer, computed once
+    /// a frame, read by the walk (`at_the_foot`), by the repaint of the run it hands up, and by the trim
+    /// at the foot. A marker with no reply to stand under has no row to take, and the walk draws it as a
+    /// line of its own as it always has.
+    pub(crate) marker_row: bool,
     /// The model this session is talking to, kept past the end of a turn: the composer's line has
     /// to say what it is talking to while nothing is running, which is most of the time. It
     /// arrives on `Hello` too, so a head with no turn yet has an answer.
@@ -1753,6 +1769,9 @@ impl App {
             repo_rows: Vec::new(),
             live_join: None,
             marker_facts: MarkerFacts::default(),
+            foot_marker: None,
+            foot_run: None,
+            marker_row: false,
             body_len: 0,
             attaching: false,
             fetching: None,

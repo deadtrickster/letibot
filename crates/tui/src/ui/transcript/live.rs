@@ -16,12 +16,12 @@ pub(crate) fn push_turn_pane<'a>(
     raw: bool,
     head_now_ms: u64,
     diff_split: bool,
-    live: LiveWork,
     vis: Visibility,
     superseded: bool,
-    live_joins: bool,
-    walk_carried_live: bool,
     lifted: Option<Show>,
+    // Is a run marker owed at the frame's foot this frame? The drawing of it is the frame's, in
+    // `window::body_window`: one door for the walk's marker and the pane's count alike.
+    foot: bool,
 ) -> Vec<(usize, String)> {
     // Every row of every call card this pane draws, and the call it belongs to - the record a click
     // is answered from (`App::call_rows`). A card is drawn here and nowhere else, so this is the one
@@ -58,10 +58,6 @@ pub(crate) fn push_turn_pane<'a>(
     // What the model THOUGHT is the working, not the conversation: hidden here as it is hidden in
     // the transcript, so the rung does not depend on whether a row has committed yet - and
     // `reasoning` is only the part NO ROW HOLDS, so a landed thought is never drawn twice.
-
-    // The rung's own count of the work in flight (drawn further down, after the reply): without it
-    // the pane showed the narration and then nothing until a result row landed, which is a screen
-    // that says the head has stopped. Only when no run has already carried it.
 
     if !superseded && !reasoning.is_empty() && (!vis.hides_the_working() || show_thinking) {
         // Narrower by the rail and by the step it is set in: getting this wrong makes the block one
@@ -114,9 +110,7 @@ pub(crate) fn push_turn_pane<'a>(
         // Whether the pane will draw anything under the cards. The cards' air is the separator a
         // block owes the block under it, and a card group that IS the pane's last block owes
         // nothing: the blank cost the frame a line, and the row that replaced the card did not.
-        let marker_due =
-            vis.hides_the_working() && live.work() > 0 && !live_joins && !walk_carried_live;
-        let after_cards = !text.is_empty() || (raw && !raw_call.is_empty()) || marker_due;
+        let after_cards = !text.is_empty() || (raw && !raw_call.is_empty()) || foot;
         if !live_calls.is_empty() {
             // A card that is the pane's ONLY block gives up the blank the frame keeps between the
             // history and the pane: it packs against the row above it as the row it will become
@@ -169,31 +163,9 @@ pub(crate) fn push_turn_pane<'a>(
             // only when the turn ends, so the screen grows by a line at the moment the reader looks.
             segs.push(Seg::Owned(vec![String::new()]));
         }
-        // The rung's own count of the work in flight, after the reply it follows.
-        if marker_due {
-            let painted = Marker::new(
-                live.calls,
-                live.think_lines,
-                // No events - see the sibling call above.
-                0,
-                true,
-                marker_carries_live(live),
-                marker_room(cfg.width),
-            )
-            .painted(cfg);
-            if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
-                eprintln!("MARKER pane draws: {painted}");
-            }
-            // Not indented, because this marker and the walk's are the same kind of row: the walk's
-            // is flush with the prose it continues, so this one is flush too. The reasoning block is
-            // indented because it is the model's text under its rail; a count of rows is punctuation.
-            //
-            // And it is drawn in a line that is ALREADY THERE - the pane's trailing air, or the last
-            // line of the history the frame borrows - because the marker appears when a call starts
-            // and goes when its row lands, and a line of its own moved every line above it twice per
-            // call. RESERVED, this source's choice. See [`count_at_the_foot`].
-            count_at_the_foot(segs, painted, cfg.width, ind);
-        }
+        // The rung's own count of the work in flight is NOT drawn here: it is the frame's foot
+        // marker, drawn by `window::body_window` in the row the reply ends with - the same row the
+        // walk's own marker for a run of hidden rows is drawn in. See [`count_at_the_foot`].
         // The call the model is writing right now is NOT a row here: its markup grows by the
         // token, so a row for it moved every row above it and then went away at the proposal.
         // The status row says it instead ([`crate::ui::transcript::call::writing_call_words`]), and
@@ -236,26 +208,53 @@ fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
     lines
 }
 
-/// Draw the run's count in a line the frame ALREADY has, in this order: the pane's own trailing air
-/// (the blank a running decode, the reasoning block or the call cards leave under themselves), the
-/// last line of the history the frame borrows (the walk's own join - a count hugs the sentence it
-/// continues), and only for a pane with nothing above it at all, a line of its own.
+/// Draw the run's count in a line the frame ALREADY has, in this order: the air the reply ends with
+/// (the pane's own trailing blank, or - for a marker the WALK handed up, `frame_air` - the frame's
+/// blank under the history), the last line of the history the frame borrows (the walk's own join - a
+/// count hugs the sentence it continues), and only for a frame with nothing above it at all, a line
+/// of its own.
 ///
-/// This is what makes the count free. The marker appears when a call is proposed and goes when that
-/// call's row lands, and it is drawn under a reply in the ordinary case - but a round whose model
-/// went straight to a tool call has no reply, no reasoning and, on the rung that hides the head's
-/// own rows, no card either. A count that then took a line of its own would move every line above it
-/// twice per call, which is the defect this file is answering, so it takes the line above it.
+/// This is what makes the count free, and it is now the ONE door for both sources of a foot marker -
+/// the walk's marker for a run of hidden rows that reaches the end of the transcript, and the pane's
+/// own count of the work in flight. The marker appears when a call is proposed and goes when that
+/// call's row lands, so a line of its own moved every line above it twice per call, which is the
+/// defect this file is answering; it takes the row above it instead.
 ///
 /// The history is COPIED into the seg rather than written: `hist_lines` is the walk's cache, and a
 /// transient that edited it would be baked into the next frame's buffer.
-fn count_at_the_foot(segs: &mut Vec<Seg<'_>>, painted: String, width: usize, ind: usize) {
+pub(crate) fn count_at_the_foot(
+    segs: &mut Vec<Seg<'_>>,
+    painted: String,
+    width: usize,
+    ind: usize,
+    // May the frame's OWN air be taken - the blank it keeps between the history and the pane? The
+    // walk's marker may (`App::foot_marker`), because the row a run's marker belongs in is that air;
+    // the pane's count may not, and keeps hugging the history's last line as it always has.
+    frame_air: bool,
+) {
+    // The air the reply ends with: the last line of the last seg that HAS one. A trailing empty seg is
+    // not a line - the turn's footer is one (`turn_footer` draws nothing while the turn runs) - so the
+    // search skips it rather than falling through to the join below.
+    let last = segs.iter().rposition(|s| s.len() > 0);
     // The pane's own trailing air, when it has one.
-    if let Some(Seg::Owned(lines)) = segs.last_mut()
+    if let Some(i) = last
+        && let Seg::Owned(lines) = &mut segs[i]
         && let Some(last) = lines.last_mut()
         && last.trim().is_empty()
     {
         *last = painted;
+        return;
+    }
+    // And the frame's own air, under the history, when the marker came from the walk.
+    if let Some(i) = last.filter(|_| frame_air)
+        && let Seg::Borrowed(air) = &segs[i]
+        && air.last().is_some_and(|l| l.trim().is_empty())
+    {
+        let mut copied = air.to_vec();
+        if let Some(last) = copied.last_mut() {
+            *last = painted;
+        }
+        segs[i] = Seg::Owned(copied);
         return;
     }
     // The last line of the history, if the count fits on it - the walk's join, one door earlier.
