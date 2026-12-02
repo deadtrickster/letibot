@@ -97,17 +97,24 @@ for d in /usr/sbin /sbin; do [ -d "$d" ] && RUN_PATH="$RUN_PATH:$d"; done
 # which is also what a real box has — and nothing touches the operator's data directory.
 ROOM_SOCK="$T/room/room.sock"
 mkdir -p "$T/room" "$T/xdgdata"
-# run NAME PROVIDERS_TOML [ARGS...] -- the launcher's combined output for one case.
+# run NAME PROVIDERS_TOML [ARGS...] -- the launcher's combined output for one case. RUN_STUB_PROPS is
+# what the stub `curl` (THE BOX'S LOCAL MODEL section) answers `/props` with; RUN_ENV is extra
+# NAME=VALUE pairs for the cases that set a variable, one a line. A SCALAR on purpose: it is
+# prefixed to the call, and bash does not carry a prefixed ARRAY assignment into a function (it
+# arrives as nothing, measured here), nor will shfmt parse one.
 run() {
-  local toml="$1"
+  local toml="$1" kv
                    shift
   printf '%s' "$toml" > "$T/home/.config/letibot/providers.toml"
+  env_extra=()
+  while IFS= read -r kv; do [ -n "$kv" ] && env_extra+=("$kv"); done <<<"${RUN_ENV:-}"
   (cd "${RUN_WS:-$T/ws}" && env -i PATH="${RUN_PATH_EXTRA:-}$RUN_PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" \
-    LETIBOT_BIN="$T/bin" LETIBOT_ENDPOINT= STUB_ARGV="$T/argv.log" \
+    LETIBOT_BIN="$T/bin" LETIBOT_ENDPOINT= STUB_ARGV="$T/argv.log" STUB_PROPS="${RUN_STUB_PROPS:-}" \
     XDG_DATA_HOME="${RUN_XDG_DATA_HOME:-$T/xdgdata}" XDG_CONFIG_HOME="${RUN_XDG_CONFIG_HOME:-}" \
     LETIBOT_PROVIDERS="${RUN_LETIBOT_PROVIDERS:-}" \
     LETIBOT_ROOM_SOCKET="${ROOM_SOCK_OVERRIDE-$ROOM_SOCK}" ROOM_ARGV="$T/room-argv.log" \
     LETIBOT_SCOPE_RUNTIME_MAX="${LETIBOT_SCOPE_RUNTIME_MAX:-}" \
+    ${env_extra[@]+"${env_extra[@]}"} \
     "$(command -v bash)" "$LAUNCHER" "$@" 2>&1 < /dev/null)
 }
 expect() { # expect NAME OUTPUT PATTERN -- the output must match
@@ -569,6 +576,77 @@ model = "qwen-3.8-flash-next"
 out="$(run "$LOCAL_ONLY" "one question")"
 refuse "a home with nothing serving and no provider is not refused" "$out" "nothing serving"
 expect "  ...and the daemon is started on that home" "$out" "^harnessd .*--endpoint 127.0.0.1:59999"
+
+# THE /props TABLE, AND A MISS THAT NAMES ITS ROWS. The launcher read the server's `model_path`
+# through a `case` with a silent fall-through, so a server serving anything but three known
+# families was bound as the qwen dialect with the flash-next vocabulary -- and every turn on it
+# would come back http 400, because a daemon submits token ids. lab2x1's darwin (darwin.service
+# on 8083, `[model."local.darwin"]` alias `darwin-180b`) was such a server. A server answers
+# through a stub `curl` that prints $STUB_PROPS for `/props` (and answers `/health` when it is
+# set), so these cases need nothing listening, on any box.
+mkdir -p "$T/curlbin"
+cat >"$T/curlbin/curl" <<'STUB'
+#!/usr/bin/env bash
+# The launcher calls it as `curl -sf -m N URL`: the URL is the last argument.
+for url; do :; done
+case "$url" in
+  */props) [ -n "${STUB_PROPS:-}" ] && { printf '%s\n' "$STUB_PROPS"; exit 0; }; exit 22 ;;
+  */health) [ -n "${STUB_PROPS:-}" ] && exit 0; exit 22 ;;
+esac
+exit 22
+STUB
+chmod +x "$T/curlbin/curl"
+CURLB="$T/curlbin:"
+PROPS_DARWIN='{"model_path":"/build/models/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf","model_alias":"darwin-180b"}'
+PROPS_UNKNOWN='{"model_path":"/srv/mystery-7b/mystery-7b-Q4.gguf","model_alias":"mystery-7b"}'
+
+# (c) What the server SAYS wins over the file: the block names flash-next on 59997, the server on it
+# names POCKET-Darwin -- darwin's row: alias darwin-180b, dialect qwen. Its vocab is darwin's own
+# shard 1 under /build/models, which is lab2x1's and not here, so none is passed; the Qwen
+# apparatus variable names another copy of the same tokenizer.
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" run "$LOCAL_HOME_ONLY" "one question")"
+expect "a /props model_path of POCKET-Darwin maps to its row: --model darwin-180b, dialect qwen" "$out" \
+  "^harnessd --dialect qwen --model darwin-180b .*--endpoint 127\.0\.0\.1:59997( |$)"
+refuse "  ...and not to the block's flash-next" "$out" "--model qwen-3\.8-flash-next( |$)"
+refuse "  ...and no vocab is invented for it where its file is not" "$out" "--vocab /build/models"
+: >"$T/qwen-vocab.gguf"
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" RUN_ENV="LETIBOT_VOCAB_GGUF=$T/qwen-vocab.gguf" run "$LOCAL_HOME_ONLY" "one question")"
+expect "  ...and LETIBOT_VOCAB_GGUF names the Qwen tokenizer it is bound with" "$out" "--vocab $T/qwen-vocab\.gguf( |$)"
+
+# A model_path with no row is REFUSED -- by name, with the path and every row the table knows --
+# and only where a daemon is about to be started on it. Read as qwen, that server would get
+# token ids from the wrong tokenizer, and every turn would come back http 400.
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_UNKNOWN" run "$LOCAL_HOME_ONLY" "one question")"
+expect "a /props model_path with no row is refused" "$out" "has no row for"
+expect "  ...naming the path it was given" "$out" "model_path = /srv/mystery-7b/mystery-7b-Q4\.gguf"
+expect "  ...and darwin's row among the ones it knows" "$out" "darwin-180b +dialect qwen +model_path ~ \*pocket-darwin\*"
+expect "  ...and why" "$out" "wrong tokenizer"
+expect "  ...and the way past it" "$out" "LETIBOT_DIALECT, LETIBOT_MODEL and LETIBOT_VOCAB"
+refuse "  ...and nothing is started on it" "$out" "^harnessd "
+# The env vars are the way past it for one run: said by hand, the same server is started on -- the
+# block's own alias by hand, since $LETIBOT_MODEL is also what the home is looked up for.
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_UNKNOWN" RUN_ENV="LETIBOT_MODEL=qwen-3.8-flash-next
+LETIBOT_DIALECT=qwen
+LETIBOT_VOCAB=$T/qwen-vocab.gguf" run "$LOCAL_HOME_ONLY" "one question")"
+expect "  ...and said by hand, the same server is started on" "$out" \
+  "^harnessd --dialect qwen --model qwen-3\.8-flash-next --endpoint 127\.0\.0\.1:59997 .*--vocab $T/qwen-vocab\.gguf( |$)"
+refuse "  ...and not refused" "$out" "has no row for"
+# A status and a stop are not a start: the first names the server as itself (not as the
+# constant's dialect), and neither is refused.
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_UNKNOWN" run "$LOCAL_HOME_ONLY" --status)"
+expect "--status names a server with no row as itself, not as the constant's dialect" "$out" \
+  "^local +127\.0\.0\.1:59997 ok  \(serving /srv/mystery-7b/mystery-7b-Q4\.gguf -- no row"
+expect "  ...and says a start on it would be refused" "$out" "start on it is refused"
+refuse "  ...and is not refused itself" "$out" "Nothing was started"
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_UNKNOWN" run "$LOCAL_HOME_ONLY" --stop)"
+expect "--stop with such a server is not refused either" "$out" "^no daemon for"
+refuse "  ...and says nothing about rows" "$out" "no row for"
+# With a provider answering the turns the local server is the vocabulary only, so an unknown one
+# is not a start on it: said nothing, started.
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_UNKNOWN" run "$LOCAL" "one question")"
+expect "a [default] provider answering the turns: an unknown local server is not refused" "$out" \
+  "^harnessd --dialect qwen --model qwen-3\.8-flash-next .*--endpoint 127\.0\.0\.1:59999( |$)"
+refuse "  ...and nothing is said about rows" "$out" "no row for"
 
 # ---------------------------------------------------------------------------
 # A daemon that is LISTENING but speaks another protocol is refused with the sentence naming the

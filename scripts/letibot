@@ -1294,20 +1294,41 @@ model_home() { # model_home ALIAS — matching blocks, `name<TAB>host:port` each
 # Which model and where it lives: env vars, a --glm/--dense flag or the server's /props pick it,
 # and its providers.toml block gives the address. A wrong vocab or dialect does not fail loudly,
 # so the explicit flags stay for a server still loading. LETIBOT_DIALECT/MODEL/VOCAB win.
+#
+# What the server's /props `model_path` is, as one table both the lookup and its refusal read,
+# one row a line: `glob|dialect|alias|vocab`. The glob is lowercase and the path is lowercased
+# before the match, so a path spells its family any way it likes. The vocab is the file the
+# daemon tokenises with, so it must be the model's OWN tokenizer, shard 1: the two apparatus
+# variables name another copy first, the way `scripts/gate-env.sh` lists them (`LETIBOT_VOCAB_GGUF`
+# is Qwen's and serves every row that tokenizes with Qwen's). Darwin is Flash-Next with retrained
+# attention and keeps Qwen's tokenizer; its own shard 1 is the 10.9 MB file darwin.service loads
+# on lab2x1, which is where that box keeps it.
+MODEL_PATHS="glm-5.3-flash|glm|glm-5.3-flash|${LETIBOT_GLM_GGUF:-$HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf}
+flash-next|qwen|qwen-3.8-flash-next|${LETIBOT_VOCAB_GGUF:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL.gguf}
+qwen3.8-27b|qwen|qwen-3.8-27b|$HOME/models/Qwen3.8-27B-UD-Q6_K_XL.gguf
+pocket-darwin|qwen|darwin-180b|${LETIBOT_VOCAB_GGUF:-/build/models/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf}"
+# $1 = model_path from /props -> its row's "dialect|alias|vocab", else empty. The first row whose
+# glob the path contains wins, so a family name goes before a name it contains.
 model_by_path() {
-  # $1 = model_path from /props -> "dialect|alias|vocab", or empty if unrecognised
-  case "$1" in
-    *glm-5.3-flash* | *GLM-5.3-Flash*)
-      echo "glm|glm-5.3-flash|$HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf"
+  local path glob rest
+  path="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  while IFS='|' read -r glob rest; do
+    [ -n "$glob" ] || continue
+    case "$path" in *"$glob"*)
+      printf '%s\n' "$rest"
+      return 0
       ;;
-    *Flash-Next* | *flash-next*)
-      echo "qwen|qwen-3.8-flash-next|$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf"
-      ;;
-    *Qwen3.8-27B*)
-      echo "qwen|qwen-3.8-27b|$HOME/models/Qwen3.8-27B-UD-Q6_K_XL.gguf"
-      ;;
-    *) echo "" ;;
-  esac
+    esac
+  done <<<"$MODEL_PATHS"
+  return 0
+}
+# Every row, one line each, for a refusal that names what the table knows.
+model_paths_known() {
+  local glob dialect alias vocab
+  while IFS='|' read -r glob dialect alias vocab; do
+    [ -n "$glob" ] || continue
+    printf '  %-18s dialect %-5s model_path ~ *%s*\n' "$alias" "$dialect" "$glob"
+  done <<<"$MODEL_PATHS"
 }
 
 # The starting model: the three env vars, else the Qwen flash default. --glm/--dense
@@ -1610,12 +1631,22 @@ EOF
 
 # Ask the server what it serves (/props). It refines DIALECT/MODEL/VOCAB only when nothing
 # else has spoken; a server naming another model wins for those, and the endpoint stays.
+# A server whose model_path has no row is not read as anything: SERVED_PATH keeps what it said
+# for the refusal where a daemon is about to be started on it ("a server this launcher has no
+# row for", below) -- binding the qwen dialect and vocabulary to weights that are not Qwen's
+# sends token ids from the wrong tokenizer, and every turn would come back http 400.
 DETECTED=""
+SERVED_PATH=""
 if [ -z "${LETIBOT_DIALECT:-}${LETIBOT_MODEL:-}${LETIBOT_VOCAB:-}" ] && [ -z "$MODEL_FLAG" ] && [ -n "$ENDPOINT" ]; then
   # One `curl` and a `sed`, not a `curl` piped into an interpreter: this is on the
-  # path that runs before the screen exists.
-  DETECTED="$(model_by_path "$(curl -sf -m 2 "http://$ENDPOINT/props" 2>/dev/null |
-    sed -n 's/.*"model_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)")"
+  # path that runs before the screen exists. `|| :` keeps a dead server's exit code
+  # (curl fails, pipefail carries it) from aborting under `set -e`: nothing serving
+  # is the daemon's story on the next turn, and the launcher never gates on a model.
+  SERVED_PATH="$(curl -sf -m 2 "http://$ENDPOINT/props" 2>/dev/null |
+    sed -n 's/.*"model_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)" || :
+  if [ -n "$SERVED_PATH" ]; then
+    DETECTED="$(model_by_path "$SERVED_PATH")"
+  fi
 fi
 
 if [ -n "$DETECTED" ]; then
@@ -2949,8 +2980,13 @@ SESSIONS_EOF
     printf 'local    %s ' "$ENDPOINT"
     if curl -sf -m 3 "http://$ENDPOINT/health" >/dev/null 2>&1; then
       # Name what is actually loaded, not what the default says. One port serves
-      # three models by rotation, so "ok" alone answers the wrong question.
-      echo "ok  ($MODEL, dialect $DIALECT)"
+      # three models by rotation, so "ok" alone answers the wrong question. A model_path
+      # with no row is named as itself: the row it would have been read as is not it.
+      if [ -n "$SERVED_PATH" ] && [ -z "$DETECTED" ]; then
+        echo "ok  (serving $SERVED_PATH -- no row in this launcher's MODEL_PATHS, so a start on it is refused)"
+      else
+        echo "ok  ($MODEL, dialect $DIALECT)"
+      fi
     else
       echo "NOT SERVING"
     fi
@@ -3148,6 +3184,23 @@ if [ -z "$ENDPOINT" ] && [ -z "$PROVIDER_SET" ] && [ -z "$(default_provider prov
     echo "Starting anyway: the head asks for a model on the first message."
   } |
     sed 's/^/letibot: /' >&2
+fi
+# The one model fact the launcher DOES refuse on, and only where a daemon is about to be started
+# on the server (a plain start, --continue/--session/--new with none up, a one-shot): the verbs
+# above --status, --stop and an attach to a running daemon never reach here, and theirs are
+# bound already. A server whose /props names a model_path with no row in MODEL_PATHS is not read
+# as Qwen -- that binding sends token ids from the wrong tokenizer, and the check below refuses
+# the same mismatch on a daemon that is already running. The table is printed, so the fix is one
+# row; the env vars are the way past it for one run.
+if [ -n "$SERVED_PATH" ] && [ -z "$DETECTED" ] && [ -z "$PROVIDER_SET" ] && [ -z "$(default_provider provider)" ]; then
+  die "the server at $ENDPOINT is serving a model this launcher has no row for:
+  model_path = $SERVED_PATH
+The rows it knows (a model_path is matched without regard to case):
+$(model_paths_known)
+Nothing was started: binding $MODEL's dialect and vocabulary to those weights would send token
+ids from the wrong tokenizer, and every turn would come back http 400. Say which it is for this
+run -- LETIBOT_DIALECT, LETIBOT_MODEL and LETIBOT_VOCAB, or a --glm/--dense flag -- or add the
+model's row to MODEL_PATHS in scripts/letibot."
 fi
 ENDPOINT_ARGS=()
 [ -z "$ENDPOINT" ] || ENDPOINT_ARGS=(--endpoint "$ENDPOINT")
