@@ -625,19 +625,69 @@ fn a_run_without_structured_output_is_a_failed_review() {
     );
 }
 
-/// A run that dies on its own USAGE LIMIT spends the attempt and is not held. The queue can name
-/// neither the model that refused nor the instant it resets here - a Claude run publishes no reset,
-/// and there is no session row or usage door to ask again - so the attempt is what a person reading
-/// the row has to go on. What the run said is kept, verbatim.
+/// A run that dies on its own USAGE LIMIT is not an attempt: the CLI names the instant in its own
+/// words (`Claude AI usage limit reached|<epoch>`) and `read_stdout` copies them onto the row, so the
+/// review waits to that instant, under a clause of its own (the lift check reads a SESSION's row and
+/// a process has none - `limit_tests::a_claude_wait_holds_until_the_instant_its_run_named` is where
+/// that is pinned).
 #[test]
-fn a_run_that_dies_on_its_own_usage_limit_spends_the_attempt() {
+fn a_run_that_dies_on_its_own_usage_limit_waits_to_the_reset_it_named() {
+    use crate::mergequeue::model_limit;
     let dir = TempDir::new("claude-limit");
+    let (store, _repo, _head) = claimed(&dir);
+    // The provider's instant an hour out, in the spelling the CLI prints: epoch SECONDS after a bar.
+    let reset_s = (now_ms() + 3_600_000) / 1000;
+    let binary = stub(
+        &dir,
+        "claude",
+        &format!(
+            "echo '{{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\
+             \"result\":\"Claude AI usage limit reached|{reset_s}\",\"session_id\":\"cc-3\"}}'\nexit 1"
+        ),
+    );
+    let mut f = Fixture::new(&store, settings_with(&binary, 60), &NoChild);
+    f.until("the wait is written on the row", |s| {
+        model_limit::is_a_claude_wait(&s.review_row(ID).unwrap().unwrap())
+    });
+    let row = f.row();
+    assert_eq!(row.state, ReviewState::Waiting, "{row:?}");
+    assert_eq!(row.attempts, 0, "a limit with a reset spends no attempt");
+    assert!(
+        row.failure
+            .starts_with(model_limit::WAITING_FOR_CLAUDE_LIMIT),
+        "the clause leads the row's own words: {}",
+        row.failure
+    );
+    let held_to = row
+        .deadline_ms
+        .expect("the row is held to the instant the run named");
+    assert!(
+        held_to.abs_diff(reset_s * 1000) < 60_000,
+        "held to its own reset, not to a guess: {held_to} against {}",
+        reset_s * 1000
+    );
+    // The obstacle the clause exists for: the lift check reads the reviewer's SESSION row, and a
+    // Claude reviewer is a process with none - see
+    // `limit_tests::a_claude_wait_holds_until_the_instant_its_run_named`, where the queue's own pass
+    // is what tries to strip it. Here the pool's own facts: the clause, the hold, no attempt.
+    assert!(
+        row.deadline_ms.is_some(),
+        "the row carries the hold the lift check will consult"
+    );
+}
+
+/// The same death with no instant in the words is still an attempt: this queue waits on a clock a
+/// run named, never on one it invented, and the failure keeps the run's own words.
+#[test]
+fn a_run_that_dies_with_no_reset_in_its_words_still_spends_the_attempt() {
+    use crate::mergequeue::model_limit;
+    let dir = TempDir::new("claude-limit-nowords");
     let (store, _repo, _head) = claimed(&dir);
     let binary = stub(
         &dir,
         "claude",
-        "echo '{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\
-         \"result\":\"Claude AI usage limit reached|1764662400\",\"session_id\":\"cc-3\"}'\nexit 1",
+        "echo '{\"type\":\"result\",\"is_error\":true,\"result\":\"the request \
+         failed\",\"session_id\":\"cc-4\"}'\nexit 1",
     );
     let mut f = Fixture::new(&store, settings_with(&binary, 60), &NoChild);
     f.until("the attempt is counted", |s| {
@@ -649,13 +699,13 @@ fn a_run_that_dies_on_its_own_usage_limit_spends_the_attempt() {
         ReviewState::Waiting,
         "one attempt of three: {row:?}"
     );
-    assert_eq!(row.attempts, 1);
-    assert_eq!(
-        row.deadline_ms, None,
-        "no hold: nothing here names a reset to hold it to"
+    assert!(
+        !model_limit::is_a_claude_wait(&row),
+        "no clause without an instant to hold to: {}",
+        row.failure
     );
     assert!(
-        row.failure.contains("usage limit reached"),
+        row.failure.contains("the request failed"),
         "the run's own words are what the row carries: {}",
         row.failure
     );

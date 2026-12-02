@@ -392,6 +392,65 @@ fn a_person_restarts_a_row_waiting_on_a_limit() {
     assert!(e.contains("not parked"), "{e}");
 }
 
+/// A row waiting on a CLAUDE reviewer's limit is held to the instant its own run named, and the
+/// pass that lifts a letibot limit must not strip it: that lift asks the reviewer's session row,
+/// and a `claude-…` handle has none, so it would answer "nothing in force" at once. The hold comes
+/// off when the instant passes, with no attempt spent either way.
+#[test]
+fn a_claude_wait_holds_until_the_instant_its_run_named() {
+    let reset = gate::now_ms() + 3_600_000;
+    let w = World::new("claude-hold", &[Next::Runs], reset);
+    // What `Pool::wait_for_claude_limit` writes when a run dies on its window: the clause of its own,
+    // the handle it names, and the instant as the row's not-before time.
+    let said = notices::claude_limit_wait(
+        &w.row(),
+        &crate::harness::limit::clock_words_from(gate::now_ms(), reset),
+    );
+    assert!(
+        w.store()
+            .move_review(
+                ID,
+                ReviewState::Waiting,
+                ReviewState::Waiting,
+                &Move::new("test", said.clone())
+                    .set("reviewer", "claude-pg-1")
+                    .set("failure", said)
+                    .set("deadline_ms", reset),
+                gate::now_ms(),
+            )
+            .unwrap()
+    );
+    let r = w.row();
+    assert!(model_limit::is_a_claude_wait(&r), "{}", r.failure);
+    assert!(
+        capacity::held_until(&r.failure, r.deadline_ms, gate::now_ms()),
+        "held like any wait that spent no attempt"
+    );
+    // The pass that re-reads every limit wait: this one is left alone, and the row is not claimed.
+    w.queue_pass();
+    let r = w.row();
+    assert_eq!(r.state, ReviewState::Waiting, "{r:?}");
+    assert!(
+        model_limit::is_a_claude_wait(&r),
+        "the session-row lift found nothing and must not strip a process's hold: {}",
+        r.failure
+    );
+    assert_eq!(r.deadline_ms, Some(reset), "its own instant, unchanged");
+    assert_eq!(r.attempts, 0);
+    // Its instant passes: the hold comes off, and the next pass claims the row.
+    w.time_passes();
+    w.queue_pass();
+    let r = w.row();
+    assert!(
+        !model_limit::is_a_claude_wait(&r),
+        "the hold came off at its own instant: {}",
+        r.failure
+    );
+    assert_eq!(r.attempts, 0, "and no attempt was spent waiting for it");
+    w.queue_pass();
+    assert_eq!(w.row().state, ReviewState::Reviewing, "{:?}", w.row());
+}
+
 /// Three reviews the provider refused do not block a branch nobody has looked at: the wait ends no
 /// counted attempt, so the third refusal is the third wait and not a `blocked` row.
 #[test]

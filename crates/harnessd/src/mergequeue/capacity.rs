@@ -192,13 +192,13 @@ pub fn branch_wait(own: Streak, others: &[Streak]) -> BranchWait {
 
 /// Is a waiting row held back by a wait it did not spend an attempt on? - its `failure`
 /// leads with one of the wait clauses ([`WAITING_FOR_SLOT`], [`WAITING_FOR_ROOM`],
-/// [`crate::mergequeue::review::WAITING_FOR_TREE`] or
-/// [`crate::mergequeue::model_limit::WAITING_FOR_LIMIT`]) and its not-before time is still ahead.
+/// [`crate::mergequeue::review::WAITING_FOR_TREE`] or either of
+/// [`crate::mergequeue::model_limit`]'s two limit clauses) and its not-before time is still ahead.
 pub fn held_until(failure: &str, deadline_ms: Option<u64>, now_ms: u64) -> bool {
     (failure.starts_with(WAITING_FOR_SLOT)
         || failure.starts_with(WAITING_FOR_ROOM)
         || failure.starts_with(super::review::WAITING_FOR_TREE)
-        || failure.starts_with(super::model_limit::WAITING_FOR_LIMIT))
+        || super::model_limit::is_a_limit_clause(failure))
         && deadline_ms.is_some_and(|d| d > now_ms)
 }
 

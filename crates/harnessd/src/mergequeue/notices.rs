@@ -861,6 +861,31 @@ pub fn limit_wait(r: &ReviewRow, model: &str, reset: &str) -> String {
     )
 }
 
+/// The `failure` a review waiting on a CLAUDE reviewer's limit carries - its own clause, because
+/// the lift is its own: a process cannot be asked whether the window has opened, so the row is tried
+/// again at the instant its run named and not a pass earlier (`model_limit`).
+pub fn claude_limit_wait(r: &ReviewRow, reset: &str) -> String {
+    format!(
+        "{} for `{}`: its reviewer's usage limit resets at {reset}, and a run that ends on it has \
+         judged nothing. No attempt is counted; the review is claimed again once that instant has \
+         passed.",
+        super::model_limit::WAITING_FOR_CLAUDE_LIMIT,
+        r.branch,
+    )
+}
+
+/// The same wait, as the warning a project reads: no door speaks for a Claude run, so nothing asks
+/// early and the provider's instant is the whole of the answer.
+pub fn claude_reviewer_limited(r: &ReviewRow, reset: &str) -> String {
+    format!(
+        "the review of `{}` (`{}`) is waiting on its Claude reviewer's usage limit, which the run \
+         put at {reset}. It is not blocked and no attempt is counted - nothing about the branch was \
+         judged, and the review is claimed again once that instant has passed. `/queue restart {}` \
+         starts it now.",
+        r.branch, r.id, r.id
+    )
+}
+
 /// The same wait ending: the door said it has room, or the limit the reviewer's own row wrote has
 /// gone. Said on the row, where the wait was said too - a note, not a new state.
 pub fn limit_lifted(r: &ReviewRow, model: Option<&str>) -> String {
@@ -892,8 +917,7 @@ pub fn lifecycle(
     // before this one, so a review that starts out of a limit says the two are ONE story.
     let out_of_a_limit = prev.is_some_and(|p| {
         p.to_state == "waiting"
-            && (p.why.starts_with(super::model_limit::WAITING_FOR_LIMIT)
-                || p.why.contains("usage limit"))
+            && (super::model_limit::is_a_limit_clause(&p.why) || p.why.contains("usage limit"))
     });
     match (queue, t.from_state.as_deref(), t.to_state.as_str()) {
         // The row's birth: the queue took the branch. An author that enqueued it by hand was
@@ -904,7 +928,7 @@ pub fn lifecycle(
         )),
         // The wait, in the queue's own words - which model, until when, and that nothing was
         // judged. It is the transition's `why`, written when the wait was taken.
-        ("review", _, "waiting") if t.why.starts_with(super::model_limit::WAITING_FOR_LIMIT) => {
+        ("review", _, "waiting") if super::model_limit::is_a_limit_clause(&t.why) => {
             Some(format!("the queue, about `{branch}`: {}", t.why))
         }
         ("review", _, "reviewing") if out_of_a_limit => Some(format!(

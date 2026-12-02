@@ -2181,6 +2181,13 @@ impl RepoQueue {
             if !super::model_limit::is_a_limit_wait(r) {
                 continue;
             }
+            // A Claude wait lifts at the instant its run named, and nothing lifts it earlier: the
+            // row below is a SESSION's, and a Claude reviewer is a process with no row to ask and no
+            // door that speaks for it - so `the_limit_it_waits_for` would answer None at once and
+            // un-park a row whose window is still spent.
+            if super::model_limit::is_a_claude_wait(r) && r.deadline_ms.is_some_and(|d| d > now) {
+                continue;
+            }
             // The child's own row answers first: a limit it no longer holds is a lifted limit, and
             // costs no request. Only a limit it still holds is worth asking the door about.
             let waited = super::model_limit::the_limit_it_waits_for(&self.store, r, now);

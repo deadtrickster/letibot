@@ -11,6 +11,12 @@ use letibot_tokencore::store::{ReviewRow, Store};
 /// passes over, and what the pass re-reads to ask the door whether the limit has lifted.
 pub const WAITING_FOR_LIMIT: &str = "waiting for a model limit to lift";
 
+/// The clause a review waiting on a CLAUDE reviewer's limit leads with. It is the same move - no
+/// attempt, held to the provider's instant - behind a different lift: a letibot reviewer's limit is
+/// a fact in its session ROW and a door can be asked about it, and a Claude run is a process with
+/// neither, so [`super::serve`]'s lift check leaves this one to the row's own not-before time.
+pub const WAITING_FOR_CLAUDE_LIMIT: &str = "waiting for its Claude reviewer's usage limit to lift";
+
 /// The longest a row is held before it asks again. A reset a week off is waited out in steps so a
 /// lift the provider never published (a window lifted by hand, a plan changed) is still found, and
 /// each step re-reads the door's own newest reset.
@@ -29,8 +35,14 @@ impl ModelLimit {
     /// How long the row is held from `now_ms` before it is tried again - the provider's reset,
     /// bounded by [`LONGEST_HOLD_MS`].
     pub fn hold_ms(&self, now_ms: u64) -> u64 {
-        self.reset_ms.saturating_sub(now_ms).min(LONGEST_HOLD_MS)
+        bounded_hold(self.reset_ms, now_ms)
     }
+}
+
+/// [`ModelLimit::hold_ms`] for a caller that has the instant and no model to name - a Claude run's
+/// words carry the reset and nothing else.
+pub fn bounded_hold(reset_ms: u64, now_ms: u64) -> u64 {
+    reset_ms.saturating_sub(now_ms).min(LONGEST_HOLD_MS)
 }
 
 /// The limit the reviewer child died under, read off the row IT wrote: the one place a reader can
@@ -44,7 +56,48 @@ pub fn the_reviewers_limit(store: &Store, reviewer: &str, now_ms: u64) -> Option
 /// Is this waiting row held by a model-limit wait? The clause is the whole answer, and it is what
 /// the row carries rather than what a reader has to remember about it.
 pub fn is_a_limit_wait(r: &ReviewRow) -> bool {
-    r.failure.starts_with(WAITING_FOR_LIMIT)
+    is_a_limit_clause(&r.failure)
+}
+
+/// [`is_a_limit_wait`] on the words themselves, for a reader holding a transition's `why`.
+pub fn is_a_limit_clause(why: &str) -> bool {
+    why.starts_with(WAITING_FOR_LIMIT) || why.starts_with(WAITING_FOR_CLAUDE_LIMIT)
+}
+
+/// Is this the wait a PROCESS reviewer leaves - one nothing can be asked about, so its lift is the
+/// instant its own run named and no other reader's question.
+pub fn is_a_claude_wait(r: &ReviewRow) -> bool {
+    r.failure.starts_with(WAITING_FOR_CLAUDE_LIMIT)
+}
+
+/// The instant a Claude run's own words name, Unix millis, or `None` when they name none.
+///
+/// The CLI prints a spent window as `Claude AI usage limit reached|<epoch seconds>` - the number
+/// after the bar IS the reset, and it reaches this reader verbatim because `claude::read_stdout`
+/// copies a failed run's `result` into the queue's failure text. A run that names a wall clock
+/// instead goes through [`letibot_http::reset::from_prose`], the same reader a letibot session's
+/// 429 goes through. An instant already past is not a wait: the window is over, and the run's
+/// death is the attempt.
+pub fn reset_in_run_words(why: &str, now_ms: u64) -> Option<u64> {
+    if why.to_ascii_lowercase().contains("limit reached")
+        && let Some(at) = epoch_after_a_bar(why)
+    {
+        return (at > now_ms).then_some(at);
+    }
+    let at = letibot_http::reset::from_prose(why, now_ms)?;
+    (at > now_ms).then_some(at)
+}
+
+/// `<words>|<epoch seconds>`: nine to twelve digits straight after a bar, which is the CLI's own
+/// spelling and not a number a sentence carries by accident. Seconds, not millis.
+fn epoch_after_a_bar(why: &str) -> Option<u64> {
+    why.split('|').skip(1).find_map(|after| {
+        let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
+        if !(9..=12).contains(&digits.len()) {
+            return None;
+        }
+        digits.parse::<u64>().ok().map(|s| s.saturating_mul(1000))
+    })
 }
 
 /// The limit a waiting row is held by, re-read from the reviewer it names. `None` says the wait is
@@ -206,6 +259,76 @@ mod tests {
             .unwrap();
         r = store.review_row("r-w").unwrap().unwrap();
         assert!(!is_a_limit_wait(&r));
+        assert_eq!(the_limit_it_waits_for(&store, &r, gate::now_ms()), None);
+        drop(store);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A Claude run names its reset in its own words - the CLI's `|<epoch seconds>` form, or a wall
+    /// clock through the reader a letibot 429 already goes through. Words that name no instant, and
+    /// an instant already past, are the run's death and not a wait.
+    #[test]
+    fn a_claude_run_names_its_reset_in_its_own_words() {
+        let now = 1_764_650_000_000; // 2025-12-02, so the CLI's own numbers are still ahead
+        let reset_s = 1_764_660_000u64;
+        let said = format!(
+            "the reviewer `claude-r-1-1` (claude in the tree) ended (exit 1) and the run says it \
+             failed: Claude AI usage limit reached|{reset_s}"
+        );
+        assert_eq!(
+            reset_in_run_words(&said, now),
+            Some(reset_s * 1000),
+            "the number after the bar IS the reset"
+        );
+        let prose = "the run says it failed: your limit will reset at 2025-12-02 12:00:00";
+        let at = reset_in_run_words(prose, now).expect("the clock the prose names");
+        assert!(
+            at > now && at <= now + LONGEST_HOLD_MS,
+            "bounded, and ahead: {at}"
+        );
+        for nothing in [
+            "the run printed no JSON result at all (0 bytes)",
+            "the run says it failed: Claude AI usage limit reached|1700000000",
+            "the run says it failed, and names no bar: 1764660000",
+        ] {
+            assert_eq!(reset_in_run_words(nothing, now), None, "{nothing}");
+        }
+    }
+
+    /// The clause a process reviewer's wait carries is a limit wait to every reader that holds a row
+    /// by one, and `is_a_claude_wait` is what tells the lift check to leave it alone.
+    #[test]
+    fn a_claude_wait_is_a_limit_wait_with_its_own_clause() {
+        let (store, path) = store_with("claude-clause");
+        row(&store, "r-c", "/repo/c");
+        store
+            .move_review(
+                "r-c",
+                letibot_tokencore::store::ReviewState::Waiting,
+                letibot_tokencore::store::ReviewState::Waiting,
+                &letibot_tokencore::store::Move::new("test", "the run's window")
+                    .set("reviewer", "claude-r-c-1")
+                    .set(
+                        "failure",
+                        format!("{WAITING_FOR_CLAUDE_LIMIT}: resets at 21:02:27 UTC"),
+                    )
+                    .set("deadline_ms", gate::now_ms() + 600_000),
+                gate::now_ms(),
+            )
+            .unwrap();
+        let r = store.review_row("r-c").unwrap().unwrap();
+        assert!(
+            is_a_limit_wait(&r),
+            "held like any limit wait: {}",
+            r.failure
+        );
+        assert!(is_a_claude_wait(&r));
+        assert!(is_a_limit_clause(&r.failure));
+        assert!(
+            super::super::capacity::held_until(&r.failure, r.deadline_ms, gate::now_ms()),
+            "and the claim path leaves it alone until its instant"
+        );
+        // There is no session row behind `claude-r-c-1`, which is exactly why the clause is its own.
         assert_eq!(the_limit_it_waits_for(&store, &r, gate::now_ms()), None);
         drop(store);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

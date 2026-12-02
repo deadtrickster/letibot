@@ -204,7 +204,7 @@ impl Pool<'_> {
             if t.to_state == "waiting" && from == "reviewing" {
                 if !t.why.starts_with(capacity::WAITING_FOR_SLOT)
                     && !t.why.starts_with(WAITING_FOR_TREE)
-                    && !t.why.starts_with(model_limit::WAITING_FOR_LIMIT)
+                    && !model_limit::is_a_limit_clause(&t.why)
                 {
                     earlier.push(t.why.clone());
                 }
@@ -377,6 +377,35 @@ impl Pool<'_> {
                 &r.repository,
                 "queue_reviewer_limited",
                 notices::reviewer_limited(r, &limit.model, &reset),
+            );
+        }
+        Ok(ok)
+    }
+
+    /// The same wait for a reviewer that is a PROCESS: its run named the reset and nothing else, so
+    /// the row is held to that instant and no pass asks anything earlier - see
+    /// [`model_limit::WAITING_FOR_CLAUDE_LIMIT`] and the lift check in [`super::serve`].
+    fn wait_for_claude_limit(&self, r: &ReviewRow, reset_ms: u64) -> Result<bool, StoreError> {
+        let now = now_ms();
+        let reset = crate::harness::limit::clock_words_from(now, reset_ms);
+        let said = notices::claude_limit_wait(r, &reset);
+        let ok = self.mv(
+            r,
+            ReviewState::Waiting,
+            Move::new(self.me, said.clone())
+                .owned_by(self.me)
+                .set("owner", "")
+                .set("failure", said)
+                .set(
+                    "deadline_ms",
+                    now + model_limit::bounded_hold(reset_ms, now),
+                ),
+        )?;
+        if ok {
+            self.raise(
+                &r.repository,
+                "queue_reviewer_limited",
+                notices::claude_reviewer_limited(r, &reset),
             );
         }
         Ok(ok)
@@ -621,19 +650,23 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
                 }
                 // A run that ended without `structured_output`, and a run the queue ended at its
                 // time limit: neither judged anything, and both are one attempt spent. A limit of
-                // the run's own MODEL is one too, on purpose: a letibot reviewer's limit is a WAIT
-                // because its session ROW names the model and the reset and is asked again on every
-                // pass (`model_limit`), while a Claude run is a process this daemon knows as an exit
-                // status and a clipped stderr - no reset instant, no row, no endpoint - so a hold
-                // here could only be a guess nothing could lift early. Pinned by
-                // `a_run_that_dies_on_its_own_usage_limit_spends_the_attempt`.
+                // the run's own MODEL is not: the CLI names the instant in its own words
+                // (`Claude AI usage limit reached|<epoch>`, which `read_stdout` copies onto the row),
+                // so the row waits to it and spends nothing.
                 claude::Polled::Failed(why) | claude::Polled::TimedOut(why) => {
                     out.moved = true;
                     p.keep_the_conversation(&r, None)?;
                     if claude::no_conversation(&why) {
                         p.store.forget_claude_conversation(&r.id)?;
                     }
-                    p.attempt_failed(&r, why)?;
+                    match model_limit::reset_in_run_words(&why, now_ms()) {
+                        Some(reset_ms) => {
+                            p.wait_for_claude_limit(&r, reset_ms)?;
+                        }
+                        None => {
+                            p.attempt_failed(&r, why)?;
+                        }
+                    }
                 }
             }
             continue;
