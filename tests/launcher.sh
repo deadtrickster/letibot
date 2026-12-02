@@ -102,6 +102,10 @@ mkdir -p "$T/room" "$T/xdgdata"
 # NAME=VALUE pairs for the cases that set a variable, one a line. A SCALAR on purpose: it is
 # prefixed to the call, and bash does not carry a prefixed ARRAY assignment into a function (it
 # arrives as nothing, measured here), nor will shfmt parse one.
+# LANG=C in a case's environment: with no LANG, bash asks CFLocale whenever it resets its locale
+# (at startup, after a temporary `LC_ALL=C cmd` as `pid_started` does) and Homebrew's bash 5.3.20
+# on this macOS segfaults there (~1 start in 100, rc 139). MEASURED 2026-12-02, model section x10:
+# 11 empty outputs without it, none with it.
 run() {
   local toml="$1" kv
                    shift
@@ -109,7 +113,7 @@ run() {
   env_extra=()
   while IFS= read -r kv; do [ -n "$kv" ] && env_extra+=("$kv"); done <<<"${RUN_ENV:-}"
   (cd "${RUN_WS:-$T/ws}" && env -i PATH="${RUN_PATH_EXTRA:-}$RUN_PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" \
-    LETIBOT_BIN="$T/bin" LETIBOT_ENDPOINT= STUB_ARGV="$T/argv.log" STUB_PROPS="${RUN_STUB_PROPS:-}" \
+    LETIBOT_BIN="$T/bin" LETIBOT_ENDPOINT= STUB_ARGV="$T/argv.log" STUB_PROPS="${RUN_STUB_PROPS:-}" LANG=C \
     XDG_DATA_HOME="${RUN_XDG_DATA_HOME:-$T/xdgdata}" XDG_CONFIG_HOME="${RUN_XDG_CONFIG_HOME:-}" \
     LETIBOT_PROVIDERS="${RUN_LETIBOT_PROVIDERS:-}" \
     LETIBOT_ROOM_SOCKET="${ROOM_SOCK_OVERRIDE-$ROOM_SOCK}" ROOM_ARGV="$T/room-argv.log" \

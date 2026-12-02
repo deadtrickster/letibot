@@ -192,11 +192,15 @@ socket_pids() { # socket_pids PATH
   printf '%s\n' "$listing" | grep -F "$1" | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true
 }
 # When a process started and when a file was written, as epoch seconds; empty if unknown.
+# The locale goes to the CHILD through `env`, never as a temporary shell assignment: when one ends,
+# bash restores LC_ALL and resets its locale through gettext, which asks CFLocale on this macOS, and
+# Homebrew's bash 5.3.20 segfaults there (~1 call in 100, rc 139: `dispose_temporary_env` ->
+# `reset_locale_vars` in ~/Library/Logs/DiagnosticReports). `--status` and `--stop` reach this.
 pid_started() { # pid_started PID
   if [ "$HOST_OS" = Darwin ]; then
     local l
-    l="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/ *$//')"
-    [ -n "$l" ] && LC_ALL=C date -j -f '%a %b %e %T %Y' "$l" +%s 2>/dev/null
+    l="$(env LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/ *$//')"
+    [ -n "$l" ] && env LC_ALL=C date -j -f '%a %b %e %T %Y' "$l" +%s 2>/dev/null
     return 0
   fi
   # The process start time, not the /proc dir mtime, which moves with its entries. Field 2 may
@@ -1311,7 +1315,7 @@ pocket-darwin|qwen|darwin-180b|${LETIBOT_VOCAB_GGUF:-/build/models/POCKET-Darwin
 # glob the path contains wins, so a family name goes before a name it contains.
 model_by_path() {
   local path glob rest
-  path="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  path="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
   while IFS='|' read -r glob rest; do
     [ -n "$glob" ] || continue
     case "$path" in *"$glob"*)
