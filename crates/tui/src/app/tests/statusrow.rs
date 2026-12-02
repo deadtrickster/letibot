@@ -265,10 +265,16 @@ fn filling(what: &str, done: u64, total: u64) -> SessionEvent {
 }
 
 fn folding(processed: u64, written: u64) -> SessionEvent {
+    folding_of(66_000, processed, written)
+}
+
+/// The same frame with the half's own prompt named: the prompt is the box's ledger count and
+/// `processed` is the server's, and they are not the same number.
+fn folding_of(prompt_tokens: u64, processed: u64, written: u64) -> SessionEvent {
     SessionEvent::CompactionProgress {
         half: 1,
         halves: 2,
-        prompt_tokens: 66_000,
+        prompt_tokens,
         processed,
         written,
         unit: "tokens".into(),
@@ -989,4 +995,58 @@ fn a_compaction_is_pending_then_running_then_one_folded_row() {
     );
     assert!(header(&done).contains("300 ctx"), "{}", header(&done));
     assert!(header(&done).contains("$0.02"), "{}", header(&done));
+}
+
+/// A fold leaves the prefill bar when the WRITING starts, not when `processed` reaches the prompt: they
+/// are two measurements, and the operator's line sat at `▐▓▓▓▓▌ 99% · 232.8k/232.8k tok read` for a
+/// minute of the summary being written because the second never reached the first.
+#[test]
+fn a_fold_leaves_the_prefill_bar_when_the_writing_starts() {
+    let (mut a, _hub) = conversation(false);
+    let before = a.screen(W, H);
+    let seq = a.seq;
+    // 232 780 of 232 800: what a server's count reads beside the box's, one short of the total.
+    a.clock(26_000);
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        folding_of(232_800, 232_780, 0),
+    )));
+    let reading = a.screen(W, H);
+    // And the summary's first tokens, on the SAME prefill count - which is the frame the daemon
+    // publishes, its `processed` never having reached the total.
+    a.clock(95_000);
+    a.apply(ServerFrame::Event(env(
+        seq + 2,
+        folding_of(232_800, 232_780, 1_400),
+    )));
+    let writing = a.screen(W, H);
+    // And the next one, which must not put the bar back.
+    a.apply(ServerFrame::Event(env(
+        seq + 3,
+        folding_of(232_800, 232_780, 2_100),
+    )));
+    let later = a.screen(W, H);
+    let at = still(&before, &reading, &before, "Compacting half 1 of 2");
+    // The premise: the bar's last frame, rounded to 99% while the counts read whole.
+    assert!(reading[at].contains("99%"), "{}", reading[at]);
+    assert!(
+        reading[at].contains("232.8k/232.8k tok read"),
+        "{}",
+        reading[at]
+    );
+    assert!(
+        writing[at].contains("Compacting half 1 of 2 · 1400 tokens written"),
+        "the line names what was written: {}",
+        writing[at]
+    );
+    assert!(
+        !writing[at].contains('▐'),
+        "and the bar went with the reading: {}",
+        writing[at]
+    );
+    assert!(
+        later[at].contains("2100 tokens written") && !later[at].contains('▐'),
+        "the writing does not go back to the reading: {}",
+        later[at]
+    );
 }

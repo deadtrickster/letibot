@@ -167,10 +167,11 @@ impl App {
             } else {
                 format!("Compacting half {} of {}", c.half, c.halves)
             };
-            // Reading, then writing - the two phases of a fold, minutes apart. While the half's
-            // prompt is read the bar measures it; once the model writes, the count of what it has
-            // written is the only number there is.
-            let (bar, counts) = if c.processed > 0 && c.processed < c.prompt_tokens {
+            // Reading while nothing is written, and writing from the first thing written: `processed` is
+            // the server's count and `prompt_tokens` the box's, so the last prefill frame can stop a token
+            // short of the total for ever - `99%` through a whole minute of the summary being written.
+            let reading = c.written == 0 && c.processed > 0 && c.processed < c.prompt_tokens;
+            let (bar, counts) = if reading {
                 (
                     Some(Prefill {
                         total: c.prompt_tokens,
