@@ -90,6 +90,9 @@ pub(crate) struct CapturingSink {
     started: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
     /// Set on the first delta only, for the prefill watch: `spoke` is also set by the watch itself.
     streamed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Set on a `PromptProgress`, for the prefill watch: the stream itself carried the progress, so
+    /// the door has no endpoint to poll and the next round must not try one.
+    progress: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl CapturingSink {
@@ -105,6 +108,7 @@ impl CapturingSink {
             spoke: None,
             started: None,
             streamed: None,
+            progress: None,
         }
     }
 
@@ -116,6 +120,12 @@ impl CapturingSink {
     /// Arm the flag the prefill watch stops on: the round has started streaming.
     pub(crate) fn note_stream_to(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         self.streamed = Some(flag);
+    }
+
+    /// Arm the flag that says the round's prefill came off the stream itself, rather than an
+    /// endpoint the watch polls.
+    pub(crate) fn note_progress_to(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.progress = Some(flag);
     }
 
     /// Arm the flag the silence watch reads for this round. Set by the round loop, since it is the
@@ -163,6 +173,11 @@ impl EventSink for CapturingSink {
             }
             TurnEvent::Delta { .. } => {
                 for flag in [&self.spoke, &self.streamed].into_iter().flatten() {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            TurnEvent::PromptProgress { .. } => {
+                if let Some(flag) = &self.progress {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             }
@@ -3143,13 +3158,24 @@ impl Harness {
             sink.note_turn_to(started.clone());
             let streamed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             sink.note_stream_to(streamed.clone());
+            let progress = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            sink.note_progress_to(progress.clone());
             // First: a reading it takes sets `spoke`, which the silence watch reads.
             let prefill = super::prefill_watch::PrefillWatch::start(
                 self.hub.clone(),
                 (!self.cloud_cache()).then(|| cloud_host.clone()).flatten(),
-                started,
-                spoke.clone(),
-                streamed,
+                // A server we run was asked for `return_progress`, so its own stream carries the
+                // prefill and this must poll nothing. A door that says nothing there is
+                // remembered and probed on the next round, once.
+                self.provider
+                    .as_deref()
+                    .is_some_and(|p| p.progress_on_the_stream()),
+                super::prefill_watch::Round {
+                    turn: started,
+                    spoke: spoke.clone(),
+                    streamed,
+                    progress,
+                },
                 self.cfg
                     .deadlines_for(self.cfg.provider.as_ref())
                     .prefill_poll,
