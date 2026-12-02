@@ -42,9 +42,14 @@ pub struct OpenAiProvider {
     /// rather than a hub, because this crate stays below the session log and who hears it is the
     /// caller's business.
     notes: Option<Notes>,
-    /// `prompt_cache_key`, for Kimi's implicit cache: one provider instance is one session, and no
-    /// session id reaches this crate, so the instance's own name is the key. `None` elsewhere.
-    cache_key: Option<String>,
+    /// `prompt_cache_key` for a METERED door whose preset asks for one: Kimi's implicit cache, keyed
+    /// on this instance. A miss there is billed, and no session id reaches that key - see
+    /// [`OpenAiProvider::prompt_cache_key`] for the half a door the operator hosts sends instead.
+    instance_key: Option<String>,
+    /// The session this provider serves, by id. What a `hosting = "self"` door keys its cache on:
+    /// the conversation's own name, which a restart, a compaction, a reseat and a model switch all
+    /// keep, and which a child's own id is and its parent's is not.
+    session: Option<String>,
     /// `--effort` as this door's level, after the clamp; `None` leaves the model's default.
     effort: Option<crate::effort::Effort>,
     /// What the clamp changed, said through `notes` on the first request and never again.
@@ -105,7 +110,13 @@ impl OpenAiProvider {
             thinking: false,
             sampling: json!({}),
             notes: None,
-            cache_key: preset.compat.cache_key.then(crate::kimi::cache_key),
+            // Minted only when somebody asked for it: on a door we host the key is the session's,
+            // and the operator's `cache_key = false` mints nothing at all.
+            instance_key: match preset.compat.cache_key {
+                Some(true) => Some(crate::kimi::cache_key()),
+                _ => None,
+            },
+            session: None,
             effort: None,
             effort_note: None,
             effort_said: std::sync::atomic::AtomicBool::new(false),
@@ -117,10 +128,48 @@ impl OpenAiProvider {
     }
 
     /// Mark this door as one the operator runs (`hosting = "self"`): its request asks for
-    /// `return_progress`, so the server puts its prompt-processing counters on the stream itself.
+    /// `return_progress`, so the server puts its prompt-processing counters on the stream itself,
+    /// and its `prompt_cache_key` is the SESSION's - see [`Self::with_session`].
     pub fn with_self_hosted(mut self, self_hosted: bool) -> Self {
         self.self_hosted = self_hosted;
         self
+    }
+
+    /// The session this provider serves, by id - a child's own, never its parent's.
+    ///
+    /// On a door the operator hosts this is the `prompt_cache_key` the request carries, so the
+    /// conversation is routed to the instance holding its prefix on every turn: the id is the
+    /// session's row, so a restart, a compaction, a reseat and a model switch all leave it alone,
+    /// where a per-instance name changes on each of them.
+    pub fn with_session(mut self, session: impl Into<String>) -> Self {
+        self.session = Some(session.into());
+        self
+    }
+
+    /// [`Self::with_session`] for a caller that may not know one: a `/models` spelling judged
+    /// out of band has no session, and then there is no key to send rather than a made-up one.
+    pub fn with_session_if_named(self, session: Option<&str>) -> Self {
+        match session {
+            Some(id) => self.with_session(id),
+            None => self,
+        }
+    }
+
+    /// The `prompt_cache_key` this door's request carries, if any.
+    ///
+    /// Three answers, and which one it is is the door's: `cache_key = false` sends nothing anywhere;
+    /// a door the operator hosts (`hosting = "self"`, the [`Self::with_self_hosted`] flag) sends the
+    /// session's id, because the same weights answering the same conversation is what makes a cache
+    /// hit - and on such a door a miss costs prefill time on the operator's own hardware, so the key
+    /// is on unless somebody turns it off; a metered door sends the per-instance value its preset
+    /// asked for (Kimi's implicit cache), and nothing when it did not.
+    pub fn prompt_cache_key_value(&self) -> Option<&str> {
+        match (self.self_hosted, self.preset.compat.cache_key) {
+            (_, Some(false)) => None,
+            (true, _) => self.session.as_deref(),
+            (false, Some(true)) => self.instance_key.as_deref(),
+            (false, None) => None,
+        }
     }
 
     /// What `[provider.<name>] mid_system` said, when it said anything - see
@@ -338,8 +387,10 @@ impl OpenAiProvider {
         if self.self_hosted {
             body["return_progress"] = json!(true);
         }
-        // Kimi's implicit cache is keyed by this, and it is a hint: a miss costs a re-prefill.
-        if let Some(key) = &self.cache_key {
+        // The router's hint, and nothing more: a miss costs a re-prefill on a door we host and a
+        // bill on a metered one. Which value it is - the session's or the instance's - is
+        // [`Self::prompt_cache_key_value`]'s to say.
+        if let Some(key) = self.prompt_cache_key_value() {
             body["prompt_cache_key"] = json!(key);
         }
         // An effort level is a request to think, and `off` one not to; the request's own word

@@ -236,7 +236,9 @@ pub fn build_timed(
             ),
         };
         // A judge's refusal is the judge's answer, not the session's log: it is said where the
-        // judge's verdict is read.
+        // judge's verdict is read. And a judge is asked out of band, with no session behind it: there
+        // is no conversation to key a cache on, so `None` sends no `prompt_cache_key` rather than an
+        // id invented for the question.
         let backend = crate::harness::build_provider(
             &pc,
             providers_file,
@@ -245,6 +247,7 @@ pub fn build_timed(
             None,
             None,
             letibot_provider::budget::Budget::NONE,
+            None,
         )?;
         return Ok(Arc::new(ProviderJudge {
             label: m.label,

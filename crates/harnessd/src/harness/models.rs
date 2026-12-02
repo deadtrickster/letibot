@@ -959,6 +959,9 @@ impl Harness {
                     self.cfg.effort.as_deref(),
                     Some(crate::harness::open::provider_refusals(&self.cfg)),
                     self.cfg.image_budget_for(Some(&pc)),
+                    // A switch is not a new conversation: the key stays this session's id, so a
+                    // door we host keeps the same cache across the switch.
+                    Some(self.cfg.session_id.as_str()),
                 )
                 .map_err(HarnessError::Setup)?;
                 let kind = if pc.self_hosted(self.cfg.providers_file.as_deref()) {
@@ -1371,6 +1374,7 @@ impl Harness {
             Some(&word),
             Some(crate::harness::open::provider_refusals(&self.cfg)),
             self.cfg.image_budget_for(Some(&pc)),
+            Some(self.cfg.session_id.as_str()),
         ) {
             Ok(p) => p,
             Err(why) => return refuse(why),

@@ -6105,6 +6105,7 @@ mod endpoint_retry {
             None,
             None,
             letibot_provider::budget::Budget::NONE,
+            Some("deadline-cfg"),
         );
         assert!(built.is_ok(), "{:?}", built.err());
         cfg.provider_timeout = Some(std::time::Duration::from_secs(30));
@@ -6137,6 +6138,7 @@ mod endpoint_retry {
             None,
             None,
             letibot_provider::budget::Budget::NONE,
+            Some("gemini-fork"),
         )
         .expect("a gemini provider");
         assert_eq!(built.name(), "gemini");

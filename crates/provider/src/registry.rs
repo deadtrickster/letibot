@@ -558,7 +558,7 @@ fn quirks(
         s.compat.json_object = b;
     }
     if let Some(b) = flag("cache_key")? {
-        s.compat.cache_key = b;
+        s.compat.cache_key = Some(b);
     }
     if let Some(b) = flag("client_gate")? {
         s.compat.client_gate = b;

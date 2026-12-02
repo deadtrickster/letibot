@@ -53,9 +53,12 @@ pub fn explain_a_403(compat: &crate::presets::Compat, status: u16) -> Option<Str
     ))
 }
 
-/// A value for `prompt_cache_key`, which is what makes Kimi's implicit cache hit across a
-/// conversation's turns. Its own client sends the session id; no session id reaches this crate,
-/// and one provider instance is built per session open, so the instance's own name is the key.
+/// A value for `prompt_cache_key` on a METERED door: `letibot-<pid>-<counter>`, one per provider
+/// instance. Kimi's own client sends the session id, and no session id reaches this crate when the
+/// door is metered - one instance is one session there, so the instance's name is the key. A door
+/// the operator hosts keys on the session's id instead (`OpenAiProvider::with_session`): a router
+/// there balances several instances of the same weights, and a name that changes on every reseat
+/// would send each conversation to whichever instance happened to answer.
 pub fn cache_key() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     format!(

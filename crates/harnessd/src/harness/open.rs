@@ -4138,6 +4138,9 @@ impl Harness {
                 cfg.effort.as_deref(),
                 Some(provider_refusals(&cfg)),
                 cfg.image_budget_for(Some(pc)),
+                // The session this harness IS: a self-hosted door's cache key, and a child's own
+                // id here rather than the parent's, because this config is the child's.
+                Some(cfg.session_id.as_str()),
             ) {
                 Ok(p) => Some(scoped_provider(
                     p,
@@ -4997,8 +5000,10 @@ pub(crate) fn render_sampling(s: &serde_json::Map<String, serde_json::Value>) ->
 /// A provider backend from its config; a missing key is refused naming variable and file. The
 /// one place a protocol is chosen: the preset names the wire, and every client takes the same
 /// switches. `notes` keeps the provider below the session log; `effort` is `--effort`,
-/// `refusals` is where a refused answer is kept whole, and `budget` is how many pictures this
-/// door's requests may carry.
+/// `refusals` is where a refused answer is kept whole, `budget` is how many pictures this
+/// door's requests may carry, and `session` is the SESSION this provider serves - what a door
+/// whose `hosting = "self"` keys its cache on, and the caller's own id rather than a parent's.
+#[allow(clippy::too_many_arguments)] // one argument per fact a provider is built from, and each is a different caller's
 pub fn build_provider(
     pc: &crate::config::ProviderConfig,
     profiles: Option<&std::path::Path>,
@@ -5007,6 +5012,7 @@ pub fn build_provider(
     effort: Option<&str>,
     refusals: Option<letibot_provider::refusals::RefusalLog>,
     budget: letibot_provider::budget::Budget,
+    session: Option<&str>,
 ) -> Result<Box<dyn letibot_backend::MessagesBackend>, String> {
     let preset = letibot_provider::registry::lookup(&pc.name, profiles)?;
     let creds = letibot_provider::keys::resolve(preset, pc.api_key.as_deref(), profiles)
@@ -5024,6 +5030,10 @@ pub fn build_provider(
                 // file says, else the protocol's default, else (on a door we host) its own
                 // `/props` template - see `letibot_provider::mid_system`.
                 .with_mid_system(pc.mid_system(profiles))
+                // The session's own id: a `hosting = "self"` door sends it as `prompt_cache_key`,
+                // so a router in front of the fleet keeps this conversation on the instance that
+                // holds its prefix.
+                .with_session_if_named(session)
                 .with_first_byte(deadlines.first_byte)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);

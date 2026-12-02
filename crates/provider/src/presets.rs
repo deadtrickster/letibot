@@ -124,8 +124,10 @@ pub struct Compat {
     pub tool_schema: ToolSchema,
     /// The door takes `response_format: {"type": "json_object"}`.
     pub json_object: bool,
-    /// Send `prompt_cache_key`, one per provider instance.
-    pub cache_key: bool,
+    /// Send `prompt_cache_key`: `Some` is somebody's explicit word, `None` leaves the door's own
+    /// rule - ON for a `hosting = "self"` door, where the key is the session's id, and off for a
+    /// metered one, where a miss is billed rather than paid in prefill.
+    pub cache_key: Option<bool>,
     /// The endpoint admits clients by `User-Agent`: send ours, and explain a 403 as that gate.
     pub client_gate: bool,
     /// Models (by substring of the id) that refuse `thinking: disabled`: the field is left out.
@@ -143,7 +145,7 @@ impl Compat {
         reasoning_required: false,
         tool_schema: ToolSchema::Plain,
         json_object: false,
-        cache_key: false,
+        cache_key: None,
         client_gate: false,
         thinking_locked: &[],
         pdf_beside_images: true,
@@ -173,7 +175,8 @@ const KIMI_COMPAT: Compat = Compat {
     reasoning_echo: ReasoningEcho::Always,
     reasoning_required: true,
     tool_schema: ToolSchema::TypedEnum,
-    cache_key: true,
+    // Kimi's implicit cache, on its own terms: a metered door whose key is the instance's.
+    cache_key: Some(true),
     ..KIMI_GATE
 };
 
