@@ -419,3 +419,26 @@ fn a_prompt_row_draws_the_header_and_the_row_that_says_a_page_is_coming() {
         "the card promises the page it is waiting for: {rows:?}"
     );
 }
+
+/// The production reader's answer when nothing on the box can draw the page: one sentence naming
+/// what is missing, and never a card drawn as if the document were empty.
+#[test]
+fn a_page_nothing_can_draw_is_a_sentence_naming_the_capability() {
+    // Not a document at all: no page count, no raster, no text - the one case every box answers
+    // alike, whatever rasterizer it has.
+    let answer = crate::app::pdf::read_page(&crate::app::pdf::PageRequest {
+        bytes: std::sync::Arc::new(b"not a document".to_vec()),
+        page: 0,
+        dpi: 96,
+        pages: None,
+        picture: false,
+    });
+    let why = answer
+        .failed
+        .clone()
+        .unwrap_or_else(|| panic!("a refusal, not silence: {answer:?}"));
+    assert!(
+        why.contains("draw") || why.contains("render"),
+        "the sentence names the capability: {why:?}"
+    );
+}
