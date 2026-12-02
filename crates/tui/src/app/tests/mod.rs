@@ -1395,6 +1395,7 @@ mod askedcard;
 mod asks;
 mod attention;
 mod bindings;
+mod bottom;
 mod cardkeys;
 mod cards;
 mod chat_plugin;

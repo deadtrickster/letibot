@@ -52,6 +52,24 @@ impl App {
     }
 
     /// The visible `room` lines of the body, and nothing else built.
+    ///
+    /// # The invariant this frame keeps
+    ///
+    /// Between two frames a row of the conversation moves only when content is APPENDED, and only
+    /// by the rows appended. A row above the foot never re-wraps, opens, folds or is inserted; a
+    /// transient never comes and goes. So a row that will grow later either RESERVES its final
+    /// height when it is first drawn, or is drawn only at a SETTLE POINT - the moment content that
+    /// belongs to it has arrived.
+    ///
+    /// Two things may move it besides the transcript's own growth, and both are the reader's: a
+    /// fold they work (`/t`, ctrl-v) and a resize, which re-measures every row.
+    ///
+    /// The facts that may move it are the transcript's own: a row landing (announced, then filled)
+    /// and the answer or the thinking streaming into the live pane. Everything else - the line
+    /// count inside a run marker, a call's spinner, a call being written, the prefill bar - is a
+    /// segment of the one status row or of a row that has already reserved its height.
+    /// `app::tests::bottom` replays a recorded streaming turn frame by frame and fails on the first
+    /// frame that breaks it.
     pub(crate) fn body_window(&mut self, room: usize) -> Vec<String> {
         let cfg = self.cfg.clone();
         let (think, tool) = (self.reasoning, self.tools);

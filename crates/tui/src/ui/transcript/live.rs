@@ -51,7 +51,6 @@ pub(crate) fn push_turn_pane<'a>(
         calls,
         settled_calls,
         raw_call,
-        writing_call,
         state,
         ..
     } = t;
@@ -173,17 +172,10 @@ pub(crate) fn push_turn_pane<'a>(
             // came next - the `Responding` row, or the model's first line.
             segs.push(Seg::Owned(vec![String::new()]));
         }
-        // The call the model is writing right now. The markup itself is never here: what is on the
-        // screen is that a call is being written, which is the fact the raw text accidentally
-        // conveyed and the only part of it a reader wanted. Its spinner runs on the HEAD's clock:
-        // keyed to the last event's ts it stood still through a silent prefill, which is the frame
-        // the operator read as a frozen head.
-        if *writing_call {
-            segs.push(Seg::Owned(step_in(
-                vec![writing_call_line(cfg, head_now_ms)],
-                ind,
-            )));
-        }
+        // The call the model is writing right now is NOT a row here: its markup grows by the
+        // token, so a row for it moved every row above it and then went away at the proposal.
+        // The status row says it instead ([`App::writing_call_words`]), and the markup itself is
+        // still reachable through `ctrl-x` below.
         if raw && !raw_call.is_empty() {
             segs.push(Seg::Owned(raw_call_lines(cfg, raw_call)));
         }

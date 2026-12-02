@@ -2,9 +2,9 @@
 //! `rano::agent::card` from this head's call state.
 
 use crate::app::*;
-use crate::ui::render::{RenderConfig, row, row_strings};
+use crate::ui::render::{RenderConfig, row_strings};
 use letibot_sessionlog::view::CallState;
-use rano::agent::card::{CallState as Live, EditDiff, RawCall, ToolCall, WritingCall};
+use rano::agent::card::{CallState as Live, EditDiff, RawCall, ToolCall};
 use rano::agent::decision::{Advice, SettledDecision, Verdict};
 use rano::agent::outcome::Outcome;
 use rano::agent::tool_row::ToolRow;
@@ -58,11 +58,34 @@ pub(crate) fn outcome_role(o: &letibot_transcript::ToolOutcome) -> Role {
     display_outcome(o).row_role()
 }
 
-/// The affordance that stands in for a tool call while the model is writing it: the
-/// half-written markup never reaches the screen, and the spinner runs off the log's own clock
-/// so a replayed session animates as the live one did.
-pub(crate) fn writing_call_line(cfg: &RenderConfig, now_ms: u64) -> String {
-    row(&WritingCall { now_ms }.line(cfg.width), cfg.palette())
+/// The name of the call the model is writing, read off the markup as it streams: a JSON function
+/// call opens with it, so the status row can say WHICH call is being written rather than only that
+/// one is. Bounded by the first quoted string after `"name"`, and `None` until that much has
+/// arrived - a half-received name is not a name.
+pub(crate) fn written_name(raw: &str) -> Option<&str> {
+    let rest = raw.split_once("\"name\"")?.1.trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let name = &rest[..rest.find('"')?];
+    (!name.is_empty() && !name.contains('\\')).then_some(name)
+}
+
+/// The call the model is writing right now - "writing tool call `read` · 412 chars" - as a segment
+/// of the STATUS ROW and never a row of the transcript.
+///
+/// It was a row: `push_turn_pane` pushed an indented `⠹ writing a tool call` under the reply, so the
+/// markup growing by a token moved every row above it and the row went away at the proposal and
+/// moved them back - the operator's *"the conversation jumps every time it starts"*, and the reason
+/// they saw two status rows stacked. A row of its own cannot reserve a height for something that
+/// then disappears, so the fact lives in the one row that is already reserved and always one line.
+pub(crate) fn writing_call_words(app: &App) -> Option<String> {
+    let t = app.turn.as_ref().filter(|t| t.writing_call)?;
+    let chars = t.raw_call.chars().count();
+    // The name is the markup's own, once the markup has it: without it the segment says only that a
+    // call is being written, which is worth saying on a round whose markup opens with its arguments.
+    Some(match written_name(&t.raw_call) {
+        Some(name) => format!("writing tool call `{name}` · {chars} chars"),
+        None => format!("writing a tool call · {chars} chars"),
+    })
 }
 
 /// The raw, unparsed text of a tool call, behind `ctrl-x`. Fenced and faint because it is

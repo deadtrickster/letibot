@@ -43,9 +43,9 @@ impl App {
             slow: self.turn_slow(),
         };
         let mut line = status.line(w);
-        // What this turn is holding, and a switch waiting for it to end - the two facts
-        // about NOW that are neither the phase nor the progress. Joined into ONE faint span so
-        // a narrow row cuts the last word rather than losing a whole segment's separator.
+        // What this turn is holding, and a switch waiting for it to end - the two facts about
+        // NOW that are neither the phase nor the progress. Joined into ONE faint span so a narrow
+        // row cuts the last word rather than losing a whole segment's separator.
         let spans = line.spans.len();
         let mut extra: Vec<String> = Vec::new();
         if let Some(held) = self.held_label() {
@@ -306,7 +306,7 @@ impl App {
                     self.notice.clone().unwrap_or_default(),
                 )
             });
-            return (row(&line, self.cfg.palette()), click);
+            return (row(&self.with_writing(line, w), self.cfg.palette()), click);
         };
         let last = forms.len() - 1;
         for (i, form) in forms.iter().enumerate() {
@@ -323,7 +323,7 @@ impl App {
                 } else {
                     Some(("progress".to_string(), detail))
                 };
-                return (row(&line, self.cfg.palette()), click);
+                return (row(&self.with_writing(line, w), self.cfg.palette()), click);
             };
             // A fuller form that does not fit whole is passed over for the next one.
             if i < last && label_cut {
@@ -341,7 +341,7 @@ impl App {
                 } else {
                     None
                 };
-                return (row(&line, self.cfg.palette()), click);
+                return (row(&self.with_writing(line, w), self.cfg.palette()), click);
             }
         }
         unreachable!("the last form always returns")
@@ -415,6 +415,25 @@ impl App {
             out.push((format!("· {n}"), Role::Keyword, true));
         }
         out
+    }
+
+    /// `line` with the call being written after it, when that fits. The segment is the row's FIRST
+    /// casualty and never costs it anything else: it says only that the model is talking, where the
+    /// rest of the row says how long something has waited or what it is waiting for, so a row too
+    /// narrow for both keeps the numbers and loses this.
+    fn with_writing(&self, mut line: Line, w: usize) -> Line {
+        let Some(words) = crate::ui::transcript::call::writing_call_words(self) else {
+            return line;
+        };
+        let sep = if line.width() == 0 { "" } else { " · " };
+        if visible_width(&words) + visible_width(sep) > w.saturating_sub(line.width()) {
+            return line;
+        }
+        if !sep.is_empty() {
+            line.spans.push(Span::raw(sep.to_string()));
+        }
+        line.spans.push(Span::role(words, Role::Pending));
+        line
     }
 
     /// The link is down and has been for less than [`LINK_IMPATIENT_MS`]: the reason, for the
