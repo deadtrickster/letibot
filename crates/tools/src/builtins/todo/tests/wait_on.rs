@@ -264,7 +264,9 @@ fn detach_restores_the_row() {
 }
 
 /// The shape is refused by name: two waits in one entry, an unknown field, and `wait_on` beside
-/// `todos` - through the real runtime, so the top-level door is the one under test.
+/// `target` - through the real runtime, so the top-level door is the one under test. `todos` and
+/// `update` ARE allowed beside it, which is the whole point of the one-write call; `target` is not,
+/// because a wait is an edge on THIS board and `target` writes a child's.
 #[test]
 fn a_malformed_wait_on_is_refused_and_writes_nothing() {
     let (rt, board) = runtime_with(vec![item(CRITERION, TodoStatus::InProgress)]);
@@ -279,7 +281,7 @@ fn a_malformed_wait_on_is_refused_and_writes_nothing() {
             "`until`",
         ),
         (
-            r#"{"wait_on": [{"content": "x", "job": "j1"}], "todos": []}"#,
+            r#"{"wait_on": [{"content": "x", "job": "j1"}], "target": "s-1"}"#,
             "do not mix",
         ),
         // A backend with no process host has no job to wait on.

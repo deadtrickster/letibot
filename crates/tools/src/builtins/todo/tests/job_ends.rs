@@ -131,11 +131,14 @@ fn a_child_pid_or_monitor_that_ended_comes_off_and_row_edges_stay() {
         ..item("after", TodoStatus::Pending)
     };
     let board = TodoBoard::new(vec![item("prep", TodoStatus::Pending), row]);
-    let resolved = board.resolve_waits(|need| match need {
-        TodoNeed::Child { id } => Some(format!("child {id} ended (done)")),
-        TodoNeed::Monitor { .. } => None,
-        _ => Some("gone".into()),
-    });
+    let resolved = board.resolve_waits(
+        |need| match need {
+            TodoNeed::Child { id } => Some(format!("child {id} ended (done)")),
+            TodoNeed::Monitor { .. } => None,
+            _ => Some("gone".into()),
+        },
+        |_| None,
+    );
     let handles: Vec<&str> = resolved.iter().map(|r| r.handle.as_str()).collect();
     assert_eq!(handles, vec!["s-c1", "pid 7:9"]);
     assert_eq!(

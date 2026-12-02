@@ -241,121 +241,117 @@ impl Harness {
             Result<letibot_tools::builtins::todo::Board, String>,
         > = std::collections::BTreeMap::new();
         // The queue rows this sweep found LANDED, keyed by the need's own handle: the row's todo is
-        // closed below, where the contents the wait freed are known.
-        let mut landed: std::collections::BTreeMap<String, (String, String, String)> =
-            std::collections::BTreeMap::new();
-        let resolved = board.resolve_waits(|need| match need {
-            TodoNeed::Job { handle } => {
-                let state = match self.job_fate(handle) {
-                    JobFate::Running => return None,
-                    _ if graced(handle) => return None,
-                    // A row that still says `running` with nothing live behind it died with its daemon.
-                    JobFate::Ended { state } if state != "running" => Some(state),
-                    JobFate::Ended { .. } | JobFate::Unknown => None,
-                };
-                let at = state.as_ref().and_then(|_| {
+        // closed by the SAME write that takes the edge off, so `close` below reads this after
+        // `ended` has filled it. Interior mutability because both closures are alive at once.
+        let landed: std::cell::RefCell<
+            std::collections::BTreeMap<String, (String, String, String)>,
+        > = Default::default();
+        // A LANDED queue row closes the todo it was attached to, once: the wait's own freed rows are
+        // the contents that carried it, and the sentence names the branch, the target and the sha the
+        // queue put there. Built in the closure, so the sentence and the close are one write.
+        let mut closed: Vec<String> = Vec::new();
+        let resolved = board.resolve_waits(
+            |need| match need {
+                TodoNeed::Job { handle } => {
+                    let state = match self.job_fate(handle) {
+                        JobFate::Running => return None,
+                        _ if graced(handle) => return None,
+                        // A row that still says `running` with nothing live behind it died with its daemon.
+                        JobFate::Ended { state } if state != "running" => Some(state),
+                        JobFate::Ended { .. } | JobFate::Unknown => None,
+                    };
+                    let at = state.as_ref().and_then(|_| {
+                        let store = self.store.as_ref()?;
+                        let ms = store.job_updated_ms(&self.cfg.session_id, handle).ok()??;
+                        Some(super::open::seated_at(ms as i64))
+                    });
+                    Some(letibot_tools::builtins::todo::job_ended_words(
+                        handle,
+                        state.as_deref(),
+                        at.as_deref(),
+                    ))
+                }
+                // Only the journal's own ending: a child it does not list may be placed elsewhere.
+                TodoNeed::Child { id } => {
+                    let entry = children.iter().find(|e| &e.name == id)?;
+                    if !matches!(entry.state.as_str(), "done" | "failed") || graced(id) {
+                        return None;
+                    }
+                    Some(format!("child {id} ended ({})", entry.state))
+                }
+                TodoNeed::Pid { pid, start } => (!procs::alive_edge(*pid, *start))
+                    .then(|| format!("pid {pid} is no longer running")),
+                TodoNeed::Monitor { name } => (!self.monitor_watching(name)).then(|| {
+                    format!(
+                        "monitor {name} is no longer watching (it fired, expired or was retired)"
+                    )
+                }),
+                // Another board's row: read from the store, and freed by that board's answer. A board
+                // that cannot be read at all is NO answer - an absence is not an ending, so the wait
+                // stands until it can be.
+                TodoNeed::Todo { seat, content } => {
+                    let board = read
+                        .entry(seat.clone())
+                        .or_insert_with(|| boards.board_of(seat));
+                    match board {
+                        Ok(letibot_tools::builtins::todo::Board::Rows(rows)) => {
+                            letibot_tools::builtins::todo::wait_ended(rows, seat, content)
+                        }
+                        Ok(letibot_tools::builtins::todo::Board::Unknown(_)) => {
+                            Some(format!("{seat}'s board is gone"))
+                        }
+                        Err(_) => None,
+                    }
+                }
+                // A merge-queue row: LANDED closes the todo (the second closure does it, in this same
+                // write) and says so; a row that ended without landing frees the wait and leaves the row
+                // open, with the reason. An id that names nothing is no answer - an absence is not an
+                // ending.
+                TodoNeed::Queue { id } => {
                     let store = self.store.as_ref()?;
-                    let ms = store.job_updated_ms(&self.cfg.session_id, handle).ok()??;
-                    Some(super::open::seated_at(ms as i64))
-                });
-                Some(letibot_tools::builtins::todo::job_ended_words(
-                    handle,
-                    state.as_deref(),
-                    at.as_deref(),
-                ))
-            }
-            // Only the journal's own ending: a child it does not list may be placed elsewhere.
-            TodoNeed::Child { id } => {
-                let entry = children.iter().find(|e| &e.name == id)?;
-                if !matches!(entry.state.as_str(), "done" | "failed") || graced(id) {
-                    return None;
-                }
-                Some(format!("child {id} ended ({})", entry.state))
-            }
-            TodoNeed::Pid { pid, start } => (!procs::alive_edge(*pid, *start))
-                .then(|| format!("pid {pid} is no longer running")),
-            TodoNeed::Monitor { name } => (!self.monitor_watching(name)).then(|| {
-                format!("monitor {name} is no longer watching (it fired, expired or was retired)")
-            }),
-            // Another board's row: read from the store, and freed by that board's answer. A board
-            // that cannot be read at all is NO answer - an absence is not an ending, so the wait
-            // stands until it can be.
-            TodoNeed::Todo { seat, content } => {
-                let board = read
-                    .entry(seat.clone())
-                    .or_insert_with(|| boards.board_of(seat));
-                match board {
-                    Ok(letibot_tools::builtins::todo::Board::Rows(rows)) => {
-                        letibot_tools::builtins::todo::wait_ended(rows, seat, content)
-                    }
-                    Ok(letibot_tools::builtins::todo::Board::Unknown(_)) => {
-                        Some(format!("{seat}'s board is gone"))
-                    }
-                    Err(_) => None,
-                }
-            }
-            // A merge-queue row: LANDED closes the todo (the caller does it, once, below) and says
-            // so; a row that ended without landing frees the wait and leaves the row open, with the
-            // reason. An id that names nothing is no answer - an absence is not an ending.
-            TodoNeed::Queue { id } => {
-                let store = self.store.as_ref()?;
-                let row = merge_row_of(store, id).ok().flatten()?;
-                use letibot_tokencore::store::MergeState;
-                match row.state {
-                    MergeState::Landed | MergeState::LandedLocal => {
-                        let at = row.landed_sha.clone().unwrap_or_default();
-                        landed.insert(
-                            format!("queue {id}"),
-                            (row.branch.clone(), row.target.clone(), at),
-                        );
-                        Some("the queue row landed".to_string())
-                    }
-                    s if s.is_open() => None,
-                    // Ended without landing: refused, failed, timed out, withdrawn. The wait is
-                    // over and the row is still the reader's work, so it stays open.
-                    s => {
-                        let why = row.evidence.lines().next().unwrap_or_default().trim();
-                        Some(format!(
-                            "the queue row `{id}` ended `{}` without landing: {why}",
-                            s.as_str()
-                        ))
+                    let row = merge_row_of(store, id).ok().flatten()?;
+                    use letibot_tokencore::store::MergeState;
+                    match row.state {
+                        MergeState::Landed | MergeState::LandedLocal => {
+                            let at = row.landed_sha.clone().unwrap_or_default();
+                            landed.borrow_mut().insert(
+                                format!("queue {id}"),
+                                (row.branch.clone(), row.target.clone(), at),
+                            );
+                            Some("the queue row landed".to_string())
+                        }
+                        s if s.is_open() => None,
+                        // Ended without landing: refused, failed, timed out, withdrawn. The wait is
+                        // over and the row is still the reader's work, so it stays open.
+                        s => {
+                            let why = row.evidence.lines().next().unwrap_or_default().trim();
+                            Some(format!(
+                                "the queue row `{id}` ended `{}` without landing: {why}",
+                                s.as_str()
+                            ))
+                        }
                     }
                 }
-            }
-            _ => None,
-        });
+                _ => None,
+            },
+            |r| {
+                let landed = landed.borrow();
+                let (branch, target, sha) = landed.get(&r.handle)?;
+                let at = match sha.len() {
+                    0 => "its commit".to_string(),
+                    n if n > 10 => sha[..10].to_string(),
+                    _ => sha.clone(),
+                };
+                for content in &r.rows {
+                    closed.push(format!(
+                        "{branch} landed on {target} at {at}; todo '{content}' closed"
+                    ));
+                }
+                Some(letibot_tokencore::store::TodoStatus::Completed)
+            },
+        );
         if resolved.is_empty() {
             return FreedWaits::default();
-        }
-        // A LANDED queue row closes the todo it was attached to, once: the wait's own freed rows
-        // are the contents that carried it, and the sentence names the branch, the target and the
-        // sha the queue put there.
-        let mut closed: Vec<String> = Vec::new();
-        let mut updates: Vec<(String, letibot_tokencore::store::TodoStatus)> = Vec::new();
-        for r in &resolved {
-            let Some((branch, target, sha)) = landed.get(&r.handle) else {
-                continue;
-            };
-            let at = match sha.len() {
-                0 => "its commit".to_string(),
-                n if n > 10 => sha[..10].to_string(),
-                _ => sha.clone(),
-            };
-            for content in &r.rows {
-                updates.push((
-                    content.clone(),
-                    letibot_tokencore::store::TodoStatus::Completed,
-                ));
-                closed.push(format!(
-                    "{branch} landed on {target} at {at}; todo '{content}' closed"
-                ));
-            }
-        }
-        if !updates.is_empty() {
-            // A row the plan does not hold any more is nobody's to close; the sentence above still
-            // reports what landed, because that is a fact about the queue and not about the board.
-            let _ = self.todos.set_states(&updates);
-            self.flush_todos_or_say("a closed todo");
         }
         let note = format!(
             "{}{}",
@@ -862,7 +858,7 @@ pub(crate) struct SessionTodos {
 }
 
 impl letibot_tools::builtins::queue::TodoAttach for SessionTodos {
-    fn attach(&self, content: &str, id: &str) -> Result<(), String> {
+    fn attach(&self, content: &str, id: &str) -> Result<bool, String> {
         self.board.attach(
             content,
             letibot_tokencore::store::TodoNeed::Queue { id: id.into() },

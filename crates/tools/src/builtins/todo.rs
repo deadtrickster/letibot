@@ -94,17 +94,52 @@ impl TodoBoard {
         mine: &[(String, TodoStatus)],
         theirs: &[(String, TodoStatus)],
     ) -> Result<(usize, usize), String> {
+        let moved = self.write(&Changes {
+            mine,
+            theirs,
+            ..Changes::default()
+        })?;
+        Ok((moved.mine, moved.theirs))
+    }
+
+    /// ONE WRITE, whatever one `todo_write` call asks for: the rows it restates, the states it moves
+    /// and the waits it attaches, resolved whole before any of it lands and applied under one pair of
+    /// locks with one version bump. That is the transaction: a reader - a head drawing the pane, the
+    /// plan check, the bridge's own board - sees the call's whole effect or none of it, and a call
+    /// whose wait cannot resolve moves no row either. The version is the board's publish (the
+    /// harness writes and announces when it moves), so one bump is one announcement.
+    pub fn write(&self, ch: &Changes<'_>) -> Result<Moved, String> {
         let mut model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
         let mut operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
-        // Resolve every quote on BOTH halves before either is touched - see ALL OR NOTHING.
-        let my_plan = resolve_plan(&model, mine, "your own")?;
-        let their_plan = resolve_plan(&operator, theirs, "the operator's")?;
-        let mine_moved = apply_states(&mut model, my_plan);
-        let theirs_moved = apply_states(&mut operator, their_plan);
-        if mine_moved + theirs_moved > 0 {
+        // THE WHOLE CALL LANDS ON COPIES, and the halves are only replaced once every part of it has
+        // resolved: the list may add a row, the states may move one, and a wait three arguments
+        // later may refuse - a refusal must have nothing to undo.
+        let mut next_model = model.clone();
+        let mut next_operator = operator.clone();
+        // The states first and the list after, which is the order these two arguments had when they
+        // were two calls: a row the list restates still wins over a state moved beside it.
+        let my_plan = resolve_plan(&next_model, ch.mine, "your own")?;
+        let their_plan = resolve_plan(&next_operator, ch.theirs, "the operator's")?;
+        let mine = apply_states(&mut next_model, my_plan);
+        let theirs = apply_states(&mut next_operator, their_plan);
+        let list = ch.list.map_or(0, |rows| upsert_into(&mut next_model, rows));
+        // And the waits against the board this call has just written, so a row the same call adds
+        // can carry its wait in the same breath - which is the call the operator reported.
+        let (waits_mine, waits_theirs) =
+            self.apply_waits(&mut next_model, &mut next_operator, ch.waits)?;
+        let moved = Moved {
+            list,
+            mine,
+            theirs,
+            waits_mine,
+            waits_theirs,
+        };
+        if moved.any() {
+            *model = next_model;
+            *operator = next_operator;
             self.version.fetch_add(1, Ordering::SeqCst);
         }
-        Ok((mine_moved, theirs_moved))
+        Ok(moved)
     }
 
     /// The operator's half alone - the shape a caller that has only their rows to move wants,
@@ -161,8 +196,10 @@ impl TodoBoard {
 
     /// Put one more edge on a row of the model's, by its exact words: what `queue enqueue` does when
     /// it is given a `todo`, so the row it names waits on the queue row the call answered with. The
-    /// row has to be there - an edge on words nobody wrote waits for nothing.
-    pub fn attach(&self, content: &str, need: TodoNeed) -> Result<(), String> {
+    /// row has to be there - an edge on words nobody wrote waits for nothing. Answers whether the
+    /// row MOVED: an edge it already carries is no-op, so a second enqueue of the same branch is
+    /// not a second wait, a second flush or a second note.
+    pub fn attach(&self, content: &str, need: TodoNeed) -> Result<bool, String> {
         let want = content.trim();
         let mut half = self.todos.lock().unwrap_or_else(|e| e.into_inner());
         let hits: Vec<usize> = half
@@ -173,9 +210,15 @@ impl TodoBoard {
             .collect();
         match hits.as_slice() {
             [one] => {
+                // The compare-and-set: the edge's presence IS the state this writes, so the write
+                // is skipped when it already holds - and the version, which is what announces the
+                // board, does not move for a wait that was already there.
+                if half[*one].needs.contains(&need) {
+                    return Ok(false);
+                }
                 half[*one].needs.push(need);
                 self.version.fetch_add(1, Ordering::SeqCst);
-                Ok(())
+                Ok(true)
             }
             [] => Err(format!(
                 "no row of the plan says `{want}` — a queue wait names the row's exact words, as \
@@ -192,8 +235,23 @@ impl TodoBoard {
     /// [`TodoItem::needs`] and nothing else: words and status never move, and detach takes off
     /// the child and job edges while leaving the row edges. The caller checks the handle.
     pub fn set_waits(&self, plan: &[(String, Wait)]) -> Result<(usize, usize), String> {
-        let mut model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
-        let mut operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
+        let moved = self.write(&Changes {
+            waits: plan,
+            ..Changes::default()
+        })?;
+        Ok((moved.waits_mine, moved.waits_theirs))
+    }
+
+    /// The `wait_on` half of a call, applied to the halves [`TodoBoard::write`] has already written
+    /// its states and its list onto. Resolves every quote before touching a row, so a plan with one
+    /// bad name moves nothing; an edge the row already carries is not a change, which is the
+    /// compare-and-set that keeps a second attach from being a second announcement.
+    fn apply_waits(
+        &self,
+        model: &mut [TodoItem],
+        operator: &mut [TodoItem],
+        plan: &[(String, Wait)],
+    ) -> Result<(usize, usize), String> {
         // Resolve every quote BEFORE any row moves - see `set_states_on_both_halves` on ALL OR
         // NOTHING.
         let mut resolved: Vec<(bool, usize, &Wait)> = Vec::with_capacity(plan.len());
@@ -206,7 +264,7 @@ impl TodoBoard {
                     .map(|(i, _)| i)
                     .collect()
             };
-            let (mine, theirs) = (hits(&model), hits(&operator));
+            let (mine, theirs) = (hits(model), hits(operator));
             match (mine.as_slice(), theirs.as_slice()) {
                 ([one], []) => resolved.push((true, *one, wait)),
                 ([], [one]) => resolved.push((false, *one, wait)),
@@ -347,9 +405,6 @@ impl TodoBoard {
                     theirs_moved += 1;
                 }
             }
-        }
-        if mine_moved + theirs_moved > 0 {
-            self.version.fetch_add(1, Ordering::SeqCst);
         }
         Ok((mine_moved, theirs_moved))
     }
@@ -682,42 +737,11 @@ impl TodoBoard {
     /// its edges, a new text is appended, and a row left out stays where it was. A status the
     /// model cannot spell is the operator's and survives unless the row is completed.
     pub fn upsert_model(&self, rows: &[(String, TodoStatus, Vec<TodoNeed>)]) -> usize {
-        let mut half = self.todos.lock().unwrap_or_else(|e| e.into_inner());
-        let mut changed = 0usize;
-        for (content, status, needs) in rows {
-            let want = content.trim();
-            if let Some(hit) = half.iter_mut().find(|t| t.content.trim() == want) {
-                // The operator's word survives unless the model ANSWERED the row.
-                let kept = hit.status != *status
-                    && !matches!(status, TodoStatus::Completed)
-                    && matches!(hit.status, TodoStatus::Postponed | TodoStatus::Cancelled);
-                let wanted = if kept { hit.status } else { *status };
-                let needs = keep_answers(&hit.needs, needs);
-                if hit.status != wanted || hit.needs != needs {
-                    hit.status = wanted;
-                    hit.needs = needs;
-                    changed += 1;
-                }
-            } else {
-                half.push(TodoItem {
-                    content: content.clone(),
-                    status: *status,
-                    by: TodoBy::Model,
-                    // A condition is the OPERATOR's own act and this tool has no `when` field:
-                    // a job-conditioned row fires on a clock the model does not own. See
-                    // `TodoItem::when`.
-                    when: None,
-                    // But its EDGES are the model's to write, and the whole list is the whole of
-                    // what it is saying about them: a row restated is restated, edges included.
-                    needs: needs.clone(),
-                });
-                changed += 1;
-            }
-        }
-        if changed > 0 {
-            self.version.fetch_add(1, Ordering::SeqCst);
-        }
-        changed
+        self.write(&Changes {
+            list: Some(rows),
+            ..Changes::default()
+        })
+        .map_or(0, |moved| moved.list)
     }
 
     /// The model's own half alone - what a call STARTED with, which is what lets the tool name
@@ -753,18 +777,30 @@ impl TodoBoard {
         &self,
         mut ended: impl FnMut(&str) -> Option<String>,
     ) -> Vec<ResolvedWait> {
-        self.resolve_waits(|need| match need {
-            TodoNeed::Job { handle } => ended(handle),
-            _ => None,
-        })
+        self.resolve_waits(
+            |need| match need {
+                TodoNeed::Job { handle } => ended(handle),
+                _ => None,
+            },
+            |_| None,
+        )
     }
 
     /// Take every job, child, pid and monitor need `ended` says is over off the open rows, on all
-    /// four halves. `ended` returns the note's words, or `None` for a need still live or not
-    /// judged. Each waited-on thing is asked once.
+    /// four halves, and in the SAME write move each row a resolved edge closes to the state `close`
+    /// gives it. `ended` returns the note's words, or `None` for a need still live or not judged;
+    /// `close` is asked once per resolved wait with the rows that wait freed, and answers the status
+    /// those rows take, or `None` to leave them where they are.
+    ///
+    /// One flip per edge, and the removal IS the compare-and-set: a need that is not there is not
+    /// resolved again, so a second pass over the same ending answers nothing - one note, one wake.
+    /// The close rides the same call because a crash between "the edge came off" and "the row
+    /// closed" would leave work nobody is told about; there is one version bump below, at the end,
+    /// and that bump is what the harness writes and announces.
     pub fn resolve_waits(
         &self,
         mut ended: impl FnMut(&TodoNeed) -> Option<String>,
+        mut close: impl FnMut(&ResolvedWait) -> Option<TodoStatus>,
     ) -> Vec<ResolvedWait> {
         let mut asked: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut out: Vec<ResolvedWait> = Vec::new();
@@ -798,9 +834,31 @@ impl TodoBoard {
                 });
             }
         }
-        if !out.is_empty() {
-            self.version.fetch_add(1, Ordering::SeqCst);
+        if out.is_empty() {
+            return out;
         }
+        // The rows those edges closed, on the model's half, still inside this one call: the version
+        // below is the publish, so a reader never sees the freed row in its old state.
+        let mut closing: Vec<(String, TodoStatus)> = Vec::new();
+        for r in &out {
+            let Some(status) = close(r) else {
+                continue;
+            };
+            for content in &r.rows {
+                closing.push((content.clone(), status));
+            }
+        }
+        if !closing.is_empty() {
+            let mut mine = self.todos.lock().unwrap_or_else(|e| e.into_inner());
+            for (content, status) in closing {
+                if let Some(row) = mine.iter_mut().find(|t| t.content.trim() == content.trim())
+                    && row.status != status
+                {
+                    row.status = status;
+                }
+            }
+        }
+        self.version.fetch_add(1, Ordering::SeqCst);
         out
     }
 
@@ -1117,6 +1175,48 @@ pub enum Wait {
     Detach,
 }
 
+/// One `wait_on` argument, parsed and checked but not yet written: the edges, and the two lists of
+/// things the reply has to say about them.
+pub struct Waits {
+    pub plan: Vec<(String, Wait)>,
+    pub steered: Vec<String>,
+    pub room_said: Vec<String>,
+}
+
+/// One `todo_write` call's whole demand on the board, as [`TodoBoard::write`] takes it: the rows it
+/// restates, the two halves' state moves, and the waits it attaches. The empty value is a call that
+/// names nothing, so a door that only moves one of the three says so by leaving the rest default.
+#[derive(Default)]
+pub struct Changes<'a> {
+    /// `todos`: rows to add or restate on the model's own half.
+    pub list: Option<&'a [(String, TodoStatus, Vec<TodoNeed>)]>,
+    /// `update`: state moves on the model's rows.
+    pub mine: &'a [(String, TodoStatus)],
+    /// `operator`: state moves on the operator's rows.
+    pub theirs: &'a [(String, TodoStatus)],
+    /// `wait_on`: edges to put on rows of either half, or to take off.
+    pub waits: &'a [(String, Wait)],
+}
+
+/// What one [`TodoBoard::write`] moved, by part - so a reply can name each half of a call without
+/// the board answering twice.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Moved {
+    pub list: usize,
+    pub mine: usize,
+    pub theirs: usize,
+    pub waits_mine: usize,
+    pub waits_theirs: usize,
+}
+
+impl Moved {
+    /// Whether anything at all moved - the one test the version is bumped on, so a call that
+    /// changed nothing is not an announcement.
+    pub fn any(&self) -> bool {
+        self.list + self.mine + self.theirs + self.waits_mine + self.waits_theirs > 0
+    }
+}
+
 /// One quote, resolved against one half of the board, and the house rule for a name: exactly
 /// one row is the answer, none is refused with the rows that half does hold, and two or more are
 /// refused with every candidate named. A guess here would move a row nobody meant.
@@ -1181,6 +1281,43 @@ fn apply_states(half: &mut [TodoItem], plan: Vec<(usize, TodoStatus)>) -> usize 
     for (at, status) in plan {
         if half[at].status != status {
             half[at].status = status;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// The `todos` upsert on one half: a matched row moves its state and its edges, a new text is
+/// appended, a row left out stays. Answers how many rows moved.
+fn upsert_into(half: &mut Vec<TodoItem>, rows: &[(String, TodoStatus, Vec<TodoNeed>)]) -> usize {
+    let mut changed = 0usize;
+    for (content, status, needs) in rows {
+        let want = content.trim();
+        if let Some(hit) = half.iter_mut().find(|t| t.content.trim() == want) {
+            // The operator's word survives unless the model ANSWERED the row.
+            let kept = hit.status != *status
+                && !matches!(status, TodoStatus::Completed)
+                && matches!(hit.status, TodoStatus::Postponed | TodoStatus::Cancelled);
+            let wanted = if kept { hit.status } else { *status };
+            let needs = keep_answers(&hit.needs, needs);
+            if hit.status != wanted || hit.needs != needs {
+                hit.status = wanted;
+                hit.needs = needs;
+                changed += 1;
+            }
+        } else {
+            half.push(TodoItem {
+                content: content.clone(),
+                status: *status,
+                by: TodoBy::Model,
+                // A condition is the OPERATOR's own act and this tool has no `when` field:
+                // a job-conditioned row fires on a clock the model does not own. See
+                // `TodoItem::when`.
+                when: None,
+                // But its EDGES are the model's to write, and the whole list is the whole of
+                // what it is saying about them: a row restated is restated, edges included.
+                needs: needs.clone(),
+            });
             changed += 1;
         }
     }
@@ -3081,7 +3218,8 @@ impl Tool for TodoWriteTool {
                                         of `content` — the way to mark a single row \
                                         without re-sending `todos`. Status only: it \
                                         never adds a row, changes an edge or removes \
-                                        one.",
+                                        one — an edge goes on with `wait_on` beside it, \
+                                        in the same call.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -3158,13 +3296,13 @@ impl Tool for TodoWriteTool {
                     },
                     "wait_on": {
                         "type": "array",
-                        "description": "Rows already on the board, by exact quote, that \
-                                        wait on a `job` (handle or name), a `child` (its \
-                                        id), the `operator`'s answer, another SESSION's \
-                                        answer (`ask`), what is outside this machine \
-                                        (`external`), a process (`pid`), a row on ANOTHER \
-                                        board (`todo`), or `detach: true` to take a wait \
-                                        off. A call of its own.",
+                        "description": "Edges on rows, by exact quote: `job` (handle or name), \
+                                        `child` (id), `operator`'s answer, another session's \
+                                        answer (`ask`), outside this machine (`external`), \
+                                        `pid`, a row on ANOTHER board (`todo`), or \
+                                        `detach: true`. Send it BESIDE `todos` or `update`: \
+                                        one call is one write: the row is never marked without \
+                                        its wait, and a wait that cannot resolve writes neither.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -3242,6 +3380,7 @@ impl TodoWriteTool {
     /// The whole of `todo_write`, over a job table in hand - `invoke` is this with the
     /// session's own table. A parameter rather than a read, as [`Self::wait_on`]'s is, so the
     /// rules that read the table are assertable without a cgroup tree.
+    #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
     pub fn write(&self, args: &Value, jobs: Option<&dyn JobTable>) -> Invocation {
         // An unknown top-level field is refused by name: three of these fields are easy to confuse
         // and `target` aims at another session's board, so a field silently ignored is how a wrong
@@ -3264,22 +3403,19 @@ impl TodoWriteTool {
                 }
             }
         }
-        // `wait_on` is a call of its own. It attaches an edge to a row ALREADY on the board, so
-        // a `todos` beside it could add or restate that very row in the same breath - and which of
-        // the two edges then stands would be an accident of the order below. One call, one act.
-        if let Some(waits) = args.get("wait_on") {
-            for field in ["todos", "update", "operator", "target"] {
-                if args.get(field).is_some() {
-                    return Invocation::failed(
-                        format!("`wait_on` and `{field}` do not mix"),
-                        format!(
-                            "**nothing was written.** `wait_on` marks rows ALREADY on the board \
-                             as waiting; send `{field}` in a call of its own, before or after."
-                        ),
-                    );
-                }
-            }
-            return self.wait_on(waits, jobs);
+        // `wait_on` climbs on the board in the SAME write as `todos` and `update`, which is the whole
+        // point: a call that marks a row in progress and attaches the wait it is in progress FOR is
+        // one transaction, so no reader sees the status without the edge and a crash cannot keep one
+        // and lose the other. `target` is the one field it does not ride with - a wait is an edge on
+        // THIS board's rows, and `target` writes a child's.
+        if args.get("wait_on").is_some() && args.get("target").is_some() {
+            return Invocation::failed(
+                "`wait_on` and `target` do not mix".to_string(),
+                "**nothing was written.** `wait_on` puts an edge on a row of YOUR board, and \
+                 `target` writes your rows onto a CHILD's board — one call, one board. Send them \
+                 separately."
+                    .to_string(),
+            );
         }
         // A MISSING `todos` IS NOT A MISSING ARGUMENT ANY MORE. `update` and `operator` name a
         // row on their own, which is the whole point of `update`; what is refused is a call that
@@ -3387,9 +3523,16 @@ impl TodoWriteTool {
             Ok(v) => v,
             Err(inv) => return inv,
         };
+        // The waits are resolved - handles, children, other boards, room asks - before anything is
+        // written, so a call that carries both halves is refused whole when either half cannot be.
+        let attached = match args.get("wait_on").map(|v| self.parse_waits(v, jobs)) {
+            Some(Ok(waits)) => Some(waits),
+            Some(Err(inv)) => return inv,
+            None => None,
+        };
         // A call that names no row by any field is refused: an empty `todos` once meant clear
         // the board, and with no delete it means nothing, so it must not read as something done.
-        if rows.is_empty() && updates.is_empty() && ops.is_empty() {
+        if rows.is_empty() && updates.is_empty() && ops.is_empty() && attached.is_none() {
             return Invocation::failed(
                 "this call names no rows",
                 "**nothing was written**: there is no delete and no way to clear the board. \
@@ -3398,24 +3541,30 @@ impl TodoWriteTool {
                  row, mark it `completed` rather than leaving it out.",
             );
         }
-        // Every quote resolves before anything moves, on both halves at once, so a name that does
-        // not resolve costs nothing at all.
-        let (moved_mine, moved_theirs) = match self.board.set_states_on_both_halves(&updates, &ops)
-        {
-            Ok(counts) => counts,
+        // ONE WRITE for the whole call: the states, the list and the waits land together under one
+        // pair of locks and move the board's version once, so no reader sees a row in progress with
+        // the wait it is in progress for still missing - and a call whose wait cannot resolve moves
+        // no row either. See `TodoBoard::write`.
+        let moved = match self.board.write(&Changes {
+            list: Some(&rows),
+            mine: &updates,
+            theirs: &ops,
+            waits: attached.as_ref().map_or(&[], |w| w.plan.as_slice()),
+        }) {
+            Ok(moved) => moved,
             Err(why) => {
                 return Invocation::failed(
-                    format!("nothing was moved: {why}"),
-                    "**nothing was written** — not the operator's rows, not your own rows, and not \
-                     your list. Quote a row's `content` exactly as the list below shows it, or \
-                     leave the field out.",
+                    format!("nothing was written: {why}"),
+                    "**nothing was written** — not the operator's rows, not your own rows, not \
+                     your list and not a wait. Quote a row's `content` exactly as the list below \
+                     shows it, or leave the field out.",
                 );
             }
         };
+        let (moved_mine, moved_theirs) = (moved.mine, moved.theirs);
         // What this call started with, so the reply can say which rows it did not remove - only
         // when `todos` was sent, since a call that names one row never said what the list is.
         let list_sent = args.get("todos").and_then(|v| v.as_array()).is_some();
-        self.board.upsert_model(&rows);
         let omitted: Vec<String> = if list_sent {
             before
                 .iter()
@@ -3428,7 +3577,12 @@ impl TodoWriteTool {
         // The list back to the model, as it now stands - so the next call is written against what
         // the pane shows, not against what the model believes it wrote.
         let board = self.board.snapshot();
-        let wrote: Vec<&str> = rows.iter().map(|(c, _, _)| c.as_str()).collect();
+        let mut wrote: Vec<&str> = rows.iter().map(|(c, _, _)| c.as_str()).collect();
+        // A row this call put a wait on is LISTED, not counted away as waiting: it is the row the
+        // model has to see, and the `wait_on`-alone reply has always drawn it.
+        if let Some(attached) = &attached {
+            wrote.extend(attached.plan.iter().map(|(c, _)| c.as_str()));
+        }
         let mut out = render_answer(&board, &wrote);
         if !updates.is_empty() {
             out.push_str(&format!(
@@ -3474,6 +3628,17 @@ impl TodoWriteTool {
                     .map(|c| format!("`{c}`"))
                     .collect::<Vec<_>>()
                     .join(", ")
+            ));
+        }
+        // The waits this same call attached, in the words `wait_on` alone would have used - and the
+        // same sentences, so a model that sent both reads one answer rather than two.
+        if let Some(attached) = &attached {
+            out.push_str(&waits_said(
+                &attached.plan,
+                moved.waits_mine,
+                moved.waits_theirs,
+                &attached.steered,
+                &attached.room_said,
             ));
         }
         Invocation::ok(out)
@@ -3560,12 +3725,18 @@ impl TodoWriteTool {
         }
     }
 
-    /// `wait_on`: mark rows already on the board as waiting on a job or a subagent, or take that
-    /// off. The handle is checked here against what this session actually has - a wait nothing will
-    /// ever end would not even keep the row quiet - and anything else is refused by name.
-    pub fn wait_on(&self, v: &Value, jobs: Option<&dyn JobTable>) -> Invocation {
+    /// The `wait_on` argument, parsed and checked against the world but NOT applied: the edges, and
+    /// the two lists of things to say about them (the `external`s that were steered, and what the
+    /// room said about the `ask`s it took). Parsing apart from writing is what lets one call carry a
+    /// row's status and its wait in one transaction - the edges are resolved here, and land
+    /// [`TodoBoard::write`]'s one write with the status.
+    #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+    fn parse_waits(&self, v: &Value, jobs: Option<&dyn JobTable>) -> Result<Waits, Invocation> {
         let refused = |what: String, why: String| {
-            Invocation::failed(what, format!("**nothing was written.** {why}"))
+            Err(Invocation::failed(
+                what,
+                format!("**nothing was written.** {why}"),
+            ))
         };
         let shape = || {
             "`wait_on` is a list of {\"content\": \"<the row, quoted exactly>\", \"job\": \"<a \
@@ -3869,8 +4040,8 @@ impl TodoWriteTool {
                                 ),
                             );
                         }
-                        Err(JobLookup::Several(_)) => return table.several(asked),
-                        Err(JobLookup::Unknown) => return table.unknown(asked),
+                        Err(JobLookup::Several(_)) => return Err(table.several(asked)),
+                        Err(JobLookup::Unknown) => return Err(table.unknown(asked)),
                     }
                 }
                 _ => {
@@ -3901,66 +4072,105 @@ impl TodoWriteTool {
             };
             plan.push((content.to_string(), wait));
         }
-        let (mine, theirs) = match self.board.set_waits(&plan) {
-            Ok(counts) => counts,
+        Ok(Waits {
+            plan,
+            steered,
+            room_said,
+        })
+    }
+
+    /// `wait_on` on its own: mark rows already on the board as waiting on a job or a subagent, or
+    /// take that off. The handle is checked against what this session actually has - a wait nothing
+    /// will ever end would not even keep the row quiet - and anything else is refused by name.
+    pub fn wait_on(&self, v: &Value, jobs: Option<&dyn JobTable>) -> Invocation {
+        let waits = match self.parse_waits(v, jobs) {
+            Ok(waits) => waits,
+            Err(inv) => return inv,
+        };
+        let wrote: Vec<&str> = waits.plan.iter().map(|(c, _)| c.as_str()).collect();
+        let moved = match self.board.write(&Changes {
+            waits: &waits.plan,
+            ..Changes::default()
+        }) {
+            Ok(moved) => moved,
             Err(why) => {
-                return refused(
+                return Invocation::failed(
                     format!("nothing was marked: {why}"),
-                    "quote a row's `content` exactly as the list shows it.".into(),
+                    "quote a row's `content` exactly as the list shows it.".to_string(),
                 );
             }
         };
-        let wrote: Vec<&str> = plan.iter().map(|(c, _)| c.as_str()).collect();
         let mut out = render_answer(&self.board.snapshot(), &wrote);
-        out.push_str(&format!(
-            "\nwaits changed on {mine} of your rows and {theirs} of the operator's (the rest \
-             already said that). A row waiting on a running job or a subagent is not asked about \
-             until it ends; then it is asked about again. A row waiting on the operator is not \
-             asked about until they answer — their heads show the question loudly, the answer \
-             reaches you the moment they give it, and the rest of the plan keeps going meanwhile. A \
-             row waiting on something OUTSIDE this machine is not asked about for {} from when the \
-             wait was attached; then it is asked about again, since nothing here can see that wait \
-             end. Its words and status are unchanged. \
-             Restating one of YOUR rows in `todos` restates its `needs` too, so a `todos` entry \
-             without the wait takes it off.\n",
-            human_gap(EXTERNAL_QUIET)
+        out.push_str(&waits_said(
+            &waits.plan,
+            moved.waits_mine,
+            moved.waits_theirs,
+            &waits.steered,
+            &waits.room_said,
         ));
-        for note in &steered {
-            out.push_str(&format!("{note}\n"));
-        }
-        // The ask needs its own paragraph: it is the one wait whose edge is also a question in a
-        // room, so the model has to know the id and that a restatement keeps it.
-        if !room_said.is_empty()
-            || plan
-                .iter()
-                .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Ask { .. })))
-        {
-            out.push_str(
-                "A row waiting on another session's answer is not asked about until it arrives: the \
-                 question is a row on that session's board and is nagged there, and the room is the \
-                 one that settles it, so nothing here has to wait on it. Restating the row keeps the \
-                 ask; `detach` takes it off and withdraws the question from the room.\n",
-            );
-            for note in &room_said {
-                out.push_str(&format!("{note}\n"));
-            }
-        }
-        // The wait on another board needs its own line too: the model has to know it will not be
-        // asked about that row again, and that the note it gets names the seat and the row.
-        if plan
-            .iter()
-            .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Todo { .. })))
-        {
-            out.push_str(
-                "A row waiting on ANOTHER board's row is not asked about until that board finishes \
-                 it: the sweep reads that board, and when the row is completed — or struck off, or \
-                 gone from it — you are told which, and woken with it. Nothing here has to wait on \
-                 it. Restating the row WITHOUT the need takes the wait off, as a job's or a \
-                 child's goes: `needs` is restated whole.\n",
-            );
-        }
         Invocation::ok(out)
     }
+}
+
+/// What a `wait_on` that landed is told: how many rows moved, and the two paragraphs a model needs
+/// to know what its waits now do - one for the `ask` that is also a question in a room, one for the
+/// row on another board. One source of the words, because a call that carries `todos` and `wait_on`
+/// together says them in the same reply.
+fn waits_said(
+    plan: &[(String, Wait)],
+    mine: usize,
+    theirs: usize,
+    steered: &[String],
+    room_said: &[String],
+) -> String {
+    let mut out = format!(
+        "\nwaits changed on {mine} of your rows and {theirs} of the operator's (the rest \
+         already said that). A row waiting on a running job or a subagent is not asked about \
+         until it ends; then it is asked about again. A row waiting on the operator is not \
+         asked about until they answer — their heads show the question loudly, the answer \
+         reaches you the moment they give it, and the rest of the plan keeps going meanwhile. A \
+         row waiting on something OUTSIDE this machine is not asked about for {} from when the \
+         wait was attached; then it is asked about again, since nothing here can see that wait \
+         end. Its words and status are unchanged. \
+         Restating one of YOUR rows in `todos` restates its `needs` too, so a `todos` entry \
+         without the wait takes it off.\n",
+        human_gap(EXTERNAL_QUIET)
+    );
+    for note in steered {
+        out.push_str(&format!("{note}\n"));
+    }
+    // The ask needs its own paragraph: it is the one wait whose edge is also a question in a
+    // room, so the model has to know the id and that a restatement keeps it.
+    if !room_said.is_empty()
+        || plan
+            .iter()
+            .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Ask { .. })))
+    {
+        out.push_str(
+            "A row waiting on another session's answer is not asked about until it arrives: the \
+             question is a row on that session's board and is nagged there, and the room is the \
+             one that settles it, so nothing here has to wait on it. Restating the row keeps the \
+             ask; `detach` takes it off and withdraws the question from the room.\n",
+        );
+        for note in room_said {
+            out.push_str(&format!("{note}\n"));
+        }
+    }
+    // The wait on another board needs its own line too: the model has to know it will not be
+    // asked about that row again, and that the note it gets names the seat and the row.
+    if plan
+        .iter()
+        .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Todo { .. })))
+    {
+        out.push_str(
+            "A row waiting on ANOTHER board's row is not asked about until that board finishes \
+             it: the sweep reads that board, and when the row is completed — or struck off, or \
+             gone from it — you are told which, and woken with it. Nothing here has to wait on \
+             it. Restating the row WITHOUT the need takes the wait off, as a job's or a \
+             child's goes: `needs` is restated whole.\n",
+        );
+    }
+    out
 }
 
 /// The board's resource bounds, in one place: the check every write of a new row passes. It bounds

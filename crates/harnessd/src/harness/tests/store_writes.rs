@@ -1,7 +1,7 @@
 //! Writes to the session store that a failure must not lose.
 
 use super::*;
-use letibot_tokencore::store::{TodoBy, TodoStatus};
+use letibot_tokencore::store::{TodoBy, TodoNeed, TodoStatus};
 
 /// A scratch directory that removes itself.
 struct Scratch(std::path::PathBuf);
@@ -39,6 +39,116 @@ fn harness_on_a_store(dir: &Scratch, id: &str) -> Option<(Harness, std::path::Pa
     let parts = Parts::load(&cfg).expect("the vocabulary loads");
     let h = Harness::open(&parts, cfg, Hub::new(id)).expect("the session opens");
     Some((h, path))
+}
+
+/// One `todo_write` call is ONE store write, so a restart cannot find a row whose status moved and
+/// whose wait did not: the call that marks a row in progress and attaches the wait it is in progress
+/// FOR lands as one board write and one flush. A crash-shaped test - the store is reopened and read
+/// as a restart would - and the wakes are counted, because one bump is one `TodosUpdated`.
+///
+/// The refusal is the other half: a call whose wait cannot resolve writes neither, so the store holds
+/// the row as it was and no third state exists.
+#[test]
+fn a_rows_status_and_its_wait_reach_the_store_in_one_write() {
+    let dir = Scratch::new("one-write-todos");
+    let Some((mut h, path)) = harness_on_a_store(&dir, "one-write-todos") else {
+        return;
+    };
+    let tool = letibot_tools::builtins::todo::TodoWriteTool::new(h.todos.clone());
+    let wakes = |h: &Harness| -> usize {
+        h.hub
+            .retained()
+            .iter()
+            .filter(|e| matches!(&e.event, SessionEvent::TodosUpdated { .. }))
+            .count()
+    };
+    // A wait on a process that is really there: no job table and no cgroup, and the pid is the one
+    // fact about it the sweep reads, so the edge resolves against the table rather than a guess.
+    let me = std::process::id() as u64;
+    let before = wakes(&h);
+    let written = tool.write(
+        &serde_json::json!({
+            "todos": [{"content": "collect the answer", "status": "in_progress"}],
+            "wait_on": [{"content": "collect the answer", "pid": me}]
+        }),
+        None,
+    );
+    assert_eq!(
+        written.outcome,
+        letibot_transcript::ToolOutcome::Ok,
+        "{:?} {}",
+        written.outcome,
+        written.payload
+    );
+    h.flush_todos().expect("the store takes the board");
+    assert_eq!(
+        wakes(&h),
+        before + 1,
+        "one call, one board write, so one announcement - three writes would be three"
+    );
+
+    // What a RESTART would read: a connection of its own, not the one the harness writes through.
+    let after = Store::open_private(&path).expect("a connection of its own");
+    let rows = after.todos("one-write-todos").expect("the session's rows");
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(
+        rows[0].status,
+        TodoStatus::InProgress,
+        "the status is in the store: {rows:#?}"
+    );
+    assert!(
+        matches!(rows[0].needs.as_slice(), [TodoNeed::Pid { pid, .. }] if u64::from(*pid) == me),
+        "and so is the wait, in the same row: {rows:#?}"
+    );
+
+    // The other half of the same rule: a call whose wait cannot resolve writes NEITHER, so there is
+    // no third state for the restart to find.
+    let before = wakes(&h);
+    let refused = tool.write(
+        &serde_json::json!({
+            "update": [{"content": "collect the answer", "status": "completed"}],
+            "wait_on": [{"content": "a row nobody wrote", "pid": me}]
+        }),
+        None,
+    );
+    assert!(
+        matches!(
+            refused.outcome,
+            letibot_transcript::ToolOutcome::Failed { .. }
+        ),
+        "{:?} {}",
+        refused.outcome,
+        refused.payload
+    );
+    // The REASON names it; the payload is the general why, and a refusal that only said the general
+    // one would send the model hunting for a row it quoted right.
+    let reason = match &refused.outcome {
+        letibot_transcript::ToolOutcome::Failed { reason } => reason.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        reason.contains("a row nobody wrote"),
+        "the refusal names what did not resolve: {reason}"
+    );
+    assert!(
+        refused.payload.contains("nothing was written"),
+        "and says nothing was written: {}",
+        refused.payload
+    );
+    h.flush_todos()
+        .expect("nothing moved, so this writes nothing");
+    assert_eq!(wakes(&h), before, "and nothing is announced");
+    let rows = after.todos("one-write-todos").expect("the session's rows");
+    assert_eq!(
+        rows[0].status,
+        TodoStatus::InProgress,
+        "the status did not move either: {rows:#?}"
+    );
+    assert_eq!(
+        rows[0].needs.len(),
+        1,
+        "and the wait is still the one it had: {rows:#?}"
+    );
 }
 
 /// A todo write the store refused is made by the next flush: `flush_todos` recorded the version BEFORE the write, so a

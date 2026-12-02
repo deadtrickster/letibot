@@ -85,7 +85,9 @@ impl NoQueue {
 /// runtime has one. `content` is the row's exact words and `id` the queue row's id, so the row
 /// waits on the queue and the idle check closes it when the branch lands.
 pub trait TodoAttach: Send + Sync {
-    fn attach(&self, content: &str, id: &str) -> Result<(), String>;
+    /// Whether the row MOVED: a row that already waits on this queue row is not changed, so a
+    /// second enqueue of the same branch is not a second wait.
+    fn attach(&self, content: &str, id: &str) -> Result<bool, String>;
 }
 
 /// The tool.
@@ -242,9 +244,14 @@ impl Tool for QueueTool {
                             None => Ok(line),
                             Some(row) => match self.todos.as_deref() {
                                 Some(todos) => match todos.attach(row, &id) {
-                                    Ok(()) => Ok(format!(
+                                    Ok(true) => Ok(format!(
                                         "{line} The row `{row}` waits on it, and closes when it \
                                          lands."
+                                    )),
+                                    // The edge was already there: this row waits on this queue row
+                                    // once, and saying so is not a second wait.
+                                    Ok(false) => Ok(format!(
+                                        "{line} The row `{row}` was already waiting on it."
                                     )),
                                     // The queue row is real and the wait is not: say which, so the
                                     // model does not read a refusal as the enqueue having failed.
@@ -391,12 +398,12 @@ mod tests {
             attached: Mutex<Vec<(String, String)>>,
         }
         impl TodoAttach for Said {
-            fn attach(&self, content: &str, id: &str) -> Result<(), String> {
+            fn attach(&self, content: &str, id: &str) -> Result<bool, String> {
                 self.attached
                     .lock()
                     .unwrap()
                     .push((content.to_string(), id.to_string()));
-                Ok(())
+                Ok(true)
             }
         }
 
