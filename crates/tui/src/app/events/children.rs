@@ -41,18 +41,39 @@ impl App {
                     .iter_mut()
                     .find(|s| s.session_id == subagent_id)
                 {
-                    row.state = state;
-                    row.generating = generating;
-                    row.prompt = prompt;
-                    row.role = role;
-                    row.task = task;
-                    row.model = model;
-                    row.answer = answer;
+                    // A field the event does not carry is *not said* and never erases what this
+                    // head already knows. The daemon publishes a child's own model moves as an
+                    // event that names the model and nothing else (the child cannot speak for its
+                    // prompt, its state or its answer - those are the parent's), so an empty string
+                    // here is silence about that field, which is the rule `slug` already kept.
+                    if !state.is_empty() {
+                        row.state = state;
+                        row.generating = generating;
+                    }
+                    if !prompt.is_empty() {
+                        row.prompt = prompt;
+                    }
+                    if !role.is_empty() {
+                        row.role = role;
+                    }
+                    if !task.is_empty() {
+                        row.task = task;
+                    }
+                    if !model.is_empty() {
+                        row.model = model;
+                    }
+                    if answer.is_some() {
+                        row.answer = answer;
+                    }
                     // An empty name is an older daemon's silence, not a rename: it does not
                     // erase a name the list already gave this row.
                     if !slug.is_empty() {
                         row.slug = slug;
                     }
+                } else if state.is_empty() {
+                    // Nothing said, and no row to say it about: a model-only event for a child this
+                    // head never saw a spawn for is not a row either.
+                    return Disposition::Filtered;
                 } else {
                     self.subagents.push(SubagentState {
                         session_id: subagent_id,

@@ -723,6 +723,36 @@ impl Harness {
     /// a later move reaches a spawn.
     fn note_the_live_model(&self) {
         *self.live_model.lock().unwrap_or_else(|e| e.into_inner()) = self.cfg.provider.clone();
+        // And the parent's pane, which draws this child's model from the `Subagent` event: published
+        // once at the spawn only, it named the model the child STARTED on for ever after - after a
+        // `/models` typed at the child, after a session-wide choice, after a fallback. This is the
+        // one function every arm of a switch calls, so every one of them is covered.
+        self.tell_its_parent_the_model();
+    }
+
+    /// Say this child's model on its PARENT's hub, so the pane that draws the tree re-reads it.
+    /// A child and nothing else: a root has no parent to tell. The event carries the model and says
+    /// nothing else - an empty field is *not said*, which the head's fold honours - because these
+    /// facts (the child's prompt, its state, its answer) are the parent's to publish and not the
+    /// child's to guess.
+    fn tell_its_parent_the_model(&self) {
+        let Some(parent) = self.cfg.parent_session_id.as_deref() else {
+            return;
+        };
+        let Some(hub) = self.session_registry.get(parent) else {
+            return;
+        };
+        hub.publish(letibot_sessionlog::event::SessionEvent::Subagent {
+            subagent_id: self.cfg.session_id.clone(),
+            state: String::new(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            // The `/models` spelling, which is what the spawn's own event carried.
+            model: self.model_name(),
+            answer: None,
+            slug: String::new(),
+        });
     }
 
     /// Record a switch for the end of this turn and say so: the sentence is both the return value and a

@@ -2440,6 +2440,27 @@ fn the_sessions_subagent_choice_is_recorded_and_every_running_child_is_told() {
     // This session's own turns did not move: the choice was never about them.
     assert_eq!(h.model_name(), "local");
 
+    // The DEFAULTED moment - a card nobody answered falls to `turn-end` - is a word the child's own
+    // parser must know, or the line arrives as a plain switch and *after each child's current turn*
+    // becomes *at its next round*. `SwitchWhen::word()` spells it `turn-end`, and
+    // `a_forwarded_turn_end_line_waits_for_the_childs_turn_to_end` proves the child reads it.
+    let reply = h.apply_subagents_model_choice(
+        Some("glm-coding/glm-5.4".into()),
+        Some(crate::harness::models::SwitchWhen::TurnEnd),
+        Vec::new(),
+    );
+    assert!(reply.ok, "{:?}", reply.lines);
+    let queued = match child.take_own_work() {
+        letibot_sessionlog::hub::OwnWork::Command(c) => c,
+        other => panic!("the child's own queue holds the line: {other:?}"),
+    };
+    assert_eq!(
+        queued.kind,
+        letibot_sessionlog::CommandKind::Slash {
+            line: "models glm-coding/glm-5.4 turn-end".into()
+        }
+    );
+
     // `inherit` puts the tree's word back for the children SPAWNED FROM NOW ON, and tells the
     // running ones nothing - because there is nothing honest to tell them: `models inherit` at a
     // child would be a conversation switch to a provider of that name, which no box has, and the
@@ -2539,13 +2560,67 @@ fn a_childs_models_line_moves_that_child_and_no_other_session() {
     cfg.store = Some(db.clone());
     cfg.providers_file = Some(file);
     let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
-    let mut h = Harness::open(&parts, cfg, Hub::new("s-child-of-s-one")).expect("the child opens");
+    // The parent's hub, where the pane's row for this child lives: a child reports its own model
+    // moves there, and a fresh registry would have nobody to tell.
+    let registry = letibot_sessionlog::registry::Registry::new();
+    let parent = registry
+        .create("s-one", "the parent", Default::default())
+        .expect("the parent's hub");
+    let mut h = Harness::open_with_registry(
+        &parts,
+        cfg,
+        Hub::new("s-child-of-s-one"),
+        None,
+        None,
+        registry,
+    )
+    .expect("the child opens");
     assert_eq!(h.model_name(), "local", "the daemon's own server to start");
+    // The spawn's own row, as the pane first sees it.
+    parent.publish(letibot_sessionlog::event::SessionEvent::Subagent {
+        subagent_id: "s-child-of-s-one".into(),
+        state: "running".into(),
+        prompt: "port the widgets".into(),
+        role: "coder".into(),
+        task: "port the widgets".into(),
+        model: "local".into(),
+        answer: None,
+        slug: "port".into(),
+    });
 
     // `/models deepseek` ON THE CHILD: the child's conversation moves, and its own row says so.
     let reply = h.apply_a_models_line("models deepseek/deepseek-flash");
     assert!(reply.ok, "{:?}", reply.lines);
     assert_eq!(h.model_name(), "deepseek/deepseek-flash");
+    // And the pane is told: THE DEFECT was that the `Subagent` event was published once, at the
+    // spawn, so the one place the operator looks to see a child's model named the one it STARTED
+    // on. Nothing else in the event is said by the child - its prompt and state are the parent's.
+    let said: Vec<(String, String, String)> = parent
+        .retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            letibot_sessionlog::event::SessionEvent::Subagent {
+                subagent_id,
+                state,
+                prompt,
+                model,
+                ..
+            } if subagent_id == "s-child-of-s-one" => {
+                Some((state.clone(), prompt.clone(), model.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said.last().map(|(_, _, m)| m.as_str()),
+        Some("deepseek/deepseek-flash"),
+        "the child's own switch is on the parent's hub: {said:?}"
+    );
+    assert_eq!(
+        said.last().map(|(s, p, _)| (s.as_str(), p.as_str())),
+        Some(("", "")),
+        "and it says nothing it cannot answer for: {said:?}"
+    );
     let store = letibot_tokencore::store::Store::open(&db).expect("the store");
     assert_eq!(
         store
@@ -2586,6 +2661,63 @@ fn a_childs_models_line_moves_that_child_and_no_other_session() {
         "{text}"
     );
     assert!(text.contains("subagents: glm-coding/glm-5.4"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `turn-end` is a word the daemon sends and the daemon must parse. A session's choice for its
+/// subagents is forwarded to each child as `/models NAME <moment>`, and
+/// `SwitchWhen::word()` spells the third moment `turn-end` - which `ModelsWhen::of_word` did not
+/// know, so the line arrived as a PLAIN switch and *after each child's current turn* was silently
+/// degraded to *at its next round*. The moment an operator answers a card for, and the one a card
+/// nobody answers defaults to, were both this word.
+///
+/// Driven through the door a child's turn actually uses: the line is queued at it, and a round
+/// boundary reads it.
+#[test]
+fn a_forwarded_turn_end_line_waits_for_the_childs_turn_to_end() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("turn-end-word-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        "[deepseek]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
+    )
+    .expect("the fixture's providers");
+    let mut cfg = Config::for_this_box(&dir);
+    at_always_ask(&mut cfg);
+    // A child, opened on its own hub: the line reaches it through the same queue a forward uses.
+    cfg.session_id = "s-child".into();
+    cfg.parent_session_id = Some("s-parent".into());
+    cfg.providers_file = Some(file);
+    let hub = Hub::new("s-child");
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h = Harness::open(&parts, cfg, hub.clone()).expect("the child opens");
+    h.prompt_in_flight
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    hub.submit_daemon(
+        "agent:s-parent",
+        "subagents-model",
+        letibot_sessionlog::CommandKind::Slash {
+            line: "models deepseek/deepseek-flash turn-end".into(),
+        },
+    );
+    h.apply_queued_model();
+    assert_eq!(
+        h.model_name(),
+        "local",
+        "THE DEFECT: a `turn-end` line read as a plain switch, which moves at once"
+    );
+    assert_eq!(
+        h.pending_switch.as_ref().map(|p| p.when),
+        Some(crate::harness::models::SwitchWhen::TurnEnd),
+        "the moment the operator chose is the one recorded"
+    );
+    // And the turn's end is where it stands - the door `end_turn_clock` uses.
+    h.apply_pending_switch();
+    assert_eq!(h.model_name(), "deepseek/deepseek-flash");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

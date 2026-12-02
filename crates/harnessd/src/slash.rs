@@ -76,9 +76,16 @@ impl ModelsWhen {
     }
 
     /// The word as the line spells it, or `None` for a word that is not one of the three.
+    /// `turn-end` is accepted because the daemon itself sends it: a session's choice for its
+    /// subagents is forwarded to each running child as `/models NAME <moment>`, and
+    /// `SwitchWhen::word()` spells the third moment `turn-end` (`models.rs`). Without this arm that
+    /// line parsed as a PLAIN switch, so *after each child's current turn* was silently degraded to
+    /// *at its next round* - the moment the operator answered a card for, and the default a card
+    /// nobody answered falls to, were the same word and the same degradation.
     fn of_word(word: &str) -> Option<Self> {
         match word {
             "when" => Some(ModelsWhen::Ask),
+            "turn-end" => Some(ModelsWhen::TurnEnd),
             "next-round" => Some(ModelsWhen::NextRound),
             "now" => Some(ModelsWhen::Now),
             _ => None,

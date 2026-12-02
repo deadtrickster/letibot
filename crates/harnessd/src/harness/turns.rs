@@ -3561,7 +3561,10 @@ impl Harness {
     /// A `/models` the operator typed while this turn was running: taken and answered here, and RECORDED rather
     /// than applied, since the reply says what will happen and when. `mid_turn_switch_ok` refuses the two switches
     /// that re-seat the conversation, because a fork under a turn in flight has rows still to reconcile.
-    fn apply_queued_model(&mut self) -> bool {
+    ///
+    /// `pub(crate)` for one test's reason: a session forwards a model choice to each running child as a line in
+    /// the child's queue, and the only door that proves the child reads the MOMENT out of it is this one.
+    pub(crate) fn apply_queued_model(&mut self) -> bool {
         // A when-word read here has no call to wait for: `next-round` and `now` both stand at once,
         // and the caller checks the new window's wall. That is what `made` says.
         let mut made = false;

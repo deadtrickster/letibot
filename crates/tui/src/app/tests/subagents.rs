@@ -2291,9 +2291,10 @@ fn a_running_childs_mark_is_green_and_a_queued_childs_mark_stays_yellow() {
     );
 }
 
-/// The pane says which model each child runs on. A session that chose a model for its subagents runs
-/// a tree of children on models of their own, and a pane that drew only *running* would leave the
-/// operator unable to see where a choice landed - which is the other half of the scope it names.
+/// The pane says which model each child runs on, and it says the one the child is on NOW: a child
+/// reports its own model moves as an event that names the model and nothing else - its prompt, its
+/// role, its state and its answer are the parent's to publish - so a head that let an empty field
+/// erase what it knew would blank the row (or drop it) at the moment the model became right.
 #[test]
 fn the_subagents_pane_says_which_model_each_child_runs_on() {
     let mut a = app();
@@ -2306,15 +2307,45 @@ fn the_subagents_pane_says_which_model_each_child_runs_on() {
             prompt: "port the widgets".into(),
             role: "coder".into(),
             task: "port the widgets".into(),
+            model: "local".into(),
+            answer: None,
+            slug: "port".into(),
+        },
+    )));
+    // The child switched ITSELF (`/models` at the child), so the daemon published the new model
+    // with nothing else said.
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: String::new(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
             model: "glm-coding/glm-5.4".into(),
             answer: None,
             slug: String::new(),
         },
     )));
+    assert_eq!(a.subagents.len(), 1, "no second row, and none dropped");
+    let row = &a.subagents[0];
+    assert_eq!(row.model, "glm-coding/glm-5.4", "the model moved");
+    assert_eq!(row.state, "running", "the state was not said, so it stands");
+    assert_eq!(row.prompt, "port the widgets", "and neither was the prompt");
+    assert_eq!(row.role, "coder", "nor the role");
+    assert_eq!(row.slug, "port", "nor the name");
     let rows = a.subagents_lines(120).join("\n");
     assert!(
         rows.contains("on glm-coding/glm-5.4"),
         "the child's model is not on its row: {rows}"
+    );
+    assert!(
+        !rows.contains("on local"),
+        "and the model it STARTED on is gone: {rows}"
+    );
+    assert!(
+        rows.contains("port the widgets") && rows.contains("[~]"),
+        "the row still says what it was asked and that it is running: {rows}"
     );
     // And the fact the pane draws is the daemon's own: the view it is built from carries it.
     assert_eq!(
@@ -2322,4 +2353,20 @@ fn the_subagents_pane_says_which_model_each_child_runs_on() {
         "glm-coding/glm-5.4",
         "the row handed to the drawing names the model"
     );
+    // A model-only event for a child this head never saw spawn draws no row: it would be a child
+    // with no prompt, no state and no name.
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::Subagent {
+            subagent_id: "s-stranger".into(),
+            state: String::new(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            model: "glm-coding/glm-5.4".into(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    assert_eq!(a.subagents.len(), 1, "a model alone is not a subagent");
 }
