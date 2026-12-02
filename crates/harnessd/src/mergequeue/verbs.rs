@@ -341,11 +341,25 @@ pub fn restart_by(
     let actor = actor(&who).to_string();
     match find(store, id)? {
         Found::Review(r) => {
-            // Parked states, and a `waiting` row held back by a wait that spent no attempt (a slot,
-            // a tree, a model's limit): asking now means that wait is over for the person asking,
-            // so the hold comes off with the answer - else the row sits at its not-before time.
+            // A `waiting` row held back by a MODEL LIMIT, and only that one: the provider's window
+            // may have been lifted by hand or the plan changed, which is a fact about now and not
+            // about the pass. The box's own waits - a VM slot, a reviewer host's room, a tree that
+            // could not be made - are not a person's to overrule, and the next pass would park the
+            // row again for the same reason.
             let held = r.state == ReviewState::Waiting
+                && super::model_limit::is_a_limit_wait(&r)
                 && super::capacity::held_until(&r.failure, r.deadline_ms, now_ms());
+            if !held
+                && r.state == ReviewState::Waiting
+                && super::capacity::held_until(&r.failure, r.deadline_ms, now_ms())
+            {
+                return Err(format!(
+                    "`{}` waits for the box, not for a reviewer ({}): that hold is the box's own \
+                     and comes off when it can, so restarting now would only spend the wait",
+                    r.id,
+                    super::capacity::gist(&r.failure)
+                ));
+            }
             if !held
                 && !matches!(
                     r.state,
@@ -1394,6 +1408,64 @@ mod tests {
         withdraw_by(&store, &m, "agent:s-x", "stale", &|_| {}).unwrap();
         let e = restart_by(&store, &m, "agent:s-x", &|_| {}).expect_err("withdrawn");
         assert!(e.contains("a withdrawn row"), "{e}");
+    }
+
+    /// A hold the BOX keeps - a VM slot, a reviewer host's room, a tree that could not be made - is
+    /// not a person's to lift: only a model limit is, because the provider's window can be raised by
+    /// hand. Asking anyway is refused by name, and the row keeps its hold.
+    #[test]
+    fn a_restart_lifts_a_model_limit_and_not_the_boxs_own_waits() {
+        use crate::mergequeue::{capacity, model_limit, review};
+        let dir = TempDir::new("verbs-holds");
+        let store = Store::open(&dir.0.join("sessions.db")).unwrap();
+        let until = crate::mergequeue::gate::now_ms() + 600_000;
+        let held_rows = [
+            ("r-slot", capacity::WAITING_FOR_SLOT),
+            ("r-room", capacity::WAITING_FOR_ROOM),
+            ("r-tree", review::WAITING_FOR_TREE),
+            ("r-limit", model_limit::WAITING_FOR_LIMIT),
+        ];
+        for (id, clause) in held_rows {
+            parked_review(&store, id, "/r");
+            assert!(
+                store
+                    .move_review(
+                        id,
+                        ReviewState::Rejected,
+                        ReviewState::Waiting,
+                        &Move::new("test", "back"),
+                        3,
+                    )
+                    .unwrap()
+            );
+            assert!(
+                store
+                    .move_review(
+                        id,
+                        ReviewState::Waiting,
+                        ReviewState::Waiting,
+                        &Move::new("test", format!("{clause}: held for a while"))
+                            .set("failure", format!("{clause}: held for a while"))
+                            .set("deadline_ms", until),
+                        4,
+                    )
+                    .unwrap()
+            );
+        }
+        for id in ["r-slot", "r-room", "r-tree"] {
+            let e = restart_by(&store, id, "operator:dead", &|_| {}).expect_err(id);
+            assert!(
+                e.contains("waits for the box"),
+                "{id} says what holds it rather than that it is not parked: {e}"
+            );
+            let r = store.review_row(id).unwrap().unwrap();
+            assert_eq!(r.state, ReviewState::Waiting, "{id} is not moved");
+            assert_eq!(r.deadline_ms, Some(until), "{id} keeps its hold");
+        }
+        restart_by(&store, "r-limit", "operator:dead", &|_| {}).expect("a limit is a person's");
+        let r = store.review_row("r-limit").unwrap().unwrap();
+        assert_eq!(r.deadline_ms, None, "the hold came off: {:?}", r);
+        assert!(r.failure.is_empty(), "{:?}", r.failure);
     }
 
     /// A row the queue wrote itself - a red main's review - has no author, so no session owns it;
