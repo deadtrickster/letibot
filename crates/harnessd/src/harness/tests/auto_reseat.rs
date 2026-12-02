@@ -355,3 +355,86 @@ fn a_changed_note_reseats_an_automatic_session_and_gives_an_operator_no_card() {
         assert_eq!(h.prefix.system.contains("note-two"), reseats, "{id}");
     }
 }
+
+/// The `[meanwhile]` rows of the transcript, which is what the operator read twice.
+fn meanwhile_rows(h: &Harness) -> Vec<String> {
+    user_texts(h)
+        .into_iter()
+        .filter(|text| text.starts_with("[meanwhile] Finished"))
+        .collect()
+}
+
+/// Every sentence this session said to itself - the rows a batch arrives as.
+fn user_texts(h: &Harness) -> Vec<String> {
+    h.items()
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::User { parts, .. } => parts.iter().find_map(|p| match p {
+                UserPart::Text { text } => Some(text.clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The take is where an ending stops being owed; the store's `delivered` is written once the row is
+/// persisted, which is AFTER the fork a stale prompt reseats onto - and the fork re-arms from the
+/// STORE. MEASURED 2026-12-02: five handles, one `[meanwhile]` batch twice, nine seconds apart.
+#[test]
+fn a_batch_a_wake_has_taken_is_not_re_armed_by_the_fork_it_reseats_onto() {
+    let dir = Scratch::new("auto-reseat-batch");
+    let db = dir.0.join("sessions.db");
+    let mut h = stale_session(&dir, QUEUE);
+    let w = h.job_watchers().expect("a watcher set").clone();
+    for (handle, slug) in [("j61", "first-end"), ("j62", "second-end")] {
+        ended_in_the_store(&h, &db, QUEUE, handle, slug);
+        w.hold(vec![done_job(QUEUE, handle, slug)]);
+    }
+    w.turn_ended(crate::jobwatch::TurnEnd::Done);
+
+    assert!(
+        h.wake().expect("the wake runs").is_some(),
+        "the batch held through the last turn is a turn of its own"
+    );
+    assert_eq!(
+        reseat_rows(&h).len(),
+        1,
+        "this test is about the fork, and the fork did not happen"
+    );
+    let said = meanwhile_rows(&h);
+    assert_eq!(said.len(), 1, "one batch: {said:#?}");
+    assert!(
+        said[0].contains("j61") && said[0].contains("j62"),
+        "{}",
+        said[0]
+    );
+
+    // What the fork re-queued from the store, if anything, is the turn the ring would open.
+    assert!(
+        h.wake().expect("the second wake runs").is_none(),
+        "the same batch was said twice: {:#?}",
+        meanwhile_rows(&h)
+    );
+    assert_eq!(meanwhile_rows(&h).len(), 1, "one batch, once");
+
+    // And an ending that arrives after the batch is still delivered: the mark is about what a door
+    // has TAKEN, not a lid over the store.
+    ended_in_the_store(&h, &db, QUEUE, "j63", "third-end");
+    w.queue_for_test(done_job(QUEUE, "j63", "third-end"));
+    assert!(
+        h.wake().expect("the third wake runs").is_some(),
+        "a new ending is owed and is said"
+    );
+    let all = user_texts(&h);
+    assert!(
+        all.iter().any(|t| t.contains("j63")),
+        "the ending that arrived after the batch was not said: {all:#?}"
+    );
+    assert_eq!(
+        all.iter().filter(|t| t.contains("j61")).count(),
+        1,
+        "the batch was said twice: {all:#?}"
+    );
+    assert_eq!(meanwhile_rows(&h).len(), 1, "one batch, once");
+}

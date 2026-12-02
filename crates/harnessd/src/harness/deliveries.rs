@@ -959,6 +959,11 @@ impl Deliveries {
             } else {
                 Vec::new()
             };
+        // Taken is told, at the same seam the between-turns door marks it: a turn can fork under a
+        // result it has already been handed, and the fork's re-arm reads the store.
+        let mut taken = at_once.clone();
+        taken.extend(released.iter().cloned());
+        self.watch.told(&taken);
         self.owe(
             room,
             ack,
@@ -1018,6 +1023,11 @@ impl Deliveries {
         let rows = self.rows();
         let immediate = crate::delivery::sort(&self.watch, &rows, skip);
         let held = self.watch.take_held();
+        // Taken is told. Until this turn's row lands the store still says these ended and were never
+        // delivered, and a re-arm that reads it would queue them all again.
+        let mut taken: Vec<JobCompletion> = immediate.iter().map(|(c, _)| c.clone()).collect();
+        taken.extend(held.iter().cloned());
+        self.watch.told(&taken);
         let ended = self.watch.last_turn_ended();
         let (busy, idle): (Vec<JobCompletion>, Vec<JobCompletion>) = held
             .into_iter()

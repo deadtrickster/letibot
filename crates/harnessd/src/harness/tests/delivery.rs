@@ -1352,3 +1352,66 @@ fn three_held_passing_lines_are_one_digest_turn_after_the_quiet_window() {
     assert_eq!(crate::room::wake::waiting("s-r203-digest"), 0, "one take");
     let _ = crate::room::wake::hold("s-r203-digest");
 }
+
+/// A session with a store of its own, opened the way a daemon's child is: a `Hub` the registry
+/// knows, and a session id nothing else in this file uses (the room's pen is one per process).
+fn harness_on(dir: &Scratch, sid: &str) -> Harness {
+    let mut cfg = Config::for_this_box(&dir.0);
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.session_id = sid.into();
+    cfg.vocab_gguf = None;
+    cfg.store = Some(dir.0.join("sessions.db"));
+    at_always_ask(&mut cfg);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();
+    let hub = Hub::new(sid);
+    let registry = letibot_sessionlog::registry::Registry::of(hub.clone());
+    Harness::open_with_registry(&parts, cfg, hub, None, None, registry).expect("the session opens")
+}
+
+/// The take is where an ending stops being owed; the store's `delivered` follows once the turn's row
+/// is persisted. MEASURED 2026-12-02: a resume fork under a wake re-armed from that store, and one
+/// batch of five was said twice. Two builds with no turn between them, and a third ending that is new.
+#[test]
+fn a_taken_batch_is_told_before_the_row_that_stores_it() {
+    let dir = Scratch::new("r79-taken");
+    let sid = "s-r79-taken";
+    let h = harness_on(&dir, sid);
+    ended_in_the_store(&h, &dir.0.join("sessions.db"), sid, "j51", "first-end");
+    ended_in_the_store(&h, &dir.0.join("sessions.db"), sid, "j52", "second-end");
+    let w = h.job_watchers().expect("a watcher set").clone();
+    w.queue_for_test(done_job(sid, "j51", "first-end"));
+    w.queue_for_test(done_job(sid, "j52", "second-end"));
+
+    let first = h.batch_riding_in().expect("the door takes them");
+    assert_eq!(first.told.len(), 2, "the batch is two: {}", first.text());
+    assert!(
+        !w.pending() && w.held_count() == 0,
+        "the take empties what it took"
+    );
+    // The seam: nothing is in a persisted row yet, so the store still offers both as undelivered.
+    assert_eq!(
+        h.rearm_owed_settlements(),
+        0,
+        "a door rebuilding from the store queued what this door has already taken"
+    );
+    let second = h.batch_riding_in().expect("a second build");
+    assert!(
+        second.is_empty(),
+        "the same handles were taken twice: {}",
+        second.text()
+    );
+
+    // And a genuine new ending is still owed: the mark above is about what was TAKEN, not a lid.
+    ended_in_the_store(&h, &dir.0.join("sessions.db"), sid, "j53", "third-end");
+    assert_eq!(h.rearm_owed_settlements(), 1, "a new ending is owed");
+    let third = h.batch_riding_in().expect("the new ending is said");
+    assert_eq!(third.told.len(), 1, "only the new one: {}", third.text());
+    assert!(
+        third.text().contains("j53")
+            && !third.text().contains("j51")
+            && !third.text().contains("j52"),
+        "{}",
+        third.text()
+    );
+}

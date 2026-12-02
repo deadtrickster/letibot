@@ -777,6 +777,20 @@ impl JobWatchers {
         self.watched.rebuild();
     }
 
+    /// A door has TAKEN these and the row that says them is being written. Recorded at the take,
+    /// because `queue_unless_owed` answers from `seen` and the store still says `delivered = 0`
+    /// until that row lands - the re-arm a fork runs would otherwise queue the same ending again.
+    pub fn told(&self, done: &[JobCompletion]) {
+        let mut r = self.read.lock().expect("read record");
+        let at = r.turns_ended;
+        for c in done {
+            r.seen.insert(c.job.clone(), (c.arrived, at));
+            if let Some(slug) = &c.slug {
+                r.seen.insert(slug.clone(), (c.arrived, at));
+            }
+        }
+    }
+
     /// These completions have just been put into the model's transcript - recorded with the
     /// turns ended so far, so [`JobWatchers::grace_left`] can tell *delivered in the turn
     /// ending now* from *delivered a turn ago*.

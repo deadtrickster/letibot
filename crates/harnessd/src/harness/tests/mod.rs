@@ -40,6 +40,57 @@ fn at_always_ask(cfg: &mut Config) {
     cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
 }
 
+/// An ending the store has recorded and never marked delivered: the row a daemon that stopped
+/// leaves, the row a watcher's own settle writes, and the row a fork's re-arm reads.
+fn ended_in_the_store(h: &Harness, db: &std::path::Path, sid: &str, handle: &str, slug: &str) {
+    let store = Store::open(db).expect("a store of its own");
+    store
+        .put_job(
+            sid,
+            &JobRecord {
+                handle: handle.into(),
+                command: format!("make {slug}"),
+                how: String::new(),
+                state: "exited 0".into(),
+                produced: 3,
+                elapsed_ms: 2_000,
+                redirect: None,
+            },
+        )
+        .expect("the job row");
+    store
+        .put_job_context(
+            sid,
+            &letibot_tokencore::store::JobContext {
+                handle: handle.into(),
+                slug: Some(slug.into()),
+                cwd: db.parent().unwrap_or(db).display().to_string(),
+                // This daemon, so the settlement is one this session owes and not a relic.
+                instance: h.session_registry.instance().to_string(),
+                started_ms: 1,
+            },
+        )
+        .expect("the context row");
+}
+
+/// The settlement for [`ended_in_the_store`]'s row, in a watcher's own words.
+fn done_job(sid: &str, handle: &str, slug: &str) -> JobCompletion {
+    JobCompletion {
+        memory: None,
+        kind: BackgroundKind::Job,
+        owner: sid.into(),
+        job: handle.into(),
+        command: format!("make {slug}"),
+        slug: Some(slug.into()),
+        state: "exited 0".into(),
+        produced: 3,
+        elapsed_ms: 2_000,
+        detail: String::new(),
+        arrived: std::time::SystemTime::now(),
+        later: false,
+    }
+}
+
 mod auto_reseat;
 mod card_fixtures;
 mod cheap_wake;
