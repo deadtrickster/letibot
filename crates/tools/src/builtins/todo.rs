@@ -833,8 +833,17 @@ impl TodoBoard {
     ) -> Vec<ResolvedWait> {
         let mut asked: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut out: Vec<ResolvedWait> = Vec::new();
-        for half in [&self.queue, &self.todos, &self.parent, &self.operator] {
-            let mut rows = half.lock().unwrap_or_else(|e| e.into_inner());
+        // ALL FOUR halves are held for the whole pass, in `write`'s order, and the close below
+        // happens inside the same hold: an edge taken off and a row closed are one state, so a
+        // reader can never catch the row freed and still `in_progress` with nothing waiting on it.
+        // The closures are the callers' and they decide, they do not touch this board.
+        let mut halves = [
+            self.queue.lock().unwrap_or_else(|e| e.into_inner()),
+            self.todos.lock().unwrap_or_else(|e| e.into_inner()),
+            self.parent.lock().unwrap_or_else(|e| e.into_inner()),
+            self.operator.lock().unwrap_or_else(|e| e.into_inner()),
+        ];
+        for rows in halves.iter_mut() {
             for row in rows.iter_mut() {
                 if matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled) {
                     continue;
@@ -878,7 +887,9 @@ impl TodoBoard {
             }
         }
         if !closing.is_empty() {
-            let mut mine = self.todos.lock().unwrap_or_else(|e| e.into_inner());
+            // `halves[1]` is the model's half, still held: the close is the same hold as the edge's
+            // removal, which is what makes "the edge came off and the row closed" one state.
+            let mine = &mut halves[1];
             for (content, status) in closing {
                 if let Some(row) = mine.iter_mut().find(|t| t.content.trim() == content.trim())
                     && row.status != status
@@ -887,6 +898,7 @@ impl TodoBoard {
                 }
             }
         }
+        drop(halves);
         self.version.fetch_add(1, Ordering::SeqCst);
         out
     }
@@ -895,18 +907,18 @@ impl TodoBoard {
     /// downstream reads. The queue's rows come first, so a session working the queue cannot bury
     /// a review under a plan of its own, then the model's, then what it was told.
     pub fn snapshot(&self) -> Vec<TodoItem> {
-        let mut out = self.queue.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        out.extend(
-            self.todos
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .cloned(),
-        );
-        let told = self.parent.lock().unwrap_or_else(|e| e.into_inner());
-        out.extend(told.iter().cloned());
-        let operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
-        out.extend(operator.iter().cloned());
+        // All four halves at ONE hold, in `write`'s order: a call that moves rows on two halves
+        // must not be readable half-moved, which is what taking the locks one at a time can show.
+        let halves = [
+            self.queue.lock().unwrap_or_else(|e| e.into_inner()),
+            self.todos.lock().unwrap_or_else(|e| e.into_inner()),
+            self.parent.lock().unwrap_or_else(|e| e.into_inner()),
+            self.operator.lock().unwrap_or_else(|e| e.into_inner()),
+        ];
+        let mut out = Vec::new();
+        for rows in halves.iter() {
+            out.extend(rows.iter().cloned());
+        }
         out
     }
 
