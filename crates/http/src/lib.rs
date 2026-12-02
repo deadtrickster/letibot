@@ -359,15 +359,33 @@ pub fn send(endpoint: &Endpoint, req: Request<'_>) -> Result<Body, HttpError> {
 
 /// `POST` a JSON body and hand back the undecoded response body.
 pub fn post_json(endpoint: &Endpoint, path: &str, body: &str) -> Result<Body, HttpError> {
+    post_json_with(endpoint, path, body, &[])
+}
+
+/// The same request with the caller's own headers, which is how a session names itself to a
+/// router: `X-Session-Id` beside the body's own key, for a door whose fleet is balanced across
+/// instances of the same weights. The two below are defaults a caller may override by naming them.
+pub fn post_json_with(
+    endpoint: &Endpoint,
+    path: &str,
+    body: &str,
+    headers: &[(&str, &str)],
+) -> Result<Body, HttpError> {
+    let mut all: Vec<(&str, &str)> = vec![
+        ("Content-Type", "application/json"),
+        ("Accept", "text/event-stream"),
+    ];
+    for (k, v) in headers {
+        if !all.iter().any(|(have, _)| have.eq_ignore_ascii_case(k)) {
+            all.push((k, v));
+        }
+    }
     send(
         endpoint,
         Request {
             method: "POST",
             path,
-            headers: &[
-                ("Content-Type", "application/json"),
-                ("Accept", "text/event-stream"),
-            ],
+            headers: &all,
             body: Some(body),
         },
     )

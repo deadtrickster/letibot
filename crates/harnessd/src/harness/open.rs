@@ -102,6 +102,9 @@ pub fn engine_for(parts: &Parts, cfg: &Config) -> Result<TurnEngine, HarnessErro
         cfg.model.clone(),
         cfg.sampling.clone(),
     )
+    // The session this engine speaks for, so a request it makes names it: a tokenized prompt sent
+    // to a fleet of the same weights is still this conversation's.
+    .map(|e| e.with_session(&cfg.session_id))
     .map_err(|e| HarnessError::Setup(format!("the dialect does not fit this vocabulary: {e}")))
     .map(|mut e| {
         // The endpoint's media marker, from `/props`: `None` for a metered provider or a server
@@ -3950,6 +3953,9 @@ impl Harness {
             cfg.model.clone(),
             cfg.sampling.clone(),
         )
+        // This session's own id: every request it makes names the conversation, for a router
+        // balancing several instances of these weights.
+        .map(|e| e.with_session(&cfg.session_id))
         .map_err(|e| {
             HarnessError::Setup(format!(
                 "the dialect does not fit this vocabulary: {e}. \

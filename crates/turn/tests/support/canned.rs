@@ -63,6 +63,9 @@ pub struct Canned {
     sizes: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
     /// Each request's body, in arrival order: the prompt as the client spelled it.
     bodies: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    /// Each request's HEAD, in arrival order - one line per header, as it was sent. Read where a
+    /// request's own name is the subject (`X-Session-Id`) and the body cannot answer.
+    heads: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 /// What the server answers ONE request with: the SSE frames of a turn, or an HTTP error status
@@ -91,8 +94,10 @@ impl Canned {
         let addr = listener.local_addr().unwrap();
         let sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = sizes.clone();
         let kept = bodies.clone();
+        let heads_in_server = heads.clone();
         let handle = std::thread::spawn(move || {
             for i in 0..requests {
                 let Ok((stream, _)) = listener.accept() else {
@@ -102,7 +107,7 @@ impl Canned {
                 // A client that closes early - a guard trip, an urgent steering
                 // message - makes these writes fail. That is the abort working, not
                 // an error.
-                let _ = answer(stream, script, &seen, &kept);
+                let _ = answer(stream, script, &seen, &kept, &heads_in_server);
             }
         });
         Canned {
@@ -110,6 +115,7 @@ impl Canned {
             handle: Some(handle),
             sizes,
             bodies,
+            heads,
         }
     }
 
@@ -126,6 +132,12 @@ impl Canned {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Every request's head so far, one line per header: the request as it named itself.
+    #[allow(dead_code)]
+    pub fn request_heads(&self) -> Vec<String> {
+        self.heads.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -145,22 +157,27 @@ fn answer(
     reply: &Reply,
     sizes: &std::sync::Mutex<Vec<usize>>,
     bodies: &std::sync::Mutex<Vec<Vec<u8>>>,
+    heads: &std::sync::Mutex<Vec<String>>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut content_length = 0usize;
+    let mut head = String::new();
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 {
             return Ok(());
         }
-        let line = line.trim_end();
-        if line.is_empty() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
             break;
         }
-        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+        head.push_str(trimmed);
+        head.push('\n');
+        if let Some(v) = trimmed.to_ascii_lowercase().strip_prefix("content-length:") {
             content_length = v.trim().parse().unwrap_or(0);
         }
     }
+    heads.lock().unwrap_or_else(|e| e.into_inner()).push(head);
     let mut body = vec![0u8; content_length];
     reader.read_exact(&mut body)?;
     sizes

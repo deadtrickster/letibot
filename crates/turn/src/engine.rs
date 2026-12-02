@@ -227,6 +227,12 @@ pub struct TurnEngine {
     /// that says nothing IS that reply and is not made a row: a row nobody would read is still a
     /// row the model meets in its next prompt and the head draws as a "no reply" line.
     pub quiet_end: bool,
+    /// The session these turns belong to, as its id - carried on every `/completion` request as
+    /// `X-Session-Id` and as the body's `prompt_cache_key`, for a router balancing a fleet of the
+    /// same weights. Empty for an engine no session owns (a fit probe), which sends neither. Set by
+    /// [`TurnEngine::with_session`], and again on every reseat, because the id is the session's and
+    /// not the engine's.
+    pub session: String,
 }
 
 impl TurnEngine {
@@ -243,6 +249,14 @@ impl TurnEngine {
         let out = f(self);
         (self.suppress_reasoning, self.thinking) = was;
         out
+    }
+
+    /// The session these turns belong to: what a router keyed on the conversation reads. A reseat
+    /// onto other weights moves the endpoint, not the conversation, so every engine built for a
+    /// session is told its id again - see the field.
+    pub fn with_session(mut self, session: impl Into<String>) -> Self {
+        self.session = session.into();
+        self
     }
 }
 
@@ -306,6 +320,8 @@ impl TurnEngine {
             turn_began_ms: None,
             // A talkative turn unless the door that opens it says otherwise; see the field.
             quiet_end: false,
+            // Nobody's session yet: see `with_session`, which every opener calls.
+            session: String::new(),
         })
     }
 
@@ -1678,10 +1694,23 @@ impl TurnEngine {
             }
             None => CompletionRequest::new(prompt, self.sampling.clone()),
         };
+        // The conversation this turn belongs to, on both halves of the wire: a router balancing a
+        // fleet of these weights keeps the conversation on the instance that holds its prefix, and
+        // the id survives a restart, a compaction and a reseat, which a connection's name does not.
+        let request = request.for_session(&self.session);
         // The first-token clock: from the request, so a queue at the server is in it.
         let posted = Instant::now();
         let mut first_byte_ms: Option<u64> = None;
-        let body = http::post_json(&self.endpoint, "/completion", &request.to_json())?;
+        let body = if self.session.is_empty() {
+            http::post_json(&self.endpoint, "/completion", &request.to_json())?
+        } else {
+            http::post_json_with(
+                &self.endpoint,
+                "/completion",
+                &request.to_json(),
+                &[("X-Session-Id", self.session.as_str())],
+            )?
+        };
 
         let mut acc = IdAccumulator::new();
         let mut guards = GuardSet::new(&self.spec.guards);

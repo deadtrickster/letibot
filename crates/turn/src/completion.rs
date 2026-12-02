@@ -34,6 +34,14 @@ pub struct CompletionRequest {
     pub timings_per_token: bool,
     pub return_tokens: bool,
     pub stream: bool,
+    /// The conversation this request belongs to, for a router in front of several instances of the
+    /// same weights: the id is the SESSION's, so the instance holding this prompt's prefix answers
+    /// every turn of it - across a restart, a compaction and a reseat, which a per-request or
+    /// per-connection name would not survive. The same field name a chat-completions door carries,
+    /// so one router rule reads both shapes. Absent when no session is behind the request (the fit
+    /// probe), and llama.cpp ignores a field it does not know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_key: Option<String>,
     #[serde(flatten)]
     pub sampling: Value,
 }
@@ -50,6 +58,7 @@ impl CompletionRequest {
             timings_per_token: true,
             return_tokens: true,
             stream: true,
+            prompt_cache_key: None,
             sampling,
         }
     }
@@ -68,8 +77,16 @@ impl CompletionRequest {
             timings_per_token: true,
             return_tokens: true,
             stream: true,
+            prompt_cache_key: None,
             sampling,
         }
+    }
+
+    /// The same request, naming the session it belongs to: the body field a router routes on, sent
+    /// beside the `X-Session-Id` header the engine puts on the request.
+    pub fn for_session(mut self, session: &str) -> Self {
+        self.prompt_cache_key = (!session.is_empty()).then(|| session.to_string());
+        self
     }
 
     pub fn to_json(&self) -> String {

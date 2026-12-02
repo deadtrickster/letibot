@@ -414,6 +414,9 @@ impl Harness {
             m.model.clone(),
             sampling.clone(),
         )
+        // A reseat moves the weights, not the conversation: the same session id keys the new
+        // instance's cache, so the router keeps this conversation where its prefix is.
+        .map(|e| e.with_session(&self.cfg.session_id))
         .map_err(|e| {
             HarnessError::Setup(format!(
                 "the {} dialect does not fit the vocabulary at `{}`: {e}. Every \
@@ -1490,6 +1493,8 @@ impl Harness {
             own.model.clone(),
             own.sampling.clone(),
         )
+        // The way back is the same conversation too: the id is the session's, not the endpoint's.
+        .map(|e| e.with_session(&self.cfg.session_id))
         .map_err(|e| {
             HarnessError::Setup(format!(
                 "the {} dialect does not fit the vocabulary at `{}`: {e} — the pair \
