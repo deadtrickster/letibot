@@ -172,28 +172,30 @@ fn an_unchanged_prompt_is_silent_and_a_changed_one_names_reseat() {
 
     // (3) A re-seat takes the sentence away, because it stops being true: `/reseat` forks the
     // conversation onto the prompt this daemon composes now, so a head attaching afterwards
-    // must not be told the session is speaking an older one.
-    let outcome = CompactionOutcome {
-        turn_id: format!("{}#reseat", h.transcript_id()),
-        summary: String::new(),
-        tool_calls: 0,
-        truncated: false,
-        cached_tokens: 0,
-        reusable: 0,
-        generated_tokens: 0,
-        budget: None,
-        fidelity: None,
-    };
-    let (next, next_id) = h
-        .reseat_target()
-        .expect("composing the seated prompt")
-        .expect("this session is not speaking the seated prompt, so there is one to move to");
+    // must not be told the session is speaking an older one. Through the door a bare `/reseat`
+    // runs: a fork handed an empty summary and no tail is refused (7fd1ab13b), since it would
+    // drop every row with nothing standing in for them, and a re-seat carries all of them.
+    let seated = h.transcript_id().to_string();
+    let rows = h.items().len();
+    let reseated = h.reingest().expect("the re-seat must land");
     assert!(
-        next.system.contains("A new instruction"),
+        h.config().system.contains("A new instruction"),
         "the prompt this daemon seats now is the one the re-seat lands on"
     );
-    h.fork_to_summary(&outcome, Some(&next), Some(&next_id), ForkTail::NONE)
-        .expect("the re-seat must land");
+    assert_eq!(
+        reseated.fork.parent_id, seated,
+        "the fork leaves the transcript that was"
+    );
+    assert_eq!(
+        reseated.fork.tail_items, rows,
+        "and carries the conversation whole"
+    );
+    assert_eq!(
+        h.items().len(),
+        rows + 1,
+        "every row, under the one line that says nothing was summarised: {:?}",
+        h.items()
+    );
     assert_eq!(
         stale(&registry, session_id),
         None,
