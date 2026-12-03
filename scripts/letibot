@@ -1307,10 +1307,14 @@ model_home() { # model_home ALIAS — matching blocks, `name<TAB>host:port` each
 # is Qwen's and serves every row that tokenizes with Qwen's). Darwin is Flash-Next with retrained
 # attention and keeps Qwen's tokenizer; its own shard 1 is the 10.9 MB file darwin.service loads
 # on lab2x1, which is where that box keeps it.
-MODEL_PATHS="glm-5.3-flash|glm|glm-5.3-flash|${LETIBOT_GLM_GGUF:-$HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf}
-flash-next|qwen|qwen-3.8-flash-next|${LETIBOT_VOCAB_GGUF:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}
-qwen3.8-27b|qwen|qwen-3.8-27b|$HOME/models/Qwen3.8-27B-UD-Q6_K_XL.gguf
-pocket-darwin|qwen|darwin-180b|${LETIBOT_VOCAB_GGUF:-/build/models/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf}"
+#
+# Where the model files are looked for: $LETIBOT_MODELS_DIR is one directory for every row and
+# flag below. Unset, each keeps its own: ~/models, or /build/models for darwin's shard 1.
+MODELS_DIR="${LETIBOT_MODELS_DIR:-$HOME/models}"
+MODEL_PATHS="glm-5.3-flash|glm|glm-5.3-flash|${LETIBOT_GLM_GGUF:-$MODELS_DIR/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf}
+flash-next|qwen|qwen-3.8-flash-next|${LETIBOT_VOCAB_GGUF:-$MODELS_DIR/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}
+qwen3.8-27b|qwen|qwen-3.8-27b|$MODELS_DIR/Qwen3.8-27B-UD-Q6_K_XL.gguf
+pocket-darwin|qwen|darwin-180b|${LETIBOT_VOCAB_GGUF:-${LETIBOT_MODELS_DIR:-/build/models}/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf}"
 # $1 = model_path from /props -> its row's "dialect|alias|vocab", else empty. The first row whose
 # glob the path contains wins, so a family name goes before a name it contains.
 model_by_path() {
@@ -1432,7 +1436,7 @@ if [ -z "$MODEL" ]; then
   fi
   [ -n "$MODEL" ] || MODEL=qwen-3.8-flash-next
 fi
-[ -n "$VOCAB" ] || VOCAB="${LETIBOT_VOCAB:-$HOME/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL.gguf}"
+[ -n "$VOCAB" ] || VOCAB="${LETIBOT_VOCAB:-$MODELS_DIR/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL.gguf}"
 # MODEL_FLAG is the flag that settled the model, if any: it silences /props detection and
 # is quoted by an unresolved-endpoint refusal. MODEL_FROM names whatever chose the model (a
 # flag, $LETIBOT_MODEL, the file's sentence, or the default) for the same refusal.
@@ -1587,7 +1591,7 @@ while [ $# -gt 0 ]; do
     --glm)
       DIALECT=glm
       MODEL=glm-5.3-flash
-      VOCAB="$HOME/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf"
+      VOCAB="$MODELS_DIR/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf"
       MODEL_FLAG="--glm"
       MODEL_FROM="--glm"
       shift
@@ -1595,7 +1599,7 @@ while [ $# -gt 0 ]; do
     --dense)
       DIALECT=qwen
       MODEL=qwen-3.8-27b
-      VOCAB="$HOME/models/Qwen3.8-27B-UD-Q6_K_XL.gguf"
+      VOCAB="$MODELS_DIR/Qwen3.8-27B-UD-Q6_K_XL.gguf"
       MODEL_FLAG="--dense"
       MODEL_FROM="--dense"
       shift

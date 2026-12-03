@@ -112,10 +112,13 @@ run() {
   printf '%s' "$toml" > "$T/home/.config/letibot/providers.toml"
   env_extra=()
   while IFS= read -r kv; do [ -n "$kv" ] && env_extra+=("$kv"); done <<<"${RUN_ENV:-}"
+  # Every model file is looked for under $T/models, on every box: one row's default is lab2x1's
+  # /build/models, and a case that meant that file's absence was red on that box alone.
   (cd "${RUN_WS:-$T/ws}" && env -i PATH="${RUN_PATH_EXTRA:-}$RUN_PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" \
     LETIBOT_BIN="$T/bin" LETIBOT_ENDPOINT= STUB_ARGV="$T/argv.log" STUB_PROPS="${RUN_STUB_PROPS:-}" LANG=C \
     XDG_DATA_HOME="${RUN_XDG_DATA_HOME:-$T/xdgdata}" XDG_CONFIG_HOME="${RUN_XDG_CONFIG_HOME:-}" \
     LETIBOT_PROVIDERS="${RUN_LETIBOT_PROVIDERS:-}" \
+    LETIBOT_MODELS_DIR="$T/models" \
     LETIBOT_ROOM_SOCKET="${ROOM_SOCK_OVERRIDE-$ROOM_SOCK}" ROOM_ARGV="$T/room-argv.log" \
     LETIBOT_SCOPE_RUNTIME_MAX="${LETIBOT_SCOPE_RUNTIME_MAX:-}" \
     ${env_extra[@]+"${env_extra[@]}"} \
@@ -684,15 +687,32 @@ expect "a [default] naming a cloud model leaves the one local block the default"
   "^harnessd .*--model qwen-3\.8-flash-next .*--endpoint 127\.0\.0\.1:59999( |$)"
 refuse "  ...and is no refusal" "$out" "no endpoint for this run"
 
+# Every model file is looked for under LETIBOT_MODELS_DIR, which `run` sets to $T/models: a row's
+# shard 1 is the vocabulary there, and is not found where a box keeps it by default (~/models).
+mkdir -p "$T/models/qwen3.8-flash-next" "$T/home/models/qwen3.8-flash-next"
+: >"$T/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf"
+: >"$T/home/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf"
+out="$(RUN_PATH_EXTRA="$CURLB" run "$LOCAL_HOME_ONLY" "one question")"
+expect "a model's file is the vocabulary under LETIBOT_MODELS_DIR, wherever the box keeps its own" "$out" \
+  "--vocab $T/models/qwen3\.8-flash-next/Qwen3\.8-Flash-Next-UD-Q6_K_XL-00001-of-00006\.gguf( |$)"
+refuse "  ...and not under the home's models, where it is too" "$out" "--vocab $T/home/models"
+rm -rf "$T/models" "$T/home/models"
+
 # (c) What the server SAYS wins over the file: the block names flash-next on 59997, the server on it
 # names POCKET-Darwin -- darwin's row: alias darwin-180b, dialect qwen. Its vocab is darwin's own
-# shard 1 under /build/models, which is lab2x1's and not here, so none is passed; the Qwen
-# apparatus variable names another copy of the same tokenizer.
+# shard 1, looked for under LETIBOT_MODELS_DIR like every row's: not there, so none is passed; the
+# Qwen apparatus variable names another copy of the same tokenizer.
 out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" run "$LOCAL_HOME_ONLY" "one question")"
 expect "a /props model_path of POCKET-Darwin maps to its row: --model darwin-180b, dialect qwen" "$out" \
   "^harnessd --dialect qwen --model darwin-180b .*--endpoint 127\.0\.0\.1:59997( |$)"
 refuse "  ...and not to the block's flash-next" "$out" "--model qwen-3\.8-flash-next( |$)"
-refuse "  ...and no vocab is invented for it where its file is not" "$out" "--vocab /build/models"
+refuse "  ...and no vocab is invented for it where its file is not" "$out" "--vocab( |$)"
+mkdir -p "$T/models/POCKET-Darwin-180B"
+: >"$T/models/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf"
+out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" run "$LOCAL_HOME_ONLY" "one question")"
+expect "  ...and its shard 1 under LETIBOT_MODELS_DIR is the vocabulary it is bound with" "$out" \
+  "--vocab $T/models/POCKET-Darwin-180B/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004\.gguf( |$)"
+rm -rf "$T/models"
 : >"$T/qwen-vocab.gguf"
 out="$(RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" RUN_ENV="LETIBOT_VOCAB_GGUF=$T/qwen-vocab.gguf" run "$LOCAL_HOME_ONLY" "one question")"
 expect "  ...and LETIBOT_VOCAB_GGUF names the Qwen tokenizer it is bound with" "$out" "--vocab $T/qwen-vocab\.gguf( |$)"
