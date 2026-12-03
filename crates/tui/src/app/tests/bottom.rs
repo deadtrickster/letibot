@@ -75,9 +75,9 @@ fn grows(e: &SessionEvent) -> Grows {
         SessionEvent::TranscriptAppended { .. } | SessionEvent::TranscriptContent { .. } => {
             Grows::Content
         }
-        // A call proposed: the pane gains its card and the run's count. Both are rows, and the count
-        // takes the row the frame keeps for it rather than a new one - [`Replay::settle`] is what
-        // checks the bill.
+        // A call proposed: the pane gains its card and the run's count. Both are rows - the count
+        // stands in the row the frame reserved for it, under the reply's air - and that seat is what
+        // [`Replay::settle`] bills.
         SessionEvent::ToolCallProposed { .. } => Grows::Content,
         // Started, progressing, finished, the round's end, the turn's end, the prefill, a warning:
         // not one line of content between them, so the frame must not move.
@@ -842,11 +842,11 @@ fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
     );
 }
 
-/// The run's count under a reply is drawn in a row of its OWN, and the air the reply ends with is
-/// the row above it - so the counts' appearance costs the frame that one row and nothing else.
-/// RESERVED, this source's choice: the air row is kept whether or not the marker is drawn and the
-/// MARGIN is the blank under the counts, so the counts moving inside their row move nothing, and
-/// the transcript still ends on the row above the margin.
+/// The run's count under a reply is drawn in a row of its OWN, under the air the reply ends with -
+/// exactly one row more than the glued shape, which is what this asserts and what it is named for.
+/// The air row is the reply's and is kept whether or not a marker is drawn; the MARGIN is the blank
+/// under the counts, so a count changing inside its row moves nothing, and the transcript still ends
+/// on the row above the margin.
 #[test]
 fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
     let mut a = conversation();

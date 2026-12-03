@@ -1146,9 +1146,10 @@ pub struct App {
     /// no row yet, or a run of hidden rows at the foot. One answer, computed once a frame, read by the
     /// walk (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
     pub(crate) marker_row: bool,
-    /// Whether this frame PAINTED the counts in that row. The air above it is the reply's and the
-    /// frame keeps it either way, so the two states differ by one row (`count_at_the_foot` pushed it)
-    /// - which is what [`App::body_len`]'s bill has to know to tell the pane from the frame.
+    /// Whether this frame PAINTED the counts in that row. Nothing in `body_len`'s bill reads it - the
+    /// bill is `reserve` and the trailing blanks alone - so it is the replay instrument's term and not
+    /// production arithmetic: `bottom::Mark` needs it to tell the row the marker owns from the one the
+    /// frame only kept.
     pub(crate) marker_drawn: bool,
     /// The model this session is talking to, kept past the end of a turn: the composer's line has
     /// to say what it is talking to while nothing is running, which is most of the time. It

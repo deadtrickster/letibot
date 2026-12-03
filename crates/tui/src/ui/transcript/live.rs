@@ -213,11 +213,12 @@ fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
 /// frame's blank under the history; the last line of the history, for a count that hugs the sentence
 /// it continues; and, for a frame with nothing above it at all, a line of its own.
 ///
-/// This is what makes the count free, and it is now the ONE door for both sources of a foot marker -
-/// the walk's marker for a run of hidden rows that reaches the end of the transcript, and the pane's
-/// own count of the work in flight. The marker appears when a call is proposed and goes when that
-/// call's row lands, so a line of its own moved every line above it twice per call, which is the
-/// defect this file is answering; it takes the row the frame keeps for it instead.
+/// This is the ONE door for both sources of a foot marker - the walk's marker for a run of hidden rows
+/// that reaches the end of the transcript, and the pane's own count of the work in flight. The counts
+/// appear when a call is proposed and go when that call's row lands, so a line of its own moved every
+/// line above it twice per call, which is the defect this file is answering. Standing under the air
+/// instead costs that row ONCE while a marker is up (twice where nothing has streamed), moves nothing
+/// when the count changes, and gives the row back when it goes.
 ///
 /// The history is COPIED into the seg rather than written: `hist_lines` is the walk's cache, and a
 /// transient that edited it would be baked into the next frame's buffer.

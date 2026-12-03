@@ -184,15 +184,16 @@ impl App {
         // one of those states the row is the frame's whether or not a marker is drawn in it, which is
         // what keeps the counts at the LEFT EDGE of that row instead of glued to the last line above it.
         //
-        // AND IT COSTS ONE LINE, which is the price of that column and cannot be avoided. At the foot
-        // the transcript is `prose line` + `margin` (two rows) while the counts are GLUED into the prose
-        // - the operator's defect - and `prose line` + `marker row` + `margin` (three) once they are not.
-        // Measured, 2026-12-03: the reviewer's smaller shape (the marker written into the frame's own
-        // `gap` with no reservation) loses the row the margin needs - `the_run_markers_row_stays_at_the_
-        // foot_through_the_whole_turn` reports the counts at `status - 1`, and the replay reads the gap as
-        // a line the pane gained (`Mark::pane`) - so the row is reserved for the marker's own cause and
-        // its cost is stated out loud in `a_count_with_no_line_under_it_takes_the_frames_own_row_at_its_
-        // left_edge` rather than hidden.
+        // AND THAT COSTS A ROW, which is the operator's question and is billed out loud. The counts stand
+        // in a row of their own UNDER the air, so their FIRST appearance costs one line while a reply
+        // streams (prose / air / counts / margin, where the glued shape was prose+counts / margin) and
+        // two when nothing has streamed (the air a quiet frame would have spent as the margin, the
+        // counts' row, and then the margin again). A count changing costs nothing, and its going gives
+        // the row back. Measured 2026-12-03: the smaller shape - the counts written INTO the frame's own
+        // `gap`, with no row of their own - is the operator's defect (glued to the prompt, to the reply's
+        // last line of prose, to a `[meanwhile]` card's last row), and one that reserves nothing loses
+        // the margin (`the_run_markers_row_stays_at_the_foot_through_the_whole_turn` reports the counts
+        // at `status - 1`).
         //
         // Armed by a fact that arrives with CONTENT (a call proposed, a byte streamed, a row landed), so
         // the row it adds is never a row a quiet frame grew; `run_at_the_foot` outlives both the turn and
@@ -352,10 +353,11 @@ impl App {
                 .painted(&self.cfg),
             );
         }
-        // The reply's air is the marker's row, and the MARGIN is the blank under it. While a reply is
-        // streaming at the rung that hides the working, the frame keeps BOTH - so the marker appearing,
-        // counting or going moves nothing, and the transcript still ends on `room - 2` with its blank
-        // on `room - 1` in every state. See the trim below and [`App::foot_marker`].
+        // The reply's air is the row ABOVE the counts, and the MARGIN is the blank under them: three rows
+        // where the glued shape had two. So the counts' FIRST appearance costs that one row, a count
+        // changing costs nothing (a number is not a line), and their going gives the row back. The
+        // transcript still ends on `room - 2` with its blank on `room - 1` in every state. See the trim
+        // below and [`App::marker_row`].
         let reserve = self.marker_row;
 
         // Scrolling up back-fills: a belt to `scroll_up`'s braces, catching anything that moved the scroll
@@ -564,13 +566,13 @@ impl App {
             );
         }
 
-        // And the marker itself, in the row the reply ends with: the pane's own trailing air, the frame's
-        // air under the history, or - for a frame with nothing above it at all - a line of its own
-        // ([`count_at_the_foot`]). Drawing it here rather than in either source is what makes ONE row
-        // of it: the walk's marker for a run of hidden rows and the pane's count are the same thing to
-        // the frame, and the row is reserved for whichever arrives. `reserve` is that reservation, and
-        // it is what forbids gluing the counts to a line above: a marker with a row of its own starts at
-        // that row's left edge, which is the left edge of the prose.
+        // And the counts themselves, in a row of their own UNDER the air the reply ends with
+        // ([`count_at_the_foot`]): the pane's trailing blank or the frame's blank under the history is
+        // the air, and the counts are pushed after it. Drawing them here rather than in either source is
+        // what makes ONE row of them: the walk's marker for a run of hidden rows and the pane's count are
+        // the same thing to the frame. `reserve` is the row they stand in, and it is what forbids gluing
+        // them to a line above - the counts start at their own row's left edge, the left edge of the
+        // prose - at the cost of that one row when they first appear.
         self.marker_drawn = self.foot_marker.is_some();
         if let Some(painted) = self.foot_marker.take() {
             if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
@@ -650,10 +652,9 @@ impl App {
         // whatever drew last, and 547d7025e trimmed the band away and took the margin with it. Keep
         // ONE, drop the rest - in every state, so the transcript's last row is always `room - 2`.
         //
-        // The one exception is the run marker's row: the air a reply ends with IS that row
-        // (`App::foot_marker`), so at the rung that hides the working and while a reply streams, the
-        // frame keeps the row AND the margin under it - the marker fills a row the frame already had,
-        // and the row above it does not move when the marker appears or goes.
+        // The one exception is the run marker's row: the air a reply ends with is the blank ABOVE it and
+        // the counts stand in a row of their own under that (`App::foot_marker`), with the margin under
+        // them - so the counts' first appearance costs that one row and the air above never moves.
         let mut total: usize = segs.iter().map(Seg::len).sum();
         let drawn = total;
         let mut blanks = 0usize;
