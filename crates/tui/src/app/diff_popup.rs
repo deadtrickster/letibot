@@ -339,6 +339,27 @@ impl App {
 
     /// Open a text whole in the notice popup under `title` - the flash notice's, cut on its
     /// line.
+    /// An open `progress` popup says the progress now, not as it was when it was clicked: its
+    /// counts are the same counts the status row is drawing under it.
+    pub(crate) fn refresh_progress_popup(&mut self) {
+        let is_progress = self.diff_popup.as_ref().is_some_and(
+            |p| matches!(&p.body, PopupBody::Notice { title: Some((t, _)), .. } if t == "progress"),
+        );
+        if !is_progress {
+            return;
+        }
+        let Some((_, live, _)) = self.progress_shown() else {
+            return;
+        };
+        if let Some(p) = self.diff_popup.as_mut()
+            && let PopupBody::Notice { text, .. } = &mut p.body
+            && *text != live
+        {
+            *text = live;
+            p.laid = None;
+        }
+    }
+
     pub(crate) fn open_text_popup(&mut self, text: String, title: (String, Role)) {
         self.open_popup(PopupBody::Notice {
             text,

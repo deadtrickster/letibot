@@ -256,6 +256,10 @@ pub struct TurnView {
     #[serde(default)]
     pub tokens: u64,
     pub state: TurnState,
+    /// The whole turn's start in Unix ms, as its `TurnStarted` carried it: a head that attaches
+    /// mid-turn times the turn from this instead of saying it started before the head attached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began_ms: Option<u64>,
 }
 
 /// A head the daemon believes is attached.
@@ -449,11 +453,18 @@ impl SessionView {
                 turn_id,
                 model,
                 ledger_head,
-                // the view does not keep it: a head's clock is the head's, and this is the
-                // emitter's stamp for the wire
-                began_ms: _,
+                began_ms,
             } => {
+                // Every round's `TurnStarted` carries the turn's start; one that carries none keeps
+                // the start an earlier round of the same turn gave.
+                let began_ms = began_ms.or_else(|| {
+                    self.turn
+                        .as_ref()
+                        .filter(|t| t.turn_id == *turn_id)
+                        .and_then(|t| t.began_ms)
+                });
                 self.turn = Some(TurnView {
+                    began_ms,
                     turn_id: turn_id.clone(),
                     model: model.clone(),
                     ledger_head: ledger_head.clone(),

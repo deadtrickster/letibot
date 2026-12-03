@@ -45,9 +45,12 @@ impl App {
         // A prefill is the one phase whose row is not rano's: the rate a reader needs is the last few
         // seconds', and the wait before the first frame is a number of its own. The spinner, the tone
         // and the cut around the segment are the row's as they were.
+        // A fold is the turn's work while it runs, and the progress after this row names it: the
+        // phase words would say `Responding` beside `Compacting`.
+        let folding = self.compacting.is_some() || self.compaction_pending.is_some();
         let mut line = match status
             .prefill
-            .filter(|p| p.total > 0 && p.processed < p.total)
+            .filter(|p| p.total > 0 && p.processed < p.total && !folding)
         {
             Some(p) => {
                 let tone = if status.slow {
@@ -63,6 +66,14 @@ impl App {
                     .extend(crate::ui::prefill::line(&p, &t.prefill, w.saturating_sub(6)).spans);
                 rano::render::text::truncate_owned(l, w)
             }
+            None if folding => Line::new(vec![Span::role(
+                rano::agent::text::spinner(self.now_ms).to_string(),
+                if status.slow {
+                    Role::Pending
+                } else {
+                    Role::Success
+                },
+            )]),
             None => status.line(w),
         };
         // What this turn is holding, and a switch waiting for it to end - the two facts about

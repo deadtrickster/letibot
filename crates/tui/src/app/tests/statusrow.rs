@@ -755,21 +755,18 @@ fn a_narrow_status_row_drops_the_numbers_then_the_bar_and_keeps_the_label() {
     let (row, _) = a.status_row(16);
     assert!(row.contains("Compacting"), "{row}");
 
-    // Mid-turn the turn's words stay whole and the progress follows them, cut or dropped.
+    // Mid-turn the fold IS the turn's work: the row names the fold, never `Responding` beside it.
     let (mut a, _hub) = conversation(true);
     let seq = a.seq;
     a.apply(ServerFrame::Event(env(seq + 1, folding(41_200, 0))));
     for w in [100, 60, 40, 30] {
         let (row, _) = a.status_row(w);
         assert!(visible_width(&row) <= w, "{w}: {row}");
-        assert!(row.contains("Responding"), "{w}: {row}");
+        assert!(!row.contains("Responding"), "{w}: {row}");
+        assert!(row.contains("Compacting"), "{w}: {row}");
     }
     let (row, _) = a.status_row(100);
     assert!(row.contains("Compacting half 1 of 2 · ▐"), "{row}");
-    // Too narrow even for the label after the turn's words: the row is the turn's.
-    let turn_only = a.turn_status(30);
-    let (row, _) = a.status_row(visible_width(&turn_only) + 3);
-    assert!(!row.contains("Compacting"), "{row}");
 }
 
 /// Two at once: the one that started last, and `+1`. A fold carries its conversation onto the

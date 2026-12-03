@@ -479,6 +479,8 @@ impl App {
             self.model = t.model.clone();
             let mut pane = TurnPane {
                 turn_id: t.turn_id,
+                // The daemon's stamp of the turn's start, so a head that attached mid-turn has a clock.
+                started_ms: t.began_ms.unwrap_or(0),
                 // A running call carries its start in the log's clock; nothing else here
                 // has one, so the rest render without a duration.
                 calls: t

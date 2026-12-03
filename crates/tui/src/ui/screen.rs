@@ -479,6 +479,7 @@ impl App {
         let room = h
             .saturating_sub(chrome.len() + usize::from(header.is_some()))
             .max(1);
+        self.refresh_progress_popup();
         let mut out = self.main_area(w, room, header.is_some());
         // Composed once the body has answered where its window is: the banner's `N line(s) below` is
         // `body_len` less the window's own rows, and asking before it answers from the LAST frame.
