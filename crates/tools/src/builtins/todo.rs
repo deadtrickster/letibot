@@ -113,7 +113,9 @@ impl TodoBoard {
     /// are: the bump is in memory, and `Harness::flush_todos` writes the whole board in one statement
     /// at the next round boundary. So the store can hold a whole board - this call's or the one
     /// before it - and never half a call; and a reader of the BOARD rather than the store sees the
-    /// finished call, because both halves are replaced under their locks once every part resolved.
+    /// finished call, because both halves are replaced under their locks once every part resolved -
+    /// for a call that carries no ask. A call that does has two writes by design (the rows, then
+    /// [`TodoWriteTool::post_asks`]'s edges, each whole), and that doc says which side may be ahead.
     pub fn write(&self, ch: &Changes<'_>) -> Result<Moved, String> {
         let mut model = self.todos.lock().unwrap_or_else(|e| e.into_inner());
         let mut operator = self.operator.lock().unwrap_or_else(|e| e.into_inner());
