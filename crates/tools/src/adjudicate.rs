@@ -2504,14 +2504,15 @@ impl AdjudicatedGate {
                 ));
             }
         }
-        // The view's own empty filesystems: `/tmp` (a fresh tmpfs per command, or the session's own
-        // directory), `/var/tmp`, `/run`, `/proc` and `/dev`. A grant there names the HOST's
-        // directory, and the view has a filesystem of its own at that spelling.
+        // The view's own filesystems, where a grant would hide or narrow what the view keeps: `/run`
+        // (the agent socket, `$HOME`, the stable mounts), `/dev` (the writable `shm`, `mqueue` and
+        // `pts`), `/proc` (this command's own processes), and `/tmp` and `/var/tmp` themselves.
         if measured.is_some_and(|v| v.read_only_binds_a_fresh_filesystem(dir)) {
             return Some(format!(
-                "`{}` is already in this session's view: `/tmp`, `/var/tmp`, `/run`, `/proc` and \
-                 `/dev` are this session's own filesystems, so the host's directory at that path is \
-                 not in the view and a read grant for it would add nothing. Nothing was asked",
+                "`{}` is this session's own filesystem, not the host's: `/run`, `/dev` and `/proc` \
+                 there are the session's own (its agent socket, the writable `shm`, `mqueue` and \
+                 `pts`, its own process table), and `/tmp` and `/var/tmp` are its scratch. A read \
+                 grant for it would add nothing and `grant read` is not offered. Nothing was asked",
                 dir.display()
             ));
         }

@@ -2560,39 +2560,40 @@ fn mounts_under(argv: &[String], root: &Path) -> Vec<(String, Option<PathBuf>, P
 }
 
 /// A tidied release would take every session's socket. The decision `pieces_of` makes is to SKIP a read
-/// grant that names one of the view's own filesystems rather than bind it and release it - because a
-/// second `--tmpfs /run` after the grants would wipe the agent socket and everything else the grants
-/// loop has already mounted under `/run`. That decision was a comment until now; this pins it against
-/// the assembled argv: for each root, the view's own mount and nothing else at or under it.
+/// grant that lands on or under one of the view's own filesystems rather than bind it and release it -
+/// because a second `--tmpfs /run` after the grants would wipe the agent socket and everything else the
+/// grants loop has already mounted under `/run`. That decision was a comment until now; this pins it
+/// against the assembled argv: for each root, the view's own mount and nothing else at or under it.
+///
+/// The rows are the ones a grant could plausibly name, including the writable corners `/dev` grew:
+/// `/dev/shm`, `/dev/mqueue` and `/dev/pts` are the session's, and a `--ro-bind-try` over one of them
+/// narrows it exactly as the workspace was narrowed.
 #[test]
 fn a_read_grant_at_or_under_the_views_own_filesystems_adds_no_mount() {
     // The project is outside every root below, so nothing the view makes for it - the project's own
     // `--bind`, a stable mount - can be mistaken for a mount a grant added.
     let project = Path::new("/proj");
-    let owned: [(&str, &str); 5] = [
-        ("/tmp", "--tmpfs"),
-        ("/var/tmp", "--tmpfs"),
-        ("/run", "--tmpfs"),
-        ("/proc", "--proc"),
-        ("/dev", "--dev"),
+    let owned: [(&str, &str, &[&str]); 5] = [
+        (
+            "/run",
+            "--tmpfs",
+            &["/run", "/run/letibot", "/run/letibot/work"],
+        ),
+        ("/run", "--tmpfs", &["/var/run", "/var/run/letibot"]),
+        (
+            "/dev",
+            "--dev",
+            &["/dev", "/dev/shm", "/dev/mqueue", "/dev/pts"],
+        ),
+        ("/proc", "--proc", &["/proc", "/proc/self", "/proc/self/fd"]),
+        ("/tmp", "--tmpfs", &["/tmp"]),
     ];
-    for (root, own) in owned {
-        // At the root, and - for `/run` - under it: `/run` is where the view keeps mounts of its
-        // own, so a bind anywhere under it lands after them and can hide one.
-        let mut cases = vec![root.to_string()];
-        if root == "/run" {
-            cases.extend([
-                "/run/letibot".to_string(),
-                "/run/letibot/work".to_string(),
-                "/var/run".to_string(),
-                "/var/run/letibot".to_string(),
-            ]);
-        }
+    for (root, own, cases) in owned {
         for granted in cases {
             let view = ViewSpec::project_only(project)
                 .with_tmp(TmpView::PerCommand)
                 .granting(Grant::ReadOnly {
-                    path: PathBuf::from(&granted),
+                    path: PathBuf::from(granted),
                     why: "a card named a path the view replaces".into(),
                 });
             let argv = argv_of(&view, project);
@@ -2611,6 +2612,40 @@ fn a_read_grant_at_or_under_the_views_own_filesystems_adds_no_mount() {
                 argv.join(" ")
             );
         }
+    }
+
+    // And `/var/tmp` is the view's own too - a fresh tmpfs per command - so nothing lands at it.
+    let view = ViewSpec::project_only(project)
+        .with_tmp(TmpView::PerCommand)
+        .granting(Grant::ReadOnly {
+            path: PathBuf::from("/var/tmp"),
+            why: "a card named the host's /var/tmp".into(),
+        });
+    assert_eq!(
+        mounts_under(&argv_of(&view, project), Path::new("/var/tmp")).len(),
+        1,
+        "the view's own --tmpfs /var/tmp and nothing else"
+    );
+
+    // THE ASYMMETRY, pinned: `/tmp` and `/var/tmp` are exact, so a name INSIDE one of them is a real
+    // widening and IS bound - the host's directory appears at that name in the session's scratch.
+    for granted in ["/tmp/letibot-elsewhere", "/var/tmp/letibot-elsewhere"] {
+        let view = ViewSpec::project_only(project)
+            .with_tmp(TmpView::PerCommand)
+            .granting(Grant::ReadOnly {
+                path: PathBuf::from(granted),
+                why: "a card named a directory inside the host's scratch".into(),
+            });
+        let argv = argv_of(&view, project);
+        assert!(
+            binds(&argv)
+                .iter()
+                .any(|(flag, src, dest)| flag == "--ro-bind-try"
+                    && src == Path::new(granted)
+                    && dest == Path::new(granted)),
+            "{granted} is inside the view's scratch and is bound: {}",
+            argv.join(" ")
+        );
     }
 
     // And with the agent socket in the grant list - the thing the skip protects - a read grant over

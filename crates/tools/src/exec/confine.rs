@@ -1250,27 +1250,34 @@ impl ViewSpec {
             .any(|(_, _, dest)| dest.starts_with(&at))
     }
 
-    /// Whether a read-only bind of `path` would land on one of the view's OWN filesystems. The argv
-    /// replaces `/tmp` (a fresh tmpfs per command, or a bind of the session's own directory),
-    /// `/var/tmp`, `/run`, `/proc` and `/dev`, so the host's directory at that spelling is not in the
-    /// view at all: a grant there adds nothing, and the bind would make the view's own filesystem
-    /// read-only.
+    /// Whether a read-only bind of `path` would land on or under one of the view's OWN filesystems,
+    /// which is where a read grant adds nothing and can only take something away.
     ///
-    /// AT or UNDER `/run`, and exactly at the other four. `/run` is where the view keeps mounts of
-    /// its own - the agent socket at `/run/letibot/agent.sock`, `$HOME` when it is a tmpfs, a stable
-    /// mount - and anything bound under it lands after them, so a bind over a directory that holds
-    /// one of them hides it. Under `/tmp`, `/var/tmp`, `/proc` and `/dev` a grant is a real widening
-    /// (the host's directory appears inside the view's own filesystem) and is bound.
+    /// AT OR UNDER `/run`, `/dev` and `/proc`, because those hold the view's own state and the
+    /// session's own writable corners: the agent socket, a tmpfs `$HOME` and every stable mount
+    /// under `/run`; the writable `/dev/shm`, `/dev/mqueue` and `/dev/pts`; and a procfs that shows
+    /// this command's processes and nobody else's (`/proc/self`). A bind at any of those names lands
+    /// after the view's own and hides it - `/dev/shm` went read-only exactly as the workspace did.
     ///
-    /// Skipped rather than released: a second `--tmpfs` after the grants would wipe the socket and
-    /// every other mount the grants loop has already made under `/run`.
+    /// EXACTLY at `/tmp` and `/var/tmp`, and the sentence that makes that true: their contents are
+    /// scratch the session owns, so a bind INSIDE one of them is a real widening - the host's path
+    /// appears at that name - and it takes only the name it names. Under `/var/tmp` (a fresh tmpfs
+    /// per command) nothing of the session's can be there before the command starts. Under `/tmp` it
+    /// can: a session whose `/tmp` is its own directory may already hold a file at that name, and the
+    /// bind then hides it and refuses writes to that name until the grant is revoked - the cost of the
+    /// widening, taken knowingly, on a name the session itself asked the host for. The view's `/tmp`
+    /// ITSELF is still never bound.
     pub fn read_only_binds_a_fresh_filesystem(&self, path: &Path) -> bool {
         if self.wide {
             return false;
         }
         let at = mount_point(path);
         // Component-wise: `/running` is not under `/run`.
-        at.starts_with("/run") || REPLACED_ROOTS.iter().any(|(p, _)| at == Path::new(p))
+        const WHOLE: [&str; 3] = ["/run", "/dev", "/proc"];
+        if WHOLE.iter().any(|root| at.starts_with(root)) {
+            return true;
+        }
+        at == Path::new("/tmp") || at == Path::new("/var/tmp")
     }
 
     /// Would a READ-ONLY grant for `path` add any reach? The question the two grant doors ask - the
@@ -3355,9 +3362,12 @@ fn pieces_of(
             // `--ro-bind-try` over the earlier `--bind` is what turned every write in a session's
             // own workspace into `EROFS`. See [`ViewSpec::holds_writable`].
             //
-            // Same for a path that names one of the view's OWN fresh filesystems (`/tmp`,
-            // `/var/tmp`, `/run`, `/proc`, `/dev`): the host's directory there is not in the view,
-            // and a bind would make the view's own filesystem read-only instead of adding anything.
+            // Same for a path that lands on or under one of the view's OWN filesystems: the host's
+            // directory there is not the view's, and a bind would hide or narrow what the view keeps
+            // there instead of adding reach. `/run`, `/dev` and `/proc` are at-or-under (the socket,
+            // `shm`, the command's own procfs); `/tmp` and `/var/tmp` are exact, because their
+            // contents are the session's scratch and a bind at a name inside one of them is a real
+            // widening - see [`ViewSpec::read_only_binds_a_fresh_filesystem`] for the cost it takes.
             Grant::ReadOnly { .. }
                 if view.holds_writable(g.path())
                     || view.read_only_binds_a_fresh_filesystem(g.path()) => {}
@@ -3396,10 +3406,10 @@ fn pieces_of(
     // after this argv, no read grant has left a WRITABLE DESTINATION read-only. Those are the project
     // and every read-write grant and stable mount on their own paths (released here), the session's
     // `/tmp` when it is a bind of its own directory (released here, see `writable_binds`), and the
-    // view's own fresh filesystems - `/tmp` per command, `/var/tmp`, `/run`, `/proc`, `/dev` - for
-    // which a read grant is not bound at all (see `read_only_binds_a_fresh_filesystem`). What still
-    // lands after all of this is the operator's fence, which is not a grant: masks, `protecting` and
-    // `hidden` paths.
+    // view's own filesystems - `/tmp` and `/var/tmp` exactly, `/run`, `/dev` and `/proc` at or under -
+    // for which a read grant is not bound at all (see `read_only_binds_a_fresh_filesystem`, which also
+    // says why `/tmp` and `/var/tmp` keep the narrower rule). What still lands after all of this is
+    // the operator's fence, which is not a grant: masks, `protecting` and `hidden` paths.
     //
     // Each re-bind carries the flag its OWN bind above used: a `[boundary] grants_rw` path or a
     // stable mount that has gone must stay a `-try` here too, or this line turns a root that merely
