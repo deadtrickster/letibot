@@ -203,6 +203,30 @@ impl App {
             && self.hist_ceiling.is_none()
             && self.items_below == 0
             && (run_at_the_foot || work_is_drawn);
+        // A run that was the foot's last frame and is not this frame's - its rows opened, a rung that
+        // hides nothing, a row drawn under it - has to be drawn again as ROWS, and the walk below is
+        // what draws. So this is decided BEFORE the walk: done afterwards, the invalidation threw away
+        // the lines the walk had just drawn and the operator got an empty conversation until the next
+        // event (measured 2026-12-03: a rung switch and a click on the marker each drew a blank frame).
+        if let Some(start) = self.foot_run {
+            let runs = self.runs_index();
+            let open_run = run_open_at(&runs, live, self.payload_sel.as_deref(), start);
+            let still = (self.marker_row && !open_run)
+                .then(|| unseen_run_at(&runs, live, start))
+                .flatten()
+                .is_some_and(|(s0, e0)| s0 == start && e0 == self.items.len());
+            if !still {
+                self.foot_run = None;
+                if start < self.items.len() {
+                    let from = self.round_head(start);
+                    self.invalidate_history_from(from);
+                    // In tail mode there are no marks to rewind to, so the invalidation throws the
+                    // whole window away; the frame's own bootstrap is what a walk from row 0 over a
+                    // long session is the cost this avoids (see `App::render_held`).
+                    self.render_held(room);
+                }
+            }
+        }
         self.walk_history(
             &cfg,
             think,
@@ -294,13 +318,11 @@ impl App {
                     );
                 }
                 None => {
-                    // Not the foot's any more, or not a run at all. The walk draws it where it belongs
-                    // on the next frame, and this says so rather than leaving a line behind.
+                    // Not the foot's this frame either, which the walk decided for itself (its own
+                    // `at_the_foot` arm cleared the field before this frame's lines were drawn). Nothing
+                    // is thrown away here: an invalidation at this point would land on the lines the walk
+                    // has already drawn.
                     self.foot_run = None;
-                    if start < self.items.len() {
-                        let from = self.round_head(start);
-                        self.invalidate_history_from(from);
-                    }
                 }
             }
         }
