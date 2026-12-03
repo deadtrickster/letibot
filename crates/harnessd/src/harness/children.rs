@@ -5074,7 +5074,7 @@ impl HarnessTaskRunner {
         // a later narrowing here narrows the child too. A child held under ANOTHER session's point
         // reads that one from the tree table through its own ceiling: this cell is not its parent's.
         if sub.config().point_of.is_some() {
-            sub.narrow_to_parent();
+            sub.follow_its_parent();
         } else {
             sub.follow_parent(self.point.clone());
         }

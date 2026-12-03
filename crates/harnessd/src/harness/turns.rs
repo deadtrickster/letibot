@@ -2009,7 +2009,7 @@ impl Harness {
         // on the log when it asks for its turn. A no-op when `submit_items_then` started it, which is every other
         // door; a door that finds nothing to say must not start it at all.
         self.begin_turn_clock(letibot_sessionlog::event::now_ms());
-        self.narrow_to_parent();
+        self.follow_its_parent();
         let out = self.rounds();
         let (unread, left) = {
             let mut held = self.handed_back.lock().unwrap_or_else(|e| e.into_inner());
@@ -2937,7 +2937,7 @@ impl Harness {
         for batch in self.runtime.batches(calls) {
             let batch = &calls[batch];
             // A parent that narrowed since the last batch governs this one.
-            self.narrow_to_parent();
+            self.follow_its_parent();
             // The slot is emptied immediately before the batch runs, so nothing an earlier call left can be read
             // as this one's answer. A pooled batch holds only reads, and none of them fills it.
             self.asked.lock().unwrap_or_else(|e| e.into_inner()).take();

@@ -209,6 +209,10 @@ pub struct Harness {
     /// Where the mode came from, for the settings row: the project store or
     /// the daemon's flag/default. Decided at open and not kept by `Config`.
     mode_source: String,
+    /// Whether this session's point is its OWN choice or one it inherited from its parent. A
+    /// session that chose keeps it when its parent widens (`follow_its_parent`); one that never
+    /// chose follows its parent both ways. A root's is always its own: nothing holds it.
+    point_is_own: bool,
     engine: TurnEngine,
     /// The counter this session's standing notes are measured with: a field rather than a read of
     /// `self.engine`, because the notes pane reads on the server's thread. It tracks the engine wherever
@@ -839,6 +843,21 @@ impl Harness {
         mode: letibot_tools::mode::Mode,
         consented: bool,
     ) -> Result<String, String> {
+        let said = self.move_point(mode, consented)?;
+        // A person's word or a program's, and not the parent's: from here a parent that widens
+        // does not take this back (see `point_is_own` and `follow_its_parent`).
+        self.mode_source = "/mode, this session".into();
+        self.point_is_own = true;
+        Ok(said)
+    }
+
+    /// The move itself, and nothing about whose point it is: `set_mode_consented` for this
+    /// session's own choice, [`Harness::widen_to_parent`] for one it inherits.
+    fn move_point(
+        &mut self,
+        mode: letibot_tools::mode::Mode,
+        consented: bool,
+    ) -> Result<String, String> {
         let mut mode = mode;
         let mut vouched = false;
         if let Some((have, seats)) = &self.supplies {
@@ -903,7 +922,6 @@ impl Harness {
         // holds `base`, cloned at open, and a child built from it would inherit the point
         // this session no longer holds. See `HarnessTaskRunner::point`.
         *self.point_cell.lock().unwrap_or_else(|e| e.into_inner()) = mode;
-        self.mode_source = "/mode, this session".into();
         // Bound first: the guard is held while `describe` runs, and the assignment
         // writes a field of the same struct the guard borrows through.
         let adjudicator = self.gate().describe();
@@ -1038,27 +1056,29 @@ impl Harness {
                 self.parent_point = Some(ceiling);
             }
         }
-        self.narrow_to_parent();
+        self.follow_its_parent();
     }
 
-    /// A parent that narrowed narrows its live children: each moves at its next call to the nearest
-    /// point its seat carries no wider than the parent's. A child that cannot move there is held at
-    /// `read-only`.
-    pub(crate) fn narrow_to_parent(&mut self) {
+    /// The child's half of the point: a parent that moved reaches its live children at their next
+    /// call, in BOTH directions. Down is every child's, because a point may not be wider than its
+    /// parent's, and a child that cannot move there is held at `read-only`. Up is the point the
+    /// child never chose: one whose point is its own keeps it ([`Harness::point_is_own`]), and one
+    /// that inherited follows its parent back up, clamped by what its seat can carry.
+    ///
+    /// Read before every tool-call batch (`run_the_rounds_calls`) and at a turn's start, which is
+    /// what makes a `/mode` on the parent land at the child's NEXT call rather than at its next
+    /// turn. Each session reads its own parent's live point, so a tree follows down its depth.
+    pub(crate) fn follow_its_parent(&mut self) {
         let Some(parent) = self.parent_mode() else {
             return;
         };
         if self.cfg.mode.no_wider_than(parent) {
+            self.widen_to_parent(parent);
             return;
         }
         let from = self.cfg.mode.name;
-        let target = match &self.supplies {
-            Some((have, seats)) => parent
-                .inherited_by(have, *seats, self.cfg.seat.as_str())
-                .mode(),
-            None => parent,
-        };
-        match self.move_mode(target, false) {
+        let target = self.point_its_seat_carries(parent);
+        match self.move_point(target, false) {
             Ok(said) => {
                 self.mode_source = "narrowed with its parent".into();
                 self.publish_settings();
@@ -1074,6 +1094,59 @@ impl Harness {
                 "the parent moved to `{}` and this session could not follow from `{from}`: {why}",
                 parent.name
             )),
+        }
+    }
+
+    /// The UP half of [`Harness::follow_its_parent`]: the point a child never chose moves with its
+    /// parent's. Nothing is recorded on the child's row - a point it did not choose is not its own
+    /// record, and the parent's row is where the choice lives, so a restart brings the tree back
+    /// through the ceiling (`stored_point` walks the whole chain). Consent is not asked again: a
+    /// parent already at `ALLOW_ALL_HERE` has a person's answer behind it, and the child carries
+    /// that answer the way it did when the spawn handed it down (`Mode::inherited_by`).
+    fn widen_to_parent(&mut self, parent: letibot_tools::mode::Mode) {
+        if self.point_is_own || self.cfg.mode.name == parent.name {
+            return;
+        }
+        let target = self.point_its_seat_carries(parent);
+        if target.name == self.cfg.mode.name {
+            return;
+        }
+        let from = self.cfg.mode.name;
+        match self.move_point(target, false) {
+            Ok(said) => {
+                self.mode_source = "followed its parent up".into();
+                self.publish_settings();
+                self.warn_mode(
+                    "mode_set",
+                    format!(
+                        "the parent moved to `{}`, so this session moved from `{from}`: {said}",
+                        parent.name
+                    ),
+                );
+            }
+            // Not `hold_at_floor`: a widening that cannot be applied leaves the child where it
+            // is, which is the narrower half of what its parent holds.
+            Err(why) => self.warn_mode(
+                "mode_set_refused",
+                format!(
+                    "the parent moved to `{}` and this session stays at `{from}`: {why}",
+                    parent.name
+                ),
+            ),
+        }
+    }
+
+    /// The nearest point this session's seat can carry that is no wider than `parent`'s - the one
+    /// both halves of [`Harness::follow_its_parent`] move to.
+    fn point_its_seat_carries(
+        &self,
+        parent: letibot_tools::mode::Mode,
+    ) -> letibot_tools::mode::Mode {
+        match &self.supplies {
+            Some((have, seats)) => parent
+                .inherited_by(have, *seats, self.cfg.seat.as_str())
+                .mode(),
+            None => parent,
         }
     }
 

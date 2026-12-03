@@ -146,7 +146,7 @@ fn a_parent_that_narrows_narrows_its_child() {
     let dir = Scratch::new("child-mode-narrow");
     let (mut h, parent, _path) = child_at(&dir, "s-parent-sub-2", Mode::WRITES_ALLOWED);
     *parent.lock().unwrap() = Mode::READ_ONLY;
-    h.narrow_to_parent();
+    h.follow_its_parent();
     assert!(
         h.config().mode.no_wider_than(Mode::READ_ONLY),
         "the child follows its parent down, at {}",
@@ -275,7 +275,7 @@ fn a_reopened_child_follows_its_parent_once_the_parent_opens() {
         .set_mode(Mode::READ_ONLY)
         .expect("a root narrows");
     let h = sessions.held("s-root-sub-1").unwrap();
-    h.narrow_to_parent();
+    h.follow_its_parent();
     assert!(
         h.config().mode.no_wider_than(Mode::READ_ONLY),
         "the child follows the live parent down, at {}",
@@ -470,12 +470,242 @@ fn every_mode_door_writes_the_session_row() {
     assert_eq!(m.name, Mode::ALLOW_ALL.name);
     assert!(when.is_some(), "with the answer beside it");
 
-    // A parent's narrowing, on a child.
+    // A parent's narrowing, on a child: the point a child did not choose is not its own row, so
+    // nothing is written for it - the parent's row is where that choice lives, and a restart
+    // brings the child back under the ceiling it stands in (`stored_point` walks the chain).
     let (mut child, parent, path) = child_at(&dir, "s-parent-sub-9", Mode::WRITES_ALLOWED);
     *parent.lock().unwrap() = Mode::READ_ONLY;
-    child.narrow_to_parent();
+    child.follow_its_parent();
+    assert!(
+        child.config().mode.no_wider_than(Mode::READ_ONLY),
+        "the child followed its parent down"
+    );
     assert_eq!(
         session_row(&path, "s-parent-sub-9"),
-        Some(child.config().mode.name)
+        None,
+        "an inherited point writes no row of its own"
     );
+    // Its own `/mode` is a choice, and that one is recorded: the parent goes back up, the child
+    // follows it (still no row), and then narrows itself.
+    *parent.lock().unwrap() = Mode::ALLOW_ALL_HERE;
+    child.follow_its_parent();
+    assert_eq!(child.config().mode.name, Mode::ALLOW_ALL_HERE.name);
+    assert_eq!(session_row(&path, "s-parent-sub-9"), None, "still no row");
+    child
+        .move_mode(Mode::READ_ONLY, false)
+        .expect("its own narrowing");
+    assert_eq!(
+        session_row(&path, "s-parent-sub-9"),
+        Some(Mode::READ_ONLY.name)
+    );
+}
+
+/// The report's own defect (cc@dead #3904): the operator switched a session to `allow-all`
+/// mid-run and its RUNNING children went on raising `bash` asks. A child that never chose a point
+/// follows its parent up, and it does so where the round loop reads it - `follow_its_parent` is
+/// called before every tool-call batch, so the next `bash` is admitted.
+#[test]
+fn a_parent_switched_to_allow_all_stops_asking_its_child() {
+    let dir = Scratch::new("child-mode-parent-up");
+    let (mut h, parent, _path) = askable_child(&dir, "s-parent-sub-up", Mode::WRITES_ALLOWED);
+    let at = h.workspace().display().to_string();
+    let verdict = |h: &Harness| {
+        let args = serde_json::json!({ "command": "ls" });
+        let call = letibot_tools::GateCall {
+            name: "bash",
+            access: letibot_tools::Access::Exec,
+            args: &args,
+            turn_id: "t1",
+            call_id: "c1",
+            workspace: &at,
+            target_exists: None,
+            scripts: &[],
+            preview: &[],
+        };
+        h.runtime
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .admit(&call)
+    };
+    assert!(
+        matches!(verdict(&h), letibot_tools::GateDecision::Refuse { .. }),
+        "at `writes allowed` a command is a card: this is the state the report found the child in"
+    );
+
+    // The operator's `/mode allow-all`, consented once, on the parent.
+    *parent.lock().unwrap() = Mode::ALLOW_ALL_HERE;
+    h.follow_its_parent();
+    assert_eq!(
+        h.config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the child follows its parent up: it never chose a point"
+    );
+    assert_eq!(
+        verdict(&h),
+        letibot_tools::GateDecision::Admit,
+        "and the next `bash` is admitted, not put in front of anybody"
+    );
+    let said = warnings(&h.hub, "mode_set");
+    assert!(
+        said.iter().any(|w| w.contains(&format!(
+            "the parent moved to `{}`",
+            Mode::ALLOW_ALL_HERE.name
+        ))),
+        "the log says why the child moved: {said:?}"
+    );
+    // The parent's answer is behind the point, so the child is not asked a second time.
+    assert!(
+        !warnings(&h.hub, "mode_unconfirmed")
+            .iter()
+            .any(|w| w.contains("confirmation"))
+            && !warnings(&h.hub, "mode_declined")
+                .iter()
+                .any(|w| w.contains("declined")),
+        "a child inheriting a consented point asks nobody"
+    );
+    assert_eq!(h.mode_source(), "followed its parent up");
+}
+
+/// A child that was given a point of its own keeps it when its parent widens: the ceiling still
+/// holds it from below, and its own word holds it from above (the order is the child's own, then
+/// the parent's, then the tree's).
+#[test]
+fn a_child_that_chose_its_own_point_keeps_it_when_the_parent_widens() {
+    let dir = Scratch::new("child-mode-own");
+    let (mut h, parent, path) = child_at(&dir, "s-parent-sub-own", Mode::WRITES_ALLOWED);
+    h.move_mode(Mode::READ_ONLY, false)
+        .expect("the child picks its own point");
+    assert_eq!(
+        session_row(&path, "s-parent-sub-own"),
+        Some(Mode::READ_ONLY.name)
+    );
+
+    *parent.lock().unwrap() = Mode::ALLOW_ALL_HERE;
+    h.follow_its_parent();
+    assert_eq!(
+        h.config().mode,
+        Mode::READ_ONLY,
+        "the point it chose is not taken back by a parent's widening"
+    );
+    // And the ceiling still narrows it: a child may not be wider than its parent.
+    *parent.lock().unwrap() = Mode::ALWAYS_ASK;
+    h.follow_its_parent();
+    assert!(
+        h.config().mode.no_wider_than(Mode::ALWAYS_ASK),
+        "down is every child's, at {}",
+        h.config().mode.name
+    );
+}
+
+/// `/mode` while the head views a CHILD applies to that child and to nothing else: the command is
+/// the child's own, so the parent's point is untouched and a later move there does not reach it.
+#[test]
+fn a_mode_on_the_viewed_child_moves_only_that_child() {
+    let dir = Scratch::new("child-mode-viewed");
+    let (mut h, parent, path) = child_at(&dir, "s-parent-sub-viewed", Mode::WRITES_ALLOWED);
+    // The head is viewing the child: its `/mode` is submitted to the child's own hub.
+    let head = h.hub.attach("tui", "dead", Default::default(), 0);
+    h.hub.submit(
+        &head.head_id,
+        "m1",
+        0,
+        letibot_sessionlog::hub::CommandKind::Mode {
+            name: "read-only".into(),
+            consented: false,
+        },
+    );
+    h.apply_queued_mode();
+    assert_eq!(h.config().mode, Mode::READ_ONLY, "the child moved");
+    assert_eq!(
+        *parent.lock().unwrap(),
+        Mode::WRITES_ALLOWED,
+        "and its parent did not"
+    );
+    assert_eq!(
+        session_row(&path, "s-parent-sub-viewed"),
+        Some(Mode::READ_ONLY.name),
+        "a point somebody set on the child is the child's own row"
+    );
+    // Its own from then on: the parent widening does not take it back.
+    *parent.lock().unwrap() = Mode::ALLOW_ALL_HERE;
+    h.follow_its_parent();
+    assert_eq!(h.config().mode, Mode::READ_ONLY);
+}
+
+/// A child OPENED after the switch opens at it - the other half of the report: the point a spawn
+/// reads is the parent's live one, not the `base` its config was cloned from at open.
+#[test]
+fn a_child_opened_after_the_switch_opens_at_the_new_point() {
+    let dir = Scratch::new("child-mode-after");
+    let (parts, cfg, registry, _path) = daemon_at(&dir, Mode::WRITES_ALLOWED);
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
+        .expect("the first session opens");
+    sessions.open("s-root").expect("the parent opens");
+    sessions
+        .held("s-root")
+        .unwrap()
+        .set_mode(Mode::ALLOW_ALL_HERE)
+        .expect("the operator's switch");
+    sessions
+        .open("s-root-sub-1")
+        .expect("a child opens after it");
+    let h = sessions.held("s-root-sub-1").unwrap();
+    assert_eq!(
+        h.config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the child opened at the point its parent is at now"
+    );
+    assert_eq!(
+        h.parent_mode().map(|m| m.name),
+        Some(Mode::ALLOW_ALL_HERE.name)
+    );
+}
+
+/// The switch survives a restart, and so does the tree under it: the parent's row carries the
+/// operator's answer, and a child with no row of its own comes back under that ceiling.
+#[test]
+fn a_switched_tree_survives_a_restart() {
+    let dir = Scratch::new("child-mode-restart");
+    let (parts, cfg, registry, path) = daemon_at(&dir, Mode::WRITES_ALLOWED);
+    let rows = crate::modes::ModeStore::load(&path);
+    rows.set_session("s-root", Mode::ALLOW_ALL, Some("2026-01-01T00:00:00Z"))
+        .expect("the row the operator's answer is written to");
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
+        .expect("the first session opens");
+    sessions.open("s-root").expect("the parent reopens");
+    assert_eq!(
+        sessions.held("s-root").unwrap().config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the session's own row, with the consent beside it"
+    );
+    sessions
+        .open("s-root-sub-1")
+        .expect("a child opens under it");
+    assert_eq!(
+        sessions.held("s-root-sub-1").unwrap().config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "and the child comes back at the ceiling it stands in"
+    );
+    assert_eq!(
+        session_row(&path, "s-root-sub-1"),
+        None,
+        "with no row of its own"
+    );
+}
+
+/// A child whose gate can be asked what it would do with a command: the report's fixture.
+fn askable_child(
+    dir: &Scratch,
+    id: &str,
+    at: Mode,
+) -> (Harness, Arc<std::sync::Mutex<Mode>>, std::path::PathBuf) {
+    child_with(dir, id, at, |cfg| {
+        // A command is what the report's child raised a card about, so it has to be seated.
+        cfg.allow_bash = true;
+        cfg.permission = Vec::new();
+        // Nobody is attached in a fixture, so an ask would wait out its whole budget; refusing at
+        // once is the same verdict, decided without the wait.
+        cfg.leticode.automode.unattended = Some("refuse".into());
+    })
 }
