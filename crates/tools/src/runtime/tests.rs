@@ -390,7 +390,7 @@ fn a_read_grant_for_a_path_the_view_already_holds_binds_nothing_and_says_so() {
         "the card offered it",
     );
     assert!(
-        said.contains("already in this session's view, writable"),
+        said.contains("already in this session's view"),
         "the note says the path was already reachable: {said}"
     );
     assert!(
@@ -416,6 +416,52 @@ fn a_read_grant_for_a_path_the_view_already_holds_binds_nothing_and_says_so() {
         *bound.lock().unwrap_or_else(|e| e.into_inner()),
         vec![std::path::PathBuf::from("/elsewhere/logs")],
         "one bind, for the one path that was not already there"
+    );
+}
+
+/// The WIDE seat is the operator's own machine, and it is masked: `~/.config/letibot` is an empty
+/// tmpfs in every seat, and a granted identity file inside it shows through because
+/// `config_dir::readable` builds the hole from the grant list. So "already writable" is the wrong
+/// question there - everything is - and this door must bind the grant rather than tell the model
+/// the path was already in the view.
+#[test]
+fn a_wide_views_read_grant_that_lands_in_a_mask_hole_is_bound() {
+    let bound = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let home = std::path::PathBuf::from("/wide/operator");
+    let backend = ViewHeld {
+        view: crate::exec::confine::ViewSpec::project_only("/wide/project")
+            .with_home(crate::exec::confine::HomeView::Dir(home.clone()))
+            .wide()
+            .masking([home.join(".config/letibot")]),
+        bound: std::sync::Arc::clone(&bound),
+    };
+    let rt = ToolRuntime::new(Registry::new(), Box::new(backend));
+
+    // Strictly inside the mask: `config_dir::readable` leaves through what a grant names there, so
+    // this is the one widening a wide view still has, and it goes through the same door.
+    let hole = home.join(".config/letibot/providers.toml");
+    let said = rt.bind_read_grant(&hole, "the card offered it");
+    assert!(said.contains("READ-ONLY"), "{said}");
+    assert_eq!(
+        *bound.lock().unwrap_or_else(|e| e.into_inner()),
+        vec![hole.clone()],
+        "the one grant a wide view can still add"
+    );
+
+    // The directory itself is never in that hole, and outside every mask the machine is already the
+    // view: both add nothing, and the note says the view did not move.
+    for said_nothing in [home.join(".config/letibot"), home.join("Logs")] {
+        let said = rt.bind_read_grant(&said_nothing, "the card offered it");
+        assert!(
+            said.contains("already in this session's view")
+                && said.contains("the view is unchanged"),
+            "{said}"
+        );
+    }
+    assert_eq!(
+        bound.lock().unwrap_or_else(|e| e.into_inner()).len(),
+        1,
+        "nothing more was bound"
     );
 }
 

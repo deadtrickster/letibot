@@ -2363,3 +2363,145 @@ fn a_revoked_read_grant_leaves_the_argv_it_found() {
         "the view a revoke leaves is the view it found"
     );
 }
+
+/// The DESTINATION is what the last bind wins on, not the host spelling: `/var/run/x` and `/run/x`
+/// are one mount target, so a read grant of one must not land read-only over a read-write grant of
+/// the other. `holds_writable` compares host paths and cannot see this; the release can.
+#[test]
+fn a_read_grant_under_var_run_does_not_narrow_a_writable_run_grant() {
+    let rw = std::path::PathBuf::from("/var/run/letibot/work");
+    let ro = std::path::PathBuf::from("/run/letibot/work");
+    let view = ViewSpec::project_only("/proj")
+        .granting(Grant::ReadWrite {
+            path: rw.clone(),
+            why: "granted read-write on a card".into(),
+        })
+        .granting(Grant::ReadOnly {
+            path: ro.clone(),
+            why: "a read card named the other spelling".into(),
+        });
+    // The read grant is not dropped: `holds_writable` sees two different host paths.
+    assert!(
+        view.grants.iter().any(|g| g.path() == ro.as_path()),
+        "a different spelling is not the same string: {:?}",
+        view.grants
+    );
+    let argv = argv_of(&view, Path::new("/proj"));
+    let last = last_bind_at(&argv);
+    let at = last
+        .iter()
+        .find(|(_, _, d)| *d == ro)
+        .unwrap_or_else(|| panic!("/run/letibot/work is bound at all: {}", argv.join(" ")));
+    assert!(
+        at.0.starts_with("--bind") && !at.0.starts_with("--ro-bind"),
+        "one mount target, and the read-write grant has the last word: {} {}",
+        at.0,
+        argv.join(" ")
+    );
+}
+
+/// The two grant doors ask `read_grant_adds_reach`, and the ARGV asks a different question - so the
+/// predicate has to answer the one thing a wide view can still widen: a path STRICTLY inside the
+/// masked config directory, which is the only mask whose hole is built from the grant list
+/// (`config_dir::readable`). Everything else in a wide view is already there.
+#[test]
+fn a_wide_view_adds_reach_only_through_the_config_masks_hole() {
+    let home = Path::new("/wide/operator");
+    let config = home.join(".config/letibot");
+    let wide = ViewSpec::project_only("/wide/project")
+        .with_home(HomeView::Dir(home.to_path_buf()))
+        .wide()
+        .masking([config.clone()]);
+    assert!(
+        wide.read_grant_adds_reach(&config.join("providers.toml")),
+        "a file inside the mask is exactly what `config_dir::readable` leaves through"
+    );
+    assert!(
+        wide.read_grant_adds_reach(&config.join("keys")),
+        "and a directory inside it"
+    );
+    assert!(
+        !wide.read_grant_adds_reach(&config),
+        "the directory itself is never in that hole"
+    );
+    assert!(
+        !wide.read_grant_adds_reach(&home.join("Library/Logs")),
+        "outside every mask the machine is already the view"
+    );
+    assert!(
+        !wide.read_grant_adds_reach(home),
+        "and a grant WIDER than the mask adds nothing: the mask still empties its own subtree"
+    );
+
+    // A tight view answers the other question: not already writable.
+    let tight = ViewSpec::project_only("/w/tree");
+    assert!(!tight.read_grant_adds_reach(Path::new("/w/tree/build")));
+    assert!(tight.read_grant_adds_reach(Path::new("/elsewhere/logs")));
+}
+
+/// THE REPORT'S OWN TEST, run for real: a boundary over a view that holds the workspace read-write
+/// AND a read grant for the workspace, and a write in the workspace still lands.
+///
+/// The grant is put in the LIST by hand, because that is the view the report had - a card had
+/// already recorded it - and what must survive is the assembly's reading of it. At the base the
+/// grants loop emitted `--ro-bind-try <ws> <ws>` after the project's `--bind`, and the command
+/// answered `touch: … Read-only file system`.
+///
+/// `#[cfg(target_os = "linux")]` because bubblewrap is, and the guard names the apparatus it needs
+/// rather than passing silently: `LETIBOT_REQUIRE_APPARATUS=1` turns the skip into a failure.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_read_grant_over_the_workspace_still_writes_inside_a_real_boundary() {
+    let dir = std::env::temp_dir().join(format!("letibot-grant-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).expect("a workspace");
+    let helper = find_helper().ok();
+    let userns = helper.as_deref().is_some_and(bwrap_can_unshare_user);
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "bwrap and a user namespace to write in",
+        helper.is_some() && userns,
+    ) else {
+        return;
+    };
+    let helper = helper.expect("a helper");
+    let view = ViewSpec {
+        grants: vec![Grant::ReadOnly {
+            path: work.clone(),
+            why: "granted on a card".into(),
+        }],
+        ..ViewSpec::project_only(&work)
+    };
+    let mut argv = build_argv(
+        &helper,
+        &view,
+        &Egress::Denied,
+        &ConfinePlan {
+            cwd: &work,
+            env: &[],
+        },
+    );
+    argv.extend([
+        "sh".to_string(),
+        "-c".to_string(),
+        "printf 'built\n' > build.out".to_string(),
+    ]);
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(&dir)
+        .output()
+        .expect("the helper runs");
+    assert!(
+        out.status.success(),
+        "a write in the workspace was refused inside the boundary: {}{}\n\nargv: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+        argv.join(" ")
+    );
+    assert!(
+        work.join("build.out").exists(),
+        "the write did not land: {}",
+        argv.join(" ")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

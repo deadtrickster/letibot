@@ -427,6 +427,76 @@ fn a_read_grant_of_a_directory_above_the_workspace_is_still_offered() {
     );
 }
 
+/// A WIDE seat is the operator's own machine, and it is MASKED: `~/.config/letibot` is an empty
+/// tmpfs there too, and `config_dir::readable` leaves through it every granted path inside it. So the
+/// question in a wide view is not *is it writable* (everything is) but *does it land strictly inside
+/// that mask* - and a path the machine already hands over is refused, in words that say so.
+#[test]
+fn a_wide_view_refuses_only_what_no_mask_could_be_made_to_show() {
+    let w = World::new("wide");
+    let config = w.home.join(".config/letibot");
+    std::fs::create_dir_all(config.join("keys")).expect("the config directory");
+    std::fs::write(config.join("keys/lab2x1"), "k").expect("a key inside it");
+    let view = crate::exec::confine::ViewSpec::project_only(&w.work)
+        .with_home(crate::exec::confine::HomeView::Dir(w.home.clone()))
+        .wide()
+        .masking([config.clone()]);
+    let person = Person::new("allow_once");
+    let mut g = AdjudicatedGate::new(Box::new(Person {
+        answer: person.answer,
+        asks: person.asks.clone(),
+        ladders: person.ladders.clone(),
+    }))
+    .with_identity("s-test", "agent")
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(crate::intent::Surroundings {
+        home: Some(w.home.display().to_string()),
+        workspace: Some(w.work.display().to_string()),
+        shell: crate::intent::ShellTrust::Pinned {
+            how: "test fixture".into(),
+        },
+        ..Default::default()
+    })
+    .with_tree_root("s-test")
+    .with_boundary(
+        Some(crate::exec::Boundary::namespaces(
+            "a fixture's wide view",
+            view,
+            crate::exec::confine::Egress::Denied,
+            Default::default(),
+            Default::default(),
+        )),
+        None,
+    );
+    let work = w.work.display().to_string();
+
+    // Strictly inside the mask: `config_dir::readable` leaves through what a grant names there, so
+    // the rung is a real one and refusing it on `wide` alone would take it away.
+    let args = json!({ "command": format!("ls {}", config.join("keys").display()) });
+    let req = g.request_for(&shell(&args, &work));
+    assert!(
+        req.options.iter().any(|o| o.id == "grant_read"),
+        "a path inside the mask is what a wide view's grant can still add: {:?}",
+        person_ladder(&req)
+    );
+    let note = req.options_note.clone().unwrap_or_default();
+    assert!(note.contains("READ-ONLY"), "{note}");
+
+    // The machine already hands the rest over, so there is nothing to widen.
+    let args = json!({ "command": format!("ls {}", w.logs().display()) });
+    let req = g.request_for(&shell(&args, &work));
+    assert!(
+        !req.options.iter().any(|o| o.id == "grant_read"),
+        "a wide view reaches this already: {:?}",
+        person_ladder(&req)
+    );
+    let note = req.options_note.clone().unwrap_or_default();
+    assert!(
+        note.contains("reaches the whole machine") && note.contains("Nothing was asked"),
+        "{note}"
+    );
+}
+
 /// An answer from a head that saw an older card still names `grant_read` on the workspace. The call
 /// runs no further - the rung is not in this card's ladder, so the answer names nothing the request
 /// offered and a non-conforming answer never opens the gate - and no grant is kept, which is the

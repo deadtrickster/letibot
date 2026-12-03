@@ -1202,9 +1202,13 @@ impl ViewSpec {
     }
 
     /// The second way alone: the read-only bind at `path` would cover a path this view holds at a
-    /// write. Such a grant still adds reach - the reads beside the writable root - so it is kept
-    /// and bound, and `pieces_of` binds the writable root again after it. Together with
-    /// [`Self::holds_writable`] this is the whole of "a read grant never takes reach away".
+    /// write, and bwrap's mount covers everything under its destination. Such a grant still adds
+    /// reach - the reads beside the writable root - so it is kept and bound, and `pieces_of` binds
+    /// the writable root again after it. Together with [`Self::holds_writable`] this is the whole of
+    /// "a read grant never takes reach away".
+    ///
+    /// Compared at the DESTINATION, not at the host path: `/var/run/x` and `/run/x` are one mount
+    /// target, so a read-write grant of either is covered by a read grant of the other.
     pub fn read_only_covers_a_writable_root(&self, path: &Path) -> bool {
         if self.wide {
             return true;
@@ -1212,7 +1216,33 @@ impl ViewSpec {
         let at = mount_point(path);
         self.writable_binds()
             .iter()
-            .any(|(_, dest)| *dest != at && dest.starts_with(&at))
+            .any(|(_, dest)| dest.starts_with(&at))
+    }
+
+    /// Would a READ-ONLY grant for `path` add any reach? The question the two grant doors ask - the
+    /// card, and the runtime that binds an answer - and a different one from the ARGV's, which only
+    /// asks whether a bind would take a write away.
+    ///
+    /// A tight view holds the workspace, a home of its own and its read-write grants, so the answer
+    /// is *not already writable*: a bind over a path a write lands in adds nothing and only takes
+    /// the write away.
+    ///
+    /// A wide view holds the machine and binds no read grant at all, so writability says nothing
+    /// about reach there. What such a grant can still add is a path INSIDE a mask, and of the masks
+    /// a seat draws only one is built from the grant list: `config_dir::readable` leaves through
+    /// `~/.config/letibot` every granted path that is `dir` itself or under it - which is how a
+    /// host's identity file answered for on a card, or a `--grant-ro`, shows through a mask present
+    /// in every seat. A path wider than the mask adds nothing (the mask still empties its own
+    /// subtree), and neither does the directory itself, which that rule never includes.
+    pub fn read_grant_adds_reach(&self, path: &Path) -> bool {
+        if !self.wide {
+            return !self.holds_writable(path);
+        }
+        let at = crate::view::key(path);
+        self.masked.iter().any(|m| {
+            let mask = crate::view::key(m);
+            m.ends_with(super::config_dir::CONFIG_REL) && at != mask && at.starts_with(&mask)
+        })
     }
 
     /// What a host path is, from inside the view: three answers, not two, because a fresh

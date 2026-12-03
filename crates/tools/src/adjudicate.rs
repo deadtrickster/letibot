@@ -2453,18 +2453,27 @@ impl AdjudicatedGate {
     /// The rung exists because the next READ should not be a question, and a directory the session
     /// already holds is not a question answered twice: worse, a read-only bind over a writable path
     /// is an `EROFS` for every later write, which is what one card did to a session's own workspace.
-    /// The facts are the view's own - its workspace, the other names a placement gives it, its
-    /// scratch, a root already granted, and a view that is the whole machine - so this refuses on
-    /// the same grounds the assembly binds by.
+    /// The question is `ViewSpec::read_grant_adds_reach` - the same one the runtime asks before it
+    /// binds an answer - plus the roots that are not a bind at all: the workspace, the other names a
+    /// placement gives it, the scratch, and a grant already recorded.
+    ///
+    /// A WIDE view is the machine, so its masks are the only thing a grant can add: refusing there
+    /// on `wide` alone would take away the one grant that shows a file through
+    /// `~/.config/letibot`, which every seat masks.
     fn already_reaches(&self, dir: &std::path::Path) -> Option<String> {
         let at = crate::view::key(dir);
-        if self.boundary.as_ref().is_some_and(|b| b.view.wide) {
-            return Some(format!(
-                "`{}` is already in this session's view - this session reaches the whole machine - \
-                 so a read grant for it would add nothing, and `grant read` is not offered. Nothing \
-                 was asked",
-                dir.display()
-            ));
+        if let Some(view) = self.boundary.as_ref().map(|b| &b.view).filter(|v| v.wide) {
+            if !view.read_grant_adds_reach(dir) {
+                return Some(format!(
+                    "`{}` is already in this session's view: this session reaches the whole machine \
+                     and no mask covers that path, so a read grant for it would add nothing, and \
+                     `grant read` is not offered. Nothing was asked",
+                    dir.display()
+                ));
+            }
+            // Behind a mask, where a grant IS reach: only a grant the record already holds can
+            // still make the rung pointless.
+            return self.already_granted(dir);
         }
         let mut roots: Vec<(std::path::PathBuf, &str)> = Vec::new();
         if let Some(ws) = &self.surroundings.workspace {
@@ -2494,6 +2503,12 @@ impl AdjudicatedGate {
                 ));
             }
         }
+        self.already_granted(dir)
+    }
+
+    /// The other half of [`Self::already_reaches`]: a grant the session's view record already holds
+    /// covers `dir`, so there is nothing left for a rung to widen.
+    fn already_granted(&self, dir: &std::path::Path) -> Option<String> {
         self.granted
             .covers(dir, crate::view::ViewAccess::Read)
             .then(|| {
@@ -4666,10 +4681,12 @@ impl Gate for AdjudicatedGate {
         let typed_pattern = self.adjudicator.last_pattern();
         // The directory a `grant read` answer grants, re-derived from the same reading the card was
         // built from - which is what stops an answer naming a path the card did not offer - and read
-        // here because the arms below are branches of one answer. Refused on the same two grounds
-        // the ladder was built on, so an answer from an older head cannot widen a path the card
-        // itself refused to offer. ONE code path: a head's answer and a seat's `leticode_answer`
-        // both arrive as `Reply::Permission` at the same sink and are read here.
+        // here because the arms below are branches of one answer. Only a card that OFFERED the rung
+        // reaches this: an answer naming one it did not is refused as non-conforming above. The
+        // reach is asked again here because a directory can become the session's own while the card
+        // stands (a `--grant-rw` from another card, a sibling's answer), and then nothing is widened.
+        // ONE code path: a head's answer and a seat's `leticode_answer` both arrive as
+        // `Reply::Permission` at the same sink and are read here.
         let names_read_rung = matches!(&decision.outcome,
             DecisionOutcome::Selected { option_id } if option_id == GRANT_READ);
         let read_asked = names_read_rung
@@ -4681,19 +4698,12 @@ impl Gate for AdjudicatedGate {
                     .flatten()
             })
             .flatten();
-        let (read_rung, read_why) = match read_asked {
+        let (read_rung, read_refused) = match read_asked {
             Some(dir) => match self.already_reaches(&dir) {
                 Some(why) => (None, Some(why)),
                 None => (Some(dir), None),
             },
-            None => (
-                None,
-                Some(
-                    "this answer names a directory this card does not offer, so nothing was kept \
-                     for the session"
-                        .to_string(),
-                ),
-            ),
+            None => (None, None),
         };
 
         match &decision.outcome {
@@ -4731,7 +4741,7 @@ impl Gate for AdjudicatedGate {
                                     decision.basis = format!(
                                         "{}; no directory grant was kept: {}",
                                         decision.basis,
-                                        read_why.as_deref().unwrap_or(
+                                        read_refused.as_deref().unwrap_or(
                                             "this answer could not be kept for the session"
                                         )
                                     )
