@@ -3687,6 +3687,22 @@ Test: a reviewer refuses a head; the branch moves before the verdict is applied;
 
 **What to build.** Internal polls do not travel as the seat's tool calls, and a backgrounded call reports once, when it ends. Test: a `leticode_mode` that times out produces one completion and no other task results.
 
+## R401 - `letibot hosts add`: one step from a name to a working host
+
+**Status:** filed, 2026-12-03 (relayed by the Mac Claude seat as the operator's request, dm #3941; build waits on the operator's word).
+
+**Why.** Adding lab1x1 and lab1x2 took five round trips: stale DNS (lab1x1 resolved to the dead .149/.148, the live address is .145), an unknown host key, a missing key, then a shim that still held the old hosts (see the ssh-shim fix).
+
+**What to build.** `letibot hosts add NAME [--key PATH]`, each step stopping at the first failure with the one command that fixes it:
+
+1. Resolve: pick the address that answers on :22. Warn when DNS names a dead one.
+2. Host key: show the fingerprint and append it to known_hosts on yes.
+3. Key: a dedicated key, or the one `--key` names. Install it through the operator's own login, once.
+4. Prove: a real login running `true`.
+5. Only then write `hosts.toml`, so a half-added host is never in the file, and the shim picks it up live.
+
+Test: a fake sshd fixture per step's failure (dead first address, unknown key, refused key, login that fails) and one that passes, asserting `hosts.toml` is untouched until step 5.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
