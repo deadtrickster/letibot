@@ -12,7 +12,7 @@ use letibot_transcript::{SystemOrigin, TranscriptItem, UserPart};
 use crate::engine::{Session, TurnEngine, TurnFailure, TurnOk};
 use crate::events::{DeltaTarget, EventSink, NullSink, TurnEvent};
 use crate::fidelity::{Facts, Fidelity};
-use crate::length::EmptyReason;
+use crate::length::{EmptyReason, SalvageBudget};
 use crate::prefix::PrefixWitness;
 
 /// The compaction turn's instruction, on both the local and the remote path, because it is the
@@ -758,10 +758,72 @@ Answer with the record and nothing else.",
     }
 }
 
+/// What a length-finished summary turn spent before it wrote, in the tokens the turn measured:
+/// everything it generated, less the share its own text accounts for at [`CHARS_PER_TOKEN`]. An
+/// estimate, said as one wherever it is printed, because the wire reports one number for the
+/// thinking and the record together.
+pub fn reasoning_spent(generated: u64, wrote_chars: usize) -> u64 {
+    generated.saturating_sub(wrote_chars as u64 / CHARS_PER_TOKEN)
+}
+
+/// What the model is told when its record was cut at the door's length limit: the retry gets a cap
+/// that pays for the thinking as well as the record, and the reason is in the words.
+pub const CUT_RECORD_NOTICE: &str = "\
+ Your reply was cut off at the model's length limit before the record ended. Write the whole \
+record now.";
+
+/// A length-finished attempt, as the ladder and the refusal read it: the turn's id, the tokens it
+/// generated, the characters of record it wrote, and the words this KIND of cut owes the model.
+/// `None` for anything that is not a finish on the length limit - an endpoint's refusal is the retry
+/// ladder's, not this one's.
+struct Cut {
+    turn_id: String,
+    generated: u64,
+    /// Characters of record: zero when the reply had none, which is its own kind of cut.
+    wrote: usize,
+    notice: &'static str,
+}
+
+fn length_finish(run: &Result<TurnOk, TurnFailure>) -> Option<Cut> {
+    match run {
+        Ok(ok) if ok.truncated => Some(Cut {
+            turn_id: ok.turn_id.clone(),
+            generated: ok.metrics.predicted_tokens,
+            wrote: harvest(&ok.items).summary.len(),
+            notice: CUT_RECORD_NOTICE,
+        }),
+        Ok(_) => None,
+        Err(TurnFailure::UnfinishedReasoning { turn_id, metrics }) => Some(Cut {
+            turn_id: turn_id.clone(),
+            generated: metrics.predicted_tokens,
+            wrote: 0,
+            notice: UNFINISHED_REASONING_NOTICE,
+        }),
+        Err(TurnFailure::EmptyLength {
+            turn_id,
+            reason,
+            metrics,
+        }) => Some(Cut {
+            turn_id: turn_id.clone(),
+            generated: metrics.predicted_tokens,
+            wrote: 0,
+            notice: empty_length_notice(*reason),
+        }),
+        // The salvage budget's own word, which carries no figures: a third attempt after two cuts.
+        Err(TurnFailure::SalvageExhausted { turn_id, .. }) => Some(Cut {
+            turn_id: turn_id.clone(),
+            generated: 0,
+            wrote: 0,
+            notice: CUT_RECORD_NOTICE,
+        }),
+        Err(_) => None,
+    }
+}
+
 /// What is appended when the summary turn spends its whole output on reasoning and
 /// nothing was kept: the answer this turn owes is the summary.
-fn empty_length_notice(_reason: EmptyReason) -> String {
-    "Your reply was all reasoning and nothing was kept. Write the summary now.".to_string()
+fn empty_length_notice(_reason: EmptyReason) -> &'static str {
+    "Your reply was all reasoning and nothing was kept. Write the summary now."
 }
 
 /// What a compaction turn leaves behind.
@@ -826,11 +888,15 @@ pub enum Answerer<'a> {
 }
 
 impl Answerer<'_> {
+    /// Take one attempt at the summary. `max_output_tokens` is the door's own cap for this attempt
+    /// (see [`summary_output_tokens`]); the local `/completion` path has no cap field to send -
+    /// its lead closes the reasoning block, which is what keeps the record in its room.
     fn run(
         &self,
         engine: &mut TurnEngine,
         session: &mut Session,
         sink: &mut dyn EventSink,
+        max_output_tokens: Option<u32>,
     ) -> Result<TurnOk, TurnFailure> {
         match self {
             Answerer::Local => engine.run_turn(session, sink),
@@ -848,7 +914,7 @@ impl Answerer<'_> {
                 // summary into a cold prefill on the largest conversation in the
                 // session.
                 tools_json,
-                None,
+                max_output_tokens,
             ),
         }
     }
@@ -957,10 +1023,59 @@ fn compact_turn(
     // A user item, not a system update: this is the harness talking to the model
     // mid-compaction, and a system message at the end of a request is the shape a provider
     let mut reasked = false;
-    let (ok, record, fidelity) = engine.without_reasoning(
+    // The summary turn's own ladder. A record the length limit cut is retried ONCE, with a cap that
+    // also pays for the thinking the first attempt spent, and then refused with the numbers: looping
+    // to the session's salvage cap spent four attempts on one record and failed the fold anyway
+    // (measured: "4 consecutive length salvages; the cap is spent"). The session's own streak is not
+    // this turn's and neither grows nor is spent by it.
+    let mut cap = summary_output_tokens(ask.map(|a| &a.budget));
+    let first_cap = cap;
+    let mut retried = false;
+    // The first cut's own measurement, because the attempt that spends the budget's last salvage
+    // carries no figures at all - and a refusal that says "0 tokens" is not a diagnosis.
+    let mut spent: Option<(u64, usize)> = None;
+    // Where the turn's own rows begin: the instruction is this fold's and stays, everything after it
+    // is an attempt's and is taken back when the attempt is cut.
+    let from = session.items.len();
+    let was_salvage = engine.salvage;
+    engine.salvage = SalvageBudget::new(1);
+    let asked_chars = ask.map_or(WRITE_ROOM * CHARS_PER_TOKEN, |a| a.budget.chars());
+    let turned = engine.without_reasoning(
         |engine| -> Result<(TurnOk, Harvest, Option<Fidelity>), TurnFailure> {
             loop {
-                match answerer.run(engine, session, sink) {
+                let run = answerer.run(engine, session, sink, Some(cap));
+                if let Some(cut) = length_finish(&run) {
+                    let (generated, wrote) = match cut.generated + cut.wrote as u64 {
+                        0 => spent.unwrap_or((0, 0)),
+                        _ => (cut.generated, cut.wrote),
+                    };
+                    let reasoning = reasoning_spent(generated, wrote);
+                    // A third attempt would spend the room the same way, and a record cut in half
+                    // is not the record the conversation is folded onto.
+                    if retried {
+                        return Err(TurnFailure::SummaryCutOff {
+                            turn_id: cut.turn_id,
+                            cap: first_cap,
+                            raised: cap,
+                            generated,
+                            reasoning,
+                            wrote,
+                            asked: asked_chars,
+                        });
+                    }
+                    retried = true;
+                    spent = Some((generated, wrote));
+                    // The rows the cut attempt committed are taken back, so the retry reads as one
+                    // attempt and the fork measures one record. A ledger that will not fork says so
+                    // itself and the retry goes on: the alternative is no record at all.
+                    undo_failed_fold(session, from);
+                    // The retry buys the thinking the first attempt already spent out of the same
+                    // cap, so what it writes is not what the thought left over.
+                    cap = cap.saturating_add(reasoning.min(u64::from(u32::MAX)) as u32);
+                    append_salvage_notice(session, engine, sink, cut.notice)?;
+                    continue;
+                }
+                match run {
                     Ok(ok) => {
                         let record = harvest(&ok.items);
                         let fidelity = match (ask, facts.as_ref()) {
@@ -970,10 +1085,8 @@ fn compact_turn(
                             _ => None,
                         };
                         // Asked once. A record that dropped most of what the conversation held is sent back with the
-                        // gap named; if the second answer is thin too, that is the answer. A record cut by the window
-                        // is not re-asked: it would stop for the same mechanical reason.
-                        if !record.truncated
-                            && !reasked
+                        // gap named; if the second answer is thin too, that is the answer.
+                        if !reasked
                             && let Some(f) = &fidelity
                             && let Some(gap) = f.ask_again()
                         {
@@ -983,13 +1096,6 @@ fn compact_turn(
                         }
                         break Ok((ok, record, fidelity));
                     }
-                    Err(TurnFailure::UnfinishedReasoning { .. }) => {
-                        append_salvage_notice(session, engine, sink, UNFINISHED_REASONING_NOTICE)?;
-                    }
-                    Err(TurnFailure::EmptyLength { reason, .. }) => {
-                        let notice = empty_length_notice(reason);
-                        append_salvage_notice(session, engine, sink, &notice)?;
-                    }
                     // An endpoint that failed is the retry policy's, not the salvage's: safe here for the
                     // same reason the summary path is.
                     Err(TurnFailure::Http(e)) => match ladder.failed(&e) {
@@ -998,14 +1104,16 @@ fn compact_turn(
                         Some(wait) => std::thread::sleep(wait),
                         None => return Err(TurnFailure::Http(e)),
                     },
-                    // SalvageExhausted lands here, and so does everything that is not a
-                    // say-nothing turn: a guard trip, a spent budget. Propagating is honest -
-                    // a compaction that did not run must say so.
+                    // Everything that is not a length finish: a guard trip, a spent budget, a
+                    // stream that broke. Propagating is honest - a compaction that did not run must
+                    // say so.
                     Err(e) => return Err(e),
                 }
             }
         },
-    )?;
+    );
+    engine.salvage = was_salvage;
+    let (ok, record, fidelity) = turned?;
 
     let Harvest {
         summary,
@@ -1153,7 +1261,32 @@ pub enum OverrunPlan {
     Hopeless { prefix_tokens: u64, window: u64 },
 }
 
-/// The least room the in-place summary needs: the instruction plus the record. Not the trigger's
+/// What a summary turn may spend on THINKING before it writes a word, in the door's own tokens,
+/// when the door cannot be told not to think or ignores the word it was told. The record's budget
+/// cannot buy this: a thinking door spends its cap on the thought first and the record is what is
+/// left of it, which is how a fold came back 8,251 characters into a 48,000-character allowance.
+/// Eight thousand is a stated allowance rather than a measurement - the wire reports one number for
+/// the thought and the record together - and it is the size of the room those cut folds stopped in:
+/// a 262,144-token window with 249,413 resident left about 12,700 tokens for both.
+pub const SUMMARY_REASONING_TOKENS: u64 = 8_000;
+
+/// The `max_tokens` a summary turn is SENT, in the door's own tokens: the record it was asked for
+/// plus [`SUMMARY_REASONING_TOKENS`], so `reasoning + record` fits inside one cap instead of
+/// `reasoning` eating the record's. Stated here and nowhere else: a budget in one place is the
+/// only kind a caller cannot forget to send.
+///
+/// `None` is the overrun halves, whose record is sized by [`WRITE_ROOM`] rather than by a
+/// [`SummaryBudget`]. The record's budget is in the LEDGER's unit, which over-counts the door's
+/// for a model whose tokens are not bytes, so sending it as the cap errs toward room - the
+/// direction that costs a longer generation and never a cut record.
+pub fn summary_output_tokens(budget: Option<&SummaryBudget>) -> u32 {
+    let record = budget.map_or(WRITE_ROOM, |b| b.tokens);
+    record
+        .saturating_add(SUMMARY_REASONING_TOKENS)
+        .min(u64::from(u32::MAX)) as u32
+}
+
+/// The most room the in-place summary needs: the instruction plus the record. Not the trigger's
 /// headroom, because the summary is a turn of its own.
 pub const MIN_SUMMARY_ROOM: u64 = 8_192;
 
@@ -2378,7 +2511,10 @@ fn summarise_one(
     let ok = run_half(sink, half, halves, prompt_tokens, |progress| {
         engine.without_reasoning(|engine| -> Result<TurnOk, TurnFailure> {
             loop {
-                match answerer.run(engine, &mut scratch, progress) {
+                // A half is a scratch transcript, not this session's record: it gets the room
+                // `WRITE_ROOM` buys plus the thinking's allowance, and its own salvage loop below.
+                let cap = summary_output_tokens(None);
+                match answerer.run(engine, &mut scratch, progress, Some(cap)) {
                     Ok(ok) => break Ok(ok),
                     Err(TurnFailure::UnfinishedReasoning { .. }) => {
                         append_salvage_notice(
@@ -2389,8 +2525,12 @@ fn summarise_one(
                         )?;
                     }
                     Err(TurnFailure::EmptyLength { reason, .. }) => {
-                        let notice = empty_length_notice(reason);
-                        append_salvage_notice(&mut scratch, engine, &mut quiet, &notice)?;
+                        append_salvage_notice(
+                            &mut scratch,
+                            engine,
+                            &mut quiet,
+                            empty_length_notice(reason),
+                        )?;
                     }
                     Err(e) => return Err(e),
                 }

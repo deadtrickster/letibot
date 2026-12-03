@@ -350,9 +350,9 @@ fn a_refused_summary_is_taken_back_with_the_witness_it_left() {
     );
 }
 
-/// A summary turn that keeps saying nothing fails the compaction once the salvage budget is
-/// spent, and nothing is reduced: the whole failed fold is rolled back, so the next attempt starts
-/// where this one did. The fourth failure is `SalvageExhausted` and propagates.
+/// A summary turn that keeps saying nothing fails the compaction, and nothing is reduced: the whole
+/// failed fold is rolled back, so the next attempt starts where this one did. It gets one retry with
+/// the thinking it spent added to the cap, and the second cut is the refusal.
 #[test]
 fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_compaction() {
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
@@ -377,9 +377,8 @@ fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_co
         n_prompt: 30,
         cache_n: 0,
     });
-    // Four requests: three salvages, then the turn whose failure is the spent
-    // budget itself. The script cycles, so one list covers all of them.
-    let canned = Canned::serve_each(vec![frames], 4);
+    // Two requests: the attempt and its one retry. The script cycles, so one list covers both.
+    let canned = Canned::serve_each(vec![frames], 2);
     let mut engine = engine(canned.endpoint.clone());
     let mut session = session(&engine, "compact-fail");
     let mut sink = RecordingSink::new();
@@ -399,15 +398,34 @@ fn a_summary_turn_that_never_says_anything_exhausts_the_salvage_and_fails_the_co
     )
     .unwrap_err();
     match err {
-        TurnFailure::SalvageExhausted { streak, .. } => {
-            assert_eq!(streak, 4, "the cap is three salvages plus the spent turn");
+        TurnFailure::SummaryCutOff {
+            cap,
+            raised,
+            generated,
+            reasoning,
+            wrote,
+            ..
+        } => {
+            assert_eq!(
+                wrote, 0,
+                "nothing was written: the thought was the whole reply"
+            );
+            assert!(generated > 0, "the turn generated the thought: {generated}");
+            assert_eq!(
+                reasoning, generated,
+                "with no text, the thinking is all it spent"
+            );
+            assert!(
+                raised > cap,
+                "the retry was given the thinking the first spent: {raised} of {cap}"
+            );
         }
-        other => panic!("the spent budget must propagate as itself: {other:?}"),
+        other => panic!("a summary cut twice is refused as itself: {other:?}"),
     }
 
-    // The failed fold left nothing behind - no assistant row, no instruction, and none of the three
-    // salvage notices either: what it appended is undone, or a session that keeps failing carries
-    // one more copy of the instruction per attempt.
+    // The failed fold left nothing behind - no assistant row, no instruction, and not the retry's
+    // notice either: what it appended is undone, or a session that keeps failing carries one more
+    // copy of the instruction per attempt.
     assert_eq!(session.items.len(), items_before, "{:#?}", session.items);
     assert_eq!(session.ledger.rows().len(), items_before);
     assert_eq!(
@@ -1150,4 +1168,289 @@ fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_ow
         Some(true),
         "and the session's own setting is back once the summary turn is over"
     );
+}
+
+/// A provider that answers a script of summary turns, each a complete reply or one cut at the
+/// length limit, and records what every request carried: the two fields this subject is about.
+struct Scripted {
+    /// One entry per call, in order: `(text, cut at the length limit, tokens generated)`.
+    script: std::sync::Mutex<Vec<(&'static str, bool, u64)>>,
+    /// `(asked to think, the output cap)` per call, in arrival order.
+    seen: std::sync::Mutex<Vec<(Option<bool>, Option<u32>)>>,
+}
+
+impl Scripted {
+    fn new(script: Vec<(&'static str, bool, u64)>) -> Scripted {
+        Scripted {
+            script: std::sync::Mutex::new(script),
+            seen: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn seen(&self) -> Vec<(Option<bool>, Option<u32>)> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl letibot_backend::MessagesBackend for Scripted {
+    fn caps(&self) -> BackendCaps {
+        BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "darwin"
+    }
+    fn model(&self) -> &str {
+        "darwin-180b"
+    }
+    fn authority(&self) -> String {
+        "127.0.0.1".into()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((req.thinking, req.max_output_tokens));
+        let (text, cut, generated) = {
+            let mut script = self.script.lock().unwrap_or_else(|e| e.into_inner());
+            if script.len() > 1 {
+                script.remove(0)
+            } else {
+                *script.first().expect("the script is not empty")
+            }
+        };
+        on_delta(&letibot_backend::Delta::Text(text.to_string()));
+        Ok(letibot_backend::Completion {
+            text: text.to_string(),
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: if cut {
+                letibot_backend::Finish::Length
+            } else {
+                letibot_backend::Finish::Stop
+            },
+            cost: letibot_backend::TurnCost {
+                meter: letibot_backend::Meter::Metered,
+                prompt_tokens: 250_000,
+                cached_tokens: 0,
+                generated_tokens: generated,
+                wall_ms: 5,
+                micros_usd: Some(3),
+            },
+            raw_usage: None,
+            thoughts: Vec::new(),
+        })
+    }
+}
+
+/// The summary turn's cap is `summary_output_tokens` and nothing else: the record's room plus the
+/// reasoning the door may spend first. The cap is stated once for both door kinds, and what the
+/// turn asks of the door is measured here rather than assumed.
+#[test]
+fn the_summary_turn_sends_the_one_cap_the_record_and_the_thinking_share() {
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let _lock = serial();
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    let mut session = session(&engine, "compact-budget");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("count the things")], &mut sink)
+        .unwrap();
+    engine.thinking = Some(true);
+
+    let backend = Scripted::new(vec![("## Objective\n- ship the record", false, 900)]);
+    let tools: Vec<String> = Vec::new();
+    let answerer = letibot_turn::compaction::Answerer::Provider {
+        backend: &backend,
+        system: "be terse",
+        tools_json: &tools,
+    };
+    // The wall's own shape: a 262,144-token window, a small prompt, and the record capped.
+    let budget = letibot_turn::summary_budget(886_377, 115_661, 55_398, 874_945);
+    assert_eq!(
+        budget.tokens, 9_432,
+        "the record's room at that resident count"
+    );
+    let ask = letibot_turn::SummaryAsk {
+        budget,
+        carried: "",
+        template: None,
+    };
+    letibot_turn::run_compaction(
+        &mut engine,
+        &mut session,
+        &mut sink,
+        &answerer,
+        &mut no_retries(),
+        Some(&ask),
+    )
+    .unwrap();
+
+    assert_eq!(
+        backend.seen(),
+        vec![(
+            Some(false),
+            Some(letibot_turn::summary_output_tokens(Some(&budget)))
+        )],
+        "the summary asks not to think and sends the one cap"
+    );
+    assert_eq!(
+        letibot_turn::summary_output_tokens(Some(&budget)),
+        (budget.tokens + letibot_turn::SUMMARY_REASONING_TOKENS) as u32,
+        "reasoning + record, in one number"
+    );
+}
+
+/// A record cut at the length limit is retried ONCE, with the thinking the first attempt spent added
+/// to the cap - and the retry's rows replace the cut one's, so the fold measures one record.
+#[test]
+fn a_record_cut_at_the_length_limit_is_retried_once_with_the_thinking_added_to_the_cap() {
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let _lock = serial();
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    let mut session = session(&engine, "compact-cut-once");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("count the things")], &mut sink)
+        .unwrap();
+
+    // The first reply is 4,000 characters of record and the turn generated 9,000 tokens, so the
+    // thinking took 9,000 - 1,000 = 8,000; the second is the whole record. Every line is its own
+    // words, or the repetition guard fires on the fixture instead of the subject.
+    let cut: &'static str = Box::leak(
+        (1..=80)
+            .map(|n| format!("- item {n}: a line of the record in its own words\n"))
+            .collect::<String>()
+            .into_boxed_str(),
+    );
+    let whole = "## Objective\n- the record, whole";
+    let backend = Scripted::new(vec![(cut, true, 9_000), (whole, false, 1_200)]);
+    let tools: Vec<String> = Vec::new();
+    let answerer = letibot_turn::compaction::Answerer::Provider {
+        backend: &backend,
+        system: "be terse",
+        tools_json: &tools,
+    };
+    let budget = letibot_turn::summary_budget(886_377, 115_661, 55_398, 874_945);
+    let ask = letibot_turn::SummaryAsk {
+        budget,
+        carried: "",
+        template: None,
+    };
+    let outcome = letibot_turn::run_compaction(
+        &mut engine,
+        &mut session,
+        &mut sink,
+        &answerer,
+        &mut no_retries(),
+        Some(&ask),
+    )
+    .unwrap();
+
+    let seen = backend.seen();
+    assert_eq!(seen.len(), 2, "one retry, and not a third: {seen:?}");
+    let first = seen[0].1.expect("the first attempt carried a cap");
+    let second = seen[1].1.expect("the retry carried a cap");
+    let thinking = letibot_turn::reasoning_spent(9_000, cut.len());
+    assert_eq!(thinking, 9_000 - cut.len() as u64 / 4, "the estimate");
+    assert_eq!(
+        second,
+        first + thinking as u32,
+        "the retry is given the thinking the first spent, or it writes the same cut record"
+    );
+    assert_eq!(outcome.summary, whole, "the whole record is the one used");
+    assert!(!outcome.truncated, "and it is not a cut record");
+    // One record in the transcript: the cut attempt's rows were taken back before the retry.
+    let records = session
+        .items
+        .iter()
+        .filter(|i| matches!(i, TranscriptItem::Assistant { .. }))
+        .count();
+    assert_eq!(records, 1, "{:#?}", session.items);
+}
+
+/// A record cut twice is refused rather than folded onto: the refusal names the caps, what the
+/// thinking took and what the record got.
+#[test]
+fn a_record_cut_twice_is_refused_naming_the_cap_the_thinking_and_the_record() {
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let _lock = serial();
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    let mut session = session(&engine, "compact-cut-twice");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("count the things")], &mut sink)
+        .unwrap();
+    let items_before = session.items.len();
+
+    let cut: &'static str = Box::leak(
+        (1..=80)
+            .map(|n| format!("- item {n}: a line of the record in its own words\n"))
+            .collect::<String>()
+            .into_boxed_str(),
+    );
+    let backend = Scripted::new(vec![(cut, true, 9_000)]);
+    let tools: Vec<String> = Vec::new();
+    let answerer = letibot_turn::compaction::Answerer::Provider {
+        backend: &backend,
+        system: "be terse",
+        tools_json: &tools,
+    };
+    let budget = letibot_turn::summary_budget(886_377, 115_661, 55_398, 874_945);
+    let ask = letibot_turn::SummaryAsk {
+        budget,
+        carried: "",
+        template: None,
+    };
+    let err = letibot_turn::run_compaction(
+        &mut engine,
+        &mut session,
+        &mut sink,
+        &answerer,
+        &mut no_retries(),
+        Some(&ask),
+    )
+    .unwrap_err();
+    let TurnFailure::SummaryCutOff {
+        cap,
+        raised,
+        reasoning,
+        wrote,
+        asked,
+        ..
+    } = err
+    else {
+        panic!("a record cut twice is refused as itself: {err:?}");
+    };
+    assert_eq!(cap, letibot_turn::summary_output_tokens(Some(&budget)));
+    assert!(raised > cap, "the retry was given more: {raised} of {cap}");
+    assert!(
+        reasoning > 0 && wrote > 0,
+        "{reasoning} spent, {wrote} written"
+    );
+    assert_eq!(
+        asked,
+        budget.chars(),
+        "the record's own room, in characters"
+    );
+
+    let said = err.to_string();
+    assert!(said.contains(&cap.to_string()), "{said}");
+    assert!(said.contains(&raised.to_string()), "{said}");
+    assert!(said.contains(&wrote.to_string()), "{said}");
+    assert!(said.contains("nothing was compacted"), "{said}");
+    // Nothing is folded onto half a record, and the conversation is whole.
+    assert_eq!(session.items.len(), items_before, "{:#?}", session.items);
 }

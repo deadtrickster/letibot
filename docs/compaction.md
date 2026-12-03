@@ -156,9 +156,21 @@ instruction also says what is about to be lost - *"anything you do not carry int
 
 MEASURED 2026-09-20, the operator's own session: 1,353,917 tokens and 3,590 rows compacted to a
 base whose summary was **about 2,250 tokens** - 600:1. Nothing truncated it (`report.fork.truncated`
-was false and both paths pass `None` for `max_tokens`), so the model chose to stop after being
+was false, and `max_tokens` was `None` then), so the model chose to stop after being
 asked for a *compact factual record* and given no sense of scale. The instruction is the lever, and
 there are three parts to it.
+
+**One output budget, stated once, and it pays for the thinking too.** `summary_output_tokens(budget)`
+is the request's `max_tokens` on a messages door: the record's room plus
+`SUMMARY_REASONING_TOKENS` (8,000). A door that cannot be told not to think spends the cap on the
+thought first, and an 8,251-character record into a 48,000-character allowance is what that looks
+like (measured 2026-12-03, a `[provider.darwin]` chat-completions door at a 262,144-token window).
+The reasoning is turned off where the door has a word for it - `thinking: {type: disabled}` on a
+vendor's door, `chat_template_kwargs.enable_thinking` on a server rendering the model's own template
+(`thinking_off` in providers.toml picks it per door) - and paid for where it does not. A record the
+length limit cut is retried ONCE, with what the thinking took added to the cap, and then refused with
+the two caps, the thinking's share and the characters the record got; it is never folded onto
+(`TurnFailure::SummaryCutOff`).
 
 **A budget that is a stated fraction of the room.** `summary_budget(window, prefix, headroom,
 resident)` is `room = window - prefix - headroom`, the record takes

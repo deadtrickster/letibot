@@ -26,14 +26,14 @@ pub use capture::{CaptureSession, FrameCapture};
 pub use compaction::{
     CHARS_PER_TOKEN, CompactionOutcome, Harvest, LOCAL_TAIL_PER_MILLE, MAX_SUMMARY_TOKENS,
     MIN_SUMMARY_TOKENS, OverrunPlan, PINNED_PER_MILLE, PROGRESS_EVERY_MS,
-    SELF_HOSTED_TAIL_PER_MILLE, SUMMARY_FIDELITY_PER_MILLE, SUMMARY_INSTRUCTION, SUMMARY_SECTIONS,
-    Section, SummaryAsk, SummaryBudget, TAIL_BECAUSE, TailPlan, TailSplit, Template,
-    UNFINISHED_REASONING_NOTICE, WIRE_SECTIONS, WRITE_ROOM, carried_text, dropped_for_nothing,
-    fold_tail_room, instruction_with, local_no_tail_because, local_tail_budget,
-    parse_summary_sections, plan_cut, plan_fold, plan_overrun, plan_tail, run_compaction,
-    run_compaction_as_progress, summarise_first_half, summarise_overrun, summary_budget,
-    summary_instruction, tail_because, tail_budget, tail_budget_with_share, tail_split_of,
-    undo_refused_summary, whole_calls_from,
+    SELF_HOSTED_TAIL_PER_MILLE, SUMMARY_FIDELITY_PER_MILLE, SUMMARY_INSTRUCTION,
+    SUMMARY_REASONING_TOKENS, SUMMARY_SECTIONS, Section, SummaryAsk, SummaryBudget, TAIL_BECAUSE,
+    TailPlan, TailSplit, Template, UNFINISHED_REASONING_NOTICE, WIRE_SECTIONS, WRITE_ROOM,
+    carried_text, dropped_for_nothing, fold_tail_room, instruction_with, local_no_tail_because,
+    local_tail_budget, parse_summary_sections, plan_cut, plan_fold, plan_overrun, plan_tail,
+    reasoning_spent, run_compaction, run_compaction_as_progress, summarise_first_half,
+    summarise_overrun, summary_budget, summary_instruction, summary_output_tokens, tail_because,
+    tail_budget, tail_budget_with_share, tail_split_of, undo_refused_summary, whole_calls_from,
 };
 pub use completion::{Chunk, CompletionRequest, FinalChunk, FinishReason, PromptProgress, Timings};
 pub use engine::{EngineError, Session, TurnEngine, TurnFailure, TurnOk};

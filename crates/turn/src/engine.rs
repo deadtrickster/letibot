@@ -78,6 +78,23 @@ pub enum TurnFailure {
         turn_id: String,
         streak: u32,
     },
+    /// A summary turn finished on the length limit twice, which no third attempt improves: the
+    /// record could not be written inside the budget it was given, and the retry's budget was
+    /// raised by what the first one spent on thinking. The compaction refuses it rather than
+    /// folding the conversation onto half a record.
+    SummaryCutOff {
+        turn_id: String,
+        /// The caps the two attempts were given, in the door's own tokens.
+        cap: u32,
+        raised: u32,
+        /// Tokens the last attempt generated, reasoning included, and the thinking's share of them
+        /// as [`crate::compaction::reasoning_spent`] estimates it.
+        generated: u64,
+        reasoning: u64,
+        /// Characters of record the last attempt wrote, and the record's own room in characters.
+        wrote: usize,
+        asked: u64,
+    },
     /// The guard fired.
     Guard {
         turn_id: String,
@@ -111,6 +128,23 @@ impl std::fmt::Display for TurnFailure {
             TurnFailure::SalvageExhausted { streak, .. } => {
                 write!(f, "{streak} consecutive length salvages; the cap is spent")
             }
+            TurnFailure::SummaryCutOff {
+                cap,
+                raised,
+                generated,
+                reasoning,
+                wrote,
+                asked,
+                ..
+            } => write!(
+                f,
+                "the summary turn finished on the model's length limit twice: it was given \
+                 {cap} tokens, then {raised} with the thinking it spent accounted for, and it \
+                 generated {generated} tokens, {reasoning} of those on reasoning, and wrote {wrote} \
+                 characters of a record it was asked for {asked} of. A third attempt would spend \
+                 the room the same way, so nothing was compacted and the conversation is whole. \
+                 Compact again with a larger window, or on a door that can turn thinking off."
+            ),
             TurnFailure::Guard { trip, .. } => write!(f, "{}: {}", trip.code, trip.detail),
             TurnFailure::Http(e) => write!(f, "{e}"),
             TurnFailure::Stream(e) => write!(f, "{e}"),
