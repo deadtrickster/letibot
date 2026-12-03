@@ -496,10 +496,12 @@ impl Harness {
     /// is what that leaves over the prefix this session speaks under now.
     fn fold_reread_said(&self, fork: &ForkReport) -> String {
         let prefix = self.session.ledger.prefix_len() as u64;
-        reread_said(
-            (fork.base_tokens as u64).saturating_sub(prefix),
-            self.prefill_rate,
-        )
+        let cold = (fork.base_tokens as u64).saturating_sub(prefix);
+        // The rate is the server's, so the count is divided as the server's: the pair the last round
+        // measured turns the ledger's into it. With either missing the count is said alone - over a
+        // rate in another tokenizer's tokens the seconds would be off by that ratio.
+        let measured = self.cfg.provider_tokens(cold).zip(self.prefill_rate);
+        reread_said(cold, measured)
     }
 
     /// How big this conversation is in the units its wall is in, and the pair every `Config` conversion reads.
@@ -2808,20 +2810,19 @@ pub(crate) fn fold_leaves_room(prefix_tokens: u64, tail: u64, window: u64, headr
     prefix_tokens + tail + record_estimate(window, prefix_tokens, headroom) + headroom < window
 }
 
-/// What a fold's new base costs to read again, said once per fold: the tokens after the system prefix -
-/// the record and the verbatim tail, which a positional prefix cache cannot reuse because they sit
-/// behind the prefix at new offsets - at the prefill rate this session's own rounds measured.
-/// Nothing when the base holds nothing past the prefix, and the tokens alone when no round has
-/// measured a prefill (a rate nobody took is worse than a count).
-fn reread_said(cold_tokens: u64, rate: Option<f64>) -> String {
+/// What a fold's new base costs to read again, said once per fold: the record and the verbatim tail
+/// past the system prefix, which a prefix cache cannot reuse, at the prefill rate the session's own
+/// rounds measured - `measured` as the server counts them. `None` says the ledger's count alone.
+pub(crate) fn reread_said(cold_tokens: u64, measured: Option<(u64, f64)>) -> String {
     if cold_tokens == 0 {
         return String::new();
     }
-    match rate.filter(|r| *r > 0.0) {
-        Some(rate) => {
-            let secs = cold_tokens as f64 / rate;
+    // A rate nobody measured positive is no rate: a count over it is not a time.
+    match measured.filter(|(_, rate)| *rate > 0.0) {
+        Some((tokens, rate)) => {
+            let secs = tokens as f64 / rate;
             format!(
-                " A fold re-reads ~{cold_tokens} tokens, ~{secs:.0}s at this door's measured {rate:.0} tok/s prefill."
+                " A fold re-reads ~{tokens} tokens, ~{secs:.0}s at this door's measured {rate:.0} tok/s prefill."
             )
         }
         None => format!(

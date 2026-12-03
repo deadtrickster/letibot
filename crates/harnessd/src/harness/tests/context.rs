@@ -813,6 +813,36 @@ fn a_fold_is_raised_only_when_its_tail_would_leave_the_wall_in_place() {
     assert_eq!(chosen.passed_over, Some(960_000));
 }
 
+/// The fold's re-read line divides the SERVER's count by the server's rate. The cold tokens are the
+/// ledger's, and where the ledger counts another tokenizer they are 3.4x the server's, so the
+/// seconds were 3.4x long; without the pair that converts them the count is said and no time.
+#[test]
+fn a_compaction_reread_is_the_servers_count_over_the_servers_rate() {
+    let said = super::reread_said(224_400, Some((66_000, 2_000.0)));
+    assert!(
+        said.contains("~66000 tokens, ~33s at this door's measured 2000 tok/s prefill."),
+        "{said}"
+    );
+    assert!(
+        !said.contains("224400"),
+        "the ledger's count is not divided by the rate: {said}"
+    );
+    // No pair, or a rate nobody measured: the count alone, which is true in any unit.
+    for measured in [None, Some((66_000, 0.0))] {
+        let alone = super::reread_said(224_400, measured);
+        assert!(
+            alone.contains("~224400 tokens of record and tail, cold"),
+            "{alone}"
+        );
+        assert!(!alone.contains("tok/s"), "{alone}");
+    }
+    assert_eq!(
+        super::reread_said(0, Some((0, 2_000.0))),
+        "",
+        "nothing cold, nothing said"
+    );
+}
+
 /// A verbatim reseat is refused only when the conversation cannot be sent at all: the conversation was already that
 /// size on the old prompt and a reseat changes it by the schema's difference, so keeping a turn's room is the
 /// compaction's job before the next turn, reseated or not.

@@ -2303,7 +2303,7 @@ pub use wall::{
 };
 #[cfg(test)]
 pub(crate) use wall::{
-    Resident, fold_leaves_room, fold_split_with_room, grown_with_how, notes_moved_row,
+    Resident, fold_leaves_room, fold_split_with_room, grown_with_how, notes_moved_row, reread_said,
     roll_resident, schema_change, smaller_tail, wall_stops_round,
 };
 pub(crate) use wall::{
