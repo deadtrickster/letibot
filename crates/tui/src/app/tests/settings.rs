@@ -611,6 +611,69 @@ fn a_second_confirmation_waits_behind_the_card_in_front() {
     assert!(a.mode_confirm.is_none() && a.mode_asked.is_none());
 }
 
+/// R405: an ask the ASKER took back, because it stopped waiting, is a refusal - the card goes
+/// down like any settlement, and the line says taken back rather than declined, because nobody
+/// answered and the person must not read a decision they never made.
+#[test]
+fn an_ask_the_asker_took_back_puts_the_card_down_and_says_so() {
+    let mut a = App::new(plain_cfg(120));
+    a.apply(mode_settings(
+        "writes allowed",
+        &["writes allowed", "allow-all"],
+    ));
+    a.session_id = "s-1".into();
+    a.apply(ServerFrame::ModeConfirm {
+        session_id: "s-1".into(),
+        req_id: "h2:req-1".into(),
+        name: "allow-all".into(),
+        asked_by: "mcp".into(),
+    });
+    assert!(a.mode_confirm.is_some() && a.mode_away.is_none());
+    a.notice = None;
+    a.apply(ServerFrame::ModeSettled {
+        session_id: "s-1".into(),
+        req_id: "h2:req-1".into(),
+        client_request_id: "c-7".into(),
+        name: "allow-all".into(),
+        applied: false,
+        answer: "withdrawn".into(),
+        said: "mcp stopped waiting and took the question back".into(),
+    });
+    assert!(
+        a.mode_confirm.is_none() && a.mode_asked.is_none(),
+        "a card for a question nobody asks any more owns the keyboard"
+    );
+    let said = a.notice.as_deref().unwrap_or_default();
+    assert!(said.contains("taken back"), "{said}");
+    assert!(!said.contains("declined"), "nobody declined: {said}");
+    assert!(said.contains("not applied"), "{said}");
+
+    // And a card the person put away is over with its ask: alt-a must not bring it back.
+    a.apply(ServerFrame::ModeConfirm {
+        session_id: "s-1".into(),
+        req_id: "h2:req-2".into(),
+        name: "allow-all".into(),
+        asked_by: "mcp".into(),
+    });
+    a.now_ms += crate::app::keys::MODE_ARM_MS + 1;
+    assert_eq!(a.key(Key::Esc), None);
+    assert!(a.mode_away.is_some());
+    a.apply(ServerFrame::ModeSettled {
+        session_id: "s-1".into(),
+        req_id: "h2:req-2".into(),
+        client_request_id: "c-8".into(),
+        name: "allow-all".into(),
+        applied: false,
+        answer: "withdrawn".into(),
+        said: String::new(),
+    });
+    a.key(Key::AltA);
+    assert!(
+        a.mode_confirm.is_none() && a.mode_away.is_none(),
+        "alt-a brought back a question the asker took back"
+    );
+}
+
 /// A confirmation the DAEMON raised - another head asked for `allow-all` - is the same card,
 /// with two differences: it says who asked, and its answer is `Action::ModeConsent`, a frame
 /// carrying the request's id, because the daemon has to settle the request it raised.

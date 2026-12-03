@@ -796,6 +796,9 @@ pub(crate) enum ChildCommand {
     /// on the other side of the card: a child that can be asked must be answerable, or the card it
     /// put up can only be watched.
     ModeConsent,
+    /// The asker stopped waiting for [`ChildCommand::ModeAsk`]'s card and takes its question back
+    /// (R405). A refusal, run on the child's own thread like the ask was.
+    ModeWithdraw,
     /// `/mode` typed in a head on this child's own conversation, with no consent claimed. The point
     /// a child holds is its own the moment anybody sets it, and the parent's ceiling is enforced by
     /// the move itself, not by refusing the door.
@@ -853,6 +856,7 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind) -> ChildComm
         // session's name is that session's to apply - not this one's.
         K::ModeConfirm { .. } => ChildCommand::ModeAsk,
         K::ModeConsent { .. } => ChildCommand::ModeConsent,
+        K::ModeWithdraw { .. } => ChildCommand::ModeWithdraw,
         K::Mode {
             consented: false, ..
         } => ChildCommand::ModeSet,
@@ -1773,6 +1777,30 @@ pub(crate) fn serve_child_with(
                         },
                     );
                     hub.warn("mode_consent_refused", why);
+                }
+                turns.rearm(sub, false);
+            }
+            // The asker stopped waiting for the card above and takes its question back (R405): a
+            // refusal on the child's own thread, the same one `Sessions::dispatch` runs for a root.
+            ChildCommand::ModeWithdraw => {
+                let letibot_sessionlog::CommandKind::ModeWithdraw { ask } = &kind else {
+                    unreachable!(
+                        "`child_command` takes back an ask for ModeWithdraw and nothing else"
+                    );
+                };
+                let ask = ask.clone();
+                let (head, request_id) = asking;
+                if let Err(why) = sub.withdraw_mode_confirm(&ask, &head, &identity) {
+                    hub.push_frame_to(
+                        &head,
+                        letibot_sessionlog::protocol::ServerFrame::Rejected {
+                            client_request_id: request_id,
+                            reason: why.clone(),
+                            expected_seq: 0,
+                            actual_seq: hub.head_seq(),
+                        },
+                    );
+                    hub.warn("mode_withdraw_refused", why);
                 }
                 turns.rearm(sub, false);
             }

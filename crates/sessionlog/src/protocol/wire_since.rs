@@ -34,6 +34,7 @@ const CLIENT: &[(&str, u32)] = &[
     ("mode", 0),
     ("mode_confirm", 0),
     ("mode_consent", 0),
+    ("mode_withdraw", MODE_WITHDRAW_SINCE),
     ("new_session", 0),
     ("operator_call", 0),
     ("operator_result", 0),

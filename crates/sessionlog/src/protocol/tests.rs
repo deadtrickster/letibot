@@ -36,6 +36,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::Mode { .. }
             | ClientFrame::ModeConfirm { .. }
             | ClientFrame::ModeConsent { .. }
+            | ClientFrame::ModeWithdraw { .. }
             | ClientFrame::NewSession { .. }
             | ClientFrame::OperatorCall { .. }
             | ClientFrame::OperatorResult { .. }
@@ -165,8 +166,15 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 86,
-        "the match above was last reconciled with the frame list at 86. 86 added \
+        PROTOCOL_VERSION, 87,
+        "the match above was last reconciled with the frame list at 87. 87 added \
+             `ClientFrame::ModeWithdraw`: an asker taking back the `allow-all` confirmation it asked for, \
+             because it stopped waiting for the answer - the daemon closes the ask as taken back, so the \
+             card comes down, a late answer on it settles nothing, and an ask still queued behind a \
+             running turn is taken off before it reaches a card. Before it, a timed-out ask stayed open \
+             and the asker's retry settled it itself with `answer: nobody` (R405). A daemon below it \
+             fails the frame, so a head sends it only to a daemon at 87 or past; below, the ask stays \
+             open until somebody answers it. 86 added \
              `ClientFrame::InterruptShell`: a head's Esc on the operator's own `!` run, answered by the \
              daemon with the interrupt character on the run's terminal and SIGINT to its cgroup, then \
              SIGKILL after a grace - the run's rows say how it ended. Before it, Esc on a running `!` \

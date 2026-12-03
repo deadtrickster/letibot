@@ -5286,6 +5286,32 @@ impl<'a> Sessions<'a> {
                     }
                 }
             }
+            // The asker takes its ask back (R405): a timed-out ask is refused here, not left to be
+            // settled by whatever asks next. A refusal of the take-back itself is the asker's to read.
+            CommandKind::ModeWithdraw { ask } => {
+                let said = match self.harness(session_id) {
+                    Ok(h) => h.withdraw_mode_confirm(ask, &cmd.head_id, &cmd.identity),
+                    Err(e) => Err(e.to_string()),
+                };
+                match said {
+                    Ok(()) => Outcome::Ignored,
+                    Err(why) => {
+                        if let Some(hub) = &hub {
+                            hub.push_frame_to(
+                                &cmd.head_id,
+                                letibot_sessionlog::protocol::ServerFrame::Rejected {
+                                    client_request_id: cmd.client_request_id.clone(),
+                                    reason: why.clone(),
+                                    expected_seq: 0,
+                                    actual_seq: hub.head_seq(),
+                                },
+                            );
+                        }
+                        self.warn(session_id, "mode_withdraw_refused", why.clone());
+                        Outcome::Failed(why)
+                    }
+                }
+            }
             CommandKind::Mode { name, consented } => {
                 let mode = match letibot_tools::mode::Mode::parse(name) {
                     Ok(m) => m,

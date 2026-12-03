@@ -598,6 +598,19 @@ impl HeadClient {
         Ok(client_request_id)
     }
 
+    /// Take back a [`ClientFrame::ModeConfirm`] this head sent as `ask` (its own request id),
+    /// because it stopped waiting for the answer. A refusal, never a settlement: the daemon
+    /// closes the ask, and an answer arriving on it later settles nothing.
+    pub fn mode_withdraw(&mut self, expected_seq: u64, ask: &str) -> Result<String, ClientError> {
+        let client_request_id = self.next_id();
+        self.writer.write(&ClientFrame::ModeWithdraw {
+            client_request_id: client_request_id.clone(),
+            expected_seq,
+            ask: ask.to_string(),
+        })?;
+        Ok(client_request_id)
+    }
+
     /// A slash command for the daemon, as typed minus the `/`.
     pub fn slash(&mut self, expected_seq: u64, line: &str) -> Result<String, ClientError> {
         let client_request_id = self.next_id();

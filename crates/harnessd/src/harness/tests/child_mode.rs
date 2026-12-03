@@ -486,6 +486,132 @@ fn ask_mode_confirm_persists_session_row() {
     assert_eq!(session_row(&path, "s-first"), Some(Mode::READ_ONLY.name));
 }
 
+fn deciding_head(h: &mut Harness) -> letibot_sessionlog::hub::Attached {
+    h.hub.attach(
+        "tui",
+        "dead",
+        letibot_sessionlog::protocol::Caps {
+            can_decide: true,
+            ..Default::default()
+        },
+        0,
+    )
+}
+
+/// R405. An ask the asker stopped waiting for is TAKEN BACK, and that is a refusal: a late yes on
+/// it is refused, the point does not move, and the log names what happened. Before it the ask
+/// stayed open - a card in front of a person for a request nobody waited on, and a late yes that
+/// applied `allow-all` to nobody.
+#[test]
+fn a_taken_back_ask_is_refused_and_a_late_yes_settles_nothing() {
+    let dir = Scratch::new("mode-withdraw");
+    let (mut h, parent, path) = child_at(&dir, "s-parent-sub-1", Mode::WRITES_ALLOWED);
+    *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
+    let row_before = session_row(&path, "s-parent-sub-1");
+    let head = deciding_head(&mut h);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1")
+        .expect("the child may stand where its parent does");
+
+    h.withdraw_mode_confirm("r1", "head-bridge", "bridge")
+        .expect("the asker takes its own question back");
+    assert!(
+        warnings(&h.hub, "mode_withdrawn")
+            .iter()
+            .any(|w| w.contains("taken back before anybody answered")),
+        "the log names it: {:?}",
+        warnings(&h.hub, "mode_withdrawn")
+    );
+    // A late answer on it settles nothing - not the person's own yes.
+    let late = h
+        .answer_mode_confirm("head-bridge:r1", true, &head.head_id, "dead")
+        .expect_err("a consent to a question the asker no longer asks is input from nowhere");
+    assert!(
+        late.contains("no mode confirmation is open"),
+        "and the refusal says so: {late}"
+    );
+    assert_eq!(
+        h.config().mode,
+        Mode::WRITES_ALLOWED,
+        "the point did not move"
+    );
+    assert_eq!(
+        session_row(&path, "s-parent-sub-1"),
+        row_before,
+        "nor the row a resume reads"
+    );
+
+    // And the take-back itself is refused once there is nothing to take back.
+    let again = h
+        .withdraw_mode_confirm("r1", "head-bridge", "bridge")
+        .expect_err("nothing is open");
+    assert!(again.contains("takes back nothing"), "{again}");
+}
+
+/// Only the head that asked takes its question back, and only by the id it asked under: another
+/// head's take-back, or another id, leaves the ask open for the person it was put in front of.
+#[test]
+fn only_the_asker_takes_its_own_ask_back_by_its_own_id() {
+    let dir = Scratch::new("mode-withdraw-asker");
+    let (mut h, parent, _path) = child_at(&dir, "s-parent-sub-1", Mode::WRITES_ALLOWED);
+    *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
+    let head = deciding_head(&mut h);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1")
+        .expect("asked");
+    for (ask, by) in [("r1", head.head_id.as_str()), ("r2", "head-bridge")] {
+        let refused = h
+            .withdraw_mode_confirm(ask, by, "somebody")
+            .expect_err("a take-back that is not the asker's own");
+        assert!(
+            refused.contains("only the head that asked"),
+            "({ask}, {by}): {refused}"
+        );
+    }
+    h.answer_mode_confirm("head-bridge:r1", true, &head.head_id, "dead")
+        .expect("the ask is still open, so the person's yes still applies it");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+}
+
+/// A retry after a take-back asks again, and the second ask is the one that is open: the first
+/// is closed and nothing of it is left for the retry to settle. Narrowing still applies without
+/// a question, as R402 built it.
+#[test]
+fn a_retry_after_a_take_back_asks_afresh_and_narrowing_still_asks_nobody() {
+    let dir = Scratch::new("mode-withdraw-retry");
+    let (mut h, parent, _path) = child_at(&dir, "s-parent-sub-1", Mode::WRITES_ALLOWED);
+    *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
+    let head = deciding_head(&mut h);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1")
+        .expect("asked");
+    h.withdraw_mode_confirm("r1", "head-bridge", "bridge")
+        .expect("taken back");
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2")
+        .expect("asked again");
+    assert_eq!(
+        h.config().mode,
+        Mode::WRITES_ALLOWED,
+        "two asks moved nothing"
+    );
+    let stale = h
+        .answer_mode_confirm("head-bridge:r1", true, &head.head_id, "dead")
+        .expect_err("the first ask is closed, and the retry did not reopen it");
+    assert!(stale.contains("not `head-bridge:r1`"), "{stale}");
+    h.answer_mode_confirm("head-bridge:r2", true, &head.head_id, "dead")
+        .expect("the retry is the open question, and the person's yes on it applies");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+
+    // Narrowing is nobody's to confirm (R402), take-back or no take-back.
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r3")
+        .expect("a narrowing needs nobody's confirmation");
+    assert_eq!(h.config().mode, Mode::READ_ONLY);
+    assert!(
+        warnings(&h.hub, "mode_set")
+            .iter()
+            .any(|w| w.contains(Mode::READ_ONLY.name)),
+        "and the move is legible afterwards: {:?}",
+        warnings(&h.hub, "mode_set")
+    );
+}
+
 /// Every door that moves a point leaves the session's row at the point it moved to.
 #[test]
 fn every_mode_door_writes_the_session_row() {

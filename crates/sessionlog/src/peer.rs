@@ -75,6 +75,7 @@ pub fn door(frame: &ClientFrame) -> Option<&'static str> {
         ClientFrame::Mode { .. } => "/mode",
         ClientFrame::ModeConfirm { .. } => "/mode asking a person to confirm",
         ClientFrame::ModeConsent { .. } => "a person's consent to a mode",
+        ClientFrame::ModeWithdraw { .. } => "taking back a mode confirmation it asked for",
         ClientFrame::Slash { .. } => "a / verb",
         ClientFrame::Feedback { .. } => "a mark on the conversation (/fb)",
         ClientFrame::Secret { .. } => "answering a password card",

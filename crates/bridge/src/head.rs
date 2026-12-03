@@ -2452,10 +2452,16 @@ impl Head {
                 .unwrap_or_else(|e| e.into_inner());
             drop(next);
         }
+        // Nobody answered in time, so the question is taken back (R405): the daemon closes the
+        // ask as `withdrawn`, the card comes down, and an answer arriving on it later settles
+        // nothing. Left open, the ask was settled by the next call this tool made - with
+        // `answer: nobody`, which is what a retry read back as applied. Best effort: a connection
+        // the daemon already closed has nothing to take back.
+        let _ = self.said_client()?.mode_withdraw(0, &id);
         Err(format!(
             "the `{name}` confirmation was put in front of the session's heads and nobody \
-             answered within {patience:?}. Nothing was changed: the request is still open on the \
-             daemon, and an answer that arrives later applies the point with nobody listening"
+             answered within {patience:?}. Nothing was changed, and the question is taken back: \
+             asking again is a new question, and an answer on this one settles nothing"
         ))
     }
 

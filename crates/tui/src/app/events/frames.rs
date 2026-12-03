@@ -89,10 +89,12 @@ impl App {
                     self.mode_away = None;
                 }
                 if session_id == self.session_id && mine {
-                    let who = if answer == "yes" {
-                        "confirmed"
-                    } else {
-                        "declined"
+                    // `withdrawn` is the asker taking its question back (R405): nobody
+                    // declined, and the person must not read a decision they never made.
+                    let who = match answer.as_str() {
+                        "yes" => "confirmed",
+                        "withdrawn" => "taken back by whoever asked",
+                        _ => "declined",
                     };
                     self.say(&format!(
                         "`{name}` {who}{}: {said}",

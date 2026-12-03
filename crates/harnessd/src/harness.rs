@@ -1402,6 +1402,54 @@ impl Harness {
         }
     }
 
+    /// The asker takes its own ask back (`ClientFrame::ModeWithdraw`): `ask` is the
+    /// `client_request_id` it sent the ask under. R405: a timed-out ask used to stay open, and
+    /// the asker's retry settled it itself with `answer: nobody` - a card in front of a person
+    /// for a request nobody waited on, and a late yes that applied `allow-all` to nobody. This is
+    /// a refusal: the ask is closed as `withdrawn`, nothing is applied, and an answer arriving on
+    /// it settles nothing. Only the head that asked may take it back, and only by its own id.
+    pub fn withdraw_mode_confirm(
+        &mut self,
+        ask: &str,
+        head: &str,
+        identity: &str,
+    ) -> Result<(), String> {
+        let req_id = format!("{head}:{ask}");
+        let Some(open) = self.mode_confirm.as_ref() else {
+            return Err(format!(
+                "no mode confirmation is open on this session, so `{ask}` takes back nothing"
+            ));
+        };
+        if open.req_id != req_id {
+            return Err(format!(
+                "the open confirmation is `{}`, not `{ask}` of this head: only the head that asked \
+                 takes a confirmation back",
+                open.req_id
+            ));
+        }
+        let open = self.mode_confirm.take().expect("just checked");
+        let named = open.name.clone();
+        self.settle_mode_confirm(
+            &open,
+            &named,
+            false,
+            "withdrawn",
+            format!(
+                "{identity} stopped waiting for `{named}` and took the question back, so nothing \
+                 changed — an answer on it settles nothing; asking again is a new question"
+            ),
+        );
+        self.warn_mode(
+            "mode_withdrawn",
+            format!(
+                "`{}` was asked for by {identity} and taken back before anybody answered: the approval \
+                 point did not move",
+                open.name
+            ),
+        );
+        Ok(())
+    }
+
     /// How a confirmation ended, to every head, in one frame. `name` is the point now in force and not
     /// always the one asked for: a consented `allow-all` lands on `ALLOW_ALL_HERE`, so a caller reading
     /// the ask back would be told the wrong point.

@@ -28,7 +28,8 @@ pub const EVENTS_LIMIT: usize = 50;
 
 /// How long `leticode_mode` waits for the confirmation it asked for. Two minutes: long
 /// enough for a person to read the card and answer it, short enough that a tool call does not
-/// look hung. The daemon keeps the request open past this, so a late answer still applies.
+/// look hung. Past it the question is taken back (`ClientFrame::ModeWithdraw`), so nothing is
+/// left open for a retry or a late answer to settle.
 pub const MODE_PATIENCE: Duration = Duration::from_secs(120);
 
 /// How long the bridge keeps asking the store to record a session's starter, measured from the
@@ -1375,6 +1376,17 @@ impl Bridge {
     /// probe session moved the checkout for everything opened in it afterwards). The daemon's own
     /// sentence, which this answer carries verbatim, says the same.
     pub fn set_mode(&self, session: &str, mode: &str) -> Result<Value, String> {
+        self.set_mode_within(session, mode, MODE_PATIENCE)
+    }
+
+    /// [`Bridge::set_mode`] with the caller's own patience for the confirmation. The tool waits
+    /// [`MODE_PATIENCE`]; a test of what a timeout leaves behind waits less.
+    pub fn set_mode_within(
+        &self,
+        session: &str,
+        mode: &str,
+        patience: Duration,
+    ) -> Result<Value, String> {
         if mode.trim().is_empty() {
             return Err("`mode` is empty: name the approval point, e.g. `writes-allowed`".into());
         }
@@ -1399,7 +1411,7 @@ impl Bridge {
                          project's",
             }));
         }
-        let settled = h.ask_mode(mode.trim(), MODE_PATIENCE)?;
+        let settled = h.ask_mode(mode.trim(), patience)?;
         Ok(json!({
             "session": session,
             "mode": settled.name,

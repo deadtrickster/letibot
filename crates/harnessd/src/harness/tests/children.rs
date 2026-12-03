@@ -1473,6 +1473,13 @@ fn a_child_answers_the_ask_for_its_own_approval_point() {
         ChildCommand::ModeAsk,
         "the ask a seat makes for THIS child is answered on its own thread"
     );
+    // And its take-back (R405): a seat that stopped waiting for that card closes the question
+    // on the same thread that opened it.
+    assert_eq!(
+        child_command(&K::ModeWithdraw { ask: "h3-1".into() }),
+        ChildCommand::ModeWithdraw,
+        "the asker taking its question back is the child's own door too"
+    );
     assert_eq!(
         child_command(&K::Mode {
             name: "read-only".into(),

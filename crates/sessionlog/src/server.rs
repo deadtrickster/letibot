@@ -2567,6 +2567,21 @@ pub fn serve_conn_on(
                 );
                 writer.lock().unwrap().write(&f)?;
             }
+            // The asker's take-back rides the queue too, for the ask the worker already took; one
+            // still on the queue is taken off at `submit`, before it reaches anybody.
+            Ok(ClientFrame::ModeWithdraw {
+                client_request_id,
+                expected_seq,
+                ask,
+            }) => {
+                let f = seat.hub.submit(
+                    &seat.head_id,
+                    client_request_id,
+                    expected_seq,
+                    CommandKind::ModeWithdraw { ask },
+                );
+                writer.lock().unwrap().write(&f)?;
+            }
             Ok(ClientFrame::ReadJobOutput {
                 client_request_id,
                 job,

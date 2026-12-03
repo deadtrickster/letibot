@@ -343,6 +343,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // session has no other head, so nothing was attempted. `mode_consent_refused` is the other
     // half - an answer from a head that was not asked.
     ("mode_confirm_refused", Class::Routine, Action::Nothing),
+    // A take-back of a confirmation already settled, or not the asker's own: the answer came
+    // first, or the id was wrong. Nothing moved.
+    ("mode_withdraw_refused", Class::Routine, Action::Nothing),
     (
         "mode_consent_refused",
         Class::Refused,
@@ -1954,14 +1957,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_114_routine_16_refused_and_127_failures() {
+    fn the_table_is_115_routine_16_refused_and_127_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 257, "the table's size");
-        // 114: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 114, "the limits are routine");
+        assert_eq!(TABLE.len(), 258, "the table's size");
+        // 115: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 115, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 127, and 114 + 16 + 127 is the 257 above: every row sits in exactly one register.
+        // 127, and 115 + 16 + 127 is the 258 above: every row sits in exactly one register.
         // `providers_file_refused` is the newest: a `providers.toml` that will not parse keeps the
         // model list on the rows it had, and the person is the one who fixes the file.
         assert_eq!(count(Class::Failure), 127);

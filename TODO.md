@@ -3745,7 +3745,7 @@ Test: a held session with one running subagent; `leticode_mode <sub id> read-onl
 
 ## R405 - `leticode_mode allow-all` applied on a retry with nobody answering
 
-**Status:** filed, 2026-12-03 (cc@dead, dm #3964; filed by the lab2x1 Claude seat). Severity: high (the operator's gate).
+**Status:** built on `pk/49943288/allow-all-needs-an-answer`, 2026-12-03 (the lab2x1 Claude seat). A timed-out ask is taken back by the asker (`ClientFrame::ModeWithdraw`, protocol 87): closed as `withdrawn`, a late answer on it settles nothing, a retry asks afresh. The fixing commit's message carries the root cause and the tests.
 
 **What happened.** cc@dead called `leticode_mode allow-all` on a running session. The call waited 120 s for the operator's confirmation, nobody answered, and it timed out. The same call made again applied at once, with `answer: nobody`.
 

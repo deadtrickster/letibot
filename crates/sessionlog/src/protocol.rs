@@ -12,7 +12,13 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 86;
+pub const PROTOCOL_VERSION: u32 = 87;
+
+/// The first version whose daemons read [`ClientFrame::ModeWithdraw`]: an asker taking back the
+/// confirmation it asked for once it stops waiting. A daemon below it fails the frame and answers
+/// `Bye`, which ends the connection the asker was holding, so a head sends it only to a daemon at
+/// this version or past; below, the ask stays open until somebody answers it.
+pub const MODE_WITHDRAW_SINCE: u32 = 87;
 
 /// The first version whose heads read [`crate::SessionEvent::TurnEnded`]. An older head is sent
 /// none, and gets the prompt's end as a `TurnFinished` with `ends_turn` instead.
@@ -900,6 +906,17 @@ pub enum ClientFrame {
         req_id: String,
         yes: bool,
     },
+    /// The asker takes its [`ClientFrame::ModeConfirm`] back, because it has stopped waiting for
+    /// the answer. Not [`ClientFrame::ModeConsent`] with `no`: that is a PERSON refusing, and the
+    /// asker never learns the `req_id` anyway - the card goes to everybody but the head that asked.
+    /// `ask` is the asker's own `client_request_id` for the ask, and the daemon closes that ask as
+    /// taken back: the card comes down, a late answer on it settles nothing, and an ask still queued
+    /// behind a running turn is taken off before it reaches a card.
+    ModeWithdraw {
+        client_request_id: String,
+        expected_seq: u64,
+        ask: String,
+    },
     /// A slash command the head does not handle, handed to the daemon as the line the operator typed
     /// without the leading `/`. One frame for every such verb.
     Slash {
@@ -1528,8 +1545,10 @@ pub enum ServerFrame {
         client_request_id: String,
         name: String,
         applied: bool,
-        /// `yes`, `no`, or `nobody`. Not the identity: a caller that needs *which* person said yes
-        /// reads the session log.
+        /// `yes`, `no`, `nobody`, or `withdrawn`. Not the identity: a caller that needs *which*
+        /// person said yes reads the session log. `nobody` is a point that needed no answer or an
+        /// ask a newer one superseded; `withdrawn` is one the asker took back before anybody
+        /// answered ([`ClientFrame::ModeWithdraw`]), which is a refusal and never a settlement.
         answer: String,
         said: String,
     },

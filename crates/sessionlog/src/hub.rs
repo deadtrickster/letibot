@@ -186,6 +186,12 @@ pub enum CommandKind {
         req_id: String,
         yes: bool,
     },
+    /// The asker takes its own [`CommandKind::ModeConfirm`] back, by the `client_request_id` it
+    /// sent that ask under, because it stopped waiting. A refusal: the ask is closed and nothing
+    /// is applied. An ask still in this queue never reaches a card ([`Hub::submit`]).
+    ModeWithdraw {
+        ask: String,
+    },
     /// An operator's own call, admitted before it runs. It carries what the daemon needs to write
     /// the admission as a person's act.
     OperatorCall {
@@ -354,6 +360,7 @@ impl CommandKind {
             CommandKind::Mode { .. } => "mode",
             CommandKind::ModeConfirm { .. } => "mode-confirm",
             CommandKind::ModeConsent { .. } => "mode-consent",
+            CommandKind::ModeWithdraw { .. } => "mode-withdraw",
             CommandKind::Slash { .. } => "slash",
             CommandKind::ReadJobOutput { .. } => "read-job-output",
             CommandKind::OperatorCall { .. } => "operator-call",
@@ -569,6 +576,7 @@ impl CommandQueue {
                 c.kind,
                 CommandKind::Slash { .. }
                     | CommandKind::Mode { .. }
+                    | CommandKind::ModeWithdraw { .. }
                     | CommandKind::Interrupt { .. }
                     | CommandKind::WithdrawPrompts
             )
@@ -2282,6 +2290,21 @@ impl Hub {
                 }),
                 _ => false,
             };
+            // An asker taking back an ask that never left this queue - behind a running turn it
+            // waits like any command - takes it off here, so it reaches no card at all. Under the
+            // lock that pushed it: an ask the worker already took is the harness's to close, and
+            // the withdraw goes on the queue for it below.
+            let off_queue = match &kind {
+                CommandKind::ModeWithdraw { ask } => {
+                    let at = g.commands.iter().position(|q| {
+                        q.head_id == head_id
+                            && q.client_request_id == *ask
+                            && matches!(q.kind, CommandKind::ModeConfirm { .. })
+                    });
+                    at.and_then(|at| g.commands.remove(at))
+                }
+                _ => None,
+            };
             let note = match (&kind, stale) {
                 (CommandKind::LoadSkill { name, .. }, _) if collapsed => {
                     format!("`{name}` is already queued — this load is collapsed into it")
@@ -2365,6 +2388,19 @@ impl Hub {
                     "the confirmation is refused"
                 }
                 .into(),
+                (CommandKind::ModeWithdraw { .. }, _) if off_queue.is_some() => {
+                    let name = match &off_queue.as_ref().expect("just checked").kind {
+                        CommandKind::ModeConfirm { name } => name.clone(),
+                        _ => unreachable!("only a ModeConfirm is taken off for a ModeWithdraw"),
+                    };
+                    format!(
+                        "the `{name}` confirmation was still queued behind a turn — it is taken off, so \
+                         nobody is asked"
+                    )
+                }
+                (CommandKind::ModeWithdraw { .. }, _) => {
+                    "a confirmation this head asked for is taken back".into()
+                }
                 // Redacted, because this note is appended to the session log and read back by
                 // every head: a `--key K` went into the log in plaintext once. The worker still
                 // gets the line whole, since `CommandKind` is not persisted.
@@ -2427,7 +2463,7 @@ impl Hub {
                 (CommandKind::Interrupt { reason }, Some(sink)) => Some((sink, reason.clone())),
                 _ => None,
             };
-            if deliver.is_none() && !collapsed {
+            if deliver.is_none() && !collapsed && off_queue.is_none() {
                 g.commands.push_back(QueuedCommand {
                     head_id: head_id.to_string(),
                     identity: identity.clone(),
@@ -3292,6 +3328,112 @@ mod mode_steering_tests {
         assert!(
             hub.try_command().is_none(),
             "nothing is left to open a turn"
+        );
+    }
+
+    /// R405: an ask the asker takes back while it is still queued behind a turn is taken off
+    /// here, so it never reaches a card - and the take-back is not queued in its place.
+    #[test]
+    fn a_taken_back_ask_still_in_the_queue_never_reaches_a_card() {
+        let hub = Hub::new("s-mode-withdraw");
+        let a = hub.attach("tui", "dead", Caps::default(), 0);
+        hub.submit(
+            &a.head_id,
+            "c1",
+            0,
+            CommandKind::ModeConfirm {
+                name: "allow-all".into(),
+            },
+        );
+        let f = hub.submit(
+            &a.head_id,
+            "w1",
+            0,
+            CommandKind::ModeWithdraw { ask: "c1".into() },
+        );
+        let crate::protocol::ServerFrame::Accepted { note, .. } = f else {
+            panic!("the take-back was not accepted: {f:?}")
+        };
+        assert!(note.contains("taken off"), "{note}");
+        assert!(
+            hub.try_command().is_none(),
+            "neither the ask nor its take-back is left on the queue"
+        );
+    }
+
+    /// A take-back for an ask the worker already took is queued itself: that ask is the
+    /// harness's to close, and only it knows whether it is open.
+    #[test]
+    fn a_take_back_for_an_ask_the_worker_took_is_queued_for_the_harness() {
+        let hub = Hub::new("s-mode-withdraw-open");
+        let a = hub.attach("tui", "dead", Caps::default(), 0);
+        hub.submit(
+            &a.head_id,
+            "c1",
+            0,
+            CommandKind::ModeConfirm {
+                name: "allow-all".into(),
+            },
+        );
+        assert!(matches!(
+            hub.try_command().expect("the worker took the ask").kind,
+            CommandKind::ModeConfirm { .. }
+        ));
+        let f = hub.submit(
+            &a.head_id,
+            "w1",
+            0,
+            CommandKind::ModeWithdraw { ask: "c1".into() },
+        );
+        let crate::protocol::ServerFrame::Accepted { note, .. } = f else {
+            panic!("the take-back was not accepted: {f:?}")
+        };
+        assert!(note.contains("taken back"), "{note}");
+        assert!(matches!(
+            hub.try_command().expect("the take-back is queued").kind,
+            CommandKind::ModeWithdraw { ask } if ask == "c1"
+        ));
+    }
+
+    /// A take-back names its own ask by its own id: another head's, or another id, takes nothing
+    /// off the queue, and the ask stays ahead of both.
+    #[test]
+    fn a_take_back_names_its_own_ask_by_its_own_id() {
+        let hub = Hub::new("s-mode-withdraw-id");
+        let a = hub.attach("tui", "dead", Caps::default(), 0);
+        let b = hub.attach("tui", "other", Caps::default(), 0);
+        hub.submit(
+            &a.head_id,
+            "c1",
+            0,
+            CommandKind::ModeConfirm {
+                name: "allow-all".into(),
+            },
+        );
+        hub.submit(
+            &b.head_id,
+            "w1",
+            0,
+            CommandKind::ModeWithdraw { ask: "c1".into() },
+        );
+        hub.submit(
+            &a.head_id,
+            "w2",
+            0,
+            CommandKind::ModeWithdraw { ask: "c9".into() },
+        );
+        let kinds: Vec<CommandKind> = (0..3)
+            .map(|_| hub.try_command().expect("three commands were queued").kind)
+            .collect();
+        assert!(
+            matches!(kinds[0], CommandKind::ModeConfirm { .. }),
+            "the ask was taken off by a take-back that was not its own: {kinds:?}"
+        );
+        assert!(
+            kinds[1..]
+                .iter()
+                .all(|k| matches!(k, CommandKind::ModeWithdraw { .. })),
+            "{kinds:?}"
         );
     }
 

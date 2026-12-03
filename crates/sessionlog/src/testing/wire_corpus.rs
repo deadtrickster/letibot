@@ -279,6 +279,12 @@ pub fn client_frames() -> Vec<String> {
         },
         // And the one the run above is stopped by: Esc at a head, naming the job it was announced under.
         ClientFrame::InterruptShell { job: "j7".into() },
+        // And an asker taking back a confirmation it stopped waiting for, by its own request id.
+        ClientFrame::ModeWithdraw {
+            client_request_id: "w1".into(),
+            expected_seq: 12,
+            ask: "c9".into(),
+        },
         ClientFrame::Detach,
     ];
     frames
