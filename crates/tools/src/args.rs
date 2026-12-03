@@ -57,6 +57,21 @@ pub fn salvage(raw: &str, schema: &ToolSchema) -> Result<Salvaged, SalvageError>
     let mut repairs = Vec::new();
     let body = strip_envelopes(raw, &mut repairs);
 
+    // A key written twice is a call that does not say one thing: the reader keeps the last copy,
+    // so a looping model's junk ran as if it were the call it meant to make.
+    if let Some((key, times)) = repeated_key(&body) {
+        return Err(SalvageError {
+            reason: format!(
+                "the arguments to `{}` name `{key}` {times} times; a call names each parameter once",
+                schema.name
+            ),
+            guidance: format!(
+                "nothing was run. Call `{}` again with each parameter written once",
+                schema.name
+            ),
+        });
+    }
+
     let value = match serde_json::from_str::<Value>(&body) {
         Ok(v) => v,
         Err(_) => match lenient::parse(&body, &mut repairs) {
@@ -86,6 +101,36 @@ pub fn salvage(raw: &str, schema: &ToolSchema) -> Result<Salvaged, SalvageError>
         value: Value::Object(object),
         repairs,
     })
+}
+
+/// The first top-level key a JSON object names more than once, and how many times. `None` for
+/// anything that is not strict JSON: the lenient reader's input is not judged here.
+fn repeated_key(body: &str) -> Option<(String, usize)> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+    struct Keys;
+    impl<'de> Visitor<'de> for Keys {
+        type Value = Vec<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Vec<String>, A::Error> {
+            let mut keys = Vec::new();
+            while let Some(k) = m.next_key::<String>()? {
+                m.next_value::<IgnoredAny>()?;
+                keys.push(k);
+            }
+            Ok(keys)
+        }
+    }
+    let keys = serde_json::Deserializer::from_str(body)
+        .deserialize_map(Keys)
+        .ok()?;
+    let mut seen: std::collections::HashMap<&str, usize> = Default::default();
+    for k in &keys {
+        *seen.entry(k).or_default() += 1;
+    }
+    let first = keys.iter().find(|k| seen[k.as_str()] > 1)?;
+    Some((first.clone(), seen[first.as_str()]))
 }
 
 fn no_parse(raw: &str, schema: &ToolSchema) -> SalvageError {
@@ -693,6 +738,20 @@ mod tests {
             }),
             Access::Read,
         )
+    }
+
+    /// The arangodb runaway's call: one key written 221 times, with a one-letter prompt in front.
+    #[test]
+    fn a_key_written_twice_runs_nothing() {
+        let raw = format!(r#"{{"path":"src/lib.rs"{}}}"#, r#","offset":1"#.repeat(221));
+        let e = salvage(&raw, &read_schema()).unwrap_err();
+        assert!(e.reason.contains("`offset` 221 times"), "{e}");
+        assert!(e.guidance.contains("nothing was run"), "{e}");
+    }
+
+    #[test]
+    fn a_nested_object_may_repeat_a_key_its_siblings_use() {
+        assert_eq!(repeated_key(r#"{"path":"a","offset":{"path":"b"}}"#), None);
     }
 
     #[test]
