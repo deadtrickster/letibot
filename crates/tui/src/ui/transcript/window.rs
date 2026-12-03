@@ -176,8 +176,16 @@ impl App {
         // GLUED to the last line the walk drew and sat at column 80 of a 160-column pane.
         // A reply streaming, or a prompt this head sent that has no row yet: either is drawn after
         // the landed rows, so a run at their end is work BEFORE it and the live work is not its.
+        // The prompt only for a run of an EARLIER turn: a steer queued mid-turn waits for the step
+        // boundary, and the work still in flight is the run's own.
         let pane_text = !superseded && self.turn.as_ref().is_some_and(|t| !t.text.is_empty());
-        self.drawn_after_rows = pane_text || !self.pending_prompts.is_empty();
+        let run_is_this_turns = facts.run.is_some_and(|start| {
+            self.items[start.min(self.items.len())..]
+                .iter()
+                .any(|it| turn_rows.contains(it.item_id.as_str()))
+        });
+        self.drawn_after_rows =
+            pane_text || (!self.pending_prompts.is_empty() && !run_is_this_turns);
         let run_at_the_foot = !self.drawn_after_rows
             && facts.run.is_some_and(|start| {
                 start < self.items.len()

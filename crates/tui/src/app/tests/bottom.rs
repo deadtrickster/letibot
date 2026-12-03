@@ -1883,3 +1883,45 @@ fn a_new_turns_thinking_is_not_counted_above_its_prompt() {
     let f = r.apply("it thinks again", testing::reasoning("t2", "\nfive"));
     check(&r.frames[f].screen);
 }
+
+/// The operator's steer: a prompt queued mid-turn waits for the step boundary, so the work still in
+/// flight is the run's own and its count keeps moving above the echo instead of freezing.
+#[test]
+fn a_steer_queued_mid_turn_does_not_freeze_the_runs_count() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    r.apply("it thinks", testing::reasoning("t1", "one\ntwo"));
+    r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    r.apply("c1 starts", started("t1", "c1", "read"));
+    result_row(&mut r, "c1's row lands", "r1");
+    typed(&mut r.app, "and check the other file too");
+    let _ = r.app.key(Key::Enter);
+    let before = r.apply(
+        "it thinks again",
+        testing::reasoning("t1", "three\nfour\nfive"),
+    );
+    let after = r.apply(
+        "and more",
+        testing::reasoning("t1", "\nsix\nseven\neight\nnine"),
+    );
+    let count = |f: usize| {
+        let screen = &r.frames[f].screen;
+        let echo = row_with(screen, "and check the other file")
+            .unwrap_or_else(|| panic!("no echo:\n{}", screen.join("\n")));
+        let at = row_with(screen, "tool call")
+            .unwrap_or_else(|| panic!("no count:\n{}", screen.join("\n")));
+        assert!(
+            at < echo,
+            "the run's count is under the steer:\n{}",
+            screen.join("\n")
+        );
+        screen[at].trim().to_string()
+    };
+    let (b, a) = (count(before), count(after));
+    assert_ne!(b, a, "the run's count froze while the turn kept thinking");
+}
