@@ -221,6 +221,14 @@ pub struct Daemon {
     _pipe: Option<(OwnedFd, OwnedFd)>,
 }
 
+/// Due-at-once idle passes in a row before the next one is spaced by [`SPIN_FLOOR`].
+const SPIN_FLOOR_AFTER: u32 = 3;
+/// Due-at-once idle passes in a row before the stuck clocks are named in the log, once.
+const SPIN_NAMED_AFTER: u32 = 50;
+/// The least gap between idle passes once a clock stays due: a work item still wakes the loop
+/// at once, so this delays only a clock that was not spent.
+const SPIN_FLOOR: std::time::Duration = std::time::Duration::from_millis(200);
+
 impl Daemon {
     /// Bind the socket and start serving every session in `registry`.
     pub fn serve(registry: Arc<Registry>, socket: &std::path::Path) -> io::Result<Daemon> {
@@ -308,8 +316,37 @@ impl Daemon {
         // The worker's wait, with the clock as an input: `next_work_until` gives up at a deadline
         // and says so, which is what lets this loop act on a PAUSE and not only on an event. Three
         // clocks feed it and one never stands down
+        // Idle passes whose deadline was already due again when the pass ended: a clock nobody
+        // spends. Each pass opens the store, so a spun loop is a core; it is bounded and named.
+        let mut spun = 0u32;
         loop {
-            let deadline = sessions.daemon_idle_at();
+            let mut deadline = sessions.daemon_idle_at();
+            let now = std::time::Instant::now();
+            if deadline.is_some_and(|d| d <= now) {
+                spun = spun.saturating_add(1);
+            } else {
+                spun = 0;
+            }
+            if spun == SPIN_NAMED_AFTER {
+                let due: Vec<&str> = sessions
+                    .idle_clocks()
+                    .iter()
+                    .filter(|(_, at)| at.is_some_and(|a| a <= now))
+                    .map(|(name, _)| *name)
+                    .collect();
+                eprintln!(
+                    "  idle pass spinning: {} due again after every pass; passes are spaced {} ms",
+                    if due.is_empty() {
+                        "the idle exit's arming".to_string()
+                    } else {
+                        due.join(", ")
+                    },
+                    SPIN_FLOOR.as_millis()
+                );
+            }
+            if spun >= SPIN_FLOOR_AFTER {
+                deadline = deadline.map(|d| d.max(now + SPIN_FLOOR));
+            }
             match self.registry().next_work_until(deadline) {
                 // Nothing to do and the deadline is not here yet: the registry never answers
                 // this while there is work, and a session with no check armed and no review clock

@@ -2998,28 +2998,34 @@ impl<'a> Sessions<'a> {
     /// abandoned-call sweep and the store read for the reviews this daemon's sessions are owed.
     /// The review clock is armed from open and never stands down, by design
     pub fn next_idle_at(&self) -> Option<Instant> {
+        self.idle_clocks()
+            .into_iter()
+            .filter_map(|(_, at)| at)
+            .min()
+    }
+
+    /// Every clock [`Sessions::next_idle_at`] reads, by name, so a deadline that stays in the past
+    /// can be named in the log instead of found with a profiler.
+    pub fn idle_clocks(&self) -> [(&'static str, Option<Instant>); 9] {
         [
-            self.next_nag_at(),
-            self.reviews_at,
+            ("todo check or sweep", self.next_nag_at()),
+            ("reviews", self.reviews_at),
             // Only when some session here has a room or is waiting for one to appear: the pass
             // is what links a session to a coordinator that started after it.
-            self.has_a_room().then_some(self.room_at).flatten(),
-            self.park_at,
-            self.next_limit_at(),
-            self.idle_exit_at,
-            self.plugins_due_at(),
+            ("room", self.has_a_room().then_some(self.room_at).flatten()),
+            ("child park", self.park_at),
+            ("limit", self.next_limit_at()),
+            ("idle exit", self.idle_exit_at),
+            ("plugins", self.plugins_due_at()),
             // And the seat-ask relay's own tick, armed only while a seat is waiting on the person
             // (`crate::seat_asks`): the board it reads lives in another process, so nothing else
             // in this pass would ever be armed by it.
-            self.seat_asks_at,
+            ("seat asks", self.seat_asks_at),
             // And the instant a door's published price window turns: the operator must see the
             // expensive hours begin while the session is idle, so the turn is a deadline of its
             // own and not the next turn's coincidence.
-            self.next_price_at(),
+            ("price window", self.next_price_at()),
         ]
-        .into_iter()
-        .flatten()
-        .min()
     }
 
     /// The daemon loop's deadline: [`Sessions::next_idle_at`], and due at once while the idle exit
