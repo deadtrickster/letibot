@@ -349,6 +349,25 @@ pub enum HomeView {
     Dir(PathBuf),
 }
 
+/// How a writable bind is spelt: `--bind` for a source this view guarantees, `--bind-try` for one
+/// that may be gone (a read-write grant, a stable mount). bwrap refuses the WHOLE argv over a
+/// missing source, so the flag is part of the decision and not a detail of the rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binding {
+    Hard,
+    Try,
+}
+
+impl Binding {
+    /// The flag, as the argv spells it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Binding::Hard => "--bind",
+            Binding::Try => "--bind-try",
+        }
+    }
+}
+
 /// What `/tmp` is inside the view. An agent's scratch lives there, and a filesystem that
 /// forgets it between two calls makes every use of it look like a broken shell. The host's
 /// `/tmp` is never bound either way: it holds other programs' sockets.
@@ -1182,21 +1201,29 @@ impl ViewSpec {
         out
     }
 
-    /// The binds that make this view writable, as `(source, destination)`: the project at its own
-    /// path, and every read-write grant and stable mount where it is mounted. A home of the
+    /// The binds that make this view writable, as `(binding, source, destination)`: the project at
+    /// its own path, and every read-write grant and stable mount where it is mounted. A home of the
     /// session's own is left out because its bind comes AFTER the grants, so no grant can cover it.
-    /// `pieces_of` reads this to release a writable root a read grant would otherwise take away.
-    pub fn writable_binds(&self) -> Vec<(PathBuf, PathBuf)> {
-        let mut out = vec![(self.project.clone(), self.project.clone())];
+    /// `pieces_of` reads this to release a writable root a read grant would otherwise take away, and
+    /// `binding` is the flag the view makes that bind with: a grant or a stable mount is bound `-try`
+    /// because a vanished source must not refuse the whole argv, and a re-bind that said plain
+    /// `--bind` would put that failure back in the one place the file's own comment guards against.
+    pub fn writable_binds(&self) -> Vec<(Binding, PathBuf, PathBuf)> {
+        let mut out = vec![(Binding::Hard, self.project.clone(), self.project.clone())];
         for g in &self.grants {
             match g {
-                Grant::ReadWrite { path, .. } => out.push((path.clone(), mount_point(path))),
-                Grant::Stable { path, at, .. } => out.push((path.clone(), at.clone())),
+                Grant::ReadWrite { path, .. } => {
+                    out.push((Binding::Try, path.clone(), mount_point(path)))
+                }
+                Grant::Stable { path, at, .. } => {
+                    out.push((Binding::Try, path.clone(), at.clone()))
+                }
                 _ => {}
             }
         }
         if let TmpView::Session(d) = &self.tmp {
-            out.push((d.clone(), PathBuf::from("/tmp")));
+            // The session's `/tmp` is made before the argv is built, so it is bound hard.
+            out.push((Binding::Hard, d.clone(), PathBuf::from("/tmp")));
         }
         out
     }
@@ -1209,6 +1236,10 @@ impl ViewSpec {
     ///
     /// Compared at the DESTINATION, not at the host path: `/var/run/x` and `/run/x` are one mount
     /// target, so a read-write grant of either is covered by a read grant of the other.
+    ///
+    /// A wide view answers `true` for everything, because the machine is inside it - which no caller
+    /// but a filtered one reads: `pieces_of` drops a wide view's read-only grants by
+    /// [`Self::holds_writable`] before it asks, and `ViewSpec::granting` never adds one there.
     pub fn read_only_covers_a_writable_root(&self, path: &Path) -> bool {
         if self.wide {
             return true;
@@ -1216,7 +1247,7 @@ impl ViewSpec {
         let at = mount_point(path);
         self.writable_binds()
             .iter()
-            .any(|(_, dest)| dest.starts_with(&at))
+            .any(|(_, _, dest)| dest.starts_with(&at))
     }
 
     /// Would a READ-ONLY grant for `path` add any reach? The question the two grant doors ask - the
@@ -3330,6 +3361,10 @@ fn pieces_of(
     // binds the workspace read-only with it. Re-bound last, so the last word about every writable
     // root is read-write - which is what makes "no read grant can take a write away" true of the
     // argv and not only of the code that built the list.
+    //
+    // Each one with the flag its OWN bind above used: a `[boundary] grants_rw` path or a stable
+    // mount that has gone must stay a `-try` here too, or this line turns a root that merely became
+    // read-only into an argv bwrap refuses whole - every later command failing.
     let covering: Vec<PathBuf> = view
         .grants
         .iter()
@@ -3341,9 +3376,9 @@ fn pieces_of(
         .map(|g| mount_point(g.path()))
         .collect();
     if !covering.is_empty() {
-        for (source, dest) in view.writable_binds() {
+        for (binding, source, dest) in view.writable_binds() {
             if covering.iter().any(|at| dest.starts_with(at)) {
-                arg(&mut a, "--bind");
+                arg(&mut a, binding.flag());
                 arg(&mut a, source.display().to_string());
                 arg(&mut a, dest.display().to_string());
             }

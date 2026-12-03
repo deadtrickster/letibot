@@ -2439,6 +2439,78 @@ fn a_wide_view_adds_reach_only_through_the_config_masks_hole() {
     assert!(tight.read_grant_adds_reach(Path::new("/elsewhere/logs")));
 }
 
+/// The re-bound writable root keeps the FLAG of the bind it repeats. A read-write grant and a stable
+/// mount are `--bind-try` above, because bwrap refuses the WHOLE argv over a source that is gone; a
+/// plain `--bind` here would turn that into every later command failing, which is worse than the
+/// read-only root the release exists to heal.
+#[test]
+fn a_rebound_writable_root_keeps_the_try_flag_of_its_own_bind() {
+    let g = Ground::new("try-flag");
+    let shared = g.dir.join("shared");
+    std::fs::create_dir_all(&shared).expect("a read-write grant of the session's");
+    let view = ViewSpec::project_only(g.work.clone())
+        .granting(Grant::ReadWrite {
+            path: shared.clone(),
+            why: "granted read-write on a card".into(),
+        })
+        .granting(Grant::ReadOnly {
+            path: g.dir.clone(),
+            why: "a read grant of a directory that holds it".into(),
+        });
+    let argv = argv_of(&view, &g.work);
+    let mounts = binds(&argv);
+    let at_shared: Vec<&(String, PathBuf, PathBuf)> =
+        mounts.iter().filter(|(_, _, d)| *d == shared).collect();
+    assert_eq!(
+        at_shared.len(),
+        2,
+        "its own bind and the release: {}",
+        argv.join(" ")
+    );
+    for (flag, _, _) in at_shared {
+        assert_eq!(
+            flag,
+            "--bind-try",
+            "a grant whose source may be gone stays a `-try` when it is re-bound: {}",
+            argv.join(" ")
+        );
+    }
+}
+
+/// The session's own `/tmp` is a writable DESTINATION too (`--bind <dir> /tmp`), so a read grant of
+/// the host's `/tmp` must not land read-only over it - the same rule as the workspace, in the one
+/// place the argv mounts a directory under a name that is not its own.
+#[test]
+fn a_read_grant_of_the_hosts_tmp_does_not_narrow_the_sessions() {
+    let g = Ground::new("tmp-destination");
+    let session_tmp = g.dir.join("session-tmp");
+    std::fs::create_dir_all(&session_tmp).expect("the session's own /tmp");
+    let view = ViewSpec::project_only(g.work.clone())
+        .with_tmp(TmpView::Session(session_tmp.clone()))
+        .granting(Grant::ReadOnly {
+            path: PathBuf::from("/tmp"),
+            why: "a read card named the host's /tmp".into(),
+        });
+    assert!(
+        view.grants.iter().any(|x| x.path() == Path::new("/tmp")),
+        "outside every writable root, so the grant is real: {:?}",
+        view.grants
+    );
+    let argv = argv_of(&view, &g.work);
+    let last = last_bind_at(&argv);
+    let at = last
+        .iter()
+        .find(|(_, _, d)| d == Path::new("/tmp"))
+        .unwrap_or_else(|| panic!("/tmp is bound at all: {}", argv.join(" ")));
+    assert!(
+        at.0 == "--bind",
+        "the session's own /tmp has the last word over the read grant: {} {}",
+        at.0,
+        argv.join(" ")
+    );
+    assert_eq!(at.1, session_tmp, "and it is still the session's directory");
+}
+
 /// THE REPORT'S OWN TEST, run for real: a boundary over a view that holds the workspace read-write
 /// AND a read grant for the workspace, and a write in the workspace still lands.
 ///
@@ -2501,6 +2573,68 @@ fn a_read_grant_over_the_workspace_still_writes_inside_a_real_boundary() {
     assert!(
         work.join("build.out").exists(),
         "the write did not land: {}",
+        argv.join(" ")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A read-write grant whose source has GONE, under a read grant that covers it: the release must be a
+/// `-try`, or bwrap refuses the whole argv and every later command fails - the failure mode the
+/// grants loop's own comment exists to prevent. Measured with the helper, because it is the helper's
+/// rule and not this file's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_gone_writable_root_does_not_refuse_the_argv_it_is_released_in() {
+    let dir = std::env::temp_dir().join(format!("letibot-grant-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).expect("a workspace");
+    let helper = find_helper().ok();
+    let userns = helper.as_deref().is_some_and(bwrap_can_unshare_user);
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "bwrap and a user namespace to run in",
+        helper.is_some() && userns,
+    ) else {
+        return;
+    };
+    let helper = helper.expect("a helper");
+    // A `[boundary] grants_rw` path that was reaped, and a read grant of the directory holding it -
+    // which is what makes the assembly release the writable root instead of leaving it read-only.
+    let gone = dir.join("gone");
+    let view = ViewSpec {
+        grants: vec![
+            Grant::ReadWrite {
+                path: gone.clone(),
+                why: "a `grants_rw` entry whose directory was reaped".into(),
+            },
+            Grant::ReadOnly {
+                path: dir.clone(),
+                why: "a read card named the directory above it".into(),
+            },
+        ],
+        ..ViewSpec::project_only(&work)
+    };
+    assert!(!gone.exists(), "the fixture's source is meant to be gone");
+    let mut argv = build_argv(
+        &helper,
+        &view,
+        &Egress::Denied,
+        &ConfinePlan {
+            cwd: &work,
+            env: &[],
+        },
+    );
+    argv.extend(["true".to_string()]);
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(&dir)
+        .output()
+        .expect("the helper runs");
+    assert!(
+        out.status.success(),
+        "a vanished writable root refused the whole argv: {}{}\n\nargv: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
         argv.join(" ")
     );
     let _ = std::fs::remove_dir_all(&dir);
