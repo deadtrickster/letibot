@@ -188,11 +188,17 @@ fn sample(lines: &[&str]) -> String {
 }
 
 /// The language a payload is in: what the command named, then rano's ladder, then the payload's
-/// shape. The ladder's `Ini` rung is not believed (it fires on `let mut x = 0;`), and a diff keeps
-/// rano's own painting whatever made it — `git diff a.rs` names Rust and prints a patch.
+/// shape — and NONE for a payload that is sentences, before any of them. The ladder's `Ini` rung is
+/// not believed, and a diff keeps rano's own painting whatever made it (`git diff a.rs`).
 fn lang_of(sample: &str, named: Option<&str>) -> Option<Lang> {
     let ladder = rano::syntax::detect_sample(None, sample);
     if ladder == Some(Lang::Diff) {
+        return None;
+    }
+    // A payload that is sentences is prose, and the cost of a wrong guess there is not "colour,
+    // never text" but a sentence with its prepositions painted: a grammar's keyword list holds
+    // `for`, `as`, `is` and `in`. So prose answers nothing, before any rung gets to answer.
+    if prose(sample) {
         return None;
     }
     // A statement beats an argument: `sed -n 'A,Bp' src/x.rs` is Rust because of its `.rs`, and
@@ -210,13 +216,35 @@ fn lang_of(sample: &str, named: Option<&str>) -> Option<Lang> {
 }
 
 /// The language a command names: the first word that is a file rano's table knows, by name
-/// (`Makefile`) or extension (`.rs`). `detect` gets no sample, so it never reads contents; a
-/// command naming nothing (`cargo test`) leaves the answer to the shape probe.
+/// (`Makefile`) or `name.ext`, then [`C_FAMILY`]. `detect` gets no sample, so it never reads
+/// contents; a command naming nothing (`cargo test`) leaves the answer to the shape probe.
 fn named_lang(named: &str) -> Option<Lang> {
-    named_paths(named)
-        .into_iter()
-        .find_map(|p| rano::syntax::detect(Some(std::path::Path::new(p)), None))
-        .filter(|lang| *lang != Lang::Diff)
+    named_paths(named).into_iter().find_map(lang_of_name)
+}
+
+/// The language one word of a command names: rano's table first, then the C family. **rano has no
+/// C++ grammar**, so `.cpp`, `.hpp` and their kin are drawn by C — the closest that exists — and
+/// the card's language is `c`, never a claim of `cpp`.
+fn lang_of_name(p: &str) -> Option<Lang> {
+    let known = rano::syntax::detect(Some(std::path::Path::new(p)), None)
+        .filter(|lang| *lang != Lang::Diff);
+    known.or_else(|| c_family(p))
+}
+
+/// The extensions this tree draws with the C grammar though rano's table does not carry them: every
+/// spelling of a C++ source or header, and the `#include`d bodies that live in one (`inl`, `ipp`,
+/// `tpp`). A `.h` needs no entry — rano answers `C` for it.
+const C_FAMILY: &[&str] = &[
+    "cpp", "cxx", "cc", "c++", "cp", "hpp", "hxx", "hh", "h++", "inl", "ipp", "tpp", "ixx",
+];
+
+/// `Some(C)` for a word whose extension is a C++ source's (see [`C_FAMILY`]).
+fn c_family(word: &str) -> Option<Lang> {
+    let ext = std::path::Path::new(word).extension()?.to_str()?;
+    C_FAMILY
+        .iter()
+        .any(|e| e.eq_ignore_ascii_case(ext))
+        .then_some(Lang::C)
 }
 
 /// The file names one command line gives, in order. A word is a run of the head's own path
@@ -264,6 +292,79 @@ struct Points {
     structural: usize,
     strong: usize,
     total: usize,
+}
+
+/// Words a payload needs before it can be called prose at all: a card's own line is one sentence,
+/// and one sentence is easily ten words.
+const PROSE_WORDS: usize = 10;
+
+/// What a line of prose looks like: the punctuation a language is made of, and none of it here.
+/// `-`, `(`, `)`, the sentence's own marks and a quote are prose's; `=`, `{`, `;`, `$`, `#`, `<`,
+/// `>`, `|`, `&`, `\`, `/`, `*` and `[` are a grammar's.
+const CODE_PUNCT: &str = "{}<>|&\\/*$@#[]=;+^%~";
+
+/// Whether these lines are SENTENCES rather than a language: every line of words and none of a
+/// grammar's punctuation, ten words in all. A grammar paints a sentence's `for`, `as` and `is` as
+/// keywords, so prose answers no language.
+fn prose(sample: &str) -> bool {
+    let mut words = 0;
+    let mut lines = 0;
+    for line in sample.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(n) = sentence(line) else {
+            return false;
+        };
+        lines += 1;
+        words += n;
+    }
+    lines > 0 && words >= PROSE_WORDS
+}
+
+/// One line read as a sentence: its word count, or `None` when it carries a language's punctuation
+/// or is mostly not words. A backticked span is the sentence QUOTING an identifier, so it is
+/// dropped before the test — `` `[subagents]` `` and `s-1796` say nothing about a language.
+fn sentence(line: &str) -> Option<usize> {
+    let bare = unbackticked(line);
+    if bare.chars().any(|c| CODE_PUNCT.contains(c)) {
+        return None;
+    }
+    let mut words = 0;
+    let mut tokens = 0;
+    for tok in bare.split_whitespace() {
+        tokens += 1;
+        if is_word(tok) {
+            words += 1;
+        }
+    }
+    // Four tokens so a heading or a label is not a sentence, and four words in five so a line of
+    // names (`a, b, c, d`) is not one either.
+    (tokens >= 4 && words * 5 >= tokens * 4).then_some(tokens)
+}
+
+/// The line without its backticked spans.
+fn unbackticked(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut inside = false;
+    for c in line.chars() {
+        if c == '`' {
+            inside = !inside;
+        } else if !inside {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One space-separated token of prose: a word once its sentence's own marks and a leading dash are
+/// off it. `KEPT` and `operator's` are words; a call's `idxs.size()` is not.
+fn is_word(tok: &str) -> bool {
+    let t = tok.trim_matches(|c: char| ".,:;!?'\"()".contains(c));
+    let t = t.trim_start_matches('-');
+    !t.is_empty()
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '\'' || c == '’')
 }
 
 /// What the payload's own shape says: every mark is SYNTAX and never a word prose also uses, each
@@ -1321,5 +1422,359 @@ impl Pty {
         assert_eq!(&m[.."check-fmt".len()], "check-fmt");
         assert!(m["check-fmt".len()..].chars().all(|c| c == '·'), "{m}");
         assert_eq!(marked("a - b"), "·····", "a spaced `-` is no word");
+    }
+
+    /// The operator's `.cpp` Read, `Read src/llama-memory-hybrid-idx.cpp 40 337`: the signature they
+    /// quoted, with the file's own `try`/`catch`/`throw` block, a `uint32_t` local, the
+    /// `GGML_ASSERT` macro call and one of the constructor's log lines (a string).
+    const CPP_READ: &str = r#"void llama_memory_hybrid_idx::state_read_span(llama_io_read_i & io, llama_seq_id seq_id) {
+    GGML_ASSERT(idxs.size() == 1);
+    uint32_t s0;
+    try {
+        const auto & cells = idxs[0];
+        if (!cells.empty()) {
+            return;
+        }
+    } catch (const std::exception & e) {
+        throw;
+    }
+    LLAMA_LOG_INFO("%s: creating indexer KV cache, size = %u cells\n", __func__, kv_size);
+}"#;
+
+    /// The operator's `.h` Read, `Read src/llama-kv-cache.h 60 36`, from llama.cpp's own file: a
+    /// struct, the two vector members, the plain locals and two methods.
+    const HEADER_READ: &str = r#"    struct slot_info {
+        // number of streams: ns = s1 - s0 + 1
+        uint32_t s0;
+        uint32_t s1;
+
+        std::vector<llama_seq_id> strm; // [ns]
+        std::vector<idx_vec_t>    idxs; // [ns]
+
+        uint32_t head() const {
+            GGML_ASSERT(idxs.size() == 1);
+            GGML_ASSERT(!idxs[0].empty());
+
+            return idxs[0][0];
+        }
+
+        bool empty() const {
+            return idxs.empty();
+        }
+    };"#;
+
+    /// The command the `.cpp` card's row carries: the call's own target.
+    const CPP_TARGET: &str = "src/llama-memory-hybrid-idx.cpp 40 337";
+
+    /// The `.h` card's, and the `grep` that found the same file: both name a C++ extension.
+    const HEADER_TARGET: &str = "src/llama-kv-cache.h 60 36";
+    const HEADER_GREP: &str = "grep -n llama_kv_cache src/*.h src/*.hpp";
+
+    /// The operator's `task_message` result, verbatim from the card: one long line of prose with two
+    /// backticked spans in it.
+    const PROSE: &str = "`s-1796256` is queued for a `[subagents]` place and has not opened, so nothing can be said to a session that does not exist yet. The message is KEPT instead: written to the store now, and delivered the moment the session opens.";
+
+    /// The same sentence as a tool result wraps it, because a card's payload is lines: a wrapped
+    /// line can begin with a language's anchored mark, which is what the shape probe reads.
+    const PROSE_WRAPPED: &str = "`s-1796256` is queued for a `[subagents]` place and has not opened, so nothing\n\
+        can be said to a session that does not exist yet. The message is KEPT instead:\n\
+        written to the store now, and delivered the moment the session opens.";
+
+    /// A message whose second line begins with `from ` — Python's anchored mark, which is what the
+    /// shape probe scores (`structural` 2) and answers `Python` on.
+    const PROSE_FROM: &str = "`s-1796256` is queued for a `[subagents]` place and has not opened, and\n\
+        from the store it is read back the moment that session opens, so nothing written to it is\n\
+        lost, and the message is kept instead of being dropped on the floor.";
+
+    /// A message carrying the word `deps`, which is a FILE NAME rano's table knows (Python) — the
+    /// name rung, reached through a `task_message` target that is the message itself.
+    const PROSE_DEPS: &str = "the deps are installed already, so nothing has to be fetched again\n\
+        before the build runs, and the work can start as soon as the session opens its own place.";
+
+    /// Every span of every line, unstyled: what a payload with no language is drawn as.
+    fn is_plain(drawn: &[Line]) -> bool {
+        drawn.iter().all(|l| {
+            l.spans
+                .iter()
+                .all(|s| s.style == rano::render::Style::new())
+        })
+    }
+
+    /// **rano has no C++ grammar**: `detect` answers `None` for every C++ extension on this pin and
+    /// `Some(C)` for `.h`/`.c` alone. So a `.cpp` is drawn by the C grammar, and the card says `c`.
+    #[test]
+    fn a_cpp_payload_is_drawn_by_the_c_grammar_because_that_is_the_one_rano_has() {
+        for ext in ["h", "c"] {
+            let p = format!("src/x.{ext}");
+            assert_eq!(
+                rano::syntax::detect(Some(std::path::Path::new(&p)), None),
+                Some(Lang::C),
+                "rano answers C for .{ext} itself"
+            );
+        }
+        for ext in [
+            "cpp", "hpp", "cc", "cxx", "c++", "hh", "hxx", "h++", "inl", "ipp",
+        ] {
+            let p = format!("src/x.{ext}");
+            assert_eq!(
+                rano::syntax::detect(Some(std::path::Path::new(&p)), None),
+                None,
+                "the premise: rano's table has no C++ — `Lang` carries C and no Cpp"
+            );
+            assert_eq!(
+                named_lang(&p),
+                Some(Lang::C),
+                "a .{ext} is drawn by the closest grammar that exists"
+            );
+            assert_eq!(
+                lang_of(CPP_READ, Some(&format!("src/x.{ext} 40 337"))),
+                Some(Lang::C),
+                "and the card's language is c, never a claim of cpp: .{ext}"
+            );
+        }
+        // A name neither table knows stays unknown, and a `.m` (Objective-C) is not a C++ spelling.
+        assert_eq!(named_lang("src/x.m"), None);
+        assert_eq!(named_lang("src/x.txt"), None);
+        // A glob, the head's own `Read … offset count` spelling and the same target with
+        // `display_target`'s sorted keys (the numbers first) all answer.
+        assert_eq!(named_lang(HEADER_GREP), Some(Lang::C));
+        assert_eq!(named_lang(CPP_TARGET), Some(Lang::C));
+        assert_eq!(named_lang("50 40 src/x.cpp"), Some(Lang::C));
+        assert_eq!(
+            named_lang("src/X.CPP"),
+            Some(Lang::C),
+            "case does not matter"
+        );
+        assert_eq!(c_family("src/x.hpp"), Some(Lang::C));
+        assert_eq!(c_family("src/x.rust"), None, "an extension is not a prefix");
+    }
+
+    /// What C draws on the operator's `.cpp` window: keywords, types, functions, numbers and
+    /// strings. `void` is a `primitive_type` — a type role, which is C's answer and not C++'s.
+    #[test]
+    fn the_cpp_window_is_drawn_in_c_s_roles() {
+        let drawn = drawn_named(CPP_READ, Some(CPP_TARGET));
+        assert_eq!(drawn.len(), CPP_READ.lines().count(), "one row per line");
+        for (n, l) in drawn.iter().enumerate() {
+            assert_eq!(l.plain(), CPP_READ.lines().nth(n).unwrap(), "no byte moved");
+        }
+        // The signature: `void` a type, the method a function name, `if`/`const`/`return` keywords.
+        assert_eq!(role_of(&drawn[0], "void"), Some(Role::TypeName));
+        assert_eq!(role_of(&drawn[0], "state_read_span"), Some(Role::FuncName));
+        assert_eq!(role_of(&drawn[2], "uint32_t"), Some(Role::TypeName));
+        assert_eq!(role_of(&drawn[4], "const"), Some(Role::Keyword));
+        assert_eq!(role_of(&drawn[5], "if"), Some(Role::Keyword));
+        assert_eq!(role_of(&drawn[6], "return"), Some(Role::Keyword));
+        // `GGML_ASSERT(idxs.size() == 1)`: the call and the method keep the function role, `1` is a
+        // number — the two colours the operator's `.h` card did have.
+        assert_eq!(role_of(&drawn[1], "GGML_ASSERT"), Some(Role::FuncName));
+        assert_eq!(role_of(&drawn[1], "size"), Some(Role::FuncName));
+        assert_eq!(role_of(&drawn[1], "1"), Some(Role::NumberLit));
+        // A string is a string — the constructor's own log line is one.
+        assert!(
+            roles(&drawn[11]).contains(&Role::StringLit),
+            "the log line's format is a string: {:?}",
+            drawn[11].spans
+        );
+    }
+
+    /// The operator's second card's gaps, pinned so nobody reads them as this change's regression:
+    /// the C grammar knows no `try`/`catch`/`throw`, and rano's `role_for_capture` has no arm for
+    /// the `@operator` a `&` is captured as. A C++ grammar would fix all four; rano has none.
+    #[test]
+    fn the_c_grammar_is_not_cpp_and_nothing_pretends_it_is() {
+        let drawn = drawn_named(CPP_READ, Some(CPP_TARGET));
+        assert_eq!(
+            lang_of(CPP_READ, Some(CPP_TARGET)),
+            Some(Lang::C),
+            "the card's language is c"
+        );
+        for (n, word, got) in [
+            (3, "try", Some(Role::TypeName)),
+            (8, "catch", Some(Role::TypeName)),
+            (9, "throw", None),
+        ] {
+            assert_eq!(
+                role_of(&drawn[n], word),
+                got,
+                "{word}: {:?}",
+                drawn[n].spans
+            );
+        }
+        // The `&` of `llama_io_read_i & io`: rano's table maps no capture to `Role::Punctuation`.
+        let amp = CPP_READ.lines().next().unwrap().find('&').unwrap();
+        for span in covering(&drawn[0], amp, amp + 1) {
+            assert_eq!(
+                span.style,
+                rano::render::Style::new(),
+                "an operator's capture reaches no role: {:?}",
+                drawn[0].spans
+            );
+        }
+    }
+
+    /// **The inconsistency, written down**: the same file read by `Read` and found by `grep` is
+    /// drawn in the same columns. Before this, a `.h` Read was C and its sibling `.cpp` had no
+    /// language at all.
+    #[test]
+    fn a_read_and_a_grep_of_one_cpp_file_are_drawn_the_same() {
+        let read = drawn_named(HEADER_READ, Some(HEADER_TARGET));
+        let grep = drawn_named(HEADER_READ, Some(HEADER_GREP));
+        assert_eq!(read, grep, "one file, one set of columns, two doors");
+        let cpp = drawn_named(CPP_READ, Some(CPP_TARGET));
+        assert_eq!(
+            cpp,
+            drawn_named(CPP_READ, Some("grep -n state_read src/*.cpp")),
+            "and the `.cpp` doors agree too"
+        );
+        // The header's own tokens: the struct, its type, a local and a keyword — and the `//`s.
+        assert_eq!(role_of(&read[0], "struct"), Some(Role::Keyword));
+        assert_eq!(role_of(&read[0], "slot_info"), Some(Role::TypeName));
+        assert_eq!(role_of(&read[2], "uint32_t"), Some(Role::TypeName));
+        assert_eq!(
+            role_of(&read[1], "// number of streams: ns = s1 - s0 + 1"),
+            Some(Role::Comment)
+        );
+        let ret = read
+            .iter()
+            .position(|l| l.plain().contains("return idxs.empty();"))
+            .expect("the method's return");
+        assert_eq!(role_of(&read[ret], "return"), Some(Role::Keyword));
+        // Every line of the header is drawn in roles, not plain: this is the payload that used to
+        // be the operator's "types and keywords are plain" card.
+        assert!(
+            read.iter().any(|l| roles(l).contains(&Role::Keyword))
+                && read.iter().any(|l| roles(l).contains(&Role::TypeName)),
+            "keywords and types: {:?}",
+            read.iter().map(|l| l.spans.clone()).collect::<Vec<_>>()
+        );
+    }
+
+    /// The operator's prose card: a `task_message` result was drawn with `for`, `as` and `is` in a
+    /// keyword colour. The shape probe scores that text zero in every language, so a GUESS was the
+    /// rung — each guess is measured and refused here.
+    #[test]
+    fn the_prose_payload_is_drawn_plain_whatever_rung_would_have_guessed_it() {
+        for (what, text, named) in [
+            ("the card's own line", PROSE, None),
+            ("wrapped", PROSE_WRAPPED, None),
+            (
+                "a target that names a file",
+                PROSE_WRAPPED,
+                Some("crates/tui/src/ui/notes.py"),
+            ),
+            ("a line that begins like Python", PROSE_FROM, None),
+            (
+                "a message carrying a file's name",
+                PROSE_DEPS,
+                Some(PROSE_DEPS),
+            ),
+        ] {
+            assert!(prose(text), "{what}: the text is sentences");
+            assert_eq!(lang_of(text, named), None, "{what}: no language");
+            let drawn = drawn_named(text, named);
+            assert_eq!(
+                drawn.len(),
+                text.lines().count(),
+                "{what}: one row per line"
+            );
+            assert!(is_plain(&drawn), "{what}: every span plain: {drawn:?}");
+        }
+        // The premises, so this test would fail if a rung stopped answering and the floor were
+        // never the thing that saved the card.
+        assert_eq!(
+            named_lang("crates/tui/src/ui/notes.py"),
+            Some(Lang::Python),
+            "the name rung answers Python for a prose payload's target"
+        );
+        assert_eq!(
+            named_lang(PROSE_DEPS),
+            Some(Lang::Python),
+            "and for `deps`, a file name rano's table knows"
+        );
+        let rows: Vec<&str> = PROSE_FROM.lines().map(str::trim_start).collect();
+        assert_eq!(
+            points_of(&rows)[0].0,
+            Lang::Python,
+            "the wrapped line `from …` is Python's own anchored mark"
+        );
+        // The probe's answer for the card's own text: nothing, in every language it knows.
+        for (lang, points) in points_of(&PROSE.lines().map(str::trim_start).collect::<Vec<_>>()) {
+            assert_eq!(
+                points.total, 0,
+                "the card's text scores nothing as {lang:?}"
+            );
+        }
+        // A grammar WOULD paint it — this is what the operator saw, and why the floor is needed.
+        let lines: Vec<&str> = PROSE.lines().collect();
+        let python = rano::highlight::role_grid(&lines, Some(Lang::Python));
+        assert!(
+            python.iter().flatten().any(|r| *r == Role::Keyword),
+            "Python paints `for`, `as` and `is` as keywords: {python:?}"
+        );
+        let drawn: Vec<Line> = lines
+            .iter()
+            .enumerate()
+            .map(|(n, l)| line(l, python.get(n).map_or(&[][..], Vec::as_slice)))
+            .collect();
+        assert!(
+            roles(&drawn[0]).contains(&Role::StringLit),
+            "and a backticked span is its string: {:?}",
+            drawn[0].spans
+        );
+    }
+
+    /// The floor is a floor and not a wall: every language the probe admits still highlights, and a
+    /// real snippet of each is drawn exactly as it was before it.
+    #[test]
+    fn the_prose_floor_leaves_every_language_standing() {
+        for (what, text) in [
+            ("a build log", BUILD_LOG),
+            ("a shell transcript", SHELL),
+            ("a test summary", SUMMARY),
+            ("a long test summary", LONG_SUMMARY),
+            ("a git status listing", STATUS),
+            ("a grep listing", USE_LIST),
+            ("a check-fmt log", CHECK_FMT),
+            ("a slice with no anchored mark", CUT),
+            ("a patch", PATCH),
+        ] {
+            assert!(!prose(text), "{what} is not a sentence");
+        }
+        for (what, text, named, want) in [
+            ("Rust", RUST, None, Lang::Rust),
+            ("Rust slice", SLICE, None, Lang::Rust),
+            ("Rust test slice", TEST_SLICE, None, Lang::Rust),
+            ("Go", GO, None, Lang::Go),
+            (
+                "Python",
+                "def main() -> int:\n    self.x = 1\n    print(\"hi\")\n",
+                None,
+                Lang::Python,
+            ),
+            (
+                "JavaScript",
+                "const x = 1;\nfunction f() {\n  console.log(x);\n}\n",
+                None,
+                Lang::JavaScript,
+            ),
+            (
+                "Json",
+                "{\n  \"name\": \"letibot\",\n  \"n\": 3\n}\n",
+                None,
+                Lang::Json,
+            ),
+            ("C++", CPP_READ, Some(CPP_TARGET), Lang::C),
+            ("a C++ header", HEADER_READ, Some(HEADER_TARGET), Lang::C),
+        ] {
+            assert!(!prose(text), "{what} is not a sentence");
+            assert_eq!(lang_of(text, named), Some(want), "{what} still answers");
+            assert!(
+                drawn_named(text, named)
+                    .iter()
+                    .any(|l| !roles(l).is_empty()),
+                "{what} is still drawn in roles"
+            );
+        }
     }
 }
