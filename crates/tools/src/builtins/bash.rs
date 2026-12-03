@@ -7,7 +7,9 @@ use std::time::Duration;
 use letibot_transcript::{Backgrounding, text::tail_lines};
 use serde_json::Value;
 
-use crate::exec::memory::{Ask, Decision, Machine, MemoryAsk, MemoryGrant, MemoryPolicy};
+use crate::exec::memory::{
+    Ask, Decision, Machine, MemoryAsk, MemoryGrant, MemoryPolicy, PolicySource,
+};
 use crate::exec::predicate::{Verdict, annotation, refusal};
 use crate::exec::terminal;
 use crate::exec::{JobState, ProcessHost, Promotion, ScopeKind, SpawnRequest, Waited};
@@ -359,14 +361,18 @@ fn memory_arg(p: &MemoryPolicy) -> String {
     )
 }
 
-/// The sentence the description ends with: the default in force and who set it. A build tool is
-/// the call the default is most often wrong for, so it is named, with the line that changes it.
+/// The sentence the description ends with: the default in force and who set it, and the one class
+/// of command that is REFUSED under the built-in default instead of measured afterwards, with the
+/// two ways out. A model reads this before its first call, and a build killed at 64 MiB is the
+/// defect it exists to prevent.
 fn default_sentence(p: &MemoryPolicy) -> String {
     format!(
-        " **A call that names no `memory` runs under {}** ({}). Compilers, linkers and test \
-         runners (`cargo`, `rustc`, `go build`, `npm`) usually need gigabytes: ask for it in \
-         `memory`, or the project can raise its own default with `[memory] default` in its \
-         leticode.toml.",
+        " **A call that names no `memory` runs under {}** ({}). When that default is the built-in \
+         one, a compiler, linker or build driver (`cargo`, `rustc`, `go`, `make`, `cc`, `ld`, \
+         `cmake`, `ninja`) is REFUSED before it starts rather than killed at the cap - a build \
+         outgrows it, and a job killed at it leaves what it was writing partial or gone: name \
+         `memory` on the call (a link usually wants gigabytes), or raise the default with \
+         `[memory] default` in the project's leticode.toml.",
         p.default,
         p.default_from.describe()
     )
@@ -415,20 +421,72 @@ fn memory_note(job: &crate::exec::jobs::Job, said: &mut Option<String>) -> Optio
 }
 
 impl Bash {
-    /// The cap this call runs under, or the result that says why it did not start. The machine is
-    /// the BACKEND's: a placement's cap is decided from its host's memory and never from this
-    /// box's, and [`decide_memory`] is where that rule is.
+    /// The cap this call runs under, or the result that says why it did not start. `machine` is the
+    /// BACKEND's, read by the caller once so the build refusal and the decision see one reading: a
+    /// placement's cap is decided from its host's memory and never from this box's, and
+    /// [`decide_memory`] is where that rule is.
     fn memory_for(
         &self,
         ctx: &InvokeCtx<'_>,
         command: &str,
         args: &Value,
+        machine: &Machine,
     ) -> Result<Option<u64>, Box<Invocation>> {
-        let machine = ctx.backend.machine_memory();
-        decide_memory(&self.memory, command, args, &machine, &mut |q| {
+        decide_memory(&self.memory, command, args, machine, &mut |q| {
             ctx.grant_memory(q)
         })
     }
+}
+
+/// The refusal a build meets under the BUILT-IN cap, or `None` when the cap in force is anybody's
+/// but the built-in default. A compile or a link outgrows 64 MiB and a job killed at its cap leaves
+/// what it was writing partial or gone, so this class is refused before anything starts instead of
+/// measured afterwards. Three facts and no more: the cap in force, why this command is in the class,
+/// and the two ways out.
+fn refuse_a_build_under_the_default(
+    policy: &MemoryPolicy,
+    command: &str,
+    args: &Value,
+    machine: &Machine,
+) -> Option<Invocation> {
+    if policy.default_from != PolicySource::BuiltIn {
+        return None;
+    }
+    let ask = Ask::parse(args.get("memory").and_then(|v| v.as_str())).ok()?;
+    if ask != Ask::Default {
+        return None;
+    }
+    // The cap in force is the one [`crate::exec::memory::decide`] grants, so a box or a placement
+    // where no cap can be set - a Mac, a host that did not answer - refuses nothing: there is no
+    // cap to outgrow.
+    let Decision::Grant(cap) = crate::exec::memory::decide(policy, ask, machine) else {
+        return None;
+    };
+    let program = crate::exec::build::build_program(command)?;
+    let cap = crate::exec::human_bytes(cap);
+    Some(Invocation::not_run(
+        format!(
+            "`{program}` is a build and this call named no `memory`, so it would run under the \
+             built-in default of {cap} - it was NOT started"
+        ),
+        format!(
+            "nothing was run. A build is the one class of command refused BEFORE it starts rather \
+             than killed at its cap: `{program}` compiles and links in one process, a link \
+             regularly needs gigabytes, and a job killed at its cap leaves what it was writing \
+             partial or gone - a linker deletes the file it was producing.\n\n\
+             The cap in force here is {cap}, the built-in default, because this call named no \
+             `memory` and no leticode.toml above the work sets a `[memory] default` of its own.\n\n\
+             Two ways out:\n\n\
+             1. Name `memory` on this call - a link usually wants gigabytes, and an ask of a size \
+             up to the ceiling is granted at once: `memory: \"8G\"`.\n\
+             2. Raise the default for the project, in the `leticode.toml` at or above the work:\n\n\
+             \x20   [memory]\n\
+             \x20   default = \"8G\"\n\n\
+             Every call of it that names no `memory` then runs under that, this one included.\n\n\
+             A command that is not a build is unaffected: it runs under the default exactly as \
+             before."
+        ),
+    ))
 }
 
 /// The memory rule as a tool call meets it: the ask parsed, the decision, and the card when the
@@ -507,6 +565,20 @@ fn deadline_killed(body: &str, label: &str, secs: f32) -> String {
         "{body}\n\n[`{label}`] Killed at its {deadline} deadline — its output is partial, because \
          the run was cut and not finished. Re-run it with `background: true`, which has no \
          deadline of its own."
+    )
+}
+
+/// What a job killed at its memory cap says: the numbers it died at, what its death may have
+/// broken, and the ask that sizes the next run. The damage half is not decoration - a linker
+/// deletes the file it was producing, so a killed build's output may not be there at all, and a
+/// model that assumed "the run failed" would read the tree as though nothing had changed.
+fn killed_at_cap_body(body: &str, label: &str, command: &str, clause: &str, next: &str) -> String {
+    format!(
+        "{body}\n\n[the kernel killed `{label}` when it reached its memory cap — {clause}]\n  \
+         command: {command}\n\nIt did not crash on its own; it ran out of the memory this call was \
+         given. Whatever it was writing may be partial or GONE - a compile or a link killed at its \
+         cap leaves the file it was producing half-written, and a linker deletes its output. {next} \
+         Or make the work smaller."
     )
 }
 
@@ -780,7 +852,16 @@ impl Tool for Bash {
         let memory = if ctx.tty {
             None
         } else {
-            match self.memory_for(ctx, command, args) {
+            let machine = ctx.backend.machine_memory();
+            // A build under the built-in default is refused here and not later: the cap is one a
+            // compile or a link outgrows, and a job killed at it leaves what it was writing
+            // partial or gone, so the diagnosis has to come instead of the damage.
+            if let Some(inv) =
+                refuse_a_build_under_the_default(&self.memory, command, args, &machine)
+            {
+                return inv;
+            }
+            match self.memory_for(ctx, command, args, &machine) {
                 Ok(m) => m,
                 Err(inv) => return *inv,
             }
@@ -1251,20 +1332,18 @@ impl Tool for Bash {
                 let u = used.expect("killed_at_cap reads it");
                 Invocation::failed(
                     format!("`{label}` was killed at its memory cap"),
-                    format!(
-                        "{body}\n\n[the kernel killed `{label}` when it reached its memory cap \
-                         — {}]\n  command: {command}\n\nIt did not crash on its own; it ran out \
-                         of the memory this call was given. {} Or make the work smaller.",
-                        u.clause(),
-                        match u.cap {
-                            Some(cap) => {
-                                crate::exec::memory::ask_after_kill(
-                                    cap,
-                                    ctx.backend.machine_memory().numbers().as_ref(),
-                                )
-                            }
+                    killed_at_cap_body(
+                        &body,
+                        &label,
+                        command,
+                        &u.clause(),
+                        &match u.cap {
+                            Some(cap) => crate::exec::memory::ask_after_kill(
+                                cap,
+                                ctx.backend.machine_memory().numbers().as_ref(),
+                            ),
                             None => "It ran uncapped, so the kill was not a cap's.".into(),
-                        }
+                        },
                     ),
                 )
             }

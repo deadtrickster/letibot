@@ -641,6 +641,236 @@ fn the_description_names_the_default_in_force_and_where_it_came_from() {
     );
 }
 
+/// A box that can hold a cap: 185 GiB, 15 GiB free when the call is made. What every refusal test
+/// is decided against, so the answer does not depend on the machine the test runs on.
+fn a_cappable_box() -> Machine {
+    Machine::Here(Some(crate::exec::memory::Meminfo {
+        total: 185 * GIB,
+        available: 15 * GIB,
+        swap_free: 0,
+    }))
+}
+
+/// The refusal one call meets, or `None` when it starts.
+fn refused(
+    command: &str,
+    args: Value,
+    policy: &MemoryPolicy,
+    machine: &Machine,
+) -> Option<Invocation> {
+    refuse_a_build_under_the_default(policy, command, &args, machine)
+}
+
+/// A build under the built-in cap is refused BEFORE it starts: the cap in force is named, why this
+/// command is in the class, and both ways out. `NotRun` rather than a failure is the whole point -
+/// this function has no host and no way to start a process.
+#[test]
+fn a_build_with_no_memory_under_the_built_in_default_is_refused_before_it_starts() {
+    let inv = refused(
+        "cargo build --release --offline",
+        serde_json::json!({}),
+        &MemoryPolicy::default(),
+        &a_cappable_box(),
+    )
+    .expect("a build under the built-in cap is refused");
+    let letibot_transcript::ToolOutcome::NotRun { why } = &inv.outcome else {
+        panic!(
+            "a build was started or failed rather than refused: {:?}",
+            inv.outcome
+        );
+    };
+    // The cap in force, by its number, in the one sentence the head shows.
+    assert!(
+        why.contains("64 MiB"),
+        "the cap in force is not named: {why}"
+    );
+    assert!(
+        why.contains("`cargo`") && why.contains("build"),
+        "the class this command is in is not named: {why}"
+    );
+    // Why the class is refused at all, and the two ways out.
+    assert!(
+        inv.payload.contains("nothing was run"),
+        "a refusal does not say nothing ran: {}",
+        inv.payload
+    );
+    assert!(
+        inv.payload.contains("`memory: \"8G\"`"),
+        "the way out that names a cap is missing: {}",
+        inv.payload
+    );
+    assert!(
+        inv.payload.contains("[memory]") && inv.payload.contains("default = \"8G\""),
+        "the way out that raises the project's default is missing: {}",
+        inv.payload
+    );
+    assert!(
+        inv.payload
+            .contains("The cap in force here is 64 MiB, the built-in default"),
+        "the refusal does not say which default is in force: {}",
+        inv.payload
+    );
+}
+
+/// The refusal is about the cap in force and nothing else: a named `memory` runs the same build, and
+/// so does the same build in a project whose `leticode.toml` raised the default.
+#[test]
+fn a_named_memory_or_a_projects_own_default_runs_the_same_build() {
+    use crate::exec::memory::{Amount, PolicySource};
+    let build = "cargo build --release";
+    assert!(
+        refused(
+            build,
+            serde_json::json!({"memory": "8G"}),
+            &MemoryPolicy::default(),
+            &a_cappable_box()
+        )
+        .is_none(),
+        "a build that names its memory was refused"
+    );
+    assert!(
+        refused(
+            build,
+            serde_json::json!({"memory": "uncapped"}),
+            &MemoryPolicy::default(),
+            &a_cappable_box()
+        )
+        .is_none(),
+        "a build that asked to run uncapped was refused"
+    );
+    for source in [PolicySource::Project, PolicySource::User, PolicySource::Box] {
+        let policy = MemoryPolicy {
+            default: Amount::Bytes(8 << 30),
+            default_from: source,
+            ..MemoryPolicy::default()
+        };
+        assert!(
+            refused(build, serde_json::json!({}), &policy, &a_cappable_box()).is_none(),
+            "a default set by {source:?} was refused as if it were the built-in one"
+        );
+    }
+}
+
+/// And a command that is not a build runs under the default exactly as before: the refusal is a rule
+/// about one class, not about the default.
+#[test]
+fn a_command_that_is_not_a_build_still_runs_under_the_default() {
+    for command in ["grep -rn 'memory' crates/tools/src", "ls -la", "git status"] {
+        assert!(
+            refused(
+                command,
+                serde_json::json!({}),
+                &MemoryPolicy::default(),
+                &a_cappable_box()
+            )
+            .is_none(),
+            "`{command}` was refused for being run under the default"
+        );
+    }
+    // The cap a non-build runs under is still the default: the rule removed nothing.
+    assert_eq!(
+        crate::exec::memory::decide(&MemoryPolicy::default(), Ask::Default, &a_cappable_box()),
+        Decision::Grant(64 << 20)
+    );
+}
+
+/// The class matches the PROGRAM WORD. A `grep` over a Makefile and an `echo` of a word are not
+/// builds, and one wrapper after another does not hide one.
+#[test]
+fn the_build_class_is_the_program_word_and_a_wrapper_does_not_hide_it() {
+    let policy = MemoryPolicy::default();
+    let box_ = a_cappable_box();
+    assert!(
+        refused("make -j8", serde_json::json!({}), &policy, &box_).is_some(),
+        "`make` is a build and was not seen"
+    );
+    for not_a_build in ["grep -n make Makefile", "echo make", "makefile-gen --out x"] {
+        assert!(
+            refused(not_a_build, serde_json::json!({}), &policy, &box_).is_none(),
+            "`{not_a_build}` was read as a build from a word in its arguments"
+        );
+    }
+    let wrapped = refused(
+        "env CC=clang nice -n 5 timeout 900 sh -c 'cargo build --release'",
+        serde_json::json!({}),
+        &policy,
+        &box_,
+    )
+    .expect("three wrappers and a shell did hide a build");
+    assert!(
+        wrapped.payload.contains("`cargo`"),
+        "the refusal does not name the build it found: {}",
+        wrapped.payload
+    );
+}
+
+/// Where there is no cap to enforce there is nothing to refuse: a Mac has no memory controller, and
+/// refusing a build there would be a false sentence about a cap that was never set.
+#[test]
+fn a_box_that_cannot_cap_refuses_no_build() {
+    assert!(
+        refused(
+            "cargo build --release",
+            serde_json::json!({}),
+            &MemoryPolicy::default(),
+            &Machine::Here(None)
+        )
+        .is_none(),
+        "a build was refused on a box that would have run it uncapped"
+    );
+}
+
+/// A job killed at its cap says what its death may have broken: a linker deletes the file it was
+/// producing, so "it failed" is not the whole story and the output may not be there at all.
+#[test]
+fn a_kill_at_the_cap_says_what_it_may_have_broken_once() {
+    let said = killed_at_cap_body(
+        "building",
+        "release-build",
+        "cargo build --release",
+        "peak 64 MiB of a 64 MiB cap",
+        "Run it again with memory: \"2G\".",
+    );
+    assert!(said.contains("peak 64 MiB of a 64 MiB cap"), "{said}");
+    assert!(said.contains("command: cargo build --release"), "{said}");
+    assert!(
+        said.contains("may be partial or GONE") && said.contains("linker deletes its output"),
+        "the kill does not say what it may have left behind: {said}"
+    );
+    assert_eq!(
+        said.matches("partial or GONE").count(),
+        1,
+        "the damage is said once: {said}"
+    );
+    assert!(said.contains("Run it again with memory"), "{said}");
+}
+
+/// The schema is where a model reads before it calls: the cap a call that names no `memory` runs
+/// under, the build class that is REFUSED under the built-in one, and the two ways out.
+#[test]
+fn the_description_carries_the_rule_for_a_build() {
+    let s = Bash::default().schema();
+    assert!(
+        s.description
+            .contains("runs under 64 MiB** (the built-in default)"),
+        "{}",
+        s.description
+    );
+    assert!(
+        s.description.contains("compiler, linker or build driver")
+            && s.description.contains("REFUSED before it starts"),
+        "the description does not say a build is refused: {}",
+        s.description
+    );
+    assert!(
+        s.description.contains("`memory` on the call")
+            && s.description.contains("[memory] default"),
+        "the description does not carry the two ways out: {}",
+        s.description
+    );
+    assert_eq!(crate::schema::lint_description(&s.description), vec![]);
+}
+
 /// A job as the note sees it: a cap, and what the kernel counted for it once it settled.
 fn settled(
     cap: crate::exec::MemoryCap,
