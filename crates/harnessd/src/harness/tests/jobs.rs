@@ -1503,4 +1503,8 @@ fn the_jobs_hold_ends_only_when_nothing_runs_and_nothing_is_owed() {
         !hold_is_over(ChildHold::Children, 2, 0, false),
         "two unsettled children hold it"
     );
+    // A first turn parked on a limit waits for its resume, not for jobs or children: the park
+    // itself is read off the harness, and only an owed turn holds it once the park is gone.
+    assert!(hold_is_over(ChildHold::Limit, 1, 1, false));
+    assert!(!hold_is_over(ChildHold::Limit, 0, 0, true));
 }

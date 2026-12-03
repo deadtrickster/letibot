@@ -1030,6 +1030,9 @@ pub enum ChildHold {
     /// The jobs it backgrounded in its VM, until none is running: the VM goes down with the
     /// turn, so a job left in it dies there unread and unreported.
     Jobs,
+    /// A first turn parked on a provider limit, until the park is lifted: the turn is resumed on
+    /// the fallback model or after the reset, and its answer is the child's answer.
+    Limit,
 }
 
 impl ChildHold {
@@ -1051,6 +1054,9 @@ impl ChildHold {
                         .iter()
                         .any(|(_, kind, _)| *kind == crate::jobwatch::BackgroundKind::Job)
             });
+        if self == ChildHold::Limit {
+            return sub.limit_park().is_none() && !owed;
+        }
         hold_is_over(self, children, jobs, owed)
     }
 }
@@ -1061,6 +1067,7 @@ pub(crate) fn hold_is_over(hold: ChildHold, children: usize, jobs: usize, owed: 
     match hold {
         ChildHold::Children => children == 0,
         ChildHold::Jobs => jobs == 0 && !owed,
+        ChildHold::Limit => !owed,
     }
 }
 
@@ -1518,7 +1525,7 @@ pub(crate) fn serve_child_with(
             if turns.nag.due_at().is_none()
                 && hub.attached_heads() == 0
                 && sub.park_refusal().is_none()
-                && hold != Some(ChildHold::Jobs)
+                && !matches!(hold, Some(ChildHold::Jobs | ChildHold::Limit))
             {
                 return ChildExit::Parked;
             }
@@ -5300,6 +5307,35 @@ impl HarnessTaskRunner {
                 }
             })
             .expect("a prompt always runs a turn");
+        // A park on a provider limit is not a failure: the same turn resumes on the fallback model
+        // or after the reset, and what the child says then is its answer.
+        let first = match first {
+            Err(HarnessError::LimitParked { said }) => {
+                publish(
+                    "running",
+                    &format!("{title} - parked on a provider limit, resumes on its own: {said}"),
+                    None,
+                );
+                let exit = serve_child_with(
+                    &mut sub,
+                    &sub_hub,
+                    &sub_id,
+                    &mut turns,
+                    Some(ChildHold::Limit),
+                );
+                match (exit, newest_answer(&sub)) {
+                    (ChildExit::Settled, Some(text)) => Ok(Reply {
+                        text,
+                        metrics: Vec::new(),
+                        rounds: 0,
+                        tool_calls: 0,
+                        truncated: false,
+                    }),
+                    _ => Err(HarnessError::LimitParked { said }),
+                }
+            }
+            other => other,
+        };
         let reply = match first {
             Ok(reply) => reply,
             Err(e) => {
