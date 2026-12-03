@@ -321,6 +321,14 @@ pub trait ExecBackend: Send + Sync {
         None
     }
 
+    /// A head asked for the OPERATOR's own run to stop (Esc on a `!` line), and this is the job it
+    /// named. Taking it clears it, so the run's own `bash` wait loop acts once: it owes the SIGINT,
+    /// the grace and the SIGKILL after the interrupt character has gone down the run's terminal.
+    /// `None` by default: a backend with no exec path holds no run of the operator's.
+    fn run_interrupt_requested(&self) -> Option<String> {
+        None
+    }
+
     /// The operator asked this turn to stop. Read, not taken: the turn takes the stop at its next
     /// boundary, after the blocked tool returns. `false` by default.
     fn interrupt_requested(&self) -> bool {
@@ -367,6 +375,9 @@ pub struct HostBackend {
     /// `None` when no request is pending. Wired by the daemon from the session's
     /// hub; the `bash` tool's wait loop reads it.
     promote: Arc<std::sync::Mutex<Option<String>>>,
+    /// A head asked for the operator's own run to stop, and this is the job it named. Wired by the
+    /// daemon from the session's hub like `promote`; the run's own `bash` wait loop takes it.
+    run_interrupt: Arc<std::sync::Mutex<Option<String>>>,
     /// Whether the operator asked the turn to stop, peeked from the session's hub.
     interrupt: InterruptProbe,
     /// `Some` only via [`HostBackend::executable`]. Shared, because the job table
@@ -404,6 +415,7 @@ impl HostBackend {
             writable: false,
             home,
             promote: Arc::new(std::sync::Mutex::new(None)),
+            run_interrupt: Arc::new(std::sync::Mutex::new(None)),
             interrupt: InterruptProbe::default(),
             processes: None,
             scratch: None,
@@ -453,6 +465,17 @@ impl HostBackend {
     /// built without it simply never sees a request.
     pub fn with_promote_channel(mut self, channel: Arc<std::sync::Mutex<Option<String>>>) -> Self {
         self.promote = channel;
+        self
+    }
+
+    /// Wire the shared "stop the operator's own run" channel from the session's hub: the job a
+    /// head's Esc named, taken by the run's own `bash` wait loop. Same shape as `promote`, for the
+    /// same reason: the loop is the one blocked inside the run, and it is the one that can wait.
+    pub fn with_run_interrupt_channel(
+        mut self,
+        channel: Arc<std::sync::Mutex<Option<String>>>,
+    ) -> Self {
+        self.run_interrupt = channel;
         self
     }
 
@@ -1243,6 +1266,13 @@ impl ExecBackend for HostBackend {
         // Take, not read: whoever acts on the request (the `bash` wait loop) clears
         // it, so a second pass does not promote the same command twice.
         self.promote
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    fn run_interrupt_requested(&self) -> Option<String> {
+        self.run_interrupt
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()

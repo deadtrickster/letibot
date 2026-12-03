@@ -292,6 +292,42 @@ impl Stdin {
             }
         }
     }
+
+    /// Ctrl+C on this run, from the daemon's side of its terminal: the interrupt character (`^C`,
+    /// 0x03) written to the master, which the line discipline turns into SIGINT to the terminal's
+    /// foreground process group. It is what the person at a keyboard would have pressed, and the one
+    /// way to reach a process this daemon cannot signal itself - every process in a `! sudo` is
+    /// root's. `Ok(true)`: it went down a terminal. `Ok(false)`: this run's input is a pipe, which
+    /// carries no signal, so the caller's SIGINT to the cgroup is the whole of it. `Err`: there is
+    /// no input, or it is closed - the run is ending some other way.
+    pub fn interrupt(&self) -> Result<bool, String> {
+        let Some(inner) = self.inner.as_ref() else {
+            return Err(
+                "this command's stdin is /dev/null — there is no terminal to interrupt. Only your \
+                 own `!` line has one."
+                    .into(),
+            );
+        };
+        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(input) = guard.input.as_mut() else {
+            return Err("this command's input is already closed".to_string());
+        };
+        let written = match input {
+            Input::Pipe(_) => return Ok(false),
+            Input::Terminal { master, .. } => {
+                master.write_all(&[0x03]).and_then(|_| master.flush())
+            }
+        };
+        match written {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                // The far end is gone, as in `send_line`: forget the handle rather than leave one
+                // that can only fail again with the same sentence.
+                guard.input = None;
+                Err(format!("the command is no longer reading its stdin: {e}"))
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Stdin {

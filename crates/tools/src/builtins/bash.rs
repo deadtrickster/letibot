@@ -1502,13 +1502,28 @@ enum OnStop {
 enum Stopped {
     Killed(Result<crate::exec::Reaping, crate::exec::ExecError>),
     Left(ScopeKind),
+    /// The OPERATOR stopped their own `!` run (Esc at a head): how it ended after the interrupt,
+    /// and the SIGKILL when the grace was needed - `Err` being a kill that did not complete.
+    Operator {
+        state: JobState,
+        kill: Option<Result<crate::exec::Reaping, crate::exec::ExecError>>,
+    },
 }
 
 /// Who a stop's kill is recorded as, in [`JobState::Killed`].
 pub const INTERRUPT_KILL: &str = "the operator's interrupt";
 
+/// Who the SIGKILL after the OPERATOR's own stop of their `!` run is recorded as, in
+/// [`JobState::Killed`]: the same person and a different act, so the row can say which.
+pub const OPERATOR_INTERRUPT_KILL: &str = "the operator's Esc";
+
 /// Between SIGTERM and the cgroup kill: opencode's grace, long enough for a program to flush.
 const STOP_GRACE: Duration = Duration::from_secs(3);
+
+/// Between the SIGINT of an operator's own stop and the SIGKILL. Shorter than a turn's
+/// [`STOP_GRACE`]: the person is at the head asking for the run to end, and nothing is flushed
+/// that they asked to keep.
+const OPERATOR_GRACE: Duration = Duration::from_secs(2);
 
 /// SIGTERM to the run's processes, [`STOP_GRACE`] for them to go, then the `job_kill` path, which
 /// SIGKILLs whatever is left in the cgroup and records the reaping.
@@ -1530,6 +1545,44 @@ fn stop_run(
     host.kill_job_as(id, INTERRUPT_KILL)
 }
 
+/// The rest of Ctrl+C on the operator's own run, when a head asked for it
+/// ([`ExecBackend::run_interrupt_requested`]): the interrupt character has already gone down the
+/// run's terminal from the thread that read the frame, which is the half that reaches a `! sudo`'s
+/// root processes. This is the other half - SIGINT to whatever is in the cgroup, [`OPERATOR_GRACE`]
+/// for it to go, and the SIGKILL - and the record of how the run ended, for the row. `None` when
+/// nobody asked, or when the ask named another job: one that is gone, and nobody's to take.
+fn operator_stop(
+    ctx: &InvokeCtx<'_>,
+    host: &dyn ProcessHost,
+    id: &crate::exec::JobId,
+) -> Option<Stopped> {
+    ctx.backend
+        .run_interrupt_requested()
+        .filter(|job| job == &id.0)?;
+    for pid in host.job_pids(id).unwrap_or_default() {
+        // SAFETY: a pid read from this job's own cgroup a moment ago; the cgroup holds only the
+        // run's processes, never this daemon or its ancestors. A pid this user cannot signal - a
+        // `sudo`'s - refuses and the terminal's character is what reaches it.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGINT);
+        }
+    }
+    let _ = host.wait_job(id, OPERATOR_GRACE);
+    let ended = host.job(id).map(|v| v.state).unwrap_or(JobState::Dead);
+    if ended.is_running() {
+        let kill = host.kill_job_as(id, OPERATOR_INTERRUPT_KILL);
+        let state = host.job(id).map(|v| v.state).unwrap_or(ended);
+        return Some(Stopped::Operator {
+            state,
+            kill: Some(kill),
+        });
+    }
+    Some(Stopped::Operator {
+        state: ended,
+        kill: None,
+    })
+}
+
 /// The result of a run the operator's stop reached: the output so far and what became of the run.
 fn interrupted(body: &str, label: &str, id: &crate::exec::JobId, st: &Stopped) -> Invocation {
     let what = match st {
@@ -1548,6 +1601,70 @@ fn interrupted(body: &str, label: &str, id: &crate::exec::JobId, st: &Stopped) -
              `job_kill` ends it.",
             scope.as_str()
         ),
+        // The operator's own stop of their own run, in the words the head's Esc stands for. The
+        // ending rides the reason too, because the reason is the line a folded card shows: the
+        // exit or the signal is on the row without unfolding the payload.
+        Stopped::Operator { state, kill } => {
+            let (ending, how) = match (state, kill) {
+                (JobState::Exited { code: 0 }, _) => {
+                    return Invocation::ok(format!(
+                        "{body}\n\n[your interrupt arrived as `{label}` finished: exit 0. Nothing was cut \
+                         short.]"
+                    ));
+                }
+                (JobState::Signalled { signal }, None) => (
+                    format!("ended on signal {signal}"),
+                    format!(
+                        "[interrupted] the operator stopped `{label}` — the interrupt character on its \
+                         terminal and SIGINT to its processes — and it ended on signal {signal}. The \
+                         output above is what it wrote before the stop."
+                    ),
+                ),
+                (JobState::Exited { code }, None) => (
+                    format!("exited {code} on the interrupt"),
+                    format!(
+                        "[interrupted] the operator stopped `{label}` — the interrupt character on its \
+                         terminal and SIGINT to its processes — and it exited {code} on it. The output \
+                         above is what it wrote before the stop."
+                    ),
+                ),
+                (_, Some(Ok(_))) => (
+                    format!("SIGKILLed after {}s", OPERATOR_GRACE.as_secs()),
+                    format!(
+                        "[interrupted] the operator stopped `{label}`: the interrupt character on its \
+                         terminal and SIGINT to its processes, then SIGKILL to its cgroup after {}s, \
+                         because it did not go on the interrupt alone. The output above is what it wrote \
+                         before the stop.",
+                        OPERATOR_GRACE.as_secs()
+                    ),
+                ),
+                (state, Some(Err(e))) => (
+                    state.word(),
+                    format!(
+                        "[interrupted] the operator stopped `{label}` and it was to be SIGKILLed after \
+                         {}s, but the kill did not complete: {e}. It is {} now; `job_kill` with \
+                         job=\"{id}\" tries again.",
+                        OPERATOR_GRACE.as_secs(),
+                        state.word()
+                    ),
+                ),
+                // Any other ending the host recorded between the interrupt and this read: said as
+                // the host's own word for it rather than guessed at.
+                (state, _) => (
+                    state.word(),
+                    format!(
+                        "[interrupted] the operator stopped `{label}` — the interrupt character on its \
+                         terminal and SIGINT to its processes — and the host records it as {}. The output \
+                         above is what it wrote before the stop.",
+                        state.word()
+                    ),
+                ),
+            };
+            return Invocation::failed(
+                format!("`{label}` was interrupted — {ending}"),
+                format!("{body}\n\n{how}"),
+            );
+        }
     };
     Invocation::failed(
         format!("`{label}` was interrupted"),
@@ -1626,6 +1743,12 @@ fn wait_with_progress(
                 Err(_) => Foreground::State(JobState::Running),
             };
         }
+        // The operator asked for THIS run to stop (Esc at a head). Checked every beat, and again
+        // where the wake arrives below: the request is recorded before the interrupt character is
+        // written, so a run that ended on that character wakes this loop to find it already here.
+        if let Some(st) = operator_stop(ctx, host, id) {
+            return Foreground::Interrupted(st);
+        }
         // A queued stop, checked each beat so the run ends within one tick of it.
         if let Some(on) = on_stop
             && ctx.backend.interrupt_requested()
@@ -1654,7 +1777,14 @@ fn wait_with_progress(
         }
         let tick = left.map_or(step, |l| step.min(l));
         match host.wait_job(id, tick) {
-            Ok(Waited::Happened { state: Some(s), .. }) => return Foreground::State(s),
+            Ok(Waited::Happened { state: Some(s), .. }) => {
+                // Before the state is read as the run's own answer: the operator's stop may be what
+                // ended it, and its SIGINT is older than this wake.
+                if let Some(st) = operator_stop(ctx, host, id) {
+                    return Foreground::Interrupted(st);
+                }
+                return Foreground::State(s);
+            }
             Ok(_) => {}
             Err(_) => break,
         }
