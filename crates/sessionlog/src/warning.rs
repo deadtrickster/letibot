@@ -102,6 +102,15 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // head keeps it as the state behind the progress line, so one compaction leaves one row;
     // a head that does not know the code draws the sentence, as it did before.
     ("compacting", Class::Routine, Action::Nothing),
+    // A fold whose own estimate said its base fitted and whose measurement said otherwise, with the
+    // items the base spends the room on named. Its own code because that comparison is news the
+    // `auto_compact` escalation does not carry, and because the next rung is chosen for it already -
+    // the operator's move is needed only if it repeats. Said once per fold.
+    (
+        "compaction_estimate_missed",
+        Class::Failure,
+        Action::Do("lower the tail share, or raise the window"),
+    ),
     // A compaction asked for mid-turn, waiting for that turn to end. State behind the status row.
     ("compaction_pending", Class::Routine, Action::Nothing),
     // The built-in embedding model is being fetched for the first time; said once at start.
@@ -1935,15 +1944,17 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_113_routine_16_refused_and_125_failures() {
+    fn the_table_is_113_routine_16_refused_and_126_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 254, "the table's size");
+        assert_eq!(TABLE.len(), 255, "the table's size");
         // 113: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 113, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 125, and 113 + 16 + 125 is the 254 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 125);
+        // 126, and 113 + 16 + 126 is the 255 above: every row sits in exactly one register.
+        // `compaction_estimate_missed` is the newest: a fold's estimate contradicting the count
+        // the provider made of its base, which is a failure of the fold's own arithmetic.
+        assert_eq!(count(Class::Failure), 126);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

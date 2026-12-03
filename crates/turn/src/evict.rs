@@ -25,6 +25,10 @@ pub enum Why {
     /// A finished call whose printed output the record does not need: the call, its outcome and
     /// its arguments stay, so every path and command it named is still in the span.
     Finished,
+    /// The body is larger than the room the new base has: keeping it verbatim would put the
+    /// request over the window, and dropping it would lose the call the session is inside. So it
+    /// stands as a stub and `recall` reads it back - see [`shrink`].
+    TooLarge,
 }
 
 impl Why {
@@ -34,6 +38,7 @@ impl Why {
             Why::Superseded { .. } => 0,
             Why::Settled { .. } => 1,
             Why::Finished => 2,
+            Why::TooLarge => 3,
         }
     }
 
@@ -45,6 +50,11 @@ impl Why {
                 format!("its subagent `{child}` had answered, and its transcript is that session")
             }
             Why::Finished => "a finished call, whose arguments keep what the record needs".into(),
+            Why::TooLarge => {
+                "a body too large for the room the new base had, kept out of it rather than the \
+                 call being dropped"
+                    .into()
+            }
         }
     }
 }
@@ -333,30 +343,7 @@ pub fn reduce(items: &[TranscriptItem], rows: &[String], store: &dyn BodyStore) 
         };
         let stub = stub_of(name, &call.arguments, outcome, payload.len(), &id, &why);
         let gone = payload.len().saturating_sub(stub.len());
-        out[at] = match item.clone() {
-            TranscriptItem::ToolResult {
-                call_id,
-                name,
-                outcome,
-                edits,
-                origin,
-                media,
-                ran_ms,
-                decision,
-                ..
-            } => TranscriptItem::ToolResult {
-                call_id,
-                name,
-                outcome,
-                payload: stub,
-                edits,
-                origin,
-                media,
-                ran_ms,
-                decision,
-            },
-            other => other,
-        };
+        out[at] = body_stubbed(item, stub).unwrap_or_else(|| item.clone());
         units.push((
             at,
             Unit {
@@ -376,6 +363,127 @@ pub fn reduce(items: &[TranscriptItem], rows: &[String], store: &dyn BodyStore) 
         items: out,
         units: units.into_iter().map(|(_, u)| u).collect(),
     }
+}
+
+/// The kept span with its largest bodies replaced by one-line stubs until `cost` sums to no more
+/// than `target` - the last cut a fold makes before it drops its verbatim part entirely, and the
+/// one that keeps the item the session is inside.
+///
+/// `cost` answers what each item costs in the caller's own count - the ledger's row, for the
+/// harness - and `recount` answers it again for one item once `stub` stands in for its body, so a
+/// base is judged by the vocabulary that will send it rather than by an arithmetic assumption. A
+/// body goes to `store` BEFORE the stub is written: a unit whose body cannot be got back is not cut,
+/// and `keep` refusing one item leaves the next largest to try.
+pub fn shrink(
+    items: &[TranscriptItem],
+    cost: &[u64],
+    target: u64,
+    recount: &dyn Fn(usize, &str) -> u64,
+    store: &dyn BodyStore,
+) -> Eviction {
+    let calls = calls_of(items);
+    let mut out = items.to_vec();
+    let mut cost: Vec<u64> = cost.to_vec();
+    // A body already offered once, and refused by the store or by the arithmetic.
+    let mut spent = vec![false; out.len()];
+    let mut units: Vec<Unit> = Vec::new();
+    loop {
+        if cost.iter().sum::<u64>() <= target {
+            break;
+        }
+        // The largest body still standing, by its bytes: the order the excess is spent in, so the
+        // fewest items are cut for the most room.
+        let pick = (0..out.len())
+            .filter(|&at| !spent[at])
+            .filter(|&at| {
+                matches!(&out[at], TranscriptItem::ToolResult { payload, .. }
+                    if payload.len() >= BODY_FLOOR)
+            })
+            .max_by_key(|&at| match &out[at] {
+                TranscriptItem::ToolResult { payload, .. } => payload.len(),
+                _ => 0,
+            });
+        let Some(at) = pick else {
+            break;
+        };
+        spent[at] = true;
+        let item = out[at].clone();
+        let TranscriptItem::ToolResult {
+            call_id,
+            name,
+            outcome,
+            payload,
+            ..
+        } = &item
+        else {
+            continue;
+        };
+        // A result whose call is in the span, and whose body the store will take: the id the stub
+        // prints is the store's answer, so a body nobody can read back is never cut.
+        let Some(call) = calls.get(call_id) else {
+            continue;
+        };
+        let Some(id) = store.keep(name, payload.as_bytes()) else {
+            continue;
+        };
+        let stub = stub_of(
+            name,
+            &call.arguments,
+            outcome,
+            payload.len(),
+            &id,
+            &Why::TooLarge,
+        );
+        let was = cost[at];
+        let now = recount(at, &stub);
+        // A stub that costs what the body did frees nothing: the body stays.
+        if now >= was {
+            continue;
+        }
+        cost[at] = now;
+        let gone = payload.len().saturating_sub(stub.len());
+        units.push(Unit {
+            id,
+            call_id: call_id.clone(),
+            tool: name.clone(),
+            named: Subject::of(&call.name, &call.arguments).named(None),
+            why: Why::TooLarge,
+            gone,
+            bytes: payload.len(),
+        });
+        out[at] = body_stubbed(&item, stub).unwrap_or(item);
+    }
+    Eviction { items: out, units }
+}
+
+/// The same item with `stub` standing where its body was, or `None` for an item that has no body.
+/// One spelling: `reduce` and `shrink` must leave a row a reader cannot tell apart.
+fn body_stubbed(item: &TranscriptItem, stub: String) -> Option<TranscriptItem> {
+    let TranscriptItem::ToolResult {
+        call_id,
+        name,
+        outcome,
+        edits,
+        origin,
+        media,
+        ran_ms,
+        decision,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    Some(TranscriptItem::ToolResult {
+        call_id: call_id.clone(),
+        name: name.clone(),
+        outcome: outcome.clone(),
+        payload: stub,
+        edits: edits.clone(),
+        origin: origin.clone(),
+        media: media.clone(),
+        ran_ms: *ran_ms,
+        decision: decision.clone(),
+    })
 }
 
 /// One call in the span: where it is, what tool, and the arguments that carry its identity AND its

@@ -2,6 +2,7 @@
 //! results and resubmit - with the retry ladder, outage and fallback handling
 //! around it, and the restart restore that starts a turn nobody typed for.
 use super::*;
+use crate::harness::error::Worktree;
 use letibot_plugin::notice::Facts;
 use letibot_tokencore::store::{Watch, WatchGuard, watch_busy_waits};
 use std::sync::Mutex;
@@ -2208,14 +2209,19 @@ impl Harness {
                 } else {
                     String::new()
                 };
+                // Read ONCE, here, and carried into both the warning and the failure: the sentence
+                // about committed work is git's answer at the moment of the wall, not this daemon's
+                // claim about the turn. A wall reached with 28 files uncommitted has been reported
+                // as *everything so far is committed*.
+                let work = Worktree::of(std::path::Path::new(&self.cfg.workspace));
                 self.hub.warn(
                     "context_wall",
                     format!(
                         "stopping this turn after {round} round(s): {r} of {w} \
                              {unit} are resident and the next round needs {h} free{also}. \
-                             Everything so far is committed, and the session compacts \
-                             before the next turn — this is the wall, not a failure of \
-                             the work."
+                             {} The session compacts before the next turn — this is the wall, \
+                             not a failure of the work.",
+                        work.said()
                     ),
                 );
                 // And it names the session, for the reason the `compacting:` line does: one log file that every
@@ -2232,6 +2238,7 @@ impl Harness {
                     window: w,
                     unit,
                     ledger: (resident, window),
+                    work,
                 });
             }
         }
@@ -3155,15 +3162,16 @@ impl Harness {
                     } else {
                         ""
                     };
+                    let work = Worktree::of(std::path::Path::new(&self.cfg.workspace));
                     self.hub.warn(
                         "context_wall",
                         format!(
                             "stopping this turn after {round} round(s): the PROVIDER \
                              refused the prompt for length. This box counts {r} \
                              of {w} {unit} resident with {h} reserved for the next \
-                             round.{theirs}{no_window} Everything already produced is \
-                             committed, and the session compacts before the next turn \
-                             — this is the wall, not a failure of the work.",
+                             round.{theirs}{no_window} {} The session compacts before the next \
+                             turn — this is the wall, not a failure of the work.",
+                            work.said()
                         ),
                     );
                     eprintln!(
@@ -3178,6 +3186,7 @@ impl Harness {
                         window: w,
                         unit,
                         ledger: (resident, window),
+                        work,
                     });
                 }
                 // The whole account of the failure, not just the last call of it: the ladder knows how many times

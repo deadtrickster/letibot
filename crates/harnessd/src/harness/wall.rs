@@ -66,6 +66,51 @@ pub struct ForkReport {
     /// warning carries, so the sentence a head draws and the row this report becomes cannot disagree.
     /// `None` for a fork that is not a compaction, where a reason would be a claim nobody made.
     pub tail_why: Option<letibot_sessionlog::event::CompactionTail>,
+    /// What the fold was judged by before it was declared, and what it had to cut to get there -
+    /// `None` for a fork that is not a compaction, and for a base small enough that the question
+    /// never came up.
+    pub judged: Option<Judged>,
+}
+
+/// The base a fold was judged by, in LEDGER tokens: the prefix (system, tools, standing notes), the
+/// record the summary turn wrote and the items kept verbatim, against what the next turn needs.
+/// The arithmetic the wall itself uses ([`super::fold_leaves_room`]), so a fold is judged by the
+/// request it produces and not by what it removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Judged {
+    /// prefix + record + the kept items, as the ledger counts them.
+    pub base: u64,
+    /// `window - headroom`: what the base has to be under.
+    pub target: u64,
+    /// What the fold cut from its own tail to get there.
+    pub cut: Cut,
+}
+
+impl Judged {
+    /// Whether the base the fold leaves fits the room it leaves it in.
+    pub fn fits(&self) -> bool {
+        self.base <= self.target
+    }
+}
+
+/// What a fold cut from its own tail to make the request fit, in LEDGER tokens: the bodies of the
+/// largest kept tool results, replaced by one-line stubs the base's own map names, and - as a last
+/// resort - the verbatim tail itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Cut {
+    /// Kept bodies that stand as stubs now.
+    pub bodies: usize,
+    /// Ledger tokens those stubs freed.
+    pub freed: u64,
+    /// The verbatim tail was dropped entirely: nothing of the recent past is carried.
+    pub tail_dropped: bool,
+}
+
+impl Cut {
+    /// Nothing was cut: the fold's own plan fitted.
+    pub fn nothing(&self) -> bool {
+        self.bodies == 0 && !self.tail_dropped
+    }
 }
 
 /// What a compaction left behind: the fork's numbers and the summary turn's. Two reports because two things
@@ -336,6 +381,76 @@ pub fn reseated_for_the_model(summarise: bool, r: &ReseatReport) -> String {
     said
 }
 
+/// What a base's item is called in a sentence about where the room went: the call and the words it
+/// was asked in, the reply's first line, or the row's kind. Clipped, because a name in a warning is
+/// an index entry and not the body.
+fn kept_label(items: &[TranscriptItem], item: &TranscriptItem) -> String {
+    match item {
+        TranscriptItem::ToolResult {
+            call_id,
+            name,
+            payload,
+            ..
+        } => {
+            // The call's own arguments are what makes a `bash` result recognisable; a result whose
+            // call is not in this base (a fork's row) is named by what it printed.
+            let args = items
+                .iter()
+                .find_map(|i| match i {
+                    TranscriptItem::Assistant { tool_calls, .. } => {
+                        tool_calls.iter().find(|c| &c.id == call_id)
+                    }
+                    _ => None,
+                })
+                .map(|c| c.arguments.as_str());
+            let about = match args.and_then(|a| serde_json::from_str::<serde_json::Value>(a).ok()) {
+                Some(v) => v
+                    .get("command")
+                    .or_else(|| v.get("path"))
+                    .and_then(|s| s.as_str())
+                    .map(str::to_string),
+                None => None,
+            };
+            let what =
+                about.unwrap_or_else(|| payload.lines().next().unwrap_or_default().to_string());
+            format!("`{name}` {}", clip_line(&what))
+        }
+        TranscriptItem::Assistant { text, .. } if !text.trim().is_empty() => {
+            format!("a reply: {}", clip_line(text))
+        }
+        TranscriptItem::Assistant { .. } => "a reply with no words".into(),
+        TranscriptItem::Reasoning { .. } => "a thinking row".into(),
+        TranscriptItem::User { parts, .. } => {
+            let text = parts
+                .iter()
+                .filter_map(|p| match p {
+                    letibot_transcript::UserPart::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("a prompt: {}", clip_line(&text))
+        }
+        TranscriptItem::System { .. } => "the record".into(),
+        TranscriptItem::Notice { kind, .. } => format!("a notice ({kind:?})"),
+        other => format!("a {}", letibot_tokencore::store::item_kind(other)),
+    }
+}
+
+/// One line's worth of a text, for a name inside a sentence.
+fn clip_line(text: &str) -> String {
+    const CLIP: usize = 60;
+    let one = text.lines().next().unwrap_or_default().trim();
+    match one.char_indices().nth(CLIP) {
+        Some((at, _)) => format!("{}…", &one[..at]),
+        None => one.to_string(),
+    }
+}
+
+/// How many of a base's items a warning names. Three is what a sentence can carry and what an
+/// operator can act on: a base whose room is in five places is a base with a policy problem.
+pub(crate) const WALL_KEPT_NAMED: usize = 3;
+
 impl Harness {
     /// The rows appended since the prompt the last round SENT was measured: the tool results already
     /// in hand, which the round about to run will carry, and which no count has yet judged. Zero
@@ -349,6 +464,30 @@ impl Harness {
             .filter(|a| a.transcript == self.session.transcript_id)
             .map(|a| len.saturating_sub(a.ledger))
             .unwrap_or(0)
+    }
+
+    /// The `n` items the session's base carries most of, in the units the window is shown in - the
+    /// record and the kept tail, which is everything past the prefix.
+    ///
+    /// A tool result is named by the call that asked for it and the words it was asked in, because
+    /// *a bash result of 14,000 tokens* says nothing a reader can act on. A row whose call is not in
+    /// the base (a fork's record) is named by its kind.
+    pub(crate) fn biggest_kept(&self, n: usize) -> Vec<crate::wall::Kept> {
+        let mut out: Vec<(String, u64)> = Vec::new();
+        for (at, item) in self.session.items.iter().enumerate() {
+            let Some(tokens) = self.session.ledger.item_tokens(at).map(|t| t.len() as u64) else {
+                continue;
+            };
+            out.push((
+                kept_label(&self.session.items, item),
+                self.cfg.shown_tokens(tokens),
+            ));
+        }
+        out.sort_by_key(|a| std::cmp::Reverse(a.1));
+        out.truncate(n);
+        out.into_iter()
+            .map(|(what, tokens)| crate::wall::Kept { what, tokens })
+            .collect()
     }
 
     /// What the base a fold just opened costs the FIRST request after it: the record and the tail it
@@ -731,17 +870,32 @@ impl Harness {
                 fold,
                 next,
                 before,
+                estimate,
                 measured,
-            } => (
-                "auto_compact",
-                format!(
-                    "measured: the {} fold of {before} left {measured} of {window} {unit}, \
-                     still within {headroom} of the window — the next compaction is the {} \
-                     fold, which keeps less verbatim.",
-                    fold.name(),
-                    next.name()
-                ),
-            ),
+                kept,
+            } => {
+                // A fold that said it fit and did not is its OWN fault and its own row: the next
+                // rung is already chosen, but what the operator needs is that the estimate was
+                // wrong and what the base spent the room on. Said once - `measured` moves the state
+                // to `Escalating`, and the arm above never fires twice for one fold.
+                if estimate + headroom < window {
+                    (
+                        "compaction_estimate_missed",
+                        estimate_missed(fold, estimate, measured, window, headroom, &kept),
+                    )
+                } else {
+                    (
+                        "auto_compact",
+                        format!(
+                            "measured: the {} fold of {before} left {measured} of {window} {unit}, \
+                             still within {headroom} of the window — the next compaction is the {} \
+                             fold, which keeps less verbatim.",
+                            fold.name(),
+                            next.name()
+                        ),
+                    )
+                }
+            }
             Change::Stuck { before, measured } => {
                 self.persist_stuck();
                 (
@@ -869,11 +1023,22 @@ impl Harness {
         self.compacting = false;
         if out.is_err() {
             self.folded = false;
+            // A fold that did not land evicted nothing: its map would be a list of bodies the
+            // conversation still holds, and the next fork would write it under a record as if they
+            // were gone.
+            self.recall_map.clear();
         }
         if out.is_ok() {
             let base = self.measure_resident();
             let transcript = self.session.transcript_id.clone();
-            if self.cfg.wall.folded(fold, &transcript, before, base.tokens) {
+            // What the new base carries most of, in the units the wall is judged in: the answer to
+            // *where did the room go* for the warning that says the estimate was wrong.
+            let kept = self.biggest_kept(WALL_KEPT_NAMED);
+            if self
+                .cfg
+                .wall
+                .folded(fold, &transcript, before, base.tokens, kept)
+            {
                 // It was stuck; the row says so until it is told otherwise.
                 self.persist_stuck();
             }
@@ -1331,7 +1496,10 @@ impl Harness {
                 },
             )
         }));
-        self.recall_map = units.to_vec();
+        // Appended, not assigned: one fold's base carries two maps - what the summary turn was not
+        // shown, and the bodies the fold itself had to cut to fit - and the second was erasing the
+        // first, which is a map that stops accounting for what is missing.
+        self.recall_map.extend_from_slice(units);
     }
 
     /// The rows still owed, as text: what an eviction may not take a body from.
@@ -1636,29 +1804,116 @@ impl Harness {
                         summary_cost_micros: None,
                     });
                 }
-                let answerer = Self::answerer(&self.provider, &self.prefix);
                 let mut ladder = letibot_http::retry::Ladder::new(
                     letibot_http::retry::Policy::new(self.cfg.http_retries),
                 );
                 // The smaller-tail fold halved the allowance above; the rest of the plan is the same.
-                let mut tail: Vec<TranscriptItem> = match tail_plan.from() {
+                //
+                // Where the tail starts, kept apart from the items themselves: every judgement
+                // below compares the base's own count, and the plan is what moved by then.
+                let tail_from: Option<usize> = tail_plan.from().map(|from| {
                     // A WHOLE-exchange tail may take in an old exchange that is about the plan; a
                     // split one already starts inside the newest exchange, and its `dropped` count
                     // is what the fork discloses, so nothing is moved there.
-                    Some(from) => {
-                        let allowance = tail_allowance.expect("a plan was made under an allowance");
-                        let from = match (&relevant, &tail_plan) {
-                            (Some(scores), TailPlan::Whole { .. }) => {
-                                crate::compaction_relevance::keep(
-                                    &items, &per_item, from, allowance, scores,
-                                )
-                            }
-                            _ => from,
-                        };
-                        items[from..].to_vec()
+                    match (&relevant, &tail_plan) {
+                        (Some(scores), TailPlan::Whole { .. }) => {
+                            let allowance =
+                                tail_allowance.expect("a plan was made under an allowance");
+                            crate::compaction_relevance::keep(
+                                &items, &per_item, from, allowance, scores,
+                            )
+                        }
+                        _ => from,
                     }
-                    None => Vec::new(),
-                };
+                });
+                // The kept items' own ledger rows are read off the history as it stands BEFORE the
+                // summary turn: the turn appends to this session, and an index taken after it would
+                // name rows the tail does not hold.
+                let mut tail: Vec<TranscriptItem> = tail_from
+                    .map(|from| items[from..].to_vec())
+                    .unwrap_or_default();
+                // The same items' own ledger rows: what each of them costs the request that carries
+                // it, which is the only arithmetic a fold may be judged on.
+                let mut kept: Vec<u64> = tail_from
+                    .map(|from| per_item[from..].to_vec())
+                    .unwrap_or_default();
+                // An item too large to keep verbatim is never kept at its own size AND never
+                // dropped: a body bigger than the whole allowance is the tool result the turn is
+                // inside, and `plan_tail` can only refuse it (`None`) or leave it out of a split
+                // tail. The newest exchange is taken from its boundary instead, and the largest
+                // bodies in it stand as one-line stubs the record's map names, `recall` reads them
+                // back. Nothing here is silent: the stub says its size and the row says the cut.
+                let mut cut = Cut::default();
+                if let Some(allowance) = tail_allowance {
+                    let start = items
+                        .iter()
+                        .rposition(|i| {
+                            matches!(
+                                i,
+                                TranscriptItem::User { .. } | TranscriptItem::Notice { .. }
+                            )
+                        })
+                        .unwrap_or(0);
+                    let huge = per_item
+                        .get(start..)
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|t| *t > allowance);
+                    if huge {
+                        let start = letibot_turn::whole_calls_from(&items, start);
+                        let was = per_item[start..].to_vec();
+                        let kept_items = items[start..].to_vec();
+                        let (evicted, new_kept) = {
+                            let vocab = self.engine.vocab();
+                            let store = &*self.runtime.spiller.store;
+                            let recount = |at: usize, stub: &str| -> u64 {
+                                let body = match &kept_items[at] {
+                                    TranscriptItem::ToolResult { payload, .. } => payload.as_str(),
+                                    _ => "",
+                                };
+                                was[at]
+                                    .saturating_sub(counted(vocab, body))
+                                    .saturating_add(counted(vocab, stub))
+                            };
+                            let evicted = letibot_turn::evict::shrink(
+                                &kept_items,
+                                &was,
+                                allowance,
+                                &recount,
+                                &Spilled(store),
+                            );
+                            let new_kept: Vec<u64> = (0..kept_items.len())
+                                .map(|at| match (&kept_items[at], &evicted.items[at]) {
+                                    (
+                                        TranscriptItem::ToolResult { payload: old, .. },
+                                        TranscriptItem::ToolResult { payload: new, .. },
+                                    ) if old != new => recount(at, new),
+                                    _ => was[at],
+                                })
+                                .collect();
+                            (evicted, new_kept)
+                        };
+                        cut.bodies = evicted.units.len();
+                        cut.freed = was.iter().sum::<u64>() - new_kept.iter().sum::<u64>();
+                        self.note_evicted(&evicted.units);
+                        tail = evicted.items;
+                        kept = new_kept;
+                        tail_plan = TailPlan::Whole {
+                            from: start,
+                            tokens: kept.iter().sum(),
+                            exchanges: items[start..]
+                                .iter()
+                                .filter(|i| {
+                                    matches!(
+                                        i,
+                                        TranscriptItem::User { .. } | TranscriptItem::Notice { .. }
+                                    )
+                                })
+                                .count()
+                                .max(1),
+                        };
+                    }
+                }
                 // What this record is asked for: a size, and the facts the tail already carries, so a
                 // record is not sent back for something the new base holds verbatim. `resident` is the same
                 // `prefix + items` the overrun arithmetic compared against the window a few lines up.
@@ -1684,6 +1939,9 @@ impl Harness {
                 };
                 let mark = self.session.items.len();
                 let witness = self.session.witness().cloned();
+                // Built here, not before the tail: the answerer holds the provider and the prompt,
+                // and a body cut before the summary turn needs the harness mutably.
+                let answerer = Self::answerer(&self.provider, &self.prefix);
                 let ran = Self::run_summary_turn(
                     &mut self.engine,
                     &mut self.session,
@@ -1706,9 +1964,14 @@ impl Harness {
                         outcome.tool_calls
                     )));
                 }
-                // The record may run past the room its cap reserved for it. A tail that then leaves the new
-                // base no room for a turn is planned again under what the record really took - smaller, never
-                // larger - and dropped, said, when that is nothing: base plus a turn never reaches the window.
+                // The record may run past the room its cap reserved for it, and the fold is judged
+                // on the request it PRODUCES rather than on what it removed: the prefix (system,
+                // tools, standing notes), the record's own row and every kept item's ledger row,
+                // against the window less the reserve every other fold decision uses. A fold that
+                // does not fit is not declared until it has cut what it can.
+                //
+                // The judgement is in LEDGER tokens, which is what `per_item` and the ledger hold;
+                // `window` is `planning_window`, the same window converted the same way.
                 let record: u64 = (mark..self.session.items.len())
                     .filter(|&i| matches!(self.session.items[i], TranscriptItem::Assistant { .. }))
                     .map(|i| {
@@ -1719,27 +1982,93 @@ impl Harness {
                             .unwrap_or(0)
                     })
                     .sum();
-                let base_plus_turn = prefix_tokens
+                let target = window.saturating_sub(headroom);
+                let mut base = prefix_tokens
                     .saturating_add(record)
-                    .saturating_add(tail_plan.tokens())
-                    .saturating_add(headroom);
-                if base_plus_turn > window {
-                    let left = window
-                        .saturating_sub(prefix_tokens)
-                        .saturating_sub(record)
-                        .saturating_sub(headroom);
-                    tail_plan = plan_tail(&items, &per_item, left);
-                    tail = tail_plan
-                        .from()
-                        .map(|from| items[from..].to_vec())
-                        .unwrap_or_default();
-                    if tail_plan.from().is_none() {
-                        no_tail = Some("window_too_small");
+                    .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                    .saturating_add(kept.iter().sum::<u64>());
+                if base > target {
+                    // Rung one: a smaller share of the history verbatim, planned under what the
+                    // record really took. A plan that carries nothing is not taken here - the
+                    // bodies below are the better cut, because they keep the exchange.
+                    let left = target.saturating_sub(prefix_tokens).saturating_sub(record);
+                    let smaller = plan_tail(&items, &per_item, left);
+                    if let Some(from) = smaller.from() {
+                        tail = items[from..].to_vec();
+                        kept = per_item[from..].to_vec();
+                        tail_plan = smaller;
+                        base = prefix_tokens
+                            .saturating_add(record)
+                            .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                            .saturating_add(kept.iter().sum::<u64>());
                     }
                 }
+                if base > target && !tail.is_empty() {
+                    // Rung two: the largest kept bodies stand as one-line stubs the map under the
+                    // record names, `recall` reads them back. The item stays - the call, its
+                    // outcome and the words it was asked in - so a session is never left outside
+                    // the exchange it was inside just because one result was big.
+                    let tail_budget = target.saturating_sub(prefix_tokens).saturating_sub(record);
+                    let was = kept.clone();
+                    let (evicted, new_kept) = {
+                        let vocab = self.engine.vocab();
+                        let store = &*self.runtime.spiller.store;
+                        // One item's cost with `stub` standing where its body was: the row it has
+                        // now, less the body it carried and plus the stub, both counted with this
+                        // session's own vocabulary - the count the new base will be ledged at.
+                        let recount = |at: usize, stub: &str| -> u64 {
+                            let body = match &tail[at] {
+                                TranscriptItem::ToolResult { payload, .. } => payload.as_str(),
+                                _ => "",
+                            };
+                            was[at]
+                                .saturating_sub(counted(vocab, body))
+                                .saturating_add(counted(vocab, stub))
+                        };
+                        let evicted = letibot_turn::evict::shrink(
+                            &tail,
+                            &was,
+                            tail_budget,
+                            &recount,
+                            &Spilled(store),
+                        );
+                        let new_kept: Vec<u64> = (0..tail.len())
+                            .map(|at| match (&tail[at], &evicted.items[at]) {
+                                (
+                                    TranscriptItem::ToolResult { payload: old, .. },
+                                    TranscriptItem::ToolResult { payload: new, .. },
+                                ) if old != new => recount(at, new),
+                                _ => was[at],
+                            })
+                            .collect();
+                        (evicted, new_kept)
+                    };
+                    cut.bodies += evicted.units.len();
+                    cut.freed += was.iter().sum::<u64>() - new_kept.iter().sum::<u64>();
+                    self.note_evicted(&evicted.units);
+                    tail = evicted.items;
+                    kept = new_kept;
+                    base = prefix_tokens
+                        .saturating_add(record)
+                        .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                        .saturating_add(kept.iter().sum::<u64>());
+                }
+                if base > target && !tail.is_empty() {
+                    // Rung three: nothing verbatim. The recent past is not carried at all, and the
+                    // base says why - a fold that cannot fit with a tail still has to open a base.
+                    cut.tail_dropped = true;
+                    tail.clear();
+                    kept.clear();
+                    tail_plan = TailPlan::None;
+                    no_tail = Some("window_too_small");
+                    base = prefix_tokens
+                        .saturating_add(record)
+                        .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map));
+                }
+                let judged = Judged { base, target, cut };
                 // The fork's tail: the same plan the record was measured against - and after an overshoot, the
                 // one planned under the record's real size, by which the fidelity line may over-count.
-                let fork = self.fork_to_summary(
+                let mut fork = self.fork_to_summary(
                     &outcome,
                     reseat.as_ref().map(|(p, _)| p),
                     reseat.as_ref().map(|(_, id)| id.as_str()),
@@ -1749,6 +2078,13 @@ impl Harness {
                         items: &tail,
                     },
                 )?;
+                // The base as the LEDGER counts it, which is the number the estimate in the row is
+                // built on: the decision above was made on the arithmetic, and this is what the
+                // arithmetic produced. One value, so the row and the wall cannot disagree.
+                fork.judged = Some(Judged {
+                    base: self.session.ledger.len() as u64,
+                    ..judged
+                });
                 let (gained, lost) = self.adopt_reseat(reseat);
                 Ok(CompactReport {
                     fork,
@@ -2276,6 +2612,9 @@ impl Harness {
             tail_dropped: tail_split.map(|s| s.dropped),
             tail_turns,
             tail_because: tail.because.to_string(),
+            // Set by the fold that judged it - `compact_inner`, where the record's real size is
+            // known; a prune, a re-seat and a re-ingest inherit the request whole and judge nothing.
+            judged: None,
         })
     }
 
@@ -2569,10 +2908,79 @@ pub(crate) fn fold_split_with_room(
         })
 }
 
+/// What a piece of text costs, in the ledger's own count: this session's vocabulary, with the
+/// four-bytes-a-token rule only as the fallback a tokeniser that refused leaves. One spelling,
+/// because a judgement made in one count and a row printed in another is how a fold lies.
+pub(crate) fn counted(vocab: &letibot_tokencore::Vocab, text: &str) -> u64 {
+    match vocab.tokenize_text(text) {
+        Ok(ids) => ids.len() as u64,
+        Err(_) => (text.chars().count() as u64).div_ceil(letibot_turn::CHARS_PER_TOKEN),
+    }
+}
+
+/// What the map under a record costs, in the ledger's count: one line per unit whose body the base
+/// does not hold, at the vocabulary that will send it. Zero when nothing was evicted, because a map
+/// with no lines under its heading reads as a loss the base does not state.
+pub(crate) fn map_tokens(
+    vocab: &letibot_tokencore::Vocab,
+    units: &[letibot_turn::evict::Unit],
+) -> u64 {
+    let map = letibot_turn::evict::map_text(units);
+    if map.is_empty() {
+        0
+    } else {
+        // The blank line the fork puts between the record and the map.
+        counted(vocab, &map).saturating_add(2)
+    }
+}
+
 /// What a pin costs, in ledger tokens: the same ratio the rest of this module estimates with, since a
 /// pin is text competing with the record for one window and never a measured count.
 fn pin_tokens(text: &str) -> u64 {
     (text.chars().count() as u64).div_ceil(letibot_turn::CHARS_PER_TOKEN)
+}
+
+/// The sentence for a fold whose own estimate said it fitted and whose measurement said otherwise:
+/// what the estimate was, what the provider counted, and the items the base spends its room on.
+/// A warning of its own because the rung above presses harder automatically - what nobody can see
+/// without this is that the arithmetic promised room the request did not have, and where the room
+/// went. The named items are the base's largest, which is the half of the answer a count cannot give.
+pub(crate) fn estimate_missed(
+    fold: crate::wall::Fold,
+    estimate: u64,
+    measured: u64,
+    window: u64,
+    headroom: u64,
+    kept: &[crate::wall::Kept],
+) -> String {
+    let over = measured.saturating_sub(estimate);
+    let target = window.saturating_sub(headroom);
+    let mut said = format!(
+        "the {} fold's base was estimated at {estimate} of {window} and the provider counted \
+         {measured}: {over} more than the estimate, and over the {target} the next round needs. \
+         The estimate said this fold made room and it did not.",
+        fold.name()
+    );
+    if kept.is_empty() {
+        said.push_str(
+            " Nothing in the base is large enough to name: the record and the prefix are the \
+             whole of it.",
+        );
+    } else {
+        let named: Vec<String> = kept
+            .iter()
+            .map(|k| format!("{} ({} tokens)", k.what, k.tokens))
+            .collect();
+        said.push_str(&format!(
+            " The base's largest items are {}.",
+            named.join(", ")
+        ));
+    }
+    said.push_str(
+        " The next compaction is the harder fold, so nothing needs doing unless it repeats: then a \
+         smaller tail share, or a larger window, is what changes the arithmetic.",
+    );
+    said
 }
 
 /// The closing line of an automatic compaction, in one unit, said once, shared by both doors so they cannot word

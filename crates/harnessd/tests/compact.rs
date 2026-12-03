@@ -1781,3 +1781,147 @@ fn the_summary_request_carries_the_templates_own_non_thinking_lead_and_an_ordina
         "the summary's is the template's non-thinking prompt: {summary:?}"
     );
 }
+
+/// A fold whose newest tool result is larger than the whole tail budget: the exchange is carried
+/// with the call's body standing as a one-line stub the record's map names, and the base it makes
+/// is under the wall.
+///
+/// At the time of writing this was the reported defect on lab2x1: `plan_tail` answers `Split` (or
+/// `None`) when one item is larger than the allowance, so the tool result the turn was inside was
+/// DROPPED and the fold's row said `nothing dropped` - a session carried out of its own exchange by
+/// a large `read`, with no line saying the result was gone.
+#[test]
+fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_keeps_the_call() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    const WINDOW: u64 = 40_000;
+    let dir = TempDir::new("harnessd-fold-cuts-a-body");
+    let path = dir.path().join("sessions.db");
+    let mut cfg = config(&path, "fold-cuts-a-body");
+    cfg.context_window = Some(WINDOW);
+    // The file the call reads, from the session's own root: `read` is handed a path inside it
+    // whatever `TMPDIR` says.
+    let mut body = String::new();
+    for i in 0..600 {
+        body.push_str(&format!(
+            "line {i}: the quick brown fox jumps over the lazy dog\n"
+        ));
+    }
+    std::fs::write(dir.path().join("big.txt"), &body).expect("the file is written");
+    cfg.workspace = dir.path().to_path_buf();
+    let headroom = cfg.headroom();
+    let parts = load_parts(&cfg);
+    let vocab = &parts.vocab;
+    // One exchange: the operator asks, the model reads 600 lines, and it answers.
+    let call = "\n<function=read>\n<parameter=path>\nbig.txt\n</parameter>\n\
+                <parameter=limit>\n600\n</parameter>\n</function>\n";
+    let scripts = vec![
+        support::qwen::a_call_turn(vocab, "thinking", "reading it", call, 30),
+        a_plain_answer_turn(vocab, "thinking", "I have read the file", 60),
+        a_plain_answer_turn(
+            vocab,
+            "summarising",
+            "## Objective\n- read the file\n## Next Move\n1. (none)",
+            30,
+        ),
+        a_plain_answer_turn(vocab, "resuming", "done", 30),
+    ];
+    let serv = canned::Canned::serve_each(scripts, 8);
+    cfg.endpoint = serv.endpoint.clone();
+    let mut h = opened(&cfg, &parts);
+    // The prefix alone, read before the turn appends anything: the allowance is measured against it.
+    let prefix = h.ledger_len() as u64;
+    h.submit_operator("read big.txt")
+        .expect("the round makes the call and answers");
+    // What the fixture is: the result is BIGGER than the whole verbatim tail this door allows.
+    let allowance = letibot_turn::local_tail_budget(Some(WINDOW), prefix, headroom)
+        .expect("this window allows a tail");
+    let big = h
+        .items()
+        .iter()
+        .find_map(|i| match i {
+            letibot_transcript::TranscriptItem::ToolResult { payload, .. } => {
+                Some((ids(vocab, payload).len() as u64, payload.len()))
+            }
+            _ => None,
+        })
+        .expect("the round appended the read's result");
+    assert!(
+        big.0 > allowance,
+        "the fixture's result is {} tokens against an allowance of {allowance}",
+        big.0
+    );
+
+    let report = h.compact().expect("the fold lands");
+    assert!(
+        report.fork.tail_items > 0,
+        "the exchange is carried: {:?}",
+        report.fork.tail_turns
+    );
+    // The base's own rows are the instrument a body needs: `tail_turns` is the words somebody said,
+    // and a tool result is not one of those.
+    let store = Store::open(&path).expect("reopening");
+    let base = store
+        .load_transcript(&report.fork.transcript_id)
+        .expect("reading the fork")
+        .items;
+    let stub = base
+        .iter()
+        .find_map(|(item, _, _)| match item {
+            letibot_transcript::TranscriptItem::ToolResult { name, payload, .. }
+                if name == "read" =>
+            {
+                Some(payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "the call's own result is in the base: {:?}",
+                base.iter().map(|(i, _, _)| i.clone()).collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        stub.starts_with("[evicted before this record was written"),
+        "the body stands as a stub, not as itself and not as nothing: {stub}"
+    );
+    assert!(
+        stub.contains("`read`")
+            && stub.contains(&format!("{} byte(s) of body", big.1))
+            && stub.contains("kept as `"),
+        "the stub names the call, the size of what it stands for ({} bytes) and where the body \
+         went: {stub}",
+        big.1
+    );
+    assert!(
+        base.iter().any(|(i, _, _)| matches!(
+            i,
+            letibot_transcript::TranscriptItem::User { parts, .. }
+                if parts.iter().any(|p| matches!(p, letibot_transcript::UserPart::Text { text } if text.contains("read big.txt")))
+        )),
+        "and the prompt that asked for it is carried, so the stub answers something present"
+    );
+    // The row says what it cut, and the base it made fits.
+    let judged = report.fork.judged.expect("the fold was judged");
+    assert_eq!(judged.cut.bodies, 1, "one body was cut: {judged:?}");
+    assert!(judged.cut.freed > 0, "and it freed room: {judged:?}");
+    assert!(judged.fits(), "the base it made fits: {judged:?}");
+    assert!(
+        (report.fork.base_tokens as u64) + headroom < WINDOW,
+        "and it leaves the next round its room: {} + {headroom} of {WINDOW}",
+        report.fork.base_tokens
+    );
+    // And the record carries the map that names where the body went.
+    let letibot_transcript::TranscriptItem::System { text, .. } = &base[0].0 else {
+        panic!("the base's first item is the note");
+    };
+    assert!(
+        text.contains("What was evicted before this record was written"),
+        "the record carries the map: {text}"
+    );
+    assert!(
+        text.contains("`read`") && text.contains("too large for the room"),
+        "and the line says why the body is not there: {text}"
+    );
+}

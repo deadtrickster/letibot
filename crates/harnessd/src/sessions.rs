@@ -5608,6 +5608,44 @@ pub(crate) fn summary_turn_reuse(o: &letibot_turn::CompactionOutcome) -> String 
     }
 }
 
+/// What the fold was judged by and what it cut to get there, said only where it is news: a fold
+/// whose own plan fitted, and cut nothing, has nothing to add to the count already in the sentence.
+/// The base in LEDGER tokens is converted by the same function the after-count is, so the two halves
+/// of one sentence cannot be two units.
+fn judged_said(r: &crate::harness::CompactReport, shown: &dyn Fn(usize) -> u64) -> String {
+    let Some(judged) = r.fork.judged else {
+        return String::new();
+    };
+    let cut = &judged.cut;
+    let mut said = String::new();
+    if cut.nothing() && judged.fits() {
+        // The fold's own plan fitted: nothing to add, and the count already in the sentence says it.
+        return said;
+    }
+    if cut.bodies > 0 {
+        // The singular is a sentence of its own: "the largest kept body stands as a one-line stub".
+        let which = match cut.bodies {
+            1 => "the largest kept body stands as a one-line stub".to_string(),
+            n => format!("the {n} largest kept bodies stand as one-line stubs"),
+        };
+        said.push_str(&format!(
+            ", cut to fit: {which} the record's map names ({} freed)",
+            shown(cut.freed as usize)
+        ));
+    }
+    if cut.tail_dropped {
+        said.push_str(", and the verbatim tail was dropped to fit");
+    }
+    if !judged.fits() {
+        said.push_str(&format!(
+            ", and it does not fit: {} of the {} the next round needs",
+            shown(judged.base as usize),
+            shown(judged.target as usize)
+        ));
+    }
+    said
+}
+
 /// What a compaction tells the head.
 pub(crate) fn compaction_said(
     r: &crate::harness::CompactReport,
@@ -5639,9 +5677,10 @@ pub(crate) fn compaction_said(
         ""
     };
     let mut said = format!(
-        "compacted: {} → {mark}{} {unit}, {kept}, {dropped}{estimate}, on transcript {}.",
+        "compacted: {} → {mark}{} {unit}, {kept}, {dropped}{}{estimate}, on transcript {}.",
         shown(r.fork.was_tokens),
         shown_after(r.fork.base_tokens),
+        judged_said(r, &shown_after),
         r.fork.transcript_id
     );
     // The consequence, not the count again: a verbatim part that opens inside an exchange
@@ -6686,6 +6725,9 @@ mod the_wire_report {
                 }),
                 tail_turns: tail,
                 tail_because: because.into(),
+                // Nothing was judged here: this report is a shape the sentence is read off, not a
+                // fold that had to decide anything.
+                judged: None,
             },
             summary_turn: letibot_turn::CompactionOutcome {
                 turn_id: "s-1#t1#9".into(),
@@ -6857,6 +6899,58 @@ mod the_wire_report {
         // Said once: a count is not repeated in a later sentence.
         assert_eq!(said.matches("12 item(s)").count(), 1, "{said}");
         assert_eq!(said.matches("dropped").count(), 1, "{said}");
+    }
+
+    /// The row says what the fold was judged by and what it cut - and says nothing when the fold's
+    /// own plan fitted, because a cut nobody made is not news and a repeated count is a reader's
+    /// work.
+    #[test]
+    fn a_fold_that_had_to_cut_says_so_and_one_that_did_not_says_nothing() {
+        let mut r = report("## Objective\n\n- ship it", Vec::new(), 12, "budget");
+        let plain = compaction_said(&r, Some((3u64, 2u64)));
+        assert!(!plain.contains("cut to fit"), "{plain}");
+        assert!(!plain.contains("does not fit"), "{plain}");
+
+        // A body cut: the count and what it freed, in the sentence's own unit.
+        r.fork.judged = Some(crate::harness::Judged {
+            base: 6_000,
+            target: 12_000,
+            cut: crate::harness::Cut {
+                bodies: 1,
+                freed: 3_000,
+                tail_dropped: false,
+            },
+        });
+        let cut = compaction_said(&r, Some((1u64, 2u64)));
+        assert!(
+            cut.contains(
+                "cut to fit: the largest kept body stands as a one-line stub the record's map \
+                 names (6000 freed)"
+            ),
+            "{cut}"
+        );
+        assert!(!cut.contains("does not fit"), "{cut}");
+
+        // And the fold that ran without making room says that, in the same unit, so the next round
+        // meeting the wall is not a surprise.
+        r.fork.judged = Some(crate::harness::Judged {
+            base: 6_000,
+            target: 5_000,
+            cut: crate::harness::Cut {
+                bodies: 0,
+                freed: 0,
+                tail_dropped: true,
+            },
+        });
+        let over = compaction_said(&r, Some((1u64, 2u64)));
+        assert!(
+            over.contains("the verbatim tail was dropped to fit"),
+            "{over}"
+        );
+        assert!(
+            over.contains("it does not fit: 12000 of the 10000 the next round needs"),
+            "{over}"
+        );
     }
 
     /// A compaction that carried nothing verbatim says the summary is what it kept - not

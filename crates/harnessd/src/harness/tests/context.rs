@@ -352,6 +352,7 @@ fn the_wall_failure_says_the_providers_count_and_names_its_unit() {
         window: 40_000,
         unit: "deepseek tokens".into(),
         ledger: (56_466, 41_843),
+        work: super::Worktree::Clean,
     }
     .to_string();
     assert!(
@@ -368,6 +369,7 @@ fn the_wall_failure_says_the_providers_count_and_names_its_unit() {
         window: 32_768,
         unit: "tokens".into(),
         ledger: (31_000, 32_768),
+        work: super::Worktree::Clean,
     }
     .to_string();
     assert!(
@@ -376,6 +378,129 @@ fn the_wall_failure_says_the_providers_count_and_names_its_unit() {
                  resident and the next round"
         ),
         "{local}"
+    );
+}
+
+/// The sentence about committed work at the wall is `git status --porcelain`'s answer, read at the
+/// moment of the wall - never the daemon's claim about the turn. MEASURED: a wall reached with 28
+/// files uncommitted (the live lab2x1 session) said *everything this turn produced is committed*,
+/// and an operator who reads that stops looking.
+#[test]
+fn the_walls_sentence_about_committed_work_is_gits_answer_and_not_the_daemons() {
+    // The phrase itself: the claim is only ever made of a clean tree, and `git status` is what made
+    // it. Lowercase, because it is the second half of one sentence.
+    const SAID: &str = "everything this turn produced is committed";
+
+    // A dirty tree: the count, and never the word committed on its own.
+    let dirty = super::HarnessError::ContextWall {
+        rounds: 3,
+        resident: 250_000,
+        window: 262_144,
+        unit: "darwin tokens".into(),
+        ledger: (840_000, 881_000),
+        work: super::Worktree::Dirty {
+            n: 28,
+            path: "/home/dead/Projects/llama.cpp-cachetier".into(),
+        },
+    }
+    .to_string();
+    assert!(
+        dirty.contains("28 file(s) are NOT committed"),
+        "a dirty tree names the count: {dirty}"
+    );
+    assert!(
+        dirty.contains("/home/dead/Projects/llama.cpp-cachetier"),
+        "and where git read it: {dirty}"
+    );
+    assert!(
+        !dirty.contains(SAID),
+        "a dirty tree never says the work is committed: {dirty}"
+    );
+
+    // A clean tree may say so, and says how it knows.
+    let clean = super::HarnessError::ContextWall {
+        rounds: 3,
+        resident: 250_000,
+        window: 262_144,
+        unit: "darwin tokens".into(),
+        ledger: (840_000, 881_000),
+        work: super::Worktree::Clean,
+    }
+    .to_string();
+    assert!(
+        clean.contains("`git status --porcelain` in the workspace is clean"),
+        "{clean}"
+    );
+    assert!(clean.contains(SAID), "{clean}");
+    // No repository: it cannot tell, and says that rather than either answer.
+    let unknown = super::HarnessError::ContextWall {
+        rounds: 3,
+        resident: 250_000,
+        window: 262_144,
+        unit: "darwin tokens".into(),
+        ledger: (840_000, 881_000),
+        work: super::Worktree::Unknown("fatal: not a git repository".into()),
+    }
+    .to_string();
+    assert!(unknown.contains("It cannot tell"), "{unknown}");
+    assert!(
+        unknown.contains("not a git repository"),
+        "and quotes git: {unknown}"
+    );
+    assert!(!unknown.contains(SAID), "{unknown}");
+}
+
+/// The estimate-miss warning says the three things a reader needs: what the fold promised, what the
+/// provider counted, and what the base spends its room on - because *the estimate was wrong* on its
+/// own is a number nobody can act on.
+#[test]
+fn the_estimate_miss_names_the_promise_the_count_and_the_items() {
+    let kept = vec![
+        crate::wall::Kept {
+            what: "`bash` sed -n '1,400p' tools/server/server-slot-sched.cpp".into(),
+            tokens: 14_193,
+        },
+        crate::wall::Kept {
+            what: "a thinking row".into(),
+            tokens: 12_090,
+        },
+        crate::wall::Kept {
+            what: "the record".into(),
+            tokens: 8_251,
+        },
+    ];
+    let said = super::wall::estimate_missed(
+        crate::wall::Fold::Ordinary,
+        56_672,
+        245_784,
+        262_144,
+        16_384,
+        &kept,
+    );
+    assert!(
+        said.starts_with("the ordinary fold's base was estimated at 56672 of 262144"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the provider counted 245784: 189112 more than the estimate"),
+        "{said}"
+    );
+    assert!(
+        said.contains("over the 245760 the next round needs"),
+        "the target, named: {said}"
+    );
+    for what in [
+        "`bash` sed -n '1,400p' tools/server/server-slot-sched.cpp (14193 tokens)",
+        "a thinking row (12090 tokens)",
+        "the record (8251 tokens)",
+    ] {
+        assert!(said.contains(what), "`{what}` is not in {said}");
+    }
+    // And with nothing to name it says that, rather than an empty list.
+    let bare = super::wall::estimate_missed(crate::wall::Fold::Sliced, 10, 900, 1_000, 100, &[]);
+    assert!(
+        bare.contains("Nothing in the base is large enough to name"),
+        "{bare}"
     );
 }
 
@@ -707,5 +832,78 @@ fn a_verbatim_reseat_is_refused_only_over_the_window() {
     assert_eq!(
         verbatim_fit(1_200_000, 1_000_000, 214_420),
         VerbatimFit::Over
+    );
+}
+
+/// A fold whose estimate said its base fitted, and whose next round measured it at the wall, is one
+/// warning under its own code - and it names the items the base spends its room on. Said ONCE: the
+/// measurement has already moved the ladder, so a second count on a base nobody folded again must
+/// not repeat it.
+#[test]
+fn a_fold_that_said_it_fitted_and_did_not_is_one_warning_naming_the_items() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("estimate-missed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let mut cfg = Config::for_this_box(&dir);
+    cfg.session_id = "s-estimate-missed".into();
+    cfg.context_window = Some(1_000_000);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let hub = Hub::new(&cfg.session_id);
+    let mut h = Harness::open(&parts, cfg, hub).expect("the session opens");
+    let transcript = h.transcript_id().to_string();
+    // A fold that said 400,000 of a 1,000,000 window: it fits, with the 62,500 reserve.
+    let kept = vec![crate::wall::Kept {
+        what: "`bash` sed -n '1,400p' tools/server/server-slot-sched.cpp".into(),
+        tokens: 14_193,
+    }];
+    assert!(
+        !h.cfg.wall.folded(
+            crate::wall::Fold::Ordinary,
+            &transcript,
+            940_000,
+            400_000,
+            kept
+        ),
+        "the session was armed, so nothing was un-stuck"
+    );
+    // The provider counts 940,000 on the base those numbers describe.
+    h.observe_wall(940_000);
+    let said = |h: &Harness, code: &str| -> Vec<String> {
+        h.hub
+            .retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                letibot_sessionlog::SessionEvent::Warning {
+                    code: c, detail, ..
+                } if c == code => Some(detail.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let missed = said(&h, "compaction_estimate_missed");
+    assert_eq!(missed.len(), 1, "one row: {missed:?}");
+    assert!(
+        missed[0].contains("estimated at 400000 of 1000000")
+            && missed[0].contains("the provider counted 940000"),
+        "{}",
+        missed[0]
+    );
+    assert!(
+        missed[0]
+            .contains("`bash` sed -n '1,400p' tools/server/server-slot-sched.cpp (14193 tokens)"),
+        "the base's large items are named: {}",
+        missed[0]
+    );
+    assert!(
+        !missed[0].contains("`auto_compact`"),
+        "and it is not the generic row: {}",
+        missed[0]
+    );
+    // Once. The ladder is escalating now, and the same estimate is not news twice.
+    h.observe_wall(950_000);
+    assert_eq!(
+        said(&h, "compaction_estimate_missed").len(),
+        1,
+        "one warning per fold"
     );
 }

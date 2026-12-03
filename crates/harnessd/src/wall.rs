@@ -108,6 +108,10 @@ pub enum WallState {
         transcript: String,
         before: u64,
         estimate: u64,
+        /// The items that base carries most of, largest first: named by the warning that says the
+        /// estimate was wrong, because *the fold did not make room* is only actionable with what
+        /// the room went on.
+        kept: Vec<Kept>,
     },
     /// The last fold was MEASURED still at the wall; the pre-emptive door's next fold
     /// is `next`.
@@ -116,6 +120,16 @@ pub enum WallState {
     /// The pre-emptive door stands down; a refused turn is still folded. `before` is
     /// what that last fold folded.
     Stuck { before: u64 },
+}
+
+/// One item a fold's new base carries, and what it costs there - the answer to *where did the
+/// room go*, which a count on its own does not give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    /// What it is, in a reader's words: a tool call and its arguments, a reply, the record.
+    pub what: String,
+    /// Its ledger row, in the window's units.
+    pub tokens: u64,
 }
 
 /// What a measurement changed, for the one place that says it ([`crate::harness`]'s
@@ -134,7 +148,11 @@ pub enum Change {
         fold: Fold,
         next: Fold,
         before: u64,
+        /// What the fold said its base would be - the count it was judged by before the
+        /// provider was asked, so a miss can be told from a fold that never claimed to fit.
+        estimate: u64,
         measured: u64,
+        kept: Vec<Kept>,
     },
     /// The top rung did not make room either.
     Stuck { before: u64, measured: u64 },
@@ -179,14 +197,23 @@ impl WallControl {
 
     /// A fold landed on `transcript`. Returns whether the session was `Stuck`
     /// before it - a fold the operator asked for (`/compact`) restarts the ladder, and
-    /// the stuck pair on the store row has to go with it.
-    pub fn folded(&mut self, fold: Fold, transcript: &str, before: u64, estimate: u64) -> bool {
+    /// the stuck pair on the store row has to go with it. `kept` is what the base carries most
+    /// of, which the estimate's next reader needs.
+    pub fn folded(
+        &mut self,
+        fold: Fold,
+        transcript: &str,
+        before: u64,
+        estimate: u64,
+        kept: Vec<Kept>,
+    ) -> bool {
         let was_stuck = self.is_stuck();
         self.state = WallState::Awaiting {
             fold,
             transcript: transcript.to_string(),
             before,
             estimate,
+            kept,
         };
         was_stuck
     }
@@ -207,6 +234,7 @@ impl WallControl {
                 transcript: t,
                 before,
                 estimate,
+                kept,
             } if t == transcript => {
                 if !wall.at(count) {
                     self.state = WallState::Armed;
@@ -224,7 +252,9 @@ impl WallControl {
                             fold,
                             next,
                             before,
+                            estimate,
                             measured: count,
+                            kept,
                         })
                     }
                     None => {
@@ -332,7 +362,7 @@ mod tests {
     fn an_estimate_over_the_wall_whose_first_round_measures_well_under_it_stands_nothing_down() {
         let mut c = WallControl::default();
         assert_eq!(c.fold_for(false, "s#t17"), Some(Fold::Ordinary));
-        c.folded(Fold::Ordinary, "s#t18", 941_101, 1_039_055);
+        c.folded(Fold::Ordinary, "s#t18", 941_101, 1_039_055, Vec::new());
         assert!(c.awaiting_on("s#t18"));
         assert_eq!(
             c.fold_for(false, "s#t18"),
@@ -364,7 +394,7 @@ mod tests {
         let mut t = 18;
         while let Some(fold) = c.fold_for(false, &format!("s#t{}", t - 1)) {
             seen.push(fold);
-            c.folded(fold, &format!("s#t{t}"), 960_000, 400_000);
+            c.folded(fold, &format!("s#t{t}"), 960_000, 400_000, Vec::new());
             // The estimate said room; the provider says otherwise - and it is the
             // provider's count that moves the state.
             c.measured(&format!("s#t{t}"), 950_000, WALL, true);
@@ -386,7 +416,7 @@ mod tests {
     fn a_refusal_is_folded_from_every_state_stuck_included() {
         let mut c = WallControl::default();
         assert_eq!(c.fold_for(true, "t"), Some(Fold::Ordinary));
-        c.folded(Fold::Sliced, "t1", 990_000, 900_000);
+        c.folded(Fold::Sliced, "t1", 990_000, 900_000, Vec::new());
         assert_eq!(c.fold_for(true, "t1"), Some(Fold::Sliced));
         c.measured("t1", 990_000, WALL, true);
         assert!(c.is_stuck());
@@ -424,7 +454,7 @@ mod tests {
     #[test]
     fn a_wait_on_a_replaced_transcript_does_not_hold_the_door() {
         let mut c = WallControl::default();
-        c.folded(Fold::Ordinary, "t1", 941_101, 1_039_055);
+        c.folded(Fold::Ordinary, "t1", 941_101, 1_039_055, Vec::new());
         assert_eq!(c.fold_for(false, "t2"), Some(Fold::Ordinary));
         assert_eq!(c.measured("t2", 950_000, WALL, true), None);
         assert_eq!(c.state, WallState::Armed);
@@ -436,9 +466,61 @@ mod tests {
     fn a_fold_the_operator_asks_for_unsticks_the_session() {
         let mut c = WallControl::default();
         c.restore_stuck(941_101, 950_000);
-        assert!(c.folded(Fold::Ordinary, "t2", 950_000, 300_000));
+        assert!(c.folded(Fold::Ordinary, "t2", 950_000, 300_000, Vec::new()));
         assert_eq!(awaiting(&c), Some(Fold::Ordinary));
         assert!(c.rearm());
         assert!(!c.rearm(), "armed twice is nothing to say");
+    }
+
+    /// A fold whose estimate said it fitted and whose measurement said otherwise hands the reader
+    /// the estimate AND what the base carries most of - and hands it over once, because the state it
+    /// leaves is `Escalating` and nothing measures that word again.
+    ///
+    /// The distinction this pins: `Escalated` is also what a fold that never claimed to fit
+    /// produces, and there the estimate is not news. Only the fold that promised room it did not
+    /// have has an estimate worth saying.
+    #[test]
+    fn a_fold_that_promised_room_and_did_not_says_so_once_with_what_the_base_carries() {
+        let mut c = WallControl::default();
+        let kept = vec![
+            Kept {
+                what: "`bash` sed -n '1,400p' src/llama-ext.h".into(),
+                tokens: 14_193,
+            },
+            Kept {
+                what: "a thinking row".into(),
+                tokens: 12_090,
+            },
+        ];
+        // 400,000 + 62,500 is under the window: the fold said it made room.
+        c.folded(Fold::Ordinary, "s#t18", 941_101, 400_000, kept.clone());
+        let change = c.measured("s#t18", 950_000, WALL, true);
+        let Some(Change::Escalated {
+            fold,
+            next,
+            estimate,
+            measured,
+            kept: named,
+            ..
+        }) = change
+        else {
+            panic!("a measured wall after a fold is an escalation: {change:?}");
+        };
+        assert_eq!((fold, next), (Fold::Ordinary, Fold::SmallerTail));
+        assert_eq!((estimate, measured), (400_000, 950_000));
+        assert_eq!(named, kept, "the reader is told where the room went");
+        // Said once: the ladder is already escalating, and a second count on a base nobody folded
+        // again changes nothing about the estimate.
+        assert_eq!(
+            c.measured("s#t18", 960_000, WALL, true),
+            None,
+            "the estimate is news exactly once"
+        );
+        assert_eq!(
+            c.state,
+            WallState::Escalating {
+                next: Fold::SmallerTail
+            }
+        );
     }
 }

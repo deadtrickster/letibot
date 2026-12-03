@@ -98,11 +98,13 @@ impl Harness {
         // A prune reduces the base, so the controller hears it as the fold it is: a session the
         // ladder stood down is re-armed by the room this made, not by a summary it never ran.
         let base = self.measure_resident();
+        let kept = self.biggest_kept(crate::harness::wall::WALL_KEPT_NAMED);
         if self.cfg.wall.folded(
             crate::wall::Fold::Ordinary,
             &self.transcript_id,
             before,
             base.tokens,
+            kept,
         ) {
             self.persist_stuck();
         }

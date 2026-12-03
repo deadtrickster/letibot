@@ -2181,6 +2181,7 @@ pub(crate) use deliveries::{
     completion_notice, completion_notices, meanwhile_notice, subagent_notice,
 };
 pub use error::HarnessError;
+pub use error::Worktree;
 pub(crate) use error::said_failure;
 pub use hub_io::{HubAdmissions, HubDenials, HubSteering};
 pub use job_window::{JobFate, JobWindow};
@@ -2224,7 +2225,9 @@ pub(crate) use turns::{CapturingSink, MAX_HTTP_RETRIES, Outage, one_line, provid
 // what a pass walked.
 #[cfg(test)]
 pub(crate) use turns::{SWEPT_ROWS, SweptCalls};
-pub use wall::{CompactReport, ForkReport, ForkTail, ReseatReport, reseated_for_the_model};
+pub use wall::{
+    CompactReport, Cut, ForkReport, ForkTail, Judged, ReseatReport, reseated_for_the_model,
+};
 #[cfg(test)]
 pub(crate) use wall::{
     Resident, fold_leaves_room, fold_split_with_room, grown_with_how, notes_moved_row,

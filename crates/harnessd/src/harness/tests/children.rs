@@ -12,6 +12,7 @@ fn a_child_that_hit_the_wall_hands_its_parent_a_move_and_not_its_numbers() {
         window: 1_000_000,
         unit: "tokens".into(),
         ledger: (980_112, 1_000_000),
+        work: super::Worktree::Clean,
     };
     let said = said_failure(&wall);
     assert_eq!(

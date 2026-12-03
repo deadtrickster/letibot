@@ -122,6 +122,101 @@ fn payload_of<'a>(items: &'a [TranscriptItem], id: &str) -> Option<&'a str> {
 }
 
 // ---------------------------------------------------------------------------
+// The largest bodies, cut to fit a base
+// ---------------------------------------------------------------------------
+
+/// The fold's last cut: a body too large for the room the new base has goes to the store and stands
+/// as one line - the call stays, the size is named, and `recall` takes the id. The item is never
+/// dropped, which is what `plan_tail` can only do when one body is bigger than the whole budget.
+#[test]
+fn a_body_bigger_than_the_target_stands_as_a_stub_and_the_call_stays() {
+    let items = [
+        user("read the header"),
+        read("c1", "src/llama-ext.h", 8_000)[0].clone(),
+        read("c1", "src/llama-ext.h", 8_000)[1].clone(),
+    ];
+    // Every item costs its payload's bytes, which is what a byte-vocabulary ledger counts.
+    let bytes = payload_of(&items, "c1").expect("the fixture's body").len();
+    let cost: Vec<u64> = vec![16, bytes as u64, bytes as u64];
+    let store = Kept::default();
+    let out = shrink(
+        &items,
+        &cost,
+        2_000,
+        &|at, stub| match at {
+            1 | 2 => (cost[at] as usize - bytes + stub.len()) as u64,
+            _ => cost[at],
+        },
+        &store,
+    );
+    assert_eq!(out.units.len(), 1, "one body was cut: {:?}", out.units);
+    assert_eq!(out.items.len(), items.len(), "and no item was dropped");
+    let unit = &out.units[0];
+    assert_eq!(unit.tool, "read");
+    assert_eq!(unit.call_id, "c1");
+    assert_eq!(unit.bytes, bytes);
+    assert!(matches!(unit.why, Why::TooLarge));
+    let stub = payload_of(&out.items, "c1").expect("the result is still there");
+    assert!(
+        stub.contains("`read`") && stub.contains(&format!("{bytes} byte(s) of body")),
+        "the stub names the call and its size: {stub}"
+    );
+    assert!(
+        stub.contains(&format!("kept as `{}`", unit.id)),
+        "and the id `recall` takes: {stub}"
+    );
+    assert_eq!(
+        store.of(&unit.id).as_deref(),
+        Some(body("src/llama-ext.h c1", 8_000).as_str()),
+        "the body is in the store, exactly"
+    );
+}
+
+/// Under the target nothing is touched: a cut nobody needed is a body the model then has to
+/// `recall` for no reason.
+#[test]
+fn a_span_that_fits_is_left_whole() {
+    let items = [
+        user("read it"),
+        read("c1", "src/a.rs", 800)[0].clone(),
+        read("c1", "src/a.rs", 800)[1].clone(),
+    ];
+    let cost: Vec<u64> = vec![8, 800, 800];
+    let out = shrink(&items, &cost, 4_000, &|at, _| cost[at], &Kept::default());
+    assert!(out.units.is_empty(), "nothing was cut: {:?}", out.units);
+    assert_eq!(
+        payload_of(&out.items, "c1"),
+        payload_of(&items, "c1"),
+        "the body is the same text"
+    );
+}
+
+/// A store that refuses is the answer, not a cut: a body nobody can get back is not one this may
+/// evict.
+#[test]
+fn a_body_the_store_refuses_is_left_in_the_span() {
+    struct Refuses;
+    impl BodyStore for Refuses {
+        fn keep(&self, _tool: &str, _body: &[u8]) -> Option<String> {
+            None
+        }
+    }
+    let items = [
+        user("read it"),
+        read("c1", "src/a.rs", 8_000)[0].clone(),
+        read("c1", "src/a.rs", 8_000)[1].clone(),
+    ];
+    let cost: Vec<u64> = vec![8, 8_000, 8_000];
+    let out = shrink(&items, &cost, 100, &|at, _| cost[at], &Refuses);
+    assert!(out.units.is_empty(), "{out:?}");
+    assert_eq!(
+        payload_of(&out.items, "c1"),
+        payload_of(&items, "c1"),
+        "the body stays as it was"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // The classes
 // ---------------------------------------------------------------------------
 

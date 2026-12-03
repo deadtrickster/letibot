@@ -597,6 +597,7 @@ pub fn wall(session: &str, turn: &str, e: &HarnessError, continues: usize) {
         window,
         unit,
         ledger,
+        ..
     } = e
     else {
         return;
@@ -638,6 +639,7 @@ pub fn wall_change(session: &str, c: &crate::wall::Change, window: u64, unit: &s
             next,
             before,
             measured,
+            ..
         } => ("escalated", fold.name(), next.name(), before, measured),
         Change::Stuck { before, measured } => ("stuck", "sliced", "", before, measured),
         Change::Released { measured } => ("released", "", "", 0, measured),
@@ -865,6 +867,7 @@ mod tests {
             window: 1_000_000,
             unit: "deepseek tokens".into(),
             ledger: (3_400_000, 3_500_000),
+            work: crate::harness::Worktree::Clean,
         };
         let ((), got) = letibot_metrics::capture(|| wall("s", "t#1", &e, 1));
         assert_eq!(got[0].n, [Some(990_000), Some(1_000_000), Some(3)]);
