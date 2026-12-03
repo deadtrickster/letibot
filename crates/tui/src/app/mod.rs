@@ -1141,14 +1141,15 @@ pub struct App {
     /// appends a row below the run does not walk the run again, and a marker that only lived in a line
     /// the walk drew blinked out on the next frame (measured: the reply's own row announced).
     pub(crate) foot_run: Option<usize>,
-    /// Does this frame keep a ROW for the run marker - the air the reply ends with? The rung that hides
-    /// the working, a reader on the tail, and something for the marker to say: a reply streaming into
-    /// the pane, work in flight with no row yet, or a run of hidden rows at the foot. One answer,
-    /// computed once a frame, read by the walk (`at_the_foot`), by the repaint of the run it hands up,
-    /// and by the trim at the foot. The row is the frame's whether or not a marker is drawn in it, and
-    /// drawing INTO it is what keeps the counts at the left edge instead of glued to the last line
-    /// above them (measured 2026-12-03: column 80 of a 160-column pane).
+    /// Does this frame keep a ROW for the run marker? The rung that hides the working, a reader on the
+    /// tail, and something for the marker to say: a reply streaming into the pane, work in flight with
+    /// no row yet, or a run of hidden rows at the foot. One answer, computed once a frame, read by the
+    /// walk (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
     pub(crate) marker_row: bool,
+    /// Whether this frame PAINTED the counts in that row. The air above it is the reply's and the
+    /// frame keeps it either way, so the two states differ by one row (`count_at_the_foot` pushed it)
+    /// - which is what [`App::body_len`]'s bill has to know to tell the pane from the frame.
+    pub(crate) marker_drawn: bool,
     /// The model this session is talking to, kept past the end of a turn: the composer's line has
     /// to say what it is talking to while nothing is running, which is most of the time. It
     /// arrives on `Hello` too, so a head with no turn yet has an answer.
@@ -1787,6 +1788,7 @@ impl App {
             foot_marker: None,
             foot_run: None,
             marker_row: false,
+            marker_drawn: false,
             body_len: 0,
             attaching: false,
             fetching: None,

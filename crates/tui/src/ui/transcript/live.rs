@@ -208,11 +208,10 @@ fn card_head(mut lines: Vec<String>, width: usize) -> Vec<String> {
     lines
 }
 
-/// Draw the run's count in a line the frame ALREADY has, in this order: the air the reply ends with
-/// (the pane's own trailing blank, or - for a marker in a row of its own, `own_row` - the frame's
-/// blank under the history), the last line of the history the frame borrows (the walk's own join - a
-/// count hugs the sentence it continues, which is only for a marker with no row of its own), and only
-/// for a frame with nothing above it at all, a line of its own.
+/// Draw the run's count in a row the frame has, in this order: the row `App::marker_row` reserved for
+/// it (`own_row`) - the row AFTER the air the reply ends with; the pane's own trailing air; the
+/// frame's blank under the history; the last line of the history, for a count that hugs the sentence
+/// it continues; and, for a frame with nothing above it at all, a line of its own.
 ///
 /// This is what makes the count free, and it is now the ONE door for both sources of a foot marker -
 /// the walk's marker for a run of hidden rows that reaches the end of the transcript, and the pane's
@@ -227,18 +226,29 @@ pub(crate) fn count_at_the_foot(
     painted: String,
     width: usize,
     ind: usize,
-    // Is this marker's row the FRAME's own - `App::marker_row`, the air the reply ends with? Then it
-    // may take any blank row the frame has (the pane's trailing air, or the frame's own under the
-    // history) and it may never be GLUED to a line above it. A join puts the counts wherever that
-    // line happened to end - measured 2026-12-03, `[21 thinking lines]` at column 80 of a
-    // 160-column pane, and on a picture's own row when the reply ended in one - and moves them the
-    // moment the line above re-wraps: the operator's *floating in the middle of the screen*.
+    // Is this marker's row the FRAME's own (`App::marker_row`)? Then the counts stand in a row of
+    // their own, under the air the reply ends with - never glued to a line above them, and never in
+    // a join, which puts them wherever that line happened to stop (measured: column 80 of 160).
     own_row: bool,
 ) {
     // The air the reply ends with: the last line of the last seg that HAS one. A trailing empty seg is
     // not a line - the turn's footer is one (`turn_footer` draws nothing while the turn runs) - so the
     // search skips it rather than falling through to the join below.
     let last = segs.iter().rposition(|s| s.len() > 0);
+    let air = last.is_some_and(|i| match &segs[i] {
+        Seg::Borrowed(lines) => lines.last().is_some_and(|l| l.trim().is_empty()),
+        Seg::Owned(lines) => lines.last().is_some_and(|l| l.trim().is_empty()),
+    });
+    // The reserved row is the marker's OWN, so the counts go AFTER that air and never in it. Taking
+    // the air glued them to whatever drew last - the operator's prompt, a reply's last line, a
+    // `[meanwhile]` card's last row (measured 2026-12-03). An air that is not there is made here.
+    if own_row {
+        if !air {
+            segs.push(Seg::Owned(vec![String::new()]));
+        }
+        segs.push(Seg::Owned(vec![painted]));
+        return;
+    }
     // The pane's own trailing air, when it has one.
     if let Some(i) = last
         && let Seg::Owned(lines) = &mut segs[i]
@@ -264,11 +274,10 @@ pub(crate) fn count_at_the_foot(
         segs[i] = Seg::Owned(copied);
         return;
     }
-    // The last line of the history, if the count fits on it - the walk's join, one door earlier. Only
-    // for a marker with no row of its own: a reserved row IS where the counts start, and gluing them to
+    // The last line of the history, if the count fits on it - the walk's join, one door earlier. A
+    // reserved row returned above, because a reserved row IS where the counts start and gluing them to
     // the line above is what put them off the left edge.
-    if !own_row
-        && let Some(Seg::Borrowed(history)) = segs.first()
+    if let Some(Seg::Borrowed(history)) = segs.first()
         && let Some(at) = history.iter().rposition(|l| !l.trim().is_empty())
     {
         let joined = format!("{} {}", history[at].trim_end(), painted);

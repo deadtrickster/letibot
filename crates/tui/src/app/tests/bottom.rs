@@ -40,10 +40,14 @@ struct Mark {
     /// (`window = room - 1`), so `body_len` carries it and neither the history nor the pane does.
     /// Counting it as the pane's is how a correct frame reads as a call that left a line behind.
     pane: usize,
-    /// 1 while the frame keeps the row `App::marker_row` reserves for the run's marker - the air the
-    /// reply ends with - and 0 otherwise. That row is the FRAME's: it is neither the history's nor
-    /// the pane's, and it is there whether or not a marker is drawn in it.
+    /// 1 while the frame keeps the row `App::marker_row` reserves for the run's marker, and 0
+    /// otherwise. That row is the FRAME's: it is neither the history's nor the pane's, and it is
+    /// there whether or not a marker is drawn in it.
     marker: usize,
+    /// 1 while the frame PAINTED the counts in that row (`App::marker_drawn`). The air above it is
+    /// the reply's own row and the frame keeps it either way, so this is the second row the counts
+    /// cost - and neither is the history's nor the pane's.
+    air: usize,
     /// The glass row the conversation's last line was drawn on.
     foot: Option<usize>,
 }
@@ -87,11 +91,13 @@ fn mark(a: &App, screen: &[String]) -> Mark {
     // exactly one, in every state, so it is the blank directly above the status row.
     let margin = margin_row(screen);
     let marker = usize::from(a.marker_row);
+    let air = usize::from(a.marker_row && a.marker_drawn);
     Mark {
         body: a.body_len,
         hist,
-        pane: a.body_len.saturating_sub(hist + margin + marker),
+        pane: a.body_len.saturating_sub(hist + margin + marker + air),
         marker,
+        air,
         spans: a.spans.iter().map(|s| (s.row, s.at, s.lines)).collect(),
         foot: foot_row(screen),
     }
@@ -173,9 +179,10 @@ impl Replay {
     /// history's lines and the frame's own - the pane holds nothing of the call. That is the strongest
     /// form of *the card came and went and cost nothing*, and it catches every leftover: a card left
     /// behind, a count that stayed, the air under either, and the separator the frame keeps for a pane
-    /// that drew something. The frame's own is the row `App::marker_row` reserves for the run's
-    /// marker: a row that is neither the history's nor the pane's, and the marker's whether it is
-    /// drawn or not (`Mark::pane`).
+    /// that drew something. The frame's own are the TWO rows the run's marker owns while it is
+    /// drawn: the air the reply ends with (`Mark::air`) and the row under it (`Mark::marker`) - one
+    /// of them when no marker is drawn, since the air is then the margin itself. Neither is the
+    /// history's or the pane's, and both are `Mark::pane`'s subtraction.
     ///
     /// The second is that `hist_from` - the frame just after the round's answer moved into its own
     /// row - to the end, the history grew by exactly the lines of the row that landed.
@@ -191,8 +198,8 @@ impl Replay {
         );
         assert_eq!(
             a.body,
-            a.hist + margin_row(&self.frames[end].screen) + a.marker,
-            "{what}: the body is not the history, its margin and the marker's row\n{}",
+            a.hist + margin_row(&self.frames[end].screen) + a.marker + a.air,
+            "{what}: the body is not the history, its margin and the marker's two rows\n{}",
             self.frames[end].screen.join("\n"),
         );
         let appended = self.appended_since(hist_from);
@@ -593,23 +600,22 @@ fn the_tool_rows_card_opens_and_settles_without_costing_a_line() {
 }
 
 /// The run's count in a round with nothing to hug: on the rung that hides the head's own rows there
-/// is no reply and no card, so the count has nothing above it to continue.
+/// is no reply and no card, so the count has nothing above it but the air the reply would end with.
 ///
-/// THE COST IS ONE LINE, and this renames the base's `..._hugs_the_line_above_and_costs_nothing`
+/// THE COST IS TWO ROWS, and this renames the base's `..._hugs_the_line_above_and_costs_nothing`
 /// because that zero was not free: the base reached it by GLUING the counts onto the end of the last
 /// speech line - wherever that line happened to stop, which is the operator's `[21 thinking lines]`
-/// two thirds across a wide pane. A count on a row of its OWN needs that row. At the foot the
-/// transcript is two rows while the counts are glued into the prose, its last line and the margin,
-/// and three once they are not: that same last line, then the counts' row, then the margin. So
-/// `body` grows by exactly one when the first call arrives - and everything ABOVE it stays where it
-/// was (`hist` is untouched and no landed row moves), which is the invariant that still has to hold:
-/// the counts' own appearance is what the line is.
+/// two thirds across a wide pane. A count that stands UNDER its air needs both: the air row, which a
+/// quiet frame spends as the margin, and a row of its own, and then the margin again. So `body` grows
+/// by exactly two when the first call arrives with nothing above the counts - and everything ABOVE
+/// them stays where it was (`hist` is untouched and no landed row moves), which is the invariant
+/// that still has to hold: the counts' own appearance is what the rows are.
 ///
-/// The reviewer of the first cut read the missing equality as a measurement deleted. It is not: it
-/// is the one number the fix changes, so it is asserted positively here, and the review's cheaper
-/// shape was measured and does not hold (see `App::marker_row`'s note).
+/// The reviewer of the first cut read the missing equality as a measurement deleted. It is not: it is
+/// the number the fix changes, so it is asserted positively here, and the review's cheaper shape was
+/// measured and does not hold (see `App::marker_row`'s note).
 #[test]
-fn a_count_with_no_line_under_it_takes_the_frames_own_row_and_costs_it_one_line() {
+fn a_count_with_no_line_under_it_takes_the_frames_own_row_and_costs_it_two_lines() {
     let mut a = conversation();
     a.visibility = Visibility::of(Profile::CONVERSATION);
     let mut r = Replay::new(a);
@@ -627,8 +633,8 @@ fn a_count_with_no_line_under_it_takes_the_frames_own_row_and_costs_it_one_line(
     );
     assert_eq!(
         marked.mark.body,
-        r.at(quiet).body + 1,
-        "the count did not cost the frame the one row it is drawn on:\n{}",
+        r.at(quiet).body + 2,
+        "the count did not cost the frame the air above it and the row it stands in:\n{}",
         marked.screen.join("\n")
     );
     assert_eq!(
@@ -836,13 +842,13 @@ fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
     );
 }
 
-/// The rung's count in the ordinary case - a reply under it - is drawn in the row the reply's air
-/// already holds, so a run that starts work costs the frame no line. RESERVED, this source's
-/// choice: the air row is the marker's whether or not the marker is drawn (`App::foot_marker`), and
-/// the MARGIN is the blank under it - so the marker appearing, counting or going moves nothing, and
+/// The run's count under a reply is drawn in a row of its OWN, and the air the reply ends with is
+/// the row above it - so the counts' appearance costs the frame that one row and nothing else.
+/// RESERVED, this source's choice: the air row is kept whether or not the marker is drawn and the
+/// MARGIN is the blank under the counts, so the counts moving inside their row move nothing, and
 /// the transcript still ends on the row above the margin.
 #[test]
-fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
+fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
     let mut a = conversation();
     // The rung that keeps the counts and hides the rows they count: the pane then has no card to
     // draw for the call, and the marker is the only thing it says about the work in flight.
@@ -881,19 +887,25 @@ fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
         .iter()
         .position(|r| r.contains("1 tool call"))
         .unwrap_or_else(|| panic!("no marker:\n{}", marked.join("\n")));
-    // It IS the pane's last line - which is what taking the air means, said as the drawing's own
-    // fact rather than as a row index, so a change to how many rows sit between the conversation
-    // and the status row (`the-margin-above-the-status-line-stays`) cannot falsify it.
+    // It IS the transcript's last line, and the row above it is the reply's own air - which is what
+    // "the counts stand under their air" means, said as the drawing's own fact rather than as a row
+    // index, so a change to how many rows sit between the conversation and the status row
+    // (`the-margin-above-the-status-line-stays`) cannot falsify it.
     assert_eq!(
         foot_row(&marked),
         Some(at),
         "the marker is not the pane's last line:\n{}",
         marked.join("\n")
     );
+    assert!(
+        marked[at - 1].trim().is_empty(),
+        "the reply's air is not the row above the counts:\n{}",
+        marked.join("\n")
+    );
     assert_eq!(
         mark(&a, &marked).body,
-        before.body,
-        "the marker cost the frame a line:\n{}",
+        before.body + 1,
+        "the marker did not cost the frame the one row it stands in:\n{}",
         marked.join("\n")
     );
     // And the counts moving inside that one row move nothing else - the thinking line joins it.
@@ -910,7 +922,7 @@ fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
     // The count grew and the frame did not: a number is not a line.
     assert_eq!(
         mark(&a, &counted).body,
-        before.body,
+        before.body + 1,
         "the thinking count cost the frame a line:\n{}",
         counted.join("\n")
     );
@@ -1307,6 +1319,163 @@ fn the_run_markers_row_stays_at_the_foot_through_the_whole_turn() {
             }
         }
     }
+    r.check();
+}
+
+/// The air the reply ends with is a ROW of its own, and it is not the marker's: the counts stand in
+/// the row UNDER it, at the conversation's own indent, whatever drew last above them.
+fn the_marker_under_its_air(screen: &[String], needle: &str, what: &str) -> usize {
+    let marker = the_markers_own_row(screen, needle, what);
+    assert!(
+        marker > 0 && screen[marker - 1].trim().is_empty(),
+        "{what}: the marker is glued to the row above it - the reply's air is gone:\n{}",
+        screen.join("\n")
+    );
+    assert_eq!(
+        left_edge(&screen[marker]),
+        Some(App::GUTTER),
+        "{what}: the marker is not at the reply's own indent:\n{}",
+        screen.join("\n")
+    );
+    marker
+}
+
+/// The operator's first shape, measured 2026-12-03 on this Mac: a prompt, then a turn that thinks
+/// and proposes two calls with NO reply text yet - and `[2 tool calls, 4 thinking lines]` was drawn
+/// as the prompt's second line. The air the reply will end with is between them, and the counts have
+/// the row under it; the first text landing moves neither the foot nor the counts' row.
+#[test]
+fn a_marker_under_a_prompt_with_no_reply_keeps_the_replys_air() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    r.apply(
+        "it thinks",
+        testing::reasoning("t1", "check the caller before the callee"),
+    );
+    r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    let one = r.apply(
+        "c2 proposed",
+        testing::proposed_on("t1", "c2", "bash", "cargo test"),
+    );
+    let marker =
+        the_marker_under_its_air(&r.frames[one].screen, "2 tool calls", "under the prompt");
+    at_the_foot(&r.frames[one], marker, "under the prompt");
+    let status = status_row(&r.frames[one].screen).expect("a composer");
+    // The prompt's last line was the row above, and the air is the row the counts took nothing from.
+    assert!(
+        !r.frames[one].screen[marker - 2].trim().is_empty(),
+        "the prompt's last line is not two above the counts:\n{}",
+        r.frames[one].screen.join("\n")
+    );
+    // The first reply text lands, in the row the air was keeping.
+    let typed = r.apply("its first line", text("t1", "I will check the ledger."));
+    assert_eq!(
+        row_with(&r.frames[typed].screen, "2 tool calls"),
+        Some(marker),
+        "the first reply text moved the counts:\n{} 
+---
+{}",
+        r.frames[one].screen.join("\n"),
+        r.frames[typed].screen.join("\n")
+    );
+    assert_eq!(
+        status_row(&r.frames[typed].screen),
+        Some(status),
+        "the first reply text moved the status row"
+    );
+    assert_eq!(
+        r.frames[typed].mark.foot, r.frames[one].mark.foot,
+        "the first reply text moved the transcript's last row"
+    );
+    the_marker_under_its_air(
+        &r.frames[typed].screen,
+        "2 tool calls",
+        "under the first text",
+    );
+    r.check();
+}
+
+/// The operator's second shape: the reply HAS text, and `[1 tool call, 5 thinking lines]` was drawn
+/// as the last line of its prose. The prose's own air stays a blank row, and the counts are under it.
+#[test]
+fn a_marker_under_the_replys_prose_keeps_its_air() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    r.apply(
+        "it thinks",
+        testing::reasoning("t1", "check the caller before the callee"),
+    );
+    r.apply(
+        "its reply",
+        text("t1", "Two corrections to my earlier report."),
+    );
+    let f = r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    let screen = &r.frames[f].screen;
+    let marker = the_marker_under_its_air(screen, "1 tool call", "under the prose");
+    at_the_foot(&r.frames[f], marker, "under the prose");
+    let prose =
+        row_with(screen, "Two corrections").unwrap_or_else(|| panic!("{}", screen.join("\n")));
+    assert_eq!(
+        marker,
+        prose + 2,
+        "the prose and its air are not the two rows above the counts:\n{}",
+        screen.join("\n")
+    );
+    assert_eq!(
+        left_edge(&screen[prose]),
+        left_edge(&screen[marker]),
+        "the counts are not at the prose's own indent:\n{}",
+        screen.join("\n")
+    );
+    r.check();
+}
+
+/// The operator's third shape: the row above the counts was a `[meanwhile]` card's last line, and
+/// `[2 tool calls]` was drawn as its second line. A card ends with its own air, and the counts stand
+/// in the row under it - so the card's last row is never the line they are drawn on.
+#[test]
+fn a_marker_under_a_notice_cards_last_row_keeps_its_air() {
+    let mut a = super::jobcard::with_notice(super::jobcard::MEANWHILE);
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    r.apply("the turn starts", testing::turn_started("t1"));
+    r.apply(
+        "c1 proposed",
+        testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
+    );
+    let f = r.apply(
+        "c2 proposed",
+        testing::proposed_on("t1", "c2", "bash", "cargo test"),
+    );
+    let screen = &r.frames[f].screen;
+    let marker = the_marker_under_its_air(screen, "2 tool calls", "under the notice");
+    assert_eq!(
+        r.frames[f].mark.foot,
+        Some(marker),
+        "the counts are not the transcript's last row:\n{}",
+        screen.join("\n")
+    );
+    // The card's LAST row is two above the counts: the card's own air is between them.
+    let card = screen
+        .iter()
+        .rposition(|r| r.contains("⎿ ended"))
+        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
+    assert_eq!(
+        marker,
+        card + 2,
+        "the card's last row and its air are not the two rows above the counts:\n{}",
+        screen.join("\n")
+    );
     r.check();
 }
 

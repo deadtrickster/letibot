@@ -164,6 +164,7 @@ impl App {
         // Last frame's foot marker is last frame's: the walk below finds this frame's, and the pane's
         // count is added after it.
         self.foot_marker = None;
+        self.marker_drawn = false;
         // Is a run of hidden ROWS the transcript's foot - a marker owed with no reply to stand under
         // it? The newest stretch of undrawn rows reaching the end of `items` is the only run that is:
         // `newest_unseen_run` answers a stretch that either hides a row or carries the live tail, and
@@ -548,6 +549,7 @@ impl App {
         // the frame, and the row is reserved for whichever arrives. `reserve` is that reservation, and
         // it is what forbids gluing the counts to a line above: a marker with a row of its own starts at
         // that row's left edge, which is the left edge of the prose.
+        self.marker_drawn = self.foot_marker.is_some();
         if let Some(painted) = self.foot_marker.take() {
             if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
                 eprintln!("MARKER foot draws: {painted}");

@@ -14,8 +14,9 @@ const THEIRS: &str = include_str!("fixtures/job_notice_theirs_v1.txt");
 const MINE_NOW: &str = include_str!("fixtures/job_notice_mine.txt");
 const THEIRS_NOW: &str = include_str!("fixtures/job_notice_theirs.txt");
 /// A held batch: a `[meanwhile]` line over an ordinary `[job]` group, pinned by `harnessd`'s
-/// `the_meanwhile_notice_is_the_heads_fixture`.
-const MEANWHILE: &str = include_str!("fixtures/job_notice_meanwhile.txt");
+/// `the_meanwhile_notice_is_the_heads_fixture`. Drawn by `bottom`'s marker tests too, as the row a
+/// run marker may land under.
+pub(super) const MEANWHILE: &str = include_str!("fixtures/job_notice_meanwhile.txt");
 /// The same batch delivered the moment the turn it was held through ended - pinned by the same
 /// `harnessd` test.
 const MEANWHILE_TURN_END: &str = include_str!("fixtures/job_notice_meanwhile_turn_end.txt");
@@ -27,7 +28,7 @@ const ONE: &str = "[job] a job you backgrounded has ended:\n  - `build-and-test-
 const BOILERPLATE: &str = "Output: `job_output`";
 
 /// A head attached to `s` with `notice` as its one row, spoken by the harness.
-fn with_notice(notice: &str) -> App {
+pub(super) fn with_notice(notice: &str) -> App {
     let mut a = app();
     a.apply(hello(
         "s",
