@@ -255,6 +255,14 @@ pub trait MessagesBackend: Send + Sync {
         false
     }
 
+    /// Whether asking this door not to think changes the prompt it renders, not only the answer:
+    /// a chat-template kwarg is read by the template, which may put different words at the head
+    /// of the system block. A wrapper must forward it: the summary turn reads it to keep the
+    /// conversation's prompt byte for byte, or a prefix cache reuses nothing.
+    fn thinking_off_reshapes_the_prompt(&self) -> bool {
+        false
+    }
+
     /// One completion over the request, streaming deltas to `on_delta` as they
     /// arrive. `StreamFlow::Stop` from the callback closes the connection and
     /// the result is `Err(BackendError::Aborted)`.

@@ -603,6 +603,15 @@ impl MessagesBackend for OpenAiProvider {
         self.self_hosted
     }
 
+    /// A template kwarg is rendered by the server's chat template, and the darwin template prints
+    /// its reasoning instructions at the top of the system block only while thinking is on.
+    fn thinking_off_reshapes_the_prompt(&self) -> bool {
+        matches!(
+            self.preset.compat.thinking_off,
+            crate::presets::ThinkingOff::TemplateKwarg(_)
+        )
+    }
+
     fn complete(
         &self,
         req: &TurnRequest<'_>,

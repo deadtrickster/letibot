@@ -277,6 +277,14 @@ impl TurnEngine {
     ///
     /// Scoped, so neither flag can outlive the turn - including when that turn fails.
     pub fn without_reasoning<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.without_reasoning_if(true, f)
+    }
+
+    /// [`TurnEngine::without_reasoning`] when `on`, and `f` as the engine stands otherwise.
+    pub fn without_reasoning_if<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        if !on {
+            return f(self);
+        }
         let was = (self.suppress_reasoning, self.thinking);
         self.suppress_reasoning = true;
         self.thinking = Some(false);

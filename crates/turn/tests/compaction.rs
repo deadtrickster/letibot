@@ -1062,14 +1062,14 @@ fn the_summary_request_closes_the_reasoning_block_and_an_ordinary_turn_opens_it(
 
 /// The provider path has no lead: its switch is the request's `thinking`. A thinking session's
 /// ordinary turn asks for it, the summary asks not to, and the session's own setting is back after.
-#[test]
-fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_own_setting() {
+fn summary_thinking(reshapes: bool) -> Option<Vec<Option<bool>>> {
     use letibot_backend::{
         BackendCaps, BackendError, Completion, Delta, Finish, StreamFlow, TurnCost, TurnRequest,
     };
 
     struct Asking {
         thinking: std::sync::Mutex<Vec<Option<bool>>>,
+        reshapes: bool,
     }
     impl letibot_backend::MessagesBackend for Asking {
         fn caps(&self) -> BackendCaps {
@@ -1083,6 +1083,9 @@ fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_ow
         }
         fn authority(&self) -> String {
             "api.deepseek.com".into()
+        }
+        fn thinking_off_reshapes_the_prompt(&self) -> bool {
+            self.reshapes
         }
         fn complete(
             &self,
@@ -1113,9 +1116,7 @@ fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_ow
         }
     }
 
-    let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        return;
-    };
+    letibot_llama::apparatus::present_gguf()?;
     let _lock = serial();
     // A local server that must NOT be asked.
     let idle = Canned::serve(Vec::new(), 0);
@@ -1129,6 +1130,7 @@ fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_ow
     engine.thinking = Some(true);
     let backend = Asking {
         thinking: std::sync::Mutex::new(Vec::new()),
+        reshapes,
     };
     let tools: Vec<String> = Vec::new();
     engine
@@ -1157,16 +1159,43 @@ fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_ow
     )
     .unwrap();
 
-    let asked = backend.thinking.lock().unwrap_or_else(|e| e.into_inner());
-    assert_eq!(
-        *asked,
-        vec![Some(true), Some(false)],
-        "the ordinary turn asked to think, the summary asked not to"
-    );
     assert_eq!(
         engine.thinking,
         Some(true),
         "and the session's own setting is back once the summary turn is over"
+    );
+    let asked = backend
+        .thinking
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    Some(asked)
+}
+
+#[test]
+fn the_summary_request_asks_a_provider_not_to_think_and_the_session_keeps_its_own_setting() {
+    let Some(asked) = summary_thinking(false) else {
+        return;
+    };
+    assert_eq!(
+        asked,
+        vec![Some(true), Some(false)],
+        "the ordinary turn asked to think, the summary asked not to"
+    );
+}
+
+/// A door whose thinking switch its template renders (darwin's `enable_thinking`) prints the
+/// reasoning instructions at the head of the system block only while thinking is on: a summary that
+/// asked not to think was a prompt differing at token 3, and the server prefilled all 229k tokens.
+#[test]
+fn the_summary_on_a_door_whose_template_reads_the_switch_keeps_the_conversations_thinking() {
+    let Some(asked) = summary_thinking(true) else {
+        return;
+    };
+    assert_eq!(
+        asked,
+        vec![Some(true), Some(true)],
+        "the summary's prompt is the conversation's, so it asks exactly what the turn asked"
     );
 }
 

@@ -254,6 +254,10 @@ impl MessagesBackend for Scoped {
         self.inner.progress_on_the_stream()
     }
 
+    fn thinking_off_reshapes_the_prompt(&self) -> bool {
+        self.inner.thinking_off_reshapes_the_prompt()
+    }
+
     fn complete(
         &self,
         req: &TurnRequest<'_>,

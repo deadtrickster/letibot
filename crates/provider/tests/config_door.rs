@@ -392,6 +392,18 @@ fn a_summary_turn_is_told_not_to_think_in_the_word_its_own_door_reads() {
         "{darwin}"
     );
     assert!(darwin.get("thinking").is_none(), "{darwin}");
+    // And it says so: that kwarg is rendered by the template, so a fold keeps the turn's thinking.
+    let reshapes = |name: &str, file: &std::path::Path| {
+        use letibot_backend::MessagesBackend;
+        let door = letibot_provider::registry::lookup(name, Some(file)).unwrap();
+        let creds = letibot_provider::keys::resolve(door, Some("sk-test"), Some(file)).unwrap();
+        OpenAiProvider::new(door, None, creds).thinking_off_reshapes_the_prompt()
+    };
+    assert!(reshapes("darwin", &llama));
+    assert!(
+        !reshapes("deepseek", &empty),
+        "a vendor's object reshapes nothing"
+    );
 
     // The same door naming the kwarg its own template reads.
     let other = providers_toml(

@@ -1043,7 +1043,12 @@ fn compact_turn(
     let was_salvage = engine.salvage;
     engine.salvage = SalvageBudget::new(1);
     let asked_chars = ask.map_or(WRITE_ROOM * CHARS_PER_TOKEN, |a| a.budget.chars());
-    let turned = engine.without_reasoning(
+    // A door whose thinking switch is rendered by its template would send the summary a prompt
+    // whose head differs from the conversation's, and its prefix cache would reuse none of it: the
+    // record is then written after thinking, which the cap already pays for.
+    let reshapes = matches!(answerer, Answerer::Provider { backend, .. } if backend.thinking_off_reshapes_the_prompt());
+    let turned = engine.without_reasoning_if(
+        !reshapes,
         |engine| -> Result<(TurnOk, Harvest, Option<Fidelity>), TurnFailure> {
             loop {
                 let run = answerer.run(engine, session, sink, Some(cap));
