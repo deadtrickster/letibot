@@ -3687,6 +3687,8 @@ Test: a reviewer refuses a head; the branch moves before the verdict is applied;
 
 **What to build.** Internal polls do not travel as the seat's tool calls, and a backgrounded call reports once, when it ends. Test: a `leticode_mode` that times out produces one completion and no other task results.
 
+**More evidence, 2026-12-03 evening.** The flood did not stop on its own and survived an MCP reconnect of the seat. For about an hour the seat kept receiving one `leticode_list`, one `todos` and one `leticode_transcript` completion roughly every minute. The `leticode_transcript` calls name `s-1796297396282049700`, a session that closed hours earlier and that the bridge no longer holds, so each fails with "no session ... is held by this bridge". The seat issued none of them after the reconnect. So the source re-arms across a reconnect and keeps a stale session id. Find what stores that id.
+
 ## R401 - `letibot hosts add`: one step from a name to a working host
 
 **Status:** filed, 2026-12-03 (relayed by the Mac Claude seat as the operator's request, dm #3941; build waits on the operator's word).
@@ -3705,7 +3707,7 @@ Test: a fake sshd fixture per step's failure (dead first address, unknown key, r
 
 ## R402 - `leticode_mode` asks to narrow a subagent, and quietly moves the project for a root
 
-**Status:** filed, 2026-12-03 (lab2x1 Claude seat, the hand check of 6b353e57d's success path).
+**Status:** built, 5934707ec (2026-12-03). Filed by the lab2x1 Claude seat, the hand check of 6b353e57d's success path.
 
 **What happened.** A probe session `s-1796306153797166678` started one subagent (`…-sub-1796306178662039886`, `sleep 900`). The seat called `leticode_mode` on the subagent id with `read-only`. The call reached the parent's daemon, but put a confirmation in front of the session's heads and timed out after 120 s with nothing changed. The same `read-only` on the parent session applied at once (`answer: nobody`). So narrowing a child asks, and narrowing the root does not. The tool's description says only `allow-all` is the operator's to confirm.
 
@@ -3724,6 +3726,20 @@ Test: a held session with one running subagent; `leticode_mode <sub id> read-onl
 **What happened.** At 14:38 UTC glm-coding/glm-5.4 answered `http 429: Usage limit reached for 5 hour` (reset 15:38 UTC). Two packages on it, `s-1796306418683828860` and `s-1796306713171126778`, both reported `switched to darwin/darwin-180b` (the `glm-coding/* -> darwin/darwin-180b` fallback) and then `failed: ... the ladder stopped after one call` (`crates/http/src/retry.rs:615`). The first stayed `failed` with its turn ended until the seat sent it a line. The second kept running, most likely because a steering line from the seat reached it in the same minute and opened a new turn. So the switch moves the session's model, but the turn that hit the limit is not re-run on the fallback, and a package nobody is steering stops.
 
 **What to build.** When the limit path switches to a fallback, the call that hit the limit is re-sent on the fallback in the same turn (a retry on the new model, not a failed turn). The turn fails only when the fallback fails too. Test: a fake provider answering 429 with a reset beyond `wait_if_within`, a fallback that answers; the turn ends `ok` on the fallback with one switch row and no failed turn.
+
+**Addendum.** A fallback with a smaller context window than the model it replaces breaks a session whose conversation already exceeds it: the re-sent call cannot fit. The switch has to check the fallback's window against the session's measured context first, and compact before re-sending (or refuse the switch and say why) rather than sending a prompt the fallback will reject. Test: a session above the fallback's window hits the limit; the turn compacts and ends `ok` on the fallback, or ends with a row naming both windows.
+
+## R404 - The seat's own operator question surfaced as an ask on a child, addressed to the seat
+
+**Status:** filed, 2026-12-03 (lab2x1 Claude seat).
+
+**What happened.** The seat put an operator question on its own board row ("Esc during a `!` run: interrupt it?", `wait_on.operator`). The same question then showed up as a seat ask on child `s-1796317363161938519`, addressed back to the seat, as if the child were asking it. The seat could have answered its own question for the operator from there. It did not, and the operator ruled in their own words.
+
+**Why it matters.** A question meant for the operator must only be answerable by the operator. Routed to a seat, any seat can settle it, and the record then shows an operator decision the operator never made.
+
+**What to find.** Where a board row's `operator` wait is turned into an ask, and why it was attached to a child that the row also named as a wait (`kind: child`).
+
+**What to build.** An `operator` wait reaches the operator's heads only, never a seat or a child session. Test: a seat row waiting on both a child and the operator; the child sees no ask, and `room_asks` for the seat shows nothing it can answer.
 
 ## R383 - A VCS command drew as nine hand edits
 
