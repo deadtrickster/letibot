@@ -1573,6 +1573,16 @@ pub enum SessionEvent {
         /// The arguments, verbatim, so a second head draws the same call.
         arguments: String,
     },
+    /// The daemon has started the operator's own `!` command: it runs on a thread of its own, and
+    /// its rows land only when it ends. Until then this is what a head has - the line it echoed as
+    /// queued is a command in flight, with a handle a promote moves.
+    OperatorShellStarted {
+        /// The job's handle, as `job_list` spells it: what `ctrl-o` moves and `job_output` reads.
+        job: String,
+        /// The command as the operator typed it after the `!`, which is what matches it to the
+        /// echo a head is holding.
+        command: String,
+    },
     /// A background job this session started has stopped running. The start needs no event: a
     /// backgrounded `bash` call is the job starting, and its finishing is the news.
     JobSettled {
@@ -1830,6 +1840,7 @@ impl SessionEvent {
             SessionEvent::JobSettled { .. } => "JobSettled",
             SessionEvent::QueueMoved { .. } => "QueueMoved",
             SessionEvent::OperatorCallAllowed { .. } => "OperatorCallAllowed",
+            SessionEvent::OperatorShellStarted { .. } => "OperatorShellStarted",
             SessionEvent::JobOutput { .. } => "JobOutput",
             SessionEvent::Filling { .. } => "Filling",
             SessionEvent::CompactionProgress { .. } => "CompactionProgress",

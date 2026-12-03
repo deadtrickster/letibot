@@ -7,8 +7,8 @@ use letibot_transcript::{Speaker, TranscriptItem};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    COMPACTION_PREFILL_SINCE, QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE,
-    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    COMPACTION_PREFILL_SINCE, OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, SEARCH_SINCE,
+    SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -27,6 +27,14 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: OPERATOR_SHELL_STARTED_SINCE,
+        what: "`SessionEvent::OperatorShellStarted`: the daemon's word that the operator's own `!` \
+               command is running, with the job a promote moves. A whole variant, so a head older \
+               than it cannot parse the frame; it skips the frame and draws the line `queued`, the \
+               way it drew it before",
+        translated: true,
+    },
     Since {
         version: COMPACTION_PREFILL_SINCE,
         what: "`SessionEvent::CompactionProgress`'s `progress`: the server's own prefill frame for \

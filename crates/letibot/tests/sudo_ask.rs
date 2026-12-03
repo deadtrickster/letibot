@@ -470,5 +470,17 @@ fn a_run_this_daemon_may_not_read_is_said_out_loud_and_can_still_be_answered() {
         !told.iter().any(|l| l.starts_with("PromptSettled")),
         "`!send` with no card settles nothing: {told:#?}"
     );
+    // The loop above stopped at the sentence, and a card for this run would have been raised right
+    // after it: the hub's own log says whether one was, for the whole run and not up to the sentence.
+    let raised = hub
+        .retained()
+        .iter()
+        .filter(|e| matches!(e.event, SessionEvent::PromptRequested { .. }))
+        .count();
+    assert_eq!(
+        raised, 0,
+        "a card was raised for a run this daemon may not read, and a card owns the head's keys \
+         for as long as the run lasts"
+    );
     server.shutdown();
 }

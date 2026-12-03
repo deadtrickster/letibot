@@ -86,6 +86,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | crate::SessionEvent::JobSettled { .. }
             | crate::SessionEvent::QueueMoved { .. }
             | crate::SessionEvent::OperatorCallAllowed { .. }
+            | crate::SessionEvent::OperatorShellStarted { .. }
             | crate::SessionEvent::Filling { .. }
             | crate::SessionEvent::CompactionProgress { .. }
             | crate::SessionEvent::HeldResults { .. }
@@ -163,8 +164,13 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 83,
-        "the match above was last reconciled with the frame list at 83. 83 gave \
+        PROTOCOL_VERSION, 84,
+        "the match above was last reconciled with the frame list at 84. 84 added \
+             `SessionEvent::OperatorShellStarted`: the daemon's word that the operator's own `!` \
+             command is running on its thread, with the job a promote moves. A head drew the line \
+             `queued` until its rows landed, which for a two-minute command was two minutes of a \
+             row that said nothing was running. A head older than it skips the frame, as it skips \
+             any frame it cannot read, and draws the line `queued`. 83 gave \
              `SessionEvent::CompactionProgress` a `progress`: the server's own prefill frame for \
              the half, whose `total` is what its `processed` is a fraction of. A head divided the \
              server's count by the ledger's `prompt_tokens`, another tokenizer's count, and drew a \

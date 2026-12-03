@@ -125,6 +125,10 @@ pub fn is_interactive(event: &SessionEvent) -> bool {
         // watching. A replay that dropped it would show a `ToolResult` row with an `origin`
         // and no decision standing behind it.
         | SessionEvent::OperatorCallAllowed { .. }
+        // Durable, like `ToolStarted`: what ends it is the run's own rows, right behind it in
+        // the stream, and a head replaying a gap with the line's echo still pending would draw
+        // it `queued` again until they arrived.
+        | SessionEvent::OperatorShellStarted { .. }
         // Durable: a queue move is a fact about the queue that does not stop being true, and
         // the log is where a person reads WHY a row moved after the pane has moved on.
         | SessionEvent::QueueMoved { .. } => false,

@@ -26,10 +26,6 @@ struct Run {
     /// run: the condition holds as long as the run does, and a sentence per beat is a sentence
     /// nobody reads.
     unreadable_said: bool,
-    /// Whether this run is one the daemon may not look at at all - the condition, as distinct
-    /// from the once-per-run sentence. It is what brings the card back after an answer, because a
-    /// run this daemon cannot read stays that way and `apt` asks more than one question.
-    unreadable: bool,
 }
 
 /// See the module header.
@@ -62,9 +58,9 @@ impl Prompts {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The operator's own command has started, and it has a stdin. This is what makes `!send`
-    /// work when no card is ever raised, which is the miss the feature is allowed to have
-    /// because a person can still answer.
+    /// The operator's own command has started, and it has a stdin: what makes `!send` work when no
+    /// card is ever raised. It is also the one word a head gets that its echoed line is a command
+    /// in flight, whose rows land at the settle - minutes later, for a long one.
     pub fn opened(&self, job: &str, command: &str, stdin: Stdin) {
         let stale = {
             let mut g = self.lock();
@@ -83,7 +79,10 @@ impl Prompts {
             stdin,
             req: None,
             unreadable_said: false,
-            unreadable: false,
+        });
+        self.hub.publish(SessionEvent::OperatorShellStarted {
+            job: job.to_string(),
+            command: command.to_string(),
         });
     }
 
@@ -125,8 +124,9 @@ impl Prompts {
         self.offer(job, question, PromptReading::Blocked);
     }
 
-    /// This daemon cannot tell whether the run is waiting for a line, and it says so - and
-    /// offers the way in as a card that does not claim the program asked.
+    /// This daemon cannot tell whether the run is waiting for a line, and it says so. No card:
+    /// a card owns the head's keyboard for as long as the run lasts, and `! sudo` for two minutes
+    /// was two minutes of a head that took no key. The sentence names the way in.
     pub fn unreadable(&self, job: &str, quiet: bool) {
         let command = {
             let mut g = self.lock();
@@ -139,9 +139,6 @@ impl Prompts {
                 return;
             }
             run.unreadable_said = true;
-            // The condition itself, kept apart from the once-per-run sentence: it is what
-            // re-offers the card after an answer in [`Prompts::send`].
-            run.unreadable = true;
             run.command.clone()
         };
         // The two facts, in two sentences: a run that has been quiet may be waiting, and a run
@@ -175,9 +172,6 @@ impl Prompts {
                  overlapping it."
             ),
         );
-        // And the offer, beside the sentence - after it, because the disclosure is what the offer
-        // stands on. `offer` declines if a card is already up, so this cannot double-card a run.
-        self.offer(job, None, PromptReading::Unreadable);
     }
 
     /// The run is over. The card comes down, and the handle is forgotten. `sent: false` with a
@@ -246,35 +240,15 @@ impl PromptDriver for Prompts {
             (run.stdin.clone(), run.req.clone())
         };
         stdin.send_line(line)?;
-        // The card comes down, if it is still the one this answered. Re-locked rather than held
-        // see above. And on a run this daemon cannot read, the offer comes straight back
-        let reoffered = {
+        // The card comes down, if it is still the one this answered. Re-locked rather than held:
+        // see above.
+        {
             let mut g = self.lock();
-            let mut again = None;
             if let Some(run) = g.as_mut()
                 && run.req == settled
             {
                 run.req = None;
-                if run.unreadable && req.is_some() {
-                    let id = format!(
-                        "prompt-{}-{}",
-                        self.session,
-                        self.next.fetch_add(1, Ordering::Relaxed) + 1
-                    );
-                    run.req = Some(id.clone());
-                    again = Some((id, run.job.clone(), run.command.clone()));
-                }
             }
-            again
-        };
-        if let Some((req_id, job, command)) = reoffered {
-            self.hub.publish(SessionEvent::PromptRequested {
-                req_id,
-                job,
-                command,
-                question: None,
-                reading: PromptReading::Unreadable,
-            });
         }
         Ok(settled)
     }
@@ -375,22 +349,13 @@ mod tests {
         p.unreadable("j1", true);
         p.unreadable("j1", true);
         p.unreadable("j1", true);
-        // And now the card, raised on the fact that the run is in flight. Its `reading` says the
-        // daemon could not look, and it carries no question line: a card that showed the program's
-        // last line under a headline claiming it asked would be the guess this design refuses.
-        let cards: Vec<(Option<String>, letibot_sessionlog::PromptReading)> = events(&hub)
-            .into_iter()
-            .filter_map(|e| match e {
-                SessionEvent::PromptRequested {
-                    question, reading, ..
-                } => Some((question, reading)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            cards,
-            vec![(None, letibot_sessionlog::PromptReading::Unreadable)],
-            "one card, raised on the absence of a reading and claiming none: {cards:?}"
+        // And no card: the run being in flight is not a reading of the process, and a card here
+        // owned the head's keyboard for as long as the run lasted.
+        assert!(
+            !events(&hub)
+                .into_iter()
+                .any(|e| matches!(e, SessionEvent::PromptRequested { .. })),
+            "an unreadable run raises no card - a card is a reading, and this is a failure to read"
         );
         let said: Vec<String> = events(&hub)
             .into_iter()
@@ -416,9 +381,8 @@ mod tests {
             said[0].contains("!send"),
             "and the way in, which needs no card: {said:?}"
         );
-        // The card carries no question and says it was raised without a reading, so the offer can
-        // only ever do what `!send` would have. A report about a job that is not this run's is
-        // about something else, and a new run starts its own once.
+        // A report about a job that is not this run's is about something else, and a new run
+        // starts its own once.
         p.unreadable("j2", true);
         assert_eq!(
             events(&hub)
@@ -454,35 +418,35 @@ mod tests {
         );
     }
 
-    /// An unreadable run offers the card as well as the sentence. The card's raise reason is
-    /// not *the run is blocked reading its terminal* - a reading - but *a run of the operator's
-    /// own is in flight*, which is a fact this object holds. The sentence stays beside it
+    /// An unreadable run raises no card, only the sentence. The card that used to sit beside it
+    /// was raised on *a run of the operator's own is in flight* - not a reading - and it owned the
+    /// head's keyboard for as long as the run lasted: `! sudo` for two minutes took no key.
     #[test]
-    fn an_unreadable_run_offers_the_card_beside_the_sentence() {
+    fn an_unreadable_run_raises_no_card_and_the_sentence_stays() {
         let hub = a_hub();
         let p = Prompts::new("p-1", hub.clone());
         p.opened("j1", "sudo apt install mc", Stdin::none());
         p.unreadable("j1", true);
         assert!(
-            events(&hub)
+            !events(&hub)
                 .into_iter()
                 .any(|e| matches!(e, SessionEvent::PromptRequested { .. })),
-            "the run is in flight and this daemon holds its stdin: the offer is a fact this \
-             daemon has, not a guess about the process"
+            "no card for a run nobody could read: a card is a reading of the process"
         );
         assert!(
             events(&hub).into_iter().any(|e| matches!(
                 e,
                 SessionEvent::Warning { code, .. } if code == "operator_run_unreadable"
             )),
-            "and the sentence stays: `!send` is the floor under the offer"
+            "and the sentence stays: `!send` is the way in"
         );
     }
 
-    /// Answering the offer brings it back, because the run is still in flight and still
-    /// unlookable - and `apt` asks more than one question.
+    /// A `!send` into an unreadable run raises nothing and settles nothing, since no card is up.
+    /// A reading-backed card's answer settles that one card and brings none back: the next question
+    /// is the tool's to report, once its reading has stood still again.
     #[test]
-    fn answering_the_offer_brings_it_back_and_a_send_does_not() {
+    fn a_cards_answer_settles_that_card_and_a_send_into_an_unreadable_run_settles_none() {
         use std::process::{Command, Stdio};
         let mut cat = Command::new("cat")
             .stdin(Stdio::piped())
@@ -491,7 +455,7 @@ mod tests {
             .expect("a cat to write to");
         let pipe = cat.stdin.take().expect("the pipe");
         let stdin = Stdin::pipe(pipe);
-        let offers = |hub: &Arc<Hub>| {
+        let cards = |hub: &Arc<Hub>| {
             events(hub)
                 .into_iter()
                 .filter_map(|e| match e {
@@ -501,56 +465,70 @@ mod tests {
                 .collect::<Vec<String>>()
         };
 
-        // Run one: a `!send` answers the offer and raises nothing. The manual verb keeps the
-        // screen it chose - it settles the card that was up, and does not bring one back.
+        // Run one: unreadable. `!send` is the whole way in, and nothing is raised or settled.
         let hub = a_hub();
         let p = Prompts::new("p-1", hub.clone());
         p.opened("j1", "sudo apt install mc", stdin.clone());
         p.unreadable("j1", true);
-        assert_eq!(offers(&hub).len(), 1, "the offer was raised");
-        p.send("p-1", None, "n")
-            .expect("the line went into the pipe");
-        assert_eq!(
-            offers(&hub).len(),
-            1,
+        assert!(
+            p.send("p-1", None, "n")
+                .expect("the line went into the pipe")
+                .is_none(),
+            "no card was up, so no card was answered"
+        );
+        assert!(
+            cards(&hub).is_empty(),
             "a `!send` must not be answered with a card"
         );
         p.ended("j1");
 
-        // Run two: a card's answer settles that card and offers the next one immediately - a
-        // different `req_id`, so a stale answer for the first cannot reach the second.
-        p.opened("j2", "sudo apt install mc", stdin);
-        p.unreadable("j2", true);
-        let first = offers(&hub).last().cloned().expect("the offer was raised");
+        // Run two: a reading-backed card. Its answer settles it and does not bring it back.
+        p.opened("j2", "apt install mc", stdin);
+        p.asking("j2", Some("Continue? [Y/n]"));
+        let card = cards(&hub).last().cloned().expect("the card was raised");
         let settled = p
-            .send("p-1", Some(&first), "y")
+            .send("p-1", Some(&card), "y")
             .expect("the answer went into the pipe");
-        assert_eq!(settled.as_deref(), Some(first.as_str()));
-        let got = offers(&hub);
-        assert_eq!(got.len(), 3, "the offer came back: {got:?}");
-        assert_ne!(got[1], got[2], "a fresh request, not the old one");
-        // And the old card can no longer answer anything.
+        assert_eq!(settled.as_deref(), Some(card.as_str()));
+        let raised = cards(&hub);
+        assert_eq!(raised.len(), 1, "one card for one question: {raised:?}");
+        // And the answered card can no longer answer anything.
         let refused = p
-            .send("p-1", Some(&first), "y")
+            .send("p-1", Some(&card), "y")
             .expect_err("the answered card is spent");
         assert!(refused.contains("nothing was waiting"), "{refused}");
-
-        // And the run ending takes the re-offered card down, so nobody types into a program that
-        // has exited.
-        p.ended("j2");
-        let settled = events(&hub)
-            .into_iter()
-            .filter_map(|e| match e {
-                SessionEvent::PromptSettled { req_id, sent, by } => Some((req_id, sent, by)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            settled.iter().any(|(id, sent, _)| id == &got[2] && !sent),
-            "the re-offered card came down with the run: {settled:?}"
-        );
         let _ = cat.kill();
         let _ = cat.wait();
+    }
+
+    /// The run's start is the one word a head gets that its `!` line is a command in flight: the
+    /// job a promote moves, and the command as typed. Once per run, and never for a run this
+    /// driver was not told of.
+    #[test]
+    fn a_run_starting_is_announced_with_its_job_and_its_command() {
+        let hub = a_hub();
+        let p = Prompts::new("p-1", hub.clone());
+        p.asking("j1", None);
+        p.ended("j1");
+        assert!(
+            !events(&hub)
+                .into_iter()
+                .any(|e| matches!(e, SessionEvent::OperatorShellStarted { .. })),
+            "nothing started, so nothing is announced"
+        );
+        p.opened("j1", "sudo ~/bench/ramtest.sh", Stdin::none());
+        let started: Vec<(String, String)> = events(&hub)
+            .into_iter()
+            .filter_map(|e| match e {
+                SessionEvent::OperatorShellStarted { job, command } => Some((job, command)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            started,
+            vec![("j1".to_string(), "sudo ~/bench/ramtest.sh".to_string())],
+            "the start is announced once, with the handle and the command as typed"
+        );
     }
 
     /// A run that ends takes its card down, and the settlement says nobody answered it - without

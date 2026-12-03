@@ -121,6 +121,7 @@ const EVENT: &[(&str, u32)] = &[
     ("job_settled", 0),
     ("model_retry", 0),
     ("operator_call_allowed", 0),
+    ("operator_shell_started", OPERATOR_SHELL_STARTED_SINCE),
     ("plugin_pane", 0),
     ("plugin_pane_gone", 0),
     ("prompt_progress", 0),

@@ -173,6 +173,14 @@ struct Record {
     /// How many `tool_result` rows the snapshot held at the moment the probe was served. `None`
     /// until then; `0` is the claim under test.
     tool_rows_at_probe: Option<usize>,
+    /// The run's start as the daemon announced it: the seq it was said at, the job and the
+    /// command. `None` when no `OperatorShellStarted` arrived.
+    started: Option<(u64, String, String)>,
+    /// How many rows the snapshot held when the start was announced: the run's own rows land at
+    /// its settle, so this is what says the announcement came while it was in flight.
+    rows_at_start: Option<usize>,
+    /// The warning codes the hub said, in order.
+    warned: Vec<String>,
 }
 
 /// One event off the head's pump, flattened to what the drivers match on.
@@ -180,6 +188,8 @@ enum Seen {
     Todos(u64),
     Note(u64),
     ToolRow(u64),
+    Started(u64, String, String),
+    Warned(String),
     Rejected(String),
     Other,
 }
@@ -193,8 +203,12 @@ fn classify(frame: ServerFrame) -> Seen {
             SessionEvent::Warning { code, .. } if code == "operator_shell_ran" => {
                 Seen::Note(env.seq)
             }
+            SessionEvent::Warning { code, .. } => Seen::Warned(code.clone()),
             SessionEvent::TranscriptAppended { kind, .. } if kind == "tool_result" => {
                 Seen::ToolRow(env.seq)
+            }
+            SessionEvent::OperatorShellStarted { job, command } => {
+                Seen::Started(env.seq, job.clone(), command.clone())
             }
             _ => Seen::Other,
         },
@@ -227,6 +241,13 @@ fn fold(hub: &letibot_sessionlog::hub::Hub, rec: &mut Record, inb: Inbound) {
             rec.note_seq.get_or_insert(seq);
         }
         Seen::ToolRow(seq) => rec.tool_rows.push(seq),
+        Seen::Started(seq, job, command) => {
+            if rec.started.is_none() {
+                rec.rows_at_start = Some(hub.snapshot().items.len());
+                rec.started = Some((seq, job, command));
+            }
+        }
+        Seen::Warned(code) => rec.warned.push(code),
         Seen::Rejected(reason) => {
             panic!("the daemon refused a frame this test depends on: {reason}")
         }
@@ -514,5 +535,151 @@ fn a_second_bang_line_waits_for_the_run_in_flight_and_runs_once() {
         bangs,
         ["bang-1", "bang-2"],
         "one result per run, minted in submission order, none repeated: {items:?}"
+    );
+}
+
+/// The head is told the run started - its job and its command - while it is in flight. A head
+/// that is told nothing draws the line `queued` until its rows land, which for a two-minute
+/// command is two minutes of a row that says nothing is running.
+#[test]
+fn a_bang_run_is_announced_as_started_while_it_is_in_flight() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let (setup, cfg) = setup("started", "bang-worker-started");
+    let p = parts(&cfg);
+    let Setup {
+        daemon,
+        client,
+        rx,
+        hub,
+        registry,
+    } = setup;
+    let command = format!("sleep {RUN_SLEEP}");
+    let mut sessions = Sessions::open_first(&p, cfg, registry.clone()).expect("the session opens");
+
+    let driver = {
+        let registry = registry.clone();
+        let hub = hub.clone();
+        let typed = format!("! {command}");
+        std::thread::spawn(move || {
+            let mut client = client;
+            client
+                .operator_shell(0, &typed)
+                .expect("the `!` line is accepted");
+            let mut rec = Record::default();
+            watch(&rx, &hub, &mut rec, |rec| {
+                rec.started.is_some() && rec.note_seq.is_some() && !rec.tool_rows.is_empty()
+            });
+            registry.close();
+            rec
+        })
+    };
+
+    daemon.run(&mut sessions, |_, _| {});
+    let rec = driver.join().expect("the driver thread");
+    daemon.shutdown();
+
+    let (seq, job, said) = rec
+        .started
+        .expect("the daemon never said the run had started");
+    assert_eq!(
+        said, command,
+        "the announcement names the command as typed, bang off: {said:?}"
+    );
+    assert!(
+        !job.is_empty() && job.starts_with('j'),
+        "and the job a promote moves, as `job_list` spells it: {job:?}"
+    );
+    assert_eq!(
+        rec.rows_at_start,
+        Some(0),
+        "the run's rows were already there when it was said to start"
+    );
+    let note_seq = rec.note_seq.expect("the run's size note never landed");
+    assert!(
+        seq < note_seq,
+        "the start was said at the settle, not before it: start at {seq}, note at {note_seq}"
+    );
+}
+
+/// Ctrl+O on a `!` run. The head's `Promote` frame reaches the run's own wait loop through the
+/// hub's flag, and the run settles as a background job long before the command would have ended.
+#[test]
+fn a_promote_frame_moves_the_bang_run_to_the_background() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let (setup, cfg) = setup("promote", "bang-worker-promote");
+    let p = parts(&cfg);
+    let Setup {
+        daemon,
+        client,
+        rx,
+        hub,
+        registry,
+    } = setup;
+    let command = format!("sleep {RUN_SLEEP}");
+    let mut sessions = Sessions::open_first(&p, cfg, registry.clone()).expect("the session opens");
+
+    let driver = {
+        let registry = registry.clone();
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            let mut client = client;
+            client
+                .operator_shell(0, &format!("! {command}"))
+                .expect("the `!` line is accepted");
+            let mut rec = Record::default();
+            watch(&rx, &hub, &mut rec, |rec| rec.started.is_some());
+            // Exactly the frame `ctrl-o` sends, once the run is known to be in flight.
+            let at = rec.started.as_ref().map(|(seq, ..)| *seq).unwrap_or(0);
+            client.promote(at).expect("the promote frame is written");
+            let took = Instant::now();
+            watch(&rx, &hub, &mut rec, |rec| {
+                rec.note_seq.is_some() && !rec.tool_rows.is_empty()
+            });
+            registry.close();
+            (rec, took.elapsed())
+        })
+    };
+
+    daemon.run(&mut sessions, |_, _| {});
+    let (rec, took) = driver.join().expect("the driver thread");
+    daemon.shutdown();
+
+    assert!(
+        took < Duration::from_secs(RUN_SLEEP),
+        "the run waited the whole command out: {took:?} for a {RUN_SLEEP}s sleep"
+    );
+    assert!(
+        rec.warned.iter().any(|c| c == "promote_in_flight"),
+        "the worker never saw the request against the run in flight: {:?}",
+        rec.warned
+    );
+    let snap = hub.snapshot();
+    let row = snap
+        .items
+        .iter()
+        .filter_map(|i| i.item.as_ref())
+        .find_map(|i| match i {
+            TranscriptItem::ToolResult {
+                call_id,
+                outcome,
+                payload,
+                ..
+            } if call_id == "bang-1" => Some((outcome.clone(), payload.clone())),
+            _ => None,
+        })
+        .expect("the run's result row");
+    assert!(
+        matches!(row.0, letibot_transcript::ToolOutcome::Backgrounded { ref handle, .. } if !handle.is_empty()),
+        "the row says the run moved to the background: {:?}",
+        row.0
+    );
+    assert!(
+        row.1.contains("moved this to the background"),
+        "in the words the operator reads: {}",
+        row.1
     );
 }

@@ -12,7 +12,7 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 83;
+pub const PROTOCOL_VERSION: u32 = 84;
 
 /// The first version whose heads read [`crate::SessionEvent::TurnEnded`]. An older head is sent
 /// none, and gets the prompt's end as a `TurnFinished` with `ends_turn` instead.
@@ -50,6 +50,11 @@ pub const SUMMARY_TAIL_SINCE: u32 = 82;
 /// server's own prefill frame, whose `total` a head's bar divides by where it divided by the
 /// ledger's `prompt_tokens`. Additive and `serde(default)`, so an older head parses the event.
 pub const COMPACTION_PREFILL_SINCE: u32 = 83;
+
+/// The first version whose heads read [`crate::SessionEvent::OperatorShellStarted`]: the daemon's
+/// word that the operator's own `!` command is running, with the job a promote moves. A head older
+/// than it skips the frame and draws the line `queued`, as it drew it before.
+pub const OPERATOR_SHELL_STARTED_SINCE: u32 = 84;
 
 /// The names an operator may run through the head-run door: read-only and bounded, which admits
 /// `web_fetch` and not a tool that writes.

@@ -884,6 +884,9 @@ impl SessionView {
             // Not carried, and the reason is a real gap: a head that attaches after the admission
             // does not learn of it from the snapshot.
             SessionEvent::OperatorCallAllowed { .. } => {}
+            // Not folded either: a run in flight is drawn on the echo of the head that typed the
+            // line, and what the snapshot carries is the rows that end it.
+            SessionEvent::OperatorShellStarted { .. } => {}
             // Nothing to fold: a job-output window is drawn by the pane that asked for it, and
             // the view carries no window state. Ephemeral besides, so a late head never replays
             // one.

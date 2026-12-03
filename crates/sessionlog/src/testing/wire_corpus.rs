@@ -129,6 +129,11 @@ fn after_attach(hub: &Hub) {
             time_ms: 20_600,
         }),
     });
+    // The operator's own run, started: the event a head reads a `!` line's job and start off.
+    hub.publish(SessionEvent::OperatorShellStarted {
+        job: "j7".into(),
+        command: "sudo apt install mc".into(),
+    });
     hub.publish(warn(END));
 }
 
