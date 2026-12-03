@@ -727,7 +727,7 @@ impl Harness {
         stored: Option<&letibot_tokencore::store::StoredSession>,
         session_registry: &Arc<letibot_sessionlog::registry::Registry>,
         notes: &mut Vec<String>,
-    ) -> (String, Option<letibot_tools::mode::Mode>) {
+    ) -> (String, Option<letibot_tools::mode::Mode>, bool) {
         // Whose child this is, first: every open of a child resolves its ceiling here, and the
         // spawn is only one of the doors that opens one.
         cfg.parent_session_id = session_registry.parent_for(
@@ -739,6 +739,9 @@ impl Harness {
         // must not appear or vanish with it.
         cfg.session_origin = session_registry.origin_of(&cfg.session_id);
         let mut parent_point = None;
+        // Whose point it is, filled where the rows are read: a root's own always, a child's only
+        // when its own row is narrower than the ceiling it stands under.
+        let point_is_own: bool;
         // The mode is a session property, resolved after the workspace is final: the per-project
         // point is looked up now (longest ancestor wins), so a project with no row keeps the
         // daemon's default and one with a row takes its own.
@@ -789,6 +792,14 @@ impl Harness {
                     own.filter(|(m, _)| m.no_wider_than(ceiling))
                 }
                 _ => own,
+            };
+            // Whose point it is: a child's only when its own row is NARROWER than the ceiling it
+            // stands under - a row equal to the ceiling says nothing a parent's later move should
+            // be stopped by, and one wider was dropped above. A root's is its own: nothing holds it.
+            point_is_own = match (&own, parent_point) {
+                (_, None) => true,
+                (Some((m, _)), Some(ceiling)) => m.name != ceiling.name,
+                (None, Some(_)) => false,
             };
             if let Some((own, when)) = own {
                 cfg.mode = own;
@@ -857,7 +868,7 @@ impl Harness {
                 (Some(store), Some(st)) => unconfined_by_inheritance(store, st),
                 _ => false,
             };
-        (mode_source, parent_point)
+        (mode_source, parent_point, point_is_own)
     }
 
     /// A session whose tools run over the whole host says so, on the hub the head draws and in
@@ -2390,7 +2401,7 @@ impl Harness {
             None => Vec::new(),
         };
 
-        let (mut mode_source, parent_point) = Self::resolve_the_point(
+        let (mut mode_source, parent_point, point_is_own) = Self::resolve_the_point(
             parts,
             &mut cfg,
             &store,
@@ -4241,6 +4252,7 @@ impl Harness {
             session_registry: session_registry.clone(),
             tasks: parts.tasks.clone(),
             mode_source,
+            point_is_own,
             wiring,
             cfg,
             engine,
