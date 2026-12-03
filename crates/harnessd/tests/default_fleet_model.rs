@@ -529,9 +529,10 @@ fn start(tag: &str, providers: &str) -> Daemon {
     std::fs::write(config.join("providers.toml"), providers).expect("providers.toml");
     let workspace = dir.path().join("ws");
     std::fs::create_dir_all(&workspace).expect("workspace");
-    let socket = dir
-        .path()
-        .join(format!("{tag}-{}.sock", std::process::id()));
+    // The daemon binds a second socket beside this one, `<stem>-peer.sock`, so the name has to leave
+    // five bytes inside SUN_LEN. A name carrying the pid did not on a host of seven-digit pids
+    // (lab2x1), and the daemon died at its bind; the directory is unique already, so the name needs nothing.
+    let socket = dir.path().join("harnessd.sock");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
