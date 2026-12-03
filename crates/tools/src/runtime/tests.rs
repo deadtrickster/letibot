@@ -1,6 +1,8 @@
 use super::*;
 use crate::events::RecordingToolSink;
 
+mod own_resource;
+
 struct Probe {
     access: Access,
 }

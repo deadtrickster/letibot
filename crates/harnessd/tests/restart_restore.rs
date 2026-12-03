@@ -144,37 +144,13 @@ fn a_daemon(parts: &Parts, cfg: &Config) -> Daemon {
 
 impl Daemon {
     fn call(&self, name: &str, args: serde_json::Value) -> letibot_tools::ToolResult {
-        self.invoke(name, args, true)
-    }
-
-    /// The operator's own console call of an exec tool, the gate already answered. Since 825244041
-    /// a tool carrying no command is judged at its declared access, so through the model's door
-    /// `job_kill` is `exec`: a card in automode, and this fixture seats nobody to answer one.
-    fn call_as_the_operator(
-        &self,
-        name: &str,
-        args: serde_json::Value,
-    ) -> letibot_tools::ToolResult {
-        self.invoke(name, args, false)
-    }
-
-    fn invoke(
-        &self,
-        name: &str,
-        args: serde_json::Value,
-        gated: bool,
-    ) -> letibot_tools::ToolResult {
         let rt = self.parent.runtime_handle();
         let call = ToolCall {
             id: format!("call_{name}"),
             name: name.to_string(),
             arguments: args.to_string(),
         };
-        if gated {
-            rt.invoke("t1", &call, &mut NullToolSink)
-        } else {
-            rt.invoke_operator("t1", &call, &mut NullToolSink)
-        }
+        rt.invoke("t1", &call, &mut NullToolSink)
     }
 
     fn hub(&self) -> Arc<Hub> {
@@ -1526,8 +1502,18 @@ fn a_child_whose_record_was_never_written_is_still_listed_and_readable() {
         by_name.payload
     );
     // And `job_kill` does not call it a stranger either - it is in the list above, so *no
-    // subagent in this session* would contradict the list.
-    let stopped = d.call_as_the_operator("job_kill", serde_json::json!({"job": lost}));
+    // subagent in this session* would contradict the list. Through the MODEL's door: a child this
+    // session started is its own to stop, so no card is raised - and this fixture seats nobody to
+    // answer one, so a card would be the 300 s wait that failed the gate.
+    let stopped = d.call("job_kill", serde_json::json!({"job": lost}));
+    assert!(
+        matches!(
+            &stopped.outcome,
+            letibot_transcript::ToolOutcome::Failed { reason } if reason.contains("was not stopped")
+        ),
+        "the tool's own answer, so the gate let the call through: {:?}",
+        stopped.outcome
+    );
     assert!(
         stopped.payload.contains("nothing is running"),
         "{}",

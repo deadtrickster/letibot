@@ -5636,6 +5636,7 @@ pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
                             | "job_list"
                             | "job_output"
                             | "job_wait"
+                            | "job_extend"
                             | "job_kill"
                             | "job_resume"
                             | "monitor"

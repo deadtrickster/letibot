@@ -190,6 +190,7 @@ mod internals;
 mod late;
 mod memory;
 mod outcomes;
+mod own_resource;
 mod owned_tree;
 mod read_grant;
 mod refusal;

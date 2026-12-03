@@ -1301,6 +1301,14 @@ numbers are the ones the arms carry in the code:
 4. **The `permission` config**, evaluated before the point: `deny` refuses, `allow` admits, `ask`
    falls through. A `bash` command is tested segment by segment, a compound the splitter cannot read
    is asked rather than allowed, and an `allow` never settles a call on the always-ask list.
+4a. **The session's own resource.** A call the tool has resolved to a job, a scope or a subagent THIS
+    session started (`Tool::owns_target`) is admitted with no card at every point that seats exec, by
+    `gate:owned`: the operator's ruling of 2026-12-03, a model is free to manage its own resources.
+    Everything above still refuses it, and so do an always-ask a floor raised and the operator's own
+    No to this very handle; the breaker neither stops it nor is told of it.
+4b. **The session's own work**, at automode: a call whose every effect lands in the worktree, its
+    scratch, a temp directory or a path its own command created is admitted by `gate:owned`, with no
+    oracle called.
 5. **The measured boundary** (§6): at `writes-allowed`, a command that crosses nothing is admitted
    with no card, by `gate:boundary`, and the operator is told rather than only recorded. Never a
    look, which has no card to raise.

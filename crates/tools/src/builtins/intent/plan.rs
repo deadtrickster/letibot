@@ -123,38 +123,56 @@ impl PlanGate {
     pub fn new(plan: std::sync::Arc<PlanMode>, inner: Box<dyn Gate>) -> Self {
         PlanGate { plan, inner }
     }
+
+    /// What plan mode refuses: every call but the plan's own tools, named by the call that
+    /// entered it. `None` when the session is not planning or the call is one of those tools.
+    fn refused_by_plan(&self, call: &GateCall<'_>) -> Option<GateDecision> {
+        let s = self.plan.state();
+        if !s.active || PLAN_MODE_TOOLS.contains(&call.name) {
+            return None;
+        }
+        Some(GateDecision::refuse_and_tell(
+            ToolOutcome::Denied {
+                // Somebody decided, and this is which call.
+                req_id: s
+                    .entered_by
+                    .clone()
+                    .unwrap_or_else(|| "plan_mode".to_string()),
+            },
+            format!(
+                "this session is in plan mode, so `{}` ({} access) is not seated and \
+                 nothing ran. Plan mode was entered by call {}{}. What IS seated: \
+                 `write_plan`, to write the plan itself, and `say`, to discuss it \
+                 with the fleet — plan mode is no writes to the WORK, not no writes. \
+                 When the plan is done, `exit_plan_mode` with it; that call is \
+                 adjudicated, and it is the only way back to the work.",
+                call.name,
+                call.access.as_str(),
+                s.entered_by.as_deref().unwrap_or("(unknown)"),
+                s.entered_turn
+                    .as_deref()
+                    .map(|t| format!(" in turn {t}"))
+                    .unwrap_or_default()
+            ),
+        ))
+    }
 }
 
 impl Gate for PlanGate {
     fn admit(&mut self, call: &GateCall<'_>) -> GateDecision {
-        let s = self.plan.state();
-        if s.active && !PLAN_MODE_TOOLS.contains(&call.name) {
-            return GateDecision::refuse_and_tell(
-                ToolOutcome::Denied {
-                    // Somebody decided, and this is which call.
-                    req_id: s
-                        .entered_by
-                        .clone()
-                        .unwrap_or_else(|| "plan_mode".to_string()),
-                },
-                format!(
-                    "this session is in plan mode, so `{}` ({} access) is not seated and \
-                     nothing ran. Plan mode was entered by call {}{}. What IS seated: \
-                     `write_plan`, to write the plan itself, and `say`, to discuss it \
-                     with the fleet — plan mode is no writes to the WORK, not no writes. \
-                     When the plan is done, `exit_plan_mode` with it; that call is \
-                     adjudicated, and it is the only way back to the work.",
-                    call.name,
-                    call.access.as_str(),
-                    s.entered_by.as_deref().unwrap_or("(unknown)"),
-                    s.entered_turn
-                        .as_deref()
-                        .map(|t| format!(" in turn {t}"))
-                        .unwrap_or_default()
-                ),
-            );
+        if let Some(refused) = self.refused_by_plan(call) {
+            return refused;
         }
         self.inner.admit(call)
+    }
+
+    /// The same door to the inner gate, so a call on the session's own resource keeps that fact
+    /// through plan mode - and the plan's refusal still comes first, as it does for any call.
+    fn admit_own(&mut self, call: &GateCall<'_>) -> GateDecision {
+        if let Some(refused) = self.refused_by_plan(call) {
+            return refused;
+        }
+        self.inner.admit_own(call)
     }
 
     fn describe(&self) -> String {

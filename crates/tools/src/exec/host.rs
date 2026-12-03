@@ -542,6 +542,13 @@ pub trait ProcessHost: Send + Sync {
         None
     }
 
+    /// Whether a job in this table is the OPERATOR's own run - started from their console, its
+    /// input held for them to answer - and so not the model's to manage unasked, though it sits in
+    /// the same table. `false` by default: a host that opens no terminal has no such run.
+    fn is_the_operators_run(&self, _job: &JobId) -> bool {
+        false
+    }
+
     /// The processes this job has right now, by pid, when the host can say. `None` is *this
     /// host cannot say*; an empty list is *nothing is left in the job's scope*, which a run
     /// between its last process's exit and its settlement is.
@@ -3691,6 +3698,10 @@ impl ProcessHost for HostProcesses {
 
     fn job_handle(&self, job: &JobId) -> Option<Arc<Job>> {
         self.find(job)
+    }
+
+    fn is_the_operators_run(&self, job: &JobId) -> bool {
+        self.find(job).is_some_and(|j| j.is_the_operators_run())
     }
 
     /// The job's own cgroup's members. See [`ProcessHost::job_pids`] for what `None` and an

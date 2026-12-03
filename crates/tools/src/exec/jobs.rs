@@ -1004,6 +1004,13 @@ impl Job {
         self.follow.as_ref()
     }
 
+    /// Whether this is the OPERATOR's own run rather than a job the model started: the one fact
+    /// `spawn` keeps for it is a stdin held for a person to answer ([`Stdin`]), which no other
+    /// run has. `false` again once that input is closed, whoever started it.
+    pub fn is_the_operators_run(&self) -> bool {
+        self.stdin.is_open()
+    }
+
     pub fn set_identity(&self, identity: String) {
         *self.identity.lock().expect("job identity") = identity;
     }

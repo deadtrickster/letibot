@@ -7,6 +7,7 @@ use std::time::Duration;
 use letibot_transcript::text::clip_chars;
 use serde_json::Value;
 
+use crate::backend::ExecBackend;
 use crate::exec::{JobId, JobView, ProcessHost, ScopeId, ScopeKind, Waited};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
@@ -133,6 +134,46 @@ pub(crate) fn resolve_job_in(jobs: &[JobView], asked: &str) -> Result<JobView, I
         Picked::Unknown => Err(unknown_job(jobs, asked)),
         Picked::Ambiguous(ids) => Err(ambiguous_job(jobs, asked, &ids)),
     }
+}
+
+/// Whether `asked` names a job in this session's own table - the id the daemon minted, the name
+/// the agent stated, or a name two of its jobs answer to - and none of them is the operator's own
+/// run. [`Picked::Unknown`] is the one answer that is not the session's: nothing it started is
+/// called that, so whatever the caller meant, it was not started here.
+fn owns_the_job(host: &dyn ProcessHost, asked: &str) -> bool {
+    let jobs = host.jobs();
+    match pick_job(&jobs, asked) {
+        // A name two jobs answer to is refused by the tool, and is still about the session's own.
+        Picked::One(i) => !host.is_the_operators_run(&jobs[i].id),
+        Picked::Ambiguous(ids) => ids.iter().all(|id| !host.is_the_operators_run(id)),
+        Picked::Unknown => false,
+    }
+}
+
+/// `job_extend` and `job_resume`: one `job` argument, and it is the session's own or the call is
+/// anybody's.
+fn owns_a_job(backend: &dyn ExecBackend, args: &Value) -> bool {
+    let Some(host) = backend.processes() else {
+        return false;
+    };
+    args.get("job")
+        .and_then(Value::as_str)
+        .is_some_and(|asked| owns_the_job(host, asked))
+}
+
+/// Whether `name` is a scope this session has open and no run a person is answering is in it:
+/// the turn scope is shared with the operator's own console, so ending it is theirs to be asked
+/// about while their run is in it.
+fn owns_the_scope(host: &dyn ProcessHost, name: &str) -> bool {
+    let Some(scope) = resolve_scope(host, name) else {
+        return false;
+    };
+    host.jobs()
+        .iter()
+        .filter(|j| j.state.is_running())
+        // The predicate `end_scope` kills by: a job's own cgroup sits under its owner's.
+        .filter(|j| j.scope.path.starts_with(&scope.path))
+        .all(|j| !host.is_the_operators_run(&j.id))
 }
 
 /// A job a [`JobTable`] resolved: the handle a row stores, and what the table knew of it.
@@ -1133,9 +1174,13 @@ impl Tool for JobExtend {
                 "required": ["job"]
             }),
             // It decides when this session's work is stopped. That is an effect on processes, not
-            // a read of them, so it is declared as one.
+            // a read of them, so it is declared as one; the session's own job is `owns_target`'s.
             Access::Exec,
         )
+    }
+
+    fn owns_target(&self, backend: &dyn ExecBackend, args: &Value) -> bool {
+        owns_a_job(backend, args)
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
@@ -1233,8 +1278,14 @@ impl Tool for JobResume {
                 },
                 "required": ["job"]
             }),
+            // It changes what a frozen process does next: an effect on processes, and the session's
+            // own job is `owns_target`'s.
             Access::Exec,
         )
+    }
+
+    fn owns_target(&self, backend: &dyn ExecBackend, args: &Value) -> bool {
+        owns_a_job(backend, args)
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
@@ -1373,10 +1424,43 @@ impl Tool for JobKill {
                     "scope": {"type": "string", "description": "Kill everything in this scope: `turn`, `session`, or an explicit scope's name."}
                 }
             }),
-            // It ends processes. Clause 4 wants the widest thing it can do, and
-            // "stop the operator's long build" is an exec-class effect.
+            // It ends processes. Clause 4 wants the widest thing it can do: another session's
+            // child in the tree and the operator's own run are still exec. What the session itself
+            // started goes to the gate by `owns_target`, and raises no card.
             Access::Exec,
         )
+    }
+
+    /// The session's own job, its own scope, or its own subagent - and a subagent only when THIS
+    /// session started it. The slot table is the tree's, so a sibling's child resolves here as
+    /// readily as its own, and it is not this session's to stop unasked.
+    fn owns_target(&self, backend: &dyn ExecBackend, args: &Value) -> bool {
+        use crate::builtins::task::{PickedChild, pick_child};
+        let host = backend.processes();
+        match (
+            args.get("job").and_then(Value::as_str),
+            args.get("scope").and_then(Value::as_str),
+            host,
+        ) {
+            (Some(id), _, _) => {
+                let children = self
+                    .tasks
+                    .as_ref()
+                    .map(|r| r.children())
+                    .unwrap_or_default();
+                match pick_child(&children, id) {
+                    PickedChild::One(handle) => {
+                        children.iter().any(|c| c.handle == handle && c.own)
+                    }
+                    PickedChild::Ambiguous(many) => many.iter().all(|c| c.own),
+                    // Nothing of a child's would be stopped, so whether a JOB is, is the table's
+                    // answer: the resolution `invoke` falls through to.
+                    PickedChild::Unknown => host.is_some_and(|h| owns_the_job(h, id)),
+                }
+            }
+            (None, Some(name), Some(h)) => owns_the_scope(h, name),
+            (None, Some(_), None) | (None, None, _) => false,
+        }
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {

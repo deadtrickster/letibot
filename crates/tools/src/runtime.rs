@@ -660,6 +660,15 @@ pub trait Tool: Send + Sync {
     ) -> Option<letibot_transcript::ToolEditExcerpt> {
         None
     }
+
+    /// Whether this call acts only on a resource THIS session started - its own job, scope or
+    /// subagent - so managing it raises no card: the operator's ruling of 2026-12-03, "a model is
+    /// free to manage its own resources". Asked with the session's backend because only the tool
+    /// can resolve a handle against what the session holds; a name that resolves to nothing, or to
+    /// another session's, is `false` and the call is judged as any other.
+    fn owns_target(&self, _backend: &dyn ExecBackend, _args: &Value) -> bool {
+        false
+    }
 }
 
 /// One gated call, as the gate sees it. The turn and the call it belongs to travel here so
@@ -836,6 +845,14 @@ pub trait Gate: Send + Sync {
     /// monitor thread, where a card would park the watch, so the ladder that settles a call
     /// without a person runs and the ask does not. `NotRun` and `Denied` stay distinct.
     fn admit_unasked(&mut self, call: &GateCall<'_>) -> GateDecision {
+        self.admit(call)
+    }
+
+    /// The same decision for a call the tool has said acts on the session's OWN resource
+    /// ([`Tool::owns_target`]): nobody is to be put in front of it. The default is the ordinary
+    /// decision, which is what a gate that makes nothing of the fact should answer - so a gate
+    /// wrapping another one keeps the fact only by forwarding this door to its inner gate.
+    fn admit_own(&mut self, call: &GateCall<'_>) -> GateDecision {
         self.admit(call)
     }
 
@@ -2594,6 +2611,14 @@ impl ToolRuntime {
                         && declared == crate::schema::Access::Network)
             })
             .unwrap_or(declared);
+        // A call on the session's own resource goes to the gate by its own door: the tool has
+        // resolved the handle against what this session holds, and the gate settles it with no
+        // card. Nothing else about the call changes - the class is still the declared one.
+        let own = gated
+            && self
+                .registry
+                .get(&call.name)
+                .is_some_and(|t| t.owns_target(self.backend.as_ref(), &args));
         // The line a `grant read` answer leaves on this call's result: the directory was bound
         // into this session's view before the call ran, and the model is owed that fact.
         let mut bind_note: Option<String> = None;
@@ -2640,7 +2665,11 @@ impl ToolRuntime {
             // so a second call's answer cannot be read as this one's.
             let (decision, read_grant) = {
                 let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-                let decision = gate.admit(&gate_call);
+                let decision = if own {
+                    gate.admit_own(&gate_call)
+                } else {
+                    gate.admit(&gate_call)
+                };
                 (decision, gate.read_grant_taken())
             };
             if let GateDecision::Refuse { outcome, tell } = decision {

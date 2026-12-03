@@ -1354,8 +1354,9 @@ pub struct AdjudicationRow {
     /// This answer put the call's shape in the gate's approved shapes.
     pub remembered_shape: bool,
     /// What the session owned that made this call its own work (`worktree`, `temp`, `created`,
-    /// `unread_owned_cwd`), when automode admitted it for that reason. One word per row, so the
-    /// corpus can count the calls that never reached a model with a `GROUP BY`.
+    /// `unread_owned_cwd`, and [`OWN_RESOURCE`] for a job, scope or subagent it started), when a
+    /// screen admitted it for that reason. One word per row, so the corpus can count the calls
+    /// that never reached a model with a `GROUP BY`.
     pub ownership: Option<String>,
 }
 
@@ -1490,6 +1491,10 @@ pub fn never_write() -> Vec<&'static str> {
 /// [`AdjudicatedGate::with_permission_sink`].
 pub type PermissionSink =
     std::sync::Arc<dyn Fn(&crate::permission::Rule) -> Result<(), String> + Send + Sync>;
+
+/// The row's word for a call admitted because it acts on the session's own resource: one word,
+/// beside the ownership screen's, so the corpus can count these with the same `GROUP BY`.
+pub const OWN_RESOURCE: &str = "own_resource";
 
 /// The gate that consults an adjudicator.
 ///
@@ -1658,6 +1663,10 @@ pub struct AdjudicatedGate {
     /// The one tool whose calls are judged at a HOST seat's point instead of this session's -
     /// `host` on a VM seat. See [`AdjudicatedGate::with_host_seat_tool`].
     host_seat_tool: Option<String>,
+    /// Set for the one call the tool has said acts on the session's own resource -
+    /// [`Gate::admit_own`], the door the runtime uses then - for the length of its decision, as
+    /// `unasked` is set for its own.
+    own_resource: bool,
 }
 
 /// A call the gate admitted without asking anybody, and why. Deliberately not a denial with a
@@ -1802,6 +1811,7 @@ impl AdjudicatedGate {
             own_roots: Vec::new(),
             host: None,
             owned: None,
+            own_resource: false,
         }
     }
 
@@ -3458,6 +3468,18 @@ impl Gate for AdjudicatedGate {
         decision
     }
 
+    /// The one door a call on the session's own resource takes. The fact is held for the length
+    /// of the decision as [`Self::admit_unasked`] holds its own, and the gate's lock is taken
+    /// across both, so one call never reads another's.
+    fn admit_own(&mut self, call: &GateCall<'_>) -> GateDecision {
+        self.own_resource = true;
+        // Cleared whichever way the decision ends: a panic that left it set would read the next
+        // ordinary call as the session's own, which is the fail-open direction.
+        let decision = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.admit(call)));
+        self.own_resource = false;
+        decision.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
     /// How this session stands, for the `on_tool_call` hook: the mode's own word and the session
     /// id. Read from here because the mode is this gate's field and it moves at runtime, so a
     /// copy elsewhere would be a second answer.
@@ -4100,8 +4122,11 @@ impl Gate for AdjudicatedGate {
 
         // 0. The breaker, before anything else asks anything. Three consecutive refusals in one
         //    direction and the loop stops: the fallback is a human, and another verdict would be
-        //    the one-call-at-a-time behaviour the breaker exists to stop.
-        if let BreakerState::Open { consecutive } = breaker_state {
+        //    the one-call-at-a-time behaviour the breaker exists to stop. Not for a call on the
+        //    session's own resource (4a): that one asks nothing, so it is no loop of refusals.
+        if !self.own_resource
+            && let BreakerState::Open { consecutive } = breaker_state
+        {
             let d = AdjudicationDecision {
                 request_id: req.id.clone(),
                 outcome: DecisionOutcome::Escalate {
@@ -4345,6 +4370,28 @@ impl Gate for AdjudicatedGate {
                 crate::permission::Action::Allow => {}
                 crate::permission::Action::Ask => {}
             }
+        }
+
+        // 4a. The session's OWN resource - a job, a scope or a subagent it started, which the tool
+        //     resolved against what it holds (`Tool::owns_target`). The operator's ruling
+        //     (2026-12-03): a model is free to manage its own resources, so no point puts this to
+        //     a card. Every refusal above still holds, and so does the operator's No to this very
+        //     handle; the breaker is not told, since this is neither a refusal nor an answer.
+        if self.own_resource
+            && !matches!(req.tier, Tier::AlwaysAsk { .. })
+            && self.refusal_for(&req).is_none()
+        {
+            let basis = format!(
+                "admitted: this call acts on the session's own resource (`{}`) - a job, a scope or \
+                 a subagent this session started, which the tool checked against what it holds. A \
+                 model is free to manage its own resources, so nothing was consulted and no card \
+                 was raised",
+                req.target
+            );
+            let d = AdjudicationDecision::selected(&req, "allow_once", "gate:owned", &basis);
+            self.owned = Some(OWN_RESOURCE.to_string());
+            self.record(req, d, "admit", direction.key());
+            return GateDecision::Admit;
         }
 
         // 4b. Automode, and every effect this call has lands in what the session owns: its
@@ -5070,7 +5117,7 @@ fn target_of(args: &Value) -> String {
     // any path inside it, and its absence is why an operator was shown a prompt that would not
     // name the command it was about.
     for key in [
-        "command", "path", "url", "query", "repo", "server", "pattern",
+        "command", "path", "url", "query", "repo", "server", "pattern", "job", "scope",
     ] {
         if let Some(v) = args.get(key).and_then(|v| v.as_str())
             && !v.trim().is_empty()
