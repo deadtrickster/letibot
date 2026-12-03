@@ -160,7 +160,7 @@ pub(crate) fn brighten(row: &str, x0: usize, x1: usize) -> String {
 }
 
 /// The first and one-past-last visible, non-blank cells of a row - `None` for a blank one.
-fn text_span(cs: &[char]) -> Option<(usize, usize)> {
+pub(crate) fn text_span(cs: &[char]) -> Option<(usize, usize)> {
     let blank = |c: &char| matches!(*c, ' ' | '\0');
     let a = cs.iter().position(|c| !blank(c))?;
     let b = cs.iter().rposition(|c| !blank(c))? + 1;
@@ -242,13 +242,19 @@ impl App {
                 row,
                 Some((hit.rect.x, hit.rect.x + hit.rect.w)),
             )),
-            // An edit or a write in the conversation opens its change - every row of it, the
-            // whole card; anything else in the conversation is text, selected and not clicked.
-            // A run marker's clause lights alone: each opens its own kind.
+            // An edit or a write in the conversation opens its change - every row of it, the whole
+            // card; anything else in the conversation is text, selected and not clicked. A marker's
+            // clause lights alone and opens its own kind - every row of it, since a note wraps.
             Target::Conversation if self.marker_at(x, y).is_some() => {
                 let m = self.marker_at(x, y)?.clone();
-                let (row, from, to) = self.marker_screen(&m)?;
-                Some(Hovered::one(row, Some((from, to))))
+                let rows = self
+                    .marker_rows
+                    .iter()
+                    .filter(|o| o.run == m.run && o.show == m.show)
+                    .filter_map(|o| self.marker_screen(o))
+                    .map(|(row, from, to)| (row, Some((from, to))))
+                    .collect();
+                Some(Hovered { rows })
             }
             Target::Conversation => {
                 let act = self.conversation_act(hit, y)?;

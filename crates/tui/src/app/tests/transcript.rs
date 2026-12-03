@@ -6608,6 +6608,329 @@ fn a_run_of_rows_no_count_describes_says_what_it_is_rather_than_nothing() {
     );
 }
 
+/// The row the fold's summary draws as once it is unfolded: its one-line card.
+const SUMMARY_ROW: &str = "system · compacted summary";
+
+/// A compaction as the daemon publishes one, at the rung that hides the working: forty rows of
+/// history the fold left above its seam, then - first of the new transcript - the note the fork
+/// writes about itself, a `system` row that rung hides, then twenty rows carried verbatim.
+fn a_fold() -> App {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    conversation(&mut a, 40);
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let ids: Vec<String> = (0..21).map(|i| format!("s#t1.{i}")).collect();
+    shell_row(
+        &mut a,
+        1_001,
+        &ids[0],
+        "system",
+        TranscriptItem::System {
+            text: "Earlier conversation is replaced by this summary. THE SUMMARY'S OWN WORDS"
+                .into(),
+            origin: letibot_transcript::SystemOrigin::Update,
+        },
+    );
+    fork(&mut a, 1_004, "s", "s#t1", &ids[1..], |i| {
+        format!("carried {i} says a thing")
+    });
+    assert_eq!(
+        a.items.len(),
+        41,
+        "the fixture's premise: 20 + 20 + the note"
+    );
+    a
+}
+
+/// Where `needle` starts on the screen, as `(x, y)` in terminal cells.
+fn on_screen(screen: &[String], needle: &str) -> (u16, u16) {
+    for (y, l) in screen.iter().enumerate() {
+        let cells: String = crate::app::keyhints::cells(l).into_iter().collect();
+        if let Some(x) = cells.find(needle) {
+            return (cells[..x].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("{needle:?} not on screen:\n{}", screen.join("\n"));
+}
+
+/// The fold's summary is the one hidden row under a compaction note, and the note already says what
+/// happened there: no `[1 head event]` under it, closed or open.
+#[test]
+fn a_compaction_note_has_no_head_event_marker_under_it() {
+    let mut a = a_fold();
+    let frame = a.screen(100, 120).join("\n");
+    assert_eq!(drawn(&frame, "compacted here"), 1, "no seam:\n{frame}");
+    assert_eq!(
+        drawn(&frame, "the 20 row(s) above"),
+        1,
+        "the note counts the history it kept: {frame}"
+    );
+    assert!(
+        !frame.contains("head event"),
+        "the note stands for the summary; a marker under it says it twice:\n{frame}"
+    );
+    assert!(
+        !frame.contains("[]"),
+        "an empty marker is not a marker: {frame}"
+    );
+    // The premise the marker stood for: the summary is hidden at this rung - the row it draws as
+    // when it is unfolded is not on the screen - and it is the only hidden row: the history and
+    // the carry are all drawn, once each.
+    assert_eq!(
+        drawn(&frame, SUMMARY_ROW),
+        0,
+        "the rung hides the summary: {frame}"
+    );
+    for i in 0..20u64 {
+        assert_eq!(
+            drawn(&frame, &format!("row {i} says a thing")),
+            1,
+            "{frame}"
+        );
+        assert_eq!(
+            drawn(&frame, &format!("carried {i} says a thing")),
+            1,
+            "{frame}"
+        );
+    }
+    // And the same at the default rung and the top one, where the marker is not this rung's device
+    // at all: nothing under the note but the rows.
+    for profile in [Profile::NORMAL, Profile::LOUD] {
+        a.visibility = Visibility::of(profile);
+        let frame = a.screen(100, 120).join("\n");
+        assert!(
+            !frame.contains("head event"),
+            "{:?}: a marker under the note:\n{frame}",
+            profile.name
+        );
+    }
+}
+
+/// The compaction note is the click target that unfolds the fold's summary - the same unfold a
+/// marker's clause does today - and a second click folds it back.
+#[test]
+fn a_click_on_the_compaction_note_unfolds_the_fold_summary() {
+    let mut a = a_fold();
+    let screen = a.screen(100, 120);
+    let (x, y) = on_screen(&screen, "compacted here");
+    // The pointer over the note's words says it is a door, as it does over a marker's clause - and the
+    // whole note lights, both of its wrapped rows, the way a card's rows are one door.
+    a.hover_at(x + 1, y);
+    assert_eq!(a.pointer_hand, Some(true), "the hand is over the note");
+    let Some(hover) = a.hovered.clone() else {
+        panic!("the note lights nothing under the pointer")
+    };
+    assert_eq!(hover.rows.len(), 2, "one row per wrapped line: {hover:?}");
+    let [(hy, Some((from, to))), (next, _)] = hover.rows[..] else {
+        panic!("the pointer's row and its words: {hover:?}")
+    };
+    assert_eq!(hy, usize::from(y), "{hover:?}");
+    assert!(
+        from <= usize::from(x) && to >= usize::from(x) + "compacted here".len(),
+        "the note's words light under the pointer: {hover:?}"
+    );
+    assert_eq!(next, usize::from(y) + 1, "{hover:?}");
+    assert_eq!(a.key(Key::Click { x: x + 1, y }), None);
+    let open = a.screen(100, 120).join("\n");
+    assert_eq!(
+        drawn(&open, SUMMARY_ROW),
+        1,
+        "the summary is drawn under the note:\n{open}"
+    );
+    let note = open.find("compacted here").unwrap();
+    assert!(
+        note < open.find(SUMMARY_ROW).unwrap(),
+        "and under it, not above:\n{open}"
+    );
+    assert!(
+        !open.contains("head event"),
+        "an open run's header is not drawn either - the note is the toggle:\n{open}"
+    );
+    // The same click, twice, is the toggle a marker's clause is.
+    let (x, y) = on_screen(&a.screen(100, 120), "compacted here");
+    assert_eq!(a.key(Key::Click { x: x + 1, y }), None);
+    let folded = a.screen(100, 120).join("\n");
+    assert_eq!(
+        drawn(&folded, SUMMARY_ROW),
+        0,
+        "the second click folds the summary back:\n{folded}"
+    );
+    // And `esc`, the key that closes a lifted run, still closes it.
+    let (x, y) = on_screen(&a.screen(100, 120), "compacted here");
+    a.key(Key::Click { x: x + 1, y });
+    assert_eq!(drawn(&a.screen(100, 120).join("\n"), SUMMARY_ROW), 1);
+    assert_eq!(a.key(Key::Esc), None);
+    assert_eq!(
+        drawn(&a.screen(100, 120).join("\n"), SUMMARY_ROW),
+        0,
+        "esc folds it"
+    );
+}
+
+/// Every other head-event run is as it was: a hidden `system` row that is no fold's summary still
+/// says `[1 head event]`, in a session that has a compaction note; and a second hidden row beside
+/// the summary makes the run an ordinary one again, marker and all.
+#[test]
+fn a_hidden_run_that_is_no_fold_summary_still_says_head_event() {
+    let mut a = a_fold();
+    shell_row(
+        &mut a,
+        2_001,
+        "s#t1.21",
+        "system",
+        TranscriptItem::System {
+            text: "the model was reconfigured".into(),
+            origin: letibot_transcript::SystemOrigin::Update,
+        },
+    );
+    let frame = a.screen(100, 140).join("\n");
+    assert_eq!(
+        drawn(&frame, "compacted here"),
+        1,
+        "the premise: the seam is on the screen:\n{frame}"
+    );
+    assert_eq!(
+        drawn(&frame, "[1 head event]"),
+        1,
+        "the later system row's marker, and the only one: {frame}"
+    );
+    let seam = frame.find("compacted here").unwrap();
+    let marker = frame.find("[1 head event]").unwrap();
+    assert!(
+        frame.find("carried 19 says a thing").unwrap() < marker,
+        "the marker is under the carried reply, for the row after it - not under the note:\n{frame}"
+    );
+    assert!(seam < marker, "{frame}");
+
+    // The summary and one more hidden row with nothing drawn between them: the run is no longer the
+    // note's alone, so it is an ordinary run - counted, and a marker's clause is its door again.
+    let mut b = a_fold();
+    shell_row(
+        &mut b,
+        2_001,
+        "s#t1.21",
+        "system",
+        TranscriptItem::System {
+            text: "the model was reconfigured".into(),
+            origin: letibot_transcript::SystemOrigin::Update,
+        },
+    );
+    // Beside the summary, with nothing drawn between them.
+    let at = b.items.len() - 1;
+    let row = b.items.remove(at);
+    let summary = b
+        .items
+        .iter()
+        .position(|r| r.item_id == "s#t1.0")
+        .expect("the summary");
+    b.items.insert(summary + 1, row);
+    let frame = b.screen(100, 120).join("\n");
+    assert_eq!(
+        drawn(&frame, "[2 head events]"),
+        1,
+        "two hidden rows are an ordinary run:\n{frame}"
+    );
+}
+
+/// A fold that carried nothing but its note leaves the summary as the last row: the note is all the
+/// foot shows for it - no marker row kept, no `[1 head event]` - and it still unfolds on a click. A
+/// turn that then starts over it owes its own count, which is the pane's and not the note's run's.
+#[test]
+fn a_compaction_note_at_the_foot_owns_no_marker_row() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    conversation(&mut a, 40);
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    shell_row(
+        &mut a,
+        1_001,
+        "s#t1.0",
+        "system",
+        TranscriptItem::System {
+            text: "Earlier conversation is replaced by this summary.".into(),
+            origin: letibot_transcript::SystemOrigin::Update,
+        },
+    );
+    a.apply(ServerFrame::Event(env(1_004, testing::forked("s#t1", "s"))));
+    let screen = a.screen(100, 60);
+    let frame = screen.join("\n");
+    assert_eq!(drawn(&frame, "compacted here"), 1, "no seam:\n{frame}");
+    assert!(
+        !frame.contains("head event"),
+        "the note is all the foot says for the summary:\n{frame}"
+    );
+    assert!(!a.marker_row, "no row kept for a marker");
+    assert!(a.foot_run.is_none(), "and the foot owes no run a marker");
+    let (x, y) = on_screen(&screen, "compacted here");
+    assert_eq!(a.key(Key::Click { x: x + 1, y }), None);
+    assert_eq!(
+        drawn(&a.screen(100, 60).join("\n"), SUMMARY_ROW),
+        1,
+        "the note unfolds the summary at the foot too"
+    );
+    let (x, y) = on_screen(&a.screen(100, 60), "compacted here");
+    a.key(Key::Click { x: x + 1, y });
+    assert_eq!(drawn(&a.screen(100, 60).join("\n"), SUMMARY_ROW), 0);
+
+    // A turn starts: one call proposed, no row of it yet. The count is the pane's own.
+    a.apply(ServerFrame::Event(env(2_001, testing::turn_started("t2"))));
+    a.apply(ServerFrame::Event(env(
+        2_002,
+        testing::proposed("t2", "c0", "read"),
+    )));
+    let frame = a.screen(100, 60).join("\n");
+    assert_eq!(
+        drawn(&frame, "[1 tool call]"),
+        1,
+        "the work in flight is counted, under the note:\n{frame}"
+    );
+    assert!(
+        !frame.contains("head event"),
+        "and the summary is still the note's:\n{frame}"
+    );
+}
+
+/// A retired compaction note is not drawn, so it stands for nothing: the run under the seam is an ordinary
+/// one again and its marker is the door - which is what keeps a dismissed note from hiding the summary.
+#[test]
+fn a_retired_compaction_note_gives_the_fold_summary_its_marker_back() {
+    let mut a = a_fold();
+    let key = note_key(
+        a.notes
+            .iter()
+            .find_map(|(_, n)| matches!(n, Note::Compacted { .. }).then_some(n))
+            .expect("the seam's note"),
+    );
+    assert_eq!(a.retire(vec![key]), 1);
+    let screen = a.screen(100, 120);
+    let frame = screen.join("\n");
+    assert_eq!(
+        drawn(&frame, "compacted here"),
+        0,
+        "a retired note is not drawn:\n{frame}"
+    );
+    assert_eq!(
+        drawn(&frame, "[1 head event]"),
+        1,
+        "and the run has its marker again:\n{frame}"
+    );
+    let (x, y) = on_screen(&screen, "[1 head event]");
+    assert_eq!(a.key(Key::Click { x: x + 1, y }), None);
+    assert_eq!(
+        drawn(&a.screen(100, 120).join("\n"), SUMMARY_ROW),
+        1,
+        "the marker unfolds the summary, as it did before the note took that job"
+    );
+}
+
 #[test]
 fn the_marker_reads_as_one_paragraph() {
     let mut a = app();

@@ -171,7 +171,8 @@ impl App {
         // it? The newest stretch of undrawn rows reaching the end of `items` is the only run that is:
         // `newest_unseen_run` answers a stretch that either hides a row or carries the live tail, and
         // `facts.run`'s `items.len()` spelling means the live work has no row yet (the pane's count,
-        // not a run). Measured 2026-12-03: with a landed reply over 21 hidden thoughts, the marker was
+        // not a run). Not a run a compaction note stands for: it draws no marker, so it owes no row.
+        // Measured 2026-12-03: with a landed reply over 21 hidden thoughts, the marker was
         // GLUED to the last line the walk drew and sat at column 80 of a 160-column pane.
         // A reply streaming, or a prompt this head sent that has no row yet: either is drawn after
         // the landed rows, so a run at their end is work BEFORE it and the live work is not its.
@@ -180,8 +181,9 @@ impl App {
         let run_at_the_foot = !self.drawn_after_rows
             && facts.run.is_some_and(|start| {
                 start < self.items.len()
-                    && unseen_run_at(&self.runs_index(), live, start)
-                        .is_some_and(|(s0, end)| s0 == start && end == self.items.len())
+                    && unseen_run_at(&self.runs_index(), live, start).is_some_and(|(s0, end)| {
+                        s0 == start && end == self.items.len() && !self.fold_summary_run(s0, end)
+                    })
             });
         // Does this frame keep a ROW for the run marker? The rung that hides the working, a reader on the
         // tail, and something for the marker to stand for: a reply streaming into the pane (whose trailing
@@ -249,7 +251,8 @@ impl App {
 
         // A marker with no row joins the model's prose above it, decided here because the pane pushes it while
         // `hist_lines` is lent to the frame. `walk_carried_live`: the walk already folded the in-flight counts
-        // into this turn's run, so a marker here would be a second one.
+        // into this turn's run, so a marker here would be a second one. A run a compaction note stands for drew
+        // none, so the counts stay the pane's own.
         let runs = RunIndex::of(
             &self.items,
             self.visibility,
@@ -260,7 +263,9 @@ impl App {
             && !self.drawn_after_rows
             && facts.run.is_some_and(|start| {
                 unseen_run_at(&runs, live, start).is_some_and(|(s0, e0)| {
-                    s0 == start && run_carries_live(&self.items, &turn_rows, s0, e0)
+                    s0 == start
+                        && run_carries_live(&self.items, &turn_rows, s0, e0)
+                        && !self.fold_summary_run(s0, e0)
                 })
             });
         if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
@@ -1223,6 +1228,23 @@ impl App {
                     (RowClass::Other, Vec::new())
                 };
                 let (class, rows) = match unseen {
+                    // A compaction note stands for this run (`fold_summary_row`): no line of its own, closed or
+                    // open - the note is the toggle - and the foot owes it nothing.
+                    Some((start, end))
+                        if start == *hist_upto
+                            && fold_summary_row(
+                                items,
+                                notes,
+                                *visibility,
+                                |n| !crate::app::note_retired(dismissed, quiet, read_marks, n),
+                                start,
+                                end,
+                            )
+                            .is_some() =>
+                    {
+                        self.foot_run = None;
+                        (body_class, body)
+                    }
                     Some((start, end)) if start == *hist_upto => {
                         // See the backward walk's note: the run holding the turn's
                         // NEWEST row, which is the one the in-flight work continues.

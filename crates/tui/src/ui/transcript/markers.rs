@@ -275,6 +275,31 @@ pub(crate) fn run_continues_prose(items: &[SnapshotItem], start: usize) -> bool 
         )
 }
 
+/// The fold's summary, when the run `start..end` is the compaction note's own: its one hidden row is the row the
+/// note is filed on, and the note is drawn. The note already says what happened there, so the run draws no marker;
+/// the note is what a click unfolds the summary by (`App::marker_rows_in`).
+pub(crate) fn fold_summary_row(
+    items: &[SnapshotItem],
+    notes: &[(Placed, Note)],
+    vis: Visibility,
+    drawn: impl Fn(&Note) -> bool,
+    start: usize,
+    end: usize,
+) -> Option<usize> {
+    let mut hidden = (start..end).filter(|r| row_hidden(items, vis, *r));
+    let at = hidden.next()?;
+    if hidden.next().is_some() {
+        return None;
+    }
+    notes
+        .iter()
+        .any(|(place, n)| {
+            matches!((place, n), (Placed::Seam(seam), Note::Compacted { .. }) if *seam == at)
+                && drawn(n)
+        })
+        .then_some(at)
+}
+
 /// Does a run begin at the very next row, and what would its marker say: the marker is appended to the last line of
 /// the sentence it continues, which leaves whatever width the prose had, and a join that does not fit stands alone
 /// instead.

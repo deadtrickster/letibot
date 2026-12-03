@@ -385,6 +385,90 @@ impl App {
                 });
             }
         }
+        // And the compaction notes, which stand for a run that draws no marker of its own.
+        out.extend(self.fold_note_clauses(start, end));
+        out
+    }
+
+    /// Is the run `start..end` the one a compaction note stands over - the fold's summary alone, under a note
+    /// this head draws? [`markers::fold_summary_row`] asked of the head's own fields.
+    pub(crate) fn fold_summary_run(&self, start: usize, end: usize) -> bool {
+        crate::ui::transcript::markers::fold_summary_row(
+            &self.items,
+            &self.notes,
+            self.visibility,
+            |n| !self.is_retired(n),
+            start,
+            end,
+        )
+        .is_some()
+    }
+
+    /// The lines of the compaction notes among window rows `start..end`, each as the clause that unfolds the fold's
+    /// summary - the whole run, through the one door a marker's clause goes through. The run draws no marker of its
+    /// own, and a note has no span, so its lines are found by the sentence the walk drew for it, under its seam.
+    fn fold_note_clauses(&self, start: usize, end: usize) -> Vec<MarkerHit> {
+        let end = end.min(self.hist_lines.len());
+        let runs = self.runs_index();
+        let live = self.live_work_now();
+        let mut out = Vec::new();
+        for (place, n) in &self.notes {
+            let Placed::Seam(at) = place else {
+                continue;
+            };
+            if !matches!(n, Note::Compacted { .. }) {
+                continue;
+            }
+            let Some((s0, e0)) = crate::ui::transcript::markers::unseen_run_at(&runs, live, *at)
+            else {
+                continue;
+            };
+            if !self.fold_summary_run(s0, e0) {
+                continue;
+            }
+            let run = self.items[s0].item_id.clone();
+            let want = crate::ui::note_lines(&self.cfg, n);
+            // The walk drew it between the last row above its seam and the first row at or under it.
+            let next = self.spans.partition_point(|sp| sp.row < *at);
+            let hi = self
+                .spans
+                .get(next)
+                .map_or(self.hist_lines.len(), |sp| sp.at);
+            let lo = next
+                .checked_sub(1)
+                .map_or(0, |i| self.spans[i].at + self.spans[i].lines);
+            for line in lo..hi.min(end) {
+                let block = line..line + want.len();
+                if block.end > hi
+                    || !block
+                        .clone()
+                        .zip(&want)
+                        .all(|(l, w)| self.hist_lines[l] == *w)
+                {
+                    continue;
+                }
+                for (j, w) in want.iter().enumerate() {
+                    if line + j < start {
+                        continue;
+                    }
+                    if line + j >= end {
+                        break;
+                    }
+                    let Some((from, to)) = crate::app::pointer::text_span(&keyhints::cells(w))
+                    else {
+                        continue;
+                    };
+                    out.push(MarkerHit {
+                        y: line + j - start,
+                        from,
+                        to,
+                        run: run.clone(),
+                        show: None,
+                    });
+                }
+                break;
+            }
+        }
         out
     }
 
