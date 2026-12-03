@@ -529,8 +529,11 @@ fn a_settled_call_is_one_row_and_the_row_is_the_one_with_the_result_on_it() {
         },
     )));
     let after = a.screen(120, 40).join("\n");
+    // The proposal does not stay beside the result - and the markdown card a Read of a `.md`
+    // draws above its payload names the file a second time (`¶ TODO.md · 1 line`), which is the
+    // document's own header, not a second row for the call. Count the call's rows, not the name.
     assert_eq!(
-        after.matches("TODO.md").count(),
+        after.lines().filter(|l| l.contains("Read TODO.md")).count(),
         1,
         "and once the result lands the proposal does not stay beside it:\n{after}"
     );
