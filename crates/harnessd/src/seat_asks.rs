@@ -1,7 +1,9 @@
 //! A Claude Code seat's operator question on a board nobody watches. The head's own board read
 //! (`ServerFrame::Todos`) carries a seat's rows, but a question with no card is a question a
-//! person hears about only when they open the pane; so each open one is relayed onto this
-//! daemon's main session, and the answer settles the seat's row where it was asked.
+//! person hears about only when they open the pane; so each open one is relayed onto the main
+//! session of a daemon whose first session is the operator's own - never a seat's child's, where
+//! the seat is a head (`Sessions::relay_seat_asks`) - and the answer settles the seat's row where
+//! it was asked.
 //!
 //! The shape is `crate::queue_asks`'s, because it is the same problem one door over: a board
 //! whose owner has no head of its own.

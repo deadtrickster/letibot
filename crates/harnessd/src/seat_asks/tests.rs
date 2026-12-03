@@ -1,5 +1,6 @@
 //! A Claude Code seat's question to the operator reaches the head as an ask, and the answer
-//! settles the seat's row where the bridge reads it.
+//! settles the seat's row where the bridge reads it. And only the operator's head: a daemon whose
+//! first session is one of the seat's own children shows nothing (R404).
 
 use letibot_sessionlog::hub::CommandKind;
 use letibot_sessionlog::protocol::Caps;
@@ -8,9 +9,12 @@ use letibot_tokencore::store::{TodoBy, TodoItem, TodoNeed, TodoStatus};
 
 use super::*;
 use crate::mergequeue::serve::tests::TempDir;
+use crate::{Parts, Sessions};
 
 const MAIN: &str = "s-main";
 const SEAT: &str = "cc@stroppy-io";
+const CHILD: &str = "s-child";
+const QUESTION: &str = "Esc during a `!` run: interrupt it?";
 
 fn wiring() -> SessionWiring {
     SessionWiring {
@@ -225,4 +229,151 @@ fn a_question_the_seat_takes_back_is_withdrawn_from_the_head() {
         "the card is withdrawn with the question: {:?}",
         root.snapshot().open_decisions
     );
+}
+
+// ===== Which daemon shows it (R404) =====
+
+/// The row of the report: waiting on a child the seat started AND on the operator.
+fn asking_a_child_and_the_operator() -> TodoItem {
+    TodoItem {
+        content: "Esc during a `!` run".into(),
+        status: TodoStatus::InProgress,
+        by: TodoBy::Model,
+        when: None,
+        needs: vec![
+            TodoNeed::Child { id: CHILD.into() },
+            TodoNeed::Operator {
+                question: QUESTION.into(),
+                options: vec!["interrupt it".into(), "let it run".into()],
+            },
+        ],
+    }
+}
+
+/// A store holding the seat's board, the row above on it.
+fn store_with_the_row(tag: &str) -> (TempDir, StoreAt) {
+    let dir = TempDir::new(&format!("seat-asks-{tag}"));
+    let at = StoreAt::File(dir.0.join("sessions.db"));
+    let store = at.open().expect("the store");
+    store
+        .put_seat_todos(SEAT, &[asking_a_child_and_the_operator()])
+        .unwrap();
+    (dir, at)
+}
+
+/// A daemon's config over `dir`'s store, its first session `id`: started for `seat` when that is
+/// `Some`, as the bridge starts a seat's child (`--parent-seat`), and the operator's own otherwise.
+fn config(dir: &TempDir, id: &str, seat: Option<&str>) -> crate::config::Config {
+    let mut cfg = crate::config::Config::for_this_box(&dir.0);
+    cfg.store = Some(dir.0.join("sessions.db"));
+    cfg.session_id = id.into();
+    cfg.parent_seat = seat.map(str::to_string);
+    // An unseen project's point is `automode`, which wants an authorisation oracle; no turn runs.
+    cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
+    cfg
+}
+
+/// [`Sessions::open_first`] over `parts`, with `id` registered: a daemon as `harnessd` opens one.
+fn open<'a>(
+    dir: &TempDir,
+    parts: &'a Parts,
+    id: &str,
+    seat: Option<&str>,
+) -> (Arc<Registry>, Sessions<'a>) {
+    let cfg = config(dir, id, seat);
+    let registry = Registry::new();
+    registry
+        .create(id.to_string(), "", wiring())
+        .expect("the session registers");
+    let sessions = Sessions::open_first(parts, cfg, registry.clone())
+        .expect("the daemon opens its first session");
+    (registry, sessions)
+}
+
+/// A daemon whose first session is a seat's child is that seat's, not the operator's: the seat's
+/// own question is no card on the child, where the seat's `wait` reads it as an ask it can answer.
+/// The row waiting on the child is what made the seat look at that child at all.
+#[test]
+fn a_seats_question_is_not_a_card_on_the_child_its_row_waits_on() {
+    let (dir, at) = store_with_the_row("child");
+    let parts = Parts::load(&config(&dir, CHILD, Some(SEAT))).expect("the byte vocabulary");
+    let (registry, mut child) = open(&dir, &parts, CHILD, Some(SEAT));
+
+    assert_eq!(
+        child.relay_seat_asks(),
+        0,
+        "nothing is posted on a session a seat started"
+    );
+    let hub = registry.get(CHILD).expect("the child's hub");
+    let open: Vec<_> = hub
+        .snapshot()
+        .open_decisions
+        .into_iter()
+        .map(|d| d.req_id)
+        .collect();
+    assert!(open.is_empty(), "the child holds no card: {open:?}");
+    assert!(
+        !hub.relayed_ids().iter().any(|id| id.starts_with(PREFIX)),
+        "and no relayed one: {:?}",
+        hub.relayed_ids()
+    );
+    assert!(
+        registry.pending_asks().pending().is_empty(),
+        "nothing is pending for a head that attaches later"
+    );
+    // The question is still the seat's, open on its board: nothing here answered it.
+    let store = at.open().unwrap();
+    assert_eq!(open_asks(&store).len(), 1);
+}
+
+/// The operator's own daemon shows the seat's question where the operator's heads are, and the
+/// operator's answer settles the row: the half the test above must not cost.
+#[test]
+fn the_operators_daemon_shows_the_seats_question_and_the_answer_settles_the_row() {
+    let (dir, at) = store_with_the_row("operator");
+    let parts = Parts::load(&config(&dir, MAIN, None)).expect("the byte vocabulary");
+    let (registry, mut mine) = open(&dir, &parts, MAIN, None);
+
+    assert_eq!(mine.relay_seat_asks(), 1, "one question, one card");
+    let root = registry.get(MAIN).unwrap();
+    let card = root
+        .snapshot()
+        .open_decisions
+        .into_iter()
+        .next()
+        .expect("the question is on the operator's session");
+    assert_eq!(card.kind, "question");
+    assert_eq!(card.summary, QUESTION);
+    assert_eq!(
+        card.subagent.as_ref().map(|s| s.handle.as_str()),
+        Some(SEAT),
+        "naming the seat that asked"
+    );
+
+    let head = root.attach(
+        "tui",
+        "operator",
+        Caps {
+            can_decide: true,
+            ..Caps::default()
+        },
+        0,
+    );
+    answer(&root, &head.head_id, &card.req_id, 0);
+    let store = at.open().unwrap();
+    let rows = store.seat_todos(SEAT).unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0].needs,
+        vec![
+            TodoNeed::Child { id: CHILD.into() },
+            TodoNeed::Answered {
+                question: QUESTION.into(),
+                reply: "the operator chose \"interrupt it\"".into(),
+                ask: None,
+            },
+        ],
+        "the operator edge is the answer now, and the child edge is untouched: {rows:?}"
+    );
+    assert!(open_asks(&store).is_empty());
 }

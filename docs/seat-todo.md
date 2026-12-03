@@ -245,6 +245,13 @@ note a waiting `todo-wait` reports. That note is what wakes the session. The rel
 its own (`Sessions::relay_seat_asks`, every `seat_asks::TICK` while a seat waits): the board it
 reads belongs to another process, so nothing else in the daemon's pass is armed by it.
 
+Only a daemon whose first session is the operator's own relays. Every daemon reads the same
+`seat_todo` table, and a seat's children are each the main session of the daemon the bridge
+started for them (`--parent-seat`): relayed there, the seat's question was a card on its own child
+- `seat-ask:<seat>`, addressed back to the seat - that `letibot-mcp wait <child>` woke on with exit
+10 and the seat could answer for the operator. `Config::is_child` on the daemon's first session is
+the gate; a child's daemon arms no tick either (R404).
+
 ## Not built here
 
 - **`/nag pause` has no seat spelling.** The clock's `hold` stays `Running`; a seat that wants
@@ -290,3 +297,14 @@ and keeps a seat's rows). `crates/tools`: the moved nag tests, unchanged in what
   the seat and offers its options, it is typed into the pending asks, and the operator's answer
   lands on the seat's row as `TodoNeed::Answered`.
 - `a_question_the_seat_takes_back_is_withdrawn_from_the_head`.
+- `a_seats_question_is_not_a_card_on_the_child_its_row_waits_on` - a daemon started for a seat's
+  child (`--parent-seat`) posts nothing: no card on the child, nothing pending, and the question
+  stays open on the seat's board.
+- `the_operators_daemon_shows_the_seats_question_and_the_answer_settles_the_row` - the same board,
+  the operator's own daemon: one card naming the seat, and the answer replaces the row's `operator`
+  edge with `Answered` and leaves its `child` edge alone.
+
+`crates/bridge/tests/seat_ask_on_a_child.rs`, through a real daemon and the bridge's own `wait`:
+`a_wait_on_the_child_does_not_wake_on_the_seats_own_question` - a seat's row waiting on its child
+and on the operator; `wait <child> --until attention` does not exit 10, the child's hub holds no
+`seat-ask:` card, and `room_asks` for the seat lists nothing it can answer.

@@ -3262,8 +3262,15 @@ impl<'a> Sessions<'a> {
     /// session - see [`crate::seat_asks`]. A seat has no head of its own, so a row waiting on the
     /// person is shown where a session's own is. Returns how many were posted, and arms the relay's
     /// tick while any seat is waiting: the board it reads is another process's.
+    ///
+    /// Only where the main session is the operator's own. A daemon a seat started for one of its
+    /// children has that child as its main session, and the seat is a head there: posted, the seat's
+    /// question is an ask its own `wait` wakes on and can answer (R404).
     pub fn relay_seat_asks(&mut self) -> usize {
         self.seat_asks_at = None;
+        if self.base.is_child() {
+            return 0;
+        }
         let Some(root) = self.registry.get(&self.base.session_id) else {
             return 0;
         };
