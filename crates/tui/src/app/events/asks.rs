@@ -415,6 +415,8 @@ impl App {
                             job,
                             started_at: self.now_ms,
                             unreadable: false,
+                            interrupting: None,
+                            moving: None,
                         });
                         Disposition::Rendered
                     }

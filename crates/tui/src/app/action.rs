@@ -110,6 +110,12 @@ pub enum Action {
     Interrupt(String),
     /// Move the running command to the background (Ctrl+B), like Claude Code.
     Promote,
+    /// Esc on the operator's own `!` run: stop it. `job` is the handle the daemon announced it
+    /// under, so an Esc aimed at a run that has ended cannot stop the next one. The row says
+    /// `interrupting` from this key press and settles when the run's rows land.
+    InterruptShell {
+        job: String,
+    },
     Answer {
         req_id: String,
         option_id: String,

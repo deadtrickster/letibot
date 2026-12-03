@@ -1433,6 +1433,12 @@ pub const AFTER_TURN: &str = "queued for after this turn · alt-↑ edits";
 /// The mark on a `!` line whose command the daemon has started, before its elapsed time: the
 /// word `queued` stood in place of, and never moved, for the whole of a long command.
 pub const RUNNING: &str = "running";
+/// The same mark once Esc asked for the run to stop: the head's own word, from the key press,
+/// until the run's rows land and say how it ended.
+pub const INTERRUPTING: &str = "interrupting…";
+/// The same mark once ctrl-o asked for the run to move: from the key press until the daemon's
+/// `Backgrounded` rows land.
+pub const MOVING: &str = "moving to the background…";
 
 /// The operator's own `!` run, in flight on the daemon. See [`App::operator_run`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1440,13 +1446,28 @@ pub(crate) struct OperatorRun {
     /// The line as the operator typed it, bang included: the row this state is drawn on, and what
     /// the `User` row at the settle is matched by.
     pub(crate) line: String,
-    /// The job's handle: what ctrl-o moves.
+    /// The job's handle: what ctrl-o moves and Esc stops.
     pub(crate) job: String,
     /// The head's clock when the daemon said it started, or 0 if the head had no clock then.
     pub(crate) started_at: u64,
     /// The daemon said it cannot read the run, so it may be waiting on a line without any card
     /// saying so: a bare line is held rather than spent on the model.
     pub(crate) unreadable: bool,
+    /// Esc asked for the run to stop, at this tick of the head's clock: the row says `interrupting…`
+    /// from that frame, and the run's rows end it. Asked once - a second Esc while it is set sends
+    /// nothing, and interrupts no turn.
+    pub(crate) interrupting: Option<u64>,
+    /// ctrl-o asked for the run to move, at this tick: `moving to the background…` until the
+    /// daemon's rows say where the run went. Asked once.
+    pub(crate) moving: Option<u64>,
+}
+
+impl OperatorRun {
+    /// The command as the row and every sentence name it: the line minus its bang, or the line as
+    /// typed when the daemon's own rule cannot find one.
+    pub(crate) fn command(&self) -> &str {
+        letibot_sessionlog::operator_shell_command(&self.line).unwrap_or(self.line.as_str())
+    }
 }
 
 /// The opening delimiter of a screen sent by `/cells`, and its closing one. A marker, because two

@@ -437,6 +437,14 @@ impl App {
         if matches!(k, Key::Backspace) && self.backspace_chip() {
             return None;
         }
+        // Esc on the operator's own `!` run, in flight: its stop, on the first press. Before the
+        // composer sees the key and before the queued-prompt arm below, because the run is the
+        // thing the person is watching and the one they reach Esc for. While the stop is pending the
+        // press ends here as well, said: before it can arm a turn's interrupt, since the next turn
+        // is not the run.
+        if matches!(k, Key::Esc) && self.operator_run.is_some() {
+            return self.esc_on_operator_run();
+        }
         // Esc on a held prompt, with nothing to close, no turn to stop and nothing typed, drops it: the
         // way out of a wait the daemon cannot shorten, a restore above all. Every closing arm above keeps
         // its press, and the words stay in the composer's history, so Up recalls them.

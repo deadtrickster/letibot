@@ -76,6 +76,12 @@ impl App {
                 if code == "operator_shell_failed" {
                     self.operator_run = None;
                 }
+                // And the run the daemon says is not there when a head asked to stop it: the head
+                // drew it `interrupting…` from the key press, and that word has nothing to stand on
+                // now. Its rows landed, or are landing; the warning row says what the daemon said.
+                if code == "nothing_to_interrupt" {
+                    self.operator_run = None;
+                }
                 // A state rather than a row: it must sit where the Responding text is
                 // drawn, and it needs no clearing because only a restart ends it. The
                 // daemon re-says it on every attach, so a late head gets it too.

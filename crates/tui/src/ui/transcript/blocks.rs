@@ -461,15 +461,17 @@ pub(crate) fn queued_behind(mark: &str, filling: Option<&str>) -> String {
     }
 }
 
-/// The mark on a `!` line whose command the daemon has started: the word, and how long on the
-/// head's own clock. No clock yet (a replay before it is set) is the word alone - a call's card
-/// shows no elapsed it did not measure either.
-pub(crate) fn running_mark(started_at: u64, now_ms: u64) -> String {
+/// The mark on a `!` line whose command the daemon has started: the head's word for the run -
+/// `running`, or `interrupting…` from the frame Esc landed on until the run's rows say how it
+/// ended, or `moving to the background…` from ctrl-o until they say where it went - and how long
+/// on the head's own clock, which keeps counting while the daemon has not answered. No clock yet (a
+/// replay before it is set) is the word alone - a call's card shows no elapsed it did not measure.
+pub(crate) fn running_mark_as(word: &str, started_at: u64, now_ms: u64) -> String {
     if started_at == 0 || now_ms < started_at {
-        return RUNNING.to_string();
+        return word.to_string();
     }
     format!(
-        "{RUNNING} {}",
+        "{word} {}",
         rano::agent::text::duration(now_ms - started_at)
     )
 }

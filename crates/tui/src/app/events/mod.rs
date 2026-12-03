@@ -24,6 +24,29 @@ mod transcript;
 mod turn;
 mod warnings;
 
+/// What ctrl-o asked of the operator's own `!` run, read off it before anything is said: the
+/// borrow of the run ends at the match, and the sentence is built from this.
+enum Move {
+    /// The run was not asked yet, and is now.
+    Asked,
+    /// Again while that move is pending; the command as the row names it.
+    Already(String),
+    /// Over a run Esc is stopping.
+    Stopping,
+    /// No run of the operator's is in flight.
+    None,
+}
+
+/// What Esc asked of the same run, the same way.
+enum Stop {
+    /// The run was not asked yet, and is now; the command and the job.
+    Asked(String, String),
+    /// Again while that stop is pending; the command and when it was asked.
+    Pending(String, u64),
+    /// On a run this daemon is too old to stop; the command and the job, for the sentence.
+    TooOld(String, String),
+}
+
 impl App {
     pub fn open_decisions(&self) -> &[OpenDecision] {
         &self.open
@@ -946,7 +969,37 @@ impl App {
     /// say *nothing is running to move* over a running card. So it asks the calls - and the operator's
     /// own `!` run, which is a command too and no call of any turn.
     pub(crate) fn promote(&mut self) -> Option<Action> {
-        if self.running_call().is_some() || self.operator_run.is_some() {
+        // ctrl-o keeps backgrounding. Asked once: a second press while the move is pending sends
+        // nothing, since the daemon's flag would then outlive the run that took the first. And a
+        // run Esc is already stopping is not one to move.
+        let asked = match self.operator_run.as_mut() {
+            Some(run) if run.interrupting.is_some() => Move::Stopping,
+            Some(run) if run.moving.is_some() => Move::Already(run.command().to_string()),
+            Some(run) => {
+                run.moving = Some(self.now_ms);
+                Move::Asked
+            }
+            None => Move::None,
+        };
+        match asked {
+            Move::Asked => {
+                self.say("moving the running command to the background");
+                return Some(Action::Promote);
+            }
+            Move::Already(named) => {
+                self.say(&format!(
+                    "`{named}` is already moving to the background — its row settles when the daemon \
+                     has moved it"
+                ));
+                return None;
+            }
+            Move::Stopping => {
+                self.say("the command is being interrupted — there is nothing to move");
+                return None;
+            }
+            Move::None => {}
+        }
+        if self.running_call().is_some() {
             self.say("moving the running command to the background");
             return Some(Action::Promote);
         }
@@ -969,6 +1022,69 @@ impl App {
             .calls
             .iter()
             .find(|c| matches!(c.state, CallState::Running))
+    }
+
+    /// Whether the daemon this head speaks to can take the frame that stops a `!` run: a daemon
+    /// older than it fails the frame and ends the connection. `None` (no `Hello` yet) reads as
+    /// yes: nothing leaves a detached head anyway, and the skew lock holds an older one.
+    pub(crate) fn operator_run_stoppable(&self) -> bool {
+        self.daemon_protocol.is_none_or(|theirs| {
+            theirs >= letibot_sessionlog::protocol::OPERATOR_SHELL_INTERRUPT_SINCE
+        })
+    }
+
+    /// Esc on the operator's own `!` run: stop it. The row says `interrupting…` from this frame and
+    /// the clock keeps counting; the run's rows end it. Asked once - while it is pending a second Esc
+    /// says so and sends nothing, so it cannot land as the next turn's interrupt. The key is the
+    /// operator's own act on their own command, so one press is the deliberate act a turn's two are.
+    /// `None` when no run of theirs is in flight, and the key goes on up the ladder.
+    pub(crate) fn esc_on_operator_run(&mut self) -> Option<Action> {
+        // The borrow ends before the first `say`: the sentence is built off the run, then said.
+        let stoppable = self.operator_run_stoppable();
+        let asked = match self.operator_run.as_mut() {
+            Some(run) if let Some(since) = run.interrupting => {
+                Stop::Pending(run.command().to_string(), since)
+            }
+            // A run ctrl-o is moving is still in flight until the daemon says otherwise: Esc
+            // stops it there too, and the daemon refuses by name if the move already took it.
+            Some(run) if stoppable => {
+                run.interrupting = Some(self.now_ms);
+                Stop::Asked(run.command().to_string(), run.job.clone())
+            }
+            Some(run) => Stop::TooOld(run.command().to_string(), run.job.clone()),
+            None => return None,
+        };
+        match asked {
+            Stop::Asked(named, job) => {
+                // The press was spent here, so the composer's *esc again to interrupt* has nothing
+                // to arm.
+                self.editor.disarm_interrupt();
+                self.say(&format!(
+                    "interrupting `{named}` — the interrupt character, then SIGINT, and SIGKILL if it \
+                     does not go; esc again does nothing until its row settles"
+                ));
+                Some(Action::InterruptShell { job })
+            }
+            Stop::TooOld(named, job) => {
+                // A daemon older than the frame cannot take it. The jobs pane's `x` is the way
+                // there, and works on a foreground run too.
+                self.editor.disarm_interrupt();
+                self.say(&format!(
+                    "`{named}` is running and this daemon is too old to stop it from a head: \
+                     `/job kill {job}` ends it, or wait for it"
+                ));
+                None
+            }
+            Stop::Pending(named, since) => {
+                self.editor.disarm_interrupt();
+                self.say(&format!(
+                    "`{named}` has been interrupting for {} — its row settles when it has ended; \
+                     esc again does nothing",
+                    rano::agent::text::duration(self.now_ms.saturating_sub(since))
+                ));
+                None
+            }
+        }
     }
 
     /// Hand the round's calls over to the transcript: a call is the transcript's once its result row

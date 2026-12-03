@@ -271,9 +271,12 @@ fn ctrl_o_moves_a_running_bang_line_to_the_background() {
         a.notice
     );
 
-    // And through the whole of a `sudo` run, which is the report's case.
-    a.apply(unreadable(2, "sleep 30"));
-    assert_eq!(a.key(Key::CtrlO), Some(Action::Promote));
+    // And through the whole of a `sudo` run, which is the report's case: a fresh run, already
+    // unreadable, and the first ctrl-o on it goes out.
+    let mut b = typed_bang("! sleep 30");
+    b.apply(started(1, "j7", "sleep 30"));
+    b.apply(unreadable(2, "sleep 30"));
+    assert_eq!(b.key(Key::CtrlO), Some(Action::Promote));
 }
 
 /// A run the daemon cannot read may be waiting on a line, and no card says so: a bare line is
@@ -401,5 +404,388 @@ fn a_running_row_with_no_clock_says_running_and_no_elapsed() {
     assert!(
         screen.contains("running · !sleep 30"),
         "the word alone, with no elapsed it cannot know: {screen}"
+    );
+}
+
+/// The stopped run's rows as the daemon appends them: the `!` line, and a `bash` result that says
+/// the run was interrupted and how it ended. The outcome is the tools' `Failed`, since the run did
+/// not do what it was asked to.
+fn interrupted_rows(a: &mut App, seq: u64, id: &str, line: &str, job: &str) {
+    a.apply(ServerFrame::Event(env(
+        seq,
+        testing::appended(&format!("{id}u"), "user"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        SessionEvent::TranscriptContent {
+            item_id: format!("{id}u"),
+            item: Box::new(TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![letibot_transcript::UserPart::Text {
+                    text: line.to_string(),
+                }],
+            }),
+        },
+    )));
+    a.apply(ServerFrame::Event(env(
+        seq + 2,
+        testing::appended(id, "tool_result"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        seq + 3,
+        SessionEvent::TranscriptContent {
+            item_id: id.into(),
+            item: Box::new(TranscriptItem::ToolResult {
+                call_id: format!("{id}c"),
+                name: "bash".into(),
+                outcome: letibot_transcript::ToolOutcome::Failed {
+                    reason: format!("`{job}` was interrupted — ended on signal 2"),
+                },
+                payload: format!(
+                    "[interrupted] the operator stopped `{job}` — the interrupt character on its \
+                     terminal and SIGINT to its processes — and it ended on signal 2."
+                ),
+                edits: Vec::new(),
+                origin: Some(letibot_transcript::CallOrigin::Operator { who: "dead".into() }),
+                media: None,
+                ran_ms: None,
+                decision: None,
+            }),
+        },
+    )));
+}
+
+/// Esc on a running row sends the interrupt frame, named by the job, and the row says
+/// `interrupting…` on that same frame; a second Esc while it is pending sends nothing, so it cannot
+/// become the next turn's interrupt; the run's rows settle it as interrupted. Measured 2026-12-03:
+/// the same key said *nothing is running* and the command ran on.
+#[test]
+fn esc_on_a_running_row_sends_the_interrupt_and_the_row_settles_interrupted() {
+    let mut a = typed_bang("!sleep 30");
+    a.apply(started(1, "j7", "sleep 30"));
+    // A turn is generating beside the run: the Esc is still the run's.
+    a.apply(ServerFrame::Event(env(2, testing::turn_started("t9"))));
+    assert!(a.turn_busy(), "a turn is generating");
+
+    assert_eq!(
+        a.key(Key::Esc),
+        Some(Action::InterruptShell { job: "j7".into() }),
+        "Esc on a running row must stop the run, on the first press"
+    );
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.starts_with("interrupting `sleep 30`")),
+        "said where the person is looking: {:?}",
+        a.notice
+    );
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("interrupting… 0ms · !sleep 30"),
+        "the row says it on the frame the key landed: {screen}"
+    );
+    assert!(
+        !screen.contains("running 0ms · !sleep 30"),
+        "and no longer `running`: {screen}"
+    );
+    assert!(
+        a.editor.hint_text(T0).is_none(),
+        "the composer's *esc again to interrupt* has nothing to arm: the press was the run's"
+    );
+
+    // A second Esc while the stop is pending: said, and nothing sent - in particular no turn
+    // interrupt, though a turn is generating.
+    assert_eq!(
+        a.key(Key::Esc),
+        None,
+        "a second Esc must not interrupt the turn behind the run"
+    );
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("has been interrupting for")),
+        "and it says the stop is already asked: {:?}",
+        a.notice
+    );
+    assert!(
+        a.operator_run
+            .as_ref()
+            .is_some_and(|r| r.interrupting == Some(T0)),
+        "the run is still in flight, still being stopped"
+    );
+    assert!(
+        a.editor.hint_text(T0).is_none(),
+        "no *esc again* armed by the second press either"
+    );
+
+    // The clock keeps counting while the daemon has not answered.
+    a.clock(T0 + 2_000);
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("interrupting… 2.0s · !sleep 30"),
+        "the clock is the run's: {screen}"
+    );
+
+    // The settle: the rows say how it ended, and the running row is gone.
+    interrupted_rows(&mut a, 3, "i1", "!sleep 30", "j7");
+    assert!(
+        a.operator_run.is_none(),
+        "the rows landed and the run stood down"
+    );
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        !screen.contains("interrupting…"),
+        "the interrupting row outlived its rows: {screen}"
+    );
+    assert!(
+        screen.contains("was interrupted — ended on signal 2"),
+        "the settled row says it was interrupted and how it ended, on its folded line: {screen}"
+    );
+}
+
+/// The operator's top priority: every key lands on the same frame, and nothing waits on the
+/// daemon. With the daemon stalled - no frame after the start - Esc redraws the row at once, a
+/// scroll key is handled on the next frame, and the clock keeps counting.
+#[test]
+fn a_key_during_a_run_with_a_stalled_daemon_redraws_the_row_at_once() {
+    let mut a = typed_bang("!sleep 30");
+    forty_rows(&mut a);
+    a.screen(100, 30);
+    a.apply(started(80, "j7", "sleep 30"));
+    // The daemon says nothing more from here: no settle, no warning.
+    assert_eq!(
+        a.key(Key::Esc),
+        Some(Action::InterruptShell { job: "j7".into() })
+    );
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("interrupting… 0ms · !sleep 30"),
+        "the same frame the key landed on: {screen}"
+    );
+    assert!(
+        a.tick(T0 + 1),
+        "the row has a clock, so the head keeps drawing while the daemon is silent"
+    );
+    // A key pressed during the stall is handled on its own frame: the wheel parks the view.
+    a.key(Key::WheelUp);
+    assert!(
+        !a.following(),
+        "the wheel waited on something: the daemon's reply"
+    );
+    assert!(
+        a.screen(100, 30).join("\n").contains("holding your place"),
+        "the parked banner is up while the daemon is silent"
+    );
+    // Back to the stream, and the row is still there, still counting.
+    a.key(Key::Down);
+    assert!(a.following(), "↓ returned the reader to the stream");
+    a.clock(T0 + 5_000);
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("interrupting… 5.0s · !sleep 30"),
+        "the scroll landed and the row kept counting: {screen}"
+    );
+    // Typed text is the operator's, on the same frame.
+    typed(&mut a, "still typing");
+    assert_eq!(a.input(), "still typing");
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("interrupting…"),
+        "the row left the screen while the person typed: {screen}"
+    );
+}
+
+/// ctrl-o keeps backgrounding: the frame goes out on the first press and the row says
+/// `moving to the background…` at once. Asked once; a run Esc is stopping is not one to move; and
+/// Esc still stops a run that is on its way to the background.
+#[test]
+fn ctrl_o_keeps_backgrounding_and_asks_once() {
+    let mut a = typed_bang("!sleep 30");
+    a.apply(started(1, "j7", "sleep 30"));
+    assert_eq!(a.key(Key::CtrlO), Some(Action::Promote));
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("moving to the background… 0ms · !sleep 30"),
+        "the row says the move from the key's frame: {screen}"
+    );
+    // A second ctrl-o while the move is pending: nothing sent, since the daemon's flag would then
+    // outlive the run that took the first.
+    assert_eq!(
+        a.key(Key::CtrlO),
+        None,
+        "a second promote frame would be a trap for the next foreground call"
+    );
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("already moving")),
+        "and it says so: {:?}",
+        a.notice
+    );
+    // Esc on the run on its way out still stops it.
+    assert_eq!(
+        a.key(Key::Esc),
+        Some(Action::InterruptShell { job: "j7".into() }),
+        "a run being moved is still in flight, and still stoppable"
+    );
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("interrupting… 0ms · !sleep 30"),
+        "the stop outranks the move on the row: {screen}"
+    );
+    // And ctrl-o over a run Esc is stopping moves nothing.
+    assert_eq!(
+        a.key(Key::CtrlO),
+        None,
+        "ctrl-o must not move a run that is being stopped"
+    );
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("nothing to move")),
+        "and it says so: {:?}",
+        a.notice
+    );
+}
+
+/// Esc with no run of the operator's in flight is the Esc it always was: the first press arms and
+/// the second says *nothing is running*, with no turn and nothing else to close. The same once the
+/// run's rows have landed.
+#[test]
+fn esc_with_no_run_still_says_nothing_is_running() {
+    let mut a = app();
+    a.clock(T0);
+    assert_eq!(a.key(Key::Esc), None, "the first press only arms");
+    assert_eq!(a.key(Key::Esc), None, "nothing is running");
+    assert_eq!(
+        a.notice.as_deref(),
+        Some("nothing is running"),
+        "the sentence is the turn's, unchanged"
+    );
+
+    // After a run settles, the same.
+    let mut a = typed_bang("!sleep 30");
+    a.apply(started(1, "j7", "sleep 30"));
+    a.key(Key::Esc);
+    interrupted_rows(&mut a, 2, "i1", "!sleep 30", "j7");
+    a.key(Key::Esc);
+    assert_eq!(a.key(Key::Esc), None);
+    assert_eq!(
+        a.notice.as_deref(),
+        Some("nothing is running"),
+        "a settled run leaves no stop pending"
+    );
+}
+
+/// `! sudo …` waiting on its password: the card takes the keys, and its Esc is the run's stop - the
+/// password is moot once the program asking for it is being ended - so the frame goes out and the
+/// card is down on the same frame. On a daemon too old to take the frame, the card's Esc is the
+/// put-away it always was.
+#[test]
+fn the_password_cards_esc_stops_the_sudo_run_too() {
+    let mut a = typed_bang("! sudo ~/bench/ramtest.sh");
+    a.apply(started(1, "j7", "sudo ~/bench/ramtest.sh"));
+    let card = |seq| {
+        ServerFrame::Event(env(
+            seq,
+            SessionEvent::SecretRequested {
+                req_id: "secret-s-1".into(),
+                prompt: "[sudo] password for dead: ".into(),
+                command: "sudo ~/bench/ramtest.sh".into(),
+                deadline: T0 + 120_000,
+                for_what: String::new(),
+                key: None,
+                keep_ms: None,
+                host: String::new(),
+                waiting: 1,
+            },
+        ))
+    };
+    a.apply(card(2));
+    assert!(a.secret.is_some(), "the card is up");
+    assert_eq!(
+        a.key(Key::Esc),
+        Some(Action::InterruptShell { job: "j7".into() }),
+        "Esc over the password card must stop the run"
+    );
+    assert!(
+        a.secret.is_none(),
+        "and take the card down on the same frame: a dead program's password is not asked for"
+    );
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        screen.contains("interrupting… 0ms · ! sudo ~/bench/ramtest.sh"),
+        "the run's row says it: {screen}"
+    );
+    // The daemon's own word for the card reaches every head: nothing to do by then.
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::SecretSettled {
+            req_id: "secret-s-1".into(),
+            given: false,
+            by: "the command was stopped".into(),
+        },
+    )));
+    assert!(a.secret.is_none());
+
+    // A daemon below the frame: the card's Esc puts it away, as before, and nothing is sent.
+    let mut a = typed_bang("! sudo ~/bench/ramtest.sh");
+    a.daemon_protocol = Some(letibot_sessionlog::protocol::OPERATOR_SHELL_INTERRUPT_SINCE - 1);
+    a.apply(started(1, "j7", "sudo ~/bench/ramtest.sh"));
+    a.apply(card(2));
+    assert_eq!(
+        a.key(Key::Esc),
+        None,
+        "a frame the daemon cannot parse ends the connection; none was sent"
+    );
+    assert!(
+        a.secret.is_some() && a.secret_away,
+        "the card is put away, not closed, as it always was"
+    );
+    assert!(
+        a.notice.as_deref().is_some_and(|n| n.contains("put away")),
+        "with its own sentence: {:?}",
+        a.notice
+    );
+    // And with no card up, Esc on the run names the way that works there.
+    assert_eq!(a.key(Key::Esc), None, "nothing sent to an older daemon");
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("`/job kill j7` ends it")),
+        "the jobs pane's `x` is the way: {:?}",
+        a.notice
+    );
+    assert!(
+        a.operator_run
+            .as_ref()
+            .is_some_and(|r| r.interrupting.is_none()),
+        "nothing was asked, so nothing is pending"
+    );
+}
+
+/// The daemon's refusal reaches the row: a head drew the run `interrupting…` from the key press,
+/// and when the daemon says there was nothing of theirs to stop, that word has nothing to stand on.
+#[test]
+fn a_refused_interrupt_stands_the_interrupting_row_down() {
+    let mut a = typed_bang("!sleep 30");
+    a.apply(started(1, "j7", "sleep 30"));
+    a.key(Key::Esc);
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Warning {
+            code: "nothing_to_interrupt".into(),
+            detail: "dead: no command of yours is running in this session".into(),
+            compaction: None,
+        },
+    )));
+    assert!(
+        a.operator_run.is_none(),
+        "the run is gone on the daemon's word"
+    );
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        !screen.contains("interrupting…"),
+        "the row outlived the refusal: {screen}"
     );
 }

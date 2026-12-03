@@ -189,8 +189,10 @@ impl App {
 
     /// A password field owns the keyboard: while a command is waiting, characters and pastes go
     /// into the buffer, Enter sends it and Ctrl+C refuses. Esc puts the card away and sends
-    /// nothing, and nothing reaches the composer, the ladder or the scrollback, so a password
-    /// cannot land in a prompt.
+    /// nothing - unless the card is the operator's own `!` run's, while that run is in flight and
+    /// the daemon can take the stop: then Esc stops the run, the way it would with no card up, and
+    /// the daemon settles the card with the run. Nothing reaches the composer, the ladder or the
+    /// scrollback, so a password cannot land in a prompt.
     pub(crate) fn key_secret(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if let Some(ask) = &self.secret
             && !self.secret_away
@@ -200,6 +202,13 @@ impl App {
             // What the put-away sentence says is still waiting. Named off the command, because
             // the field is every program's ask and not `sudo`'s.
             let who = crate::ui::cards::asks::asker_name(&ask.command);
+            // `! sudo …` waiting on its password: the run is in flight, the card names its command,
+            // and the daemon speaks the frame that stops it.
+            let the_run = self.operator_run_stoppable()
+                && self
+                    .operator_run
+                    .as_ref()
+                    .is_some_and(|run| run.command() == ask.command);
             match k {
                 Key::Char(c) => self.secret_buf.push(*c),
                 Key::Paste(s) => self.secret_buf.push_str(s.trim_end_matches(['\n', '\r'])),
@@ -229,6 +238,14 @@ impl App {
                         secret: Some(secret),
                         keep_ms: keeping,
                     }));
+                }
+                // The run's own stop, with the card: the password is moot once the program asking
+                // for it is being ended, so the card comes down on this frame and the daemon
+                // settles it on every head.
+                Key::Esc if the_run => {
+                    self.secret_buf.clear();
+                    self.secret = None;
+                    return ControlFlow::Break(self.esc_on_operator_run());
                 }
                 Key::Esc => {
                     // Put away, not closed: the daemon keeps waiting for the password, and

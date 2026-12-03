@@ -772,6 +772,13 @@ impl Editor {
         }
         None
     }
+
+    /// An Esc that never reached the composer was spent on something else (a `!` run's stop): the
+    /// double-tap has nothing to arm, so the hint does not offer *esc again* and the next press is a
+    /// first one.
+    pub fn disarm_interrupt(&mut self) {
+        self.esc_taps.clear();
+    }
 }
 
 #[cfg(test)]

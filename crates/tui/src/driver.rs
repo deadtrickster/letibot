@@ -720,6 +720,10 @@ impl Link {
                     Action::Promote => {
                         self.client.promote(app.seq)?;
                     }
+                    // Esc on a `!` run: off the queue and named by job, so the run's own thread takes it.
+                    Action::InterruptShell { job } => {
+                        self.client.interrupt_shell(&job)?;
+                    }
                     Action::Answer {
                         req_id,
                         option_id,

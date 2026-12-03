@@ -484,10 +484,19 @@ impl App {
         let mut tail_echo: Vec<String> = Vec::new();
         let open = tool.is_open();
         // The operator's own `!` command, in flight: the line as it was typed, `running` and a clock
-        // where its echo said `queued`. Above the echoes still waiting, being the older line; the
-        // run's own row is what replaces it.
+        // where its echo said `queued`, or the head's own word from the key that asked something of
+        // it - `interrupting…` from Esc, `moving to the background…` from ctrl-o - until the rows
+        // answer. Above the echoes still waiting, being the older line; the run's own row is what
+        // replaces it.
         if !parked && let Some(run) = &self.operator_run {
-            let mark = running_mark(run.started_at, now_ms);
+            let word = if run.interrupting.is_some() {
+                INTERRUPTING
+            } else if run.moving.is_some() {
+                MOVING
+            } else {
+                RUNNING
+            };
+            let mark = running_mark_as(word, run.started_at, now_ms);
             tail_echo.extend(queued_lines(&run.line, &cfg, &mark, open));
         }
         // The prompts this head has sent that the transcript does not hold yet. See
