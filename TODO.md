@@ -3717,6 +3717,14 @@ Second: on the root, `leticode_mode` is `Harness::move_mode` (`crates/harnessd/s
 
 Test: a held session with one running subagent; `leticode_mode <sub id> read-only` returns applied with no ask raised; `leticode_mode <root id> read-only` leaves the project's stored mode unchanged.
 
+## R403 - A limit that moves a session to its fallback still ends the turn as failed
+
+**Status:** filed, 2026-12-03 (lab2x1 Claude seat).
+
+**What happened.** At 14:38 UTC glm-coding/glm-5.4 answered `http 429: Usage limit reached for 5 hour` (reset 15:38 UTC). Two packages on it, `s-1796306418683828860` and `s-1796306713171126778`, both reported `switched to darwin/darwin-180b` (the `glm-coding/* -> darwin/darwin-180b` fallback) and then `failed: ... the ladder stopped after one call` (`crates/http/src/retry.rs:615`). The first stayed `failed` with its turn ended until the seat sent it a line. The second kept running, most likely because a steering line from the seat reached it in the same minute and opened a new turn. So the switch moves the session's model, but the turn that hit the limit is not re-run on the fallback, and a package nobody is steering stops.
+
+**What to build.** When the limit path switches to a fallback, the call that hit the limit is re-sent on the fallback in the same turn (a retry on the new model, not a failed turn). The turn fails only when the fallback fails too. Test: a fake provider answering 429 with a reset beyond `wait_if_within`, a fallback that answers; the turn ends `ok` on the fallback with one switch row and no failed turn.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
