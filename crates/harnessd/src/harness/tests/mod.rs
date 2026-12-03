@@ -126,6 +126,7 @@ mod parallel_reads;
 mod parentage;
 mod pending_switch;
 mod prefix_on_open;
+mod price_notice;
 mod prompt_lanes;
 mod prune;
 mod questions;

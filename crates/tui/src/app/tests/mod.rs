@@ -1448,6 +1448,7 @@ mod picture_viewer;
 mod pictures;
 mod plugin_pane;
 mod plugin_trust;
+mod price;
 mod queue;
 mod queue_fuel;
 mod queue_plugin;

@@ -217,22 +217,31 @@ impl Harness {
         );
     }
 
-    /// Install the `models.limits` row, built at each read so a picker's `Settings` gets every
-    /// door's newest reading.
+    /// Install the `models.limits` and `models.price` rows, both built at each read so a picker's
+    /// `Settings` gets every door's newest reading and the price of the hour it is open in.
     pub(super) fn install_limits_source(&self) {
         let leticode = self.cfg.leticode.clone();
+        let mine = self.price_door();
+        let file = self.cfg.providers_file.clone();
         self.session_registry.set_live_rows_source(
             &self.cfg.session_id,
             std::sync::Arc::new(move || {
-                super::door_limits::limits_row(
-                    &letibot_provider::usage_poll::door_readings(),
-                    &super::door_limits::snapshot(),
-                    &|door| leticode.usage_warn(door),
-                    now_ms(),
-                    &local_offset_s,
-                )
-                .into_iter()
-                .collect()
+                let now = now_ms();
+                let mut rows: Vec<letibot_sessionlog::protocol::SettingRow> =
+                    super::door_limits::limits_row(
+                        &letibot_provider::usage_poll::door_readings(),
+                        &super::door_limits::snapshot(),
+                        &|door| leticode.usage_warn(door),
+                        now,
+                        &local_offset_s,
+                    )
+                    .into_iter()
+                    .collect();
+                // The price of the hour, per door: the record's windows read against this box's
+                // clock, so a head draws `PEAK until 18:30` in the operator's own time.
+                let doors = super::pricing::doors_to_price(&mine, file.as_deref());
+                rows.extend(super::pricing::price_row(&doors, now, &local_offset_s));
+                rows
             }),
         );
     }
@@ -364,14 +373,15 @@ pub(crate) fn usage_setting(
     })
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Seconds east of UTC at `ms` in this box's zone, 0 when the zone cannot be read.
-fn local_offset_s(ms: u64) -> i64 {
+/// Seconds east of UTC at `ms` in this box's zone, 0 when the zone cannot be read. `pub(super)` so
+/// the price row beside it writes an instant in the operator's clock and not the record's.
+pub(super) fn local_offset_s(ms: u64) -> i64 {
     let secs = (ms / 1000) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: `localtime_r` writes into `tm` and reads `secs`, both owned here; the `_r` form keeps

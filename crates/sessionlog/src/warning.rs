@@ -355,6 +355,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A rate limit that named no instant: the long beat before the round is taken again. Past the
     // few the config allows, the turn fails under its own name.
     ("limit_retry", Class::Routine, Action::Nothing),
+    // A door's published price window turned - the expensive hours began, or the off-peak ones did.
+    // Nothing failed and nothing is asked of the reader: it is a fact about the hour they are
+    // working in, said once, and the fix (if there is one) is to do the cheap work later.
+    ("price_window", Class::Routine, Action::Nothing),
     // A `limit_decide` layer's answer to a refusal, the end of its episode, and the new session
     // it asked for: the hook deciding is the handling, as the fixed rules' park is.
     ("limit_hook", Class::Routine, Action::Nothing),
@@ -1937,11 +1941,11 @@ mod the_register_census {
         // The census, kept where it cannot drift. Each assert below is a register's count;
         // a code moved or added without a thought fails here rather than silently changing what
         // a reader is taught by the colour of the screen.
-        assert_eq!(TABLE.len(), 253, "the table's size");
+        assert_eq!(TABLE.len(), 254, "the table's size");
         // 102, plus the shadow's two: a job that stopped answering, and the one that says it is
         // back - the queue's reviewer waiting on its model's limit, and the messages a stopped
         // child took with it.
-        assert_eq!(count(Class::Routine), 112, "the limits are routine");
+        assert_eq!(count(Class::Routine), 113, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
         // 120, the fork whose name could not be written, the guard silent at the daemon's start,
         // and the two a restart loses when the store refused to keep them: a message, a switch.

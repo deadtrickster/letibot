@@ -61,6 +61,22 @@ fn level_role(level: usize) -> rano::render::Role {
     }
 }
 
+/// A door whose price does not move with the hour, as the daemon's `models.price` row spells it
+/// (level `3`). It is a level of its own so a card can say `flat` once per door rather than beside
+/// every model of it, without reading the daemon's words to find out which state it is looking at.
+pub(crate) const PRICE_FLAT: usize = 3;
+
+/// How a price window is painted: the expensive hours are the warning a reader must not miss, a
+/// record the daemon could not read is the failure, and a discount - or a price that does not
+/// move - stays in the quiet register it is drawn in anyway.
+pub(crate) fn price_role(level: usize) -> rano::render::Role {
+    match level {
+        1 => rano::render::Role::Warning,
+        2 => rano::render::Role::Failure,
+        _ => rano::render::Role::Faint,
+    }
+}
+
 /// The key of the one level-one row every provider this box holds no key for folds into. A door
 /// name never starts with a space, so no provider is spelled this way.
 pub(crate) const NOT_CONNECTED: &str = " not connected";
@@ -219,9 +235,37 @@ impl App {
     /// Each door's line from the daemon's `models.limits` row: `(door, level, words)`. Empty for a
     /// daemon older than the row, or one that knows nothing of any door.
     pub(crate) fn door_limits(&self) -> Vec<(String, usize, String)> {
+        self.door_rows(letibot_sessionlog::protocol::MODEL_LIMITS_KEY)
+    }
+
+    /// Each door's price window from the daemon's `models.price` row: `(door, level, words)`, one of
+    /// `PEAK until 18:30`, `off-peak -50% until 02:30` or `flat`. Empty for a daemon older than the
+    /// row, and then the header and the picker say nothing about a price rather than guess one.
+    pub(crate) fn door_prices(&self) -> Vec<(String, usize, String)> {
+        self.door_rows(letibot_sessionlog::protocol::MODEL_PRICE_KEY)
+    }
+
+    /// What one door's price is now, and how loudly it is drawn. `None` for a door the row does not
+    /// name - a daemon that never published one is not a door whose price is flat.
+    pub(crate) fn price_of(&self, door: &str) -> Option<(usize, String)> {
+        self.door_prices()
+            .into_iter()
+            .find(|(d, _, _)| d == door)
+            .map(|(_, level, words)| (level, words))
+    }
+
+    /// The door a model is spelled with: `deepseek/deepseek-flash` is `deepseek`'s, and a bare name
+    /// is the daemon's own server - `local (…)` and the fleet carry no preset.
+    pub(crate) fn door_of(name: &str) -> &str {
+        name.split_once('/').map_or("local", |(door, _)| door)
+    }
+
+    /// One `<door> <level> <words>` row, read the way both the limits and the price rows are
+    /// written: the level is the register, and the words are the daemon's own.
+    fn door_rows(&self, key: &str) -> Vec<(String, usize, String)> {
         self.settings
             .iter()
-            .find(|r| r.key == letibot_sessionlog::protocol::MODEL_LIMITS_KEY)
+            .find(|r| r.key == key)
             .map(|r| {
                 r.choices
                     .iter()

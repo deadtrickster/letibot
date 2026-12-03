@@ -2494,6 +2494,9 @@ impl<'a> Sessions<'a> {
             if let Err(e) = h.flush_usage_notices() {
                 eprintln!("  {id} · a usage notice could not be written: {e}");
             }
+            // And the door's price window, which turns on the clock rather than on a request:
+            // said once here, at the instant it moves, and the row a head draws pushed with it.
+            h.flush_price();
         }
         if self.plugins.is_empty() {
             return;
@@ -2973,6 +2976,10 @@ impl<'a> Sessions<'a> {
             // (`crate::seat_asks`): the board it reads lives in another process, so nothing else
             // in this pass would ever be armed by it.
             self.seat_asks_at,
+            // And the instant a door's published price window turns: the operator must see the
+            // expensive hours begin while the session is idle, so the turn is a deadline of its
+            // own and not the next turn's coincidence.
+            self.next_price_at(),
         ]
         .into_iter()
         .flatten()
@@ -3006,6 +3013,19 @@ impl<'a> Sessions<'a> {
     /// limited, which is the common case and the one that arms no deadline at all.
     fn next_limit_at(&self) -> Option<Instant> {
         self.open.values().filter_map(|h| h.limit_due_at()).min()
+    }
+
+    /// When the earliest published price window falls due, as this box's own clock: the instant it
+    /// turns, so the session says it then. `None` for every session whose door is `flat`, which is
+    /// the common case and the one that arms no deadline at all.
+    fn next_price_at(&self) -> Option<Instant> {
+        let now = letibot_sessionlog::event::now_ms();
+        let until = self
+            .open
+            .values()
+            .filter_map(|h| h.price_turns_at())
+            .min()?;
+        Some(Instant::now() + Duration::from_millis(until.saturating_sub(now)))
     }
 
     /// Whether any session this `Sessions` holds speaks in the box's room - the one question

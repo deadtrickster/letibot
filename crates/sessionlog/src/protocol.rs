@@ -97,6 +97,15 @@ pub const MODEL_USAGE_KEY: &str = "models.usage";
 /// [`MODEL_USAGE_KEY`]. Built when the rows are read, so a picker's `Settings` gets it fresh.
 pub const MODEL_LIMITS_KEY: &str = "models.limits";
 
+/// One `<door> <level> <words>` choice per door this daemon can name, for a door whose price moves
+/// with the hour: `deepseek 1 PEAK until 18:30`, `deepseek 0 off-peak -50% until 02:30`, or
+/// `glm 3 flat` for one that publishes no windows. `level` is `1` for the expensive window (a
+/// warning), `2` for a record this tree will not trust, `0` for a discounted window and `3` for
+/// `flat` - the same shape and the same register as [`MODEL_LIMITS_KEY`], because a head paints
+/// both the same way, with `3` the one state a card says once per door rather than beside every
+/// model. The hours are the provider's published pricing, dated; the instant is this box's time.
+pub const MODEL_PRICE_KEY: &str = "models.price";
+
 /// The switch names the store's sessions were last moved to, newest activity first, comma-joined
 /// and at most five: what the card draws above the providers. Only the daemon can read it.
 pub const MODEL_RECENT_KEY: &str = "models.recent";

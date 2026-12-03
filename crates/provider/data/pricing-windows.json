@@ -1,0 +1,19 @@
+{
+  "note": "Time-of-day pricing, transcribed from each door's own published pricing page on the fetched_at date below. Nothing here is remembered from a model or written down from code: a door with no record is `flat`, and a record with no fetched_at is refused rather than trusted. Hours are in the record's own zone (UTC is the only one this tree reads, because it is the only one the sources state), days are ISO (1 Monday .. 7 Sunday) naming the days the expensive ranges apply to, a range that crosses midnight is written as two, and `also` names the other doors the SAME meter is reached by (one price, two protocols, so two doors cannot drift apart).",
+  "doors": {
+    "deepseek": {
+      "also": ["deepseek-anthropic"],
+      "source": "https://api-docs.deepseek.com/quick_start/pricing/",
+      "fetched_at": "2026-12-03",
+      "zone": "UTC",
+      "expensive": [
+        ["01:00", "04:00"],
+        ["06:00", "10:00"]
+      ],
+      "days": [1, 2, 3, 4, 5],
+      "discount_percent": 50,
+      "says": "Off-peak rates are half of the peak rates. Peak hours are 01:00 - 04:00 and 06:00 - 10:00 UTC, Monday through Friday, excluding Chinese public holidays. All other hours are off-peak, including weekends and Chinese public holidays in full.",
+      "except": "Chinese public holidays, which the source excludes and this record does not carry"
+    }
+  }
+}

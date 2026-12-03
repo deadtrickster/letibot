@@ -16,6 +16,7 @@ pub mod mid_system;
 pub mod name;
 pub mod openai;
 pub mod presets;
+pub mod pricing;
 pub mod refresh;
 pub mod refusals;
 pub mod registry;

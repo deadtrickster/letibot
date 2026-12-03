@@ -17,6 +17,10 @@ impl App {
     pub(crate) fn model_card_layout(&self, w: usize) -> (Vec<String>, Vec<std::ops::Range<usize>>) {
         let (card, lines, takes) = self.model_card_rows();
         let widths = self.card_widths(&card, &lines, &takes);
+        // Each door's price window, so a row says the price of the hour it would be taken in: on a
+        // model's row wherever the price moves with the hour, and once on a door's own row for the
+        // doors whose price does not move at all.
+        let prices = self.door_prices();
         let mut out: Vec<RLine> = Vec::with_capacity(lines.len() + 1);
         out.push(query_row(
             self.model_query.trim(),
@@ -44,9 +48,14 @@ impl App {
                     let at = out.len();
                     spans[*k] = at..at + 1;
                     match takes.get(*k) {
-                        Some(take) => {
-                            out.push(self.model_row(take, widths, *k == self.mode_sel, w, &card))
-                        }
+                        Some(take) => out.push(self.model_row(
+                            take,
+                            widths,
+                            *k == self.mode_sel,
+                            w,
+                            &card,
+                            &prices,
+                        )),
                         None => out.push(RLine::default()),
                     }
                 }
@@ -63,11 +72,23 @@ impl App {
                         continue;
                     }
                     let p = card.providers.iter().find(|p| p.key == key);
+                    // The door the cursor would take first, else the first this box holds a key
+                    // for: one door's price stands for the row, since the row names the door.
+                    let price = p.and_then(|p| {
+                        let at = self.model_door_at(p);
+                        p.doors
+                            .get(at)
+                            .into_iter()
+                            .chain(&p.doors)
+                            .find_map(|d| prices.iter().find(|(x, _, _)| x == d))
+                            .map(|(_, level, words)| (*level, words.clone()))
+                    });
                     out.push(provider_row(
                         p,
                         *k == self.mode_sel,
                         widths,
                         self.keys_row_present(),
+                        price.as_ref(),
                     ));
                 }
             }
@@ -128,6 +149,7 @@ impl App {
         cursor: bool,
         w: usize,
         card: &ModelCard,
+        prices: &[(String, usize, String)],
     ) -> RLine {
         let Take::Model { name, facts, at } = take else {
             return RLine::default();
@@ -152,6 +174,17 @@ impl App {
                 spans.push(Span::raw("  "));
                 spans.push(Span::role(facts.clone(), Role::Faint));
             }
+        }
+        // The price of the hour this model would be taken in - and only where it moves with the
+        // hour: `flat` is a fact about the door and is said once, beside the door's own name.
+        if let Some((level, words)) = prices
+            .iter()
+            .find(|(door, _, _)| door == App::door_of(name))
+            .map(|(_, level, words)| (*level, words))
+            .filter(|(level, _)| *level != PRICE_FLAT)
+        {
+            spans.push(Span::raw("  "));
+            spans.push(Span::role(words.clone(), price_role(level)));
         }
         rano::render::text::truncate(&RLine::new(spans), w)
     }
@@ -255,8 +288,16 @@ fn column_labels(w: Widths) -> RLine {
 
 /// One provider: its name, whether this box can take it, how many models it has and what they cost.
 /// `keys` is whether the daemon published which providers it holds a key for; without it the state
-/// is unknown, not "not connected".
-fn provider_row(p: Option<&Provider>, cursor: bool, w: Widths, keys: bool) -> RLine {
+/// is unknown, not "not connected". `price` is the door's published window, which the row says once
+/// however many models the door has: `flat` for a door whose price does not move, `PEAK until
+/// 18:30` while the expensive hours run.
+fn provider_row(
+    p: Option<&Provider>,
+    cursor: bool,
+    w: Widths,
+    keys: bool,
+    price: Option<&(usize, String)>,
+) -> RLine {
     let Some(p) = p else {
         return RLine::default();
     };
@@ -288,6 +329,11 @@ fn provider_row(p: Option<&Provider>, cursor: bool, w: Widths, keys: bool) -> RL
     if let Some(u) = &p.usage {
         row.spans.push(Span::raw("  "));
         row.spans.push(Span::role(u.clone(), p.usage_role));
+    }
+    if let Some((level, words)) = price {
+        row.spans.push(Span::raw("  "));
+        row.spans
+            .push(Span::role(words.clone(), price_role(*level)));
     }
     row
 }

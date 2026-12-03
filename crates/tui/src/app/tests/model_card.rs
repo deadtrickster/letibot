@@ -907,6 +907,67 @@ fn the_usage_age_is_drawn_from_its_read_time() {
     assert_eq!(shown("5h 83% · resets 23:15", now), "5h 83% · resets 23:15");
 }
 
+/// The card open on the default wire plus the daemon's `models.price` row with `lines`.
+fn card_with_prices(lines: &[&str]) -> App {
+    let mut a = card(&Wire::default());
+    let ServerFrame::Settings { mut rows } = Wire::default().frame() else {
+        unreachable!()
+    };
+    rows.push(letibot_sessionlog::protocol::SettingRow {
+        key: letibot_sessionlog::protocol::MODEL_PRICE_KEY.into(),
+        value: String::new(),
+        source: String::new(),
+        editable: String::new(),
+        choices: lines.iter().map(|l| (*l).to_string()).collect(),
+        tools: Vec::new(),
+    });
+    a.apply(ServerFrame::Settings { rows });
+    a
+}
+
+/// A door whose price moves with the hour says it on the models a reader is choosing between, in
+/// the warning register while the expensive hours run; a door whose price does not move says `flat`
+/// once, beside its own name, rather than beside every model it has.
+#[test]
+fn the_picker_says_the_price_of_the_hour_per_model_and_flat_once_per_door() {
+    use letibot_ui::painter::Sgr;
+    use rano::render::Role;
+    let mut a = card_with_prices(&["deepseek 1 PEAK until 18:30", "glm 3 flat", "gemini 3 flat"]);
+    // Level two: deepseek's own models, each carrying the window it would be taken in.
+    a.model_open = Some("deepseek".into());
+    let models = rows(&a, 120);
+    let all = models.join("\n");
+    for model in ["deepseek-flash", "deepseek-v4-pro"] {
+        let row = models
+            .iter()
+            .find(|l| l.contains(model))
+            .unwrap_or_else(|| panic!("no {model} row: {all}"));
+        assert!(row.contains("PEAK until 18:30"), "{row}");
+    }
+    // Level one: `flat` is the door's own line, and it is not repeated on a model's row.
+    a.model_open = None;
+    let providers = rows(&a, 140);
+    let all = providers.join("\n");
+    let glm = providers
+        .iter()
+        .find(|l| l.contains("glm") && l.contains("keyed"))
+        .unwrap_or_else(|| panic!("no glm row: {all}"));
+    assert!(glm.ends_with("flat"), "{glm}");
+    let deepseek = providers
+        .iter()
+        .find(|l| l.contains("deepseek") && l.contains("keyed"))
+        .unwrap_or_else(|| panic!("no deepseek row: {all}"));
+    assert!(deepseek.contains("PEAK until 18:30"), "{deepseek}");
+    assert!(!deepseek.contains("flat"), "{deepseek}");
+    // And the register is the warning's, read off the drawn row.
+    a.cfg.color = true;
+    let painted = rows(&a, 140).join("\n");
+    assert!(
+        painted.contains(a.cfg.palette().sgr(Role::Warning)),
+        "the expensive window is drawn as a warning"
+    );
+}
+
 /// The card open on the default wire plus the daemon's `models.limits` row with `lines`.
 fn card_with_limits(lines: &[&str]) -> App {
     let mut a = card(&Wire::default());

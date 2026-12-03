@@ -2864,6 +2864,9 @@ impl Harness {
         // between them: a notice between a call and its result closes the pairing window.
         self.flush_gate_admissions()?;
         self.flush_usage_notices()?;
+        // And the door's price window, at the same boundary and for the same reason: a turn can run
+        // across one, and the operator must see the expensive hours begin before its next call.
+        self.flush_price();
         // A round can have started or ended a job; refill the mailbox now so a
         // pane opened mid-turn answers with this round's table, not last
         // round's. Cheap: the list is filtered before it is built.

@@ -42,7 +42,14 @@ impl App {
     /// when no path is there: no target is safer than a pane for a tree nobody pointed at.
     pub(crate) fn header_row(&self, w: usize) -> (String, Option<(usize, usize)>) {
         let h = self.header_view();
+        // The door's price window, cut out of the tail and given its own register: the expensive
+        // hours are the warning, and every other state keeps the tail's faint.
+        let price = h
+            .model
+            .split_once(" · ")
+            .map(|(model, words)| (App::door_of(model).to_string(), words.to_string()));
         let line = self.ctx_against_the_window(h.line(w));
+        let line = self.price_in_its_register(price.as_ref(), line);
         // The spans before the path: the name, then `subagent of …` when there is one. The path's
         // span is recognised by its own leading two columns rather than by its index alone, since a
         // frame that dropped the path has the git field's lead or the padding there instead.
@@ -107,6 +114,14 @@ impl App {
                     self.model.clone()
                 }
             }
+        };
+        // The door's published price window, on the model segment it is a fact about: `PEAK until
+        // 18:30` while the expensive hours run, `off-peak -50% until 02:30` outside them, `flat`
+        // for a door whose price does not move. The words and the instant are the daemon's own
+        // reading of the provider's data, in this box's time.
+        let model = match self.price_of(App::door_of(&model)) {
+            Some((_, words)) if !model.is_empty() => format!("{model} · {words}"),
+            _ => model,
         };
 
         // Live prefill numbers win over the last turn's: while a turn runs, "how big is this
@@ -198,6 +213,63 @@ impl App {
 pub(crate) use rano::agent::header::header_model;
 
 impl App {
+    /// The header line with the door's price window drawn in its own register: the expensive hours
+    /// are the warning, a record the daemon could not read is the failure, and every other state
+    /// (`off-peak`, `flat`) keeps the tail's faint. rano draws the whole right-hand tail as ONE
+    /// span, so the words are cut out of it - the same pass [`App::ctx_against_the_window`] makes
+    /// for the context size.
+    pub(crate) fn price_in_its_register(
+        &self,
+        price: Option<&(String, String)>,
+        line: rano::render::text::Line,
+    ) -> rano::render::text::Line {
+        let Some((door, words)) = price else {
+            return line;
+        };
+        let Some(level) = self.price_of(door).map(|(level, _)| level) else {
+            return line;
+        };
+        // Only the two states a reader must not miss get a register of their own; `off-peak` and
+        // `flat` are the tail's faint, which is what they are.
+        if level != 1 && level != 2 {
+            return line;
+        }
+        use rano::render::text::Span;
+        let mut out: Vec<Span> = Vec::with_capacity(line.spans.len() + 2);
+        let mut done = false;
+        for span in line.spans {
+            if done || !span.content.contains(words.as_str()) {
+                out.push(span);
+                continue;
+            }
+            let i = span.content.find(words.as_str()).unwrap_or(0);
+            let before = span.content[..i].to_string();
+            let after = span.content[i + words.len()..].to_string();
+            let plain = span.style.clone();
+            if !before.is_empty() {
+                out.push(Span {
+                    content: before,
+                    style: plain.clone(),
+                });
+            }
+            out.push(Span {
+                content: words.clone(),
+                style: rano::render::Style::of(price_role(level)),
+            });
+            if !after.is_empty() {
+                out.push(Span {
+                    content: after,
+                    style: plain,
+                });
+            }
+            done = true;
+        }
+        rano::render::text::Line {
+            spans: out,
+            style: line.style,
+        }
+    }
+
     /// How big this conversation is, as the header and its colour both read it: `(tokens, cached,
     /// whether the cache fraction was measured)`. The live prefill bar wins while a round is being
     /// prefilled - then "how big is this prompt" is a question about the prompt on the wire - and

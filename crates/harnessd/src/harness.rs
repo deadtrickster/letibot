@@ -321,6 +321,10 @@ pub struct Harness {
     /// here, not on the watcher, because every publish re-watches and a new watcher must not
     /// say a threshold again.
     usage_said: std::sync::Arc<std::sync::Mutex<usage::UsageSaid>>,
+    /// The price window each door this session has shown was last in, by door, so a turn of the
+    /// window is said once. Seeded by the first look, which says nothing: a session that opened
+    /// mid-window was not told it started.
+    price_said: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     /// The session's todo list, shared with the tool that writes it. The harness is the persister:
     /// `flush_todos` compares the board's version with the last one it handled and writes.
     todos: Arc<TodoBoard>,
@@ -2127,6 +2131,9 @@ mod opshell;
 mod parts;
 mod prefill_watch;
 mod prefix_repair;
+// A door's published price window: the `models.price` row a head draws and one warning per turn of
+// it. Data from `letibot_provider::pricing`, never a rule of this tree.
+mod pricing;
 mod queue;
 mod refusal;
 mod room;
