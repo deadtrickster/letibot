@@ -53,6 +53,14 @@ impl App {
                         // `false` may retire a row that has already completed: the finish this row is still running on
                         // happened before the list was cut, and the child holds the answer the daemon published.
                         String::new()
+                    } else if k.state == "running"
+                        && let Some(StoredEnd::Answered { first_line }) = &b.stored_end
+                    {
+                        // A `done` this head never heard - it attached after the child answered - is still
+                        // on the store: a child whose last row is its answer and that is not generating has
+                        // finished. A child waiting on its own job says `held`, never `running`.
+                        k.answer = Some(first_line.clone());
+                        "done".into()
                     } else {
                         // And it may not touch any other row: `false` is *no turn is generating in this child this
                         // instant*, which is exactly a child parked on its own background job.

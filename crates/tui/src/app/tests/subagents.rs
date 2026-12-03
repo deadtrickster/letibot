@@ -2454,3 +2454,45 @@ fn the_subagents_pane_says_which_model_each_child_runs_on() {
     )));
     assert_eq!(a.subagents.len(), 1, "a model alone is not a subagent");
 }
+
+/// A `done` this head never heard: it saw the child start, then attached again after the child
+/// answered. The store's last row is the answer and no turn is generating, so the row is done and
+/// the count above the composer does not call it running.
+#[test]
+fn a_running_row_whose_store_ends_in_an_answer_is_done() {
+    use letibot_sessionlog::StoredEnd;
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "running".into(),
+            prompt: "load the bigger dataset".into(),
+            role: "coder".into(),
+            task: "load10".into(),
+            model: String::new(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    let mut family = a_family();
+    family[1].status.running = false;
+    family[1].stored_end = Some(StoredEnd::Answered {
+        first_line: "Loaded: 12000000 edges.".into(),
+    });
+    a.apply(hello("s", family, Hub::new("s").snapshot()));
+    assert_eq!(a.subagents[0].state, "done");
+    assert_eq!(
+        a.subagents[0].answer.as_deref(),
+        Some("Loaded: 12000000 edges.")
+    );
+    assert!(
+        !a.box_top(100).0.contains("subagent running"),
+        "a child that answered is counted as running"
+    );
+}
