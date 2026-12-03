@@ -2007,19 +2007,30 @@ open_in() { # open_in ID TITLE FOLDER [WHY]
   SESSION="$id"
   echo "letibot: opening $title in $(tilde "$WORKSPACE")${why}. A program cannot change its parent shell's directory, so yours stays put. To follow: cd $(printf '%q' "$WORKSPACE")" >&2
 }
-resolve_named() { # resolve_named NAME -- sets SESSION; may retarget WORKSPACE and cd there
-  local name="$1" out kind id title ws age n=0 i rec ans state
+resolve_named() { # resolve_named NAME [id] -- sets SESSION; may retarget WORKSPACE and cd there
+  local name="$1" out kind id title ws age n=0 i rec ans state is_id=0
   local -a ids=() titles=() wss=() ages=()
   local -a pids=() ptitles=() a_ids=() a_titles=() a_wss=()
+  # An ID is resolved by the SAME lookup a name is, because the folder it names is the folder its
+  # daemon is in: opened from a folder that merely contains that one, a daemon starts HERE and the
+  # session's own writer row refuses it a moment later.
   case "$name" in
-    s-[0-9]* | cc-*)
-      SESSION="$name"
-      return 0
-      ;;
+    s-[0-9]* | cc-*) is_id=1 ;;
   esac
+  # A caller that already knows it holds an id says so: `--continue` picks its id out of the store
+  # and the pick is not always spelled like one (`s-latest` in a fixture), and an id that the
+  # lookup cannot place is still the caller's own - never a refused name.
+  [ "${2:-}" = id ] && is_id=1
   # The query's own words, both streams: a failed lookup that exits non-zero saying nothing is
   # what made `--continue NAME` do nothing at all, and a person cannot act on an exit code.
   if ! out="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --find-session "$name" --scope "$WORKSPACE" 2>&1)"; then
+    # An id the store does not know is still an id: `--session s-<minted>` has always opened a
+    # fresh session under the id the caller chose, and a store that is behind (or absent) must
+    # not turn that into a refusal. Only a NAME is refused here.
+    if [ "$is_id" = 1 ]; then
+      SESSION="$name"
+      return 0
+    fi
     die "no session named '$name', and the lookup failed: ${out:-it said nothing at all}
          $ME --sessions lists what is on disk here, and --session ID opens one by id"
   fi
@@ -2092,6 +2103,13 @@ EOF
     fi
     die "${a_titles[0]} is archived (${a_ids[0]}), so it is not in the list. Nothing was opened.
          open it and put it back: cd $(printf '%q' "${a_wss[0]}") && $ME --session ${a_ids[0]}"
+  fi
+  # A NAME that answered nothing is refused. An ID that answered nothing is the caller's own id,
+  # which is what `--session s-<minted>` has always opened - a store with no row for it (a box
+  # whose store is elsewhere, a fresh id) must not turn an id into a refusal.
+  if [ "$n" -eq 0 ] && [ "$is_id" = 1 ]; then
+    SESSION="$name"
+    return 0
   fi
   [ "$n" -gt 0 ] || die "no session named '$name'"
   if [ "$n" -eq 1 ]; then
@@ -3207,7 +3225,9 @@ case "${1:-}" in
     # verb, not a prompt to run in the newest session.
     if [ $# -gt 0 ] && [[ "$1" =~ ^s-[0-9]+(#t[0-9]+)?$ ]]; then
       echo "letibot: --continue takes no argument; $1 is a session id, so this is --session $1" >&2
-      SESSION="$1"
+      # And then exactly as `--session ID` reads it: an id is the same id whichever verb names it,
+      # so it is resolved against the store and opens in the folder its daemon is in.
+      resolve_named "$1" || exit 1
       shift
     fi
     # A name, when it is the only argument left: resolved here, refused with candidates if not one.
@@ -3231,6 +3251,11 @@ case "${1:-}" in
         echo '         "letibot --sessions" lists what is on disk; plain "letibot" starts a new one.' >&2
         exit 1
       fi
+      # THE NEWEST ONE IS NOT ALWAYS THIS FOLDER'S: the scope is a path prefix, so from a folder
+      # of repositories it picks a session of one of them. The id it picked is an id like any
+      # other, and it opens where its daemon is - not in a daemon started for the folder that
+      # merely contains that one.
+      resolve_named "$SESSION" id || exit 1
     fi
     ;;
   --session | -s)

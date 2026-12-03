@@ -942,6 +942,20 @@ if "--find-session" in sys.argv:
         print("there\ts-twin-1\ttwin-a\t" + ws + "\t3h")
         print("there\ts-twin-2\ttwin-b\t" + ws + "\t5d")
         sys.exit(0)
+    # An ID is asked about its folder the way a name is. The row is exactly what
+    # `--find-session` prints for one: `there` with the session's own folder.
+    if name == "s-9001":
+        print("there\ts-9001\tcachetier\t" + open(far).read().strip() + "\t4h")
+        sys.exit(0)
+    # The same for a session nobody titled: the lookup names it by its ID, because a
+    # tab-separated EMPTY field cannot survive the launcher's read of these rows.
+    if name == "s-9002":
+        print("there\ts-9002\ts-9002\t" + open(far).read().strip() + "\t4h")
+        sys.exit(0)
+    # This folder's own session, by id: no question, and the daemon it starts is this folder's.
+    if name == "s-9003":
+        print("here\ts-9003")
+        sys.exit(0)
     # A store query that fails without a word: `letibot --continue NAME` once answered this
     # with an exit code and nothing else.
     if name == "silent-name":
@@ -1218,6 +1232,66 @@ PYTTY
   expect "on a terminal the list asks which" "$out" "Open which\? \[1-2"
   expect "  ...and the pick opens that session" "$(daemon_argv)" "--session s-twin-2( |\$)"
   stop_case "$T/farws"
+
+  # AN ID IS RESOLVED BY THE SAME LOOKUP A NAME IS, and that is what keeps the daemon on the
+  # SESSION's folder. The reported defect: `--continue s-<id>` from `~/Projects` started a daemon
+  # for `~/Projects`, which opened the session, found its writer row held by the folder's own
+  # daemon, and ended the head with "daemon shutting down". The stub answers a full id the way
+  # `--find-session` does for one: `there`, with the row's own folder.
+  mkdir -p "$T/hereid"
+  for verb in --continue --session; do
+    # A folder per verb: the previous case's daemon may still be on its way out.
+    d="$T/farid${verb#--}"
+    mkdir -p "$d"
+    printf '%s\n' "$d" > "$T/far-ws"
+    fresh
+    out="$(RUN_WS="$T/hereid" run_tty y "$verb" s-9001)"
+    expect "$verb s-<id> of another folder asks, naming it" "$out" \
+      "cachetier lives in .*farid[a-z]*\. Open it there\? \[Y/n\]"
+    expect "  ...yes starts THAT folder's daemon on the session" "$(daemon_argv)" \
+      "--workspace [^ ]*farid[a-z]* .*--session s-9001( |\$)"
+    refuse "  ...and never this folder's" "$(daemon_argv)" "--workspace [^ ]*hereid"
+    expect "  ...and says which folder it went to" "$out" \
+      "opening .* in .*farid[a-z]*"
+    expect "  ...and the head runs" "$out" "THE HEAD RAN"
+    stop_case "$d"
+  done
+
+  # A session nobody titled is offered by its ID: `Named::of` answers nothing for one, and an id
+  # names exactly one session however it is titled. The row the lookup prints carries the id as
+  # the title, since a tab-separated empty field cannot survive the read above.
+  mkdir -p "$T/fariduntitled"
+  printf '%s\n' "$T/fariduntitled" > "$T/far-ws"
+  fresh
+  out="$(RUN_WS="$T/hereid" run "$DEFAULT_ONLY" --session s-9002)"
+  rc=$?
+  expect "an untitled session of another folder is named by its id" "$out" \
+    "s-9002 lives in .*fariduntitled.*Nothing was opened"
+  expect "  ...with the command to run there" "$out" \
+    "cd [^ ]*fariduntitled && (leticode|letibot) --session s-9002"
+  if [ "$rc" -ne 0 ] && [ -z "$(daemon_argv)" ]; then echo "ok   ...exit non-zero, nothing started"; else
+    echo "FAIL ...exit non-zero, nothing started: exit $rc"
+    fails=$((fails + 1))
+  fi
+
+  # This folder's own session, by id: nothing is asked, and the daemon is this folder's.
+  fresh
+  out="$(RUN_WS="$T/hereid" run "$DEFAULT_ONLY" --session s-9003)"
+  expect "an id of THIS folder opens without a question" "$out" "THE HEAD RAN"
+  refuse "  ...and is not offered somewhere else" "$out" "Open it there\?"
+  expect "  ...on this folder's daemon" "$(daemon_argv)" \
+    "--workspace [^ ]*hereid .*--session s-9003( |\$)"
+  stop_case "$T/hereid"
+
+  # An id the store does not know is still an id: `--session s-<minted>` has always opened a
+  # session under the caller's own id, and a store row is not what makes an id mean something.
+  fresh
+  out="$(RUN_WS="$T/hereid" run "$DEFAULT_ONLY" --session s-1791394076177451000)"
+  expect "an id the store does not know is opened as it always was" "$(daemon_argv)" \
+    "--session s-1791394076177451000( |\$)"
+  refuse "  ...and nothing is asked about a folder" "$out" "Open it there\?"
+  refuse "  ...and no lookup failure is reported" "$out" "the lookup failed"
+  stop_case "$T/hereid"
 
   for d in "$T/plain" "$T/cont" "$T/new"; do stop_case "$d"; done
 else
