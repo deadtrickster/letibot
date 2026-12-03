@@ -1475,6 +1475,10 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(i, _)| hit.live.get(*i).copied().unwrap_or(true))
+            // A shadow's record is not a session anything opened: it has no tools, no turns and
+            // nothing to continue. Its facts reach a person on the header's shadow segment and
+            // through `/shadow`, which is where they were before this list showed it too.
+            .filter(|(_, s)| !crate::app::session::is_shadow_brief(s))
             .collect();
         // Capped before the rows are built: the feed's cost to a guest is its size. Whatever the
         // cap leaves out is COUNTED and said, because a list that stops at 250 and says nothing
@@ -1482,13 +1486,7 @@ impl App {
         let total = kept.len();
         let kept = letibot_plugin::pane::cap_session_rows(kept, |(_, s)| {
             (
-                s.live
-                    || s.status.running
-                    || s.status.heads > 0
-                    || s.session_id == self.session_id
-                    // The shadow of the session here is never capped away.
-                    || (crate::app::session::is_shadow_brief(s)
-                        && s.parent_session_id.as_deref() == Some(self.session_id.as_str())),
+                s.live || s.status.running || s.status.heads > 0 || s.session_id == self.session_id,
                 s.moved_ms,
             )
         });
@@ -1524,7 +1522,9 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(i, _)| hit.archived.get(*i).copied().unwrap_or(true))
+            // The same rule as the live rows above, so a shadow put away is not a row either.
             .map(|(_, s)| s)
+            .filter(|s| !crate::app::session::is_shadow_brief(s))
             .collect();
         let seen = asked_archived.len();
         // What the live list and the fork sources have not spent. Rows a person put away are all

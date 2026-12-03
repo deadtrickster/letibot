@@ -145,6 +145,90 @@ fn a_fresh_head_rebuilds_the_subagent_rows_and_the_count_from_the_session_list()
     assert!(screen.contains("state unknown"), "{screen}");
 }
 
+/// A session with a shadow and one child has ONE row in this pane: the child. A shadow is not a
+/// subagent - it has no tools, no turns and nothing to continue - but its row hangs off the session
+/// it watches by the same parent edge a `task` child's does, so the pane was listing it beside the
+/// real child and under `finished`. Its facts are on the header's shadow segment, where they were.
+#[test]
+fn a_sessions_shadow_is_not_one_of_its_subagents() {
+    let mut a = app();
+    let mut watched = brief("s-habr", "the habr article", false);
+    // The daemon's brief for the running shadow, which is what the header reads.
+    watched.shadow = Some(letibot_sessionlog::ShadowBrief {
+        session_id: "s-habr-shadow".into(),
+        jobs: vec!["turn_end on".into(), "during paused".into()],
+        model: "deepseek-flash".into(),
+        last_verdict: Some("turn_end: owed".into()),
+        ..Default::default()
+    });
+    // The shadow's own row: the store's two words and the parent edge.
+    let mut shadow = brief("s-habr-shadow", "shadow · turn_end on", false);
+    shadow.parent_session_id = Some("s-habr".into());
+    shadow.origin = letibot_sessionlog::SessionOrigin::Shadow;
+    shadow.role = letibot_sessionlog::SHADOW_SEAT.into();
+    // And a real child of the same session, whose seat the spawn chose.
+    let mut child = brief("s-sub-1", "read the repo", true);
+    child.parent_session_id = Some("s-habr".into());
+    child.role = "explore".into();
+    a.apply(hello(
+        "s-habr",
+        vec![watched, shadow, child],
+        Hub::new("s-habr").snapshot(),
+    ));
+
+    let ids: Vec<&str> = a.subagents.iter().map(|s| s.session_id.as_str()).collect();
+    assert_eq!(ids, vec!["s-sub-1"], "one child, and no shadow: {ids:?}");
+    a.key(Key::CtrlG);
+    let screen = a.screen(100, 24).join("\n");
+    assert!(screen.contains("read the repo"), "{screen}");
+    // The shadow's own title is what the row drew - the header's segment says `shadow: armed`,
+    // which is the one place it belongs.
+    assert!(
+        !screen.contains("turn_end on"),
+        "the shadow's row is in the subagents pane:\n{screen}"
+    );
+    // And the shadow is still said, where everything else about this session is said.
+    assert!(
+        screen.contains("shadow: armed"),
+        "the header's shadow segment is gone:\n{screen}"
+    );
+    let (marker, _) = a.shadow_marker().expect("the header's shadow segment");
+    assert_eq!(marker, "shadow: armed", "{marker}");
+}
+
+/// The same test on the other mark a review carries: a gatekeeper's run parented to this session is
+/// not one of its subagents either, whether it is known by its seat or by the brief its title was
+/// cut from - and a real child beside it is still drawn.
+#[test]
+fn a_gatekeeper_run_parented_here_is_not_a_subagent() {
+    let mut a = app();
+    let mut seated = brief("s-gk-0", "a review", false);
+    seated.parent_session_id = Some("s-habr".into());
+    seated.role = letibot_sessionlog::GATEKEEPER_SEAT.into();
+    // A row from before the seat was written: the title is the only mark it carries.
+    let mut titled = brief("s-gk-1", "You are the gatekeeper. a review", false);
+    titled.parent_session_id = Some("s-habr".into());
+    let mut child = brief("s-sub-1", "read the repo", true);
+    child.parent_session_id = Some("s-habr".into());
+    child.role = "coder".into();
+    a.apply(hello(
+        "s-habr",
+        vec![
+            brief("s-habr", "the habr article", false),
+            seated,
+            titled,
+            child,
+        ],
+        Hub::new("s-habr").snapshot(),
+    ));
+    let ids: Vec<&str> = a.subagents.iter().map(|s| s.session_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["s-sub-1"],
+        "no reviewer, and the child is kept: {ids:?}"
+    );
+}
+
 /// After a daemon restart the pane says how each child ended, from the store, and in words rather
 /// than markdown: the `Subagent` event lived in the parent's memory and went with the daemon,
 /// while the child's stored conversation still has a last row to answer with - or not.

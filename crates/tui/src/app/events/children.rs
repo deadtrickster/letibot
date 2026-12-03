@@ -27,8 +27,19 @@ impl App {
             } => {
                 // The merge queue's reviewer is not one of this session's subagents: the daemon
                 // starts it here so its approvals have a head to reach, but nobody here asked
-                // for it, so it stays out of the pane and the count.
-                if role == "gatekeeper" {
+                // for it, so it stays out of the pane and the count. The same test refuses the
+                // tree's shadow and the notes keeper - see `letibot_sessionlog::is_daemon_helper`,
+                // whose marks are what this builds out of the event: its id, its seat, and the
+                // brief its title was cut from. What the event does not carry is *not said*
+                // (its origin, its parent), and no arm of that test reads either.
+                let marks = letibot_sessionlog::GroupRow {
+                    id: &subagent_id,
+                    parent: None,
+                    origin: letibot_sessionlog::SessionOrigin::Operator,
+                    role: Some(role.as_str()).filter(|r| !r.is_empty()),
+                    title: &prompt,
+                };
+                if letibot_sessionlog::is_daemon_helper(&marks) {
                     self.subagents.retain(|s| s.session_id != subagent_id);
                     return Disposition::Filtered;
                 }

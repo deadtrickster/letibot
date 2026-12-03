@@ -349,10 +349,11 @@ fn the_gatekeeper_and_the_reviewers_are_under_the_projects_system_branch() {
     );
 }
 
-/// A shadow is drawn under `system/shadows`, and not as a child of the session it watches. Standing
-/// in the watched session opens the group, so the shadow is on the list without a fold.
+/// A shadow's record is not a session anything opened: it has no tools, no turns and nothing to
+/// continue, so it is not a row of this list. What it is doing is on the header's shadow segment
+/// (and `/shadow`), which is where it was before the list drew it too.
 #[test]
-fn a_shadow_is_drawn_under_the_projects_shadows_group() {
+fn a_shadow_is_not_a_row_of_the_session_list() {
     let mut shadow = child("s-habr-shadow", "shadow · turn_end on", "s-habr", LETIBOT);
     shadow.origin = SessionOrigin::Shadow;
     shadow.role = letibot_sessionlog::SHADOW_SEAT.into();
@@ -366,25 +367,20 @@ fn a_shadow_is_drawn_under_the_projects_shadows_group() {
     a.push_surface(Surface::Picker);
     assert_eq!(
         rows(&a),
-        vec![
-            "[letibot (2)]",
-            "the habr article",
-            "[system (1)]",
-            "[shadows (1)]",
-            "shadow · turn_end on",
-        ],
-        "the shadow of the session here is on the list"
+        vec!["[letibot (1)]", "the habr article"],
+        "one session: the conversation, and no shadow beside it"
     );
-    assert_eq!(depth_of(&a, "s-habr-shadow"), 3, "{:?}", rows(&a));
     let drawn = a.picker_layout(200, 40).0.join("\n");
-    assert!(drawn.contains("shadow of the habr article"), "{drawn}");
-    assert!(drawn.contains("turn_end on · not running"), "{drawn}");
+    assert!(
+        !drawn.contains("shadow") && !drawn.contains("turn_end on"),
+        "the shadow is a row of the list:\n{drawn}"
+    );
 }
 
-/// A running shadow's row says its jobs, model, breaker and last verdict, and the watched
-/// session's composer edge says the shadow is on.
+/// A running shadow's facts reach a person on the watched session's composer edge and nowhere else
+/// on this screen: the row that used to carry them is gone.
 #[test]
-fn a_running_shadow_lists_its_facts_and_the_watched_sessions_bar_says_so() {
+fn a_running_shadow_says_so_on_the_watched_sessions_bar() {
     let mut shadow = child("s-habr-shadow", "shadow · turn_end on", "s-habr", LETIBOT);
     shadow.origin = SessionOrigin::Shadow;
     shadow.role = letibot_sessionlog::SHADOW_SEAT.into();
@@ -408,14 +404,14 @@ fn a_running_shadow_lists_its_facts_and_the_watched_sessions_bar_says_so() {
     assert!(edge.contains("shadow: tripped"), "{edge}");
     a.push_surface(Surface::Picker);
     let drawn = a.picker_layout(200, 40).0.join("\n");
-    assert!(drawn.contains("shadow of the habr article"), "{drawn}");
     assert!(
-        drawn.contains(
-            "turn_end on, during paused · deepseek-flash · tripped · last turn_end: owed"
-        ),
-        "{drawn}"
+        !drawn.contains("shadow of the habr article"),
+        "the shadow has a row of its own again:\n{drawn}"
     );
-    assert_eq!(fold_of(&a, "s-habr-shadow"), None, "a leaf: {:?}", rows(&a));
+    assert!(
+        a.index_of("s-habr-shadow").is_some(),
+        "the row is still in the list the head was handed - it is the READER that refuses it"
+    );
 }
 
 /// A head whose watched session has a running shadow, as the daemon published it: the shadow's own
@@ -459,13 +455,14 @@ fn a_tripped_breakers_line_names_the_count_the_remedy_and_the_last_disagreement(
         edge.contains("the last: operator revoked the read of /build/letibot-r2"),
         "the reason: {edge}"
     );
-    // The shadow's own row reads the same sentence, so the list and the edge cannot disagree about
-    // why it stopped.
+    // The shadow is not a row of the list, so this sentence is the edge's alone - and it is the
+    // SAME sentence the edge composes (`ShadowBrief::breaker_why`), which is what keeps a person
+    // from reading two accounts of why it stopped.
     a.push_surface(Surface::Picker);
     let drawn = a.picker_layout(200, 40).0.join("\n");
     assert!(
-        drawn.contains("tripped after 2 disagreements · /shadow arm"),
-        "{drawn}"
+        !drawn.contains("tripped after 2 disagreements"),
+        "the shadow is a row of the session list again:\n{drawn}"
     );
 }
 

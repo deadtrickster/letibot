@@ -1746,6 +1746,22 @@ impl Bridge {
                 if row.archived_ms.is_some() || rows.iter().any(|r| r.id == row.id) {
                     continue;
                 }
+                // A hold is on a conversation. The tree's shadow of a session this seat started
+                // is parented to it and is nobody's to continue, so it is no more a hold than it
+                // is a subagent - see `letibot_sessionlog::is_daemon_helper`.
+                if letibot_sessionlog::origin::is_daemon_helper(&letibot_sessionlog::GroupRow {
+                    id: &row.id,
+                    parent: Some(&local),
+                    origin: row
+                        .origin
+                        .as_deref()
+                        .and_then(letibot_sessionlog::SessionOrigin::parse)
+                        .unwrap_or_default(),
+                    role: row.role.as_deref(),
+                    title: row.title.as_deref().unwrap_or(""),
+                }) {
+                    continue;
+                }
                 rows.push(letibot_tokencore::store::Started {
                     id: row.id,
                     workspace: row.workspace_root,

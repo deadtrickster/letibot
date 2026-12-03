@@ -245,6 +245,11 @@ impl App {
         out.insert(me.to_string());
         let parents = self.parent_index();
         for (i, s) in self.sessions.iter().enumerate() {
+            // This tree is the sessions a reader may be told about, and the harness's own agents
+            // are not among a session's descendants however their rows are parented.
+            if s.is_daemon_helper() {
+                continue;
+            }
             let mut at = i;
             for _ in 0..MAX_CHAIN {
                 if self.sessions[at].parent_session_id.as_deref() == Some(me) {
@@ -1164,9 +1169,10 @@ pub(crate) struct Project {
 
 /// One of the harness's own agents: the groups under a project's `system` branch. These are the marks this tree
 /// can read off a session row, and a row carrying none of them is drawn as the session it looks like.
-/// Whether a brief is a shadow's record, by origin or seat, as `letibot_sessionlog::is_shadow`.
+/// Whether a brief is a shadow's record, by origin or seat - the same marks
+/// `letibot_sessionlog::is_shadow` reads, so a head and the CLI cannot differ.
 pub(crate) fn is_shadow_brief(b: &SessionBrief) -> bool {
-    b.origin == SessionOrigin::Shadow || b.role == letibot_sessionlog::SHADOW_SEAT
+    letibot_sessionlog::is_shadow(&b.group_row())
 }
 
 /// A running shadow's facts as one line: jobs, model, breaker, last verdict. The breaker is

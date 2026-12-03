@@ -2502,6 +2502,21 @@ struct ForeignWeights {
     dialect: crate::dialect::Dialect,
 }
 
+/// Whether a store row with no `subagent_run` record is one of the harness's own agents rather than
+/// a child this session spawned. The tree's shadow hangs off the session it watches and gets no
+/// record - nobody spawned it - so `task_result` would list it as a child whose record was lost.
+/// The store read carries the id, the seat and the title, and no origin: no arm of
+/// [`letibot_sessionlog::is_daemon_helper`] reads one.
+pub(crate) fn is_a_daemon_helper(child: &letibot_tokencore::store::UnrecordedChild) -> bool {
+    letibot_sessionlog::is_daemon_helper(&letibot_sessionlog::GroupRow {
+        id: &child.id,
+        parent: None,
+        origin: letibot_sessionlog::SessionOrigin::Operator,
+        role: child.role.as_deref(),
+        title: child.title.as_deref().unwrap_or(""),
+    })
+}
+
 impl HarnessTaskRunner {
     /// A warning said on THIS session's hub, so a placement's own line reaches the reader looking
     /// at the session it is about and nowhere else. The daemon's list is the one held here; the
@@ -2764,6 +2779,9 @@ impl HarnessTaskRunner {
         store
             .with(|s| s.children_without_runs(&me).map_err(|e| e.to_string()))
             .unwrap_or_default()
+            .into_iter()
+            .filter(|c| !is_a_daemon_helper(c))
+            .collect()
     }
 
     /// [`Self::unrecorded_children`] for one handle - the same gatekeeper rule and the same store,
@@ -2779,6 +2797,7 @@ impl HarnessTaskRunner {
             .with(|s| s.child_without_run(&me, handle).map_err(|e| e.to_string()))
             .ok()
             .flatten()
+            .filter(|c| !is_a_daemon_helper(c))
     }
 
     /// Write a fresh child's row (`running`, owned by this daemon) and hand back the record its slot moves.

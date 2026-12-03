@@ -2821,3 +2821,48 @@ fn a_when_answer_about_the_children_moves_the_children_and_not_the_session() {
     assert_eq!(h.model_name(), "local", "still this session's own model");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `task_result`'s children come from two reads: the slots this session started, and the store's
+/// children of it that have no `subagent_run` record. Nobody spawned a shadow, so it has no record
+/// and hangs off the session it watches - it was listed as a child whose record was lost. It is one
+/// of the harness's own agents, which is the test the subagents pane refuses it by as well.
+#[test]
+fn a_store_child_with_no_record_is_listed_only_when_it_is_one() {
+    use letibot_tokencore::store::{NoRecord, UnrecordedChild};
+    let row = |id: &str, role: Option<&str>, title: &str| UnrecordedChild {
+        id: id.into(),
+        title: Some(title.into()),
+        role: role.map(str::to_string),
+        workspace_root: "/w".into(),
+        created_ms: 0,
+        why: NoRecord::Due,
+        last_item: None,
+    };
+    assert!(
+        crate::harness::children::is_a_daemon_helper(&row(
+            "s-habr-shadow",
+            Some(letibot_sessionlog::SHADOW_SEAT),
+            "shadow · turn_end on"
+        )),
+        "so `task_result` does not list it as a child whose record was lost"
+    );
+    // The seat is the mark the STORE always writes for a shadow (`shadow::record`'s
+    // `put_session`), and it is the only one this read can see: `UnrecordedChild` carries no
+    // origin, and the id's `-shadow` suffix is a name, not a mark.
+    assert!(
+        crate::harness::children::is_a_daemon_helper(&row(
+            "s-gk-0",
+            Some(letibot_sessionlog::GATEKEEPER_SEAT),
+            "a review"
+        )),
+        "nor a review started for this session"
+    );
+    // A real child of the same store read: whatever seat its spawn chose, and whatever brief it was
+    // handed, it is a child.
+    for role in [None, Some("explore"), Some("coder"), Some("reviewer")] {
+        assert!(
+            !crate::harness::children::is_a_daemon_helper(&row("s-sub-1", role, "read the repo")),
+            "{role:?} is a child's own seat"
+        );
+    }
+}

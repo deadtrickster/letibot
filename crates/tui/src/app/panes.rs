@@ -31,14 +31,10 @@ impl App {
         // while a switch is in flight. See [`App::subagent_parent`], which is the whole rule.
         let parent = self.subagent_parent().to_string();
         for b in &self.sessions {
-            if b.parent_session_id.as_deref() != Some(parent.as_str()) {
-                continue;
-            }
-            // The merge queue's reviewer, rebuilt from the list - which carries no role, so it is
-            // known by the brief its title was cut from. See `on_child_event`.
-            if b.title
-                .starts_with(letibot_sessionlog::GATEKEEPER_TITLE_PREFIX)
-            {
+            // A row here is a session this one SPAWNED. The parent edge alone is not that: the
+            // tree's shadow hangs off the session it watches, and a review hangs off the
+            // conversation it was started for, so `is_child_of` asks the store's own words too.
+            if !b.is_child_of(&parent) {
                 continue;
             }
             match known.iter().find(|k| k.session_id == b.session_id) {

@@ -973,6 +973,40 @@ mod tests {
         );
     }
 
+    /// A store's shadow row hangs off the conversation it watches, and it is not a conversation: the
+    /// listing names the session and nothing beside it. This is the CLI's half of the same rule the
+    /// head's list holds - see `crates/tui`'s `a_shadow_is_not_a_row_of_the_session_list`.
+    #[test]
+    fn a_shadows_record_is_not_a_conversation_in_the_listing() {
+        let dirs = Dirs::new();
+        let mut all = rows(&dirs.0[0], &dirs.0[1]);
+        let mut shadow = all
+            .iter()
+            .find(|s| s.id == "s-mine")
+            .expect("a row")
+            .clone();
+        shadow.id = "s-mine-shadow".into();
+        shadow.title = Some("shadow · turn_end on".into());
+        shadow.parent_session_id = Some("s-mine".into());
+        shadow.origin = Some(
+            letibot_sessionlog::SessionOrigin::Shadow
+                .as_str()
+                .to_string(),
+        );
+        shadow.role = Some(letibot_sessionlog::SHADOW_SEAT.into());
+        shadow.last_activity_ms = NOW - HOUR;
+        all.push(shadow);
+        let text = plain_text(&plain(&all, &dirs.0[0], 100, NOW, &Marks::default()));
+        assert!(
+            !text.contains("shadow"),
+            "the shadow's record is a row of the list:\n{text}"
+        );
+        assert!(
+            text.contains(&format!("{} (2)", dirs.0[0].display())),
+            "and the conversation it watches is the whole of this folder:\n{text}"
+        );
+    }
+
     /// The styles are what a reader scans by: the folder stood in is a different hue from the
     /// others, and the age of an old conversation is structure.
     #[test]

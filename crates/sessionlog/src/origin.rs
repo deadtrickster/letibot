@@ -211,6 +211,50 @@ pub fn is_shadow(row: &GroupRow<'_>) -> bool {
     row.origin == SessionOrigin::Shadow || row.role == Some(crate::SHADOW_SEAT)
 }
 
+/// Is this row one of the harness's own agents rather than anything a person or a session opened?
+/// A shadow's record, the review queue's session and its reviewers, the notes keeper.
+///
+/// Every one of them hangs off a parent edge, so a reader that asks *is this a child of mine?*
+/// takes them all unless it asks this first: that is what puts a shadow in a subagents pane and
+/// in a session list beside the conversation it watches. Every mark is a word the store holds, so
+/// a child whose seat is `explore` or `coder` is never one of these.
+pub fn is_daemon_helper(row: &GroupRow<'_>) -> bool {
+    is_shadow(row) || is_queue_work(row) || is_keeper(row)
+}
+
+/// The notes keeper's row: its title is the first line of its brief, as a reviewer's is.
+fn is_keeper(row: &GroupRow<'_>) -> bool {
+    row.title.starts_with(crate::NOTES_KEEPER_TITLE_PREFIX)
+}
+
+impl crate::registry::SessionBrief {
+    /// This row's own words, as the grouping rule reads them - so a reader with a brief asks the
+    /// same questions a reader with a store row does.
+    pub fn group_row(&self) -> GroupRow<'_> {
+        GroupRow {
+            id: &self.session_id,
+            parent: self.parent_session_id.as_deref(),
+            origin: self.origin,
+            role: Some(self.role.as_str()).filter(|r| !r.is_empty()),
+            title: &self.title,
+        }
+    }
+
+    /// One of the harness's own agents - a shadow, a review, the keeper. See [`is_daemon_helper`].
+    pub fn is_daemon_helper(&self) -> bool {
+        is_daemon_helper(&self.group_row())
+    }
+
+    /// A session `parent` spawned: the parent edge, and NOT one of the harness's own agents.
+    ///
+    /// The one test every children list reads - the subagents pane, `task_result`'s list, the
+    /// bridge's holds - so a shadow is nobody's child and a `task` child is somebody's, whatever
+    /// seat its spawn gave it.
+    pub fn is_child_of(&self, parent: &str) -> bool {
+        !self.is_daemon_helper() && self.parent_session_id.as_deref() == Some(parent)
+    }
+}
+
 /// Is this row one of the operator's own top-level sessions - the ones `--continue` reopens and
 /// a Sessions list shows? One test, so the launcher, the picker and the sidebar cannot differ.
 pub fn is_operator_top_level(row: &GroupRow<'_>) -> bool {
@@ -233,6 +277,7 @@ fn is_queue_work(row: &GroupRow<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::registry::SessionBrief;
 
     /// A row as the rule reads it, from the three facts most tests here need. The seat and the
     /// title are set by the tests that are about them - `seat` and `titled`.
@@ -419,6 +464,91 @@ mod tests {
             group_of(&rows(&all), &queue),
             SessionGroup::ReviewQueue,
             "the id convention is the fallback that keeps old rows out of *mine*"
+        );
+    }
+
+    /// A brief as a children reader sees it: only the words that decide what a row is.
+    fn brief(id: &str, parent: Option<&str>, origin: SessionOrigin, role: &str) -> SessionBrief {
+        SessionBrief {
+            session_id: id.into(),
+            title: String::new(),
+            created_ms: 0,
+            status: crate::SessionStatus::default(),
+            wiring: crate::SessionWiring::default(),
+            live: false,
+            stored_items: 0,
+            parent_session_id: parent.map(str::to_string),
+            context_tokens: None,
+            context_cached: None,
+            stored_end: None,
+            nags_paused: None,
+            waits_on_operator: 0,
+            pending: Vec::new(),
+            slug: String::new(),
+            origin,
+            moved_ms: 0,
+            role: role.into(),
+            shadow: None,
+            forked_from: None,
+        }
+    }
+
+    /// A session's children are the sessions it SPAWNED, and the harness's own agents hang off a
+    /// parent edge without being anybody's child. A shadow in a subagents pane, or a reviewer in a
+    /// session's list, is the defect this stops - and a `task` child with any seat is never one.
+    #[test]
+    fn a_child_is_what_a_session_spawned_and_never_one_of_the_harnesss_agents() {
+        let queue = crate::gatekeeper_session_for_key("0123456789ab");
+        let mine = "s-mine";
+        // A shadow's record: the store's two words, its parent being the session it watches.
+        let shadow = brief(
+            "s-mine-shadow",
+            Some(mine),
+            SessionOrigin::Shadow,
+            crate::SHADOW_SEAT,
+        );
+        assert!(
+            shadow.is_daemon_helper(),
+            "a shadow is a helper, not a session"
+        );
+        assert!(!shadow.is_child_of(mine), "and never this session's child");
+        // A seat with no origin on it - the row a store written before the column holds.
+        let seated_shadow = brief("s-x-shadow", Some(mine), SessionOrigin::Operator, "shadow");
+        assert!(!seated_shadow.is_child_of(mine), "the seat alone is enough");
+        // The review queue's own session, and a reviewer parented straight on a conversation.
+        let reviewer = brief("s-gk-0", Some(mine), SessionOrigin::Operator, "gatekeeper");
+        assert!(
+            !reviewer.is_child_of(mine),
+            "a reviewer is the queue's work"
+        );
+        let queue_session = brief(&queue, Some(mine), SessionOrigin::Queue, "");
+        assert!(
+            !queue_session.is_child_of(mine),
+            "and so is the queue's session"
+        );
+        // A reviewer whose row carries no seat: the brief its title was cut from is the mark.
+        let mut titled = brief("s-gk-1", Some(mine), SessionOrigin::Operator, "");
+        titled.title = format!(
+            "{} a subagent has finished work",
+            crate::GATEKEEPER_TITLE_PREFIX
+        );
+        assert!(
+            !titled.is_child_of(mine),
+            "the title is the mark a head has"
+        );
+        // A real child, whatever seat the spawn gave it.
+        for role in ["", "explore", "coder", "reviewer", "researcher"] {
+            let child = brief("s-child", Some(mine), SessionOrigin::Operator, role);
+            assert!(!child.is_daemon_helper(), "{role:?} is a child's own seat");
+            assert!(child.is_child_of(mine), "{role:?} is this session's child");
+        }
+        assert!(
+            !brief("s-child", Some("s-other"), SessionOrigin::Operator, "").is_child_of(mine),
+            "the edge is the parent's, not any parent's"
+        );
+        assert!(
+            !brief(mine, None, SessionOrigin::Operator, "").is_child_of(mine),
+            "a session is not its own child"
         );
     }
 

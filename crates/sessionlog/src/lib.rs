@@ -104,7 +104,7 @@ pub use hub::{
 pub use log::{LogBounds, SessionLog};
 pub use origin::{
     GroupRow, MCP_IDENTITY, SessionGroup, SessionOrigin, group_of, is_agent_identity,
-    is_operator_top_level, is_shadow,
+    is_daemon_helper, is_operator_top_level, is_shadow,
 };
 pub use prefill::PrefillWindow;
 pub use protocol::{
