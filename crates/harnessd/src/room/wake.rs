@@ -615,10 +615,9 @@ mod tests {
     #[test]
     fn a_row_the_room_carries_whole_is_never_cut_on_its_way_out() {
         use letibot_room::chat::{DM_ROOM, RECORD_INLINE};
-        assert!(
-            RECORD_INLINE <= CHAT_TEXT_MAX && RECORD_INLINE <= DM_TEXT_MAX,
-            "the room carries {RECORD_INLINE} bytes whole and a wake stops at {CHAT_TEXT_MAX}"
-        );
+        // A constant assertion, so the two bounds are checked where the constants live - at
+        // compile time, in every build, not only when this test runs.
+        const { assert!(RECORD_INLINE <= CHAT_TEXT_MAX && RECORD_INLINE <= DM_TEXT_MAX) };
         let at_bound = "x".repeat(RECORD_INLINE);
         assert!(!letibot_room::chat::is_record_post(&at_bound));
         for (room, to, names) in [
