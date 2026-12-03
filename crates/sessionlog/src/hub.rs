@@ -751,6 +751,10 @@ struct Inner {
     /// `None` once the series has its ending.
     retry_now: Option<SessionEvent>,
     closed: bool,
+    /// Why this hub closed, when the daemon that closed it has something to say beyond "shutting
+    /// down": a session it was started for and could not open is the case, and the reason is the
+    /// last thing a head on its way to that socket hears ([`Hub::close_saying`]).
+    closing_reason: Option<String>,
     /// Rung when this hub takes a command, so a reader can wait on its own session without a
     /// timer. See [`crate::registry`].
     bell: Option<Arc<crate::registry::Bell>>,
@@ -945,6 +949,7 @@ impl Hub {
                 filling_now: None,
                 retry_now: None,
                 closed: false,
+                closing_reason: None,
                 bell: None,
                 answers: None,
                 relays: HashMap::new(),
@@ -2079,6 +2084,13 @@ impl Hub {
         self.lock().closed
     }
 
+    /// What this hub said on the way out, when the daemon that closed it had something to say. The
+    /// last frame a seated head gets is a `Bye` carrying this, so a head that arrived for a session
+    /// this daemon could not open reads the reason and not merely that it went.
+    pub fn closing_reason(&self) -> Option<String> {
+        self.lock().closing_reason.clone()
+    }
+
     /// Whether a package started this session's tree - see [`Hub::submit`]'s permission rule.
     pub fn started_by_a_package(&self) -> bool {
         self.started_by_a_package
@@ -2826,6 +2838,14 @@ impl Hub {
     /// Shut the hub down. Every waiter wakes with [`Delivery::Closed`], and
     /// [`Hub::take_own_work`] returns [`OwnWork::Closed`].
     pub fn close(&self) {
+        self.close_within(CLOSE_SAVE_WAIT);
+    }
+
+    /// [`Hub::close`] with a sentence for the heads rather than the default goodbye. Said BEFORE the
+    /// close, so a head seated a moment later still reads it: a daemon's own start binds the socket
+    /// before it opens the session, so the head is there when that open is refused.
+    pub fn close_saying(&self, reason: impl Into<String>) {
+        self.lock().closing_reason = Some(reason.into());
         self.close_within(CLOSE_SAVE_WAIT);
     }
 

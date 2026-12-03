@@ -2857,9 +2857,13 @@ fn seat_in(
                             // Two very different things arrive here: the daemon is going away, or
                             // this head has left for another session. Only the first is a `Bye`.
                             if !switching.load(Ordering::SeqCst) {
-                                let _ = w.write(&ServerFrame::Bye {
-                                    reason: "daemon shutting down".into(),
-                                });
+                                // And the hub may have a reason of its own: a daemon that was
+                                // started for a session it could not open says which process holds
+                                // it, where, and how to open it there - not "shutting down".
+                                let reason = hub
+                                    .closing_reason()
+                                    .unwrap_or_else(|| "daemon shutting down".to_string());
+                                let _ = w.write(&ServerFrame::Bye { reason });
                             }
                             return;
                         }
