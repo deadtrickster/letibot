@@ -173,8 +173,11 @@ impl App {
         // `facts.run`'s `items.len()` spelling means the live work has no row yet (the pane's count,
         // not a run). Measured 2026-12-03: with a landed reply over 21 hidden thoughts, the marker was
         // GLUED to the last line the walk drew and sat at column 80 of a 160-column pane.
-        self.pane_speaks = !superseded && self.turn.as_ref().is_some_and(|t| !t.text.is_empty());
-        let run_at_the_foot = !self.pane_speaks
+        // A reply streaming, or a prompt this head sent that has no row yet: either is drawn after
+        // the landed rows, so a run at their end is work BEFORE it and the live work is not its.
+        let pane_text = !superseded && self.turn.as_ref().is_some_and(|t| !t.text.is_empty());
+        self.drawn_after_rows = pane_text || !self.pending_prompts.is_empty();
+        let run_at_the_foot = !self.drawn_after_rows
             && facts.run.is_some_and(|start| {
                 start < self.items.len()
                     && unseen_run_at(&self.runs_index(), live, start)
@@ -202,7 +205,7 @@ impl App {
         // Armed by a fact that arrives with CONTENT (a call proposed, a byte streamed, a row landed), so
         // the row it adds is never a row a quiet frame grew; `run_at_the_foot` outlives both the turn and
         // `superseded`, because a landed run of hidden rows owes its marker either way.
-        let work_is_drawn = (live.work() > 0 && !superseded) || self.pane_speaks;
+        let work_is_drawn = (live.work() > 0 && !superseded) || pane_text;
         self.marker_row = self.visibility.hides_the_working()
             && self.hist_ceiling.is_none()
             && self.items_below == 0
@@ -215,7 +218,7 @@ impl App {
         if let Some(start) = self.foot_run {
             let runs = self.runs_index();
             let open_run = run_open_at(&runs, live, self.payload_sel.as_deref(), start);
-            let still = (self.marker_row && !open_run && !self.pane_speaks)
+            let still = (self.marker_row && !open_run && !self.drawn_after_rows)
                 .then(|| unseen_run_at(&runs, live, start))
                 .flatten()
                 .is_some_and(|(s0, e0)| s0 == start && e0 == self.items.len());
@@ -254,7 +257,7 @@ impl App {
             self.reasoning,
         );
         let walk_carried_live = live.work() > 0
-            && !self.pane_speaks
+            && !self.drawn_after_rows
             && facts.run.is_some_and(|start| {
                 unseen_run_at(&runs, live, start).is_some_and(|(s0, e0)| {
                     s0 == start && run_carries_live(&self.items, &turn_rows, s0, e0)
@@ -296,7 +299,7 @@ impl App {
         // would be drawn twice, once over the rows and once under them.
         if let Some(start) = self.foot_run {
             let open_run = run_open_at(&runs, live, self.payload_sel.as_deref(), start);
-            let at_the_foot = self.marker_row && !open_run && !self.pane_speaks;
+            let at_the_foot = self.marker_row && !open_run && !self.drawn_after_rows;
             let still = at_the_foot
                 .then(|| unseen_run_at(&runs, live, start))
                 .flatten()
@@ -1224,7 +1227,7 @@ impl App {
                         // See the backward walk's note: the run holding the turn's
                         // NEWEST row, which is the one the in-flight work continues.
                         let live_here = newest_run == Some(start)
-                            && !self.pane_speaks
+                            && !self.drawn_after_rows
                             && run_carries_live(items, turn_rows, start, end);
                         let marker = hidden_run_marker(
                             items,
@@ -1251,8 +1254,8 @@ impl App {
                         // row above it - the operator's `[ ]` block lifted by a tool call. The row is the
                         // frame's for a run of hidden ROWS too, with no reply streaming.
                         let at_the_foot = self.marker_row
-                            // A reply streaming in the pane came AFTER this run, so it is drawn above it.
-                            && !self.pane_speaks
+                            // A reply or prompt drawn after the rows came AFTER this run, so it is drawn above it.
+                            && !self.drawn_after_rows
                             // An OPEN run's marker is the header of the rows it lifted, and it is drawn
                             // in place: the frame's air would put the counts UNDER the rows they open.
                             && !open_run

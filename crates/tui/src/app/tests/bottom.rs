@@ -1846,3 +1846,40 @@ fn a_landed_runs_count_stays_above_the_reply_that_streams_after_it() {
         row_with(screen, "The ledger says").unwrap_or_else(|| panic!("{}", screen.join("\n")));
     assert!(marker < prose, "{}", screen.join("\n"));
 }
+
+/// The operator's next prompt, sent from this head: the last turn ended on hidden work, and until the
+/// reply started the new turn's thinking advanced the OLD turn's count above the prompt, then moved
+/// into a count under it.
+#[test]
+fn a_new_turns_thinking_is_not_counted_above_its_prompt() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    bare_round(&mut r, 1, "read");
+    r.apply("the turn ends", testing::turn_ended("t1"));
+    typed(&mut r.app, "now the second question");
+    let _ = r.app.key(Key::Enter);
+    r.apply("the next turn starts", testing::turn_started("t2"));
+    let thinks = r.apply("it thinks", testing::reasoning("t2", "one\ntwo\nthree"));
+    let check = |screen: &[String]| {
+        let prompt = row_with(screen, "now the second question")
+            .unwrap_or_else(|| panic!("no prompt:\n{}", screen.join("\n")));
+        let old = row_with(screen, "1 tool call")
+            .unwrap_or_else(|| panic!("no old count:\n{}", screen.join("\n")));
+        assert!(
+            old < prompt && !screen[old].contains("thinking"),
+            "the new turn's thinking is counted in the old turn's block:\n{}",
+            screen.join("\n")
+        );
+    };
+    check(&r.frames[thinks].screen);
+    r.apply("the prompt is announced", testing::appended("u2", "user"));
+    let f = r.apply("it thinks more", testing::reasoning("t2", "\nfour"));
+    check(&r.frames[f].screen);
+    r.apply(
+        "the prompt lands",
+        testing::content("u2", "now the second question"),
+    );
+    let f = r.apply("it thinks again", testing::reasoning("t2", "\nfive"));
+    check(&r.frames[f].screen);
+}
