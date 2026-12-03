@@ -6,7 +6,7 @@ use super::*;
 /// One chord under test: its label and the two keys (forward, back) it stands for.
 type Chord<'a> = (&'a str, Box<dyn Fn() -> Key>, Box<dyn Fn() -> Key>);
 
-/// The shape of `a_run_of_hidden_rows_draws_one_line_that_continues_the_sentence`: prose ending in
+/// The shape of `a_run_of_hidden_rows_draws_one_line_under_the_sentence`: prose ending in
 /// a colon, one reasoning row, four tool results - at the conversation rung, one marker.
 fn a_run() -> App {
     a_run_of(

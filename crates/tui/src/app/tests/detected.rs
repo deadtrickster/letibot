@@ -15,8 +15,8 @@ fn git(root: &std::path::Path, args: &[&str]) {
 }
 
 /// The operator's own shape, end to end. A `python3` heredoc rewrites `X.md`; the tool
-/// detects it; the head draws the two sides; and the note beside them still says the change
-/// was detected after the command rather than made by `edit`.
+/// detects it; the head draws the two sides in the row that lands; and the note beside them still
+/// says the change was detected after the command rather than made by `edit`.
 #[test]
 fn a_python_edit_detected_after_a_command_draws_its_diff() {
     let Some(_) = letibot_tokencore::apparatus::present(
@@ -95,13 +95,23 @@ fn a_python_edit_detected_after_a_command_draws_its_diff() {
     )));
     a.apply(ServerFrame::Event(env_at(3, 2_000, lifted)));
 
-    // The card carries the change before the row's body lands, drawn as an edit card draws its
-    // own: a change that appeared only at the hand-over would be a long command finishing with
-    // nothing to read.
+    // The live card is ONE row - the call's own header, naming the command - and it draws no body
+    // of its own: a card that grew when the call finished and shrank when its row replaced it moved
+    // every line above it twice per call, which is the rule `ui::transcript::live::card_head` states
+    // and `bottom`'s instrument measures on every frame. The change itself arrives with the ROW, and
+    // the assertions below are what say so.
     let live = a.screen(120, 40).join("\n");
+    let card = live
+        .lines()
+        .find(|l| l.contains("python3"))
+        .unwrap_or_else(|| panic!("the live card is not on the screen:\n{live}"));
     assert!(
-        live.contains("X.md") && live.contains("+ three"),
-        "the live card, before the row's body lands:\n{live}"
+        card.contains("Ran"),
+        "the live card is not the call's own row: {card:?}"
+    );
+    assert!(
+        !live.contains("+ three"),
+        "the live card drew a body of its own, which belongs to the row:\n{live}"
     );
 
     a.apply(ServerFrame::Event(env_at(

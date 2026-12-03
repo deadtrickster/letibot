@@ -2839,8 +2839,10 @@ fn a_settled_call_is_one_row_when_the_round_does_not_start_at_row_zero() {
         },
     )));
     let after = a.screen(120, 40).join("\n");
+    // The call's own rows, not the file's name: the markdown card a `Read` of a `.md` draws above its
+    // payload names the file a second time (`¶ TODO.md · 1 line`), and that is the document's header.
     assert_eq!(
-        after.matches("TODO.md").count(),
+        after.lines().filter(|l| l.contains("Read TODO.md")).count(),
         1,
         "the proposal does not stay beside its own answer:\n{after}"
     );
@@ -2915,7 +2917,13 @@ fn a_message_sent_mid_round_does_not_orphan_the_rounds_results() {
         !after.contains("no result"),
         "the result after the operator's message still answers the call:\n{after}"
     );
-    assert_eq!(after.matches("TODO.md").count(), 1, "{after}");
+    // The call's own rows, not the file's name: the markdown card a `Read` of a `.md` draws above its
+    // payload names the file a second time (`¶ TODO.md · 1 line`), and that is the document's header.
+    assert_eq!(
+        after.lines().filter(|l| l.contains("Read TODO.md")).count(),
+        1,
+        "{after}"
+    );
 }
 
 /// One turn with all four of its levels on the screen: what answers a flat wall of cards is a step, not
@@ -3155,10 +3163,11 @@ fn two_renders_of_one_state_are_the_same_frame() {
 // reader learn the list by changing it, and four names on one card say what each one means. The card
 // and its tests are `ui::panes::picker`'s.
 
-/// A run of hidden rows is one line and it continues the sentence: prose that ends in a colon pointed at
-/// work that was not there, so a contiguous run collapses to the counts drawn at the prose's column.
+/// A run of hidden rows is one line, drawn under the sentence that pointed at it: prose that ends in a
+/// colon pointed at work that was not there, so a contiguous run collapses to the counts - in a row of
+/// their own, at the prose's column, never glued into the sentence's last line.
 #[test]
-fn a_run_of_hidden_rows_draws_one_line_that_continues_the_sentence() {
+fn a_run_of_hidden_rows_draws_one_line_under_the_sentence() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -3282,20 +3291,29 @@ fn a_run_of_hidden_rows_draws_one_line_that_continues_the_sentence() {
         );
     }
 
-    // It is punctuation inside the sentence, not a row underneath: the marker sits on the prose's own
-    // line, after the colon.
-    let line = quiet
-        .lines()
-        .find(|l| l.contains("here is what I am about to do:"))
+    // It is a row of its own, under the air the prose ends with: the colon points at the work, and
+    // the counts stand where the working would have begun rather than in the sentence's last column.
+    let lines: Vec<&str> = quiet.lines().collect();
+    let prose = lines
+        .iter()
+        .position(|l| l.contains("here is what I am about to do:"))
         .expect("the prose is on the screen");
     assert!(
-        line.contains("[4 tool calls, 3 thinking lines]"),
-        "the marker is not on the line the colon points at: {line:?}"
+        !lines[prose].contains("[4 tool calls"),
+        "the marker is glued to the line the colon points at: {:?}",
+        lines[prose]
     );
     assert!(
-        line.trim_end()
-            .ends_with("[4 tool calls, 3 thinking lines]"),
-        "the counts come last on the sentence they continue: {line:?}"
+        lines[prose + 1].trim().is_empty(),
+        "the reply's air is not the row under the prose: {:?}",
+        &lines[prose..(prose + 3).min(lines.len())]
+    );
+    assert!(
+        lines[prose + 2]
+            .trim_start()
+            .starts_with("[4 tool calls, 3 thinking lines]"),
+        "the counts do not open their own row under the air: {:?}",
+        &lines[prose..(prose + 3).min(lines.len())]
     );
 }
 
@@ -5474,10 +5492,12 @@ fn the_counts_after_the_operators_own_message_stand_on_their_own_line() {
     );
 }
 
-/// And the model's own sentence still takes them glued - the other half of the rule,
-/// asserted beside it so the two cannot drift apart.
+/// And the model's own sentence does not take them either: the counts stand in a row of their OWN,
+/// under the air the reply ends with. Asserted beside the operator's-message case so the two cannot
+/// drift apart - the rule is the foot's shape (`last drawn row`, `air`, `counts`, `margin`), and it
+/// does not depend on whose row is above them.
 #[test]
-fn the_counts_after_the_models_own_sentence_are_glued_to_it() {
+fn the_counts_after_the_models_own_sentence_stand_under_their_air() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -5510,21 +5530,43 @@ fn the_counts_after_the_models_own_sentence_are_glued_to_it() {
     a_result_row(&mut a, 3, "s.1", "one");
     a.visibility = Visibility::of(Profile::CONVERSATION);
     a.invalidate_history();
-    let screen = a.screen(120, 30).join("\n");
-    let line = screen
-        .lines()
-        .find(|l| l.contains("first the helpers:"))
+    let screen: Vec<String> = a.screen(120, 30);
+    let lines: Vec<&str> = screen.iter().map(String::as_str).collect();
+    let prose = lines
+        .iter()
+        .position(|l| l.contains("first the helpers:"))
         .expect("the prose is on the screen");
     assert!(
-        line.trim_end().ends_with("helpers: [1 tool call]"),
-        "the model's sentence did not take the counts: {line:?}"
+        !lines[prose].contains("[1 tool call]"),
+        "the counts are glued to the model's own sentence: {:?}",
+        lines[prose]
+    );
+    assert!(
+        lines[prose + 1].trim().is_empty(),
+        "the reply's air is not the row under its prose: {:?}",
+        &lines[prose..(prose + 3).min(lines.len())]
+    );
+    let counts = prose + 2;
+    assert!(
+        lines[counts].trim_start().starts_with("[1 tool call]"),
+        "the counts are not the first thing on their own row: {:?}",
+        &lines[prose..(prose + 3).min(lines.len())]
+    );
+    // And their row starts at the prose's own left edge, which is what the row is for.
+    let indent = |l: &str| l.chars().position(|c| !c.is_whitespace());
+    assert_eq!(
+        indent(lines[counts]),
+        indent(lines[prose]),
+        "the counts do not stand at the prose's own indent: {:?}",
+        &lines[prose..(prose + 3).min(lines.len())]
     );
 }
 
-/// A sentence that fills its line still carries the counts: the join was refused for want of room whenever the
-/// prose's last line ran to the frame's edge, so the same transcript read two ways depending on the width.
+/// A sentence that fills its line read two ways once, because the join was refused for want of room
+/// whenever the prose's last line ran to the frame's edge. The counts now stand on a row of their own
+/// at every width, which is the one thing this test can no longer get wrong.
 #[test]
-fn the_counts_land_on_a_sentence_that_fills_its_line() {
+fn the_counts_stand_on_their_own_row_whatever_the_sentence() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -5591,21 +5633,25 @@ fn the_counts_land_on_a_sentence_that_fills_its_line() {
             1,
             "no marker at all at {width} columns:\n{screen}"
         );
-        let _at = screen
-            .lines()
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = lines
+            .iter()
             .position(|l| l.contains("[3 tool calls]"))
             .unwrap_or_else(|| panic!("the counts are missing at {width} columns:\n{screen}"));
-        // The marker is glued to the sentence when its last line has room and stands on its own when it has none: a
-        // last line with no room left is the case both heads had to decide.
-        let on_the_sentence = screen.lines().any(|l| l.contains(": [3 tool calls]"));
-        let sentence_full = screen.lines().any(|l| {
-            l.trim_end().ends_with(':')
-                && visible_width(l) + 1 + visible_width("[3 tool calls]") > width
-        });
+        // They stand on a row of their OWN, under the air the reply ends with - at every width,
+        // because nothing joins them to the sentence any more. A sentence that fills its line is
+        // this test's premise, so a row of their own is the answer at all three.
         assert!(
-            on_the_sentence || sentence_full,
-            "the counts are neither on the sentence that points at them nor on their own line \
-                 because that sentence filled the frame, at {width} columns:\n{screen}"
+            !lines.iter().any(|l| l.contains(": [3 tool calls]")),
+            "the counts are glued to the sentence that points at them, at {width} columns:\n{screen}"
+        );
+        assert!(
+            at > 0 && lines[at - 1].trim().is_empty(),
+            "the reply's air is not the row above the counts, at {width} columns:\n{screen}"
+        );
+        assert!(
+            lines[at].trim_start().starts_with("[3 tool calls]"),
+            "the counts are not the first thing on their own row, at {width} columns:\n{screen}"
         );
     }
 }

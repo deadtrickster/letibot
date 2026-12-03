@@ -944,11 +944,23 @@ fn the_counts_are_plain_and_the_seam_is_faint_body() {
     a.visibility = Visibility::of(Profile::CONVERSATION);
     a.invalidate_history();
     let screen = a.screen(120, 30).join("\n");
-    // Glued to the model's sentence: the counts in the sentence's own register, and
-    // only the seam in the faint one.
+    // On a row of its own, under the reply's air: the counts are in the sentence's own register (the
+    // plain one) and only the seam is in the faint one - the placement is the foot's, not a glue into
+    // the sentence's last column (`the_counts_after_the_models_own_sentence_stand_under_their_air`).
+    let lines: Vec<&str> = screen.lines().collect();
+    let prose = lines
+        .iter()
+        .position(|l| l.contains("first the helpers:"))
+        .expect("the prose is on the screen");
     assert!(
-        screen.contains("first the helpers: [1 tool call]"),
-        "the counts are not plain, or are not glued to the sentence: {screen:?}"
+        lines[prose + 1].trim().is_empty(),
+        "the reply's air is not the row under its prose: {:?}",
+        &lines[prose..(prose + 3).min(lines.len())]
+    );
+    assert!(
+        lines[prose + 2].trim_start().starts_with("[1 tool call]"),
+        "the counts are not on a row of their own under the air: {:?}",
+        &lines[prose..(prose + 3).min(lines.len())]
     );
     // And the negation, so a future decision to dim the counts fails here rather than
     // passing on a substring: the faint code must not open the marker.
