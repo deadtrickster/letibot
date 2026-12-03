@@ -161,15 +161,6 @@ impl App {
             .as_ref()
             .map(|t| t.turn_rows.iter().cloned().collect())
             .unwrap_or_default();
-        // The last frame's join is taken back before the walk, and ONLY while there is live work to re-join:
-        // after hand-over the counts are 0 and the line IS the folded run's marker. Matched by the whole joined
-        // line, because a suffix match can hit an earlier row with the same marker.
-        if let Some((original, joined)) = self.live_join.take()
-            && live.work() > 0
-            && let Some(at) = self.hist_lines.iter().rposition(|l| *l == joined)
-        {
-            self.hist_lines[at] = original;
-        }
         // Last frame's foot marker is last frame's: the walk below finds this frame's, and the pane's
         // count is added after it.
         self.foot_marker = None;
@@ -185,18 +176,26 @@ impl App {
                     .is_some_and(|(s0, end)| s0 == start && end == self.items.len())
         });
         // Does this frame keep a ROW for the run marker - the air the reply ends with? The rung that
-        // hides the working, a reader on the tail, and something for the marker to say: a reply
-        // streaming into the pane (whose trailing air IS that row), work in flight with no row yet
-        // (the pane's count), or a run of hidden rows at the foot. ONE answer, read by the walk
+        // hides the working, a reader on the tail, and something for the marker to stand for: a reply
+        // streaming into the pane (whose trailing air IS that row), work in flight with no row yet (the
+        // pane's own count), or a run of hidden rows at the foot. ONE answer, read by the walk
         // (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot. In every
-        // one of those states the row is the frame's whether or not a marker is drawn, which is what
-        // makes the marker's appearance, its count changing and its going cost nothing - and what
-        // keeps it at the LEFT EDGE of that row instead of glued to the last line above it.
+        // one of those states the row is the frame's whether or not a marker is drawn in it, which is
+        // what keeps the counts at the LEFT EDGE of that row instead of glued to the last line above it.
+        //
+        // AND IT COSTS ONE LINE, which is the price of that column and cannot be avoided. At the foot
+        // the transcript is `prose line` + `margin` (two rows) while the counts are GLUED into the prose
+        // - the operator's defect - and `prose line` + `marker row` + `margin` (three) once they are not.
+        // Measured, 2026-12-03: the reviewer's smaller shape (the marker written into the frame's own
+        // `gap` with no reservation) loses the row the margin needs - `the_run_markers_row_stays_at_the_
+        // foot_through_the_whole_turn` reports the counts at `status - 1`, and the replay reads the gap as
+        // a line the pane gained (`Mark::pane`) - so the row is reserved for the marker's own cause and
+        // its cost is stated out loud in `a_count_with_no_line_under_it_takes_the_frames_own_row_at_its_
+        // left_edge` rather than hidden.
         //
         // Armed by a fact that arrives with CONTENT (a call proposed, a byte streamed, a row landed), so
-        // the row it adds is never a row a quiet frame grew. `run_at_the_foot` outlives both the turn
-        // and `superseded`: a landed run of hidden rows owes its marker either way, and a frame that
-        // dropped the row on the frame its last row landed would cost the conversation a line for it.
+        // the row it adds is never a row a quiet frame grew; `run_at_the_foot` outlives both the turn and
+        // `superseded`, because a landed run of hidden rows owes its marker either way.
         let work_is_drawn = !superseded
             && (live.work() > 0 || self.turn.as_ref().is_some_and(|t| !t.text.is_empty()));
         self.marker_row = self.visibility.hides_the_working()
@@ -250,54 +249,14 @@ impl App {
                     .unwrap_or_default(),
             );
         }
-        // A window that stops short of the session draws nothing of its tail: the live pane and queued echo belong to the
-        // newest rows and would claim the working is where it is not. See `below`, counted after the trims. Nor when the
-        // walk already carried the counts: two paths drawing one marker need one guard between them.
-        let live_joins = live.work() > 0
-            && !superseded
-            && !walk_carried_live
-            // The marker belongs to the newest row, which a window that stops short of the session
-            // is not drawing: joining it here would put the counts on a row from long ago.
-            && self.hist_ceiling.is_none()
-            && self.items_below == 0
-            && self.visibility.hides_the_working()
-            // And not over a frame that keeps a row for the marker (`App::marker_row`): one marker,
-            // one row - a join here would put a second copy of the counts inside a prose line while
-            // the reserved row stood empty.
-            && !self.marker_row
-            && self
-                .spans
-                .last()
-                .and_then(|sp| self.items.get(sp.row))
-                .is_some_and(|it| {
-                    matches!(
-                        it.item.as_ref(),
-                        Some(letibot_transcript::TranscriptItem::Assistant { text, .. })
-                            if !text.trim().is_empty()
-                    )
-                });
-        if live_joins {
-            let painted = Marker::new(
-                live.calls,
-                live.think_lines,
-                // No events: this marker stands for work with no row yet, and an event is
-                // a row the rung DID hide. See [`COUNT_RUNGS`].
-                0,
-                true,
-                marker_carries_live(live),
-                marker_room(self.cfg.width),
-            )
-            .painted(&self.cfg);
-            if let Some(at) = self.hist_lines.iter().rposition(|l| !l.trim().is_empty()) {
-                let original = self.hist_lines[at].trim_end().to_string();
-                let joined = format!("{original} {painted}");
-                if visible_width(&joined) <= self.cfg.width {
-                    self.hist_lines[at] = joined.clone();
-                    // Remembered, so the next frame restores the line before deciding again.
-                    self.live_join = Some((original, joined));
-                }
-            }
-        }
+        // The live pane's count is NOT joined onto the last line the transcript drew. That door
+        // (`live_joins`, and the `live_join` undo that went with it) glued the counts onto the end of
+        // whatever the last speech row said - measured 2026-12-03, `[1 tool call, 1 thinking line]` at
+        // column 80 of a 160-column pane, the operator's *floating in the middle of the screen* - and
+        // it is not needed: the frame always keeps its own one-line air under the history, and
+        // `count_at_the_foot` lands the count there, at that blank's LEFT EDGE, for no line at all (the
+        // blank is in the buffer in both states). ONE door for one marker, and it writes a row the frame
+        // already had.
 
         // The walk's foot marker, repainted from the run it stands for. The walk does not draw it as a
         // line (`foot_run`, above), and it cannot be remembered as a painted string either: the walk is
@@ -347,11 +306,11 @@ impl App {
 
         // The frame owes a run marker at its foot when no run of rows has carried the work in
         // flight: the pane's own count. One row, one door - the walk's marker (`foot_marker`, set
-        // above) or this one - and `window::body_window` draws whichever the frame has.
+        // above) or this one - and `window::body_window` draws whichever the frame has, in the frame's
+        // own air under the history (`count_at_the_foot`).
         let pane_foot = !superseded
             && self.visibility.hides_the_working()
             && live.work() > 0
-            && !live_joins
             && !walk_carried_live
             && self.hist_ceiling.is_none()
             && self.items_below == 0;

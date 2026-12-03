@@ -1127,10 +1127,6 @@ pub struct App {
     /// The repo card's rows, read once together when it opens, so a card left open is not a
     /// reading on every frame (the loop never waits for git; see `refresh_git`).
     pub(crate) repo_rows: Vec<(String, String)>,
-    /// The live marker's join, as the pair that lets it be undone: the line's text before the
-    /// marker was glued, and the line with it. The marker is appended to a line in `hist_lines`, and a
-    /// cached row a derived overlay mutates cannot be recomputed. `None` while nothing is joined.
-    pub(crate) live_join: Option<(String, String)>,
     /// Everything the marker draws about now, as one value, and the cache key for the row it is
     /// painted into. [`hidden_run_marker`] reads this value and has no other door to now, so a fact
     /// the marker draws is a fact the key holds and the row cannot go stale behind it.
@@ -1782,7 +1778,6 @@ impl App {
             gh_read: (String::new(), 0),
             git_pinned: None,
             repo_rows: Vec::new(),
-            live_join: None,
             marker_facts: MarkerFacts::default(),
             foot_marker: None,
             foot_run: None,

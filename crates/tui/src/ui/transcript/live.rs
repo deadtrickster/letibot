@@ -248,9 +248,12 @@ pub(crate) fn count_at_the_foot(
         *last = painted;
         return;
     }
-    // And the frame's own air, under the history - a row the frame keeps for this marker in both
-    // states, which is where a walk's run at the foot has to land.
-    if let Some(i) = last.filter(|_| own_row)
+    // And the frame's own air, under the history: the one-line blank the frame keeps between the
+    // history and the pane, which is in its buffer whether or not anything was reserved for the marker
+    // (`the frame always pushes it`), and which is where a marker with no row of its own lands - at the
+    // blank row's LEFT EDGE, which is the left edge of the prose. Unconditional: the base took it too,
+    // and gating it on the reservation is what made a prose-less round's first call cost a line.
+    if let Some(i) = last
         && let Seg::Borrowed(air) = &segs[i]
         && air.last().is_some_and(|l| l.trim().is_empty())
     {

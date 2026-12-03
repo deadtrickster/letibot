@@ -592,61 +592,78 @@ fn the_tool_rows_card_opens_and_settles_without_costing_a_line() {
     }
 }
 
-/// The run's count in a round with no reply at all: on the rung that hides the head's own rows
-/// there is no reply and no card, so the count has nothing above it to continue. It takes the row
-/// the frame keeps for it (`App::marker_row`) - the row above the margin - and starts at the LEFT
-/// EDGE of it, which is the conversation's own left edge.
+/// The run's count in a round with nothing to hug: on the rung that hides the head's own rows there
+/// is no reply and no card, so the count has nothing above it to continue.
 ///
-/// It used to be GLUED to the last line of the conversation above it, and that is the operator's
-/// defect of 2026-12-03: on a wide pane the counts sat wherever that line ended - two thirds
-/// across, floating in the middle of the screen - and they moved again the moment a line above
-/// re-wrapped. The frame keeps the row instead, so the count appearing, growing and going costs the
-/// conversation nothing above it: `hist` does not move, and no landed row moves.
+/// THE COST IS ONE LINE, and this renames the base's `..._hugs_the_line_above_and_costs_nothing`
+/// because that zero was not free: the base reached it by GLUING the counts onto the end of the last
+/// speech line - wherever that line happened to stop, which is the operator's `[21 thinking lines]`
+/// two thirds across a wide pane. A count on a row of its OWN needs that row. At the foot the
+/// transcript is two rows while the counts are glued into the prose, its last line and the margin,
+/// and three once they are not: that same last line, then the counts' row, then the margin. So
+/// `body` grows by exactly one when the first call arrives - and everything ABOVE it stays where it
+/// was (`hist` is untouched and no landed row moves), which is the invariant that still has to hold:
+/// the counts' own appearance is what the line is.
+///
+/// The reviewer of the first cut read the missing equality as a measurement deleted. It is not: it
+/// is the one number the fix changes, so it is asserted positively here, and the review's cheaper
+/// shape was measured and does not hold (see `App::marker_row`'s note).
 #[test]
-fn a_count_with_no_line_under_it_takes_the_frames_own_row_at_its_left_edge() {
+fn a_count_with_no_line_under_it_takes_the_frames_own_row_and_costs_it_one_line() {
     let mut a = conversation();
     a.visibility = Visibility::of(Profile::CONVERSATION);
     let mut r = Replay::new(a);
     r.apply("the turn starts", testing::turn_started("t1"));
-    // The quiet frame's own numbers, read before anything is applied to it.
-    let quiet_hist = r.at(r.frames.len() - 1).hist;
-    let quiet_spans = r.at(r.frames.len() - 1).spans.clone();
+    let quiet = r.frames.len() - 1;
     r.apply(
         "c1 proposed",
         testing::proposed_on("t1", "c1", "read", "/etc/hosts"),
     );
     let marked = &r.frames[r.frames.len() - 1];
-    // One row of its own, at the conversation's left edge - the same column its own prose is set at
-    // (two here: the body's gutter), and its bracket is the first thing on that row.
-    let counts_at = the_markers_own_row(&marked.screen, "1 tool call", "the count");
-    // Nothing the conversation had drawn moved: every landed row keeps its lines and its place in
-    // the buffer, and the history grew no line. (A FULL pane scrolls as a row arrives below it, so
-    // the glass rows above are not the measure - the rows' own places are.)
+    assert!(
+        marked.screen.iter().any(|row| row.contains("1 tool call")),
+        "the count is not drawn at all:\n{}",
+        marked.screen.join("\n")
+    );
+    assert_eq!(
+        marked.mark.body,
+        r.at(quiet).body + 1,
+        "the count did not cost the frame the one row it is drawn on:\n{}",
+        marked.screen.join("\n")
+    );
+    assert_eq!(
+        marked.mark.hist,
+        r.at(quiet).hist,
+        "the count added a line to the history:\n{}",
+        marked.screen.join("\n")
+    );
+    // Nothing above the counts moved, and they are the conversation's last line - the row above the
+    // margin - starting at that row's own left edge, the column the prose above it is set at.
     assert_eq!(
         marked.mark.spans,
-        quiet_spans,
+        r.at(quiet).spans,
         "the count moved a landed row:\n{}",
         marked.screen.join("\n")
     );
+    let counts_at = the_markers_own_row(&marked.screen, "1 tool call", "the count");
     assert_eq!(
         foot_row(&marked.screen),
         Some(counts_at),
         "the count is not the conversation's last line:\n{}",
         marked.screen.join("\n")
     );
+    let status = status_row(&marked.screen).expect("a composer");
     assert_eq!(
-        marked.mark.hist,
-        quiet_hist,
-        "the count added a line to the history:\n{}",
+        counts_at + 2,
+        status,
+        "the counts are not two rows above the status row, with their margin between:\n{}",
         marked.screen.join("\n")
     );
-    // And it goes with the call's row without leaving a line behind - [`Replay::settle`]'s bill,
-    // which is where the row it took is measured.
-    r.apply("c1 starts", started("t1", "c1", "read"));
-    r.apply("c1 ends", finished("t1", "c1"));
-    r.apply("the round ends", testing::turn_finished_round("t1"));
-    result_row(&mut r, "c1's row lands", "r1");
-    r.settle(r.frames.len() - 2, "the count's round");
+    assert!(
+        marked.screen[status - 1].trim().is_empty(),
+        "the margin under the counts is gone:\n{}",
+        marked.screen.join("\n")
+    );
     r.check();
 }
 
@@ -1223,7 +1240,7 @@ fn the_run_markers_count_changing_moves_nothing() {
 
 /// The whole of the operator's turn, to its end: the marker's row is the transcript's last row and
 /// the margin is the blank under it in EVERY frame - drawn by the pane at first, then by the walk,
-/// then glued to the reply's own row as its row lands, then gone with the work. Whatever the marker
+/// then by the frame's own air as the reply's row lands, then gone with the work. Whatever the marker
 /// does, the two rows stay where they are.
 #[test]
 fn the_run_markers_row_stays_at_the_foot_through_the_whole_turn() {
@@ -1555,7 +1572,9 @@ fn a_run_marker_under_a_reply_that_ends_in_a_picture_is_on_one_row_and_moves_not
         "the margin under the counts is gone:\n{}",
         marked.join("\n")
     );
-    // And a hidden thought landing under them moves neither the counts nor the picture.
+    // And a hidden thought landing under them arms the row the frame keeps for the run that landed
+    // (`App::marker_row`): the counts are still one row of their own at the left edge, still the
+    // conversation's last line, and the picture's own rows are untouched.
     frame(&mut a, w, h, testing::appended("k-pic", "reasoning"));
     let after = frame(
         &mut a,
@@ -1578,9 +1597,16 @@ fn a_run_marker_under_a_reply_that_ends_in_a_picture_is_on_one_row_and_moves_not
     );
     let same = the_markers_own_row(&after, "tool call", "the counts after a hidden row landed");
     assert_eq!(
-        (same, left_edge(&after[same])),
-        (mine, left_edge(&marked[mine])),
-        "the counts moved when a hidden row landed:\n{}",
+        left_edge(&after[same]),
+        left_edge(&marked[mine]),
+        "the counts moved off the left edge when a hidden row landed:\n{}",
+        after.join("\n")
+    );
+    let status = status_row(&after).expect("a composer");
+    assert_eq!(
+        same + 2,
+        status,
+        "the counts are not the conversation's last row after a hidden row landed:\n{}",
         after.join("\n")
     );
 }
