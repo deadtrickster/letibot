@@ -590,11 +590,16 @@ pub struct App {
     /// next card up does not inherit the last one's row. See [`App::sync_front`].
     pub(crate) sel_for: String,
     /// Whether the card in front holds the keyboard. A card that arrives over a line the operator
-    /// is typing does not take it, and `tab` is how it is handed over: while the card holds it the
-    /// composer is the card's OWN field, so an answer can never carry the operator's line. A head
-    /// with no card in front keeps whatever it last was - the question is the card's, and every
-    /// card that arrives asks it again ([`App::sync_front`]).
+    /// is typing does not take it: `tab` hands it over, and so does that line going, by the edge in
+    /// [`App::composer_empty_last`]. While the card holds it the composer is the card's OWN field,
+    /// so an answer can never carry the operator's line. A head with no card in front keeps
+    /// whatever it last was - the question is the card's, and every card that arrives asks it
+    /// again ([`App::sync_front`]).
     pub(crate) card_focus: bool,
+    /// Whether the composer was empty at the last [`App::sync_front`]: what the front card's edge
+    /// is measured against. It takes the keys when the composer GOES from words to empty, never
+    /// while it stays empty - a `tab` away over an empty line is the operator's to type into.
+    pub(crate) composer_empty_last: bool,
     /// The person's own line, held while a question card owns the composer: a question arriving
     /// over typed words would otherwise take them as its answer. They come back when no question
     /// is in front. See [`App::sync_front`].
@@ -1603,6 +1608,7 @@ impl App {
             card_arrived: 0,
             sel_for: String::new(),
             card_focus: true,
+            composer_empty_last: true,
             held_line: None,
             notes: Vec::new(),
             dec_scroll: 0,

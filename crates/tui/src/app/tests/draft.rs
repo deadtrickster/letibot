@@ -4,9 +4,19 @@
 //! question arriving mid-sentence, and the only way to answer it being to delete what they wrote.
 
 use super::*;
+use letibot_sessionlog::question::QuestionAnswer;
 
 fn ask(a: &mut App, seq: u64, e: SessionEvent) {
     a.apply(ServerFrame::Event(env(seq, e)));
+}
+
+fn allow(req_id: &str) -> Option<Action> {
+    Some(Action::Answer {
+        req_id: req_id.into(),
+        option_id: "allow".into(),
+        pattern: None,
+        note: None,
+    })
 }
 
 /// A card arriving over a draft. The line is not held, not cleared, not sent, and the digits stay
@@ -96,6 +106,145 @@ fn enter_sends_the_draft_alone_and_never_answers_a_card() {
     );
     assert_eq!(a.open.len(), 1, "and answers no card");
     assert_eq!(a.input(), "", "the line was sent, not kept");
+}
+
+/// The repro from a live head: a stray "`" (an Esc that landed with another key), a permission
+/// over it, Enter sending the tick as a prompt - and the card, over nothing now, still saying the
+/// line was the operator's, so a second Enter did nothing. Queued behind a turn: the same.
+#[test]
+fn a_card_left_over_an_empty_composer_once_the_line_went_takes_the_keys() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    typed(&mut a, "`");
+    ask(&mut a, 1, testing::requested("r1", "rm"));
+    assert!(!a.card_focus, "the stray tick is the operator's line");
+
+    assert_eq!(a.key(Key::Enter), Some(Action::Prompt("`".into())));
+    assert!(a.card_focus, "the line went: the card is over nothing");
+    // The card and the bar stop naming `tab` and promise Enter, the card's own keys.
+    let card = a.decision_lines(&a.open[0].clone(), 100).join("\n");
+    assert!(card.contains("enter answers"), "{card}");
+    assert!(!card.contains("tab answers this card"), "{card}");
+    assert!(
+        a.hint_bar(240).contains("enter answers"),
+        "{}",
+        a.hint_bar(240)
+    );
+    assert_eq!(a.key(Key::Enter), allow("r1"));
+    assert!(a.open.is_empty(), "answered");
+
+    let mut b = app();
+    b.apply(hello(
+        "s",
+        vec![brief("s", "one", true)],
+        Hub::new("s").snapshot(),
+    ));
+    b.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    typed(&mut b, "`");
+    ask(&mut b, 2, testing::requested("r1", "rm"));
+    let Some(Action::Prompt(p)) = b.key(Key::Enter) else {
+        panic!("Enter queues the line behind the running turn");
+    };
+    assert_eq!(p.text, "`");
+    assert_eq!(b.input(), "");
+    assert!(b.card_focus, "the queued line left the composer empty");
+    assert_eq!(b.key(Key::Enter), allow("r1"));
+}
+
+/// Emptying the line by hand is sending it, as far as the card is concerned: backspaced to
+/// nothing, or cleared whole, the card has the keys. One character still there keeps them the
+/// line's.
+#[test]
+fn emptying_the_line_hands_the_keys_to_the_card_and_a_character_keeps_them() {
+    let mut a = app();
+    typed(&mut a, "` ");
+    ask(
+        &mut a,
+        1,
+        testing::asked("q1", "which branch?", &["main", "release"], ""),
+    );
+    assert!(!a.card_focus);
+    assert_eq!(a.key(Key::Backspace), None);
+    assert_eq!(a.input(), "`");
+    assert!(!a.card_focus, "one character left: the line keeps the keys");
+    let card = a.decision_lines(&a.open[0].clone(), 100).join("\n");
+    assert!(card.contains("tab answers this card"), "{card}");
+
+    assert_eq!(a.key(Key::Backspace), None);
+    assert_eq!(a.input(), "");
+    assert!(a.card_focus, "backspaced to nothing: the card has the keys");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::AnswerQuestion {
+            req_id: "q1".into(),
+            answer: QuestionAnswer::choosing(0),
+        })
+    );
+    assert!(a.open.is_empty(), "answered");
+
+    let mut b = app();
+    typed(&mut b, "hello");
+    ask(&mut b, 1, testing::requested("r1", "rm"));
+    assert!(!b.card_focus);
+    assert_eq!(b.key(Key::CtrlC), None, "ctrl-c clears the line");
+    assert_eq!(b.input(), "");
+    assert!(b.card_focus, "a cleared line leaves the card the keys");
+    assert_eq!(b.key(Key::Enter), allow("r1"));
+}
+
+/// `tab` away from a card that arrived over an empty composer is the operator's, to type a fresh
+/// message into: nothing is handed back, the card stays unfocused from frame to frame, and takes
+/// the keys only when a line typed there goes - sent, or backspaced away.
+#[test]
+fn tab_away_over_an_empty_line_stays_unfocused_until_a_typed_line_is_emptied() {
+    let mut a = app();
+    ask(&mut a, 1, testing::requested("r1", "rm"));
+    assert!(a.card_focus, "a card over an empty composer has the keys");
+    assert_eq!(a.key(Key::Tab), None);
+    assert!(!a.card_focus, "tab away: the composer is the operator's");
+    assert_eq!(a.held_line, None, "nothing was held, so nothing comes back");
+
+    // Frame after frame it stays unfocused, and the card still says so.
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::appended("s.9", "assistant"),
+    )));
+    let _ = a.screen(100, 30);
+    assert!(!a.card_focus, "a frame took the keys back");
+    let card = a.decision_lines(&a.open[0].clone(), 100).join("\n");
+    assert!(card.contains("tab answers this card"), "{card}");
+
+    // What is typed there is the composer's, and the card waits until it goes.
+    typed(&mut a, "x");
+    assert_eq!(a.input(), "x");
+    assert!(!a.card_focus, "one character left: the line keeps the keys");
+    assert_eq!(a.key(Key::Backspace), None);
+    assert_eq!(a.input(), "");
+    assert!(a.card_focus, "emptied again: the card takes the keys");
+    assert_eq!(a.key(Key::Enter), allow("r1"));
+
+    // The fresh message the tab was for: it goes as a prompt, the card is answerable after it.
+    let mut b = app();
+    b.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    ask(&mut b, 1, testing::requested("r1", "rm"));
+    assert_eq!(b.key(Key::Tab), None);
+    typed(&mut b, "a fresh message");
+    assert_eq!(
+        b.key(Key::Enter),
+        Some(Action::Prompt("a fresh message".into())),
+        "the line goes as the prompt it was typed as"
+    );
+    assert_eq!(b.open.len(), 1, "and answers no card");
+    assert!(b.card_focus, "the line went: the card has the keys");
+    assert_eq!(b.key(Key::Enter), allow("r1"));
 }
 
 /// Text typed while the card has the keys is the card's: it becomes the reason the model is told,

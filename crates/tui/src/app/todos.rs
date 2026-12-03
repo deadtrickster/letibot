@@ -435,7 +435,7 @@ impl App {
 
     /// The front card changed, or did not: run after every key and every frame. The highlight is reset exactly when
     /// `open[0]` is a different card, and a question arriving over composer text holds that text rather than taking
-    /// it as its answer.
+    /// it as its answer; a card without the keys takes them when the composer goes from words to empty.
     pub(crate) fn sync_front(&mut self) {
         let front = self
             .open
@@ -513,6 +513,14 @@ impl App {
                 }
             }
         }
+        // An unfocused card waits on a line that is the operator's, and takes the keys when that
+        // line GOES - sent, queued, cleared, backspaced away - not whenever the composer is empty:
+        // a `tab` away over an empty line leaves the composer the operator's, to type into.
+        let empty = self.editor.text().is_empty();
+        if !front.is_empty() && !self.card_focus && !self.composer_empty_last && empty {
+            self.card_focus = true;
+        }
+        self.composer_empty_last = empty;
         if self.open.is_empty() && !mode_up {
             self.give_back_held_line();
         }
