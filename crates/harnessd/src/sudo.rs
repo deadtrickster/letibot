@@ -143,6 +143,14 @@ fn follow(
                 std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
             }
             write_ssh_shim(&shims.join("ssh"), real, &file, &names)?;
+            // scp and sftp run their own compiled-in ssh, never the one on PATH, so each needs
+            // the config handed to it - without it lab1x1 answered `scp: Connection closed`.
+            for tool in ["scp", "sftp"] {
+                let beside = real.with_file_name(tool);
+                if beside.is_file() {
+                    write_copy_shim(&shims.join(tool), &beside, &file, &names)?;
+                }
+            }
             Ok(())
         },
     )
@@ -214,6 +222,32 @@ fn write_ssh_shim(path: &Path, real: &Path, config: &Path, names: &[String]) -> 
         body.push_str(&format!(
             "for a in \"$@\"; do\n\
              \x20 case \"${{a#*@}}\" in {}) exec {real} -F \"{config}\" \"$@\" ;; esac\n\
+             done\n",
+            names.join("|"),
+            real = real.display(),
+            config = config.display()
+        ));
+    }
+    body.push_str(&format!("exec {} \"$@\"\n", real.display()));
+    write_if_changed(path, &body)
+}
+
+/// `scp`/`sftp` naming a host from `hosts.toml` - `lab1x1:/x`, `dead@lab1x1:/x`, or sftp's bare
+/// `lab1x1` - reads letibot's ssh config, as [`write_ssh_shim`] does for ssh. Anything else is plain.
+fn write_copy_shim(
+    path: &Path,
+    real: &Path,
+    config: &Path,
+    names: &[String],
+) -> Result<(), String> {
+    let mut body = String::from(
+        "#!/bin/sh\n# letibot: a host from hosts.toml is copied to and from with its declared key.\n",
+    );
+    if !names.is_empty() {
+        body.push_str(&format!(
+            "for a in \"$@\"; do\n\
+             \x20 h=\"${{a#*@}}\"; h=\"${{h%%:*}}\"\n\
+             \x20 case \"$h\" in {}) exec {real} -F \"{config}\" \"$@\" ;; esac\n\
              done\n",
             names.join("|"),
             real = real.display(),
@@ -327,6 +361,34 @@ mod tests {
         assert_eq!(said(&["lab2x1x"]), "lab2x1x");
         write_ssh_shim(&shim, &fake, &cfg, &[]).unwrap();
         assert_eq!(said(&["lab2x1"]), "lab2x1");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn scp_to_or_from_a_declared_host_reads_letibot_config_and_a_local_copy_is_plain() {
+        let d = std::env::temp_dir().join(format!("letibot-scp-shim-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let fake = d.join("real-scp");
+        letibot_tools::testing::write_stub(&fake, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
+        let shim = d.join("scp");
+        let cfg = d.join("ssh_config");
+        write_copy_shim(&shim, &fake, &cfg, &["lab1x1".into()]).unwrap();
+        let said = |args: &[&str]| {
+            String::from_utf8_lossy(&run(&shim, args).stdout)
+                .trim()
+                .to_string()
+        };
+        let f = format!("-F {} ", cfg.display());
+        assert_eq!(
+            said(&["-q", "lab1x1:/home/dead/bench/a.jsonl", "."]),
+            format!("{f}-q lab1x1:/home/dead/bench/a.jsonl .")
+        );
+        assert_eq!(
+            said(&["a.jsonl", "dead@lab1x1:/tmp/"]),
+            format!("{f}a.jsonl dead@lab1x1:/tmp/")
+        );
+        assert_eq!(said(&["a.jsonl", "github.com:/x"]), "a.jsonl github.com:/x");
+        assert_eq!(said(&["a.jsonl", "b.jsonl"]), "a.jsonl b.jsonl");
         let _ = std::fs::remove_dir_all(&d);
     }
 
