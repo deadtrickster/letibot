@@ -117,6 +117,12 @@ impl App {
                         self.spent_micros += c;
                         self.spent_seen = true;
                     }
+                    // The record the fold made, for the view a click on the `written` counter
+                    // opened: the daemon sends it split into the sections it asked for, so the view
+                    // shows the record as it was folded rather than the last tail of it.
+                    if code == "compacted" {
+                        self.summary_folded(compaction.as_deref());
+                    }
                     // The progress event is ephemeral - it carries no "done" - so the
                     // durable warning that the fork landed is what ends the walking line.
                     // A fold that failed ends it too, below: not a fold still running.
@@ -127,6 +133,9 @@ impl App {
                     code.as_str(),
                     "auto_compact_failed" | "compact_failed" | "summary_refused"
                 ) {
+                    // The turn stopped and said why. The view keeps the tail it had: *written where*
+                    // after a failure is honestly answered by the last of it there was.
+                    self.summary_failed(&detail);
                     self.compacting = None;
                     self.compacting_why = None;
                 }

@@ -278,6 +278,7 @@ fn folding_of(prompt_tokens: u64, processed: u64, written: u64) -> SessionEvent 
         processed,
         written,
         unit: "tokens".into(),
+        tail: String::new(),
     }
 }
 

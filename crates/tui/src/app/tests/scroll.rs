@@ -3764,6 +3764,7 @@ fn a_hold_with_nothing_below_draws_no_band_under_it() {
             processed: 232_800,
             written: 1_400,
             unit: "tokens".into(),
+            tail: String::new(),
         },
     )));
     a.screen(100, 30);
@@ -3895,6 +3896,7 @@ fn a_full_pane_follows_the_transcript_down_to_the_status_row() {
             processed: 232_800,
             written: 1_400,
             unit: "tokens".into(),
+            tail: String::new(),
         },
     )));
     a.apply(ServerFrame::Event(env(901, testing::turn_started("t1"))));
@@ -3954,6 +3956,7 @@ fn a_held_view_draws_its_last_row_on_the_row_above_the_banner() {
             processed: 232_800,
             written: 1_400,
             unit: "tokens".into(),
+            tail: String::new(),
         },
     )));
     a.screen(100, 30);
@@ -4008,6 +4011,7 @@ fn scrolling_reaches_the_last_row_and_leaves_nothing_under_it() {
             processed: 232_800,
             written: 1_400,
             unit: "tokens".into(),
+            tail: String::new(),
         },
     )));
     // FOLLOWING, at the foot: the newest row, the margin under it, and nothing else.
@@ -4084,6 +4088,7 @@ fn a_conversation_shorter_than_the_pane_sits_at_its_top() {
             processed: 232_800,
             written: 1_400,
             unit: "tokens".into(),
+            tail: String::new(),
         },
     )));
     let screen = a.screen(100, 30);
@@ -4146,6 +4151,7 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
         processed: 232_800,
         written: 1_400,
         unit: "tokens".into(),
+        tail: String::new(),
     };
     let owed = |list: Vec<Waiting>| SessionEvent::ActivityChanged {
         activity: Activity::of(list),

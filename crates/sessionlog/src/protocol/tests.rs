@@ -163,8 +163,15 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 81,
-        "the match above was last reconciled with the frame list at 81. 81 added \
+        PROTOCOL_VERSION, 82,
+        "the match above was last reconciled with the frame list at 82. 82 gave \
+             `SessionEvent::CompactionProgress` a `tail`: the end of what a summary turn has written, \
+             bounded by the daemon to 2,000 characters, so the `written` counter on the status row \
+             has somewhere to be looked at. It is additive and `serde(default)`, so a version-81 \
+             head parses the event and drops the field - a view of nothing, and the counter it had. \
+             The number moves because the field is a new shape on the one event that carries it: a \
+             head that wanted it from a daemon of 81 would read an empty tail as *nothing written*. \
+             81 added \
              `ClientFrame::Search` and `ServerFrame::Searched`: a head asks for conversation rows \
              by the one query syntax, over its own session or the whole project, and is answered \
              with a page of hits. 80 added \

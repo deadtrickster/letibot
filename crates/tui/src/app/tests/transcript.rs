@@ -1265,6 +1265,7 @@ fn a_compactions_announcement_is_state_and_the_report_is_the_row() {
         processed: 1_000,
         written: 0,
         unit: "tokens".into(),
+        tail: String::new(),
     });
     feed(&mut a, &hub, &att.head_id);
     a.screen(140, 30);

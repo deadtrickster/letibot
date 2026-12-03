@@ -1336,6 +1336,11 @@ pub struct App {
     /// A compaction asked for and not yet running, in the daemon's words for what it waits on, and
     /// when this head heard it. Drawn on the status row; `compacting` or the fork's report ends it.
     pub(crate) compaction_pending: Option<(String, u64)>,
+    /// The summary turn's own text as it was last published, and how the turn ended: what the view a
+    /// click on the `written` counter opens is drawn from. Its own field and not a part of
+    /// [`App::compacting`], which the fold's own warning clears - the last tail must outlive the
+    /// counter it arrived with.
+    pub(crate) summary: Option<summary::SummaryView>,
     /// What a click on the status row opens, as the last frame drew it: `(title, text)`, or `None`
     /// when the row said everything it had. A cut flash notice, or a progress whose row form left
     /// something out. See [`App::status_row`].
@@ -1803,6 +1808,7 @@ impl App {
             compacting: None,
             compacting_since: 0,
             compacting_why: None,
+            summary: None,
             compaction_pending: None,
             status_click: None,
             held: None,
@@ -2066,6 +2072,7 @@ mod sessions_pane;
 pub(crate) mod shared_keys;
 pub(crate) mod sidebar;
 pub(crate) mod standing;
+mod summary;
 mod surface;
 mod term_pane;
 mod todos;

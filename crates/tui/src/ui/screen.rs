@@ -651,6 +651,29 @@ impl App {
                 }
             }
         }
+        // The compaction's `N chars written`, on that same row: the door onto the summary turn's own
+        // text. Its cells are read off the drawn row for the shortcuts' reason, and from the very
+        // string the progress's `counts` handed the fit ladder, so the rectangle cannot drift from
+        // what was drawn. A row the frame cut has no target: a click on words nobody can see land
+        // opens nothing.
+        if let Some(row) = notice_at
+            .and_then(|at| at.checked_sub(drained))
+            .map(|at| body_rows + at)
+            .filter(|row| *row < out.len())
+            && let Some(word) = self.written_word()
+            && let Some((x, cols)) = drawn_span(&out[row], &word)
+        {
+            self.hits.push(Hit {
+                rect: Rect {
+                    x: x + gutter,
+                    y: row,
+                    w: cols,
+                    h: 1,
+                },
+                target: Target::Written,
+                stops: Vec::new(),
+            });
+        }
         // The corner's repository as a target: the header's workspace-path span on row 0. The gutter is added
         // because `out`'s rows have none yet and a click's `x` is in terminal cells. No target when the row
         // names a folder of repositories: the queue door would open empty.

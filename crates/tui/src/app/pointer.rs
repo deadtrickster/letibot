@@ -230,7 +230,8 @@ impl App {
             | Target::HeaderRepo
             | Target::QueueStandings
             | Target::QueueStuck
-            | Target::ModelWhen(_) => Some(Hovered::one(
+            | Target::ModelWhen(_)
+            | Target::Written => Some(Hovered::one(
                 row,
                 Some((hit.rect.x, hit.rect.x + hit.rect.w)),
             )),

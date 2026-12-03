@@ -1487,6 +1487,7 @@ mod slugs;
 mod standing;
 mod statusrow;
 mod subagents;
+mod summary;
 mod surfaces;
 mod taskcard;
 mod thinkhover;

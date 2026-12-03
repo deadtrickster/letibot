@@ -73,6 +73,10 @@ impl App {
             // moment the shortcut can promote it to: the daemon's row says, and the warning that
             // cleared it can have landed between the frame and the click.
             Target::ModelWhen(w) => self.model_shortcut_line(w).is_some(),
+            // The compaction's `written` counter is a door only while the view it opens has
+            // something to say: the warning that ends a fold clears `compacting`, and the frame
+            // that recorded this hit may be older than that warning.
+            Target::Written => self.summary_view_open(),
             // A link is drawn by whatever screen is up - the reply, a note, a pane - so the
             // record is the frame's own and nothing can have closed under it. A link the frame
             // no longer has is not in `link_targets`, which the click checks before it acts.
@@ -180,6 +184,12 @@ impl App {
                     self.model_shortcut_line(w)
                         .map(|line| Action::Slash { line }),
                 );
+            }
+            // The `written` counter opens the summary turn's own text, tailing it: the counter has
+            // said HOW MUCH for as long as it has existed, and this is the first door onto WHERE.
+            (Target::Written, _) => {
+                self.open_summary_view();
+                return ControlFlow::Break(None);
             }
             // A `file://` link opens in the editor pane at the line it names; anything else goes
             // to the platform's opener, the only process that can open a URL from here - this head
@@ -432,6 +442,9 @@ impl App {
             // A line of the window with no window up - `still_drawn` has already refused
             // this one, so it is here for the enum and not for a pointer that can reach it.
             | Target::PayloadLine => {}
+            // The `written` counter is a button but not a scroll: a notch over it belongs to the
+            // row's neighbours, and the popup it opens is the conversation's own rectangle.
+            Target::Written => {}
             // The editor's column is rano's: a notch over it is nobody's here, and the two
             // arms exist because this match is exhaustive over the enum.
             Target::EditorColumn | Target::EditorBorder => {}

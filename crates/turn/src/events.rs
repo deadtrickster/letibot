@@ -106,6 +106,11 @@ pub enum TurnEvent {
         /// stream reports `tokens_predicted`, a messages stream reports only text, so one name
         /// for both would be a lie about one of them.
         unit: &'static str,
+        /// The END of what the half has written so far, bounded to
+        /// [`SUMMARY_TAIL_CHARS`](crate::compaction::SUMMARY_TAIL_CHARS): the answer to *written
+        /// where*, which was a number with nowhere to look. Bounded here rather than at the head,
+        /// because the event fans out to every attached head on every publish.
+        tail: String,
     },
 }
 

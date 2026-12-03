@@ -33,6 +33,10 @@ pub struct DiffPopup {
     /// The room record a chat row's popup asked for, while it waits for the answer: a long post
     /// reaches the session as its first line and a pointer, and this is the read that fills it in.
     pub(crate) record: Option<RecordAsk>,
+    /// Whether the view follows its own end - the tail as it arrives, or the record it became. A
+    /// scroll key sets it, the way the conversation's `following()` works, so a reader who scrolled
+    /// up stays where they are while text lands below them.
+    pub(crate) follow: bool,
 }
 
 /// What an open notice popup is waiting on: the record a chat row pointed at, and the row exactly
@@ -90,6 +94,11 @@ pub(crate) enum PopupBody {
         /// How many lines it has, for the edge: the card's own count, so the two agree.
         lines: usize,
     },
+    /// The summary turn's own text: the end of the record as the daemon streams it, and the record
+    /// itself once the fork has landed. It carries NO text, because its text is the live state
+    /// (`App::summary`): a copy taken when the popup opened would freeze the view on the tail it
+    /// was opened with, which is the one thing a tailing view must not do.
+    Summary,
 }
 
 /// A note drawn as a card's one line - where the line is in `hist_lines`, and the text the
@@ -154,7 +163,17 @@ impl App {
             laid: None,
             room: 0,
             record: None,
+            follow: false,
         });
+    }
+
+    /// Open the summary turn's own text - the door the status row's `written` counter is. It follows
+    /// its own end from the first frame, because that is what the operator asked to watch.
+    pub(crate) fn open_summary_view(&mut self) {
+        self.open_popup(PopupBody::Summary);
+        if let Some(p) = self.diff_popup.as_mut() {
+            p.follow = true;
+        }
     }
 
     /// Whether the picture viewer is the popup that is open - the whole rectangle, whatever the
@@ -868,6 +887,17 @@ impl App {
             // Everything else is the popup's too: a letter typed while reading a diff must not
             // land in the composer underneath, unseen.
             _ => {}
+        }
+        // A view of text that is still arriving follows its own end until the reader moves away
+        // from it, and `End` puts them back on the tail - the same rule the conversation's own
+        // `following()` keeps. See `DiffPopup::follow`. Asked of a SECOND borrow, because the key
+        // handlers above close the popup and a borrow live across them is a borrow across
+        // `self`.
+        if let Some(p) = self.diff_popup.as_mut()
+            && matches!(p.body, PopupBody::Summary)
+        {
+            let len = p.laid.as_ref().map_or(0, |l| l.rows.len());
+            p.follow = p.scroll >= len.saturating_sub(p.room.max(1));
         }
         // No `self.repaint`: the frame is built and diffed every tick, so a scroll costs exactly
         // the rows it moved.

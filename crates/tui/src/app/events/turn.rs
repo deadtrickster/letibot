@@ -65,6 +65,7 @@ impl App {
                 processed,
                 written,
                 unit,
+                tail,
             } => {
                 // Stored in its own field, which is the point of the event: `self.turn.progress` is
                 // the SESSION's turn, and a scratch summary's numbers landing there is the mislabel the
@@ -78,8 +79,11 @@ impl App {
                     prompt_tokens,
                     processed,
                     written,
-                    unit,
+                    unit: unit.clone(),
                 });
+                // And the text behind the counter, in the field the view reads: the counter is a
+                // door now, and a door onto nothing would be worse than no door.
+                self.summary_moved(tail, half, halves, written, unit);
                 Disposition::Rendered
             }
             SessionEvent::TurnStarted {

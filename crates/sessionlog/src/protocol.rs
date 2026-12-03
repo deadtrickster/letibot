@@ -12,7 +12,7 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 81;
+pub const PROTOCOL_VERSION: u32 = 82;
 
 /// The first version whose heads read [`crate::SessionEvent::TurnEnded`]. An older head is sent
 /// none, and gets the prompt's end as a `TurnFinished` with `ends_turn` instead.
@@ -39,6 +39,12 @@ pub const USAGE_POLL_SINCE: u32 = 80;
 /// [`ServerFrame::Searched`]. A head only ever RECEIVES the answer to its own ask, so nothing here
 /// needs translating for an older head: an older head cannot ask.
 pub const SEARCH_SINCE: u32 = 81;
+
+/// The first version whose [`crate::SessionEvent::CompactionProgress`] carries a `tail`: the end of
+/// what a summary turn has written, which is what the status row's `written` counter opens. It is
+/// additive and `serde(default)`, so a head older than it parses the event and drops the field -
+/// there is nothing to translate, and the row is here because a bump is never free.
+pub const SUMMARY_TAIL_SINCE: u32 = 82;
 
 /// The names an operator may run through the head-run door: read-only and bounded, which admits
 /// `web_fetch` and not a tool that writes.

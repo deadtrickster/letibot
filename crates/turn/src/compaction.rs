@@ -10,7 +10,7 @@ use letibot_dialect::StablePrefix;
 use letibot_transcript::{SystemOrigin, TranscriptItem, UserPart};
 
 use crate::engine::{Session, TurnEngine, TurnFailure, TurnOk};
-use crate::events::{EventSink, NullSink, TurnEvent};
+use crate::events::{DeltaTarget, EventSink, NullSink, TurnEvent};
 use crate::fidelity::{Facts, Fidelity};
 use crate::length::EmptyReason;
 use crate::prefix::PrefixWitness;
@@ -98,6 +98,14 @@ pub const CHARS_PER_TOKEN: u64 = 4;
 /// left a head's spinner and clock standing still for twelve seconds (lead 61), which reads as a
 /// freeze.
 pub const PROGRESS_EVERY_MS: u64 = 2_000;
+
+/// The characters of the summary carried on [`TurnEvent::CompactionProgress`] - the END of what the
+/// half has written, which is what a reader who asks *written where* wants to see. 2,000 is about
+/// twenty-five wrapped rows at a terminal's width, three screenfuls of the popup that draws it, and
+/// it is a bounded fraction of a record: `MAX_SUMMARY_TOKENS` at [`CHARS_PER_TOKEN`] is 48,000
+/// characters, so the tail is at most a twenty-fourth of one - against a copy of the whole buffer
+/// in every attached head's retained log, per publish, for text nobody reads faster than it arrives.
+pub const SUMMARY_TAIL_CHARS: usize = 2_000;
 
 /// The room a summary gets, in LEDGER tokens, and which bound chose it. A struct rather than one
 /// number because the sentence the operator reads has to be able to say WHY the record was as big
@@ -2205,6 +2213,21 @@ fn monotonic_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// Keep only the last [`SUMMARY_TAIL_CHARS`] of `buf`, cut on a character boundary so a multi-byte
+/// character split by the bound is dropped rather than mangled.
+fn trim_tail(buf: &mut String) {
+    let over = buf.chars().count().saturating_sub(SUMMARY_TAIL_CHARS);
+    if over == 0 {
+        return;
+    }
+    let at = buf
+        .char_indices()
+        .nth(over)
+        .map(|(i, _)| i)
+        .unwrap_or(buf.len());
+    buf.drain(..at);
+}
+
 /// Carries a scratch summary turn's long wait out, labelled as the compaction's own: the slice is
 /// history to a head, and the wait must not look like the session's turn.
 struct CompactionSink<'a> {
@@ -2218,6 +2241,9 @@ struct CompactionSink<'a> {
     chars: u64,
     /// The server's own count, when the transport gives one.
     tokens: Option<u64>,
+    /// The end of the record so far, cut to [`SUMMARY_TAIL_CHARS`] as it arrives. Text deltas only:
+    /// a thought is not the record, and a head that drew one would be reading a draft.
+    tail: String,
     /// Deltas seen, so the publish can be strided. See `emit`.
     deltas: u64,
     /// What the summary turn's rounds cost, summed: dropped with their endings, and still spent.
@@ -2238,6 +2264,7 @@ impl<'a> CompactionSink<'a> {
             processed: 0,
             chars: 0,
             tokens: None,
+            tail: String::new(),
             deltas: 0,
             cost_micros: None,
             now: monotonic_ms,
@@ -2263,6 +2290,7 @@ impl<'a> CompactionSink<'a> {
             processed: self.processed,
             written,
             unit,
+            tail: self.tail.clone(),
         };
         self.published_ms = (self.now)();
         self.inner.emit(p);
@@ -2285,8 +2313,14 @@ impl EventSink for CompactionSink<'_> {
                     self.cost_micros = Some(self.cost_micros.unwrap_or(0) + c);
                 }
             }
-            TurnEvent::Delta { text, .. } => {
+            TurnEvent::Delta { text, target, .. } => {
                 self.chars += text.chars().count() as u64;
+                // The tail is the record's own words. A thought is not the record, so a reasoning
+                // delta is counted in the unit and never drawn in the view.
+                if matches!(target, DeltaTarget::Text) {
+                    self.tail.push_str(&text);
+                    trim_tail(&mut self.tail);
+                }
                 self.deltas += 1;
                 // Strided, because a tick per chunk is a flood and the flood is what breaks the
                 // indicator: a messages transport has no token count, so characters are the unit.
@@ -2605,9 +2639,165 @@ mod compaction_sink {
                 processed,
                 written,
                 unit,
+                ..
             } => (*half, *halves, *prompt_tokens, *processed, *written, unit),
             other => panic!("expected CompactionProgress, got {other:?}"),
         }
+    }
+
+    /// The tail a publish carried.
+    fn tail_of(event: &TurnEvent) -> &str {
+        match event {
+            TurnEvent::CompactionProgress { tail, .. } => tail,
+            other => panic!("expected CompactionProgress, got {other:?}"),
+        }
+    }
+
+    /// The view that answers *written where* sees the END of the record: what a publish carries is
+    /// the last [`SUMMARY_TAIL_CHARS`] characters written so far, whatever the record's length.
+    #[test]
+    fn the_published_tail_is_the_last_n_characters_of_the_record() {
+        let mut rec = Recorder::default();
+        CLOCK_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+        // A record well past the bound, written the way a model writes one: a line at a time.
+        // 200 lines of 33 characters is 6,600, three times the tail's bound.
+        let record: String =
+            std::iter::repeat_n("## Objective\n- fix the stale echoes\n", 200).collect();
+        {
+            let mut s = sink(&mut rec, 900_000);
+            s.now = test_clock;
+            s.published_ms = 0;
+            for line in record.lines() {
+                s.emit(TurnEvent::Delta {
+                    turn_id: "scratch#1".into(),
+                    target: DeltaTarget::Text,
+                    text: format!("{line}\n"),
+                });
+                tick(50);
+            }
+            // The last word, as `run_half` sends it: the record's own end is published.
+            s.publish();
+        }
+        assert!(
+            rec.seen
+                .iter()
+                .all(|e| tail_of(e).chars().count() <= SUMMARY_TAIL_CHARS),
+            "no publish carries more than the bound"
+        );
+        let tail = tail_of(rec.seen.last().expect("the last publish"));
+        assert_eq!(
+            tail.chars().count(),
+            SUMMARY_TAIL_CHARS,
+            "the tail is filled to its bound when the record is longer than it"
+        );
+        let whole = record.chars().count();
+        let want: String = record.chars().skip(whole - SUMMARY_TAIL_CHARS).collect();
+        assert_eq!(tail, want, "the tail is the record's end, not its start");
+        assert!(
+            record.chars().count() > SUMMARY_TAIL_CHARS * 2,
+            "and the record is long enough for the bound to have bitten"
+        );
+    }
+
+    /// The bound is in CHARACTERS, and the cut lands on one: a multi-byte record must not lose a
+    /// mangled half-character at its start, and must still be a suffix of the record.
+    #[test]
+    fn the_tail_is_cut_on_a_character_boundary() {
+        let mut buf = "ü".repeat(SUMMARY_TAIL_CHARS + 7);
+        trim_tail(&mut buf);
+        assert_eq!(buf.chars().count(), SUMMARY_TAIL_CHARS);
+        assert_eq!(buf.len(), SUMMARY_TAIL_CHARS * 2, "two bytes a character");
+        assert!(buf.chars().all(|c| c == 'ü'), "no character was split");
+        // A buffer already inside the bound is untouched, and one exactly at it too.
+        let mut short = "ok".to_string();
+        trim_tail(&mut short);
+        assert_eq!(short, "ok");
+        let mut edge = "x".repeat(SUMMARY_TAIL_CHARS);
+        trim_tail(&mut edge);
+        assert_eq!(edge.chars().count(), SUMMARY_TAIL_CHARS);
+    }
+
+    /// And it rides the throttle, not the stream: a publish per delta would put the whole tail on
+    /// the wire for every chunk a model emits.
+    #[test]
+    fn the_tail_rides_the_strided_publish_and_not_every_delta() {
+        let mut rec = Recorder::default();
+        CLOCK_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+        {
+            let mut s = sink(&mut rec, 940_612);
+            s.now = test_clock;
+            s.published_ms = 0;
+            for _ in 0..96 {
+                s.emit(TurnEvent::Delta {
+                    turn_id: "scratch#1".into(),
+                    target: DeltaTarget::Text,
+                    text: "word ".into(),
+                });
+            }
+        }
+        assert_eq!(
+            rec.seen.len(),
+            4,
+            "ninety-six deltas publish four times, so the tail is sent four times and not \
+             ninety-six"
+        );
+        // Each publish carries more of the record than the one before, and none of them carries
+        // more than the bound.
+        let tails: Vec<usize> = rec
+            .seen
+            .iter()
+            .map(|e| tail_of(e).chars().count())
+            .collect();
+        assert_eq!(tails, vec![5, 160, 320, 480], "{tails:?}");
+        assert!(tails.windows(2).all(|w| w[0] < w[1]), "{tails:?}");
+        assert_eq!(
+            tail_of(&rec.seen[0]),
+            "word ",
+            "the first publish names the first words"
+        );
+    }
+
+    /// A thought is not the record: the half's summary is what the reader asked to see, so a
+    /// reasoning delta counts in the unit and never in the tail.
+    #[test]
+    fn a_reasoning_delta_is_counted_and_not_drawn() {
+        let mut rec = Recorder::default();
+        CLOCK_MS.store(0, std::sync::atomic::Ordering::SeqCst);
+        {
+            let mut s = sink(&mut rec, 100);
+            s.now = test_clock;
+            s.published_ms = 0;
+            s.emit(TurnEvent::Delta {
+                turn_id: "scratch#1".into(),
+                target: DeltaTarget::Reasoning,
+                text: "thinking about it".into(),
+            });
+            // The interval, so the next delta is another frame rather than the same one: a test
+            // of what the tail HOLDS must not depend on which delta happened to publish.
+            tick(PROGRESS_EVERY_MS);
+            s.emit(TurnEvent::Delta {
+                turn_id: "scratch#1".into(),
+                target: DeltaTarget::Text,
+                text: "## Objective".into(),
+            });
+        }
+        assert_eq!(
+            rec.seen.len(),
+            2,
+            "one frame for the thought and one for the record"
+        );
+        assert_eq!(
+            progress_of(&rec.seen[0]).4,
+            17,
+            "the thought is written, and counted"
+        );
+        assert_eq!(tail_of(&rec.seen[0]), "", "but it is not the record");
+        assert_eq!(
+            progress_of(&rec.seen[1]).4,
+            29,
+            "17 for the thought and 12 for `## Objective`"
+        );
+        assert_eq!(tail_of(&rec.seen[1]), "## Objective");
     }
 
     /// Reading: a `PromptProgress` becomes a `CompactionProgress` carrying the half's

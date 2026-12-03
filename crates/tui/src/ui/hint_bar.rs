@@ -152,9 +152,14 @@ impl App {
                 p,
             );
         } else if drawn == Drawn::DiffPopup {
-            // A notice has no file behind it, so its bar does not offer the editor.
+            // A notice has no file behind it, and neither has the summary turn's own text, so
+            // neither bar offers the editor.
             let notice = self.diff_popup.as_ref().is_some_and(|d| {
-                matches!(d.body, crate::app::diff_popup::PopupBody::Notice { .. })
+                matches!(
+                    d.body,
+                    crate::app::diff_popup::PopupBody::Notice { .. }
+                        | crate::app::diff_popup::PopupBody::Summary
+                )
             });
             let mute = self.popup_red_repo().map(|r| format!("m mutes {r} · "));
             let notice_bar = format!(

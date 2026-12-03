@@ -44,6 +44,7 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
             processed,
             written,
             unit,
+            tail,
         } => SessionEvent::CompactionProgress {
             half,
             halves,
@@ -51,6 +52,7 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
             processed,
             written,
             unit: unit.to_string(),
+            tail,
         },
         TurnEvent::Delta {
             turn_id,

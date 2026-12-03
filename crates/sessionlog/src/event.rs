@@ -1659,6 +1659,12 @@ pub enum SessionEvent {
         /// What `written` counts: `tokens` where the transport reports the server's own count, `chars`
         /// where it reports only text. Named, because one name for both would be a lie about one.
         unit: String,
+        /// The END of what the half has written, bounded by the daemon to
+        /// `letibot_turn::compaction::SUMMARY_TAIL_CHARS` (2,000 characters): the answer to *written
+        /// where*, which was a number with nowhere to look. Defaulted, so a head older than the
+        /// field still parses the frame and drops it - a view of nothing, and the counter as before.
+        #[serde(default)]
+        tail: String,
     },
     /// What this session is holding back from its model right now: the results nothing in the
     /// plan waits on, held so a turn that does not need them is not spent.

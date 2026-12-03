@@ -133,6 +133,10 @@ pub(crate) enum Target {
     /// promotes the switch to its moment. The rectangle is the word's own cells, read off the drawn
     /// row, because the row truncates from the right.
     ModelWhen(ModelWhen),
+    /// The compaction's `N chars written` on the status row: a click opens the summary turn's own
+    /// text, tailing it as it arrives (`app::summary`). The rectangle is the counts' cells, read off
+    /// the drawn row for `ModelWhen`'s reason, and there is none when the frame cut them.
+    Written,
     /// A link the frame drew (OSC 8), exactly the cells it covers, read off the finished row.
     /// The terminal cannot answer this one: the head takes the mouse, so the click is forwarded
     /// here and this program opens the URL itself.

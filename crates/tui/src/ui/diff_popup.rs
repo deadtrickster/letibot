@@ -32,7 +32,12 @@ impl App {
             }
             _ => false,
         };
-        let stale = laid_before.is_none_or(|l| l.width != inner || l.split != split) || outgrown;
+        // The summary view's text MOVES under it - that is the whole of what it is for - so its
+        // layout is taken again every frame. What it lays out is one bounded tail or one record, and
+        // a cache keyed on the width would draw the tail the view opened on for a whole minute.
+        let live = matches!(&what, PopupBody::Summary);
+        let stale =
+            laid_before.is_none_or(|l| l.width != inner || l.split != split) || outgrown || live;
         if stale {
             let laid = match &what {
                 PopupBody::Change(file) => self.diff_popup_layout(file, inner),
@@ -40,6 +45,7 @@ impl App {
                     text, jobs, answer, ..
                 } => self.notice_popup_layout(text, jobs, answer.as_deref(), inner),
                 PopupBody::Preview { text, .. } => self.preview_popup_layout(text, inner),
+                PopupBody::Summary => self.summary_popup_layout(inner),
                 PopupBody::Picture { id, png, px, .. } => {
                     let laid =
                         self.picture_popup_layout(*id, png, *px, inner, room.saturating_sub(2));
@@ -75,7 +81,19 @@ impl App {
             p.scroll = laid.first.saturating_sub(2).min(max);
             p.placed = true;
         }
+        let before = p.scroll;
         p.scroll = p.scroll.min(max);
+        // A view of a text that is still arriving follows its own end, which is the newest line of
+        // the tail; `before == max` is `End`'s own position, and a reader who scrolled up from it is
+        // left exactly where they were. See `DiffPopup::follow`.
+        if live {
+            if before >= max || p.scroll >= max {
+                p.follow = true;
+            }
+            if p.follow {
+                p.scroll = max;
+            }
+        }
         // The file's path, as a link the terminal opens (OSC 8) where it speaks it: this edge names
         // the file the change is in, and a printed path that cannot be clicked is the report this
         // answers. With no links the span is the same span, in the register it was drawn in.
@@ -177,6 +195,22 @@ impl App {
                         if *lines == 1 { "" } else { "s" }
                     )),
                 ]),
+                if deciding {
+                    "esc closes · pgup/pgdn".to_string()
+                } else {
+                    "esc closes · ↑↓ pgup/pgdn home/end".to_string()
+                },
+            ),
+            // The summary turn names itself, its half and its count. The one line above its text is
+            // the layout's `note` - the fold's or the failure's sentence - and it is OUTSIDE the
+            // scrolling rows, so it cannot be scrolled away from what it explains.
+            PopupBody::Summary => (
+                Line::new(vec![Span::styled(
+                    self.summary
+                        .as_ref()
+                        .map_or_else(|| "summary turn".to_string(), |v| v.title()),
+                    Style::of(Role::Strong),
+                )]),
                 if deciding {
                     "esc closes · pgup/pgdn".to_string()
                 } else {
