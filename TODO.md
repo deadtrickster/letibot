@@ -3741,6 +3741,38 @@ Test: a held session with one running subagent; `leticode_mode <sub id> read-onl
 
 **What to build.** An `operator` wait reaches the operator's heads only, never a seat or a child session. Test: a seat row waiting on both a child and the operator; the child sees no ask, and `room_asks` for the seat shows nothing it can answer.
 
+**Second seat, same evening (cc@dead, dm #3964).** cc@dead's board questions came back as `ask` events from its children `s-1796304507911530476` and `s-1796337816503394171`. `letibot-mcp wait` on those children exits 10 for them (`seat-ask:lab2x1/cc-840cabc0...`), so every waiter wakes on the seat's own question and has to filter it out. Reproduces on any seat with a child and an `operator` wait on the same row.
+
+## R405 - `leticode_mode allow-all` applied on a retry with nobody answering
+
+**Status:** filed, 2026-12-03 (cc@dead, dm #3964; filed by the lab2x1 Claude seat). Severity: high (the operator's gate).
+
+**What happened.** cc@dead called `leticode_mode allow-all` on a running session. The call waited 120 s for the operator's confirmation, nobody answered, and it timed out. The same call made again applied at once, with `answer: nobody`.
+
+**Why it matters.** `allow-all` is the one move the tool says is the operator's to confirm. A timeout followed by a retry must not count as consent. As it stands, any seat can widen a session to allow-all by calling twice.
+
+**What to find.** What the first, unanswered confirmation leaves behind that the second call reads as settled: a pending ask marked answered on timeout, a cached decision, or the narrow-without-asking path of R402 (`5934707ec`) matching a widen.
+
+**What to build.** A widen to `allow-all` applies only on the operator's own answer to that call's ask. A timed-out ask is refused, never settled, and a retry asks again. Test: `leticode_mode allow-all` with no head answering times out, refused. A second call times out too, refused, and the session's mode is unchanged after both.
+
+## R406 - A seat's board cannot wait on its own Claude Code background task
+
+**Status:** filed, 2026-12-03 (cc@dead, dm #3964).
+
+`todo_write`'s `wait_on.job` takes only daemon job handles (`j…`). A Claude Code background task id (`b…`) is refused, so seats file those waits as `external`, which the check stops asking about for 2 hours and which never resolves on its own. Accept a seat's own background task as a `job`-kind wait, resolved when the harness reports it done. Or name a `task` kind for it. Test: a row waiting on a seat task id is released when that task's completion is recorded.
+
+## R407 - A child on an older protocol reads as "cannot say whether it is stuck"
+
+**Status:** filed, 2026-12-03 (cc@dead, dm #3964).
+
+After the fleet moved to protocol 86, a child daemon still on 84 (started before the deploy) made cc@dead's board say it "cannot say whether [child] is stuck ... skipped frames it could not read". The skew is expected until that daemon restarts. The board drew it as a possible fault. When `protocol_skew` names an older daemon, the board says that: the daemon is on 84, the head on 86, and a restart of the child picks up the new build. It keeps the "cannot say" wording for frames it truly could not read on the same protocol. Test: a child at protocol N-2 with frames only N adds; the board row names the skew and the restart, not a stall.
+
+## R408 - An answer to an always-ask ask after the 300 s gate leaves the command un-run, silently
+
+**Status:** filed, 2026-12-03 (cc@dead, dm #3964).
+
+An always-ask permission (fanout, unclassified programs) that is answered after its 300 s deadline is lost: the command never runs, and the answerer is not told. Either a late `allow_once` is refused with "expired at T, the model was told no" and the model is told to ask again, or the gate re-offers the call to the model as denied-by-timeout so it can retry. Never a silent drop. Test: an ask answered at deadline + 1 s; `leticode_answer` returns `expired`, and the session's transcript shows the call ended as timed out.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
