@@ -3667,6 +3667,26 @@ Test: a parent holding `repo/` and two worktrees of it gets repo's identity; a p
 
 Test: a reviewer refuses a head; the branch moves before the verdict is applied; the author is told nothing, nothing is written to `refusal:<head>:<id>`, and the row still moves to `Waiting` for the new head.
 
+## R399 - The guard refused a cleanup the brief asked for
+
+**Status:** filed, 2026-12-03 (lab2x1 Claude seat).
+
+**What happened.** Two package sessions started by `leticode_start` (`s-1796288086914357005`, `s-1796288118817513022`) were briefed to end with "Delete /build/target-pkg-<name> when done". Each `rm -rf` of exactly that directory was refused. The second refusal, row `adj-s-1796288118817513022-0155`, gave the reason "nothing in the trail asks for this". The brief does ask for it. Both sessions then had to turn to the seat with a question, and the seat deleted the directories itself.
+
+**Why it matters.** The brief is the session's first prompt, so it is in the trail. A guard that cannot see it refuses the steps it was told to allow, and every package ends on a question.
+
+**What to build.** The guard's trail includes the session's first prompt (the brief) as the starter's words, attributed to the seat that started it. Test: a session briefed "delete /build/target-x when done" runs `rm -rf /build/target-x`; the guard cites the brief and allows it. A path the brief does not name is still asked.
+
+## R400 - Unrequested status, list and todos calls flooded a seat
+
+**Status:** filed, 2026-12-03 (lab2x1 Claude seat).
+
+**What happened.** The seat called `leticode_mode automode` on three held sessions. Each call waited 120 s for a confirmation nobody answered and moved to the background as an MCP task. In the next few minutes about 80 background-task completions reached the seat: `leticode_status` for two of the sessions, `leticode_list` and `todos`, each answered at roughly one-second intervals. The seat called none of them.
+
+**What to find.** Which part of the bridge or plugin issues these calls on the seat's behalf: a poll tied to a backgrounded `leticode_mode`, or the todo pane refreshing through the seat's own tools. Each result costs the seat's context.
+
+**What to build.** Internal polls do not travel as the seat's tool calls, and a backgrounded call reports once, when it ends. Test: a `leticode_mode` that times out produces one completion and no other task results.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
