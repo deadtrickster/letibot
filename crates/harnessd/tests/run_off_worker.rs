@@ -712,15 +712,43 @@ fn result_row(
         .unwrap_or_else(|| panic!("the result row `{call_id}`"))
 }
 
+/// Whether THIS process has SIGINT ignored (`SigIgn`'s bit for signal 2 in `/proc/self/status`):
+/// the premise of the interrupt test below, asserted rather than assumed.
+fn sigint_ignored() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines().find_map(|l| {
+                let mask = l.strip_prefix("SigIgn:")?.trim();
+                u64::from_str_radix(mask, 16).ok()
+            })
+        })
+        .is_some_and(|mask| mask & 0b10 != 0)
+}
+
 /// Esc at a head, on a `! sleep 600`: the `InterruptShell` frame reaches the run's own wait loop,
-/// the run ends long before the command would have, and its row says it was interrupted and how it
-/// ended - on the interrupt, or on the SIGKILL after the grace. Measured 2026-12-03: the same Esc
-/// said *nothing is running* and the command ran on.
+/// the run ends at once on the interrupt, and its row says it was interrupted and how it ended.
+/// The test makes its own process ignore SIGINT and SIGQUIT first - a daemon started under a
+/// wrapper or a screen inherits exactly that - so the proof is that the run still takes the
+/// interrupt: measured 7 ms end to end, against 2.5 s for the grace and the SIGKILL. Measured
+/// 2026-12-03: before the frame, the same Esc said *nothing is running* and the command ran on.
 #[test]
 fn an_interrupt_frame_stops_the_bang_run_and_its_row_says_how_it_ended() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
+    // SAFETY: `signal` on two signals of this process, restored at the end; the harness under
+    // test runs in this process, so its runs inherit whatever is set here.
+    let (had_int, had_quit) = unsafe {
+        (
+            libc::signal(libc::SIGINT, libc::SIG_IGN),
+            libc::signal(libc::SIGQUIT, libc::SIG_IGN),
+        )
+    };
+    assert!(
+        sigint_ignored(),
+        "the premise: this process now ignores SIGINT, as a wrapped daemon's would"
+    );
     let (setup, cfg) = setup("interrupt", "bang-worker-interrupt");
     let p = parts(&cfg);
     let Setup {
@@ -788,13 +816,23 @@ fn an_interrupt_frame_stops_the_bang_run_and_its_row_says_how_it_ended() {
         "in the words the operator reads: {}",
         row.1
     );
+    // Said under --nocapture: the interrupt ends the run at once although this process ignores
+    // SIGINT, because the run's child reset the two dispositions before exec.
+    eprintln!("the interrupt ended the run in {took:?}: {:?}", row.0);
     assert!(
-        ["ended on signal", "exited", "SIGKILL to its cgroup"]
-            .iter()
-            .any(|how| row.1.contains(how)),
-        "and how it ended - the exit or the signal: {}",
+        took < Duration::from_secs(1),
+        "the run took the grace and the SIGKILL: an ignored SIGINT reached it: {took:?}"
+    );
+    assert!(
+        row.1.contains("ended on signal") || row.1.contains("exited"),
+        "and the row says the interrupt ended it: {}",
         row.1
     );
+    // SAFETY: the dispositions this process had before the test, put back.
+    unsafe {
+        libc::signal(libc::SIGINT, had_int);
+        libc::signal(libc::SIGQUIT, had_quit);
+    }
 }
 
 /// ctrl-o, then the jobs pane's `x`: a `!` run moved to the background is a job like any other,

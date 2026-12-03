@@ -2681,6 +2681,23 @@ impl ProcessHost for HostProcesses {
                 ))
             })?
         };
+        // The operator's own run must be able to take a SIGINT: Esc at a head writes the interrupt
+        // character down its terminal and the stop SIGINTs its cgroup. An ignored signal is inherited
+        // through every exec, bash's included, so a daemon started with SIGINT ignored - a wrapper
+        // or a screen's child - would leave the run deaf to both and only the SIGKILL would end it.
+        // Reset in the child, before exec, as a login shell resets the two for a job it starts.
+        if req.tty {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: between fork and exec, in a single-threaded child; `signal` is
+            // async-signal-safe, and nothing else is touched.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::signal(libc::SIGINT, libc::SIG_DFL);
+                    libc::signal(libc::SIGQUIT, libc::SIG_DFL);
+                    Ok(())
+                });
+            }
+        }
         // The job's start is stamped before the fork: taken after it, a thread descheduled
         // under load makes a job look shorter than it ran.
         let spawned_at = std::time::SystemTime::now();
