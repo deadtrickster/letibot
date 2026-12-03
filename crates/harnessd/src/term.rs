@@ -66,9 +66,9 @@ impl Session {
     }
 }
 
-/// What a pane's scope is capped by, resolved PER SESSION the way a `bash` call's cap is: the
-/// box's `[memory]` under the user's and the session's own project's. A pane is
-/// somebody working at a keyboard, so it is capped like the rest of the box.
+/// What a pane's scope is capped by, PER SESSION like a `bash` call's: the box's `[memory]` under
+/// the user's and the project's. A pane is somebody at a keyboard who cannot be asked, so it runs
+/// at the CEILING - the default is a model call's 64 MiB, and it killed `sudo apt install` there.
 #[derive(Clone)]
 pub struct PaneMemory {
     /// The box-wide numbers, `providers.toml`'s `[memory]`.
@@ -90,7 +90,7 @@ impl PaneMemory {
 
     /// The cap a pane in `workspace` runs under, or `None` on a box with no memory controller to
     /// hold one - the same answer `bash` gives there, so the two cannot disagree about what
-    /// *capped* means on this machine.
+    /// *capped* means on this machine. The policy's CEILING: the most a call may take unasked.
     fn bytes(&self, workspace: &Path) -> Option<u64> {
         // One read of what is free, handed to the resolver: a fraction must mean the same bytes to
         // the policy and to the number written on the scope, and two reads are two moments.
@@ -102,7 +102,7 @@ impl PaneMemory {
             self.read_project,
             Some(free),
         );
-        Some(policy.default.resolve(free))
+        Some(policy.ceiling.resolve(free))
     }
 }
 
@@ -188,9 +188,9 @@ impl Terminals {
         }
     }
 
-    /// Cap one pane's scope the way a `bash` call's is capped, and say so ONCE if the tree will
-    /// not take it: a cap that is silently absent reads as protection, and every pane would say
-    /// it if the sentence were per pane.
+    /// Cap one pane's scope at what a call may take without asking, and say so ONCE if the tree
+    /// will not take it: a cap that is silently absent reads as protection, and every pane would
+    /// say it if the sentence were per pane.
     fn cap(&self, scope: &ScopeId, workspace: &Path) {
         let Some(bytes) = self.memory.as_ref().and_then(|m| m.bytes(workspace)) else {
             return;
@@ -663,8 +663,10 @@ mod tests {
     use std::sync::Mutex as StdMutex;
     use std::time::{Duration, Instant};
 
+    use letibot_sessionlog::protocol::Caps;
     use letibot_sessionlog::registry::SessionWiring;
     use letibot_tools::exec::memory::{Amount, PolicySource};
+    use letibot_tools::exec::scope::MemoryUse;
     use letibot_tools::exec::{ExecError, Migration, Reaping};
 
     use super::*;
@@ -827,6 +829,11 @@ mod tests {
                 .push((scope.to_string(), bytes));
             Ok(())
         }
+
+        /// The kernel's files, read the way the kernel's tree reads them: a test writes them.
+        fn memory_use(&self, scope: &ScopeId) -> Option<MemoryUse> {
+            letibot_tools::exec::scope::memory_use_of(scope)
+        }
     }
 
     /// A registry with one session in it, and a driver whose tree is the fake's. The struct is
@@ -964,10 +971,11 @@ mod tests {
         );
     }
 
-    /// A pane is capped by the policy a `bash` call in its session gets, and the number is on the
-    /// scope before the program starts.
+    /// A pane is capped at what a call may take WITHOUT asking, and the number is on the scope
+    /// before the program starts. Not the default: that is a model call's 64 MiB, and at it
+    /// `sudo apt install` in a pane died at *Solving dependencies*.
     #[test]
-    fn a_pane_is_capped_by_the_policy_its_session_gets() {
+    fn a_pane_is_capped_at_what_a_call_may_take_without_asking() {
         let Some(_) = letibot_tokencore::apparatus::present(
             "a memory controller this box can cap with (`/proc/meminfo`)",
             Meminfo::read().is_some(),
@@ -975,9 +983,10 @@ mod tests {
             return;
         };
         let (registry, terminals, tree, workspace) = fixture("cap");
+        let ceiling = 6u64 << 30;
         let policy = MemoryPolicy {
             default: Amount::Bytes(96 << 20),
-            ceiling: Amount::Fraction(0.5),
+            ceiling: Amount::Bytes(ceiling),
             default_from: PolicySource::Project,
         };
         let terminals =
@@ -990,20 +999,134 @@ mod tests {
         let scope = format!("session.term-s-pane-{pane}");
         assert_eq!(
             tree.capped(),
-            vec![(scope.clone(), 96 << 20)],
-            "the pane's own scope is the one capped, at the policy's default"
+            vec![(scope.clone(), ceiling)],
+            "the pane's own scope is the one capped, at the policy's ceiling"
         );
         let set = std::fs::read_to_string(tree.at(&scope).join("memory.max")).expect("memory.max");
         assert_eq!(
             set.trim(),
-            (96 << 20).to_string(),
+            ceiling.to_string(),
             "and the cap is the number the kernel would read"
         );
         assert_eq!(
             PaneMemory::new(policy, LeticodeConfig::default(), false).bytes(&workspace),
-            Some(96 << 20),
-            "a whole number needs no free memory to resolve"
+            Some(ceiling),
+            "a whole number needs no free memory to resolve - and the default is not what a \
+             pane gets"
         );
+    }
+
+    /// A pane's program that dies while its scope shows the kernel killed at the cap is said to
+    /// have died THERE: cap, count, knob. The tree is the fake's, so `memory.events` is this
+    /// test's to write - the kernel's half is `exec::term`'s, on a real tree.
+    #[test]
+    fn a_pane_killed_at_its_memory_cap_says_so_and_one_killed_by_hand_does_not() {
+        let (registry, terminals, tree, _workspace) = fixture("oom");
+        let hub = registry.get("s-pane").expect("the hub");
+        let policy = MemoryPolicy {
+            default: Amount::Bytes(96 << 20),
+            ceiling: Amount::Bytes(96 << 20),
+            default_from: PolicySource::BuiltIn,
+        };
+        let terminals =
+            terminals.with_memory(PaneMemory::new(policy, LeticodeConfig::default(), false));
+        let asked = hub.attach("tui", "dead", Caps::default(), 0);
+
+        // ---- Killed at the cap: the program waits for the word, and the scope says the kernel
+        // ended one at 96 MiB before it is given.
+        let pane = terminals
+            .open(
+                "s-pane",
+                &hub,
+                "printf 'up\\n'; IFS= read -r x; kill -9 $$",
+                80,
+                24,
+            )
+            .expect("a pane");
+        wait_frame(
+            &hub,
+            &asked.head_id,
+            |f| matches!(f, ServerFrame::TermOutput { bytes, .. } if said(bytes, b"up")),
+        );
+        let scope = tree.at(&format!("session.term-s-pane-{pane}"));
+        for (file, body) in [
+            ("memory.max", (96u64 << 20).to_string()),
+            ("memory.peak", (96u64 << 20).to_string()),
+            ("memory.current", "0".to_string()),
+            ("memory.events", "oom 1\noom_kill 1\n".to_string()),
+        ] {
+            std::fs::write(scope.join(file), body).expect("the scope's memory files");
+        }
+        terminals
+            .input("s-pane", pane, b"go\r")
+            .expect("the word reaches the pane");
+        let reason = wait_ended(&hub, &asked.head_id);
+        assert!(
+            reason.contains("memory cap (96 MiB)") && reason.contains("1 process"),
+            "the ending names the cap and the count, read off the scope: {reason}"
+        );
+        assert!(
+            reason.contains("nothing else ended it"),
+            "it rules out the pty, which is where the operator went looking: {reason}"
+        );
+
+        // ---- Killed by hand, scope clean: the signal, and nothing about a cap.
+        let pane = terminals
+            .open(
+                "s-pane",
+                &hub,
+                "printf 'up\\n'; IFS= read -r x; kill -9 $$",
+                80,
+                24,
+            )
+            .expect("a second pane");
+        wait_frame(
+            &hub,
+            &asked.head_id,
+            |f| matches!(f, ServerFrame::TermOutput { bytes, .. } if said(bytes, b"up")),
+        );
+        terminals
+            .input("s-pane", pane, b"go\r")
+            .expect("the word reaches the pane");
+        assert_eq!(
+            wait_ended(&hub, &asked.head_id),
+            "the program was killed by a signal",
+            "with no kill at the cap on the scope, the signal is all the sentence has"
+        );
+    }
+
+    /// Whether the pane's bytes carry `needle` whole: a substring, not a byte.
+    fn said(bytes: &[u8], needle: &[u8]) -> bool {
+        bytes.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// The next frame of `head`'s side queue that `want` takes, or `None` at the deadline.
+    fn wait_frame(
+        hub: &Arc<Hub>,
+        head: &str,
+        want: impl Fn(&ServerFrame) -> bool,
+    ) -> Option<ServerFrame> {
+        let deadline = Instant::now() + PATIENCE;
+        let mut held: Vec<ServerFrame> = Vec::new();
+        while Instant::now() < deadline {
+            if let letibot_sessionlog::hub::Delivery::Frames(mut frames) = hub.next_batch(head, 64)
+            {
+                held.append(&mut frames);
+            }
+            if let Some(at) = held.iter().position(&want) {
+                return Some(held.remove(at));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+
+    /// The pane's ending as the head reads it: the `TermEnded` frame's reason.
+    fn wait_ended(hub: &Arc<Hub>, head: &str) -> String {
+        match wait_frame(hub, head, |f| matches!(f, ServerFrame::TermEnded { .. })) {
+            Some(ServerFrame::TermEnded { reason, .. }) => reason,
+            _ => panic!("no TermEnded reached the head"),
+        }
     }
 
     /// A daemon that starts after one that was killed finds what the dead one left: the pane scopes

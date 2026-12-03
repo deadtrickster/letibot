@@ -238,6 +238,43 @@ impl std::fmt::Debug for TermSession {
     }
 }
 
+/// [`TermSession`] keeps one program on a pty; this says how it ended when nobody ended it.
+/// A kill at the pane's memory cap has no exit status that says so, and the bare signal sent the
+/// operator looking for a pty that hung up: the scope's `memory.events` is the fact, read here.
+fn ended_sentence(
+    code: Option<i32>,
+    scope: Option<&ScopeId>,
+    tree: Option<&dyn ScopeTree>,
+) -> String {
+    let status = match code {
+        Some(0) => "the program exited".to_string(),
+        Some(c) => format!("the program exited with {c}"),
+        None => "the program was killed by a signal".to_string(),
+    };
+    if code == Some(0) {
+        return status;
+    }
+    let used = scope.and_then(|s| tree.and_then(|t| t.memory_use(s)));
+    match used {
+        Some(u) if u.oom_kills > 0 => died_at_cap(&status, &u),
+        _ => status,
+    }
+}
+
+/// `status`, and the cap the kernel killed at: the number, how many processes, and where the
+/// number is set. Nothing else ended the program, which is what the sentence has to rule out.
+fn died_at_cap(status: &str, used: &super::scope::MemoryUse) -> String {
+    let cap = used
+        .cap
+        .map_or_else(|| "an unset number".to_string(), super::scope::human_bytes);
+    format!(
+        "{status}, and the kernel ended {} process(es) at this pane's memory cap ({cap}): it ran \
+         out of memory and nothing else ended it. `[memory] ceiling` in providers.toml or \
+         leticode.toml is the number",
+        used.oom_kills
+    )
+}
+
 impl TermSession {
     /// Start the program and hand its bytes to `sink` as they arrive. Returns as soon as the
     /// child is spawned - a pane has no readiness probe, and a command that does not exist is
@@ -290,6 +327,10 @@ impl TermSession {
         let mut reader = master
             .try_clone()
             .map_err(|e| TermError::Start(format!("the pty master: {e}")))?;
+        // The scope and its tree, for the sentence the ending carries: read by the thread that
+        // waits, before a close or a sweep ends the scope and removes the files it reads.
+        let scope = cfg.scope.clone();
+        let tree = cfg.tree.clone();
 
         // One thread, both the reader and the waiter: the exit status is what says why the
         // pane ended, and a second reporter would race this one over the sentence.
@@ -314,11 +355,7 @@ impl TermSession {
                     let code = child.wait().ok().and_then(|s| s.code());
                     let why = match closing.lock().ok().and_then(|c| c.clone()) {
                         Some(said) => said,
-                        None => match code {
-                            Some(0) => "the program exited".to_string(),
-                            Some(c) => format!("the program exited with {c}"),
-                            None => "the program was killed by a signal".to_string(),
-                        },
+                        None => ended_sentence(code, scope.as_ref(), tree.as_deref()),
                     };
                     // The flag is stored before anyone is told, so a caller woken by the sink
                     // cannot find a session that still claims to be running.
@@ -596,6 +633,185 @@ mod tests {
             sink.wait_ended(PATIENCE).is_some(),
             "the program exited, so the pane must have reported an end"
         );
+    }
+
+    /// A pane on this box's real tree, in a scope of its own capped at `cap` bytes. The scope is
+    /// the caller's to end: `drop` of the session does it, as a pane's close would.
+    fn scoped(
+        tree: &Arc<dyn ScopeTree>,
+        cap: u64,
+        command: &str,
+    ) -> (TermSession, Arc<Collected>, ScopeId) {
+        use super::super::scope::{ScopeKind, human_bytes};
+        let scope = tree
+            .open(
+                ScopeKind::Session,
+                &format!(
+                    "term-test-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0)
+                ),
+                None,
+            )
+            .expect("a scope for the pane");
+        tree.cap_memory(&scope, cap)
+            .unwrap_or_else(|e| panic!("a cap of {}: {e}", human_bytes(cap)));
+        let cfg = TermConfig {
+            command: command.to_string(),
+            env: vec![
+                ("TERM".to_string(), "xterm-256color".to_string()),
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+            ],
+            cwd: std::env::temp_dir(),
+            cols: 80,
+            rows: 24,
+            scope: Some(scope.clone()),
+            tree: Some(tree.clone()),
+            confine: Vec::new(),
+        };
+        let sink = Arc::new(Collected::new());
+        let s = TermSession::start(&cfg, sink.clone()).expect("a pane on this box");
+        (s, sink, scope)
+    }
+
+    /// This box's tree, when it is one whose scopes can be capped: what the scoped tests need.
+    fn capped_tree() -> Option<Arc<dyn ScopeTree>> {
+        let tree = super::super::host_tree()
+            .ok()
+            .filter(|t| t.memory_caps().is_ok())
+            .map(Arc::from);
+        letibot_tokencore::apparatus::present(
+            "a tree this box can cap a scope's memory with (cgroup v2, memory controller)",
+            tree.is_some(),
+        )?;
+        tree
+    }
+
+    /// The tree's root goes once the test's scope has: `prune` leaves a fresh directory alone, and
+    /// a root per run under the delegated parent is debris a later sweep would have to explain.
+    fn uproot(tree: &Arc<dyn ScopeTree>) {
+        if let Some(root) = tree.root() {
+            let _ = std::fs::remove_dir(root);
+        }
+    }
+
+    /// The program that asks and, answered, runs on: the operator's `!term sudo apt install …`
+    /// shape without the sudo.
+    const ASKS_THEN_RUNS: &str =
+        "printf 'password:\\n'; IFS= read -r x; printf 'got:%s\\n' \"$x\"; sleep 2; exit 0";
+
+    /// Answer the pane, and return once the program has run on and ended: what it said last.
+    fn answer_and_await(s: &TermSession, sink: &Collected) -> (String, Duration) {
+        assert!(
+            sink.wait_for("password:", PATIENCE),
+            "the program must be up and asking before it is answered, saw {:?}",
+            sink.text()
+        );
+        s.input(b"not-the-password\r")
+            .expect("the pty takes the answer");
+        assert!(
+            sink.wait_for("got:not-the-password", PATIENCE),
+            "the answer must reach the program, saw {:?}",
+            sink.text()
+        );
+        let answered = std::time::Instant::now();
+        let why = sink.wait_ended(PATIENCE).expect("an ending");
+        (why, answered.elapsed())
+    }
+
+    /// The operator's `!term sudo apt install …` shape, without the sudo: the program asks on the
+    /// pane, is answered, runs on for seconds, and exits 0 - and the pane's ending is its own exit.
+    /// Nothing the pane did on the answer may end it: an answer is a keystroke like any other.
+    #[test]
+    fn a_program_answered_on_the_pane_runs_on_and_exits_on_its_own() {
+        let (s, sink) = pane(ASKS_THEN_RUNS);
+        let (why, ran) = answer_and_await(&s, &sink);
+        assert!(
+            ran >= Duration::from_millis(1500),
+            "the program asked for two more seconds and must have had them: {why}"
+        );
+        assert_eq!(
+            why, "the program exited",
+            "exits 0 on its own, and nobody signalled it"
+        );
+    }
+
+    /// The same on a scoped pane, which is what the daemon opens: the scope and its cap are around
+    /// the program while it asks, is answered and runs on, and end nothing.
+    #[test]
+    #[cfg(target_os = "linux")] // a cgroup v2 tree is what a pane is scoped in
+    fn a_program_answered_on_a_scoped_pane_runs_on_and_exits_on_its_own() {
+        let Some(tree) = capped_tree() else {
+            return;
+        };
+        let (s, sink, _scope) = scoped(&tree, 1 << 30, ASKS_THEN_RUNS);
+        let (why, ran) = answer_and_await(&s, &sink);
+        assert!(
+            ran >= Duration::from_millis(1500),
+            "the program asked for two more seconds and must have had them: {why}"
+        );
+        assert_eq!(
+            why, "the program exited",
+            "a scoped pane ends nothing on its own"
+        );
+        drop(s);
+        uproot(&tree);
+    }
+
+    /// This test binary re-run as a pane's program: it holds `LETIBOT_TERM_ALLOC_CHILD` MiB with
+    /// every page touched, until something ends it. An allocator that depends on nothing the box
+    /// has but the kernel's accounting.
+    #[test]
+    fn the_allocator_child() {
+        let Ok(mib) = std::env::var("LETIBOT_TERM_ALLOC_CHILD") else {
+            return;
+        };
+        let mib: usize = mib.parse().expect("a number of MiB");
+        let mut held = vec![0u8; mib << 20];
+        for (i, b) in held.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        println!("held {mib} MiB");
+        std::thread::sleep(Duration::from_secs(60));
+        drop(held);
+    }
+
+    /// A program that runs past the pane's memory cap is killed by the kernel, and the pane's ending
+    /// says so: `sudo apt install` in a `!term` pane died at *Solving dependencies* with nothing on
+    /// its row but `killed by a signal`, and the operator went looking for a pty that hung up.
+    #[test]
+    #[cfg(target_os = "linux")] // a cgroup v2 tree is what caps memory
+    fn a_program_that_outgrows_the_panes_memory_cap_is_said_to_die_at_it() {
+        let Some(tree) = capped_tree() else {
+            return;
+        };
+        let exe = std::env::current_exe().expect("this test binary's own path");
+        let (s, sink, scope) = scoped(
+            &tree,
+            16 << 20,
+            &format!(
+                "LETIBOT_TERM_ALLOC_CHILD=256 '{}' --exact exec::term::tests::the_allocator_child \
+                 --nocapture",
+                exe.display()
+            ),
+        );
+        let why = sink.wait_ended(PATIENCE).expect("an ending");
+        let used = tree
+            .memory_use(&scope)
+            .expect("the scope's memory, before anything ends it");
+        assert!(
+            used.oom_kills > 0,
+            "the kernel killed at the cap, which is the fact the sentence is read off: {used:?}"
+        );
+        assert!(
+            why.contains("memory cap") && why.contains("16 MiB"),
+            "the ending must name the cap the program died at: {why}"
+        );
+        drop(s);
+        uproot(&tree);
     }
 
     /// A resize is a fact the program is told: `stty size` inside the pane reads the pty's own
