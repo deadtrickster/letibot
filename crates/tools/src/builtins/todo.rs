@@ -12,7 +12,7 @@ use letibot_tokencore::store::{
 };
 use serde_json::{Value, json};
 
-use crate::builtins::jobs::{JobLookup, JobTable};
+use crate::builtins::jobs::{JobLookup, JobTable, TASK_ID_SHAPE, seat_task_shaped};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
 
@@ -3402,7 +3402,10 @@ impl Tool for TodoWriteTool {
                             "type": "object",
                             "properties": {
                                 "content": {"type": "string"},
-                                "job": {"type": "string"},
+                                "job": {"type": "string", "description": "A job's handle (`j…`) or its name in \
+                                 `job_list`; on a Claude Code seat, also one of its own \
+                                 background task ids (`b…`, `k…`) — quiet until you report it \
+                                 done with `task_done`."},
                                 "child": {"type": "string"},
                                 "external": {"type": "string"},
                                 "pid": {"type": "integer"},
@@ -3455,6 +3458,14 @@ impl Tool for TodoWriteTool {
                                         there, never a replace — its own rows, the \
                                         operator's and every other author's are \
                                         untouched."
+                    },
+                    "task_done": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Background tasks of YOUR OWN that ended, by id (`b…`, \
+                                        `k…`) — a Claude Code seat's, which nothing here can \
+                                        see end. Their waits come off the rows, and those rows \
+                                        are asked about again. Rides with `update` in one write."
                     }
                 },
                 "required": []
@@ -3484,16 +3495,17 @@ impl TodoWriteTool {
             for key in obj.keys() {
                 if !matches!(
                     key.as_str(),
-                    "todos" | "update" | "operator" | "target" | "wait_on"
+                    "todos" | "update" | "operator" | "target" | "wait_on" | "task_done"
                 ) {
                     return Invocation::failed(
                         format!("`{key}` is not an argument of `todo_write`"),
                         "**nothing was written.** The arguments are `todos` (the whole list), \
                          `update` (one of YOUR rows, quoted), `operator` (one of the OPERATOR's \
-                         rows, quoted), `target` (a child's board) and `wait_on` (rows already on \
+                         rows, quoted), `target` (a child's board), `wait_on` (rows already on \
                          the board, quoted, that wait on a `job`, a `child`, the `operator`'s \
                          answer, another session's answer through `ask`, or `detach: true` to take \
-                         the waits off).",
+                         the waits off) and `task_done` (the background tasks of a seat's own that \
+                         ended, by id).",
                     );
                 }
             }
@@ -3512,6 +3524,25 @@ impl TodoWriteTool {
                     .to_string(),
             );
         }
+        // `task_done` frees rows of THIS board, so it does not ride with `target` either. Parsed
+        // before anything moves and applied after the write: a call refused further down has then
+        // recorded no ending (`tasks_done`, below).
+        if args.get("task_done").is_some() && args.get("target").is_some() {
+            return Invocation::failed(
+                "`task_done` and `target` do not mix".to_string(),
+                "**nothing was written.** `task_done` reports a task of this seat's own and frees \
+                 the rows of THIS board that waited on it; `target` writes your rows onto a CHILD's \
+                 board — one call, one board. Send them separately."
+                    .to_string(),
+            );
+        }
+        let done = match args.get("task_done") {
+            Some(v) => match parse_task_done(v, jobs) {
+                Ok(ids) => ids,
+                Err(inv) => return inv,
+            },
+            None => Vec::new(),
+        };
         // A MISSING `todos` IS NOT A MISSING ARGUMENT ANY MORE. `update` and `operator` name a
         // row on their own, which is the whole point of `update`; what is refused is a call that
         // names no row by ANY of the three - see the block below the target path.
@@ -3629,7 +3660,12 @@ impl TodoWriteTool {
         };
         // A call that names no row by any field is refused: an empty `todos` once meant clear
         // the board, and with no delete it means nothing, so it must not read as something done.
-        if rows.is_empty() && updates.is_empty() && ops.is_empty() && attached.is_none() {
+        if rows.is_empty()
+            && updates.is_empty()
+            && ops.is_empty()
+            && attached.is_none()
+            && done.is_empty()
+        {
             return Invocation::failed(
                 "this call names no rows",
                 "**nothing was written**: there is no delete and no way to clear the board. \
@@ -3679,6 +3715,32 @@ impl TodoWriteTool {
             moved.waits_mine += posted.waits_mine;
             moved.waits_theirs += posted.waits_theirs;
         }
+        // AND THEN THE SEAT'S OWN REPORT, if it made one: the ended tasks are recorded, so a later
+        // wait on one is refused as over, and every `job` edge naming one comes off the open rows.
+        // The daemon's sweep frees a job's rows the same way; a seat's task has no sweep but the seat.
+        let tasks_done = (!done.is_empty()).then(|| {
+            let table = jobs.expect("parse_task_done refused a table with no seat tasks");
+            let ended = table.end_tasks(&done);
+            let freed: Vec<&str> = ended
+                .iter()
+                .filter(|e| e.was_open)
+                .map(|e| e.id.as_str())
+                .collect();
+            let resolved = if freed.is_empty() {
+                Vec::new()
+            } else {
+                self.board.resolve_waits(
+                    |need| match need {
+                        TodoNeed::Job { handle } if freed.contains(&handle.as_str()) => {
+                            Some(format!("task {handle} ended (you reported it done)"))
+                        }
+                        _ => None,
+                    },
+                    |_| None,
+                )
+            };
+            (ended, resolved)
+        });
         let (moved_mine, moved_theirs) = (moved.mine, moved.theirs);
         // What this call started with, so the reply can say which rows it did not remove - only
         // when `todos` was sent, since a call that names one row never said what the list is.
@@ -3704,6 +3766,25 @@ impl TodoWriteTool {
             wrote.extend(attached.pending.iter().map(|a| a.content.as_str()));
         }
         let mut out = render_answer(&board, &wrote);
+        if let Some((ended, resolved)) = &tasks_done {
+            out.push('\n');
+            out.push_str(&resolved_waits_note(resolved));
+            let freed: Vec<&str> = resolved.iter().map(|r| r.handle.as_str()).collect();
+            // An id nothing waited on is still the seat's word, and still recorded: said so the
+            // model knows a later wait on it is refused as over.
+            for end in ended.iter().filter(|e| !freed.contains(&e.id.as_str())) {
+                out.push_str(&format!(
+                    "`{}` is recorded as ended; no row of this board waits on it.\n",
+                    end.id
+                ));
+            }
+            if !resolved.is_empty() {
+                out.push_str(
+                    "The rows a wait came off are the check's again: asked about once it is due, \
+                     like any row that waits on nothing.\n",
+                );
+            }
+        }
         if !updates.is_empty() {
             out.push_str(&format!(
                 "\nof your own rows you named, {} changed status{}.\n",
@@ -3853,13 +3934,15 @@ impl TodoWriteTool {
         };
         let shape = || {
             "`wait_on` is a list of {\"content\": \"<the row, quoted exactly>\", \"job\": \"<a \
-             handle or name `job_list` prints>\"}, or \"child\": \"<a session id `task` handed \
-             back, or its slug>\" in place of `job`, or \"operator\": {\"question\": \"…\", \"options\": \
-             [\"…\", \"…\"]} to wait on the operator's answer, or \"ask\": {\"session\": \"<another \
+             handle or name `job_list` prints, or a task of your own by its id, `b…` or \
+             `k…`>\"}, or \"child\": \"<a session id `task` handed back, or its slug>\" in place \
+             of `job`, or \"operator\": {\"question\": \"…\", \"options\": [\"…\", \"…\"]} \
+             to wait on the operator's answer, or \"ask\": {\"session\": \"<another \
              session>\", \"room\": \"<a room, optional>\", \"question\": \"…\"} to wait on \
              another session's answer, \"external\": \"<what the row waits on, in your own \
-             words>\" for something outside this machine that nothing here can watch, or \"pid\": <a process id on this host> to wait on it exiting, or \
-             \"detach\": true to take the row's waits off."
+             words>\" for something outside this machine that nothing here can watch, or \
+             \"pid\": <a process id on this host> to wait on it exiting, or \"detach\": true \
+             to take the row's waits off."
                 .to_string()
         };
         let Some(list) = v.as_array() else {
@@ -4161,14 +4244,39 @@ impl TodoWriteTool {
                                      for",
                                     found.word
                                 ),
-                                format!(
-                                    "read what it said with `job_output {}` and act on the row now.",
-                                    found.handle
-                                ),
+                                // A task of the seat's own tool is read with the seat's own tools; a
+                                // job with `job_output`.
+                                if seat_task_shaped(asked) {
+                                    "read what it said with your own task tools and act on the row \
+                                     now."
+                                        .to_string()
+                                } else {
+                                    format!(
+                                        "read what it said with `job_output {}` and act on the row now.",
+                                        found.handle
+                                    )
+                                },
                             );
                         }
                         Err(JobLookup::Several(_)) => return Err(table.several(asked)),
-                        Err(JobLookup::Unknown) => return Err(table.unknown(asked)),
+                        // A background task of the SEAT's own tool, by the shape of its id: nothing
+                        // here sees it end, so the seat's word opens it here and `task_done` closes
+                        // it. A session's table has no such record, and the refusal names the shapes.
+                        Err(JobLookup::Unknown)
+                            if seat_task_shaped(asked) && table.open_task(asked) =>
+                        {
+                            Wait::On(TodoNeed::Job {
+                                handle: asked.to_string(),
+                            })
+                        }
+                        Err(JobLookup::Unknown) => {
+                            let mut inv = table.unknown(asked);
+                            if seat_task_shaped(asked) {
+                                inv.payload
+                                    .push_str(&format!("\n\n{}", not_a_seats_board(asked)));
+                            }
+                            return Err(inv);
+                        }
                     }
                 }
                 _ => {
@@ -4536,6 +4644,19 @@ fn waits_said(
              child's goes: `needs` is restated whole.\n",
         );
     }
+    // And a wait on one of the seat's own background tasks: nothing here can see the task end,
+    // so the model has to know that its own report is what releases the row, and by which door.
+    if plan
+        .iter()
+        .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Job { handle }) if seat_task_shaped(handle)))
+    {
+        out.push_str(
+            "A row waiting on one of YOUR OWN background tasks (`b…`, `k…`) is not asked about \
+             until you report it done with `task_done`, because nothing here can see it end: \
+             `todo_write {\"task_done\": [\"<the task id>\"]}` takes the wait off that row, and \
+             the row is asked about again. `detach` takes it off too.\n",
+        );
+    }
     out
 }
 
@@ -4787,11 +4908,24 @@ fn resolve_job_needs(
                 // A handle this table does not hold is kept: it may be one the daemon ran before a
                 // restart. A NAME it does not hold is a wait nothing would ever end.
                 Err(JobLookup::Unknown) if job_handle_shaped(handle) => {}
+                // A background task of the SEAT's own tool, named here for the first time: opened
+                // by this row, as `wait_on`'s `job` opens one. A session's table has no such record
+                // (`open_task` says so), and the refusal below names the shapes.
+                Err(JobLookup::Unknown) if seat_task_shaped(handle) && table.open_task(handle) => {}
                 Err(why) => {
                     let refusal = match why {
                         JobLookup::Several(_) => table.several(handle),
                         JobLookup::Unknown => table.unknown(handle),
                     };
+                    let mut payload = format!(
+                        "a `job` need names a job by the handle `bash` and `job_list` print \
+                         (`j…`), or by the name it was started under while it is in this \
+                         session's table; the handle is what goes on the row.\n\n{}",
+                        refusal.payload
+                    );
+                    if seat_task_shaped(handle) {
+                        payload.push_str(&format!("\n\n{}", not_a_seats_board(handle)));
+                    }
                     return Err(Invocation::failed(
                         format!(
                             "nothing was written: the row `{content}` needs a job `{handle}`, \
@@ -4802,12 +4936,7 @@ fn resolve_job_needs(
                                     "no job of this session has that name or handle".to_string(),
                             }
                         ),
-                        format!(
-                            "a `job` need names a job by the handle `bash` and `job_list` print \
-                             (`j…`), or by the name it was started under while it is in this \
-                             session's table; the handle is what goes on the row.\n\n{}",
-                            refusal.payload
-                        ),
+                        payload,
                     ));
                 }
             }
@@ -4865,6 +4994,76 @@ fn job_handle_shaped(name: &str) -> bool {
     name.strip_prefix('j')
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         || name.starts_with("s-")
+}
+
+/// The sentence that refuses a background task id on a board that is not a SEAT's, and says what
+/// `job` takes there instead. A daemon's session has no tasks of its own tool, and every job it
+/// runs reports its own end, so there is nothing a task-shaped id could be on its board.
+fn not_a_seats_board(id: &str) -> String {
+    format!(
+        "`{id}` has the shape of a background task of a Claude Code SEAT's own tool, which only a \
+         seat's board can wait on: this session's jobs end by themselves, and a `job` wait takes a \
+         job by its handle (`j…`) or by the name it was started under."
+    )
+}
+
+/// `task_done`: the background tasks of a SEAT's own tool that ended, by id - a list of task ids
+/// and nothing else, and only a seat's table can take it: a daemon's jobs report their own ends.
+/// Checked before anything is written and applied after the board's write.
+#[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+fn parse_task_done(v: &Value, jobs: Option<&dyn JobTable>) -> Result<Vec<String>, Invocation> {
+    let refused = |what: String| {
+        Invocation::failed(
+            what,
+            format!(
+                "**nothing was written.** `task_done` is a list of the background task ids that \
+                 ended, as your own task tools handed them back: {{\"task_done\": \
+                 [\"b7c1d2e3a\"]}}. A task id is {TASK_ID_SHAPE}."
+            ),
+        )
+    };
+    let Some(list) = v.as_array() else {
+        let kind = match v {
+            Value::String(_) => "a string",
+            Value::Number(_) => "a number",
+            Value::Object(_) => "an object",
+            Value::Bool(_) => "a boolean",
+            Value::Null => "`null`",
+            Value::Array(_) => "a list",
+        };
+        return Err(refused(format!(
+            "`task_done` is a list of the background task ids that ended, not {kind}"
+        )));
+    };
+    if list.is_empty() {
+        return Err(refused("`task_done` names no task".to_string()));
+    }
+    let mut ids: Vec<String> = Vec::with_capacity(list.len());
+    for (i, v) in list.iter().enumerate() {
+        let Some(id) = v.as_str() else {
+            return Err(refused(format!(
+                "`task_done` entry {} is not a string",
+                i + 1
+            )));
+        };
+        if !seat_task_shaped(id) {
+            return Err(refused(format!("`{id}` is not a task id: {TASK_ID_SHAPE}")));
+        }
+        if !ids.iter().any(|have| have == id) {
+            ids.push(id.to_string());
+        }
+    }
+    if !jobs.is_some_and(|t| t.holds_seat_tasks()) {
+        return Err(Invocation::failed(
+            "`task_done` is a Claude Code seat's argument".to_string(),
+            "**nothing was written.** `task_done` reports one of a SEAT's own background tasks \
+             (`b…`, `k…`) done, because nothing else can see it end. This session's jobs end by \
+             themselves - a row that waits on one is released when the settlement reaches you - so \
+             there is nothing to report here."
+                .to_string(),
+        ));
+    }
+    Ok(ids)
 }
 
 /// One `needs` entry: a plain string (the other row's own words), or the tagged form the store and

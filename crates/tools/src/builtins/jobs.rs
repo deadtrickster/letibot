@@ -2,6 +2,8 @@
 //! predicate is a handle, so no wait or kill can match its own waiter, and where three
 //! outcomes stay distinct - it happened, the deadline passed, it was never there.
 
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use letibot_transcript::text::clip_chars;
@@ -209,6 +211,37 @@ pub trait JobTable {
     fn unknown(&self, asked: &str) -> Invocation;
     /// The refusal for a name more than one job answers to.
     fn several(&self, asked: &str) -> Invocation;
+
+    /// The background tasks of a SEAT's own tool this table also resolves: a seat's board has them,
+    /// a daemon's job table has not. The three doors below are built on it, so a table hands the
+    /// record over or keeps all three defaults.
+    fn seat_tasks(&self) -> Option<&Mutex<SeatTasks>> {
+        None
+    }
+
+    /// Whether `todo_write`'s `task_done` is this table's to take: it names a task of a seat's own
+    /// tool, and nothing else can report one.
+    fn holds_seat_tasks(&self) -> bool {
+        self.seat_tasks().is_some()
+    }
+
+    /// Record `id` as a task the seat says is running - called for an id [`seat_task_shaped`] that
+    /// [`Self::look`] did not hold; `false` for a table that is not a seat's, and the wait refuses.
+    /// A call refused further on leaves it open: nothing waits on it, and the seat did say so.
+    fn open_task(&self, id: &str) -> bool {
+        let Some(tasks) = self.seat_tasks() else {
+            return false;
+        };
+        tasks.lock().unwrap_or_else(|e| e.into_inner()).open(id);
+        true
+    }
+
+    /// Record each id as ended by the seat's word, and say which were open here.
+    fn end_tasks(&self, ids: &[String]) -> Vec<TaskEnd> {
+        self.seat_tasks()
+            .map(|tasks| tasks.lock().unwrap_or_else(|e| e.into_inner()).end(ids))
+            .unwrap_or_default()
+    }
 }
 
 impl JobTable for [JobView] {
@@ -262,6 +295,101 @@ impl JobTable for Vec<JobView> {
         self.as_slice().several(asked)
     }
 }
+
+/// The background tasks of a SEAT's own tool that its rows wait on, by the seat's word alone: a
+/// Claude Code session's `b…` and `k…`, which nothing here can see end. Open from the call that
+/// attaches a wait on one, ended by the call that reports it; kept for the bridge process's life.
+#[derive(Debug, Default)]
+pub struct SeatTasks {
+    open: BTreeSet<String>,
+    ended: BTreeSet<String>,
+}
+
+impl SeatTasks {
+    /// Record `id` as a task the seat says is running. Only reached for an id the record does not
+    /// know: an ended one is refused as over before the caller gets here, so an id is open, ended
+    /// or unnamed and never two of those.
+    pub fn open(&mut self, id: &str) {
+        self.open.insert(id.to_string());
+    }
+
+    /// Record each of `ids` as ended by the seat's word, and say for each whether it was open here
+    /// - whether any row could have been waiting on it.
+    pub fn end(&mut self, ids: &[String]) -> Vec<TaskEnd> {
+        ids.iter()
+            .map(|id| {
+                let was_open = self.open.remove(id);
+                self.ended.insert(id.clone());
+                TaskEnd {
+                    id: id.clone(),
+                    was_open,
+                }
+            })
+            .collect()
+    }
+
+    /// What the table knows of `id`: open is running, ended is a wait refused as over, and `None`
+    /// is an id the seat has not named.
+    pub fn found(&self, id: &str) -> Option<Found> {
+        if self.open.contains(id) {
+            Some(Found {
+                handle: id.to_string(),
+                running: true,
+                word: "running".into(),
+            })
+        } else if self.ended.contains(id) {
+            Some(Found {
+                handle: id.to_string(),
+                running: false,
+                word: TASK_ENDED_WORD.to_string(),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Whether `id` is one the seat has named, open or ended.
+    pub fn knows(&self, id: &str) -> bool {
+        self.open.contains(id) || self.ended.contains(id)
+    }
+
+    /// The tasks the seat has not reported ended, in id order: what the plan check reads as running.
+    pub fn open_ids(&self) -> impl Iterator<Item = &str> {
+        self.open.iter().map(String::as_str)
+    }
+}
+
+/// The listing's word for a task the seat reported done, in the refusal that says a wait on it is
+/// over.
+pub const TASK_ENDED_WORD: &str = "you reported it done";
+
+/// What [`JobTable::end_tasks`] found for one id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskEnd {
+    pub id: String,
+    /// Whether the table held it open - so whether any row could have been waiting on it. An id the
+    /// seat never named is recorded as ended all the same: it is the seat's word, and a later wait on
+    /// it is refused as over.
+    pub was_open: bool,
+}
+
+/// Whether `id` is shaped like a background task of a Claude Code SEAT's own tool: `b…` or `k…`,
+/// then lowercase letters, digits, `-` or `_`, with a digit among them. The digit keeps a WORD out
+/// (`build` is a job's name, not an id); the shape is disjoint from every handle a daemon mints.
+pub fn seat_task_shaped(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix(['b', 'k']) else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.bytes().any(|b| b.is_ascii_digit())
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
+/// The task-id shape in words, for every refusal that names it: [`seat_task_shaped`].
+pub const TASK_ID_SHAPE: &str =
+    "`b…` or `k…`, then letters, digits, `-` or `_`, and a digit among them — a word is not an id";
 
 /// The refusal for a name that fits more than one job: guessing would act on a job the
 /// caller did not name, so both ids are listed and the name is kept as it was asked for.

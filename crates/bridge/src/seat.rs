@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use letibot_tokencore::store::{Store, TodoItem, TodoNeed, TodoStatus};
-use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable};
+use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable, SeatTasks, TASK_ID_SHAPE};
 use letibot_tools::builtins::todo::{
     Board, Boards, ChildSessions, ChildTodos, RunningChild, RunningJobs, TodoBoard, TodoNagClock,
     TodoWriteTool, board_of, resolved_waits_note, the_plan_as_checked, unfinished_plan, wait_ended,
@@ -69,6 +69,10 @@ pub struct Seat {
     /// This seat's OWN jobs (`seat_job_start`), which no daemon runs: the bridge does, and the
     /// store keeps their rows under the seat's handle.
     jobs: Arc<SeatJobs>,
+    /// The background tasks of the seat's OWN tool that rows wait on, by the seat's word: a Claude
+    /// Code session's `b…` and `k…`, which nothing here can see run or end. Kept for this process
+    /// alone - a restarted bridge has lost them, and their rows are the check's again.
+    tasks: Arc<Mutex<SeatTasks>>,
     /// The seat's channel: the nags and its own jobs' endings, kept so a client that reconnects is
     /// told what it missed. Created by the first [`Seat::watch`].
     outbox: Mutex<Option<Arc<Outbox>>>,
@@ -118,6 +122,7 @@ impl Seat {
             heads,
             folder: None,
             jobs,
+            tasks: Arc::new(Mutex::new(SeatTasks::default())),
             outbox: Mutex::new(None),
             nag,
             notes: AtomicU64::new(0),
@@ -447,6 +452,22 @@ impl Seat {
                 .running(job.handle.clone())
                 .about(job.handle.clone(), job.command.clone());
         }
+        // And its own background tasks, which only the seat can see end: running from the call that
+        // attached a wait on one to the call that reports it done, and in the signature for the same
+        // reason a job is - their leaving it is what makes the row askable again.
+        for id in self
+            .tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .open_ids()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+        {
+            signature.push_str(&format!("|task:{id}"));
+            jobs = jobs
+                .running(id.as_str())
+                .about(id, "one of this seat's own background tasks");
+        }
         // And the processes the board names by pid: the only fact about them is the process table,
         // so it is read here and the pair travels to the narrowing - and into the signature, because
         // an exit is what makes the row askable again.
@@ -460,7 +481,8 @@ impl Seat {
     }
 
     /// The open jobs of every package and of the seat itself, as the board's `job` waits are
-    /// resolved against.
+    /// resolved against, beside the seat's own background tasks - open, or the ones it reported done
+    /// so that a wait on one is refused as over rather than unknown.
     fn open_jobs(&self) -> PackageJobs {
         let heads: Vec<Arc<Head>> = self
             .heads
@@ -476,7 +498,10 @@ impl Seat {
         open.extend(self.jobs.open().into_iter().map(|j| j.handle));
         open.sort();
         open.dedup();
-        PackageJobs { open }
+        PackageJobs {
+            open,
+            tasks: self.tasks.clone(),
+        }
     }
 
     /// Push this seat's nags - and its own jobs' endings - on `tx` from now on, watching the board
@@ -790,17 +815,22 @@ impl ChildTodos for Packages {
     }
 }
 
-/// The open jobs of the seat's packages, as `TodoWriteTool`'s job table. The bridge holds handles
-/// and no names, so a handle this table does not hold is kept - it may be one a package ran before
-/// this bridge started - exactly as a process host's table keeps one from before a restart.
+/// The open jobs of the seat's packages, as `TodoWriteTool`'s job table, beside the seat's own
+/// background tasks. A handle it does not hold is kept, as a process host's table keeps one from
+/// before a restart; a task the seat reported done is found here as ended, so a wait on it refuses.
 #[derive(Default)]
 pub struct PackageJobs {
     open: Vec<String>,
+    tasks: Arc<Mutex<SeatTasks>>,
 }
 
 impl PackageJobs {
     fn is_open(&self, asked: &str) -> bool {
         self.open.iter().any(|h| h == asked)
+    }
+
+    fn tasks(&self) -> std::sync::MutexGuard<'_, SeatTasks> {
+        self.tasks.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -808,18 +838,18 @@ impl JobTable for PackageJobs {
     fn look(&self, asked: &str) -> Result<Found, JobLookup> {
         // Only a package's OPEN jobs are here, so a handle it holds is a job still running: the
         // bridge has no name for a job, and no table of the ones a daemon has settled.
-        match self.open.iter().find(|h| *h == asked) {
-            Some(handle) => Ok(Found {
-                handle: handle.clone(),
+        if self.is_open(asked) {
+            return Ok(Found {
+                handle: asked.to_string(),
                 running: true,
                 word: "running".into(),
-            }),
-            None => Err(JobLookup::Unknown),
+            });
         }
+        self.tasks().found(asked).ok_or(JobLookup::Unknown)
     }
 
     fn knows(&self, name: &str) -> bool {
-        self.is_open(name)
+        self.is_open(name) || self.tasks().knows(name)
     }
 
     fn unknown(&self, asked: &str) -> Invocation {
@@ -838,8 +868,9 @@ impl JobTable for PackageJobs {
         Invocation::failed(
             format!("no job called `{asked}`"),
             format!(
-                "{have}. A package's job is named by the handle `leticode_status` lists in its \
-                 `jobs_open` - the `j…` the daemon minted."
+                "{have}. This table takes a package's job by the handle `leticode_status` lists \
+                 in its `jobs_open` - the `j…` the daemon minted - or a task of the seat's own \
+                 tool by its id: {TASK_ID_SHAPE}. Nothing else is a wait this seat could end."
             ),
         )
     }
@@ -847,6 +878,10 @@ impl JobTable for PackageJobs {
     fn several(&self, asked: &str) -> Invocation {
         // A handle names one job by construction, so this is the unknown case under another word.
         self.unknown(asked)
+    }
+
+    fn seat_tasks(&self) -> Option<&Mutex<SeatTasks>> {
+        Some(self.tasks.as_ref())
     }
 }
 

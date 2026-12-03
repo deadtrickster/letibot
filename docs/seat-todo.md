@@ -50,6 +50,22 @@ v41 gains the table at its next open, empty.
   (`crates/tools/src/builtins/todo.rs:2302`) runs unchanged. It is not what the check SUGGESTS: a
   package's job is named as that package's (`K1 is running j83509`) and what a row whose package is
   busy is offered is that package's TURN, which is a `child` wait (R156).
+  - **A background task of the seat's own tool** (R406) is a `job` wait too, by its id: a Claude
+    Code session's `b…` (a backgrounded command or agent) or `k…` (an MCP task), which no daemon
+    runs and nothing here can see end. The id is told by its shape
+    (`jobs::seat_task_shaped`: `b`/`k`, lowercase letters, digits, `-`, `_`, and a digit - a word is
+    not an id), and only a SEAT's table takes one (`JobTable::seat_tasks`; a session's refuses it by
+    name, `not_a_seats_board`). The seat's word is the whole record: open from the call that
+    attaches the wait (`JobTable::open_task`, from `parse_waits`'s `job` and from
+    `resolve_job_needs` for a `needs` entry), ended by `todo_write {"task_done": ["b…"]}`
+    (`parse_task_done`, `JobTable::end_tasks`), which in the same call takes the wait off every
+    open row that carried it (`TodoBoard::resolve_waits`, the daemon's sweep primitive) and says
+    which; after that a wait on the id is refused as over. Between the two the seat's watcher
+    lists it as running (`Seat::packages`), so the row is quiet and its leaving the list is what
+    makes the row askable again. The record is the bridge process's (`Seat::tasks`) and not the
+    store's: a restarted bridge has lost it, and the rows that waited read as met - the check's
+    again until the seat re-attaches - which is the safe direction, since a record that outlived
+    the tasks would silence their rows for good.
 - **`todo`** - a row on ANOTHER board: a letibot session's of this project, or another external
   seat's, by its seat id (`lab2x1/cc-<claude session>`, or `lab2x1/s-<session>` for a session).
   `{"kind": "todo", "seat": "lab2x1/cc-9f2a…", "content": "<that
@@ -283,6 +299,12 @@ the gate; a child's daemon arms no tick either (R404).
 - `a_packages_open_job_is_a_wait_on_that_package_and_ends_with_it`.
 - `a_row_waiting_on_the_operator_is_said_parked_once_and_not_again_until_the_answer_lands` - one
   line naming the question, never `NOTHING can start`, and the row is work again once answered.
+- `a_row_waiting_on_a_seat_task_is_quiet_until_the_seat_reports_it_done` (R406) - `wait_on {job:
+  "b…"}` is taken by the id's shape, the row is quiet while the task is open, `task_done` takes the
+  wait off and the row is asked about once more, and a later wait on the id is refused as over.
+- `a_job_wait_on_what_is_neither_a_job_nor_a_seat_task_is_refused_by_name` (R406) - a word, a bare
+  letter and an uppercase id are refused naming `j…` and `b…`/`k…`; a `task_done` that is not a
+  list of task ids is refused saying what one is.
 
 `crates/bridge/tests/seat_nag.rs` drives the monitor with the real `letibot-mcp`:
 
@@ -297,7 +319,9 @@ the gate; a child's daemon arms no tick either (R404).
 `crates/tokencore`: `a_seat_board_survives_a_store_that_gains_its_table` (a v40 store migrates to 41
 and keeps a seat's rows). `crates/tools`: the moved nag tests, unchanged in what they assert, and
 `a_plan_parked_on_the_operator_says_parked_and_never_that_nothing_can_start` /
-`a_parked_plan_is_said_once_and_not_again_on_the_ladder`.
+`a_parked_plan_is_said_once_and_not_again_on_the_ladder`. `crates/tools/src/builtins/todo/tests/seat_tasks.rs`
+(R406): the id's shape, a wait taken against a seat's table and refused by a daemon's with the shapes
+named, the `needs` entry by the same rule, `task_done`'s own shapes and that it is a seat's door.
 
 `crates/harnessd/src/seat_asks/tests.rs` - the question reaching the head and its answer:
 

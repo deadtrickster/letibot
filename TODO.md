@@ -3757,9 +3757,21 @@ Test: a held session with one running subagent; `leticode_mode <sub id> read-onl
 
 ## R406 - A seat's board cannot wait on its own Claude Code background task
 
-**Status:** filed, 2026-12-03 (cc@dead, dm #3964).
+**Status:** built on `board-waits-on-seat-tasks`, 2026-12-03. Severity: medium (a quiet row that never resolves).
 
 `todo_write`'s `wait_on.job` takes only daemon job handles (`j…`). A Claude Code background task id (`b…`) is refused, so seats file those waits as `external`, which the check stops asking about for 2 hours and which never resolves on its own. Accept a seat's own background task as a `job`-kind wait, resolved when the harness reports it done. Or name a `task` kind for it. Test: a row waiting on a seat task id is released when that task's completion is recorded.
+
+**Built.** A seat task is a `job` wait whose handle is the task id: no new need kind, so no store, wire or head change. The bridge cannot see a Claude Code task run or end, so the seat's word is the whole record.
+
+- `jobs::seat_task_shaped` tells the id: `b` or `k`, lowercase letters, digits, `-`, `_`, and a digit among them - a word (`build`) is not an id. `JobTable::seat_tasks` hands the record over; `open_task` and `end_tasks` are built on it, and a daemon's `[JobView]` table keeps the defaults, so a session refuses a task id by name (`not_a_seats_board`) saying what `job` takes there.
+- `parse_waits`'s `job` and `resolve_job_needs` take an unknown task-shaped id against a seat's table and open it; an ended one is refused as over (`you reported it done`).
+- `todo_write {"task_done": ["b…"]}` (`parse_task_done`, `SeatTasks::end`) records the ends and, in the same call, takes every `job` edge that names one off the open rows (`TodoBoard::resolve_waits`, the daemon's sweep primitive), saying which rows it freed. A task no row waits on is recorded and said.
+- The bridge's `Seat::tasks` holds the record (`PackageJobs` resolves against it); `Seat::packages` lists open tasks as running and signs them into the watcher's signature, so the row is quiet while the task is open and askable the moment it is not.
+- Texts: the tool's schema (`job`'s description, the `task_done` property, the argument list and `wait_on`'s shape), the plugin guide (`crates/bridge/src/guide.md`, this seat's own board) and `docs/seat-todo.md`.
+
+**Tests.** `crates/tools/src/builtins/todo/tests/seat_tasks.rs`: `a_seat_task_id_is_told_by_its_shape`, `a_wait_on_a_seat_task_keeps_the_row_quiet_until_the_seat_reports_it_done`, `a_needs_entry_names_a_seat_task_by_the_same_rule`, `a_seat_task_id_is_refused_by_a_daemons_table_and_the_refusal_names_the_shapes`, `task_done_takes_a_list_of_task_ids_and_only_on_a_seat`, `the_argument_list_names_task_done`. `crates/bridge/tests/seat_todo.rs`: `a_row_waiting_on_a_seat_task_is_quiet_until_the_seat_reports_it_done`, `a_job_wait_on_what_is_neither_a_job_nor_a_seat_task_is_refused_by_name`.
+
+**Left.** The record is the bridge process's, not the store's: a bridge that restarted has lost it and the rows that waited read as met until the seat re-attaches, and a task the seat never reports stays quiet - the seat's word is the record, as an `operator` wait is the person's. An id with no digit in it is refused by shape, and the seat falls back to `external` for it.
 
 ## R407 - A child on an older protocol reads as "cannot say whether it is stuck"
 

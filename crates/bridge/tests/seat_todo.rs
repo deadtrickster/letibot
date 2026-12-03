@@ -446,6 +446,123 @@ fn a_seat_jobs_end_settles_its_row_and_pushes_one_job_ended() {
     assert_ne!(job["state"], json!("running"), "{job}");
 }
 
+/// A background task of the seat's OWN tool - a Claude Code `b…` - as a wait: the seat's word is
+/// the record, since the bridge cannot see it run or end. The id is taken by its shape, the row is
+/// quiet while the task is open, and `task_done` takes the wait off and makes the row work again.
+#[test]
+fn a_row_waiting_on_a_seat_task_is_quiet_until_the_seat_reports_it_done() {
+    seat_handle();
+    let (_dir, store, folder) = scratch("seat-task");
+    let bridge = bridge(&store, &folder);
+    let (tx, rx) = mpsc::channel();
+    bridge.push_seat(tx);
+    call(
+        &bridge,
+        "todo_write",
+        json!({"todos": [{"content": "collect the build", "status": "in_progress"}]}),
+    )
+    .expect("the row is written");
+    let said = call(
+        &bridge,
+        "todo_write",
+        json!({"wait_on": [{"content": "collect the build", "job": "b7c1d2e3a"}]}),
+    )
+    .expect("a task of the seat's own is a wait it can make");
+    assert_eq!(said["stored"], json!(true), "{said}");
+    assert!(
+        said["said"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("`task_done`"),
+        "the reply names the door that ends the wait: {said}"
+    );
+    settle(&rx);
+    assert_eq!(
+        rows(&bridge).remove(0).needs,
+        vec![TodoNeed::Job {
+            handle: "b7c1d2e3a".into()
+        }],
+        "the task id is on the row"
+    );
+    assert!(
+        nags(&rx, WINDOW * 3).is_empty(),
+        "a row waiting on the seat's own task is quiet while it is open"
+    );
+
+    // The task ends and the seat says so: the wait comes off, and the row is work again.
+    let done = call(&bridge, "todo_write", json!({"task_done": ["b7c1d2e3a"]}))
+        .expect("the completion is recorded");
+    let said = done["said"].as_str().unwrap_or_default();
+    assert!(
+        said.contains("no longer a wait of `collect the build`"),
+        "the reply names the row it freed: {done}"
+    );
+    assert!(
+        rows(&bridge).remove(0).needs.is_empty(),
+        "and the wait is off the board, in the store too"
+    );
+    let after = nags(&rx, WINDOW + Duration::from_millis(600));
+    let checks: Vec<&Value> = after
+        .iter()
+        .filter(|n| n["params"]["meta"]["event"] == "todo")
+        .collect();
+    assert_eq!(checks.len(), 1, "the row is work again: {after:?}");
+    assert!(nag_text(checks[0]).contains("collect the build"));
+
+    // And an ended task is nothing to wait on.
+    let again = call(
+        &bridge,
+        "todo_write",
+        json!({"wait_on": [{"content": "collect the build", "job": "b7c1d2e3a"}]}),
+    )
+    .expect_err("an ended task is nothing to wait for");
+    assert!(again.contains("already ended"), "{again}");
+}
+
+/// The shapes, refused by name at the seat's own table: a `job` that is no package's handle, no
+/// seat job and not shaped like a task, and a `task_done` that is not a list of task ids. Both
+/// refusals say what the table takes.
+#[test]
+fn a_job_wait_on_what_is_neither_a_job_nor_a_seat_task_is_refused_by_name() {
+    seat_handle();
+    let (_dir, store, folder) = scratch("task-shapes");
+    let bridge = bridge(&store, &folder);
+    call(
+        &bridge,
+        "todo_write",
+        json!({"todos": [{"content": "collect the build", "status": "in_progress"}]}),
+    )
+    .expect("the row is written");
+    for job in ["build", "b", "B12"] {
+        let refused = call(
+            &bridge,
+            "todo_write",
+            json!({"wait_on": [{"content": "collect the build", "job": job}]}),
+        )
+        .expect_err("no job, no task");
+        assert!(
+            refused.contains("no job called")
+                && refused.contains("`j…`")
+                && refused.contains("`b…`"),
+            "the refusal names the shapes the table takes: {refused}"
+        );
+    }
+    assert!(
+        rows(&bridge).remove(0).needs.is_empty(),
+        "no refusal wrote a wait"
+    );
+
+    let refused = call(&bridge, "todo_write", json!({"task_done": "b7c1d2e3a"}))
+        .expect_err("a bare string is not the shape");
+    assert!(refused.contains("`task_done` is a list"), "{refused}");
+    let refused = call(&bridge, "todo_write", json!({"task_done": ["build"]}))
+        .expect_err("a word is not a task id");
+    assert!(
+        refused.contains("`build` is not a task id"),
+        "and the refusal says what one is: {refused}"
+    );
+}
+
 /// A process this host is already running, waited on by its pid: quiet while it is there, settled
 /// when it exits - and a pid the number was reused for is a different process.
 #[test]
