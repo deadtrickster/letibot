@@ -350,6 +350,10 @@ pub struct App {
     /// The entries of `pending_prompts` that are skill loads, as `(name, words)`: drawn as
     /// `queued: NAME`, and kept out of alt-up, since the hub does not withdraw a skill load.
     pub(crate) skill_echoes: Vec<(String, String)>,
+    /// The operator's own `!` run, in flight on the daemon. Its line leaves `pending_prompts` when
+    /// the daemon says it started and is drawn here as `running` until the line's rows land: they
+    /// land at the settle, which for a long command is minutes after the echo said `queued`.
+    pub(crate) operator_run: Option<OperatorRun>,
     /// Set by Tab for the one `submit` it makes, so the prompt goes out on the queue lane.
     pub(crate) queue_lane: bool,
     /// The chips in the composer: the pictures and files the person pasted, each with the text
@@ -1423,6 +1427,25 @@ pub const UNCONFIRMED: &str = "queued";
 /// A prompt on the queue lane: it opens its own turn once the running one ends.
 pub const AFTER_TURN: &str = "queued for after this turn · alt-↑ edits";
 
+/// The mark on a `!` line whose command the daemon has started, before its elapsed time: the
+/// word `queued` stood in place of, and never moved, for the whole of a long command.
+pub const RUNNING: &str = "running";
+
+/// The operator's own `!` run, in flight on the daemon. See [`App::operator_run`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OperatorRun {
+    /// The line as the operator typed it, bang included: the row this state is drawn on, and what
+    /// the `User` row at the settle is matched by.
+    pub(crate) line: String,
+    /// The job's handle: what ctrl-o moves.
+    pub(crate) job: String,
+    /// The head's clock when the daemon said it started, or 0 if the head had no clock then.
+    pub(crate) started_at: u64,
+    /// The daemon said it cannot read the run, so it may be waiting on a line without any card
+    /// saying so: a bare line is held rather than spent on the model.
+    pub(crate) unreadable: bool,
+}
+
 /// The opening delimiter of a screen sent by `/cells`, and its closing one. A marker, because two
 /// readers need the edges: the model, to know where the words stop, and this head, to fold a copy
 /// of its own screen out of its transcript ([`fold_cells`]).
@@ -1530,6 +1553,7 @@ impl App {
             pending_prompts: Vec::new(),
             after_turn: Vec::new(),
             skill_echoes: Vec::new(),
+            operator_run: None,
             queue_lane: false,
             chips: Vec::new(),
             contexts: Vec::new(),
@@ -1876,6 +1900,8 @@ impl App {
     pub fn animating(&self) -> bool {
         // A turn in flight: the status row's spinner and its clock, and the run's own marker.
         self.turn_busy()
+            // The operator's own run: its row counts the seconds since the daemon started it.
+            || self.operator_run.is_some()
             // A fold: its bar, its clock, and the phase it names. Its summary turn sends nothing.
             || self.compacting.is_some()
             || self.compaction_pending.is_some()

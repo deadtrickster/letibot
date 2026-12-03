@@ -209,14 +209,23 @@ impl App {
             );
             return None;
         }
-        // A bare line is not spent on the model while the person's own command waits: with `apt` at its prompt, their
-        // `y` typed at the composer would become a prompt for the model while their own command died at its deadline.
-        if self.prompt.is_some() {
+        // A bare line is not spent on the model while the person's own command may be waiting on one: with
+        // `apt` at its prompt, their `y` would become a prompt for the model while their command died at its
+        // deadline. A card is one case; a run the daemon cannot read, with no card to say so, is the other.
+        let unreadable = self.operator_run.as_ref().is_some_and(|r| r.unreadable);
+        if self.prompt.is_some() || unreadable {
             self.set_composer(&text);
-            self.say(
-                "your own command is waiting on a line — `!send LINE` answers it; this message \
-                 is held here, and enter sends it to the model once the run ends",
-            );
+            // The card's case is a reading of the process; the unreadable run's is the daemon
+            // saying it has none, and the sentence claims only what it knows.
+            let waiting = if self.prompt.is_some() {
+                "is waiting on a line"
+            } else {
+                "may be waiting on a line"
+            };
+            self.say(&format!(
+                "your own command {waiting} — `!send LINE` answers it; this message is held \
+                 here, and enter sends it to the model once the run ends"
+            ));
             return None;
         }
         // The model is checked before the words leave - see `app::reach`. Held there, not

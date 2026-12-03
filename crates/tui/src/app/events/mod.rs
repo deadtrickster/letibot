@@ -208,6 +208,7 @@ impl App {
             self.after_turn.clear();
             self.skill_echoes.clear();
             self.unconfirmed.clear();
+            self.operator_run = None;
             // And the viewport's place, which is a place in the rows that just went
             //. Carrying it across a switch would hold the reader on a row of another
             // conversation's transcript - the same lie a carried-over model name is.
@@ -551,6 +552,7 @@ impl App {
             | SessionEvent::SecretSettled { .. }
             | SessionEvent::PromptRequested { .. }
             | SessionEvent::PromptSettled { .. }
+            | SessionEvent::OperatorShellStarted { .. }
             | SessionEvent::Explain { .. }
             | SessionEvent::DenialRaised { .. }) => self.on_ask_event(e, ts),
             e @ (SessionEvent::TranscriptAppended { .. }
@@ -849,6 +851,11 @@ impl App {
         self.unconfirmed.retain(|u| queue.contains(u));
         self.after_turn.retain(|u| queue.contains(u));
         self.skill_echoes.retain(|(_, w)| queue.contains(w));
+        // The run's own row: the line it was echoed as, whole. Its result row follows, and the
+        // `running` mark has nothing left to stand on.
+        if self.operator_run.as_ref().is_some_and(|r| r.line == row) {
+            self.operator_run = None;
+        }
     }
 
     /// A skill load is held by the hub until the running turn ends, so it is drawn at the tail
@@ -936,9 +943,10 @@ impl App {
 
     /// Move the running command to the background: `ctrl-o` and `/promote`. The guard is a command running
     /// and not the turn, since a terminal turn state can leave a call unsettled, which is how the head came to
-    /// say *nothing is running to move* over a running card. So it asks the calls.
+    /// say *nothing is running to move* over a running card. So it asks the calls - and the operator's
+    /// own `!` run, which is a command too and no call of any turn.
     pub(crate) fn promote(&mut self) -> Option<Action> {
-        if self.running_call().is_some() {
+        if self.running_call().is_some() || self.operator_run.is_some() {
             self.say("moving the running command to the background");
             return Some(Action::Promote);
         }

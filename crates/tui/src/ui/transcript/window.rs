@@ -472,6 +472,14 @@ impl App {
         // go to the tail, below the live pane, because nothing under them is an answer to them; once the daemon
         // takes them they move into their row's own place.
         let mut tail_echo: Vec<String> = Vec::new();
+        let open = tool.is_open();
+        // The operator's own `!` command, in flight: the line as it was typed, `running` and a clock
+        // where its echo said `queued`. Above the echoes still waiting, being the older line; the
+        // run's own row is what replaces it.
+        if !parked && let Some(run) = &self.operator_run {
+            let mark = running_mark(run.started_at, now_ms);
+            tail_echo.extend(queued_lines(&run.line, &cfg, &mark, open));
+        }
         // The prompts this head has sent that the transcript does not hold yet. See
         // `pending_prompts` for why this is the head's own queue and not the hub's.
         if !parked && !self.pending_prompts.is_empty() {
@@ -479,7 +487,6 @@ impl App {
             // `hist_lines` has its blank below it, and an echo's blank in front put it one row higher than the row
             // that replaces it.
             let mut taken: Vec<String> = Vec::new();
-            let open = tool.is_open();
             let unconfirmed = self.unconfirmed.clone();
             // What the daemon is busy with instead, when it has said: a named fill, or a fold
             // (`CompactionProgress`), which holds the worker the same way.

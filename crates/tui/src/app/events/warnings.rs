@@ -65,6 +65,17 @@ impl App {
                 if self.boot_warning(&code, &detail) {
                     return Disposition::Filtered;
                 }
+                // The operator's run, which the daemon cannot read. No card is raised for it, so
+                // the run's row keeps counting, the sentence is said where the person is looking,
+                // and a bare line is held while the run lasts: it may be waiting on one.
+                if code == "operator_run_unreadable" {
+                    self.operator_unreadable(None);
+                }
+                // And the run whose rows could not be written: none are coming, so its row stops
+                // counting here rather than running for the rest of the session.
+                if code == "operator_shell_failed" {
+                    self.operator_run = None;
+                }
                 // A state rather than a row: it must sit where the Responding text is
                 // drawn, and it needs no clearing because only a restart ends it. The
                 // daemon re-says it on every attach, so a late head gets it too.

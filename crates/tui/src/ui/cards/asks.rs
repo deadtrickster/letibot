@@ -36,16 +36,11 @@ impl App {
         row_strings(&card.lines(w), self.cfg.palette())
     }
 
-    /// The prompt card: a command of the operator's own is waiting for a line.
-    /// The headline names the command and not a program, because the daemon cannot know which
-    /// process of a pipeline asked; and there is no countdown, because none was measured.
+    /// The prompt card: a command of the operator's own is waiting for a line. The headline names
+    /// the command and not a program, because the daemon cannot know which process of a pipeline
+    /// asked; and there is no countdown, because none was measured. Every card here is one the
+    /// daemon raised on a reading: one raised on the absence of one is no card (`App::operator_unreadable`).
     pub(crate) fn prompt_lines(&self, ask: &PromptAsk, w: usize) -> Vec<String> {
-        // A card raised WITHOUT a reading says so, and does not borrow the asking one:
-        // claiming "your command is asking" would be the guess the whole design refuses,
-        // since a process of the run may belong to another uid and be unreadable from here.
-        if ask.reading == letibot_sessionlog::PromptReading::Unreadable {
-            return row_strings(&unreadable_prompt_lines(ask, w), self.cfg.palette());
-        }
         let card = asks::PromptAsk {
             command: ask.command.clone(),
             question: ask.question.clone(),
@@ -273,46 +268,6 @@ fn is_assignment(word: &str) -> bool {
         return false;
     };
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-}
-
-/// The prompt card's other half: a run of the operator's own that this daemon could not read,
-/// drawn as rano lines so it crosses the same edge every other card does. Hand-built because
-/// rano's `PromptAsk` has no field to say "not a reading", and it must never claim one.
-fn unreadable_prompt_lines(ask: &PromptAsk, w: usize) -> Vec<rano::render::Line> {
-    use rano::agent::text::{one, wrapped};
-    use rano::style::Role;
-    let mut out = wrapped(
-        "? your command is running, and this daemon could not read it",
-        w,
-        Role::Pending,
-    );
-    for l in wrapped(
-        &format!("  run: {}", ask.command.replace(['\n', '\r'], " ")),
-        w,
-        Role::Faint,
-    ) {
-        out.push(l);
-    }
-    // The honest half. One sentence for the fact that there is no reading, and one for
-    // what the person can do about it - which is the same thing they would have done with a
-    // card that had read the process.
-    for l in wrapped(
-        "  I cannot tell whether it is waiting for a line — part of it belongs to another user, \
-         so I may not look at what it is doing. A line you type here goes into its input either \
-         way.",
-        w,
-        Role::Faint,
-    ) {
-        out.push(l);
-    }
-    out.push(one(
-        format!(
-            "  enter sends it · esc puts the card away · `!send LINE` also works · {}",
-            ask.job
-        ),
-        Role::Faint,
-    ));
-    out
 }
 
 /// The masked card's words for the fabric's token. The same card a provider's key is typed into -

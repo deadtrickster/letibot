@@ -48,12 +48,12 @@ pub(crate) struct SecretAsk {
 
 /// A command of the operator's own waiting for an answer, drawn in the open on purpose.
 /// Kept apart from `SecretAsk` in type, field, buffer and frame so no secret can borrow this
-/// channel; `reading` says whether the daemon saw the run blocked or could not look at all.
+/// channel. Only a card the daemon RAISED ON A READING is kept: one raised on the absence of a
+/// reading is no question, and is said as a sentence instead (`App::operator_unreadable`).
 #[derive(Debug, Clone)]
 pub(crate) struct PromptAsk {
     pub(crate) req_id: String,
     pub(crate) job: String,
     pub(crate) command: String,
     pub(crate) question: Option<String>,
-    pub(crate) reading: letibot_sessionlog::PromptReading,
 }

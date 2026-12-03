@@ -363,53 +363,6 @@ fn a_password_field_owns_the_keys_shows_dots_and_never_reaches_the_composer() {
     );
 }
 
-/// A card raised WITHOUT a reading does not claim the program asked. The reading-backed card's
-/// headline is *your command is asking*, which would be a guess on a run nobody could look at, so
-/// this one says it could not look and still offers the way in: a line goes into its input anyway.
-#[test]
-fn an_unreadable_card_says_it_could_not_look_and_offers_the_way_in_anyway() {
-    let mut a = app();
-    a.apply(ServerFrame::Event(env(
-        1,
-        SessionEvent::PromptRequested {
-            req_id: "prompt-s-9".into(),
-            job: "j9".into(),
-            command: "sudo apt install mc".into(),
-            question: None,
-            reading: letibot_sessionlog::PromptReading::Unreadable,
-        },
-    )));
-    let card = a.screen(120, 20).join("\n");
-    assert!(
-        !card.contains("your command is asking"),
-        "a card raised without a reading must not claim the program asked: {card}"
-    );
-    assert!(
-        card.contains("could not read"),
-        "it says which of the two facts it is: {card}"
-    );
-    assert!(card.contains("run: sudo apt install mc"), "{card}");
-    assert!(
-        card.contains("either way"),
-        "and that a line sent goes into the run regardless: {card}"
-    );
-    // The floor under both cards: the verb that needs no reading at all, and the job a
-    // person can read with `job_output`.
-    assert!(card.contains("!send"), "{card}");
-    assert!(card.contains("j9"), "{card}");
-    // And it is a card you can still answer - that is the whole point of it being a card.
-    for c in "y".chars() {
-        assert!(a.key(Key::Char(c)).is_none());
-    }
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::PromptAnswer {
-            req_id: "prompt-s-9".into(),
-            line: "y".into(),
-        })
-    );
-}
-
 /// The prompt card: a command of the operator's own is asking, and the field is NOT masked. The
 /// text is drawn as typed, the composer never holds it, and Enter sends it once as an
 /// [`Action::PromptAnswer`] - never as an [`Action::Secret`].

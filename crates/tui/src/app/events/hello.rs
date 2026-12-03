@@ -146,6 +146,9 @@ impl App {
                     }));
                 }
                 if let Some(said) = replaced_said {
+                    // The run in flight was the old daemon's thread, and went with it: no rows
+                    // are coming for the line it was drawn on.
+                    self.operator_run = None;
                     self.say(&said);
                     self.note_beside(Note::Warned(Warned {
                         code: "daemon_replaced".into(),

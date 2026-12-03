@@ -50,6 +50,27 @@ impl App {
         );
     }
 
+    /// The daemon cannot read the operator's run, so it cannot say whether it waits on a line. No
+    /// card for that: a card owns every key, and one held this head for a whole two-minute `! sudo`.
+    /// The run's row keeps counting and a bare line is held while it lasts ([`App::submit`]).
+    pub(crate) fn operator_unreadable(&mut self, command: Option<&str>) {
+        let named = command
+            .map(str::to_string)
+            .or_else(|| self.operator_run.as_ref().map(|r| r.line.clone()))
+            .unwrap_or_else(|| "your command".to_string());
+        // The run is matched by its command when the daemon named one this head holds.
+        if let Some(run) = self.operator_run.as_mut()
+            && command
+                .is_none_or(|c| letibot_sessionlog::operator_shell_command(&run.line) == Some(c))
+        {
+            run.unreadable = true;
+        }
+        self.say(&format!(
+            "{named} is running and this daemon cannot read it — if it is waiting on a line, \
+             `!send LINE` answers it"
+        ));
+    }
+
     /// Asks and their answers: decisions, secrets, prompts, explanations, denials. One family of
     /// [`App::event`]'s arms, moved here verbatim; `event` hands it only these variants.
     pub(crate) fn on_ask_event(&mut self, e: SessionEvent, ts: u64) -> Disposition {
@@ -311,6 +332,14 @@ impl App {
                 question,
                 reading,
             } => {
+                // A card raised on NO reading is no question. A daemon older than this head still
+                // sends one for a run it cannot read, and it owned every key for as long as the run
+                // lasted: the sentence is said instead, and the keys stay the operator's.
+                if reading == letibot_sessionlog::PromptReading::Unreadable {
+                    // The run is matched by its command when the daemon named one this head holds.
+                    self.operator_unreadable(Some(&command));
+                    return Disposition::Rendered;
+                }
                 // A question from a RUNNING PROGRAM outranks the question about killing one:
                 // a prompt can arrive while the confirmation stands, and then `y` would be both
                 // this card's yes and that card's text. The confirmation yields, and says so.
@@ -326,12 +355,11 @@ impl App {
                     job,
                     command,
                     question,
-                    reading,
                 });
                 self.prompt_buf.clear();
-                // A card that arrives takes the screen, even one re-offered after an answer on
-                // a run this daemon cannot read: a head that kept its own "put away" across it
-                // would swallow the second question `apt` asks.
+                // A card that arrives takes the screen, even with the last one put away: a head
+                // that kept its own "put away" across it would swallow the second question `apt`
+                // asks.
                 self.prompt_away = false;
                 Disposition::Rendered
             }
@@ -359,6 +387,39 @@ impl App {
                     ts,
                 }));
                 Disposition::Rendered
+            }
+            // The daemon started the operator's own `!` command: the echo leaves the queue here and is
+            // drawn `running` until its rows land, which for a long command is minutes after it said
+            // `queued`. A line this head has no echo for is another head's, and that head draws it.
+            SessionEvent::OperatorShellStarted { job, command } => {
+                // The echo's FIRST line is the `!` line: a prompt typed behind it mid-turn joins the
+                // same entry, and that remainder stays queued for its own row.
+                let echo = self.pending_prompts.iter().position(|p| {
+                    p.split('\n')
+                        .next()
+                        .and_then(letibot_sessionlog::operator_shell_command)
+                        == Some(command.as_str())
+                });
+                match echo {
+                    Some(at) => {
+                        let entry = self.pending_prompts.remove(at);
+                        self.after_turn.retain(|p| *p != entry);
+                        self.unconfirmed.retain(|p| *p != entry);
+                        let mut lines = entry.splitn(2, '\n');
+                        let line = lines.next().unwrap_or("").to_string();
+                        if let Some(rest) = lines.next() {
+                            self.pending_prompts.insert(at, rest.to_string());
+                        }
+                        self.operator_run = Some(OperatorRun {
+                            line,
+                            job,
+                            started_at: self.now_ms,
+                            unreadable: false,
+                        });
+                        Disposition::Rendered
+                    }
+                    None => Disposition::Filtered,
+                }
             }
             // The plan is a document; the transcript is not where it goes.
             SessionEvent::Explain { .. } => Disposition::Filtered,

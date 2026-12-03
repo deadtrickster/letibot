@@ -461,6 +461,19 @@ pub(crate) fn queued_behind(mark: &str, filling: Option<&str>) -> String {
     }
 }
 
+/// The mark on a `!` line whose command the daemon has started: the word, and how long on the
+/// head's own clock. No clock yet (a replay before it is set) is the word alone - a call's card
+/// shows no elapsed it did not measure either.
+pub(crate) fn running_mark(started_at: u64, now_ms: u64) -> String {
+    if started_at == 0 || now_ms < started_at {
+        return RUNNING.to_string();
+    }
+    format!(
+        "{RUNNING} {}",
+        rano::agent::text::duration(now_ms - started_at)
+    )
+}
+
 pub(crate) fn queued_lines(text: &str, cfg: &RenderConfig, mark: &str, open: bool) -> Vec<String> {
     // Folded here as well as in `user_block`, and it must be the same text going in: the pending row
     // is removed when the transcript's user item matches it, so an abbreviation would leave the

@@ -1407,6 +1407,7 @@ mod askaway;
 mod askedcard;
 mod asks;
 mod attention;
+mod bang_run;
 mod bindings;
 mod bottom;
 mod cardkeys;
