@@ -297,6 +297,17 @@ pub fn all(file: Option<&Path>) -> Vec<&'static Preset> {
     Registry::read(file).doors()
 }
 
+/// Why `file` cannot be read as doors, or `None` when it can: the parser's sentence for a file that
+/// will not parse, every refused entry for one that does. A reader keeping its last good answer asks
+/// this first - [`Registry::read`] folds a file that will not parse into the built-ins, unsaid.
+pub fn refused(file: Option<&Path>) -> Option<String> {
+    if let Err(why) = crate::keys::provider_sections(file) {
+        return Some(why);
+    }
+    let faults = Registry::read(file).faults();
+    (!faults.is_empty()).then(|| faults.join("\n"))
+}
+
 /// A preset's facts in owned form: what an entry changes, and what interning compares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Spec {

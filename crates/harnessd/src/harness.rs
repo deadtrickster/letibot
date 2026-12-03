@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::file_stamp::{Followed, follow as follow_the_file};
 use letibot_dialect::StablePrefix;
 use letibot_sessionlog::event::{TodoEntry, TodoStatus as WireTodoStatus};
 use letibot_sessionlog::hub::{CommandKind, Hub};
@@ -509,6 +510,10 @@ pub struct Harness {
     /// field and not a hub queue, because the request is answered the moment it is taken and what is
     /// left is one act at one moment. A queue would let two switches stack.
     pending_switch: Option<PendingSwitch>,
+    /// What `providers.toml` was the last time this session's rows were computed from it: the gate
+    /// of [`Harness::follow_providers`], seeded at open beside the first publish. Per session, since
+    /// each harness publishes its own rows from its own read of the file.
+    providers_seen: Mutex<Option<crate::file_stamp::Stamp>>,
     /// The one "when to switch?" a turn in flight may have open, and the cell its answer and the
     /// pending line's shortcuts reach the running turn through - see `harness::switch_ask`.
     switch_ask: Arc<SwitchAsk>,
@@ -1484,6 +1489,34 @@ impl Harness {
         if poll {
             self.watch_usage();
         }
+    }
+
+    /// Bring the rows in step with `providers.toml` if it moved since they were computed from it: one
+    /// `stat` unless it did, asked by `Registry::follow_settings` on the thread that owns the harness.
+    /// A file that will not parse keeps the rows and says why once per edit.
+    pub(crate) fn follow_providers(&self) -> Followed {
+        let file = self.cfg.providers_file_path();
+        // The republish is infallible, so the `Err` arm of `follow` is the one no caller reaches.
+        let followed = follow_the_file(
+            &self.providers_seen,
+            &file,
+            || {
+                letibot_provider::registry::refused(self.cfg.providers_file.as_deref())
+                    .map_or(Ok(()), Err)
+            },
+            |_| {
+                self.publish_settings();
+                Ok(())
+            },
+        )
+        .unwrap_or_else(|never| unreachable!("publishing the rows cannot fail: {never}"));
+        if let Followed::Refused(why) = &followed {
+            self.hub.warn(
+                "providers_file_refused",
+                format!("{why} — the model list keeps the rows it had"),
+            );
+        }
+        followed
     }
 
     /// What a head needs to offer the door without holding a schema, derived from this session's

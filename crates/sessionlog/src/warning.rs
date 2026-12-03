@@ -420,6 +420,14 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A refresh moved a provider's default to a newer model: news, not a fault, and nothing to do
     // unless the person wants the old one back with a `model =` line.
     ("catalogue_default_moved", Class::Routine, Action::Nothing),
+    // `providers.toml` will not parse, or names a door it cannot build: the model list keeps the rows
+    // it had, so a door the operator just added is not on the picker until the file is fixed. Said
+    // once per edit - see `Harness::follow_providers`.
+    (
+        "providers_file_refused",
+        Class::Failure,
+        Action::Do("fix the file; the list follows at the next /models"),
+    ),
     // The provider refused a model it does not carry: the turn did not run, and the person picks
     // one the message lists or sets a `model =` line.
     (
@@ -1944,17 +1952,17 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_113_routine_16_refused_and_126_failures() {
+    fn the_table_is_113_routine_16_refused_and_127_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 255, "the table's size");
+        assert_eq!(TABLE.len(), 256, "the table's size");
         // 113: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 113, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 126, and 113 + 16 + 126 is the 255 above: every row sits in exactly one register.
-        // `compaction_estimate_missed` is the newest: a fold's estimate contradicting the count
-        // the provider made of its base, which is a failure of the fold's own arithmetic.
-        assert_eq!(count(Class::Failure), 126);
+        // 127, and 113 + 16 + 127 is the 256 above: every row sits in exactly one register.
+        // `providers_file_refused` is the newest: a `providers.toml` that will not parse keeps the
+        // model list on the rows it had, and the person is the one who fixes the file.
+        assert_eq!(count(Class::Failure), 127);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

@@ -158,3 +158,42 @@ fn another_sessions_head_is_not_told() {
     registry.set_settings("s-1", vec![row("mode", "read-only")]);
     silent(&mut other_r);
 }
+
+/// A head about to read rows built from the box's files asks the session's harness to bring them up
+/// to date first, on both frames a picker's opening sends - the settings request and the usage poll:
+/// `providers.toml` moves under a running daemon. A session with no harness is answered as it stands.
+#[test]
+fn a_settings_request_and_a_poll_ask_the_harness_to_follow_the_files() {
+    let registry = Registry::new();
+    registry
+        .create("s-1", "one", SessionWiring::default())
+        .expect("create");
+    registry
+        .create("s-2", "two", SessionWiring::default())
+        .expect("create");
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    registry.set_settings_follow_source(
+        "s-1",
+        Arc::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }),
+    );
+
+    let (mut w, mut r) = head(&registry, "s-1");
+    // Frames are taken in order on the connection, so the answer to the second proves the first
+    // was taken too.
+    w.write(&ClientFrame::PollUsage).expect("the picker's poll");
+    w.write(&ClientFrame::Settings).expect("settings");
+    settings(&mut r);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+    w.write(&ClientFrame::Settings).expect("settings");
+    settings(&mut r);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+    // No door installed: the rows are answered, and nobody was asked.
+    let (mut bare, mut bare_r) = head(&registry, "s-2");
+    bare.write(&ClientFrame::Settings).expect("settings");
+    assert!(settings(&mut bare_r).is_empty());
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 3);
+}

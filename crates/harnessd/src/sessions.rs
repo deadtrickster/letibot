@@ -232,13 +232,32 @@ enum Follow {
     Finish,
 }
 
+/// A job for a session's thread, not waited for: it runs the next time that thread is between
+/// turns. `false` when the thread is gone. The registry's door for a head about to read a
+/// session's rows is handed this shape too - see `Sessions::spawn_court`.
+fn post_job(
+    jobs: &std::sync::mpsc::Sender<Job>,
+    hub: &letibot_sessionlog::hub::Hub,
+    f: impl FnOnce(&mut Sessions<'static>) + Send + 'static,
+) -> bool {
+    let sent = jobs.send(Box::new(move |s: &mut Sessions<'static>| {
+        f(s);
+        Follow::Serve
+    }));
+    if sent.is_ok() {
+        hub.wake_its_own_reader();
+    }
+    sent.is_ok()
+}
+
 /// One session, on its own thread - the reader that serves it, the shape a subagent already
 /// had (`harness::serve_child`). Sessions must not share ONE worker running one command at a
 /// time, or a prompt to one waits behind an unrelated session's turn.
 struct Court {
     /// The nudge. A job sent here does not wake the thread by itself: it is blocked in the hub's
-    /// condvar, so [`Court::ask`] rings that too.
-    jobs: std::sync::mpsc::Sender<Job>,
+    /// condvar, so [`Court::ask`] rings that too. Behind an `Arc` so a door may hold a `Weak` to it
+    /// without keeping the channel, and so the thread, alive past the court (the settings follow does).
+    jobs: Arc<std::sync::mpsc::Sender<Job>>,
     /// `None` once it has been joined, so a second shutdown waits on nothing.
     thread: Option<std::thread::JoinHandle<()>>,
     /// What this session is holding the daemon up for, as its thread last read it - the idle
@@ -288,13 +307,7 @@ impl Court {
     /// Ask without waiting - for the daemon's own pass, which must not stand still while a
     /// session is mid-turn. The daemon's review pass is the one caller that matters.
     fn post(&self, f: impl FnOnce(&mut Sessions<'static>) + Send + 'static) {
-        let sent = self.jobs.send(Box::new(move |s: &mut Sessions<'static>| {
-            f(s);
-            Follow::Serve
-        }));
-        if sent.is_ok() {
-            self.hub.wake_its_own_reader();
-        }
+        post_job(&self.jobs, &self.hub, f);
     }
 
     /// Tell this session's thread to leave, and answer what its children did: `(told, left)` -
@@ -1055,11 +1068,34 @@ impl<'a> Sessions<'a> {
         self.courts.insert(
             session_id.to_string(),
             Court {
-                jobs,
+                jobs: Arc::new(jobs),
                 thread: Some(thread),
                 status,
                 hub,
             },
+        );
+        // The registry's door for a head about to read this session's rows: the job runs on the
+        // session's own thread, between turns, the only one that may republish. A `Weak` to the
+        // sender: the door outlives the court, and must not keep its thread waiting on the channel.
+        let court = &self.courts[session_id];
+        let (jobs, hub, id) = (
+            Arc::downgrade(&court.jobs),
+            court.hub.clone(),
+            session_id.to_string(),
+        );
+        self.registry.set_settings_follow_source(
+            session_id,
+            Arc::new(move || {
+                let (jobs, hub, id) = (jobs.clone(), hub.clone(), id.clone());
+                let Some(jobs) = jobs.upgrade() else {
+                    return;
+                };
+                post_job(&jobs, &hub, move |s: &mut Sessions<'static>| {
+                    if let Some(h) = s.open.get(&id) {
+                        h.follow_providers();
+                    }
+                });
+            }),
         );
         true
     }

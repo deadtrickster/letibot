@@ -2045,10 +2045,15 @@ pub fn serve_conn_on(
             }
             Ok(ClientFrame::Settings) => {
                 let hub = &seat.hub;
+                // The rows are built from the box's files, which move under a running daemon. The
+                // session is asked first, and a file that moved is pushed a moment after this answer.
+                registry.follow_settings(&hub.session_id());
                 answer_settings(&writer, || registry.settings(&hub.session_id()))?;
             }
             Ok(ClientFrame::PollUsage) => {
-                registry.poll_usage(&seat.hub.session_id());
+                let session_id = seat.hub.session_id();
+                registry.follow_settings(&session_id);
+                registry.poll_usage(&session_id);
             }
             Ok(ClientFrame::Peek { session_id, shape }) => {
                 // A read, not a move: the seat, its acks and its live events are untouched, and the

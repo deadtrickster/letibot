@@ -60,6 +60,7 @@ pub mod etalon_map;
 pub mod etalon_oracle;
 pub mod exe_stamp;
 pub mod facts;
+mod file_stamp;
 pub mod footprint;
 pub mod github;
 pub mod grants;

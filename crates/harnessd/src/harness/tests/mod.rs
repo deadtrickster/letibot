@@ -105,6 +105,7 @@ mod context;
 mod delivery;
 mod fallback;
 mod firings;
+mod follow_providers;
 mod fork_carry;
 mod import_rows;
 mod intent;

@@ -4242,6 +4242,11 @@ impl Harness {
             session_registry.bell().clone(),
             cfg.session_id.clone(),
         ));
+        // The rows published at open are `providers.toml`'s as it stands: the stamp the follow
+        // compares against, so a picker opened before any edit finds nothing to do.
+        let providers_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
+            &cfg.providers_file_path(),
+        )));
         let mut h = Harness {
             mode_store: parts.mode_store.clone(),
             // The claim on this session's transcript, held for the harness's life - see
@@ -4363,6 +4368,7 @@ impl Harness {
             switch_back: None,
             // Nothing waiting: a switch asked for between turns takes effect at once.
             pending_switch: None,
+            providers_seen,
             switch_ask,
             turn_tools: None,
             // And no turn owed: only a fallback ever arms one.

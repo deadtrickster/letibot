@@ -1902,6 +1902,14 @@ fn parse_permission() -> letibot_tools::permission::Ruleset {
 }
 
 impl Config {
+    /// `providers.toml` as this session reads it: the file the flags named, or the box's own. The
+    /// registry's readers take the same `Option` and default the same way; a follower needs one path.
+    pub fn providers_file_path(&self) -> std::path::PathBuf {
+        self.providers_file
+            .clone()
+            .unwrap_or_else(letibot_provider::keys::config_file)
+    }
+
     /// Where this config's store is, once, so nothing downstream has to decide between a data
     /// directory and a fixture's file: `--store` names a directory on the daemon's path and the
     /// split set under it opens with this folder's key.

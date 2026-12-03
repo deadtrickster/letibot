@@ -53,6 +53,29 @@ fn an_unknown_protocol_is_refused_naming_the_file_and_the_key() {
     assert_eq!(r.find("deepseek").unwrap(), &DEEPSEEK);
 }
 
+/// `refused` is the one question a reader that keeps its last good answer asks: a missing file and
+/// a whole one are `None`, a file that will not parse is the parser's sentence, and one with a
+/// refused door names it - the two halves `read` folds into "the built-ins" and "not this door".
+#[test]
+fn refused_names_why_a_file_cannot_be_read_or_nothing() {
+    let whole = file(
+        "refused-whole",
+        "[provider.myproxy]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\n",
+    );
+    assert_eq!(refused(Some(&whole)), None);
+    // A missing file is no doors of the operator's, not a fault.
+    assert_eq!(refused(Some(&whole.with_extension("gone"))), None);
+    let broken = file("refused-broken", "[provider.myproxy\n");
+    let why = refused(Some(&broken)).expect("the parser's sentence");
+    assert!(why.contains(&broken.display().to_string()), "{why}");
+    let typo = file(
+        "refused-typo",
+        "[provider.myproxy]\nprotocol = \"grpc\"\nurl = \"http://127.0.0.1:9\"\nmodel = \"m\"\n",
+    );
+    let why = refused(Some(&typo)).expect("the door's own refusal");
+    assert!(why.contains("[provider.myproxy] protocol"), "{why}");
+}
+
 /// A new door takes the four facts a request needs, and a typo'd key is refused rather than ignored.
 #[test]
 fn a_new_door_is_built_from_its_entry_and_a_stray_key_is_refused() {
