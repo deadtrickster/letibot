@@ -48,6 +48,19 @@ pub struct PromptProgress {
     pub time_ms: u64,
 }
 
+/// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number: the wire twin
+/// of `letibot_turn::PromptSize`, a copy for `FinishReason`'s reason. `Reported` is what the
+/// provider counted for the half's round; `Estimated` is the ledger's count through the pair the
+/// session's last round measured. A head's `~` rests on the daemon's own statement, because a
+/// `CompactionProgress`'s `prompt_tokens` is the BOX's count — several times the size on a door
+/// that renders through another tokenizer — and a bare `tok` on it is the other unit's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptSize {
+    Reported(u64),
+    Estimated(u64),
+}
+
 /// Both sides of a file-editing call, bounded to what differs, as a `ToolFinished` carries it:
 /// the edit a person wants to read is the diff, not two whole files.
 pub use letibot_transcript::ToolEditExcerpt as ToolEdit;
@@ -1680,6 +1693,13 @@ pub enum SessionEvent {
         /// `None` where the transport reports no prefill or a daemon predates the field.
         #[serde(default)]
         progress: Option<PromptProgress>,
+        /// The half's prompt in the MODEL's tokens — the fold's real size: what the provider
+        /// reported for the round once it did, else the ledger's `prompt_tokens` through the pair
+        /// the session measured. `None` where neither is known, and a head then shows
+        /// `prompt_tokens` with its unit NAMED rather than as a bare `tok`, which is the other
+        /// unit's name. Additive and `serde(default)`, so an older head parses the event.
+        #[serde(default)]
+        model_prompt: Option<PromptSize>,
     },
     /// What this session is holding back from its model right now: the results nothing in the
     /// plan waits on, held so a turn that does not need them is not spent.
@@ -1913,9 +1933,11 @@ mod tests {
         ));
     }
 
-    /// A fold's progress carries the server's prefill frame beside the ledger's count, and a
-    /// frame from a daemon older than the field still parses: the head then has no total to
-    /// divide by, which is the reading the field's default exists for.
+    /// A fold's progress carries the server's prefill frame beside the ledger's count, and the
+    /// model's count of the same prompt beside both — and WHICH it is survives the wire, because a
+    /// head's `~` rests on it. A frame from a daemon older than either field still parses: the head
+    /// then has no total to divide by and no size to name, which is the reading the defaults exist
+    /// for.
     #[test]
     fn a_fold_progress_carries_the_servers_frame_and_reads_without_it() {
         let frame = PromptProgress {
@@ -1924,33 +1946,63 @@ mod tests {
             processed: 41_200,
             time_ms: 20_600,
         };
-        let event = SessionEvent::CompactionProgress {
+        for size in [
+            Some(PromptSize::Reported(19_800)),
+            Some(PromptSize::Estimated(21_500)),
+            None,
+        ] {
+            let event = SessionEvent::CompactionProgress {
+                half: 1,
+                halves: 2,
+                prompt_tokens: 19_412,
+                processed: 41_200,
+                written: 0,
+                unit: "tokens".into(),
+                tail: String::new(),
+                progress: Some(frame),
+                model_prompt: size,
+            };
+            let json = serde_json::to_string(&event).expect("an event is serialisable");
+            assert_eq!(
+                serde_json::from_str::<SessionEvent>(&json).expect("and readable"),
+                event,
+                "{json}"
+            );
+        }
+        // Reported and Estimated are different words on the wire, so a measured count and a scaled
+        // one cannot arrive at a head looking alike.
+        let json = serde_json::to_string(&SessionEvent::CompactionProgress {
             half: 1,
             halves: 2,
             prompt_tokens: 19_412,
-            processed: 41_200,
+            processed: 0,
             written: 0,
             unit: "tokens".into(),
             tail: String::new(),
-            progress: Some(frame),
-        };
-        let json = serde_json::to_string(&event).expect("an event is serialisable");
-        assert_eq!(
-            serde_json::from_str::<SessionEvent>(&json).expect("and readable"),
-            event,
-            "{json}"
+            progress: None,
+            model_prompt: Some(PromptSize::Estimated(21_500)),
+        })
+        .expect("serialisable");
+        assert!(
+            json.contains("\"model_prompt\":{\"estimated\":21500}"),
+            "the estimate says it is one: {json}"
         );
         let old = r#"{"event":"compaction_progress","half":1,"halves":2,"prompt_tokens":66000,
                       "processed":41200,"written":0,"unit":"tokens","tail":""}"#;
         let SessionEvent::CompactionProgress {
             progress,
             processed,
+            model_prompt,
             ..
         } = serde_json::from_str(old).expect("a daemon older than the field parses")
         else {
             panic!("the frame is a fold's progress");
         };
         assert_eq!((progress, processed), (None, 41_200));
+        assert_eq!(
+            model_prompt, None,
+            "and no size, rather than the ledger's count in the model's unit"
+        );
     }
 
     /// A scheduling fact or a prefix divergence is answered by the check, not by the reuse number

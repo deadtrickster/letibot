@@ -2,10 +2,10 @@
 //! The engine takes a `&mut dyn EventSink` and [`LogSink`] is one, so the TUI avoids `libllama`.
 //! A turn ending carries the `prefix_check`, without which zero reuse is ambiguous.
 
-use letibot_turn::{DeltaTarget as TurnDelta, EventSink, TurnEvent};
+use letibot_turn::{DeltaTarget as TurnDelta, EventSink, PromptSize as TurnPromptSize, TurnEvent};
 
 use crate::event::{
-    DeltaTarget, FinishReason, PromptProgress, Served, SessionEvent, Timings, Usage,
+    DeltaTarget, FinishReason, PromptProgress, PromptSize, Served, SessionEvent, Timings, Usage,
 };
 use crate::hub::Hub;
 
@@ -41,6 +41,7 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
             half,
             halves,
             prompt_tokens,
+            model_prompt,
             progress,
             written,
             unit,
@@ -59,6 +60,12 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
                 cache: p.cache,
                 processed: p.processed,
                 time_ms: p.time_ms,
+            }),
+            // The unit crosses with the daemon's own word on how it was got: a head never infers
+            // a measurement from a number.
+            model_prompt: model_prompt.map(|s| match s {
+                TurnPromptSize::Reported(n) => PromptSize::Reported(n),
+                TurnPromptSize::Estimated(n) => PromptSize::Estimated(n),
             }),
         },
         TurnEvent::Delta {

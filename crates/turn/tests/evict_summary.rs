@@ -294,6 +294,8 @@ fn summarise(
         &kept,
         &mut sink,
         &answerer,
+        // No measured pair: this test asks what the record holds, not what the row says.
+        None,
     )
     .expect("the summary turn answers");
     (recorder, harvest, kept)

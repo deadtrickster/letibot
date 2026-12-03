@@ -12,7 +12,7 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 84;
+pub const PROTOCOL_VERSION: u32 = 85;
 
 /// The first version whose heads read [`crate::SessionEvent::TurnEnded`]. An older head is sent
 /// none, and gets the prompt's end as a `TurnFinished` with `ends_turn` instead.
@@ -55,6 +55,14 @@ pub const COMPACTION_PREFILL_SINCE: u32 = 83;
 /// word that the operator's own `!` command is running, with the job a promote moves. A head older
 /// than it skips the frame and draws the line `queued`, as it drew it before.
 pub const OPERATOR_SHELL_STARTED_SINCE: u32 = 84;
+
+/// The first version whose [`crate::SessionEvent::CompactionProgress`] carries `model_prompt`: the
+/// half's prompt in the MODEL's tokens, and whether the provider reported it or the daemon scaled
+/// the ledger to get it. Additive and `serde(default)`, so an older head parses the event - and a
+/// newer head reading an older daemon's frame shows the ledger's count with ITS unit named, because
+/// a bare `tok` on that figure is the other unit's name and 3x the size on a door with another
+/// tokenizer.
+pub const FOLD_PROMPT_SIZE_SINCE: u32 = 85;
 
 /// The names an operator may run through the head-run door: read-only and bounded, which admits
 /// `web_fetch` and not a tool that writes.

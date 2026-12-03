@@ -37,7 +37,7 @@ pub use compaction::{
 };
 pub use completion::{Chunk, CompletionRequest, FinalChunk, FinishReason, PromptProgress, Timings};
 pub use engine::{EngineError, Session, TurnEngine, TurnFailure, TurnOk};
-pub use events::{DeltaTarget, EventSink, NullSink, RecordingSink, TurnEvent};
+pub use events::{DeltaTarget, EventSink, NullSink, PromptSize, RecordingSink, TurnEvent};
 pub use fidelity::{Facts, Fidelity, Level};
 pub use guards::{GuardSet, Trip};
 pub use http::{Endpoint, HttpError};

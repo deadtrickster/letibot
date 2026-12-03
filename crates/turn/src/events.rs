@@ -20,6 +20,19 @@ pub enum DeltaTarget {
     ToolCall,
 }
 
+/// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number. The ledger's
+/// `prompt_tokens` is the box's count; on a door that renders through another tokenizer it is
+/// several times what the model was sent, so the two must not arrive looking alike — and only the
+/// daemon knows which of them it is holding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptSize {
+    /// What the provider reported as the prompt tokens of the half's round: its own count.
+    Reported(u64),
+    /// The ledger's count of the half through the `(ledger, model)` pair the session's last round
+    /// measured. An estimate, and the best answer while the round is still reading its prompt.
+    Estimated(u64),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TurnEvent {
     TurnStarted {
@@ -96,6 +109,11 @@ pub enum TurnEvent {
         /// count in this tree is in, so a reader can compare it with a `--status` figure
         /// without a conversion nobody named.
         prompt_tokens: u64,
+        /// The SAME prompt in the MODEL's tokens: what the provider reported for this half's round
+        /// once it reported, else the ledger count through the pair the session measured. `None`
+        /// when neither is known — and a head then shows `prompt_tokens` with its unit NAMED,
+        /// never as a bare `tok`, which is the other unit's name.
+        model_prompt: Option<PromptSize>,
         /// The server's last prefill frame for the half, in the SERVER's tokens: a head's fraction
         /// and rate are read off it, never against `prompt_tokens`, which is another count. `None`
         /// on a transport that reports no prefill.

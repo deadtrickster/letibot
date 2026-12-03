@@ -180,12 +180,35 @@ impl App {
             } else {
                 format!("Compacting half {} of {}", c.half, c.halves)
             };
-            // The bar, its counts and its rate are the SERVER's, frame against frame: `processed` is a
-            // fraction of the frame's own `total`, never of the ledger's `prompt_tokens`, another
-            // tokenizer's count. Where the server named no total the ledger's count is said alone.
+            // The bar, its counts and its rate are the SERVER's, frame against frame: `processed` is
+            // a fraction of the frame's own `total`, never of the ledger's `prompt_tokens`. The
+            // prompt's SIZE is the MODEL's count of it: the server's total where it named one, else
+            // what the daemon says — the provider's usage for the round, or the ledger through the
+            // pair the session measured. The ledger's own count rides the row only with its unit
+            // NAMED: on a door that renders through another tokenizer it is 3x the fold, and `tok`
+            // is the other unit's name. That was the bug — `727,552 tok prompt` for a fold the
+            // model was sent 228,000 of.
             let frame = c.prefill.frame();
-            let named_total = frame.is_some_and(|f| f.total > 0);
             let reading = frame.filter(|f| f.processed > 0 && f.processed < f.total);
+            // `(tokens, estimated?)`, in the order the sources are believed.
+            let size = frame
+                .filter(|f| f.total > 0)
+                .map(|f| (f.total, false))
+                .or_else(|| {
+                    c.model_prompt.map(|s| match s {
+                        letibot_sessionlog::event::PromptSize::Reported(n) => (n, false),
+                        letibot_sessionlog::event::PromptSize::Estimated(n) => (n, true),
+                    })
+                });
+            // A scaled count says it is scaled: the daemon measured one and inferred the other, and
+            // on this row the difference is a character.
+            let size_text = |(n, estimated)| {
+                format!(
+                    "{}{} tok prompt",
+                    if estimated { "~" } else { "" },
+                    thousands(n)
+                )
+            };
             let (bar, counts, rate) = match (c.written, reading) {
                 (0, Some(f)) => (
                     Some(Prefill {
@@ -197,18 +220,30 @@ impl App {
                     Some(format!("{} tok read", of(f.processed, f.total))),
                     c.prefill.rate().map(crate::ui::prefill::rate_text),
                 ),
-                (0, None) if !named_total && c.prompt_tokens > 0 => (
+                // Reading, and the server named no total: the size is all the line has, and it is
+                // the model's count or an estimate of it. Where the daemon knows neither — no round
+                // measured, no usage reported — the ledger's count is said in ITS OWN unit.
+                (0, None) => (
                     None,
-                    Some(format!("{} tok prompt", thousands(c.prompt_tokens))),
+                    size.map(size_text).or_else(|| {
+                        (c.prompt_tokens > 0)
+                            .then(|| format!("{} ledger units", thousands(c.prompt_tokens)))
+                    }),
                     None,
                 ),
-                (written, _) => (
-                    None,
-                    // Nothing read or written yet is no count: the clock is the only fact.
-                    (written > 0 || frame.is_some_and(|f| f.processed > 0))
-                        .then(|| format!("{} {} written", thousands(written), c.unit)),
-                    None,
-                ),
+                (written, _) if written > 0 || frame.is_some_and(|f| f.processed > 0) => {
+                    // What it has written, and what the prompt was. The provider's count of the
+                    // round arrives at its ending, which is where this phase starts — so the
+                    // estimate gives way to the measurement in front of the reader.
+                    let mut pieces = Vec::new();
+                    if let Some(s) = size {
+                        pieces.push(size_text(s));
+                    }
+                    pieces.push(format!("{} {} written", thousands(written), c.unit));
+                    (None, Some(pieces.join(" · ")), None)
+                }
+                // Nothing read, written or sized: the clock is the only fact.
+                _ => (None, None, None),
             };
             out.push(Progress {
                 // The click says why the fold is running: the daemon's announcement is where a

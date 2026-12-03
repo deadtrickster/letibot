@@ -304,6 +304,19 @@ fn fold_frame(
     written: u64,
     progress: Option<letibot_sessionlog::event::PromptProgress>,
 ) -> SessionEvent {
+    fold_frame_sized(prompt_tokens, processed, written, progress, None)
+}
+
+/// ... and the same frame with the MODEL's count of the half's prompt on it, as the daemon sends it:
+/// `Some(Reported)` once the round's usage arrived, `Some(Estimated)` while it is still reading,
+/// `None` from a session that measured no pair and got no usage.
+fn fold_frame_sized(
+    prompt_tokens: u64,
+    processed: u64,
+    written: u64,
+    progress: Option<letibot_sessionlog::event::PromptProgress>,
+    model_prompt: Option<letibot_sessionlog::event::PromptSize>,
+) -> SessionEvent {
     SessionEvent::CompactionProgress {
         half: 1,
         halves: 2,
@@ -313,6 +326,7 @@ fn fold_frame(
         unit: "tokens".into(),
         tail: String::new(),
         progress,
+        model_prompt,
     }
 }
 
@@ -463,8 +477,8 @@ fn every_progress_rides_the_status_row_and_the_conversation_never_moves() {
         assert!(mid[at].contains("41.2k/66.0k tok read"), "{}", mid[at]);
         assert!(mid[at].contains("1m12s"), "the clock runs: {}", mid[at]);
         assert!(
-            writing[at].contains("Compacting half 1 of 2 · 2400 tokens written"),
-            "writing is a count, not a bar: {}",
+            writing[at].contains("Compacting half 1 of 2 · 66.0k tok prompt · 2400 tokens written"),
+            "writing is a count, not a bar, and the prompt it read keeps its place: {}",
             writing[at]
         );
         assert!(!writing[at].contains('▐'), "{}", writing[at]);
@@ -528,6 +542,78 @@ fn the_folds_bar_divides_the_servers_count_by_the_servers_total() {
     }
 }
 
+/// The SIZE on the row is the MODEL's count of the fold's prompt, and the ledger's figure never
+/// rides it as a `tok`. On the door this was found on the two counts are 3.2x apart, and the row
+/// said `727,552 tok prompt` for a fold the model was sent 228,000 of. Where the round has not
+/// reported, the daemon scales the ledger by the pair the session measured and says it is an
+/// estimate; once it reports, the row says the provider's own number — and the write counter keeps
+/// its place, because the usage arrives where the writing starts.
+#[test]
+fn a_fold_says_the_models_size_and_never_the_ledgers_as_tok() {
+    use letibot_sessionlog::event::PromptSize;
+    // What the box counts for this half's prompt, and what the model was sent.
+    let ledger = 727_552u64;
+    let (mut a, _hub) = conversation(false);
+    let seq = a.seq;
+    // A messages transport: no prefill frame at all, a measured session, and a round still reading.
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        fold_frame_sized(ledger, 0, 0, None, Some(PromptSize::Estimated(228_000))),
+    )));
+    let (row, _) = a.status_row(120);
+    assert!(
+        row.contains(&format!("~{} tok prompt", progress::thousands(228_000))),
+        "the estimate, and marked as one: {row}"
+    );
+    assert!(
+        !row.contains(&progress::thousands(ledger)),
+        "the ledger's count is nowhere on the row: {row}"
+    );
+    assert!(
+        !row.contains('▐') && !row.contains('%'),
+        "no bar and no percentage without a server total: {row}"
+    );
+
+    // The round ends and the provider says what it was sent. The estimate is gone, the `~` with it,
+    // and the half's writing is still said: this is the moment the operator's row had nothing for.
+    a.apply(ServerFrame::Event(env(
+        seq + 2,
+        fold_frame_sized(ledger, 0, 1_200, None, Some(PromptSize::Reported(235_581))),
+    )));
+    let (row, _) = a.status_row(120);
+    assert!(
+        row.contains(&format!("{} tok prompt", progress::thousands(235_581))),
+        "the provider's own count of the prompt: {row}"
+    );
+    assert!(!row.contains("~2"), "no longer an estimate: {row}");
+    assert!(
+        row.contains("1200 tokens written"),
+        "and what the half has written: {row}"
+    );
+    assert!(
+        !row.contains(&progress::thousands(ledger)),
+        "still no ledger count anywhere: {row}"
+    );
+
+    // A session no round has measured and no provider has answered: there is no MODEL-side number,
+    // so the ledger's count rides the row with its own unit named rather than the model's.
+    let (mut a, _hub) = conversation(false);
+    let seq = a.seq;
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        fold_frame(ledger, 0, 0, None),
+    )));
+    let (row, _) = a.status_row(120);
+    assert!(
+        row.contains(&format!("{} ledger units", progress::thousands(ledger))),
+        "the ledger's count, in the unit it is in: {row}"
+    );
+    assert!(
+        !row.contains("tok"),
+        "and the model's word is not spent on it: {row}"
+    );
+}
+
 /// The rate is the window's, read off the frames' own clock as the turn's prefill bar reads it,
 /// and a half opens its own window: the half before it is not a sample of it.
 #[test]
@@ -546,6 +632,7 @@ fn the_folds_row_says_the_rate_of_its_own_frames() {
             processed,
             time_ms,
         }),
+        model_prompt: None,
     };
     let (mut a, _hub) = conversation(false);
     let seq = a.seq;
@@ -566,9 +653,10 @@ fn the_folds_row_says_the_rate_of_its_own_frames() {
     );
 }
 
-/// A transport that reports no prefill, or a daemon older than the frame, names no total: the row
-/// says the ledger's count of the half's prompt and draws no bar, because a server count over a
-/// ledger count is the fraction that was wrong.
+/// A transport that reports no prefill, or a daemon older than the frame, names no total: no bar,
+/// because a server count over a ledger count is the fraction that was wrong. And with no MODEL-side
+/// size either — no measured pair, no usage — the row says the ledger's count with that unit named:
+/// `tok` belongs to the other count, and on a door with another tokenizer the two are 3x apart.
 #[test]
 fn a_fold_the_server_named_no_total_for_says_the_ledger_count_and_draws_no_bar() {
     for processed in [0, 41_200] {
@@ -580,21 +668,29 @@ fn a_fold_the_server_named_no_total_for_says_the_ledger_count_and_draws_no_bar()
         )));
         let (row, _) = a.status_row(120);
         assert!(
-            row.contains("Compacting half 1 of 2 · 66.0k tok prompt"),
+            row.contains("Compacting half 1 of 2 · 66.0k ledger units"),
             "processed {processed}: {row}"
         );
         assert!(
             !row.contains('▐') && !row.contains('%'),
             "no fraction of unlike counts: {row}"
         );
-        // Writing is a count of its own, as it was.
+        assert!(
+            !row.contains("tok"),
+            "and no `tok` on a ledger count: {row}"
+        );
+        // Writing is a count of its own, and where no MODEL-side size is known the ledger's figure
+        // is not shown as a `tok`: it simply has no size to name.
         a.apply(ServerFrame::Event(env(
             seq + 2,
             fold_frame(66_000, processed, 2_400, None),
         )));
         let (row, _) = a.status_row(120);
         assert!(row.contains("2400 tokens written"), "{row}");
-        assert!(!row.contains("tok prompt"), "{row}");
+        assert!(
+            !row.contains("tok prompt") && !row.contains("tok)"),
+            "no `tok` on a ledger count: {row}"
+        );
     }
 }
 
@@ -1177,8 +1273,8 @@ fn a_fold_leaves_the_prefill_bar_when_the_writing_starts() {
         reading[at]
     );
     assert!(
-        writing[at].contains("Compacting half 1 of 2 · 1400 tokens written"),
-        "the line names what was written: {}",
+        writing[at].contains("1400 tokens written"),
+        "the line names what was written (beside the prompt's size, which the server named): {}",
         writing[at]
     );
     assert!(

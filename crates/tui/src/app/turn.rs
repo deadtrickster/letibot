@@ -219,8 +219,14 @@ impl TurnPane {
 pub(crate) struct CompactionLine {
     pub(crate) half: u64,
     pub(crate) halves: u64,
-    /// The half's prompt in the box's LEDGER tokens: said alone where the server named no total.
+    /// The half's prompt in the box's LEDGER tokens. The row shows it ONLY with that unit named:
+    /// on a door that renders through another tokenizer it is several times what the model was sent,
+    /// and `tok` is the other unit's name. `model_prompt` is the figure a `tok` belongs to.
     pub(crate) prompt_tokens: u64,
+    /// The same prompt in the MODEL's tokens, and whether the daemon measured it (the provider's own
+    /// usage for the round) or scaled it (the ledger through the pair the session measured) — the
+    /// latter is drawn with a `~`. `None` from a daemon that knows neither.
+    pub(crate) model_prompt: Option<letibot_sessionlog::event::PromptSize>,
     /// The half's prefill frames as the server sent them, in the SERVER's tokens: the bar, its
     /// counts and the rate are read off them, never against `prompt_tokens`.
     pub(crate) prefill: letibot_sessionlog::prefill::PrefillWindow,

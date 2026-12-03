@@ -953,8 +953,11 @@ pub fn run_compaction_as_progress(
     answerer: &Answerer<'_>,
     ladder: &mut letibot_http::retry::Ladder,
     ask: Option<&SummaryAsk<'_>>,
+    // The session's last measured `(ledger, model)` pair (`Config::scale()`): what makes the line's
+    // size the MODEL's count before the fold's own round reports it.
+    measured: Option<(u64, u64)>,
 ) -> Result<(CompactionOutcome, Option<u64>), TurnFailure> {
-    let mut progress = CompactionSink::new(sink, 1, 1, session.ledger.len() as u64);
+    let mut progress = CompactionSink::new(sink, 1, 1, session.ledger.len() as u64, measured);
     progress.publish();
     let out = run_compaction(engine, session, &mut progress, answerer, ladder, ask)?;
     progress.publish();
@@ -2275,6 +2278,7 @@ pub fn summarise_overrun(
     store: &dyn crate::evict::BodyStore,
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
+    measured: Option<(u64, u64)>,
 ) -> Result<Harvest, TurnFailure> {
     let OverrunPlan::Cut { cut, tail_from, .. } = plan else {
         return Ok(Harvest::default());
@@ -2291,6 +2295,7 @@ pub fn summarise_overrun(
         store,
         sink,
         answerer,
+        measured,
     )?;
     let old = summarise_one(
         engine,
@@ -2303,6 +2308,7 @@ pub fn summarise_overrun(
         store,
         sink,
         answerer,
+        measured,
     )?;
 
     // The overlap is stated rather than hidden. A reader that finds the same
@@ -2368,6 +2374,13 @@ struct CompactionSink<'a> {
     half: u64,
     halves: u64,
     prompt_tokens: u64,
+    /// The session's last measured `(ledger, model)` pair — `Config::scale()` — or `None` where no
+    /// round has measured one yet. It is what turns this half's LEDGER count into a count the model
+    /// would agree with, while its own round has not reported. See [`PromptSize`].
+    measured: Option<(u64, u64)>,
+    /// What the provider reported as the prompt tokens of this half's round: its own count of what
+    /// it was sent. `None` until the round's usage lands, which for a fold is at its END.
+    reported: Option<u64>,
     /// The server's last prefill frame, whole: a head divides its counts by each other.
     progress: Option<crate::completion::PromptProgress>,
     /// Characters received, for the transport that reports no token count.
@@ -2388,12 +2401,22 @@ struct CompactionSink<'a> {
 }
 
 impl<'a> CompactionSink<'a> {
-    fn new(inner: &'a mut dyn EventSink, half: u64, halves: u64, prompt_tokens: u64) -> Self {
+    /// `measured` is the session's last `(ledger, model)` pair (`Config::scale()`), for the frames
+    /// before this half's own round reports its prompt size.
+    fn new(
+        inner: &'a mut dyn EventSink,
+        half: u64,
+        halves: u64,
+        prompt_tokens: u64,
+        measured: Option<(u64, u64)>,
+    ) -> Self {
         CompactionSink {
             inner,
             half,
             halves,
             prompt_tokens,
+            measured,
+            reported: None,
             progress: None,
             chars: 0,
             tokens: None,
@@ -2414,12 +2437,28 @@ impl<'a> CompactionSink<'a> {
         }
     }
 
+    /// The half's prompt in the MODEL's tokens, by the source order: what the provider reported for
+    /// this half's round once it has, else the ledger count through the pair the session measured.
+    /// `None` when neither is known — a metered session with no measurement standing — and a head
+    /// then names the ledger's unit rather than spending the model's name on the wrong count.
+    fn model_prompt(&self) -> Option<crate::events::PromptSize> {
+        use crate::events::PromptSize;
+        if let Some(n) = self.reported {
+            return Some(PromptSize::Reported(n));
+        }
+        let (ledger, model) = self.measured.filter(|(l, m)| *l > 0 && *m > 0)?;
+        Some(PromptSize::Estimated(
+            (self.prompt_tokens as u128 * model as u128 / ledger as u128) as u64,
+        ))
+    }
+
     fn publish(&mut self) {
         let (written, unit) = self.written();
         let p = TurnEvent::CompactionProgress {
             half: self.half,
             halves: self.halves,
             prompt_tokens: self.prompt_tokens,
+            model_prompt: self.model_prompt(),
             progress: self.progress,
             written,
             unit,
@@ -2442,6 +2481,15 @@ impl EventSink for CompactionSink<'_> {
                 self.publish();
             }
             TurnEvent::TurnFinished { metrics, .. } => {
+                // The provider's own count of the prompt this round was sent: the fold's real size,
+                // and the LAST round's is the one that wrote the record. Zero means the provider
+                // said nothing, which is not a prompt of nothing.
+                if metrics.prompt_tokens > 0 {
+                    self.reported = Some(metrics.prompt_tokens);
+                    // Said when it is learnt: the write phase is where a reader looks to see what
+                    // the fold read, and the estimate must not outlive the measurement.
+                    self.publish();
+                }
                 if let Some(c) = metrics.cost.micros_usd {
                     self.cost_micros = Some(self.cost_micros.unwrap_or(0) + c);
                 }
@@ -2486,6 +2534,9 @@ fn summarise_one(
     store: &dyn crate::evict::BodyStore,
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
+    // The session's last measured `(ledger, model)` pair, for the progress line's size; see
+    // [`CompactionSink::model_prompt`].
+    measured: Option<(u64, u64)>,
 ) -> Result<Harvest, TurnFailure> {
     // The rows go to a `NullSink` and stay there; see `CompactionSink` for why that is
     // the right answer for the slice and the wrong one for the progress.
@@ -2508,7 +2559,7 @@ fn summarise_one(
     let prompt_tokens = scratch.ledger.len() as u64;
 
     // Progress, not warnings: warnings per half would be four rows per compaction.
-    let ok = run_half(sink, half, halves, prompt_tokens, |progress| {
+    let ok = run_half(sink, half, halves, prompt_tokens, measured, |progress| {
         engine.without_reasoning(|engine| -> Result<TurnOk, TurnFailure> {
             loop {
                 // A half is a scratch transcript, not this session's record: it gets the room
@@ -2552,9 +2603,10 @@ fn run_half<T>(
     half: u64,
     halves: u64,
     prompt_tokens: u64,
+    measured: Option<(u64, u64)>,
     body: impl FnOnce(&mut CompactionSink<'_>) -> Result<T, TurnFailure>,
 ) -> Result<T, TurnFailure> {
-    let mut progress = CompactionSink::new(sink, half, halves, prompt_tokens);
+    let mut progress = CompactionSink::new(sink, half, halves, prompt_tokens, measured);
     progress.publish();
     let out = body(&mut progress)?;
     // The half's last word on the line, with its final count - the strided publish
@@ -2624,6 +2676,7 @@ pub fn summarise_first_half(
     store: &dyn crate::evict::BodyStore,
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
+    measured: Option<(u64, u64)>,
 ) -> Result<Harvest, TurnFailure> {
     summarise_one(
         engine,
@@ -2636,6 +2689,7 @@ pub fn summarise_first_half(
         store,
         sink,
         answerer,
+        measured,
     )
 }
 
@@ -2718,7 +2772,55 @@ mod compaction_sink {
     }
 
     fn sink<'a>(inner: &'a mut Recorder, prompt_tokens: u64) -> CompactionSink<'a> {
-        CompactionSink::new(inner, 2, 2, prompt_tokens)
+        CompactionSink::new(inner, 2, 2, prompt_tokens, None)
+    }
+
+    /// The half's prompt size a publish carried: the MODEL's count, or `None` when the daemon knows
+    /// neither a report nor a measured pair.
+    fn size_of(event: &TurnEvent) -> Option<crate::events::PromptSize> {
+        match event {
+            TurnEvent::CompactionProgress { model_prompt, .. } => *model_prompt,
+            other => panic!("expected CompactionProgress, got {other:?}"),
+        }
+    }
+
+    /// A round's ending carrying the prompt tokens the PROVIDER reported for it. `WallClock` cost:
+    /// the fold's money is not what is under test.
+    fn finished(prompt_tokens: u64) -> TurnEvent {
+        use letibot_backend::Meter;
+
+        TurnEvent::TurnFinished {
+            turn_id: "scratch#1".into(),
+            finish_reason: crate::completion::FinishReason::Eos,
+            proposed_calls: false,
+            metrics: Box::new(crate::metrics::TurnMetrics {
+                turn_id: "scratch#1".into(),
+                model: "m".into(),
+                dialect_template_sha: "00".into(),
+                ledger_head_sent: "ab".into(),
+                prompt_tokens,
+                cached_tokens: 0,
+                predicted_tokens: 4,
+                prompt_tokens_server: prompt_tokens,
+                prompt_processed: prompt_tokens,
+                finish_reason: crate::completion::FinishReason::Eos,
+                prompt_ms: 100.0,
+                predicted_ms: 50.0,
+                draft_n: 10,
+                draft_n_accepted: 7,
+                id_slot: 0,
+                n_busy_slots: None,
+                prefix_check: crate::prefix::PrefixCheck::FirstTurn,
+                cost: crate::metrics::cost_from(
+                    Meter::WallClock,
+                    &crate::completion::Timings::default(),
+                    prompt_tokens,
+                    150,
+                ),
+                wall_ms: 150,
+                first_byte_ms: None,
+            }),
+        }
     }
 
     /// The clock a test drives: one static, because the sink takes a plain function.
@@ -3028,6 +3130,58 @@ mod compaction_sink {
         assert_eq!(frame_of(&rec.seen[0]), None);
     }
 
+    /// The size that rides the line is the MODEL's count of the fold's prompt, and the daemon says
+    /// HOW it knows: the session's measured `(ledger, model)` pair gives an `Estimated` while the
+    /// round is still reading, and the provider's own usage replaces it with a `Reported` the moment
+    /// it lands. A ledger count sent as a bare `tok` is what read `727,552 tok prompt` for a
+    /// 228,000-token fold, on a door whose two counts are 3.2x apart.
+    #[test]
+    fn the_folds_size_is_the_models_count_and_the_estimate_says_so() {
+        use crate::events::PromptSize;
+        // A session whose last round measured 100,000 model tokens to 300,000 ledger ones.
+        let measured = (300_000u64, 100_000u64);
+        let mut rec = Recorder::default();
+        {
+            let mut s = CompactionSink::new(&mut rec, 1, 1, 744_000, Some(measured));
+            s.publish();
+            // The round ends and the provider says what it was sent. The estimate is gone, so the
+            // head may drop its `~`; and it is said AT the ending, because the write phase is where
+            // a reader looks to see what the fold read.
+            s.emit(finished(235_581));
+            s.publish();
+        }
+        assert_eq!(
+            rec.seen.iter().map(size_of).collect::<Vec<_>>(),
+            vec![
+                Some(PromptSize::Estimated(248_000)),
+                Some(PromptSize::Reported(235_581)),
+                Some(PromptSize::Reported(235_581)),
+            ],
+            "the half's ledger count through the pair the session measured, then the provider's \
+             own count and not 744,000"
+        );
+        // A session no round has measured yet: no size at all, rather than the ledger's own count
+        // in the model's clothes. The head names the unit it is showing.
+        let mut rec = Recorder::default();
+        {
+            let mut s = CompactionSink::new(&mut rec, 1, 1, 744_000, None);
+            s.publish();
+        }
+        assert_eq!(rec.seen.iter().map(size_of).collect::<Vec<_>>(), vec![None]);
+        // A provider that reported nothing has not named a size either: zero is not a measurement,
+        // and it must not publish a line saying the prompt was of nothing.
+        let mut rec = Recorder::default();
+        {
+            let mut s = CompactionSink::new(&mut rec, 1, 1, 744_000, Some(measured));
+            s.emit(finished(0));
+        }
+        assert!(
+            rec.seen.is_empty(),
+            "a zero usage publishes nothing: {:?}",
+            rec.seen
+        );
+    }
+
     /// Writing: the server's own count wins and says so, in `tokens`.
     #[test]
     fn the_servers_token_count_is_what_written_reports() {
@@ -3081,7 +3235,7 @@ mod compaction_sink {
     #[test]
     fn a_half_is_progress_from_its_first_event_to_its_last_and_never_a_warning() {
         let mut rec = Recorder::default();
-        let got = super::run_half(&mut rec, 1, 2, 976_900, |s| {
+        let got = super::run_half(&mut rec, 1, 2, 976_900, None, |s| {
             s.emit(TurnEvent::Delta {
                 turn_id: "scratch#1".into(),
                 target: DeltaTarget::Text,

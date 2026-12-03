@@ -106,6 +106,10 @@ impl App {
                             half: 1,
                             halves: 1,
                             prompt_tokens: 0,
+                            // Nothing is known about the prompt yet — not its size in either unit.
+                            // The first progress frame brings both, and the row says no count until
+                            // then.
+                            model_prompt: None,
                             prefill: letibot_sessionlog::prefill::PrefillWindow::new(),
                             written: 0,
                             unit: "tokens".into(),

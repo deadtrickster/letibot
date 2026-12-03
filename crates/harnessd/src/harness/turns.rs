@@ -4514,18 +4514,23 @@ impl Harness {
         answerer: &letibot_turn::compaction::Answerer<'_>,
         ladder: &mut letibot_http::retry::Ladder,
         ask: Option<&letibot_turn::SummaryAsk<'_>>,
+        // The session's last measured `(ledger, model)` pair, so the progress line's size is the
+        // MODEL's count of the fold's prompt while its own round has not reported one.
+        measured: Option<(u64, u64)>,
     ) -> Result<(CompactionOutcome, Option<u64>), HarnessError> {
         // The summary turn is a provider call, so it walks the same ladder and its failure is said with the count
         // in it: a compaction that failed on a blip must not end the session's only chance to fold, with no way to
         // tell one attempt from six.
-        letibot_turn::run_compaction_as_progress(engine, session, sink, answerer, ladder, ask)
-            .map_err(|e| match e {
-                TurnFailure::Http(e) => HarnessError::Endpoint {
-                    said: ladder.ending(&e),
-                    cause: e,
-                },
-                other => HarnessError::Turn(other),
-            })
+        letibot_turn::run_compaction_as_progress(
+            engine, session, sink, answerer, ladder, ask, measured,
+        )
+        .map_err(|e| match e {
+            TurnFailure::Http(e) => HarnessError::Endpoint {
+                said: ladder.ending(&e),
+                cause: e,
+            },
+            other => HarnessError::Turn(other),
+        })
     }
 
     /// Write every ledger row that has not reached the store yet, and persist and announce the todo list if the

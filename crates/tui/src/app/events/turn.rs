@@ -62,6 +62,7 @@ impl App {
                 half,
                 halves,
                 prompt_tokens,
+                model_prompt,
                 processed: _,
                 written,
                 unit,
@@ -91,6 +92,9 @@ impl App {
                     half,
                     halves,
                     prompt_tokens,
+                    // The daemon's own word on the half's size, every frame: no sticky value here,
+                    // because the next half has a prompt of its own and the estimate is of it.
+                    model_prompt,
                     prefill,
                     written,
                     unit: unit.clone(),

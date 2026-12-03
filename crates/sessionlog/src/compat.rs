@@ -7,8 +7,8 @@ use letibot_transcript::{Speaker, TranscriptItem};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    COMPACTION_PREFILL_SINCE, OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, SEARCH_SINCE,
-    SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    COMPACTION_PREFILL_SINCE, FOLD_PROMPT_SIZE_SINCE, OPERATOR_SHELL_STARTED_SINCE,
+    QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -27,6 +27,14 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: FOLD_PROMPT_SIZE_SINCE,
+        what: "`SessionEvent::CompactionProgress`'s `model_prompt`: the fold's prompt in the MODEL's \
+               tokens and whether it was reported or scaled, additive and `serde(default)`, so a \
+               head older than it parses the event and drops the field - the `tok` count it drew off \
+               the ledger's figure, which is another tokenizer's number",
+        translated: true,
+    },
     Since {
         version: OPERATOR_SHELL_STARTED_SINCE,
         what: "`SessionEvent::OperatorShellStarted`: the daemon's word that the operator's own `!` \

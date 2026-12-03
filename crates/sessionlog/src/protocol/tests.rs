@@ -164,8 +164,15 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 84,
-        "the match above was last reconciled with the frame list at 84. 84 added \
+        PROTOCOL_VERSION, 85,
+        "the match above was last reconciled with the frame list at 85. 85 gave \
+             `SessionEvent::CompactionProgress` a `model_prompt`: the half's prompt in the MODEL's \
+             tokens, said as `reported` where the provider counted it for the round and as \
+             `estimated` where the daemon scaled the ledger by the pair the session measured. A head \
+             showed the ledger's `prompt_tokens` as `727,552 tok prompt` for a fold the model was \
+             sent 228,000 of, because the two counts share no tokenizer and the frame said nothing \
+             about which it held. Additive and `serde(default)`, so a version-84 head parses the \
+             event and drops the field - the `tok` count it drew off the ledger's figure. 84 added \
              `SessionEvent::OperatorShellStarted`: the daemon's word that the operator's own `!` \
              command is running on its thread, with the job a promote moves. A head drew the line \
              `queued` until its rows landed, which for a two-minute command was two minutes of a \

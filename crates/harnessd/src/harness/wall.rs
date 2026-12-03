@@ -1450,6 +1450,7 @@ impl Harness {
                 &answerer,
                 &mut ladder,
                 ask.as_ref(),
+                self.cfg.scale(),
             );
             // The summary turn appends through the engine, not through `reconcile`, so nothing
             // walked the rows it left: the census is restated here, and again by a refusal, which
@@ -1629,6 +1630,7 @@ impl Harness {
             &Spilled(&*runtime.spiller.store),
             sink,
             &answerer,
+            self.cfg.scale(),
         )
         .map_err(HarnessError::Turn)?;
         Ok((
@@ -1951,6 +1953,7 @@ impl Harness {
                     &answerer,
                     &mut ladder,
                     Some(&ask),
+                    self.cfg.scale(),
                 );
                 // The summary turn appends through the engine, not through `reconcile`, so nothing
                 // walked the rows it left: the census is restated here, and again by a refusal,
@@ -2162,6 +2165,10 @@ impl Harness {
                                 &Spilled(&*runtime.spiller.store),
                                 &mut sink,
                                 &answerer,
+                                // The pair the session last measured: the fold's size on the row is
+                                // the MODEL's count, and a fold off to one side is the one whose
+                                // prompt the server reports no prefill frame for.
+                                self.cfg.scale(),
                             )
                             .map_err(HarnessError::Turn)?;
                             (h, Vec::new(), None)
@@ -2196,6 +2203,7 @@ impl Harness {
                         &Spilled(&*runtime.spiller.store),
                         &mut sink,
                         &answerer,
+                        self.cfg.scale(),
                     )
                     .map_err(HarnessError::Turn)?;
                     (h, Vec::new(), None)

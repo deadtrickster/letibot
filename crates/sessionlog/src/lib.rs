@@ -93,7 +93,7 @@ pub use event::{
     COMPACTION_SECTIONS_KEY, COMPACTION_TEMPLATE, Citation, CitationKind, CompactionBudget,
     CompactionFidelity, CompactionLevel, CompactionReport, CompactionSection, CompactionTail,
     CompactionTurn, Decider, DecisionOption, DecisionOutcome, DeltaTarget, Envelope, FinishReason,
-    OnTimeout, OptionKind, PromptProgress, PromptReading, RESTORING_ROWS, SessionEvent,
+    OnTimeout, OptionKind, PromptProgress, PromptReading, PromptSize, RESTORING_ROWS, SessionEvent,
     TARGET_MAX_BYTES, Timings, TurnPark, Usage, display_target,
 };
 pub use fleet::{Fleet, FleetReader, FleetRow, FleetState};

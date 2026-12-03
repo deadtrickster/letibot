@@ -112,8 +112,9 @@ fn after_attach(hub: &Hub) {
     hub.publish(turn_started("t2"));
     hub.publish(turn_finished_round("t2"));
     hub.end_the_prompt();
-    // A fold's progress, with the server's prefill frame beside the ledger's count: the one event
-    // whose shape a head's bar depends on, so an older decoder's reading of it is on the record.
+    // A fold's progress, with the server's prefill frame beside the ledger's count, and the half's
+    // prompt in the MODEL's tokens beside both: the one event whose shape a head's bar and its
+    // `tok` depend on, so an older decoder's reading of it is on the record.
     hub.publish(SessionEvent::CompactionProgress {
         half: 1,
         halves: 2,
@@ -128,6 +129,9 @@ fn after_attach(hub: &Hub) {
             processed: 41_200,
             time_ms: 20_600,
         }),
+        // What the ledger's 19,412 is in the model's own tokens, through the pair the session's
+        // last round measured: an estimate, and said to be one.
+        model_prompt: Some(crate::event::PromptSize::Estimated(63_000)),
     });
     // The operator's own run, started: the event a head reads a `!` line's job and start off.
     hub.publish(SessionEvent::OperatorShellStarted {

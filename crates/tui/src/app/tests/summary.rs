@@ -25,6 +25,7 @@ fn written(written: u64, tail: &str) -> SessionEvent {
         unit: "chars".into(),
         tail: tail.into(),
         progress: None,
+        model_prompt: None,
     }
 }
 
