@@ -140,6 +140,25 @@ impl Take {
     }
 }
 
+/// The door one of the daemon's own spellings names, for a header segment that named none of its
+/// own. `provider/model` is that provider's door, and it is the only spelling with no space in it;
+/// the daemon's own server is spelled with the alias it answers to (`local (qwen3.8-flash-next)`) or
+/// as the declared fleet entry it was reached by (`dense78 (qwe at http://…)`), and every one of
+/// those posts to `local`'s address - the door whose price does not move.
+///
+/// A one-word spelling (`wiring.model` for a local session, or a preset that names no default model)
+/// names no door, so this answers `None` rather than guessing `local`: a guess is what drew `flat`
+/// beside a metered session's alias in the first place.
+fn door_named_by(spelling: &str) -> Option<&str> {
+    let spelling = spelling.trim();
+    if let Some((door, _)) = spelling.split_once('/')
+        && !spelling.contains(char::is_whitespace)
+    {
+        return Some(door);
+    }
+    spelling.contains(char::is_whitespace).then_some("local")
+}
+
 impl App {
     /// The switch waiting for its moment, as the daemon's `models.pending` row states it: the target
     /// and when it takes. `None` with nothing pending, which is also what an older daemon sends.
@@ -254,10 +273,39 @@ impl App {
             .map(|(_, level, words)| (level, words))
     }
 
-    /// The door a model is spelled with: `deepseek/deepseek-flash` is `deepseek`'s, and a bare name
-    /// is the daemon's own server - `local (…)` and the fleet carry no preset.
+    /// The door a name the PICKER lists is spelled with: `deepseek/deepseek-flash` is `deepseek`'s,
+    /// and a bare name there really is the daemon's own server - every row the card draws is the
+    /// daemon's switch name, which is prefixed unless it is `local` or a declared fleet entry.
+    /// Nothing else may read this: the HEADER's segment can be a metered session's bare alias, which
+    /// is no door at all. [`App::header_door`] is that question.
     pub(crate) fn door_of(name: &str) -> &str {
         name.split_once('/').map_or("local", |(door, _)| door)
+    }
+
+    /// The door the header's model segment is a fact about, and so whose price window belongs on it.
+    ///
+    /// A segment spelled `provider/model` names its own door. A BARE one does not: a metered session's
+    /// live `TurnStarted` carries `cfg.model`, the local BINDING alias whose vocabulary renders the
+    /// prompt (`harness/open.rs`), never the door - so `deepseek-flash` on a DeepSeek session is not
+    /// `local`, and `deepseek-flash · flat` inside DeepSeek's peak window is a false statement rather
+    /// than a missing one. The spellings that DO name a door are the daemon's own, read in the order
+    /// the daemon keeps them fresh: the `model` settings row (`deepseek/deepseek-flash`, or
+    /// `local (alias)` for its own server), then the wiring the head was attached with.
+    ///
+    /// `None` when neither names one. The header then says nothing about a price: an unnameable door
+    /// is a missing fact, and `flat` would be a claim about a door nobody identified.
+    pub(crate) fn header_door(&self, model: &str) -> Option<String> {
+        if let Some((door, _)) = model.split_once('/') {
+            return Some(door.to_string());
+        }
+        let row = self
+            .settings
+            .iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::MODEL_KEY)
+            .map(|r| r.value.as_str());
+        row.and_then(door_named_by)
+            .or_else(|| door_named_by(&self.wiring.model))
+            .map(str::to_string)
     }
 
     /// One `<door> <level> <words>` row, read the way both the limits and the price rows are

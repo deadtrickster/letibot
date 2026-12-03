@@ -1932,23 +1932,17 @@ mod the_register_census {
         "driver_todos_refused",
     ];
 
-    /// The census, pinned. `Class`'s docs quote these numbers, so a code moved or added
-    /// without a thought fails here rather than silently changing what a reader is taught by
-    /// the colour of the screen.
+    /// The census, pinned: a code moved or added without a thought fails here rather than silently
+    /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_112_routine_16_refused_and_125_failures() {
+    fn the_table_is_113_routine_16_refused_and_125_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
-        // The census, kept where it cannot drift. Each assert below is a register's count;
-        // a code moved or added without a thought fails here rather than silently changing what
-        // a reader is taught by the colour of the screen.
+        // The name above is the census too, so a register that moves fails twice.
         assert_eq!(TABLE.len(), 254, "the table's size");
-        // 102, plus the shadow's two: a job that stopped answering, and the one that says it is
-        // back - the queue's reviewer waiting on its model's limit, and the messages a stopped
-        // child took with it.
+        // 113: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 113, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 120, the fork whose name could not be written, the guard silent at the daemon's start,
-        // and the two a restart loses when the store refused to keep them: a message, a switch.
+        // 125, and 113 + 16 + 125 is the 254 above: every row sits in exactly one register.
         assert_eq!(count(Class::Failure), 125);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);

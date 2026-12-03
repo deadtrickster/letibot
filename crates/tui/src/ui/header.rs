@@ -43,11 +43,13 @@ impl App {
     pub(crate) fn header_row(&self, w: usize) -> (String, Option<(usize, usize)>) {
         let h = self.header_view();
         // The door's price window, cut out of the tail and given its own register: the expensive
-        // hours are the warning, and every other state keeps the tail's faint.
-        let price = h
-            .model
-            .split_once(" · ")
-            .map(|(model, words)| (App::door_of(model).to_string(), words.to_string()));
+        // hours are the warning, and every other state keeps the tail's faint. The door is
+        // `header_door`'s answer - the same one the segment was built with - and a segment it
+        // cannot name carries no words to cut out.
+        let price = h.model.split_once(" · ").and_then(|(model, words)| {
+            self.header_door(model)
+                .map(|door| (door, words.to_string()))
+        });
         let line = self.ctx_against_the_window(h.line(w));
         let line = self.price_in_its_register(price.as_ref(), line);
         // The spans before the path: the name, then `subagent of …` when there is one. The path's
@@ -118,8 +120,11 @@ impl App {
         // The door's published price window, on the model segment it is a fact about: `PEAK until
         // 18:30` while the expensive hours run, `off-peak -50% until 02:30` outside them, `flat`
         // for a door whose price does not move. The words and the instant are the daemon's own
-        // reading of the provider's data, in this box's time.
-        let model = match self.price_of(App::door_of(&model)) {
+        // reading of the provider's data, in this box's time. A door the head cannot name gets NO
+        // segment: the price of an hour nobody identified is a missing fact, and `flat` would be a
+        // claim - the one a bare alias made about DeepSeek's peak window.
+        let door = self.header_door(&model);
+        let model = match door.and_then(|d| self.price_of(&d)) {
             Some((_, words)) if !model.is_empty() => format!("{model} · {words}"),
             _ => model,
         };

@@ -968,6 +968,31 @@ fn the_picker_says_the_price_of_the_hour_per_model_and_flat_once_per_door() {
     );
 }
 
+/// The picker's reading of a name is not the header's and does not change with it: every row the
+/// card lists is the daemon's switch name, `door/model` unless the door IS `local`, so a bare name
+/// here really is the daemon's own server - which is why `App::door_of` stays the picker's reader
+/// and the header has one of its own ([`App::header_door`]).
+#[test]
+fn the_picker_reads_a_qualified_name_by_its_door_and_a_bare_one_as_local() {
+    assert_eq!(App::door_of("deepseek/deepseek-flash"), "deepseek");
+    assert_eq!(App::door_of("glm/glm-5.3"), "glm");
+    assert_eq!(App::door_of("local"), "local");
+    // And the row the card draws is that spelling's: the daemon's own row always carries
+    // `local 3 flat` beside a peak door, and `local`'s presence takes nothing from deepseek's.
+    let mut a = card_with_prices(&["deepseek 1 PEAK until 18:30", "glm 3 flat", "local 3 flat"]);
+    a.model_open = Some("deepseek".into());
+    let models = rows(&a, 120);
+    let all = models.join("\n");
+    for model in ["deepseek-flash", "deepseek-v4-pro"] {
+        let row = models
+            .iter()
+            .find(|l| l.contains(model))
+            .unwrap_or_else(|| panic!("no {model} row: {all}"));
+        assert!(row.contains("PEAK until 18:30"), "{row}");
+        assert!(!row.contains("flat"), "{row}");
+    }
+}
+
 /// The card open on the default wire plus the daemon's `models.limits` row with `lines`.
 fn card_with_limits(lines: &[&str]) -> App {
     let mut a = card(&Wire::default());

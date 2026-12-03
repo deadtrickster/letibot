@@ -100,6 +100,33 @@ fn a_door_with_no_windows_is_flat() {
     );
 }
 
+/// The row a session actually publishes names the door IT is metered by, and the daemon's own server
+/// beside it. That pair is what a head names a price from: `TurnStarted.model` is the bare alias
+/// (`deepseek-flash`), so a head that read the segment itself found `local`'s `flat` in this very row
+/// while `deepseek`'s window sat next to it.
+#[test]
+fn the_row_names_the_door_this_session_is_metered_by() {
+    let dir = scratch("doors");
+    let (h, _hub, _clock) = on_deepseek(&dir, THURSDAY + 6 * H);
+    assert_eq!(
+        h.price_door(),
+        "deepseek",
+        "the door is the session's provider"
+    );
+    let doors = super::super::pricing::doors_to_price(&h.price_door(), None);
+    let named: Vec<&str> = doors.iter().map(String::as_str).collect();
+    let words = price_words(THURSDAY + 6 * H, 0, &named);
+    assert!(
+        words.iter().any(|w| w == "deepseek 1 PEAK until 10:00"),
+        "{words:?}"
+    );
+    assert!(
+        words.iter().any(|w| w == "local 3 flat"),
+        "the daemon's own server is always priced, and it is the row a bare alias used to find: {words:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A session opened inside a window is not told it "started": the first look seeds, and each turn
 /// after it is one warning - the crossing and back is two, and the same instant said twice is one.
 #[test]
