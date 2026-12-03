@@ -1250,20 +1250,27 @@ impl ViewSpec {
             .any(|(_, _, dest)| dest.starts_with(&at))
     }
 
-    /// Whether a read-only bind of `path` would land on one of the view's OWN EMPTY filesystems. The
-    /// argv replaces `/tmp` (a fresh tmpfs per command, or a bind of the session's own directory),
-    /// `/var/tmp`, `/run`, `/proc` and `/dev` with filesystems of the command's own, so the host's
-    /// directory at that spelling is not in the view at all: a grant there adds nothing, and the
-    /// bind would make the view's own filesystem read-only.
+    /// Whether a read-only bind of `path` would land on one of the view's OWN filesystems. The argv
+    /// replaces `/tmp` (a fresh tmpfs per command, or a bind of the session's own directory),
+    /// `/var/tmp`, `/run`, `/proc` and `/dev`, so the host's directory at that spelling is not in the
+    /// view at all: a grant there adds nothing, and the bind would make the view's own filesystem
+    /// read-only.
     ///
-    /// Skipped rather than released: a second `--tmpfs` after the grants would wipe the agent socket
-    /// and every other mount the grants loop has already made under `/run`.
+    /// AT or UNDER `/run`, and exactly at the other four. `/run` is where the view keeps mounts of
+    /// its own - the agent socket at `/run/letibot/agent.sock`, `$HOME` when it is a tmpfs, a stable
+    /// mount - and anything bound under it lands after them, so a bind over a directory that holds
+    /// one of them hides it. Under `/tmp`, `/var/tmp`, `/proc` and `/dev` a grant is a real widening
+    /// (the host's directory appears inside the view's own filesystem) and is bound.
+    ///
+    /// Skipped rather than released: a second `--tmpfs` after the grants would wipe the socket and
+    /// every other mount the grants loop has already made under `/run`.
     pub fn read_only_binds_a_fresh_filesystem(&self, path: &Path) -> bool {
         if self.wide {
             return false;
         }
         let at = mount_point(path);
-        REPLACED_ROOTS.iter().any(|(p, _)| at == Path::new(p))
+        // Component-wise: `/running` is not under `/run`.
+        at.starts_with("/run") || REPLACED_ROOTS.iter().any(|(p, _)| at == Path::new(p))
     }
 
     /// Would a READ-ONLY grant for `path` add any reach? The question the two grant doors ask - the

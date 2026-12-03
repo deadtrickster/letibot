@@ -2526,6 +2526,124 @@ fn a_read_grant_of_the_hosts_tmp_is_not_bound_at_all() {
     );
 }
 
+/// Every mount in an argv whose DESTINATION is `root` or under it, as `(flag, source,
+/// destination)`. Sources are `None` for the one-path mounts (`--tmpfs`, `--proc`, `--dev`).
+fn mounts_under(argv: &[String], root: &Path) -> Vec<(String, Option<PathBuf>, PathBuf)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < argv.len() {
+        let flag = argv[i].as_str();
+        let (source, dest, step) = match flag {
+            "--tmpfs" | "--proc" | "--dev" | "--remount-ro" => {
+                (None, PathBuf::from(&argv[i + 1]), 2)
+            }
+            "--bind" | "--bind-try" | "--ro-bind" | "--ro-bind-try" | "--dev-bind"
+                if i + 2 < argv.len() =>
+            {
+                (
+                    Some(PathBuf::from(&argv[i + 1])),
+                    PathBuf::from(&argv[i + 2]),
+                    3,
+                )
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if dest == root || dest.starts_with(root) {
+            out.push((flag.to_string(), source, dest));
+        }
+        i += step;
+    }
+    out
+}
+
+/// A tidied release would take every session's socket. The decision `pieces_of` makes is to SKIP a read
+/// grant that names one of the view's own filesystems rather than bind it and release it - because a
+/// second `--tmpfs /run` after the grants would wipe the agent socket and everything else the grants
+/// loop has already mounted under `/run`. That decision was a comment until now; this pins it against
+/// the assembled argv: for each root, the view's own mount and nothing else at or under it.
+#[test]
+fn a_read_grant_at_or_under_the_views_own_filesystems_adds_no_mount() {
+    // The project is outside every root below, so nothing the view makes for it - the project's own
+    // `--bind`, a stable mount - can be mistaken for a mount a grant added.
+    let project = Path::new("/proj");
+    let owned: [(&str, &str); 5] = [
+        ("/tmp", "--tmpfs"),
+        ("/var/tmp", "--tmpfs"),
+        ("/run", "--tmpfs"),
+        ("/proc", "--proc"),
+        ("/dev", "--dev"),
+    ];
+    for (root, own) in owned {
+        // At the root, and - for `/run` - under it: `/run` is where the view keeps mounts of its
+        // own, so a bind anywhere under it lands after them and can hide one.
+        let mut cases = vec![root.to_string()];
+        if root == "/run" {
+            cases.extend([
+                "/run/letibot".to_string(),
+                "/run/letibot/work".to_string(),
+                "/var/run".to_string(),
+                "/var/run/letibot".to_string(),
+            ]);
+        }
+        for granted in cases {
+            let view = ViewSpec::project_only(project)
+                .with_tmp(TmpView::PerCommand)
+                .granting(Grant::ReadOnly {
+                    path: PathBuf::from(&granted),
+                    why: "a card named a path the view replaces".into(),
+                });
+            let argv = argv_of(&view, project);
+            let under = mounts_under(&argv, Path::new(root));
+            assert_eq!(
+                under.len(),
+                1,
+                "{granted} added a mount at or under {root}, where the view's own {own} is the only \
+                 one there: {}",
+                argv.join(" ")
+            );
+            assert_eq!(under[0].0, own, "{granted}: {}", argv.join(" "));
+            assert!(
+                under[0].1.is_none(),
+                "the view's own mount of {root} names no source: {}",
+                argv.join(" ")
+            );
+        }
+    }
+
+    // And with the agent socket in the grant list - the thing the skip protects - a read grant over
+    // the directory that holds it leaves exactly the view's `/run` and the socket's own bind.
+    let view = ViewSpec::project_only(project)
+        .with_tmp(TmpView::PerCommand)
+        .granting(Grant::AgentSocket {
+            path: PathBuf::from("/run/user/1000/openssh_agent"),
+            why: "the operator's agent, forwarded".into(),
+        })
+        .granting(Grant::ReadOnly {
+            path: PathBuf::from("/run/letibot"),
+            why: "a card named the directory the socket is in".into(),
+        });
+    let argv = argv_of(&view, project);
+    let under = mounts_under(&argv, Path::new("/run"));
+    let mut flags: Vec<&str> = under.iter().map(|(f, _, _)| f.as_str()).collect();
+    flags.sort();
+    assert_eq!(
+        flags,
+        vec!["--bind-try", "--tmpfs"],
+        "the view's /run and the socket's bind, and nothing else: {}",
+        argv.join(" ")
+    );
+    assert!(
+        under.iter().any(|(f, s, d)| f == "--bind-try"
+            && d == Path::new(AGENT_SOCKET)
+            && s.as_deref().is_some_and(|s| s.ends_with("openssh_agent"))),
+        "the socket is still bound where SSH_AUTH_SOCK points: {}",
+        argv.join(" ")
+    );
+}
+
 /// THE REPORT'S OWN TEST, run for real: a boundary over a view that holds the workspace read-write
 /// AND a read grant for the workspace, and a write in the workspace still lands.
 ///
