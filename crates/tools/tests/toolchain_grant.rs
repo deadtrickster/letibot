@@ -169,7 +169,13 @@ fn with_the_grant_a_confined_shell_compiles_and_tests() {
         cargo_home = tc.cargo_home.display(),
         cargo = tc.cargo.display(),
     );
-    let r = h.call("bash", &serde_json::json!({"command": cmd}).to_string());
+    // `memory`, because a build that names none is refused while the built-in default is the cap
+    // in force. A fraction of what is free, under the ceiling, is granted rather than put to a
+    // person - a size may be above that ceiling, and this fixture has nobody to answer a card.
+    let r = h.call(
+        "bash",
+        &serde_json::json!({"command": cmd, "memory": "25%"}).to_string(),
+    );
     let text = r.render();
     eprintln!("--- with grant ---\n{text}\n");
     assert!(
