@@ -96,10 +96,10 @@ pub enum TurnEvent {
         /// count in this tree is in, so a reader can compare it with a `--status` figure
         /// without a conversion nobody named.
         prompt_tokens: u64,
-        /// How much of that prompt the server has read. Zero on a transport that reports
-        /// no prefill - a messages stream says nothing until it answers - which is a
-        /// real answer here and not a failure to report one.
-        processed: u64,
+        /// The server's last prefill frame for the half, in the SERVER's tokens: a head's fraction
+        /// and rate are read off it, never against `prompt_tokens`, which is another count. `None`
+        /// on a transport that reports no prefill.
+        progress: Option<PromptProgress>,
         /// What the half has produced so far, counted in `unit`.
         written: u64,
         /// What `written` counts, because the transports do not count the same thing: a token

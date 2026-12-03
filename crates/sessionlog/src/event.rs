@@ -1651,8 +1651,8 @@ pub enum SessionEvent {
         halves: u64,
         /// The half's own prompt, in the box's ledger tokens.
         prompt_tokens: u64,
-        /// How much of it the server has read. `0` on a messages transport, which reports no prefill -
-        /// a real answer, not a missing one.
+        /// How much of it the server has read: the last `progress` frame's `processed`, in the
+        /// server's tokens. `0` on a messages transport, which reports no prefill.
         processed: u64,
         /// What the half has produced so far.
         written: u64,
@@ -1665,6 +1665,11 @@ pub enum SessionEvent {
         /// field still parses the frame and drops it - a view of nothing, and the counter as before.
         #[serde(default)]
         tail: String,
+        /// The server's last prefill frame for the half, in the SERVER's tokens: `processed` is a
+        /// fraction of its `total`, never of `prompt_tokens`, which is another tokenizer's count.
+        /// `None` where the transport reports no prefill or a daemon predates the field.
+        #[serde(default)]
+        progress: Option<PromptProgress>,
     },
     /// What this session is holding back from its model right now: the results nothing in the
     /// plan waits on, held so a turn that does not need them is not spent.
@@ -1895,6 +1900,46 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A fold's progress carries the server's prefill frame beside the ledger's count, and a
+    /// frame from a daemon older than the field still parses: the head then has no total to
+    /// divide by, which is the reading the field's default exists for.
+    #[test]
+    fn a_fold_progress_carries_the_servers_frame_and_reads_without_it() {
+        let frame = PromptProgress {
+            total: 66_000,
+            cache: 1_000,
+            processed: 41_200,
+            time_ms: 20_600,
+        };
+        let event = SessionEvent::CompactionProgress {
+            half: 1,
+            halves: 2,
+            prompt_tokens: 19_412,
+            processed: 41_200,
+            written: 0,
+            unit: "tokens".into(),
+            tail: String::new(),
+            progress: Some(frame),
+        };
+        let json = serde_json::to_string(&event).expect("an event is serialisable");
+        assert_eq!(
+            serde_json::from_str::<SessionEvent>(&json).expect("and readable"),
+            event,
+            "{json}"
+        );
+        let old = r#"{"event":"compaction_progress","half":1,"halves":2,"prompt_tokens":66000,
+                      "processed":41200,"written":0,"unit":"tokens","tail":""}"#;
+        let SessionEvent::CompactionProgress {
+            progress,
+            processed,
+            ..
+        } = serde_json::from_str(old).expect("a daemon older than the field parses")
+        else {
+            panic!("the frame is a fold's progress");
+        };
+        assert_eq!((progress, processed), (None, 41_200));
     }
 
     /// A scheduling fact or a prefix divergence is answered by the check, not by the reuse number

@@ -7,7 +7,8 @@ use letibot_transcript::{Speaker, TranscriptItem};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    COMPACTION_PREFILL_SINCE, QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE,
+    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -26,6 +27,13 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: COMPACTION_PREFILL_SINCE,
+        what: "`SessionEvent::CompactionProgress`'s `progress`: the server's own prefill frame for \
+               the half, additive and `serde(default)`, so a head older than it parses the event \
+               and drops the field - the ledger total it divided by, and the bar it drew",
+        translated: true,
+    },
     Since {
         version: SUMMARY_TAIL_SINCE,
         what: "`SessionEvent::CompactionProgress`'s `tail`: the end of a summary turn's text, \

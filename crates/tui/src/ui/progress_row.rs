@@ -27,6 +27,8 @@ pub(crate) struct Progress {
     pub(crate) bar: Option<Prefill>,
     /// The counts, in the operation's own unit.
     pub(crate) counts: Option<String>,
+    /// How fast the operation's own frames say it is going: tokens a second over the last few.
+    pub(crate) rate: Option<String>,
     /// What to do about it, last on the row and the first piece given up.
     pub(crate) advice: Option<String>,
     /// When it started, on this head's clock - the row's clock, and the order between two.
@@ -57,8 +59,8 @@ fn of(done: u64, total: u64) -> String {
 }
 
 impl Progress {
-    /// The row forms, fullest first: everything; without the advice; without the clock;
-    /// without the counts; the bar alone; the label alone. A form identical to the one
+    /// The row forms, fullest first: everything; without the advice; without the clock; without
+    /// the rate; without the counts; the bar alone; the label alone. A form identical to the one
     /// before it is skipped, and `more` rides with the label so it is never dropped.
     pub(crate) fn forms(&self, more: usize, now_ms: u64) -> Vec<Line> {
         let mut label = vec![Span::role(self.label.clone(), self.role)];
@@ -72,7 +74,11 @@ impl Progress {
             s
         });
         let clock = duration(now_ms.saturating_sub(self.since_ms));
-        let build = |with_bar: bool, with_counts: bool, with_clock: bool, with_advice: bool| {
+        let build = |with_bar: bool,
+                     with_counts: bool,
+                     with_rate: bool,
+                     with_clock: bool,
+                     with_advice: bool| {
             let mut l = Line::new(label.clone());
             if with_bar && let Some(b) = &bar_spans {
                 l.push(Span::raw(" · "));
@@ -81,6 +87,10 @@ impl Progress {
             if with_counts && let Some(c) = &self.counts {
                 l.push(Span::raw(" · "));
                 l.push(Span::role(c.clone(), Role::Faint));
+            }
+            if with_rate && let Some(r) = &self.rate {
+                l.push(Span::raw(" · "));
+                l.push(Span::role(r.clone(), Role::Faint));
             }
             if with_clock {
                 l.push(Span::raw(" · "));
@@ -93,14 +103,15 @@ impl Progress {
             l
         };
         let mut out: Vec<Line> = Vec::new();
-        for (b, c, k, a) in [
-            (true, true, true, true),
-            (true, true, true, false),
-            (true, true, false, false),
-            (true, false, false, false),
-            (false, false, false, false),
+        for (b, c, r, k, a) in [
+            (true, true, true, true, true),
+            (true, true, true, true, false),
+            (true, true, true, false, false),
+            (true, true, false, false, false),
+            (true, false, false, false, false),
+            (false, false, false, false, false),
         ] {
-            let l = build(b, c, k, a);
+            let l = build(b, c, r, k, a);
             if out.last().is_none_or(|p| p.plain() != l.plain()) {
                 out.push(l);
             }
@@ -133,6 +144,7 @@ impl App {
                 }),
                 detail: format!("{what}\n\n{counts}"),
                 counts: Some(counts),
+                rate: None,
                 advice: None,
                 since_ms: self.filling_since,
                 more: false,
@@ -147,6 +159,7 @@ impl App {
                 role: Role::Pending,
                 bar: None,
                 counts: None,
+                rate: None,
                 advice: None,
                 since_ms: *since,
                 detail: format!(
@@ -167,30 +180,44 @@ impl App {
             } else {
                 format!("Compacting half {} of {}", c.half, c.halves)
             };
-            // Reading while nothing is written, and writing from the first thing written: `processed` is
-            // the server's count and `prompt_tokens` the box's, so the last prefill frame can stop a token
-            // short of the total for ever - `99%` through a whole minute of the summary being written.
-            let reading = c.written == 0 && c.processed > 0 && c.processed < c.prompt_tokens;
-            let (bar, counts) = if reading {
-                (
+            // The bar, its counts and its rate are the SERVER's, frame against frame: `processed` is a
+            // fraction of the frame's own `total`, never of the ledger's `prompt_tokens`, another
+            // tokenizer's count. Where the server named no total the ledger's count is said alone.
+            let frame = c.prefill.frame();
+            let named_total = frame.is_some_and(|f| f.total > 0);
+            let reading = frame.filter(|f| f.processed > 0 && f.processed < f.total);
+            let (bar, counts, rate) = match (c.written, reading) {
+                (0, Some(f)) => (
                     Some(Prefill {
-                        total: c.prompt_tokens,
-                        cache: 0,
-                        processed: c.processed,
+                        total: f.total,
+                        cache: f.cache,
+                        processed: f.processed,
                         time_ms: 0,
                     }),
-                    format!("{} tok read", of(c.processed, c.prompt_tokens)),
-                )
-            } else {
-                (None, format!("{} {} written", thousands(c.written), c.unit))
+                    Some(format!("{} tok read", of(f.processed, f.total))),
+                    c.prefill.rate().map(crate::ui::prefill::rate_text),
+                ),
+                (0, None) if !named_total && c.prompt_tokens > 0 => (
+                    None,
+                    Some(format!("{} tok prompt", thousands(c.prompt_tokens))),
+                    None,
+                ),
+                (written, _) => (
+                    None,
+                    // Nothing read or written yet is no count: the clock is the only fact.
+                    (written > 0 || frame.is_some_and(|f| f.processed > 0))
+                        .then(|| format!("{} {} written", thousands(written), c.unit)),
+                    None,
+                ),
             };
             out.push(Progress {
                 // The click says why the fold is running: the daemon's announcement is where a
                 // reader asks that, and it is no longer a row of its own.
                 detail: format!(
-                    "compacting half {} of {} — {counts}\n\n{}",
+                    "compacting half {} of {} — {}\n\n{}",
                     c.half,
                     c.halves,
+                    counts.as_deref().unwrap_or("nothing read yet"),
                     self.compacting_why.as_deref().unwrap_or(
                         "Nothing shows on the transcript until it lands, and the conversation is \
                          kept either way."
@@ -199,8 +226,8 @@ impl App {
                 label,
                 role: Role::Pending,
                 bar,
-                // Nothing read or written yet is no count: the clock is the only fact.
-                counts: (c.processed > 0 || c.written > 0).then_some(counts),
+                counts,
+                rate,
                 advice: None,
                 since_ms: self.compacting_since,
                 more: true,
@@ -228,6 +255,7 @@ impl App {
                     role: Role::Warning,
                     bar: None,
                     counts: Some(named),
+                    rate: None,
                     advice: Some("/resync clears this".to_string()),
                     since_ms: b.at_ms,
                     detail: format!(
@@ -253,6 +281,7 @@ impl App {
                          {arrived} arrived, {missing} to come"
                     ),
                     counts: Some(counts),
+                    rate: None,
                     advice: None,
                     since_ms: b.at_ms,
                     more: false,

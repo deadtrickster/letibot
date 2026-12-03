@@ -95,7 +95,7 @@ impl App {
                             half: 1,
                             halves: 1,
                             prompt_tokens: 0,
-                            processed: 0,
+                            prefill: letibot_sessionlog::prefill::PrefillWindow::new(),
                             written: 0,
                             unit: "tokens".into(),
                         });

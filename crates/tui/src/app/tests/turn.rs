@@ -1182,6 +1182,7 @@ fn the_work_in_flight_animates_on_the_heads_own_timer() {
             written: 1_200,
             unit: "tokens".into(),
             tail: String::new(),
+            progress: None,
         },
     )));
     let folding = a.screen(100, 30);

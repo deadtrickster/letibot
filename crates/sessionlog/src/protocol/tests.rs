@@ -163,8 +163,13 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 82,
-        "the match above was last reconciled with the frame list at 82. 82 gave \
+        PROTOCOL_VERSION, 83,
+        "the match above was last reconciled with the frame list at 83. 83 gave \
+             `SessionEvent::CompactionProgress` a `progress`: the server's own prefill frame for \
+             the half, whose `total` is what its `processed` is a fraction of. A head divided the \
+             server's count by the ledger's `prompt_tokens`, another tokenizer's count, and drew a \
+             bar that never filled. Additive and `serde(default)`, so a version-82 head parses the \
+             event and drops the field - the bar it drew, on the units it drew it on. 82 gave \
              `SessionEvent::CompactionProgress` a `tail`: the end of what a summary turn has written, \
              bounded by the daemon to 2,000 characters, so the `written` counter on the status row \
              has somewhere to be looked at. It is additive and `serde(default)`, so a version-81 \

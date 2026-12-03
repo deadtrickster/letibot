@@ -219,8 +219,11 @@ impl TurnPane {
 pub(crate) struct CompactionLine {
     pub(crate) half: u64,
     pub(crate) halves: u64,
+    /// The half's prompt in the box's LEDGER tokens: said alone where the server named no total.
     pub(crate) prompt_tokens: u64,
-    pub(crate) processed: u64,
+    /// The half's prefill frames as the server sent them, in the SERVER's tokens: the bar, its
+    /// counts and the rate are read off them, never against `prompt_tokens`.
+    pub(crate) prefill: letibot_sessionlog::prefill::PrefillWindow,
     pub(crate) written: u64,
     /// What `written` counts - `tokens` or `chars`, the daemon's word, because the two
     /// transports do not report the same thing.

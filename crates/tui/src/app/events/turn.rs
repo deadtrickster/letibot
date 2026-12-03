@@ -62,10 +62,11 @@ impl App {
                 half,
                 halves,
                 prompt_tokens,
-                processed,
+                processed: _,
                 written,
                 unit,
                 tail,
+                progress,
             } => {
                 // Stored in its own field, which is the point of the event: `self.turn.progress` is
                 // the SESSION's turn, and a scratch summary's numbers landing there is the mislabel the
@@ -73,11 +74,24 @@ impl App {
                 if self.compacting.is_none() {
                     self.compacting_since = self.now_ms;
                 }
+                // A half's frames are its own: the next half opens an empty window. A publish that
+                // repeats the last frame is not a second sample of it - the writing phase sends one
+                // per token.
+                let same_half = self.compacting.as_ref().is_some_and(|c| c.half == half);
+                let mut prefill = match self.compacting.take() {
+                    Some(c) if same_half => c.prefill,
+                    _ => letibot_sessionlog::prefill::PrefillWindow::new(),
+                };
+                if let Some(frame) = progress
+                    && prefill.frame() != Some(frame)
+                {
+                    prefill.observe(frame, ts, 0);
+                }
                 self.compacting = Some(CompactionLine {
                     half,
                     halves,
                     prompt_tokens,
-                    processed,
+                    prefill,
                     written,
                     unit: unit.clone(),
                 });

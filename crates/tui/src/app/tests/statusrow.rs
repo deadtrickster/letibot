@@ -264,13 +264,46 @@ fn filling(what: &str, done: u64, total: u64) -> SessionEvent {
     }
 }
 
+/// One server prefill frame of a 66,000-token half, `processed` tokens read. No clock: one
+/// frame with none says no rate, which the row forms are tested without.
+fn server_frame(processed: u64) -> letibot_sessionlog::event::PromptProgress {
+    server_frame_of(66_000, processed)
+}
+
+/// A server prefill frame of a `total`-token half, `processed` read and no clock.
+fn server_frame_of(total: u64, processed: u64) -> letibot_sessionlog::event::PromptProgress {
+    letibot_sessionlog::event::PromptProgress {
+        total,
+        cache: 0,
+        processed,
+        time_ms: 0,
+    }
+}
+
+/// A half of a 66,000-token prompt (the server's count), reading `processed` or `written`.
 fn folding(processed: u64, written: u64) -> SessionEvent {
     folding_of(66_000, processed, written)
 }
 
-/// The same frame with the half's own prompt named: the prompt is the box's ledger count and
-/// `processed` is the server's, and they are not the same number.
+/// The same frame with the half's own prompt named: the prompt is the box's ledger count and the
+/// frame is the server's, and they are not the same number.
 fn folding_of(prompt_tokens: u64, processed: u64, written: u64) -> SessionEvent {
+    fold_frame(
+        prompt_tokens,
+        processed,
+        written,
+        Some(server_frame(processed)),
+    )
+}
+
+/// The frame is the caller's, and `processed` is as the wire carries it: the last frame's count,
+/// or a daemon's own where it sends no frame at all.
+fn fold_frame(
+    prompt_tokens: u64,
+    processed: u64,
+    written: u64,
+    progress: Option<letibot_sessionlog::event::PromptProgress>,
+) -> SessionEvent {
     SessionEvent::CompactionProgress {
         half: 1,
         halves: 2,
@@ -279,6 +312,7 @@ fn folding_of(prompt_tokens: u64, processed: u64, written: u64) -> SessionEvent 
         written,
         unit: "tokens".into(),
         tail: String::new(),
+        progress,
     }
 }
 
@@ -465,6 +499,120 @@ fn every_progress_rides_the_status_row_and_the_conversation_never_moves() {
         );
         assert!(!cleared[at].contains("never filled"), "{}", cleared[at]);
     }
+}
+
+/// The bar is the SERVER's, frame against frame: `processed` is a fraction of the frame's
+/// `total`, both in the server's tokens, whatever the ledger's `prompt_tokens` says. On a box
+/// whose ledger counts another tokenizer the two are 3.4x apart, and either way round the ledger
+/// count was the denominator: a bar that never filled, or one that never drew.
+#[test]
+fn the_folds_bar_divides_the_servers_count_by_the_servers_total() {
+    for (ledger, way) in [(19_412u64, "smaller"), (224_400, "larger")] {
+        let (mut a, _hub) = conversation(false);
+        let seq = a.seq;
+        a.apply(ServerFrame::Event(env(
+            seq + 1,
+            fold_frame(ledger, 41_200, 0, Some(server_frame(41_200))),
+        )));
+        let (row, _) = a.status_row(120);
+        assert!(
+            row.contains("Compacting half 1 of 2 · ▐"),
+            "ledger {way}: {row}"
+        );
+        assert!(row.contains(" 62%"), "41.2k of the server's 66.0k: {row}");
+        assert!(row.contains("41.2k/66.0k tok read"), "ledger {way}: {row}");
+        assert!(
+            !row.contains(&progress::thousands(ledger)),
+            "the ledger count is nowhere on the row ({way}): {row}"
+        );
+    }
+}
+
+/// The rate is the window's, read off the frames' own clock as the turn's prefill bar reads it,
+/// and a half opens its own window: the half before it is not a sample of it.
+#[test]
+fn the_folds_row_says_the_rate_of_its_own_frames() {
+    let frame = |half: u64, processed: u64, time_ms: u64| SessionEvent::CompactionProgress {
+        half,
+        halves: 2,
+        prompt_tokens: 22_000,
+        processed,
+        written: 0,
+        unit: "tokens".into(),
+        tail: String::new(),
+        progress: Some(letibot_sessionlog::event::PromptProgress {
+            total: 66_000,
+            cache: 0,
+            processed,
+            time_ms,
+        }),
+    };
+    let (mut a, _hub) = conversation(false);
+    let seq = a.seq;
+    a.apply(ServerFrame::Event(env(seq + 1, frame(1, 1_000, 1_000))));
+    a.apply(ServerFrame::Event(env(seq + 2, frame(1, 2_000, 2_000))));
+    let (row, _) = a.status_row(120);
+    assert!(
+        row.contains("1000 tok/s"),
+        "half 1, on its own two frames: {row}"
+    );
+    a.apply(ServerFrame::Event(env(seq + 3, frame(2, 2_000, 1_000))));
+    a.apply(ServerFrame::Event(env(seq + 4, frame(2, 4_000, 2_000))));
+    let (row, _) = a.status_row(120);
+    assert!(row.contains("Compacting half 2 of 2"), "{row}");
+    assert!(
+        row.contains("2000 tok/s"),
+        "half 2's own rate, not the 3000 of both halves' frames: {row}"
+    );
+}
+
+/// A transport that reports no prefill, or a daemon older than the frame, names no total: the row
+/// says the ledger's count of the half's prompt and draws no bar, because a server count over a
+/// ledger count is the fraction that was wrong.
+#[test]
+fn a_fold_the_server_named_no_total_for_says_the_ledger_count_and_draws_no_bar() {
+    for processed in [0, 41_200] {
+        let (mut a, _hub) = conversation(false);
+        let seq = a.seq;
+        a.apply(ServerFrame::Event(env(
+            seq + 1,
+            fold_frame(66_000, processed, 0, None),
+        )));
+        let (row, _) = a.status_row(120);
+        assert!(
+            row.contains("Compacting half 1 of 2 · 66.0k tok prompt"),
+            "processed {processed}: {row}"
+        );
+        assert!(
+            !row.contains('▐') && !row.contains('%'),
+            "no fraction of unlike counts: {row}"
+        );
+        // Writing is a count of its own, as it was.
+        a.apply(ServerFrame::Event(env(
+            seq + 2,
+            fold_frame(66_000, processed, 2_400, None),
+        )));
+        let (row, _) = a.status_row(120);
+        assert!(row.contains("2400 tokens written"), "{row}");
+        assert!(!row.contains("tok prompt"), "{row}");
+    }
+}
+
+/// The server's last frame says the prompt is read - `processed == total` - and the bar goes down
+/// with it, as the turn's own prefill bar does, until the first token is written.
+#[test]
+fn the_folds_bar_goes_down_when_the_server_says_the_prompt_is_read() {
+    let (mut a, _hub) = conversation(false);
+    let seq = a.seq;
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        fold_frame(19_412, 66_000, 0, Some(server_frame(66_000))),
+    )));
+    let (row, _) = a.status_row(120);
+    assert!(
+        !row.contains('▐') && !row.contains("tok read"),
+        "read whole, on the server's count: {row}"
+    );
 }
 
 /// A narrow row gives up the numbers, then the bar - never the label. Idle, at every width
@@ -998,34 +1146,27 @@ fn a_compaction_is_pending_then_running_then_one_folded_row() {
     assert!(header(&done).contains("$0.02"), "{}", header(&done));
 }
 
-/// A fold leaves the prefill bar when the WRITING starts, not when `processed` reaches the prompt: they
-/// are two measurements, and the operator's line sat at `▐▓▓▓▓▌ 99% · 232.8k/232.8k tok read` for a
-/// minute of the summary being written because the second never reached the first.
+/// A fold leaves the prefill bar when the WRITING starts, not when `processed` nears the prompt: the
+/// server's last frame can stop short of its own total, and the line sat at `▐▓▓▓▓▌ 99%` for a minute
+/// of the summary being written.
 #[test]
 fn a_fold_leaves_the_prefill_bar_when_the_writing_starts() {
     let (mut a, _hub) = conversation(false);
     let before = a.screen(W, H);
     let seq = a.seq;
-    // 232 780 of 232 800: what a server's count reads beside the box's, one short of the total.
+    // 232 780 of 232 800, the server's own count: one short of its total.
+    let frame = server_frame_of(232_800, 232_780);
+    let one_short = |written| fold_frame(232_800, 232_780, written, Some(frame));
     a.clock(26_000);
-    a.apply(ServerFrame::Event(env(
-        seq + 1,
-        folding_of(232_800, 232_780, 0),
-    )));
+    a.apply(ServerFrame::Event(env(seq + 1, one_short(0))));
     let reading = a.screen(W, H);
     // And the summary's first tokens, on the SAME prefill count - which is the frame the daemon
     // publishes, its `processed` never having reached the total.
     a.clock(95_000);
-    a.apply(ServerFrame::Event(env(
-        seq + 2,
-        folding_of(232_800, 232_780, 1_400),
-    )));
+    a.apply(ServerFrame::Event(env(seq + 2, one_short(1_400))));
     let writing = a.screen(W, H);
     // And the next one, which must not put the bar back.
-    a.apply(ServerFrame::Event(env(
-        seq + 3,
-        folding_of(232_800, 232_780, 2_100),
-    )));
+    a.apply(ServerFrame::Event(env(seq + 3, one_short(2_100))));
     let later = a.screen(W, H);
     let at = still(&before, &reading, &before, "Compacting half 1 of 2");
     // The premise: the bar's last frame, rounded to 99% while the counts read whole.

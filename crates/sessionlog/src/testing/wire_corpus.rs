@@ -10,7 +10,9 @@ use std::time::Duration;
 use letibot_transcript::{Speaker, ToolOutcome, TranscriptItem, UserPart};
 use serde_json::Value;
 
-use crate::event::{SessionEvent, TodoBy, TodoEntry, TodoState, TodoStatus, TurnPark};
+use crate::event::{
+    PromptProgress, SessionEvent, TodoBy, TodoEntry, TodoState, TodoStatus, TurnPark,
+};
 use crate::hub::Hub;
 use crate::protocol::{
     Ack, AnswerMode, Caps, ClientFrame, ContextAsk, ContextPos, ContextRange, ContextRef,
@@ -110,6 +112,23 @@ fn after_attach(hub: &Hub) {
     hub.publish(turn_started("t2"));
     hub.publish(turn_finished_round("t2"));
     hub.end_the_prompt();
+    // A fold's progress, with the server's prefill frame beside the ledger's count: the one event
+    // whose shape a head's bar depends on, so an older decoder's reading of it is on the record.
+    hub.publish(SessionEvent::CompactionProgress {
+        half: 1,
+        halves: 2,
+        prompt_tokens: 19_412,
+        processed: 41_200,
+        written: 0,
+        unit: "tokens".into(),
+        tail: String::new(),
+        progress: Some(PromptProgress {
+            total: 66_000,
+            cache: 0,
+            processed: 41_200,
+            time_ms: 20_600,
+        }),
+    });
     hub.publish(warn(END));
 }
 

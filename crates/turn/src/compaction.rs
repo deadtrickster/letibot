@@ -2368,8 +2368,8 @@ struct CompactionSink<'a> {
     half: u64,
     halves: u64,
     prompt_tokens: u64,
-    /// Prefill, from a transport that reports it.
-    processed: u64,
+    /// The server's last prefill frame, whole: a head divides its counts by each other.
+    progress: Option<crate::completion::PromptProgress>,
     /// Characters received, for the transport that reports no token count.
     chars: u64,
     /// The server's own count, when the transport gives one.
@@ -2394,7 +2394,7 @@ impl<'a> CompactionSink<'a> {
             half,
             halves,
             prompt_tokens,
-            processed: 0,
+            progress: None,
             chars: 0,
             tokens: None,
             tail: String::new(),
@@ -2420,7 +2420,7 @@ impl<'a> CompactionSink<'a> {
             half: self.half,
             halves: self.halves,
             prompt_tokens: self.prompt_tokens,
-            processed: self.processed,
+            progress: self.progress,
             written,
             unit,
             tail: self.tail.clone(),
@@ -2434,7 +2434,7 @@ impl EventSink for CompactionSink<'_> {
     fn emit(&mut self, event: TurnEvent) {
         match event {
             TurnEvent::PromptProgress { progress, .. } => {
-                self.processed = progress.processed;
+                self.progress = Some(progress);
                 self.publish();
             }
             TurnEvent::TokensGenerated { tokens, .. } => {
@@ -2503,8 +2503,8 @@ fn summarise_one(
         .append_items(engine, &[instruction], &mut quiet)
         .map_err(TurnFailure::from)?;
 
-    // The half's own prompt, in LEDGER tokens: prefix, slice and instruction. It is the bar's
-    // denominator, so a half with no room refuses before it starts.
+    // The half's own prompt, in LEDGER tokens: prefix, slice and instruction. It is the count a
+    // reader compares with a `--status` figure; the server's frame is what a bar divides by.
     let prompt_tokens = scratch.ledger.len() as u64;
 
     // Progress, not warnings: warnings per half would be four rows per compaction.
@@ -2776,11 +2776,26 @@ mod compaction_sink {
                 half,
                 halves,
                 prompt_tokens,
-                processed,
+                progress,
                 written,
                 unit,
                 ..
-            } => (*half, *halves, *prompt_tokens, *processed, *written, unit),
+            } => (
+                *half,
+                *halves,
+                *prompt_tokens,
+                progress.map_or(0, |p| p.processed),
+                *written,
+                unit,
+            ),
+            other => panic!("expected CompactionProgress, got {other:?}"),
+        }
+    }
+
+    /// The server's frame a publish carried, whole, or `None` when the half has seen none.
+    fn frame_of(event: &TurnEvent) -> Option<PromptProgress> {
+        match event {
+            TurnEvent::CompactionProgress { progress, .. } => *progress,
             other => panic!("expected CompactionProgress, got {other:?}"),
         }
     }
@@ -2967,6 +2982,50 @@ mod compaction_sink {
             matches!(rec.seen[0], TurnEvent::CompactionProgress { .. }),
             "and it is the one variant a head has a field of its own for"
         );
+    }
+
+    /// The frame rides WHOLE - its total, cache and clock beside `processed` - on every later
+    /// publish too: a head's bar divides `processed` by that total and reads its rate off that
+    /// clock, where the ledger's `prompt_tokens` is another tokenizer's count.
+    #[test]
+    fn a_scratch_prompts_frame_rides_whole_on_every_later_publish() {
+        let frame = PromptProgress {
+            total: 224_400,
+            cache: 224_000,
+            processed: 224_300,
+            time_ms: 900,
+        };
+        let mut rec = Recorder::default();
+        {
+            let mut s = sink(&mut rec, 66_000);
+            s.emit(TurnEvent::PromptProgress {
+                turn_id: "scratch#1".into(),
+                progress: frame,
+            });
+            // Writing: the first delta publishes at once, and carries the frame the reading ended on.
+            s.emit(TurnEvent::Delta {
+                turn_id: "scratch#1".into(),
+                target: DeltaTarget::Text,
+                text: "## Objective".into(),
+            });
+            s.publish();
+        }
+        assert_eq!(rec.seen.len(), 3, "one per frame and per publish");
+        assert!(
+            rec.seen.iter().all(|e| frame_of(e) == Some(frame)),
+            "the whole frame, every time: {:?}",
+            rec.seen
+        );
+        // No frame seen is `None`, never a frame of zeros a head would read as a total of nothing.
+        let mut rec = Recorder::default();
+        {
+            let mut s = sink(&mut rec, 66_000);
+            s.emit(TurnEvent::TokensGenerated {
+                turn_id: "scratch#1".into(),
+                tokens: 3,
+            });
+        }
+        assert_eq!(frame_of(&rec.seen[0]), None);
     }
 
     /// Writing: the server's own count wins and says so, in `tokens`.

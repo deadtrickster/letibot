@@ -41,7 +41,7 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
             half,
             halves,
             prompt_tokens,
-            processed,
+            progress,
             written,
             unit,
             tail,
@@ -49,10 +49,17 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
             half,
             halves,
             prompt_tokens,
-            processed,
+            // The frame's own count, so the two on the wire never disagree.
+            processed: progress.map_or(0, |p| p.processed),
             written,
             unit: unit.to_string(),
             tail,
+            progress: progress.map(|p| PromptProgress {
+                total: p.total,
+                cache: p.cache,
+                processed: p.processed,
+                time_ms: p.time_ms,
+            }),
         },
         TurnEvent::Delta {
             turn_id,

@@ -17,15 +17,19 @@ use crate::ui::render::trim_to;
 /// number that small spends columns a narrow row does not have.
 pub(crate) const MIN_WAIT_MS: u64 = 1_000;
 
+/// A prefill rate as the rows say it: rano's compact number, tokens a second. Shared with the
+/// fold's row, whose frames are a prefill of the summary turn's own.
+pub(crate) fn rate_text(rate: f64) -> String {
+    format!("{} tok/s", thousands(rate as u64))
+}
+
 /// The segment, fullest first: bar, rate, estimate, then the first-progress wait - and without the
 /// wait, the estimate, the rate, bar alone, and `prefill N%`. The wait goes first because it is about
 /// the past rather than the now; the label never goes.
 pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize) -> Line {
     let pct = (p.fraction() * 100.0).round() as u64;
     let head = format!("prefill {pct}%");
-    let rate = seen
-        .rate()
-        .map(|r| format!("{} tok/s", thousands(r as u64)));
+    let rate = seen.rate().map(rate_text);
     let eta = seen
         .eta_ms()
         .filter(|_| p.processed < p.total)
