@@ -133,8 +133,8 @@ fn a_click_on_the_written_counter_opens_the_record_and_its_rows_grow_as_it_is_wr
         rows(&a)
     );
     assert!(
-        text(&a).contains("- fix the stale echoes"),
-        "the tail's own words are in it: {}",
+        text(&a).contains("· fix the stale echoes"),
+        "the tail's own words are in it, drawn as markdown: {}",
         text(&a)
     );
     // A later frame of the same turn, with more written: the view re-renders on it, and the rows it
@@ -152,13 +152,15 @@ fn a_click_on_the_written_counter_opens_the_record_and_its_rows_grow_as_it_is_wr
         text(&a)
     );
     assert!(
-        text(&a).contains("- item 11 of the record"),
-        "the NEWEST line is the one it shows: {}",
+        text(&a).contains("· item 11 of the record"),
+        "the NEWEST line is in it: {}",
         text(&a)
     );
+    // The record is put together from the tails, so what was read stays readable - and a tail that
+    // does not overlap the last one says a stretch was missed rather than gluing the two.
     assert!(
-        !text(&a).contains("fix the stale echoes"),
-        "and it is a tail, not an append-only log: {}",
+        text(&a).contains("fix the stale echoes") && text(&a).contains("did not receive"),
+        "the earlier text was dropped, or the gap was glued over: {}",
         text(&a)
     );
 }
@@ -245,11 +247,11 @@ fn after_the_fold_the_view_shows_the_record_and_names_the_fold() {
     a.screen(W, H);
     let text = text(&a);
     assert!(
-        text.contains("## Objective") && text.contains("- fix the stale echoes"),
+        text.contains("## Objective") && text.contains("· fix the stale echoes"),
         "the record as it was folded is not in the view: {text}"
     );
     assert!(
-        text.contains("## Next Move") && text.contains("1. run the gate"),
+        text.contains("## Next Move") && text.contains("run the gate"),
         "every section the daemon sent is drawn, not the first: {text}"
     );
     assert!(

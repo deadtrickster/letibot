@@ -21,6 +21,9 @@ use rano::style::Role;
 pub(crate) struct SummaryView {
     /// The end of what the daemon last said the half had written.
     pub(crate) tail: String,
+    /// The record as this head has put it together from the tails, each new one appended past the
+    /// overlap with what it already held: a frame carries only the last 2,000 characters.
+    pub(crate) text: String,
     pub(crate) half: u64,
     pub(crate) halves: u64,
     /// What the half has produced, and in which unit the daemon counted it.
@@ -58,6 +61,11 @@ impl SummaryView {
         written: u64,
         unit: String,
     ) {
+        // A new turn or half starts its record over; the same one grows by what the tail adds.
+        if self.ended.is_some() || half != self.half || halves != self.halves {
+            self.text.clear();
+        }
+        stitch(&mut self.text, &tail);
         self.tail = tail;
         self.half = half;
         self.halves = halves;
@@ -102,6 +110,37 @@ impl SummaryView {
     }
 }
 
+/// Append `tail` to `text` past their overlap: the end of `text` is found in `tail` and only what
+/// follows it is added. With no overlap the frames between were missed, which is said in the text
+/// rather than glued over.
+fn stitch(text: &mut String, tail: &str) {
+    if text.is_empty() {
+        text.push_str(tail);
+        return;
+    }
+    if tail.is_empty() || text.ends_with(tail) {
+        return;
+    }
+    // The last stretch of what is held, short enough to be inside the next tail and long enough
+    // that a repeated phrase does not place it wrong.
+    let keep = text
+        .char_indices()
+        .rev()
+        .nth(OVERLAP_CHARS - 1)
+        .map_or(0, |(at, _)| at);
+    let end = &text[keep..];
+    match tail.rfind(end) {
+        Some(at) => text.push_str(&tail[at + end.len()..]),
+        None => {
+            text.push_str("\n\n[… a stretch this head did not receive …]\n\n");
+            text.push_str(tail);
+        }
+    }
+}
+
+/// How much of the held record is looked for in the next tail.
+const OVERLAP_CHARS: usize = 160;
+
 /// The tail as rows, wrapped to the popup's width: a model writes long lines, and the popup's `row`
 /// does not wrap - the frame would be drawn wider than the terminal.
 fn push_tail(rows: &mut Vec<Line>, tail: &str, width: usize) {
@@ -140,6 +179,7 @@ impl App {
             Some(v) => v.moved(tail, half, halves, written, unit),
             None => {
                 self.summary = Some(SummaryView {
+                    text: tail.clone(),
                     tail,
                     half,
                     halves,
@@ -228,17 +268,16 @@ impl App {
                 width,
             ),
             Some(Some(SummaryEnd::Folded { sections, .. })) => {
+                let mut md = String::new();
                 for (name, body) in sections {
-                    rows.push(Line::styled(format!("## {name}"), Role::Strong));
-                    if body.is_empty() {
-                        rows.push(Line::styled("(nothing under it)", Role::Faint));
+                    let body = if body.is_empty() {
+                        "(nothing under it)"
                     } else {
-                        for line in body.lines() {
-                            push_wrapped(&mut rows, line, None, width);
-                        }
-                    }
-                    rows.push(Line::default());
+                        body.as_str()
+                    };
+                    md.push_str(&format!("## {name}\n\n{body}\n\n"));
                 }
+                rows.extend(self.summary_markdown(&md, width));
             }
             // The failure: why it stopped, then the last of what it had written - which is the
             // honest answer to *written where* when there is no record.
@@ -249,18 +288,13 @@ impl App {
                     "the last of what it had written when it stopped:",
                     Role::Pending,
                 ));
-                push_tail(
-                    &mut rows,
-                    view.map(|v| v.tail.as_str()).unwrap_or(""),
-                    width,
-                );
+                rows.extend(self.summary_markdown(view.map_or("", |v| v.text.as_str()), width));
             }
-            // Running, or no frame yet: the tail.
-            _ => push_tail(
-                &mut rows,
-                view.map(|v| v.tail.as_str()).unwrap_or(""),
-                width,
-            ),
+            // Running, or no frame yet: the record as far as it has been received.
+            _ => match view.map(|v| v.text.as_str()).filter(|t| !t.is_empty()) {
+                Some(text) => rows.extend(self.summary_markdown(text, width)),
+                None => push_tail(&mut rows, "", width),
+            },
         }
         crate::app::diff_popup::Layout {
             width,
@@ -274,6 +308,20 @@ impl App {
     }
 }
 
+impl App {
+    /// The record as markdown, drawn the way a markdown preview is: its headings, lists and code
+    /// are the model's structure, and raw `##` and backticks are not what a reader wants to scan.
+    fn summary_markdown(&self, text: &str, width: usize) -> Vec<Line> {
+        use letibot_ui::text::without_control_lines;
+        let text = without_control_lines(text);
+        let opts = crate::ui::render::md_options(&self.cfg, crate::app::diff_popup::PREVIEW_ROWS);
+        rano::markdown::lex(&text)
+            .iter()
+            .flat_map(|block| rano::markdown::render_bounded(block, width, &opts))
+            .collect()
+    }
+}
+
 /// `s` as rows in `role`, wrapped to `width`: a model writes long lines, and the popup's own `row`
 /// does not wrap - unwrapped text is a frame wider than the terminal.
 fn push_wrapped(rows: &mut Vec<Line>, s: &str, role: Option<Role>, width: usize) {
@@ -284,5 +332,27 @@ fn push_wrapped(rows: &mut Vec<Line>, s: &str, role: Option<Role>, width: usize)
             Some(r) => Line::styled(w, r),
             None => Line::raw(w),
         });
+    }
+}
+
+#[cfg(test)]
+mod stitch_tests {
+    use super::stitch;
+
+    /// Two windows of one record that overlap join into the record, once, with no gap mark.
+    #[test]
+    fn overlapping_tails_join_into_the_record() {
+        let record: String = (0..400)
+            .map(|i| format!("line {i} of the record\n"))
+            .collect();
+        let mut text = String::new();
+        let mut at = 0;
+        while at < record.len() {
+            let end = (at + 900).min(record.len());
+            let from = end.saturating_sub(2_000);
+            stitch(&mut text, &record[from..end]);
+            at = end;
+        }
+        assert_eq!(text, record);
     }
 }
