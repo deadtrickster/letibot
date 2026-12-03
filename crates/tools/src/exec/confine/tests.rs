@@ -2477,38 +2477,53 @@ fn a_rebound_writable_root_keeps_the_try_flag_of_its_own_bind() {
     }
 }
 
-/// The session's own `/tmp` is a writable DESTINATION too (`--bind <dir> /tmp`), so a read grant of
-/// the host's `/tmp` must not land read-only over it - the same rule as the workspace, in the one
-/// place the argv mounts a directory under a name that is not its own.
+/// The view's own filesystems at `/tmp`, `/var/tmp`, `/run`, `/proc` and `/dev` are not the host's,
+/// so a read grant naming one of them adds nothing and would only make the view's own filesystem
+/// read-only. They are not bound at all - and not *released* either, because a second `--tmpfs`
+/// after the grants would wipe the agent socket and everything else mounted under `/run` by then.
 #[test]
-fn a_read_grant_of_the_hosts_tmp_does_not_narrow_the_sessions() {
+fn a_read_grant_of_the_hosts_tmp_is_not_bound_at_all() {
     let g = Ground::new("tmp-destination");
     let session_tmp = g.dir.join("session-tmp");
     std::fs::create_dir_all(&session_tmp).expect("the session's own /tmp");
-    let view = ViewSpec::project_only(g.work.clone())
-        .with_tmp(TmpView::Session(session_tmp.clone()))
+    for (tag, tmp) in [
+        ("per-command", TmpView::PerCommand),
+        ("session", TmpView::Session(session_tmp.clone())),
+    ] {
+        for path in ["/tmp", "/var/tmp", "/run", "/var/run", "/proc", "/dev"] {
+            let view = ViewSpec::project_only(g.work.clone())
+                .with_tmp(tmp.clone())
+                .granting(Grant::ReadOnly {
+                    path: PathBuf::from(path),
+                    why: "a read card named a path the view replaces".into(),
+                });
+            assert!(
+                !view.read_grant_adds_reach(Path::new(path)),
+                "{tag}: `{path}` is the view's own filesystem, so a grant there adds nothing"
+            );
+            let at = mount_point(Path::new(path));
+            let argv = argv_of(&view, &g.work);
+            assert!(
+                !argv
+                    .windows(3)
+                    .any(|w| w[0] == "--ro-bind-try" && Path::new(&w[2]) == at),
+                "{tag}: `{path}` is bound read-only over the view's own filesystem: {}",
+                argv.join(" ")
+            );
+        }
+    }
+    // And a path INSIDE the host's `/tmp` is a real widening: the host's directory appears in the
+    // view, so the skip above is about the destination, not about `/tmp` as a spelling.
+    let inner = ViewSpec::project_only(g.work.clone())
+        .with_tmp(TmpView::Session(session_tmp))
         .granting(Grant::ReadOnly {
-            path: PathBuf::from("/tmp"),
-            why: "a read card named the host's /tmp".into(),
+            path: PathBuf::from("/tmp/letibot-elsewhere"),
+            why: "a directory beside the view's own /tmp".into(),
         });
     assert!(
-        view.grants.iter().any(|x| x.path() == Path::new("/tmp")),
-        "outside every writable root, so the grant is real: {:?}",
-        view.grants
+        inner.read_grant_adds_reach(Path::new("/tmp/letibot-elsewhere")),
+        "a path that is not the view's own /tmp is still a widening"
     );
-    let argv = argv_of(&view, &g.work);
-    let last = last_bind_at(&argv);
-    let at = last
-        .iter()
-        .find(|(_, _, d)| d == Path::new("/tmp"))
-        .unwrap_or_else(|| panic!("/tmp is bound at all: {}", argv.join(" ")));
-    assert!(
-        at.0 == "--bind",
-        "the session's own /tmp has the last word over the read grant: {} {}",
-        at.0,
-        argv.join(" ")
-    );
-    assert_eq!(at.1, session_tmp, "and it is still the session's directory");
 }
 
 /// THE REPORT'S OWN TEST, run for real: a boundary over a view that holds the workspace read-write

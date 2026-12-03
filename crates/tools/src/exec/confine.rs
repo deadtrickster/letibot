@@ -1250,13 +1250,31 @@ impl ViewSpec {
             .any(|(_, _, dest)| dest.starts_with(&at))
     }
 
+    /// Whether a read-only bind of `path` would land on one of the view's OWN EMPTY filesystems. The
+    /// argv replaces `/tmp` (a fresh tmpfs per command, or a bind of the session's own directory),
+    /// `/var/tmp`, `/run`, `/proc` and `/dev` with filesystems of the command's own, so the host's
+    /// directory at that spelling is not in the view at all: a grant there adds nothing, and the
+    /// bind would make the view's own filesystem read-only.
+    ///
+    /// Skipped rather than released: a second `--tmpfs` after the grants would wipe the agent socket
+    /// and every other mount the grants loop has already made under `/run`.
+    pub fn read_only_binds_a_fresh_filesystem(&self, path: &Path) -> bool {
+        if self.wide {
+            return false;
+        }
+        let at = mount_point(path);
+        REPLACED_ROOTS.iter().any(|(p, _)| at == Path::new(p))
+    }
+
     /// Would a READ-ONLY grant for `path` add any reach? The question the two grant doors ask - the
     /// card, and the runtime that binds an answer - and a different one from the ARGV's, which only
     /// asks whether a bind would take a write away.
     ///
     /// A tight view holds the workspace, a home of its own and its read-write grants, so the answer
     /// is *not already writable*: a bind over a path a write lands in adds nothing and only takes
-    /// the write away.
+    /// the write away. It is also *no* for a path that names one of the view's own fresh filesystems
+    /// (see [`Self::read_only_binds_a_fresh_filesystem`]): the host's directory there is not in the
+    /// view, so there is nothing for a grant to add.
     ///
     /// A wide view holds the machine and binds no read grant at all, so writability says nothing
     /// about reach there. What such a grant can still add is a path INSIDE a mask, and of the masks
@@ -1267,7 +1285,7 @@ impl ViewSpec {
     /// subtree), and neither does the directory itself, which that rule never includes.
     pub fn read_grant_adds_reach(&self, path: &Path) -> bool {
         if !self.wide {
-            return !self.holds_writable(path);
+            return !self.holds_writable(path) && !self.read_only_binds_a_fresh_filesystem(path);
         }
         let at = crate::view::key(path);
         self.masked.iter().any(|m| {
@@ -3329,7 +3347,13 @@ fn pieces_of(
             // read-write is not in the argv at all: it adds no reach, and bwrap's later
             // `--ro-bind-try` over the earlier `--bind` is what turned every write in a session's
             // own workspace into `EROFS`. See [`ViewSpec::holds_writable`].
-            Grant::ReadOnly { .. } if view.holds_writable(g.path()) => {}
+            //
+            // Same for a path that names one of the view's OWN fresh filesystems (`/tmp`,
+            // `/var/tmp`, `/run`, `/proc`, `/dev`): the host's directory there is not in the view,
+            // and a bind would make the view's own filesystem read-only instead of adding anything.
+            Grant::ReadOnly { .. }
+                if view.holds_writable(g.path())
+                    || view.read_only_binds_a_fresh_filesystem(g.path()) => {}
             Grant::ReadOnly { path, .. } => {
                 arg(&mut a, "--ro-bind-try");
                 arg(&mut a, path.display().to_string());
@@ -3359,18 +3383,27 @@ fn pieces_of(
     // And the writable roots again, over any read grant that would have covered one: a mount
     // covers everything under its destination, so a read grant of a directory ABOVE the workspace
     // binds the workspace read-only with it. Re-bound last, so the last word about every writable
-    // root is read-write - which is what makes "no read grant can take a write away" true of the
-    // argv and not only of the code that built the list.
+    // root is read-write.
     //
-    // Each one with the flag its OWN bind above used: a `[boundary] grants_rw` path or a stable
-    // mount that has gone must stay a `-try` here too, or this line turns a root that merely became
-    // read-only into an argv bwrap refuses whole - every later command failing.
+    // The invariant, exactly, because "no writable path becomes read-only" is too broad to be true:
+    // after this argv, no read grant has left a WRITABLE DESTINATION read-only. Those are the project
+    // and every read-write grant and stable mount on their own paths (released here), the session's
+    // `/tmp` when it is a bind of its own directory (released here, see `writable_binds`), and the
+    // view's own fresh filesystems - `/tmp` per command, `/var/tmp`, `/run`, `/proc`, `/dev` - for
+    // which a read grant is not bound at all (see `read_only_binds_a_fresh_filesystem`). What still
+    // lands after all of this is the operator's fence, which is not a grant: masks, `protecting` and
+    // `hidden` paths.
+    //
+    // Each re-bind carries the flag its OWN bind above used: a `[boundary] grants_rw` path or a
+    // stable mount that has gone must stay a `-try` here too, or this line turns a root that merely
+    // became read-only into an argv bwrap refuses whole - every later command failing.
     let covering: Vec<PathBuf> = view
         .grants
         .iter()
         .filter(|g| {
             matches!(g, Grant::ReadOnly { .. })
                 && !view.holds_writable(g.path())
+                && !view.read_only_binds_a_fresh_filesystem(g.path())
                 && view.read_only_covers_a_writable_root(g.path())
         })
         .map(|g| mount_point(g.path()))

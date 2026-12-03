@@ -2462,12 +2462,13 @@ impl AdjudicatedGate {
     /// `~/.config/letibot`, which every seat masks.
     fn already_reaches(&self, dir: &std::path::Path) -> Option<String> {
         let at = crate::view::key(dir);
-        if let Some(view) = self.boundary.as_ref().map(|b| &b.view).filter(|v| v.wide) {
+        let measured = self.boundary.as_ref().map(|b| &b.view);
+        if let Some(view) = measured.filter(|v| v.wide) {
             if !view.read_grant_adds_reach(dir) {
                 return Some(format!(
-                    "`{}` is already in this session's view: this session reaches the whole machine \
-                     and no mask covers that path, so a read grant for it would add nothing, and \
-                     `grant read` is not offered. Nothing was asked",
+                    "`{}` is already in this session's view: this session reaches the whole machine, \
+                     and the one mask a read grant opens is the session's own config directory \
+                     (`~/.config/letibot`), which does not hold that path. Nothing was asked",
                     dir.display()
                 ));
             }
@@ -2502,6 +2503,17 @@ impl AdjudicatedGate {
                     root.display()
                 ));
             }
+        }
+        // The view's own empty filesystems: `/tmp` (a fresh tmpfs per command, or the session's own
+        // directory), `/var/tmp`, `/run`, `/proc` and `/dev`. A grant there names the HOST's
+        // directory, and the view has a filesystem of its own at that spelling.
+        if measured.is_some_and(|v| v.read_only_binds_a_fresh_filesystem(dir)) {
+            return Some(format!(
+                "`{}` is already in this session's view: `/tmp`, `/var/tmp`, `/run`, `/proc` and \
+                 `/dev` are this session's own filesystems, so the host's directory at that path is \
+                 not in the view and a read grant for it would add nothing. Nothing was asked",
+                dir.display()
+            ));
         }
         self.already_granted(dir)
     }
