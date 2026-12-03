@@ -548,9 +548,22 @@ fn a_compaction_that_ran_and_was_refused_leaves_nothing_behind() {
     );
 }
 
+/// The words of a history row, for telling one carried row from another of the same size. A
+/// system update is the qwen dialect's `user` row.
+fn words(i: &TranscriptItem) -> &str {
+    match i {
+        TranscriptItem::System { text, .. } | TranscriptItem::Assistant { text, .. } => text,
+        TranscriptItem::User { parts, .. } => match parts.first() {
+            Some(letibot_transcript::UserPart::Text { text }) => text,
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
 /// The control, and the reason a session that cannot compact stays where it is: a compaction that
-/// LANDS replaces the conversation with one row, so the whole history goes back. A failed one
-/// leaves every row it was meant to fold, and adds none.
+/// LANDS replaces the older history with one row and carries the newest exchange verbatim, so every
+/// row before it goes back. A failed one leaves every row it was meant to fold, and adds none.
 #[test]
 fn a_compaction_that_lands_gives_the_conversation_back_and_a_failed_one_does_not() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
@@ -560,6 +573,17 @@ fn a_compaction_that_lands_gives_the_conversation_back_and_a_failed_one_does_not
 
     history(&mut h, 8, "warm-up");
     let before = held(&h);
+    // The newest exchange's two rows, read before the fork: they are the floor below which "the
+    // conversation given back" cannot go, and every history row here has the same size.
+    let newest: Vec<String> = h.items()[before.items - 2..]
+        .iter()
+        .map(|i| words(i).to_string())
+        .collect();
+    assert!(
+        newest[0].contains("\nwarm-up row 7: "),
+        "the fixture's newest row: {:?}",
+        &newest[0][..40.min(newest[0].len())]
+    );
     println!(
         "before: {} item(s), {} of text, {} token(s)",
         before.items,
@@ -576,7 +600,7 @@ fn a_compaction_that_lands_gives_the_conversation_back_and_a_failed_one_does_not
         "a refused compaction leaves the conversation where it found it"
     );
 
-    // Then allowed: the same conversation, folded, is one row.
+    // Then allowed: the older conversation, folded, is one row under the newest exchange.
     fake.answer_with(SAY_OK);
     let report = h.compact().expect("the compaction must land");
     let after = held(&h);
@@ -589,13 +613,32 @@ fn a_compaction_that_lands_gives_the_conversation_back_and_a_failed_one_does_not
         report.fork.was_tokens
     );
     assert!(
-        after.items < before.items / 2 && after.text < before.text / 8,
-        "the fork must give the conversation back: {} item(s) and {} of text after, {} and {} \
-         before",
+        after.items < before.items / 2,
+        "the fork must give the conversation back: {} item(s) after, {} before",
         after.items,
-        mb(after.text as f64),
-        before.items,
-        mb(before.text as f64)
+        before.items
+    );
+    // The newest exchange is carried WHOLE, its 64 KiB row included: since 65c6011b7 a row larger
+    // than the whole tail allowance (15,000 tokens of this 8M window) is carried anyway, where
+    // `plan_tail` had left it out of the tail.
+    let carried: Vec<String> = h.items()[1..]
+        .iter()
+        .map(|i| words(i).to_string())
+        .collect();
+    assert_eq!(
+        (report.fork.tail_items, carried.as_slice()),
+        (2, newest.as_slice()),
+        "the newest exchange under one summary: {} row(s) carried, {} item(s) after",
+        report.fork.tail_items,
+        after.items
+    );
+    let besides = after.text - carried.iter().map(|t| t.len()).sum::<usize>();
+    assert!(
+        besides < ROW_BYTES / 8,
+        "the fork must give the older conversation back: {} of text after the carried exchange, \
+                 where one history row is {}",
+        mb(besides as f64),
+        mb(ROW_BYTES as f64)
     );
     assert!(
         after.tokens < before.tokens,
