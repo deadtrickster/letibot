@@ -3703,6 +3703,20 @@ Test: a reviewer refuses a head; the branch moves before the verdict is applied;
 
 Test: a fake sshd fixture per step's failure (dead first address, unknown key, refused key, login that fails) and one that passes, asserting `hosts.toml` is untouched until step 5.
 
+## R402 - `leticode_mode` asks to narrow a subagent, and quietly moves the project for a root
+
+**Status:** filed, 2026-12-03 (lab2x1 Claude seat, the hand check of 6b353e57d's success path).
+
+**What happened.** A probe session `s-1796306153797166678` started one subagent (`…-sub-1796306178662039886`, `sleep 900`). The seat called `leticode_mode` on the subagent id with `read-only`. The call reached the parent's daemon, but put a confirmation in front of the session's heads and timed out after 120 s with nothing changed. The same `read-only` on the parent session applied at once (`answer: nobody`). So narrowing a child asks, and narrowing the root does not. The tool's description says only `allow-all` is the operator's to confirm.
+
+Second: on the root, `leticode_mode` is `Harness::move_mode` (`crates/harnessd/src/harness.rs:941`), which records the point as the PROJECT's standing mode ("… is at `read-only` from every later session too"). A seat moving one probe session's point moved `/home/dead/Projects/letibot/letibot` for every later session. The seat put it back to `automode` by hand.
+
+**What to build.**
+1. Narrowing a child (any move toward fewer reaches) applies without a confirmation, as on the root. Widening keeps the question.
+2. `leticode_mode` from a seat moves that session only. Recording the point as the project's is the operator's act (`/mode` in a head, or an explicit flag on the tool), never the side effect of a seat steering one session.
+
+Test: a held session with one running subagent; `leticode_mode <sub id> read-only` returns applied with no ask raised; `leticode_mode <root id> read-only` leaves the project's stored mode unchanged.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
