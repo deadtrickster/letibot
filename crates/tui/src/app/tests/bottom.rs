@@ -44,9 +44,10 @@ struct Mark {
     /// otherwise. That row is the FRAME's: it is neither the history's nor the pane's, and it is
     /// there whether or not a marker is drawn in it.
     marker: usize,
-    /// 1 while the frame PAINTED the counts in that row (`App::marker_drawn`). The air above it is
-    /// the reply's own row and the frame keeps it either way, so this is the second row the counts
-    /// cost - and neither is the history's nor the pane's.
+    /// 1 while the frame PAINTED the counts in that row (`App::marker_drawn`). It bills the frame's own
+    /// blank under the history - a row neither the history nor the pane drew - so `pane` stays the
+    /// pane's OWN lines: measured 2026-12-03 at 100x24, a reply's line plus its trailing air reads 2
+    /// with this term and 3 without, so the air the pane pushed is never hidden behind it.
     air: usize,
     /// The glass row the conversation's last line was drawn on.
     foot: Option<usize>,
@@ -906,6 +907,16 @@ fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
         mark(&a, &marked).body,
         before.body + 1,
         "the marker did not cost the frame the one row it stands in:\n{}",
+        marked.join("\n")
+    );
+    // And the counts' row is not a pane line: `Mark::pane` bills the frame's blank under the history,
+    // so the residue here is the reply's own line and the air the PANE pushed under it - 2. Measured
+    // 2026-12-03 at 100x24: without that term this frame reads 3, so the pane's air is counted in
+    // both readings and cannot hide behind it.
+    assert_eq!(
+        mark(&a, &marked).pane,
+        2,
+        "the pane's own lines are not the reply and its air:\n{}",
         marked.join("\n")
     );
     // And the counts moving inside that one row move nothing else - the thinking line joins it.
