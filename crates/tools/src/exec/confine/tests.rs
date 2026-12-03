@@ -1,5 +1,68 @@
 use super::*;
 
+/// One argv, joined, for a view: the fixture every test below reads its mounts off.
+fn argv_of(view: &ViewSpec, cwd: &Path) -> Vec<String> {
+    build_argv(
+        Path::new("/usr/bin/bwrap"),
+        view,
+        &Egress::Denied,
+        &ConfinePlan { cwd, env: &[] },
+    )
+}
+
+/// Every mount in an argv, as `(flag, source, destination)`. `--tmpfs` and friends take one path;
+/// only the three binds carry two, and those are the ones a writability question is about.
+fn binds(argv: &[String]) -> Vec<(String, PathBuf, PathBuf)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < argv.len() {
+        if matches!(
+            argv[i].as_str(),
+            "--bind" | "--ro-bind" | "--dev-bind" | "--bind-try" | "--ro-bind-try"
+        ) && i + 2 < argv.len()
+        {
+            out.push((
+                argv[i].clone(),
+                PathBuf::from(&argv[i + 1]),
+                PathBuf::from(&argv[i + 2]),
+            ));
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The LAST bind of each destination: what a command actually sees, since bwrap mounts in order
+/// and a later mount over the same destination wins.
+fn last_bind_at(argv: &[String]) -> Vec<(String, PathBuf, PathBuf)> {
+    let all = binds(argv);
+    all.iter()
+        .enumerate()
+        .filter(|(i, (_, _, dest))| !all[i + 1..].iter().any(|(_, _, later)| later == dest))
+        .map(|(_, b)| b.clone())
+        .collect()
+}
+
+/// The assertion the whole change is about: after the argv has been applied, no path this view
+/// holds read-write is bound read-only. Read off [`last_bind_at`], because that is what a command
+/// inside sees - a `--bind` followed by an `--ro-bind-try` of the same tree IS an `EROFS`.
+fn assert_no_writable_is_read_only(view: &ViewSpec, argv: &[String]) {
+    let last = last_bind_at(argv);
+    for root in view.writable_roots() {
+        let Some((flag, src, _)) = last.iter().find(|(_, _, d)| *d == root) else {
+            continue;
+        };
+        assert!(
+            !flag.starts_with("--ro-bind") && !flag.starts_with("--dev-bind"),
+            "{} is bound read-write and `{flag} {src:?}` has the last word over it: {}",
+            root.display(),
+            argv.join(" ")
+        );
+    }
+}
+
 fn boundary_with(states: Vec<(Namespace, NsState)>) -> Boundary {
     let mut ns = BTreeMap::new();
     for n in Namespace::ALL {
@@ -2131,5 +2194,172 @@ fn a_seats_ownership_refusals_name_their_cause_and_their_remedy() {
     assert!(
         seat_ownership_note("ok\n42 files changed\n").is_none(),
         "no refusal, no note"
+    );
+}
+
+/// A machine under a temporary directory: a workspace with a file in it, a log directory beside it
+/// (both inside `dir`, so `dir` is a real directory that HOLDS the workspace), and `dir` itself.
+struct Ground {
+    dir: PathBuf,
+    work: PathBuf,
+    logs: PathBuf,
+}
+
+impl Ground {
+    fn new(tag: &str) -> Ground {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-read-narrowing-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("work");
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&work).expect("a workspace");
+        std::fs::create_dir_all(&logs).expect("a log directory");
+        std::fs::write(work.join("notes.md"), "one line\n").expect("a file in the workspace");
+        Ground { dir, work, logs }
+    }
+}
+
+impl Drop for Ground {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// THE REPORT'S DEFECT, at the level of the argv: a read grant for the workspace, and one for a path
+/// inside it, must not put a `--ro-bind` over a writable path. At the base the grant was in the list
+/// and the argv carried `--ro-bind-try <workspace> <workspace>` after its `--bind`, which is `EROFS`
+/// for every later write - the session could not build or test, and nothing asked.
+#[test]
+fn a_read_grant_over_a_writable_path_is_not_in_the_argv_at_all() {
+    let g = Ground::new("inside");
+    let base = ViewSpec::project_only(g.work.clone());
+    let cwd = g.work.clone();
+    let before = argv_of(&base, &cwd);
+
+    // Through the door every grant takes: neither of these is added to the view.
+    let granted = base
+        .clone()
+        .granting(Grant::ReadOnly {
+            path: g.work.clone(),
+            why: "the card offered the workspace".into(),
+        })
+        .granting(Grant::ReadOnly {
+            path: g.work.join("notes.md"),
+            why: "the card offered a file in the workspace".into(),
+        });
+    assert!(
+        granted.grants.is_empty(),
+        "a read grant over a writable path adds nothing and is not kept: {:?}",
+        granted.grants
+    );
+    assert_eq!(argv_of(&granted, &cwd), before, "the argv did not move");
+    assert_no_writable_is_read_only(&granted, &argv_of(&granted, &cwd));
+
+    // And the ASSEMBLY is monotone on its own, for a view built by neither door: a `ViewSpec` can be
+    // spelled with any list at all, so the bind list must hold the rule by itself.
+    let by_hand = ViewSpec {
+        grants: vec![
+            Grant::ReadOnly {
+                path: g.work.clone(),
+                why: "hand-built".into(),
+            },
+            Grant::ReadOnly {
+                path: g.work.join("notes.md"),
+                why: "hand-built".into(),
+            },
+        ],
+        ..base.clone()
+    };
+    let argv = argv_of(&by_hand, &cwd);
+    assert!(
+        !argv
+            .windows(3)
+            .any(|w| w[0] == "--ro-bind-try" && w[1] == g.work.display().to_string()),
+        "no read-only bind over the workspace: {}",
+        argv.join(" ")
+    );
+    assert_no_writable_is_read_only(&by_hand, &argv);
+    // And the workspace is still the writable `--bind` it was.
+    let last = last_bind_at(&argv);
+    let at = last
+        .iter()
+        .find(|(_, _, d)| *d == g.work)
+        .unwrap_or_else(|| panic!("the workspace is bound at all: {}", argv.join(" ")));
+    assert!(at.0.starts_with("--bind"), "{}", argv.join(" "));
+}
+
+/// A read grant of a directory that HOLDS the workspace is a real widening - the reads beside the
+/// workspace - and it must not take the workspace's write away with it: the bind covers everything
+/// under its destination, so the writable root is bound again after it.
+#[test]
+fn a_read_grant_of_the_workspaces_parent_leaves_the_workspace_writable() {
+    let g = Ground::new("above");
+    let view = ViewSpec::project_only(g.work.clone()).granting(Grant::ReadOnly {
+        path: g.dir.clone(),
+        why: "the card offered the directory the reads named".into(),
+    });
+    assert!(
+        view.grants.iter().any(|x| x.path() == g.dir.as_path()),
+        "a directory above the workspace is still granted: the reads beside it are reach"
+    );
+    let argv = argv_of(&view, &g.work);
+    assert_no_writable_is_read_only(&view, &argv);
+    let last = last_bind_at(&argv);
+    let at = |dest: &Path| {
+        last.iter()
+            .find(|(_, _, d)| d == dest)
+            .unwrap_or_else(|| panic!("{} is bound at all: {}", dest.display(), argv.join(" ")))
+            .0
+            .clone()
+    };
+    assert_eq!(at(&g.dir), "--ro-bind-try", "{}", argv.join(" "));
+    assert_eq!(
+        at(&g.work),
+        "--bind",
+        "bound read-write again AFTER the read grant that covers it: {}",
+        argv.join(" ")
+    );
+    // And it is after: bwrap takes the LAST mount for a destination, so the order is the rule.
+    let mounts = binds(&argv);
+    let ro = mounts
+        .iter()
+        .position(|(f, _, d)| f == "--ro-bind-try" && *d == g.dir)
+        .expect("the read grant is bound");
+    let rw = mounts
+        .iter()
+        .enumerate()
+        .filter(|(_, (f, _, d))| f == "--bind" && *d == g.work)
+        .map(|(i, _)| i)
+        .next_back()
+        .expect("the workspace is bound read-write");
+    assert!(rw > ro, "{}", argv.join(" "));
+}
+
+/// `/permissions revoke` and the card's own undo take a grant back without a restart: the argv of
+/// the view before the grant and the argv after the revoke are the same list, which is what the
+/// next command sees.
+#[test]
+fn a_revoked_read_grant_leaves_the_argv_it_found() {
+    let g = Ground::new("revoke");
+    let before = ViewSpec::project_only(g.work.clone());
+    let argv_before = argv_of(&before, &g.work);
+    let granted = before.clone().granting(Grant::ReadOnly {
+        path: g.logs.clone(),
+        why: "the card offered the log directory".into(),
+    });
+    let argv_granted = argv_of(&granted, &g.work);
+    assert_ne!(
+        argv_granted, argv_before,
+        "a grant of a path outside the view does add a mount"
+    );
+    assert_no_writable_is_read_only(&granted, &argv_granted);
+    let revoked = granted.revoking(&g.logs);
+    assert!(revoked.grants.is_empty(), "{:?}", revoked.grants);
+    assert_eq!(
+        argv_of(&revoked, &g.work),
+        argv_before,
+        "the view a revoke leaves is the view it found"
     );
 }

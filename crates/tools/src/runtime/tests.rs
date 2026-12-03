@@ -311,6 +311,114 @@ fn the_access_a_tool_reported_is_the_access_the_gate_is_asked_about() {
     );
 }
 
+/// A backend that IS a view, and that records every path bound into it. The two halves of
+/// `bind_read_grant` are only readable against one: a backend with no view refuses every grant, and
+/// a backend whose view already holds the path must not be asked at all.
+struct ViewHeld {
+    view: crate::exec::confine::ViewSpec,
+    bound: std::sync::Arc<std::sync::Mutex<Vec<std::path::PathBuf>>>,
+}
+
+impl crate::backend::ExecBackend for ViewHeld {
+    fn run(
+        &self,
+        _cmd: &crate::backend::Command,
+    ) -> Result<crate::backend::Output, crate::backend::BackendError> {
+        Err(crate::backend::BackendError::Unsupported(
+            "a fake runs nothing",
+        ))
+    }
+    fn boundary(&self) -> Option<crate::exec::Boundary> {
+        Some(crate::exec::Boundary::namespaces(
+            "a fixture's own view",
+            self.view.clone(),
+            crate::exec::confine::Egress::Denied,
+            Default::default(),
+            Default::default(),
+        ))
+    }
+    fn grant_into_view(
+        &self,
+        path: &std::path::Path,
+        _writable: bool,
+        _why: &str,
+    ) -> Result<String, crate::backend::BackendError> {
+        self.bound
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(path.to_path_buf());
+        Ok("the workspace and the granted path".into())
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, crate::backend::BackendError> {
+        Err(crate::backend::BackendError::NotFound(path.to_string()))
+    }
+    fn write(&self, path: &str, _bytes: &[u8]) -> Result<(), crate::backend::BackendError> {
+        Err(crate::backend::BackendError::NotFound(path.to_string()))
+    }
+    fn list(
+        &self,
+        _path: &str,
+    ) -> Result<Vec<crate::backend::DirEntry>, crate::backend::BackendError> {
+        Ok(Vec::new())
+    }
+    fn stat(&self, _path: &str) -> Option<crate::backend::DirEntry> {
+        None
+    }
+    fn describe(&self) -> String {
+        "a fixture's own view".into()
+    }
+    fn processes_arc(&self) -> Option<std::sync::Arc<dyn crate::exec::ProcessHost>> {
+        None
+    }
+}
+
+/// THE REPORT'S DEFECT, as the model read it: the answer to the card left a note saying the session's
+/// own workspace was now READ-ONLY, and every later write in it was `EROFS`. A grant adds reach or it
+/// adds nothing - so a path the view already holds at a write is not bound at all, and the note says
+/// the view did not move.
+#[test]
+fn a_read_grant_for_a_path_the_view_already_holds_binds_nothing_and_says_so() {
+    let bound = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let backend = ViewHeld {
+        view: crate::exec::confine::ViewSpec::project_only("/work/tree"),
+        bound: std::sync::Arc::clone(&bound),
+    };
+    let rt = ToolRuntime::new(Registry::new(), Box::new(backend));
+
+    let said = rt.bind_read_grant(
+        std::path::Path::new("/work/tree/build"),
+        "the card offered it",
+    );
+    assert!(
+        said.contains("already in this session's view, writable"),
+        "the note says the path was already reachable: {said}"
+    );
+    assert!(
+        said.contains("the view is unchanged"),
+        "and that the view did not move: {said}"
+    );
+    assert!(
+        !said.contains("READ-ONLY"),
+        "it does not claim a mount nobody made: {said}"
+    );
+    assert!(
+        bound.lock().unwrap_or_else(|e| e.into_inner()).is_empty(),
+        "nothing was bound, so the file tools' fence was not narrowed either"
+    );
+
+    // A directory outside it IS a widening, and the note says what it did.
+    let said = rt.bind_read_grant(
+        std::path::Path::new("/elsewhere/logs"),
+        "the card offered it",
+    );
+    assert!(said.contains("READ-ONLY"), "{said}");
+    assert_eq!(
+        *bound.lock().unwrap_or_else(|e| e.into_inner()),
+        vec![std::path::PathBuf::from("/elsewhere/logs")],
+        "one bind, for the one path that was not already there"
+    );
+}
+
 /// A backend whose view takes every grant, so the note a granted read leaves can be read.
 struct Binds;
 

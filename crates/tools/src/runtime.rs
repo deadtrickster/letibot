@@ -2253,7 +2253,24 @@ impl ToolRuntime {
     /// call's result carries. Read-only, through the one door `--grant-ro` takes: the boundary's
     /// argv is re-probed and the file tools' fence is told in the same step, so `read`, `ls` and
     /// `cat` reach it by the next call.
+    ///
+    /// A grant is the one door that only ADDS reach. A directory the view already holds at a write
+    /// is therefore not widened at all: a read-only bind over a writable path is what turned every
+    /// write in a session's own workspace into `EROFS`, and the note the answer left on the result
+    /// has to say the view did not move rather than claim a mount nobody made.
     fn bind_read_grant(&self, dir: &std::path::Path, why: &str) -> String {
+        if self
+            .backend
+            .boundary()
+            .is_some_and(|b| b.view.holds_writable(dir))
+        {
+            return format!(
+                "`{}` is already in this session's view, writable, so this answer added nothing \
+                 there: the view is unchanged and a write in it still works. `read`, `ls` and `cat` \
+                 reach it as they did before, and no card asks about it again.",
+                dir.display()
+            );
+        }
         match self.backend.grant_into_view(dir, false, why) {
             Ok(view) => format!(
                 "`{}` is in this session's view READ-ONLY, by your answer: `read`, `ls` and `cat` \

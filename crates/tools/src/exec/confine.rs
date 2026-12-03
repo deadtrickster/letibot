@@ -1103,7 +1103,22 @@ impl ViewSpec {
         self
     }
 
+    /// Put a grant in the view. A READ-ONLY one for a path the view already holds at a write is
+    /// not added: it adds no reach, and bwrap's later `--ro-bind-try` over the earlier `--bind` is
+    /// what turned every write in a session's own workspace into `EROFS`. One that would COVER a
+    /// writable root is kept - it does add the reads beside it - and `pieces_of` binds the writable
+    /// root again after it.
+    ///
+    /// A WIDE view keeps every grant, because it binds none of them (the machine is already there)
+    /// and a masked store's hole is built from this list: the ssh pair and a granted file inside
+    /// the config directory are readable only because a grant names them.
     pub fn granting(mut self, grant: Grant) -> ViewSpec {
+        if matches!(grant, Grant::ReadOnly { .. })
+            && !self.wide
+            && self.holds_writable(grant.path())
+        {
+            return self;
+        }
         self.grants.push(grant);
         self
     }
@@ -1143,22 +1158,61 @@ impl ViewSpec {
         if self.wide {
             return true;
         }
-        let roots = std::iter::once(self.project.as_path()).chain(self.grants.iter().filter_map(
-            |g| match g {
-                Grant::ReadWrite { path, .. } => Some(path.as_path()),
-                // A stable mount is the session's own tree under a name of its own: writable, or
-                // a build in it would be refused by the view's own account of itself.
-                Grant::Stable { at, .. } => Some(at.as_path()),
-                _ => None,
-            },
-        ));
-        if roots.into_iter().any(|r| path == r || path.starts_with(r)) {
+        self.writable_roots()
+            .iter()
+            .any(|r| path == r || path.starts_with(r))
+    }
+
+    /// Every root this view holds read-write at its own host path: the project, each read-write
+    /// grant, a stable mount and a home of the session's own. Not its `/tmp`, which the view holds
+    /// at `/tmp` and not at the host path a tool names - so a path there is not one this view
+    /// already lets a write land in under that spelling.
+    fn writable_roots(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.project.clone()];
+        out.extend(self.grants.iter().filter_map(|g| match g {
+            Grant::ReadWrite { path, .. } => Some(path.clone()),
+            // A stable mount is the session's own tree under a name of its own: writable, or a
+            // build in it would be refused by the view's own account of itself.
+            Grant::Stable { at, .. } => Some(at.clone()),
+            _ => None,
+        }));
+        if let HomeView::Dir(d) = &self.home {
+            out.push(d.clone());
+        }
+        out
+    }
+
+    /// The binds that make this view writable, as `(source, destination)`: the project at its own
+    /// path, and every read-write grant and stable mount where it is mounted. A home of the
+    /// session's own is left out because its bind comes AFTER the grants, so no grant can cover it.
+    /// `pieces_of` reads this to release a writable root a read grant would otherwise take away.
+    pub fn writable_binds(&self) -> Vec<(PathBuf, PathBuf)> {
+        let mut out = vec![(self.project.clone(), self.project.clone())];
+        for g in &self.grants {
+            match g {
+                Grant::ReadWrite { path, .. } => out.push((path.clone(), mount_point(path))),
+                Grant::Stable { path, at, .. } => out.push((path.clone(), at.clone())),
+                _ => {}
+            }
+        }
+        if let TmpView::Session(d) = &self.tmp {
+            out.push((d.clone(), PathBuf::from("/tmp")));
+        }
+        out
+    }
+
+    /// The second way alone: the read-only bind at `path` would cover a path this view holds at a
+    /// write. Such a grant still adds reach - the reads beside the writable root - so it is kept
+    /// and bound, and `pieces_of` binds the writable root again after it. Together with
+    /// [`Self::holds_writable`] this is the whole of "a read grant never takes reach away".
+    pub fn read_only_covers_a_writable_root(&self, path: &Path) -> bool {
+        if self.wide {
             return true;
         }
-        match &self.home {
-            HomeView::Dir(d) => path == d || path.starts_with(d),
-            HomeView::Tmpfs => false,
-        }
+        let at = mount_point(path);
+        self.writable_binds()
+            .iter()
+            .any(|(_, dest)| *dest != at && dest.starts_with(&at))
     }
 
     /// What a host path is, from inside the view: three answers, not two, because a fresh
@@ -3210,6 +3264,11 @@ fn pieces_of(
         // WHOLE argv when a source is missing, so one absent dotfile would stop the session from
         // opening at all.
         match g {
+            // A read grant never takes reach away, so one over a path the view already binds
+            // read-write is not in the argv at all: it adds no reach, and bwrap's later
+            // `--ro-bind-try` over the earlier `--bind` is what turned every write in a session's
+            // own workspace into `EROFS`. See [`ViewSpec::holds_writable`].
+            Grant::ReadOnly { .. } if view.holds_writable(g.path()) => {}
             Grant::ReadOnly { path, .. } => {
                 arg(&mut a, "--ro-bind-try");
                 arg(&mut a, path.display().to_string());
@@ -3233,6 +3292,30 @@ fn pieces_of(
                 arg(&mut a, "--bind-try");
                 arg(&mut a, path.display().to_string());
                 arg(&mut a, at.display().to_string());
+            }
+        }
+    }
+    // And the writable roots again, over any read grant that would have covered one: a mount
+    // covers everything under its destination, so a read grant of a directory ABOVE the workspace
+    // binds the workspace read-only with it. Re-bound last, so the last word about every writable
+    // root is read-write - which is what makes "no read grant can take a write away" true of the
+    // argv and not only of the code that built the list.
+    let covering: Vec<PathBuf> = view
+        .grants
+        .iter()
+        .filter(|g| {
+            matches!(g, Grant::ReadOnly { .. })
+                && !view.holds_writable(g.path())
+                && view.read_only_covers_a_writable_root(g.path())
+        })
+        .map(|g| mount_point(g.path()))
+        .collect();
+    if !covering.is_empty() {
+        for (source, dest) in view.writable_binds() {
+            if covering.iter().any(|at| dest.starts_with(at)) {
+                arg(&mut a, "--bind");
+                arg(&mut a, source.display().to_string());
+                arg(&mut a, dest.display().to_string());
             }
         }
     }

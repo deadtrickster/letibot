@@ -2447,6 +2447,64 @@ impl AdjudicatedGate {
         crate::project_code::runs_project_code(baseline)
     }
 
+    /// The sentence refusing a `grant read` rung for a path this session already reaches, or `None`
+    /// when the rung is a real widening.
+    ///
+    /// The rung exists because the next READ should not be a question, and a directory the session
+    /// already holds is not a question answered twice: worse, a read-only bind over a writable path
+    /// is an `EROFS` for every later write, which is what one card did to a session's own workspace.
+    /// The facts are the view's own - its workspace, the other names a placement gives it, its
+    /// scratch, a root already granted, and a view that is the whole machine - so this refuses on
+    /// the same grounds the assembly binds by.
+    fn already_reaches(&self, dir: &std::path::Path) -> Option<String> {
+        let at = crate::view::key(dir);
+        if self.boundary.as_ref().is_some_and(|b| b.view.wide) {
+            return Some(format!(
+                "`{}` is already in this session's view - this session reaches the whole machine - \
+                 so a read grant for it would add nothing, and `grant read` is not offered. Nothing \
+                 was asked",
+                dir.display()
+            ));
+        }
+        let mut roots: Vec<(std::path::PathBuf, &str)> = Vec::new();
+        if let Some(ws) = &self.surroundings.workspace {
+            roots.push((crate::view::key(std::path::Path::new(ws)), "its workspace"));
+        }
+        for r in &self.own_roots {
+            roots.push((
+                crate::view::key(r),
+                "this session's own checkout, under a second name",
+            ));
+        }
+        if let Some(s) = &self.surroundings.scratch {
+            roots.push((
+                crate::view::key(std::path::Path::new(s)),
+                "this session's scratch directory",
+            ));
+        }
+        for (root, what) in roots {
+            // An empty root is a prefix of every path, which would refuse every rung there is.
+            if !root.as_os_str().is_empty() && at.starts_with(&root) {
+                return Some(format!(
+                    "`{}` is already in this session's view: it is inside `{}`, {what}, which \
+                     this session holds read-write, so a read there needs no card and `grant read` \
+                     is not offered. Nothing was asked",
+                    dir.display(),
+                    root.display()
+                ));
+            }
+        }
+        self.granted
+            .covers(dir, crate::view::ViewAccess::Read)
+            .then(|| {
+                format!(
+                    "`{}` is already in this session's view: a grant holds it, so `grant read` \
+                     would add nothing and is not offered. Nothing was asked",
+                    dir.display()
+                )
+            })
+    }
+
     /// What the ladder may offer for this call - one computation for the rungs and for the note
     /// that explains an absent one. Both halves come from mechanisms that already exist rather
     /// than from a restatement of their rules.
@@ -2760,13 +2818,18 @@ impl AdjudicatedGate {
         // chances for a card to say a rung was left off while offering it.
         let offer = self.offer_for(call, baseline, class);
         // The directory this card can offer to READ instead of the command: every construct in it
-        // only reads and they all name one place, a grant already holding that place has nothing
-        // left to widen, and the point keeps session grants at all - this rung IS one, and a point
-        // whose grants are `Once` would offer a button whose effect is dropped.
-        let read_rung = (self.mode.grants == crate::mode::GrantScope::Session)
+        // only reads and they all name one place, and the point keeps session grants at all - this
+        // rung IS one, and a point whose grants are `Once` would offer a button its effect is
+        // dropped for. Then the rung itself, and the sentence that refuses it: a directory the
+        // session already reaches is refused HERE, at ask time, because an offer to grant what the
+        // session already has is a button whose only effect on it is `EROFS`.
+        let read_target = (self.mode.grants == crate::mode::GrantScope::Session)
             .then(|| read_grant_dir(baseline, self.surroundings.home.as_deref()))
-            .flatten()
-            .filter(|dir| !self.granted.covers(dir, crate::view::ViewAccess::Read));
+            .flatten();
+        let read_refusal = read_target
+            .as_ref()
+            .and_then(|dir| self.already_reaches(dir));
+        let read_rung = read_target.filter(|_| read_refusal.is_none());
         AdjudicationRequest {
             id: self.next_id(),
             session_id: self.session_id.clone(),
@@ -2825,10 +2888,17 @@ impl AdjudicatedGate {
             // saying "nothing".
             options_note: {
                 let said = offer.note_line().map(str::to_string);
-                match (&said, &read_rung) {
-                    (_, None) => said,
-                    (None, Some(_)) => Some(READ_GRANT_NOTE.to_string()),
-                    (Some(had), Some(_)) => Some(format!("{had} · {READ_GRANT_NOTE}")),
+                // What the read rung would do, or - when it is not offered because there is
+                // nothing left for it to widen - the sentence that says the session already
+                // reaches the directory.
+                let more = match (&read_rung, &read_refusal) {
+                    (Some(_), _) => Some(READ_GRANT_NOTE.to_string()),
+                    (None, Some(why)) => Some(why.clone()),
+                    (None, None) => None,
+                };
+                match (said, more) {
+                    (Some(a), Some(b)) => Some(format!("{a} · {b}")),
+                    (a, b) => a.or(b),
                 }
             },
             // `Deny` for a permission, and `AgentDecides` only for a question. Nothing here is
@@ -4596,10 +4666,13 @@ impl Gate for AdjudicatedGate {
         let typed_pattern = self.adjudicator.last_pattern();
         // The directory a `grant read` answer grants, re-derived from the same reading the card was
         // built from - which is what stops an answer naming a path the card did not offer - and read
-        // here because the arms below are branches of one answer.
+        // here because the arms below are branches of one answer. Refused on the same two grounds
+        // the ladder was built on, so an answer from an older head cannot widen a path the card
+        // itself refused to offer. ONE code path: a head's answer and a seat's `leticode_answer`
+        // both arrive as `Reply::Permission` at the same sink and are read here.
         let names_read_rung = matches!(&decision.outcome,
             DecisionOutcome::Selected { option_id } if option_id == GRANT_READ);
-        let read_rung = names_read_rung
+        let read_asked = names_read_rung
             .then(|| {
                 // Read off the same fact the ladder is built from: a point whose grants are `Once`
                 // offered no such rung, and an answer naming one from an older head records nothing.
@@ -4608,6 +4681,20 @@ impl Gate for AdjudicatedGate {
                     .flatten()
             })
             .flatten();
+        let (read_rung, read_why) = match read_asked {
+            Some(dir) => match self.already_reaches(&dir) {
+                Some(why) => (None, Some(why)),
+                None => (Some(dir), None),
+            },
+            None => (
+                None,
+                Some(
+                    "this answer names a directory this card does not offer, so nothing was kept \
+                     for the session"
+                        .to_string(),
+                ),
+            ),
+        };
 
         match &decision.outcome {
             DecisionOutcome::Selected { option_id } => {
@@ -4637,15 +4724,16 @@ impl Gate for AdjudicatedGate {
                         if names_read_rung {
                             match read_rung.clone() {
                                 Some(dir) => self.keep_read_grant(&dir, &req, &mut decision),
-                                // An answer replayed against a reading made elsewhere, or a
-                                // directory removed between the card and the answer: the call runs,
-                                // and the row says no directory grant was kept rather than
-                                // recording the command as if the person had allowed it.
+                                // The call runs - the person said yes to it - and the row says no
+                                // directory grant was kept and why, rather than recording the
+                                // command as if the person had allowed it or a grant nobody made.
                                 None => {
                                     decision.basis = format!(
-                                        "{}; no directory grant was kept: this answer could not \
-                                         be kept for the session",
-                                        decision.basis
+                                        "{}; no directory grant was kept: {}",
+                                        decision.basis,
+                                        read_why.as_deref().unwrap_or(
+                                            "this answer could not be kept for the session"
+                                        )
                                     )
                                 }
                             }

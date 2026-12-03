@@ -175,6 +175,16 @@ fn shell<'a>(args: &'a Value, work: &'a str) -> GateCall<'a> {
 /// automode never reaches a card here, because a world built under `$TMPDIR` has every effect
 /// landing in what the session owns and step 4b admits those without asking anybody.
 fn gate(w: &World, person: &Person) -> (AdjudicatedGate, Arc<ViewGrants>) {
+    gate_over(w, person, &w.work)
+}
+
+/// [`gate`] with the session's workspace spelled as `workspace`: a placement gives the checkout two
+/// names, and which one the session is opened at is what decides whether layer A can place a path.
+fn gate_over(
+    w: &World,
+    person: &Person,
+    workspace: &std::path::Path,
+) -> (AdjudicatedGate, Arc<ViewGrants>) {
     let view = Arc::new(ViewGrants::new());
     let g = AdjudicatedGate::new(Box::new(Person {
         answer: person.answer,
@@ -185,7 +195,7 @@ fn gate(w: &World, person: &Person) -> (AdjudicatedGate, Arc<ViewGrants>) {
     .with_mode(crate::mode::Mode::WRITES_ALLOWED)
     .with_surroundings(crate::intent::Surroundings {
         home: Some(w.home.display().to_string()),
-        workspace: Some(w.work.display().to_string()),
+        workspace: Some(workspace.display().to_string()),
         shell: crate::intent::ShellTrust::Pinned {
             how: "test fixture".into(),
         },
@@ -366,4 +376,104 @@ fn the_rung_is_not_offered_where_a_grant_already_holds_the_directory() {
         person_ladder(&req)
     );
     assert_eq!(person.asks(), 0);
+}
+
+/// THE REPORT'S DEFECT at ask time: the reads name the session's OWN workspace, which it holds
+/// read-write. The rung is not offered - taking it bound the workspace read-only and every later
+/// command got `EROFS` - and the card says in words that the session already reaches it.
+#[test]
+fn a_card_on_reads_inside_the_workspace_refuses_the_rung_and_says_the_session_reaches_it() {
+    let w = World::new("own-work");
+    let person = Person::new("allow_once");
+    let (mut g, _view) = gate(&w, &person);
+    let work = w.work.display().to_string();
+    std::fs::write(w.work.join("notes.md"), "one line\n").expect("a file in the workspace");
+    let args = json!({ "command": format!("ls {work} && tail -n 5 {work}/notes.md") });
+    let req = g.request_for(&shell(&args, &work));
+    assert!(
+        !req.options.iter().any(|o| o.id == "grant_read"),
+        "the workspace is offered as a read grant: {:?}",
+        person_ladder(&req)
+    );
+    let note = req.options_note.clone().unwrap_or_default();
+    assert!(
+        note.contains("already in this session's view") && note.contains("Nothing was asked"),
+        "the card says the session already reaches it: {note}"
+    );
+    // The sentence that says what `grant read` DOES is not on a card that offers none.
+    assert!(!note.contains("READ-ONLY"), "{note}");
+    assert_eq!(person.asks(), 0, "asking for the request raises no card");
+}
+
+/// A directory that HOLDS the workspace is a real widening - the reads beside it - so the rung is
+/// still offered there: the refusal is about "the session already has it", not about the shape.
+#[test]
+fn a_read_grant_of_a_directory_above_the_workspace_is_still_offered() {
+    let mut w = World::new("above");
+    // One level deeper than the home, so `tree` holds the workspace and not the operator's home:
+    // a directory holding the home is refused by `read_grant_dir` itself, one rung earlier.
+    let tree = w.dir.join("tree");
+    std::fs::create_dir_all(tree.join("work")).expect("a tree above the workspace");
+    w.work = tree.join("work");
+    let person = Person::new("allow_once");
+    let (mut g, _view) = gate(&w, &person);
+    let work = w.work.display().to_string();
+    let args = json!({ "command": format!("ls {}", tree.display()) });
+    let req = g.request_for(&shell(&args, &work));
+    assert!(
+        req.options.iter().any(|o| o.id == "grant_read"),
+        "a directory above the workspace is a real widening: {:?}",
+        person_ladder(&req)
+    );
+}
+
+/// An answer from a head that saw an older card still names `grant_read` on the workspace. The call
+/// runs no further - the rung is not in this card's ladder, so the answer names nothing the request
+/// offered and a non-conforming answer never opens the gate - and no grant is kept, which is the
+/// half that used to matter: at the base this answer bound the workspace read-only.
+///
+/// The command names the workspace under its REAL path while the session's own workspace is a
+/// symlink to it, which is the shape that makes layer A judge a read-only command at exec (the
+/// region is not lexically inside the checkout) and so raise a card. An answer a head gives and one
+/// a seat gives through `leticode_answer` are the same `Reply::Permission` over the same socket and
+/// are read by this one function, so this is the door both take.
+#[test]
+fn an_answer_naming_a_rung_the_card_did_not_offer_keeps_no_grant() {
+    let w = World::new("stale");
+    let link = w.dir.join("checkout");
+    std::os::unix::fs::symlink(&w.work, &link).expect("a symlink to the workspace");
+    let person = Person::new("grant_read");
+    let (mut g, view) = gate_over(&w, &person, &link);
+    let named = w.work.display().to_string();
+    let opened_at = link.display().to_string();
+    let args = json!({ "command": format!("ls {named}") });
+    let call = shell(&args, &opened_at);
+    let decision = g.admit(&call);
+    assert_eq!(person.asks(), 1, "the card is raised");
+    let GateDecision::Refuse { outcome, .. } = &decision else {
+        panic!("an answer naming a rung the card does not offer opens nothing: {decision:?}");
+    };
+    let why = match outcome {
+        letibot_transcript::ToolOutcome::NotRun { why } => why.clone(),
+        other => panic!("not_run, not a denial: {other:?}"),
+    };
+    assert!(
+        why.contains("did not offer"),
+        "the refusal says the rung was never this card's: {why}"
+    );
+    assert!(
+        w.ledger.kept().is_empty(),
+        "no grant is kept for a path the session already holds: {:?}",
+        w.ledger.kept()
+    );
+    assert_eq!(
+        view.covers(&w.work.join("notes.md"), ViewAccess::Read),
+        None,
+        "and the record does not claim it"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.effect),
+        Some("refuse"),
+        "the row is a refusal, not an allow"
+    );
 }

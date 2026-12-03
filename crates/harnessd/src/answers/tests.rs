@@ -122,6 +122,98 @@ fn a_head_answers_a_decision_the_daemons_stdin_could_not() {
     );
 }
 
+/// `leticode_answer` is a SEAT's answer: the bridge attaches a `remote` head under `MCP_IDENTITY`
+/// and answers with the same `ClientFrame::Answer` an operator's head sends. One socket frame, one
+/// sink, one `settle` - so a `grant read` a seat gives is read by the same gate code a person's is,
+/// and only the attribution differs. That is the door the report's card came through, and the reason
+/// its answer landed on a session whose tree a package started (`Hub::submit`'s own rule: a
+/// program's answer to a permission is consent only there).
+#[test]
+fn a_seats_answer_and_a_persons_take_the_same_door_and_differ_only_in_who() {
+    fn answered(
+        kind: &'static str,
+        identity: &'static str,
+        by_a_package: bool,
+    ) -> AdjudicationDecision {
+        let hub = Hub::new("s");
+        hub.set_started_by_a_package(by_a_package);
+        let answers = Arc::new(Answers::new());
+        hub.set_answer_sink(answers.clone());
+        let head = hub.attach(kind, identity, Caps::default(), 0);
+        let adj =
+            HeadAdjudicator::new(hub.clone(), answers.clone()).with_budget(Duration::from_secs(10));
+        let mut req = request();
+        // The rung a read-only card offers, so the answer names an option this request HAS: a
+        // non-conforming answer never opens the gate, and would prove nothing about the door.
+        req.options.splice(
+            1..1,
+            letibot_tools::adjudicate::read_grant_rungs(std::path::Path::new("/tmp/p/logs")),
+        );
+        let hub2 = hub.clone();
+        let head_id = head.head_id.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let answerer = std::thread::spawn(move || {
+            while !stop2.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Some(d) = hub2.snapshot().open_decisions.first() {
+                    let frame = hub2.submit(
+                        &head_id,
+                        "c1",
+                        0,
+                        letibot_sessionlog::hub::CommandKind::Answer {
+                            req_id: d.req_id.clone(),
+                            reply: Reply::Permission {
+                                option_id: "grant_read".into(),
+                                pattern: None,
+                                note: None,
+                            },
+                        },
+                    );
+                    assert!(
+                        !matches!(
+                            frame,
+                            letibot_sessionlog::protocol::ServerFrame::Rejected { .. }
+                        ),
+                        "the answer was accepted by the hub: {frame:?}"
+                    );
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            false
+        });
+        let d = adj.decide(&req);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            answerer.join().unwrap(),
+            "the card was never answered: {d:?}"
+        );
+        d
+    }
+
+    let person = answered("tui", "deadtrickster", false);
+    let seat = answered("remote", letibot_sessionlog::MCP_IDENTITY, true);
+    assert_eq!(
+        person.outcome,
+        DecisionOutcome::Selected {
+            option_id: "grant_read".into()
+        },
+        "{person:?}"
+    );
+    assert_eq!(
+        person.outcome, seat.outcome,
+        "one door: the answer settles the same rung whoever sent it"
+    );
+    assert!(person.by.starts_with("human:"), "{}", person.by);
+    assert_eq!(seat.by, "agent:letibot-mcp", "a seat is filed as a seat");
+    assert!(
+        seat.basis
+            .contains("the agent seat `letibot-mcp` (not the operator)"),
+        "and the row says a person did not answer it: {}",
+        seat.basis
+    );
+}
+
 /// The memory card above the ceiling, answered by a person in a head: the ask the model made is
 /// the card, the option they pick is the grant, and what they granted the session covers the next
 /// ask without a second card.
