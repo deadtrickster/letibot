@@ -401,6 +401,76 @@ fn session_row(path: &std::path::Path, id: &str) -> Option<&'static str> {
         .map(|(m, _)| m.name)
 }
 
+/// The report's own shape: a seat moves a SUBAGENT's point. The narrowing is nobody's to confirm
+/// and is applied on the child's own thread; a widening the parent's ceiling permits still belongs
+/// to a person; and either way the row written is the child's. The project's standing point is a
+/// head's `/mode` to set — a daemon holding a dozen package sessions in one checkout must not have
+/// one of them move the point every later session opens on.
+#[test]
+fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
+    let dir = Scratch::new("mode-child-session-row");
+    let (mut h, parent, path) = child_at(&dir, "s-parent-sub-1", Mode::WRITES_ALLOWED);
+    let ws = h.workspace().to_path_buf();
+
+    // Narrowing: no card, no question, applied where it was asked.
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r1")
+        .expect("a narrowing is applied, not asked about");
+    assert_eq!(h.config().mode, Mode::READ_ONLY, "the child moved");
+    assert!(
+        warnings(&h.hub, "mode_set")
+            .iter()
+            .any(|w| w.contains(Mode::READ_ONLY.name)),
+        "the move the seat made is legible afterwards: {:?}",
+        warnings(&h.hub, "mode_set")
+    );
+    let rows = crate::modes::ModeStore::load(&path);
+    assert_eq!(
+        rows.session("s-parent-sub-1").map(|(m, _)| m),
+        Some(Mode::READ_ONLY),
+        "the row written is the child's own"
+    );
+    assert!(
+        !rows.is_set(&ws),
+        "a seat's ask on ONE child wrote the project's standing point: {:?}",
+        rows.for_project(&ws).name
+    );
+
+    // Widening, now that the parent stands where the child is asked to: still a person's answer.
+    *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
+    let head = h.hub.attach(
+        "tui",
+        "dead",
+        letibot_sessionlog::protocol::Caps {
+            can_decide: true,
+            ..Default::default()
+        },
+        0,
+    );
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2")
+        .expect("the child may stand where its parent does");
+    assert_eq!(
+        h.config().mode,
+        Mode::READ_ONLY,
+        "a widening lost the question that belongs to the operator: it moved before anybody \
+         answered"
+    );
+    h.answer_mode_confirm("head-bridge:r2", true, &head.head_id, "dead")
+        .expect("the yes lands on the confirmation this ask opened");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+    let rows = crate::modes::ModeStore::load(&path);
+    // The row keeps the name that was ASKED for, with the consent beside it: the `allow-all (this
+    // box, consented)` point in force is derived from that pair at the next open, the same way
+    // `every_mode_door_writes_the_session_row` reads it for a root.
+    let (m, when) = rows.session("s-parent-sub-1").expect("the child's row");
+    assert_eq!(m.name, Mode::ALLOW_ALL.name, "the child's own row");
+    assert!(when.is_some(), "with the answer beside it");
+    assert!(
+        !rows.is_set(&ws),
+        "a person's YES to a seat's ask on a child is still not the project's record: {:?}",
+        rows.for_project(&ws).name
+    );
+}
+
 /// The bridge's `leticode_mode` goes through the ask door, and a point moved there is what a
 /// restart brings back.
 #[test]
@@ -469,6 +539,90 @@ fn every_mode_door_writes_the_session_row() {
     let (m, when) = rows.session("s-first").expect("a row");
     assert_eq!(m.name, Mode::ALLOW_ALL.name);
     assert!(when.is_some(), "with the answer beside it");
+}
+
+/// R402: a seat's `leticode_mode` is a verb on ONE conversation, so the ask door writes that
+/// session's row and NOT the project's. The project's standing point is what a head's `/mode`
+/// records — the operator typed it there, and it is what every later session in that checkout
+/// opens on. A daemon holding a dozen package sessions in one tree must not have one of them move
+/// it, and the report's `wt/mcp-e2e-r39` row is exactly that: a seat changed one session and the
+/// project moved with it.
+#[test]
+fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
+    let dir = Scratch::new("mode-ask-session-only");
+    let (parts, cfg, registry, path) = daemon_at(&dir, Mode::ALWAYS_ASK);
+    let ws = cfg.workspace.clone();
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
+        .expect("a root session opens, which is what the ask door stands in for");
+    let h = sessions
+        .held("s-first")
+        .expect("the daemon holds the session it opened first");
+
+    // Narrowing: the one move that asks nobody, and the one the report asked for.
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r-narrow")
+        .expect("a narrowing is applied, not refused");
+    assert_eq!(h.config().mode, Mode::READ_ONLY, "this session moved");
+    let rows = crate::modes::ModeStore::load(&path);
+    assert_eq!(
+        rows.session("s-first").map(|(m, _)| m),
+        Some(Mode::READ_ONLY),
+        "the session's own row is what a resume reads back"
+    );
+    assert!(
+        !rows.is_set(&ws),
+        "a seat's ask wrote the project's standing point: {:?}",
+        rows.for_project(&ws).name
+    );
+
+    // Widening: the same door, with a person's yes at the end of it — still this session alone.
+    let tui = h.hub.attach(
+        "tui",
+        "dead",
+        letibot_sessionlog::protocol::Caps {
+            can_decide: true,
+            ..Default::default()
+        },
+        0,
+    );
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-widen")
+        .expect("a widening is asked for, not refused");
+    assert_eq!(
+        h.config().mode,
+        Mode::READ_ONLY,
+        "a widening moved the point before anybody was asked to confirm it"
+    );
+    h.answer_mode_confirm("head-bridge:r-widen", true, &tui.head_id, "dead")
+        .expect("the yes lands on the confirmation this ask opened");
+    assert_eq!(
+        h.config().mode,
+        Mode::ALLOW_ALL_HERE,
+        "the widening the ask asked for is in force"
+    );
+    let rows = crate::modes::ModeStore::load(&path);
+    let (m, when) = rows.session("s-first").expect("the session's own row");
+    assert_eq!(
+        m.name,
+        Mode::ALLOW_ALL.name,
+        "the row keeps the name that was asked for; the consented point in force is derived from \
+         it and the answer beside it at the next open"
+    );
+    assert!(when.is_some(), "with the answer beside it");
+    assert!(
+        !rows.is_set(&ws),
+        "a person's YES to a seat's ask is still not the project's record: {:?}",
+        rows.for_project(&ws).name
+    );
+
+    // A head's `/mode` is the door that DOES record it: the operator typed it, and the next
+    // session in this checkout opens on what it wrote.
+    sessions.dispatch("s-first", &mode_command("read-only", false));
+    let rows = crate::modes::ModeStore::load(&path);
+    assert_eq!(
+        rows.for_project(&ws).name,
+        Mode::READ_ONLY.name,
+        "the head's /mode stopped recording the project"
+    );
+    assert_eq!(session_row(&path, "s-first"), Some(Mode::READ_ONLY.name));
 
     // A parent's narrowing, on a child: the point a child did not choose is not its own row, so
     // nothing is written for it - the parent's row is where that choice lives, and a restart

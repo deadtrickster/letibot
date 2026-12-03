@@ -1365,6 +1365,12 @@ impl Bridge {
     /// A CHILD of a session this bridge holds is a session of its own here: `… -sub-…` answers, and
     /// the point set on it is the child's own - its parent's later `/mode` does not take it back
     /// (`Harness::point_is_own`). A child of a session it does not hold is refused by name.
+    ///
+    /// And it moves ONE session. `scope: "session"` says so in the answer, because the other point
+    /// with a similar name is the PROJECT's standing mode, which is what every later session in the
+    /// checkout opens on and is the operator's `/mode` in a head to set (R402: a seat narrowing one
+    /// probe session moved the checkout for everything opened in it afterwards). The daemon's own
+    /// sentence, which this answer carries verbatim, says the same.
     pub fn set_mode(&self, session: &str, mode: &str) -> Result<Value, String> {
         if mode.trim().is_empty() {
             return Err("`mode` is empty: name the approval point, e.g. `writes-allowed`".into());
@@ -1373,6 +1379,9 @@ impl Bridge {
         // Inside a VM the boundary IS the guest, so `allow-all` there needs nobody - and before the
         // worker has opened there is nobody who could be asked. The point is queued instead of a
         // card being put in front of a person who would be answering a question already settled.
+        // This one session is the whole of what the guest's daemon holds, and the store its `/mode`
+        // door writes goes with the VM, so `scope` says the same thing from here as the ask door's
+        // answer does.
         if in_a_vm(&h) {
             h.set_mode(mode.trim())?;
             return Ok(json!({
@@ -1380,9 +1389,11 @@ impl Bridge {
                 "mode": mode.trim(),
                 "queued": true,
                 "answer": "nobody",
+                "scope": "session",
                 "said": "queued: a firecode VM is the boundary, so `allow-all` inside one needs no \
                          confirmation. It is applied, in order behind the model, when the session's \
-                         worker opens",
+                         worker opens. This session's point; `/mode` in a head is what records a \
+                         project's",
             }));
         }
         let settled = h.ask_mode(mode.trim(), MODE_PATIENCE)?;
@@ -1393,6 +1404,8 @@ impl Bridge {
             // Who settled it, in one word: `yes` (a person in a head), `no` (a person in a
             // head), or `nobody` (no person had to be asked).
             "answer": settled.answer,
+            // The ask door moves the session and no project row (`Harness::move_session_point`).
+            "scope": "session",
             "said": settled.said,
         }))
     }
@@ -2297,8 +2310,9 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_mode",
-            "Move the session's approval point, which `allow-all` makes the operator's to \
-             confirm.",
+            "Move ONE session's approval point, which `allow-all` makes the operator's to \
+             confirm. It writes that session's row only; the project's standing point is `/mode` \
+             in a head to record.",
             json!({
                 "type": "object",
                 "properties": {

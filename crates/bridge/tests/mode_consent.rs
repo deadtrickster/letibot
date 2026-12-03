@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use letibot_bridge::tools::{self, Bridge};
 use letibot_harnessd::config::{Config, Seat};
+use letibot_harnessd::modes::ModeStore;
 use letibot_harnessd::{Daemon, Dialect, Parts, Sessions};
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
@@ -129,7 +130,11 @@ impl World {
         let parts: &'static Parts = Box::leak(Box::new(
             Parts::load(&cfg).expect("a session with a byte vocabulary and no model"),
         ));
-        *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+        // The store over THIS test's own fresh db, so it starts empty and still writes. Not
+        // `ModeStore::default()`, which holds no db at all and so writes no row anywhere: the
+        // assertions at the end are about WHICH row a moved session leaves behind.
+        *parts.mode_store.write().unwrap() =
+            letibot_harnessd::modes::ModeStore::load(&root.join("sessions.db"));
 
         let session = cfg.session_id.clone();
         let registry = Registry::new();
@@ -307,6 +312,12 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         OPENING_MODE,
         "a session opens at the point it was started with"
     );
+    // R402: and ONLY that session. The project's standing point is what every later session in
+    // this checkout opens on, and a seat steering one conversation must not move it. The project
+    // already has a row here - the session's own START wrote it - so the claim is exact: the seat's
+    // call leaves that row alone, mode and moment both. A move that recorded the project would
+    // rewrite it, and `set_at` is the moment of the write.
+    let before = ModeStore::load(&world.dir.path().join("sessions.db"));
     let moved = bridge
         .set_mode(&plain, "read-only")
         .expect("a point that needs nobody is applied");
@@ -317,6 +328,29 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         mode_reaches(&world.socket, &plain, "read-only"),
         "read-only",
         "the daemon's own row says the point moved: {moved}"
+    );
+    let rows = ModeStore::load(&world.dir.path().join("sessions.db"));
+    assert_eq!(
+        rows.session(&plain).map(|(m, _)| m.name.to_string()),
+        Some("read-only".to_string()),
+        "the session's own row is what a resume reads back: {moved}"
+    );
+    assert_eq!(
+        rows.for_project(&world.worktree).name,
+        before.for_project(&world.worktree).name,
+        "a seat moved ONE session and the project's standing point moved with it"
+    );
+    assert_eq!(
+        rows.project_set_at(&world.worktree),
+        before.project_set_at(&world.worktree),
+        "a seat moved ONE session and the project's row was rewritten: {:?} vs {:?}",
+        before.project_set_at(&world.worktree),
+        rows.project_set_at(&world.worktree)
+    );
+    assert_eq!(
+        moved["scope"],
+        json!("session"),
+        "the answer says which of the two the tool moved: {moved}"
     );
 
     // --- `allow-all` with nobody to ask refuses, and changes nothing -----------
@@ -463,5 +497,43 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
     assert_eq!(
         mode_reaches(&world.socket, &plain, "read-only"),
         "read-only"
+    );
+
+    // --- a head's `/mode` still records the project ---------------------------
+    // The other door, and the only one the operator types into: what it writes is what every
+    // later session in this checkout opens on. That is the difference between it and a seat's
+    // call, and it must survive the seat's call learning to move one session alone.
+    let (mut typing, _hello, reader) = HeadClient::attach(
+        &world.socket,
+        &plain,
+        0,
+        "tui",
+        "dead@lab2x1",
+        Caps::default(),
+    )
+    .expect("a person's head attaches to type `/mode`");
+    let (tx, _frames) = mpsc::channel();
+    std::thread::spawn(move || pump(reader, tx));
+    let before_head_write =
+        ModeStore::load(&world.dir.path().join("sessions.db")).project_set_at(&world.worktree);
+    typing
+        .set_mode(0, "writes-allowed", false)
+        .expect("the typed line goes out on this head's own socket");
+    assert_eq!(
+        mode_reaches(&world.socket, &plain, OPENING_MODE),
+        OPENING_MODE,
+        "the line typed in a head moved the session it was typed in"
+    );
+    let rows = ModeStore::load(&world.dir.path().join("sessions.db"));
+    assert!(
+        rows.project_set_at(&world.worktree) > before_head_write,
+        "a head's `/mode` stopped recording the project's standing point: {:?} after {:?}",
+        rows.project_set_at(&world.worktree),
+        before_head_write
+    );
+    assert_eq!(
+        rows.for_project(&world.worktree).name,
+        OPENING_MODE,
+        "and recorded the point that was typed, for the next session in this checkout"
     );
 }

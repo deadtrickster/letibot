@@ -1457,6 +1457,40 @@ fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
     }
 }
 
+/// A child owns its OWN approval point, so the ask a seat's `leticode_mode` makes is answered on
+/// the child's thread. It was not: the ask was left as its parent's machinery, no `ModeSettled`
+/// ever came, and the seat answered "nobody answered within 120 seconds" — the R402 report read
+/// that as a confirmation raised for a narrowing, which is the one move that asks nobody.
+/// A point a client claims CONSENT for stays its parent's: a child may not widen itself, and a
+/// consent claimed in another session's name is not this one's.
+#[test]
+fn a_child_answers_the_ask_for_its_own_approval_point() {
+    use letibot_sessionlog::CommandKind as K;
+    assert_eq!(
+        child_command(&K::ModeConfirm {
+            name: "read-only".into()
+        }),
+        ChildCommand::ModeAsk,
+        "the ask a seat makes for THIS child is answered on its own thread"
+    );
+    assert_eq!(
+        child_command(&K::Mode {
+            name: "read-only".into(),
+            consented: false,
+        }),
+        ChildCommand::ModeSet,
+        "a head typing `/mode read-only` on the child's own tab moves that child"
+    );
+    assert_eq!(
+        child_command(&K::Mode {
+            name: "allow-all".into(),
+            consented: true,
+        }),
+        ChildCommand::Leave("a door a child does not own"),
+        "a claimed consent is the parent's to apply, never the child's"
+    );
+}
+
 /// `/models` is a door a child DOES own: a child is a session with a model of its own, so the line
 /// the operator types while looking at it is about that conversation (or that child's own
 /// subagents) and nobody else's. Left as its parent's machinery, `/models` where the operator was

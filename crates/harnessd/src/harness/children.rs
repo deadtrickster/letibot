@@ -787,6 +787,19 @@ pub(crate) enum ChildCommand {
     /// conversation and has to be answered here; refused as a door it does not own, it was a verb the
     /// operator could not use where they were standing.
     Models,
+    /// A seat's `leticode_mode` asked for THIS child's own approval point. Answered on this thread,
+    /// because the point is this session's: leaving it was the R402 report - the command sat in the
+    /// child's queue, no `ModeSettled` ever came, and the seat answered "nobody answered within 120
+    /// seconds" about the one move that asks nobody at all.
+    ModeAsk,
+    /// The answer to a confirmation this child opened. The same door as [`ChildCommand::ModeAsk`]
+    /// on the other side of the card: a child that can be asked must be answerable, or the card it
+    /// put up can only be watched.
+    ModeConsent,
+    /// `/mode` typed in a head on this child's own conversation, with no consent claimed. The point
+    /// a child holds is its own the moment anybody sets it, and the parent's ceiling is enforced by
+    /// the move itself, not by refusing the door.
+    ModeSet,
 }
 
 pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind) -> ChildCommand {
@@ -833,8 +846,18 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind) -> ChildComm
         {
             ChildCommand::Models
         }
-        // The rest is a session's own machinery - a compaction, a re-seat, a mode, the operator's
-        // door - and a child inherits all of it from its parent rather than owning a copy.
+        // A child owns its OWN approval point, so the two halves of that door are answered here:
+        // the ask a seat makes (`leticode_mode`) and the answer a head gives it. A `Mode` with
+        // `consented: true` is NOT here and falls to the arm below: the invariant on
+        // `HarnessTaskRunner` is that a child may not widen itself, and a consent claimed in one
+        // session's name is that session's to apply - not this one's.
+        K::ModeConfirm { .. } => ChildCommand::ModeAsk,
+        K::ModeConsent { .. } => ChildCommand::ModeConsent,
+        K::Mode {
+            consented: false, ..
+        } => ChildCommand::ModeSet,
+        // The rest is a session's own machinery - a compaction, a re-seat, a claimed consent, the
+        // operator's door - and a child inherits all of it from its parent rather than owning a copy.
         _ => ChildCommand::Leave("a door a child does not own"),
     }
 }
@@ -853,9 +876,10 @@ pub(crate) fn child_leave_said(
         other => format!("a `{}` command", other.verb()),
     };
     format!(
-        "{what} was not run in {sub_id}: it is {why}. A subagent's compaction, mode, `!` line, \
-         slash commands and todo edits are its parent's — send it to the parent session, or ask \
-         this one in words."
+        "{what} was not run in {sub_id}: it is {why}. A subagent's compaction, `!` line, slash \
+         commands and todo edits are its parent's, and so is a consent claimed for a wider point \
+         — its OWN approval point it answers for, and answers here. Send this to the parent \
+         session, or ask this one in words."
     )
 }
 
@@ -1503,7 +1527,10 @@ pub(crate) fn serve_child_with(
         }
         // Anything else is activity, and the park clock starts over from it.
         park_at = park_after.map(|d| std::time::Instant::now() + d);
-        let (kind, identity, voice) = match work {
+        // `asking` is who sent it and which of their requests it answers: the mode door needs
+        // both, because a confirmation is correlated by the asking head's own request id and a
+        // refusal belongs to that head alone.
+        let (kind, identity, voice, asking) = match work {
             // The hub closed: the daemon is going away, or this session was reaped.
             OwnWork::Closed => return ChildExit::Closed,
             // A wake has no command behind it and needs none: its content is *something this session owns
@@ -1551,7 +1578,12 @@ pub(crate) fn serve_child_with(
             }
             OwnWork::Command(cmd) => {
                 let voice = Voice::of_command(&cmd);
-                (cmd.kind, cmd.identity, voice)
+                (
+                    cmd.kind,
+                    cmd.identity,
+                    voice,
+                    (cmd.head_id, cmd.client_request_id),
+                )
             }
         };
         match child_command(&kind) {
@@ -1687,6 +1719,77 @@ pub(crate) fn serve_child_with(
                 hub.warn(code, detail);
                 // A model switch is not a turn: the child's clock keeps its own anchor.
                 turns.rearm(sub, true);
+            }
+            // A seat's `leticode_mode` asked for THIS child's point. The two publications are the
+            // daemon's own for this door (`Sessions::execute`), so a head attached to a child reads
+            // the same frames it reads on a root: the card, the settle, and a refusal that names
+            // the request it refuses and goes to the head that asked for it.
+            ChildCommand::ModeAsk => {
+                let letibot_sessionlog::CommandKind::ModeConfirm { name } = &kind else {
+                    unreachable!("`child_command` asks a mode for ModeConfirm and nothing else");
+                };
+                let name = name.clone();
+                let (head, request_id) = asking;
+                if let Err(why) = sub.ask_mode_confirm(&name, &head, &identity, &request_id) {
+                    hub.push_frame_to(
+                        &head,
+                        letibot_sessionlog::protocol::ServerFrame::Rejected {
+                            client_request_id: request_id,
+                            reason: why.clone(),
+                            expected_seq: 0,
+                            actual_seq: hub.head_seq(),
+                        },
+                    );
+                    hub.warn("mode_confirm_refused", why);
+                }
+                // A card is not a turn; the answer arrives as its own command.
+                turns.rearm(sub, false);
+            }
+            // The other side of that card. A child that can be asked must be answerable, or the
+            // only thing a head could do with its confirmation is watch it.
+            ChildCommand::ModeConsent => {
+                let letibot_sessionlog::CommandKind::ModeConsent { req_id, yes } = &kind else {
+                    unreachable!(
+                        "`child_command` answers a consent for ModeConsent and nothing else"
+                    );
+                };
+                let (req_id, yes) = (req_id.clone(), *yes);
+                let (head, request_id) = asking;
+                if let Err(why) = sub.answer_mode_confirm(&req_id, yes, &head, &identity) {
+                    hub.push_frame_to(
+                        &head,
+                        letibot_sessionlog::protocol::ServerFrame::Rejected {
+                            client_request_id: request_id,
+                            reason: why.clone(),
+                            expected_seq: 0,
+                            actual_seq: hub.head_seq(),
+                        },
+                    );
+                    hub.warn("mode_consent_refused", why);
+                }
+                turns.rearm(sub, false);
+            }
+            // `/mode` typed in a head on this child's tab. The parent's ceiling is the move's own
+            // check (`within_parent`), and the refusal names it — which is the same answer the
+            // worker gives for this command taken mid-turn (`apply_queued_mode`).
+            ChildCommand::ModeSet => {
+                let letibot_sessionlog::CommandKind::Mode { name, consented } = &kind else {
+                    unreachable!("`child_command` sets a mode for Mode and nothing else");
+                };
+                let (name, consented) = (name.clone(), *consented);
+                match letibot_tools::mode::Mode::parse(&name) {
+                    Ok(mode) => match sub.move_mode(mode, consented) {
+                        Ok(said) => {
+                            hub.warn("mode_set", format!("{said}. {}", sub.config().mode.summary))
+                        }
+                        Err(why) => hub.warn(
+                            "mode_set_refused",
+                            format!("this session stays at `{}`: {why}", sub.config().mode.name),
+                        ),
+                    },
+                    Err(e) => hub.warn("mode_unknown", e),
+                };
+                turns.rearm(sub, false);
             }
             ChildCommand::Leave(why) => {
                 eprintln!(

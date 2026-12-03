@@ -182,7 +182,9 @@ pub struct Harness {
     /// because the claim is a LIFETIME and not a permission check: it is what a second process's open is
     /// refused by. `None` with no store, and for a session whose live copy is elsewhere.
     _writer: Option<crate::writer::Claim>,
-    /// The daemon's mode rows, written by [`Harness::move_mode`] and nothing else.
+    /// The daemon's mode rows, written by [`Harness::move_mode`] (a root's, which is the
+    /// project's too) and [`Harness::move_session_point`] (a seat's, which is the session's
+    /// alone) and nothing else.
     mode_store: std::sync::Arc<std::sync::RwLock<crate::modes::ModeStore>>,
     /// The worktree and branch this session's work must end up on, for a `task_start` child, and `None`
     /// for every other session. Read as a turn ends, so a dirty tree is told once and the turn goes on.
@@ -938,16 +940,53 @@ impl Harness {
     /// Every door that moves a point: check, move, then write. The session row is written after a
     /// move; the project row only for a root, so a point this session could not carry never
     /// becomes the project's. A write that fails leaves the move in force and says so.
+    ///
+    /// This is the door a PERSON's `/mode` goes through, and the project row is why that line is
+    /// the operator's to type: what it writes is the point every later session in this checkout
+    /// opens on. A seat's tool is [`Harness::move_session_point`].
     pub fn move_mode(
         &mut self,
         mode: letibot_tools::mode::Mode,
         consented: bool,
     ) -> Result<String, String> {
-        let mut said = self.set_mode_consented(mode, consented)?;
         let root = self.parent_point.is_none();
+        self.move_and_record(mode, consented, root)
+    }
+
+    /// THIS session's point, moved and recorded against this session ALONE — no project row.
+    ///
+    /// [`Harness::move_mode`] writes the project's row because a root's point IS the project's,
+    /// and the only way anybody moves it is by typing `/mode` where they are standing. A seat's
+    /// `leticode_mode` is not that act: one daemon holds a dozen package sessions in one tree, and
+    /// a seat steering one of them has not spoken for the checkout. R402 is exactly that — a seat
+    /// narrowed one session's point and the project's standing point moved with it, so every
+    /// session opened there afterwards inherited a choice nobody typed. The sentence this returns
+    /// says which of the two happened, because the tool has to say it back.
+    pub(crate) fn move_session_point(
+        &mut self,
+        mode: letibot_tools::mode::Mode,
+        consented: bool,
+    ) -> Result<String, String> {
+        let mut said = self.move_and_record(mode, consented, false)?;
+        said.push_str(
+            ". Only this session: the project's standing point is unchanged, and `/mode` in a \
+             head is what records it",
+        );
+        Ok(said)
+    }
+
+    /// The check, the move and the write, with the one thing the two doors above differ in: whether
+    /// the PROJECT's row is written as well as this session's.
+    fn move_and_record(
+        &mut self,
+        mode: letibot_tools::mode::Mode,
+        consented: bool,
+        record_project: bool,
+    ) -> Result<String, String> {
+        let mut said = self.set_mode_consented(mode, consented)?;
         if let Err(e) = crate::modes::record(
             &self.mode_store,
-            root.then_some(self.cfg.workspace.as_path()),
+            record_project.then_some(self.cfg.workspace.as_path()),
             &self.cfg.session_id,
             mode,
             consented,
@@ -961,7 +1000,7 @@ impl Harness {
                 ),
             );
         }
-        if root {
+        if record_project {
             said.push_str(&format!(
                 ". {} is at `{}` from every later session too",
                 self.cfg.workspace.display(),
@@ -1210,7 +1249,7 @@ impl Harness {
             // The same `mode_set` line the `/mode` path writes, because a point that moved
             // has to be legible afterwards on the session it moved in - and this one moved
             // without anybody typing it, which is precisely the case a reader would question.
-            let applied = match self.move_mode(mode, false) {
+            let applied = match self.move_session_point(mode, false) {
                 Ok(said) => {
                     self.warn_mode(
                         "mode_set",
@@ -1327,7 +1366,9 @@ impl Harness {
             return Ok(());
         }
         let mode = letibot_tools::mode::Mode::parse(&open.name)?;
-        match self.move_mode(mode, true) {
+        // The same door the ask came in: a person's YES answers the SEAT's question about THIS
+        // session, and does not record the project's standing point either.
+        match self.move_session_point(mode, true) {
             Ok(said) => {
                 let in_force = self.cfg.mode.name;
                 self.settle_mode_confirm(
