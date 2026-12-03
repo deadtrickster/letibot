@@ -2305,8 +2305,7 @@ pub fn list() -> Value {
         tool(
             "leticode_list",
             "The sessions this SEAT holds, with state, pending asks, placement and whether each is \
-             watched. A reconnect re-derives them from the store first, so this names what the seat \
-             can act on rather than only what this process has attached yet.",
+             watched; a reconnect re-derives them from the store first.",
             json!({ "type": "object", "properties": {} }),
         ),
         tool(

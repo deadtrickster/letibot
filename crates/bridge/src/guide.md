@@ -139,9 +139,9 @@ closes. The rows stay on disk, so `letibot --session <id>` or another head reope
 `leticode_collect` fetches that branch when a daemon stopped underneath the session, or died, so
 that no close ever ran. `leticode_archive` puts a session out of sight and lets go of it: nothing
 is deleted, and it comes back by being opened. `leticode_list` lists what this SEAT holds: a
-reconnect re-derives those from the store before it answers, so the list is what the seat can act
-on, and not everything the daemon has on disk either. `leticode_mode` moves the approval point, and
-`leticode_model` moves
+reconnect re-derives those from the store before it answers, so the list is what this process
+holds, not what the daemon has on disk, and what the seat can act on. `leticode_mode` moves the
+approval point, and `leticode_model` moves
 a running session to another model without restarting it: a switch that arrives mid-turn takes
 effect when the turn ends, never inside one, because the rest of a half-finished turn belongs to
 the model that started it.
