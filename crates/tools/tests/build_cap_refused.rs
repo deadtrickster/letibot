@@ -14,8 +14,9 @@ const APPARATUS: &str =
     "a cgroup v2 subtree this user may write, and a machine whose memory can be read";
 
 /// The cap is in force, the command is a build, and nothing starts: `NotRun`, the sentence, and an
-/// empty job list. The two controls in the same test are what make it a rule rather than a blanket
-/// refusal - a build that names its memory runs, and a command that is not a build runs.
+/// empty job list. The three controls in the same test are what make it a rule rather than a blanket
+/// refusal - the same build with `memory` named runs, a version check runs under the default, and a
+/// command that is not a build runs.
 #[test]
 fn a_build_under_the_built_in_cap_is_refused_and_nothing_is_spawned() {
     let Some(_) = letibot_tokencore::apparatus::applies(APPARATUS, cfg!(target_os = "linux"))
@@ -30,7 +31,7 @@ fn a_build_under_the_built_in_cap_is_refused_and_nothing_is_spawned() {
     };
     let host = h.processes.clone().expect("the fixture's host");
 
-    let refused = h.call("bash", &json!({"command": "make --version"}).to_string());
+    let refused = h.call("bash", &json!({"command": "make -j8"}).to_string());
     let ToolOutcome::NotRun { why } = &refused.outcome else {
         panic!(
             "a build under the built-in cap was not refused: {:?}\n{}",
@@ -53,10 +54,10 @@ fn a_build_under_the_built_in_cap_is_refused_and_nothing_is_spawned() {
         host.jobs()
     );
 
-    // A build that names its memory is not the same call: it runs.
+    // The same build with its memory named is not the same call: it runs.
     let ran = h.call(
         "bash",
-        &json!({"command": "make --version", "memory": "2G"}).to_string(),
+        &json!({"command": "make -j8", "memory": "2G"}).to_string(),
     );
     assert!(
         !matches!(ran.outcome, ToolOutcome::NotRun { .. }),
@@ -68,7 +69,15 @@ fn a_build_under_the_built_in_cap_is_refused_and_nothing_is_spawned() {
         "the control ran nothing, so the empty list above proves nothing"
     );
 
-    // And the class is one class: an ordinary command under the default is untouched.
+    // And the cheapest call a model makes is not a build: a version check runs under the default.
+    let version = h.call("bash", &json!({"command": "make --version"}).to_string());
+    assert!(
+        !matches!(version.outcome, ToolOutcome::NotRun { .. }),
+        "a version check was refused as a build: {}",
+        version.render()
+    );
+
+    // The class is one class: an ordinary command under the default is untouched.
     let plain = h.call("bash", &json!({"command": "true"}).to_string());
     assert!(
         !matches!(plain.outcome, ToolOutcome::NotRun { .. }),
