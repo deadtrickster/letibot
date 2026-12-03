@@ -19,6 +19,7 @@
 //! cache_key = true
 //! client_gate = true              # send our User-Agent; a 403 is explained as the client gate
 //! thinking_locked = ["3.1"]       # models that refuse `thinking: disabled`, by substring
+//! thinking_off = "none"           # none | object | chat_template_kwargs.<key>
 //! ```
 //!
 //! A door is a `&'static Preset`, as the clients take it. One built from config is interned: the
@@ -30,7 +31,8 @@ use std::sync::Mutex;
 
 use crate::effort::Effort;
 use crate::presets::{
-    ALL, Compat, EffortField, Origin, Preset, Protocol, ReasoningEcho, ToolSchema,
+    ALL, Compat, DEFAULT_THINKING_OFF_KWARG, EffortField, Origin, Preset, Protocol, ReasoningEcho,
+    ThinkingOff, ToolSchema,
 };
 
 /// Every key a `[provider.<name>]` entry may set.
@@ -58,6 +60,7 @@ const KEYS: &[&str] = &[
     "cache_key",
     "client_gate",
     "thinking_locked",
+    "thinking_off",
     "tail_share",
 ];
 
@@ -315,6 +318,8 @@ struct Spec {
     compat: Compat,
     max_tokens_field: String,
     thinking_locked: Vec<String>,
+    /// [`ThinkingOff`] in the file's own words: `none`, `object`, or `chat_template_kwargs.<key>`.
+    thinking_off: String,
 }
 
 impl Spec {
@@ -344,7 +349,33 @@ impl Spec {
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+            thinking_off: thinking_off_word(p.compat.thinking_off),
         }
+    }
+}
+
+/// [`ThinkingOff`] in the spelling a `[provider.NAME]` entry says it with, so what a preset carries
+/// and what a file says are one string and a re-read is the same door.
+fn thinking_off_word(t: ThinkingOff) -> String {
+    match t {
+        ThinkingOff::Object => "object".to_string(),
+        ThinkingOff::TemplateKwarg(key) => format!("chat_template_kwargs.{key}"),
+        ThinkingOff::Nothing => "none".to_string(),
+    }
+}
+
+/// The same word, checked: a value this build does not know refuses the entry rather than quietly
+/// leaving the door thinking.
+fn checked_thinking_off(v: &str) -> Result<String, String> {
+    let v = v.trim();
+    match v {
+        "none" | "object" => Ok(v.to_string()),
+        _ => match v.strip_prefix("chat_template_kwargs.") {
+            Some(key) if !key.is_empty() => Ok(v.to_string()),
+            _ => Err(format!(
+                "`{v}` is not none, object or chat_template_kwargs.<key>"
+            )),
+        },
     }
 }
 
@@ -404,6 +435,7 @@ fn build(
         compat: Compat::PLAIN,
         max_tokens_field: Compat::PLAIN.max_tokens_field.into(),
         thinking_locked: Vec::new(),
+        thinking_off: thinking_off_word(Compat::PLAIN.thinking_off),
     });
     // An env door stays marked by its variable, whatever the file adds.
     if !matches!(s.origin, Origin::Env(_)) {
@@ -617,6 +649,25 @@ fn quirks(
     if let Some(l) = kv.get("thinking_locked") {
         s.thinking_locked = crate::keys::word_list(l);
     }
+    match kv.get("thinking_off") {
+        Some(t) => {
+            s.thinking_off = checked_thinking_off(t).map_err(|why| at("thinking_off", why))?
+        }
+        // An entry that names the field thinking is switched ON by is an entry saying that the same
+        // field takes `disabled` - that is what it got before this key existed, and one that says
+        // only `thinking` keeps working.
+        None if kv.contains_key("thinking") && s.thinking_off == "none" => {
+            s.thinking_off = "object".to_string();
+        }
+        // A door the operator hosts, with no vendor field, is a server rendering the model's own
+        // template: the switch it reads is the template's kwarg, and `enable_thinking` is the one a
+        // Qwen-family template acts on. A door that says `thinking_off = "none"`, or is metered,
+        // keeps saying nothing.
+        None if hosting_self(kv) && s.thinking_field.is_none() && s.thinking_off == "none" => {
+            s.thinking_off = format!("chat_template_kwargs.{DEFAULT_THINKING_OFF_KWARG}");
+        }
+        None => {}
+    }
     Ok(())
 }
 
@@ -651,6 +702,7 @@ fn env_doors(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, Result<Spec, 
                 compat: Compat::PLAIN,
                 max_tokens_field: Compat::PLAIN.max_tokens_field.into(),
                 thinking_locked: Vec::new(),
+                thinking_off: thinking_off_word(Compat::PLAIN.thinking_off),
             }),
         ));
     }
@@ -684,6 +736,7 @@ fn env_doors(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, Result<Spec, 
             compat: Compat::PLAIN,
             max_tokens_field: Compat::PLAIN.max_tokens_field.into(),
             thinking_locked: Vec::new(),
+            thinking_off: thinking_off_word(Compat::PLAIN.thinking_off),
         });
         out.push(("env-openai".to_string(), spec));
     }
@@ -744,6 +797,13 @@ fn intern(spec: Spec) -> &'static Preset {
         compat: Compat {
             max_tokens_field: leak(&spec.max_tokens_field),
             thinking_locked: list(&spec.thinking_locked),
+            thinking_off: match spec.thinking_off.as_str() {
+                "object" => ThinkingOff::Object,
+                "none" => ThinkingOff::Nothing,
+                word => ThinkingOff::TemplateKwarg(leak(
+                    word.strip_prefix("chat_template_kwargs.").unwrap_or(word),
+                )),
+            },
             ..spec.compat
         },
     }));

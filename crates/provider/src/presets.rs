@@ -105,6 +105,29 @@ pub enum ReasoningEcho {
     Never,
 }
 
+/// How a chat-completions door is told not to think for one request. Each door reads its own
+/// spelling, and one word for every door is how a summary turn kept thinking on the server that
+/// ignores the vendor's object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThinkingOff {
+    /// The vendor's own object on [`Preset::thinking_field`]: `{"type": "disabled"}`. DeepSeek,
+    /// GLM and Kimi answer `thinking: {"type": "disabled"}` and read nothing else. A door with no
+    /// `thinking_field` sends nothing, which is what `grok`'s compat says and means.
+    Object,
+    /// A chat-template kwarg, sent as `{"chat_template_kwargs": {"<key>": false}}`. That is the
+    /// switch a server rendering the model's own jinja template reads: llama.cpp merges the body's
+    /// `chat_template_kwargs` into the template's own (`tools/server/server-common.cpp:1325-1338`)
+    /// and reads `enable_thinking` out of them.
+    TemplateKwarg(&'static str),
+    /// No word this tree can say turns this door's thinking off: nothing is sent, and a turn that
+    /// must not think has to buy its reasoning out of the same output budget.
+    Nothing,
+}
+
+/// The template kwarg a `hosting = "self"` chat-completions door is asked not to think with when it
+/// declares no switch of its own: llama.cpp and the Qwen-family templates it renders read it.
+pub const DEFAULT_THINKING_OFF_KWARG: &str = "enable_thinking";
+
 /// How tool schemas are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSchema {
@@ -132,6 +155,8 @@ pub struct Compat {
     pub client_gate: bool,
     /// Models (by substring of the id) that refuse `thinking: disabled`: the field is left out.
     pub thinking_locked: &'static [&'static str],
+    /// How this door is told not to think, when it can be. See [`ThinkingOff`].
+    pub thinking_off: ThinkingOff,
     /// This door carries a document and a picture in one request. Z.ai documents the opposite for
     /// GLM - file parts are not mixed with image/video parts - so a GLM door sets this false and a
     /// request holding a picture sends its PDF as text.
@@ -148,6 +173,7 @@ impl Compat {
         cache_key: None,
         client_gate: false,
         thinking_locked: &[],
+        thinking_off: ThinkingOff::Nothing,
         pdf_beside_images: true,
     };
 
@@ -159,6 +185,14 @@ impl Compat {
 
 const JSON_COMPAT: Compat = Compat {
     json_object: true,
+    thinking_off: ThinkingOff::Object,
+    ..Compat::PLAIN
+};
+
+/// A vendor that takes a JSON object and has no thinking switch at all: `grok` reads neither
+/// `thinking` nor a template kwarg.
+const JSON_ONLY_COMPAT: Compat = Compat {
+    json_object: true,
     ..Compat::PLAIN
 };
 
@@ -168,6 +202,7 @@ const JSON_COMPAT: Compat = Compat {
 const GLM_COMPAT: Compat = Compat {
     json_object: true,
     pdf_beside_images: false,
+    thinking_off: ThinkingOff::Object,
     ..Compat::PLAIN
 };
 
@@ -184,6 +219,7 @@ const KIMI_COMPAT: Compat = Compat {
 const KIMI_GATE: Compat = Compat {
     client_gate: true,
     thinking_locked: &["3.1"],
+    thinking_off: ThinkingOff::Object,
     ..Compat::PLAIN
 };
 
@@ -323,7 +359,7 @@ pub const GROK: Preset = Preset {
     origin: Origin::BuiltIn,
     window: None,
     usage_url: None,
-    compat: JSON_COMPAT,
+    compat: JSON_ONLY_COMPAT,
     budget: crate::budget::Budget::NONE,
 };
 
@@ -613,11 +649,6 @@ impl Preset {
             .collect()
     }
 
-    /// The field that switches thinking on and off for one request.
-    pub fn thinking_off_field(&self) -> Option<&'static str> {
-        self.thinking_field
-    }
-
     /// Whether this door takes `response_format: {"type": "json_object"}`.
     pub fn json_object(&self) -> bool {
         self.protocol == Protocol::ChatCompletions && self.compat.json_object
@@ -805,6 +836,34 @@ mod tests {
             Preset::parse("kimi-code-global").unwrap().name,
             "kimi-code-global"
         );
+    }
+
+    /// Every chat-completions door says how it is told not to think, because the summary turn is one
+    /// turn that must not: one word for every door is how a fold kept thinking on the server that
+    /// ignores the vendor's object.
+    #[test]
+    fn every_chat_door_declares_the_word_that_turns_its_thinking_off() {
+        for p in ALL {
+            if p.protocol != Protocol::ChatCompletions {
+                continue;
+            }
+            match p.compat.thinking_off {
+                ThinkingOff::Object => assert_eq!(
+                    p.thinking_field,
+                    Some("thinking"),
+                    "{}: `disabled` goes on the field thinking is switched ON by",
+                    p.name
+                ),
+                ThinkingOff::TemplateKwarg(key) => {
+                    assert!(!key.is_empty(), "{}: an empty kwarg", p.name)
+                }
+                ThinkingOff::Nothing => {}
+            }
+        }
+        // The vendor doors that read the object, and the one that reads nothing.
+        assert_eq!(DEEPSEEK.compat.thinking_off, ThinkingOff::Object);
+        assert_eq!(GLM.compat.thinking_off, ThinkingOff::Object);
+        assert_eq!(GROK.compat.thinking_off, ThinkingOff::Nothing);
     }
 
     /// A vendor's own door comes before its Messages door: the first door of a shared catalogue

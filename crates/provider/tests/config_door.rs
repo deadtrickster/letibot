@@ -331,3 +331,98 @@ fn a_kimi_door_from_config_alone_names_itself_explains_a_403_and_keeps_k3_1_thin
     };
     assert!(!body.contains("User-Agent"), "{body}");
 }
+
+/// The summary turn is the one turn that must not think, and every door reads its own word for that.
+/// One word for every door is how a fold kept thinking on a server that ignores the vendor's
+/// object: this is the body a summary turn sends on each door kind.
+#[test]
+fn a_summary_turn_is_told_not_to_think_in_the_word_its_own_door_reads() {
+    let items = vec![TranscriptItem::User {
+        speaker: Default::default(),
+        parts: vec![UserPart::Text {
+            text: "the whole conversation".into(),
+        }],
+    }];
+    // What a summary turn sends: reasoning off, and the one cap the record and the thinking share.
+    let summary = TurnRequest {
+        thinking: Some(false),
+        max_output_tokens: Some(20_000),
+        ..req(&[], &items)
+    };
+    let empty = providers_toml("summary-empty", "");
+    let body = |name: &str, file: &std::path::Path, model: Option<&str>| {
+        let door = letibot_provider::registry::lookup(name, Some(file)).unwrap();
+        let creds = letibot_provider::keys::resolve(door, Some("sk-test"), Some(file)).unwrap();
+        OpenAiProvider::new(door, model, creds)
+            // What `build_provider` sets from the file: the one fact that is not in the preset.
+            .with_self_hosted(letibot_provider::registry::self_hosted(name, Some(file)))
+            .body(&summary)
+            .unwrap()
+    };
+
+    // A vendor door: the object its own API reads, and no template kwargs anywhere near it.
+    let vendor = body("deepseek", &empty, None);
+    assert_eq!(vendor["thinking"], serde_json::json!({"type": "disabled"}));
+    assert!(vendor.get("chat_template_kwargs").is_none(), "{vendor}");
+    assert_eq!(vendor["max_tokens"], 20_000, "the very cap it was given");
+    let on = TurnRequest {
+        thinking: Some(true),
+        ..req(&[], &items)
+    };
+    let door = letibot_provider::registry::lookup("deepseek", Some(&empty)).unwrap();
+    let creds = letibot_provider::keys::resolve(door, Some("sk-test"), Some(&empty)).unwrap();
+    assert_eq!(
+        OpenAiProvider::new(door, None, creds).body(&on).unwrap()["thinking"],
+        serde_json::json!({"type": "enabled"}),
+        "and a turn that thinks still asks for it"
+    );
+
+    // A door the operator hosts, with no vendor field: a server rendering the model's own template,
+    // so the template's kwarg is the switch it reads. This is the darwin door's shape.
+    let llama = providers_toml(
+        "summary-llama",
+        "[provider.darwin]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"darwin-180b\"\n\
+         key = \"none\"\nhosting = \"self\"\nwindow = 262144\n",
+    );
+    let darwin = body("darwin", &llama, None);
+    assert_eq!(
+        darwin["chat_template_kwargs"],
+        serde_json::json!({"enable_thinking": false}),
+        "{darwin}"
+    );
+    assert!(darwin.get("thinking").is_none(), "{darwin}");
+
+    // The same door naming the kwarg its own template reads.
+    let other = providers_toml(
+        "summary-other-kwarg",
+        "[provider.darwin]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"darwin-180b\"\n\
+         key = \"none\"\nhosting = \"self\"\n\
+         thinking_off = \"chat_template_kwargs.thinking_mode\"\n",
+    );
+    assert_eq!(
+        body("darwin", &other, None)["chat_template_kwargs"],
+        serde_json::json!({"thinking_mode": false}),
+        "the door's own word, not this build's"
+    );
+
+    // A door with no switch says nothing at all, wherever it is.
+    let plain = providers_toml(
+        "summary-plain",
+        "[provider.proxy]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"m\"\nkey = \"k\"\n",
+    );
+    let metered = body("proxy", &plain, None);
+    assert!(metered.get("chat_template_kwargs").is_none(), "{metered}");
+    assert!(metered.get("thinking").is_none(), "{metered}");
+    let off = providers_toml(
+        "summary-no-switch",
+        "[provider.darwin]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"darwin-180b\"\n\
+         key = \"none\"\nhosting = \"self\"\nthinking_off = \"none\"\n",
+    );
+    let silent = body("darwin", &off, None);
+    assert!(silent.get("chat_template_kwargs").is_none(), "{silent}");
+    assert!(silent.get("thinking").is_none(), "{silent}");
+}

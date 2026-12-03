@@ -11,7 +11,7 @@ use letibot_transcript::ToolCall;
 use serde_json::{Value, json};
 
 use crate::keys::Credentials;
-use crate::presets::Preset;
+use crate::presets::{Preset, ThinkingOff};
 
 /// How long a provider may take to send its first byte: SSE headers go out with the first chunk,
 /// so a provider that says nothing at all is caught here and not at the answer's budget.
@@ -405,11 +405,26 @@ impl OpenAiProvider {
             && thinking
         {
             body[field] = json!({"type": "enabled"});
-        } else if let Some(field) = self.preset.thinking_off_field()
-            && asked == Some(false)
-            && self.preset.compat.may_switch_thinking_off(&self.model)
-        {
-            body[field] = json!({"type": "disabled"});
+        } else if asked == Some(false) && self.preset.compat.may_switch_thinking_off(&self.model) {
+            match self.preset.compat.thinking_off {
+                ThinkingOff::Object => {
+                    if let Some(field) = self.preset.thinking_field {
+                        body[field] = json!({"type": "disabled"});
+                    }
+                }
+                // Merged, never replaced: a request may already carry template kwargs from the
+                // operator's sampling, and a second key must not throw the first away.
+                ThinkingOff::TemplateKwarg(key) => {
+                    let mut kwargs = body
+                        .get("chat_template_kwargs")
+                        .filter(|v| v.is_object())
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    kwargs[key] = json!(false);
+                    body["chat_template_kwargs"] = kwargs;
+                }
+                ThinkingOff::Nothing => {}
+            }
         }
         if req.json && self.preset.json_object() {
             body["response_format"] = json!({"type": "json_object"});
