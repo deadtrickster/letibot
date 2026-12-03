@@ -7,8 +7,9 @@ use letibot_transcript::{Speaker, TranscriptItem};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    COMPACTION_PREFILL_SINCE, FOLD_PROMPT_SIZE_SINCE, OPERATOR_SHELL_STARTED_SINCE,
-    QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    COMPACTION_PREFILL_SINCE, FOLD_PROMPT_SIZE_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
+    OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE,
+    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -27,6 +28,13 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: OPERATOR_SHELL_INTERRUPT_SINCE,
+        what: "`ClientFrame::InterruptShell`: a head's Esc on the operator's own `!` run. Sent only to a \
+               daemon at or past it, since a daemon below fails the frame and ends the connection, so \
+               there is nothing to translate for an older head",
+        translated: true,
+    },
     Since {
         version: FOLD_PROMPT_SIZE_SINCE,
         what: "`SessionEvent::CompactionProgress`'s `model_prompt`: the fold's prompt in the MODEL's \

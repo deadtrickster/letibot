@@ -23,6 +23,7 @@ const CLIENT: &[(&str, u32)] = &[
     ("fetch_rows", 0),
     ("github", 0),
     ("interrupt", 0),
+    ("interrupt_shell", OPERATOR_SHELL_INTERRUPT_SINCE),
     ("list_jobs", 0),
     ("list_merge_queue", 0),
     ("list_notes", 0),

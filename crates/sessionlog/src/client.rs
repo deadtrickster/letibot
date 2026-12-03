@@ -808,6 +808,18 @@ impl HeadClient {
         Ok(())
     }
 
+    /// Stop the operator's own `!` run: Esc at a head, while the run is in flight. `job` is the
+    /// handle `OperatorShellStarted` named, so an Esc aimed at a run that has ended cannot stop the
+    /// next one; empty names whatever is in flight. Only to a daemon at
+    /// [`OPERATOR_SHELL_INTERRUPT_SINCE`](crate::protocol::OPERATOR_SHELL_INTERRUPT_SINCE) or past:
+    /// below it the frame ends the connection.
+    pub fn interrupt_shell(&mut self, job: &str) -> Result<(), ClientError> {
+        self.writer.write(&ClientFrame::InterruptShell {
+            job: job.to_string(),
+        })?;
+        Ok(())
+    }
+
     /// The helper's one frame: a program wants a secret, and here is everything the card shows.
     /// The answer arrives on the reader as [`ServerFrame::Secret`]. `session` is empty on a
     /// connection seated in a session, and named only on the askpass-only socket.

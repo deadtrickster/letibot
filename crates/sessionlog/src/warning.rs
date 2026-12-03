@@ -476,6 +476,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A promote routed, not answered here: the operator's Ctrl+O arrived while their own
     // run is in flight, so the worker leaves the flag for that run's wait loop to take.
     ("promote_in_flight", Class::Routine, Action::Nothing),
+    // The operator's Esc reached a daemon whose run had already ended: their own act, a no-op.
+    ("nothing_to_interrupt", Class::Routine, Action::Nothing),
     // A parent's message to a subagent that had already finished: the runner refuses these
     // by name, so this is the race it cannot close. Nothing went wrong - the parent's next
     // `task_result` reads a finished child and says so.
@@ -1952,14 +1954,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_113_routine_16_refused_and_127_failures() {
+    fn the_table_is_114_routine_16_refused_and_127_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 256, "the table's size");
-        // 113: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 113, "the limits are routine");
+        assert_eq!(TABLE.len(), 257, "the table's size");
+        // 114: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 114, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 127, and 113 + 16 + 127 is the 256 above: every row sits in exactly one register.
+        // 127, and 114 + 16 + 127 is the 257 above: every row sits in exactly one register.
         // `providers_file_refused` is the newest: a `providers.toml` that will not parse keeps the
         // model list on the rows it had, and the person is the one who fixes the file.
         assert_eq!(count(Class::Failure), 127);

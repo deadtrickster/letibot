@@ -901,6 +901,10 @@ pub struct Hub {
     /// whoever asked. `None` when no request is pending. Shared with the exec backend so the
     /// `bash` tool's wait loop honours it while the worker is blocked inside that wait.
     promote: Arc<Mutex<Option<String>>>,
+    /// A head asked for the operator's own `!` run to stop, and this is the job it named. Shared
+    /// with the exec backend like `promote`: the run's own `bash` wait loop takes it, and owes the
+    /// grace and the SIGKILL after the interrupt character has gone down the run's terminal.
+    run_interrupt: Arc<Mutex<Option<String>>>,
     /// What this session is waiting on, as it was last published - see [`Hub::set_activity`].
     /// Outside [`Inner`] on purpose: the compare-and-publish must not run under the lock every
     /// head's fan-out takes.
@@ -966,6 +970,7 @@ impl Hub {
             peers: Mutex::new(None),
             owner: std::sync::atomic::AtomicU8::new(0),
             promote: Arc::new(Mutex::new(None)),
+            run_interrupt: Arc::new(Mutex::new(None)),
             activity: Mutex::new(crate::activity::Activity::Quiet),
             activity_source: Mutex::new(None),
             footprint_source: Mutex::new(None),
@@ -1161,6 +1166,20 @@ impl Hub {
     /// The shared channel, for the daemon to hand to the exec backend.
     pub fn promote_channel(&self) -> Arc<Mutex<Option<String>>> {
         self.promote.clone()
+    }
+
+    /// A head asked for the operator's own `!` run `job` to stop ([`ClientFrame::InterruptShell`]).
+    /// Recorded before the interrupt character is written, so a run that ends on that character
+    /// finds the request already there when its wait loop wakes. Taken by the run's own `bash` wait
+    /// loop through the backend, which owes the grace and the SIGKILL and the row that says how the
+    /// run ended.
+    pub fn request_run_interrupt(&self, job: &str) {
+        *self.run_interrupt.lock().unwrap_or_else(|e| e.into_inner()) = Some(job.to_string());
+    }
+
+    /// The shared channel, for the daemon to hand to the exec backend.
+    pub fn run_interrupt_channel(&self) -> Arc<Mutex<Option<String>>> {
+        self.run_interrupt.clone()
     }
 
     /// Register this hub with a cross-session wake, so a worker serving several sessions blocks
@@ -1390,6 +1409,25 @@ impl Hub {
                 by: by.to_string(),
             });
         }
+    }
+
+    /// Every password card raised for the operator's command `command` ([`SecretWant::command`] is
+    /// the `!` line's own text) is settled with nothing given. For a run the operator is stopping:
+    /// its asker is about to die with it, and a card left up would take a password from the person
+    /// for a program that is gone. Settled through [`Hub::abandon_secret`] and not answered, so the
+    /// card's `by` says what happened rather than *declined*. How many cards.
+    pub fn settle_secrets_of(&self, command: &str, by: &str) -> usize {
+        let cards: Vec<String> = self
+            .lock()
+            .secrets
+            .iter()
+            .filter(|(_, s)| s.want.command == command)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for card in &cards {
+            self.abandon_secret(card, by);
+        }
+        cards.len()
     }
 
     /// Who can answer an open decision in this session, in the sink's own words.

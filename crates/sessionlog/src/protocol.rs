@@ -12,7 +12,7 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 85;
+pub const PROTOCOL_VERSION: u32 = 86;
 
 /// The first version whose heads read [`crate::SessionEvent::TurnEnded`]. An older head is sent
 /// none, and gets the prompt's end as a `TurnFinished` with `ends_turn` instead.
@@ -63,6 +63,13 @@ pub const OPERATOR_SHELL_STARTED_SINCE: u32 = 84;
 /// a bare `tok` on that figure is the other unit's name and 3x the size on a door with another
 /// tokenizer.
 pub const FOLD_PROMPT_SIZE_SINCE: u32 = 85;
+
+/// The first version whose daemons read [`ClientFrame::InterruptShell`]: a head's Esc on the
+/// operator's own `!` run, which the daemon answers with the interrupt character on the run's
+/// terminal and SIGINT to its processes. A daemon below it fails the frame and ends the
+/// connection, so a head sends it only to a daemon at or past this number; below, `/job kill`
+/// is the way.
+pub const OPERATOR_SHELL_INTERRUPT_SINCE: u32 = 86;
 
 /// The names an operator may run through the head-run door: read-only and bounded, which admits
 /// `web_fetch` and not a tool that writes.
@@ -1256,6 +1263,16 @@ pub enum ClientFrame {
     SendLine {
         /// The line to write, verbatim. Empty is a bare Enter.
         line: String,
+    },
+    /// Stop the operator's own `!` run: what Esc at a head is while the run is in flight. Off the
+    /// queue like `SendLine`, since the run's own thread is the one that has to see it. The
+    /// daemon puts the interrupt character down the run's terminal and SIGINTs what is in its
+    /// cgroup, then SIGKILLs what is left after a grace; the run's rows say how it ended. A `job`
+    /// that is not the run in flight is refused by name on the hub (`nothing_to_interrupt`).
+    InterruptShell {
+        /// The job [`crate::SessionEvent::OperatorShellStarted`] named, so an Esc aimed at a run
+        /// that has ended cannot stop the next one. Empty names whatever is in flight.
+        job: String,
     },
     /// End the pane: the daemon ends its scope, which kills the program and everything it started.
     /// Not the way out, which is a detach: this is the kill.

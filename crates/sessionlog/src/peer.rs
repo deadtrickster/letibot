@@ -68,6 +68,7 @@ pub fn door(frame: &ClientFrame) -> Option<&'static str> {
         ClientFrame::Stop { .. } => "stopping the daemon",
         ClientFrame::CloseSession { .. } => "closing the session",
         ClientFrame::Interrupt { .. } => "interrupting the running turn",
+        ClientFrame::InterruptShell { .. } => "stopping a ! run",
         ClientFrame::Promote { .. } => "promoting a run to the background",
         ClientFrame::CompactSession { .. } => "/compact",
         ClientFrame::ReseatSession { .. } => "a re-seat",

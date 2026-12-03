@@ -1375,6 +1375,32 @@ pub fn serve_conn_on(
                     },
                 }
             }
+            // Esc at a head, on the operator's own `!` run. Off the queue like the two above: the
+            // thread that would drain it is never the one holding the run, and the run's own thread
+            // takes the request through the hub's channel. The daemon's answer is the run's rows.
+            Ok(ClientFrame::InterruptShell { job }) => {
+                let session = seat.hub.session_id().to_string();
+                match registry.prompt(&session) {
+                    None => {
+                        seat.hub.warn(
+                            "nothing_to_interrupt",
+                            format!(
+                                "{identity}: this daemon holds no command of yours, so there was \
+                                 nothing to stop"
+                            ),
+                        );
+                    }
+                    Some(driver) => match driver.interrupt(&job) {
+                        // Said on the log, not as a row: what ends the run is its own rows, and a
+                        // head that asked draws the run `interrupting` until they land.
+                        Ok(said) => eprintln!("  {session} · {identity}: {said}"),
+                        Err(why) => {
+                            seat.hub
+                                .warn("nothing_to_interrupt", format!("{identity}: {why}"));
+                        }
+                    },
+                }
+            }
             Ok(ClientFrame::ListSessions) => {
                 let f = ServerFrame::Sessions {
                     sessions: registry.list(),

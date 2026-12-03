@@ -983,6 +983,16 @@ pub trait PromptDriver: Send + Sync {
     fn in_flight(&self) -> Option<(String, String)> {
         None
     }
+
+    /// The operator asked for their own run in flight to stop ([`crate::protocol::ClientFrame::InterruptShell`]):
+    /// `job` is the handle it was announced under, or empty for whatever is in flight. The driver
+    /// records the request where the run's own wait loop takes it and puts the interrupt character
+    /// down the run's terminal; the loop owes the SIGINT, the grace and the SIGKILL, and the run's
+    /// rows say how it ended. A sentence for the log on `Ok`, why nothing was signalled on `Err`.
+    fn interrupt(&self, job: &str) -> Result<String, String> {
+        let _ = job;
+        Err("this seat's runs are not held here, so a head cannot stop them".into())
+    }
 }
 
 /// What a session must do when this daemon is asked to stop. A boxed closure rather than a trait,

@@ -277,6 +277,8 @@ pub fn client_frames() -> Vec<String> {
             expected_seq: 12,
             reason: "operator".into(),
         },
+        // And the one the run above is stopped by: Esc at a head, naming the job it was announced under.
+        ClientFrame::InterruptShell { job: "j7".into() },
         ClientFrame::Detach,
     ];
     frames
