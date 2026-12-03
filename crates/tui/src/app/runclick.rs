@@ -423,7 +423,13 @@ impl App {
             else {
                 continue;
             };
-            if !self.fold_summary_run(s0, e0) {
+            // The note opens the run its summary heads, even when the fold's carried tail adds hidden
+            // rows of its own to it (a tool result, a thought): a mid-turn fold carries exactly that,
+            // and the note was then no door at all.
+            let first_hidden = (s0..e0).find(|r| {
+                crate::ui::transcript::markers::row_hidden(&self.items, self.visibility, *r)
+            });
+            if first_hidden != Some(*at) {
                 continue;
             }
             let run = self.items[s0].item_id.clone();

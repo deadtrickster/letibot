@@ -8084,3 +8084,66 @@ fn a_streaming_row_never_rewrites_an_earlier_row() {
         }
     }
 }
+
+/// The operator's mid-turn fold: the fold lands while a turn is still working, so live work sits
+/// under the carried rows. The note is still the door to the summary it stands for.
+#[test]
+fn the_compaction_note_stays_a_door_while_a_turn_works_under_it() {
+    let mut a = a_fold();
+    let seq = a.seq;
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        letibot_sessionlog::testing::turn_started("t2"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        seq + 2,
+        letibot_sessionlog::testing::proposed_on("t2", "c9", "read", "/etc/hosts"),
+    )));
+    let screen = a.screen(100, 120);
+    let (x, y) = on_screen(&screen, "compacted here");
+    a.hover_at(x + 1, y);
+    assert_eq!(
+        a.pointer_hand,
+        Some(true),
+        "the note is no door while a turn works:\n{}",
+        screen.join("\n")
+    );
+}
+
+/// A mid-turn fold carries a tail that begins with hidden rows - the tool result the turn was on.
+/// The note heads that run with them, and it is still the door that opens it.
+#[test]
+fn the_compaction_note_is_a_door_when_the_carried_tail_starts_hidden() {
+    let mut a = a_fold();
+    let seam = a
+        .items
+        .iter()
+        .position(|it| it.item_id == "s#t1.0")
+        .expect("the summary row");
+    // A hidden row right under the summary: the carried tail's first row is a tool result.
+    let mut hidden = a.items[seam].clone();
+    hidden.item_id = "s#t1.tool".into();
+    hidden.kind = "tool_result".into();
+    hidden.item = Some(TranscriptItem::ToolResult {
+        call_id: "c".into(),
+        name: "read".into(),
+        outcome: letibot_transcript::ToolOutcome::Ok,
+        payload: "done".into(),
+        edits: Vec::new(),
+        origin: None,
+        media: None,
+        ran_ms: None,
+        decision: None,
+    });
+    a.items.insert(seam + 1, hidden);
+    a.invalidate_history_from(0);
+    let screen = a.screen(100, 120);
+    let (x, y) = on_screen(&screen, "compacted here");
+    a.hover_at(x + 1, y);
+    assert_eq!(
+        a.pointer_hand,
+        Some(true),
+        "the note is no door when the carried tail starts hidden:\n{}",
+        screen.join("\n")
+    );
+}
