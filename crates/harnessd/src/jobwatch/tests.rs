@@ -1511,6 +1511,7 @@ fn a_settlement_from_a_grandchild_skips_a_parent_that_has_stopped() {
         recorder: None,
         sweeps: Arc::clone(&c2_watch.sweeps),
         killed: Arc::clone(&c2_watch.killed),
+        held: None,
     };
     queue.push(settled("j-pushed", false));
     let up: Vec<String> = root_watch
@@ -1793,6 +1794,7 @@ fn a_jobs_spawn_snapshot_is_read_at_its_settlement() {
         recorder: None,
         sweeps: Arc::clone(&watch.sweeps),
         killed: Arc::clone(&watch.killed),
+        held: None,
     };
     let found = queue.changes_of("j1").expect("the change the job made");
     assert_eq!(found.changed, vec!["a.txt".to_string()]);
@@ -1856,4 +1858,33 @@ fn a_job_killed_with_its_substrate_settles_as_the_kill_and_not_its_exit() {
         "the sentence: {done:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A subagent that answers mid-round is held from the moment it is queued: the operator saw
+/// `Responding` for a minute of prefill before `held: 1 subagent`, because only the round
+/// boundary's sort said it.
+#[test]
+fn a_result_queued_mid_round_is_said_held_at_once() {
+    let hub = Hub::new("s-held");
+    let w = JobWatchers::watching_tasks(&hub, None);
+    w.settle_here(JobCompletion {
+        arrived: std::time::SystemTime::UNIX_EPOCH,
+        later: false,
+        kind: BackgroundKind::Subagent,
+        owner: "s-held".into(),
+        job: "s-held-sub-1".into(),
+        command: String::new(),
+        slug: None,
+        state: "done".into(),
+        produced: 0,
+        elapsed_ms: 0,
+        detail: "loaded".into(),
+        memory: None,
+    });
+    let said = hub.retained().iter().rev().find_map(|e| match &e.event {
+        SessionEvent::HeldResults { subagents, .. } => Some(*subagents),
+        _ => None,
+    });
+    assert_eq!(said, Some(1), "the queued result was not said held");
+    assert_eq!(w.held_counts().1, 1);
 }

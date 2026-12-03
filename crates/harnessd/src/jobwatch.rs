@@ -228,6 +228,55 @@ impl Settlements {
     }
 }
 
+/// What [`SessionEvent::HeldResults`] is computed from, cloneable so the watcher thread that
+/// queues a settlement can say it at once rather than at the next round boundary's sort.
+#[derive(Clone)]
+struct HeldSay {
+    held: Arc<Mutex<Vec<JobCompletion>>>,
+    queued: Arc<Settlements>,
+    said: Arc<Mutex<(u64, u64, u64, u64)>>,
+    hub: Weak<Hub>,
+    me: String,
+}
+
+impl HeldSay {
+    /// Held results plus settlements queued and not yet sorted: neither is in front of the model
+    /// yet, and a result that arrives mid-round waits in the queue until the round ends.
+    fn counts(&self) -> (u64, u64, u64, u64) {
+        let h = self.held.lock().expect("held results");
+        let q = self.queued.queue.lock().expect("job completions");
+        let all = || h.iter().chain(q.iter());
+        let jobs = all().filter(|c| c.kind == BackgroundKind::Job).count() as u64;
+        let subagents = all().count() as u64 - jobs;
+        let failed = all().filter(|c| crate::delivery::failed(c)).count() as u64;
+        (
+            jobs,
+            subagents,
+            failed,
+            crate::room::wake::waiting(&self.me) as u64,
+        )
+    }
+
+    fn say(&self) {
+        let now = self.counts();
+        {
+            let mut said = self.said.lock().expect("held counts said");
+            if *said == now {
+                return;
+            }
+            *said = now;
+        }
+        if let Some(hub) = self.hub.upgrade() {
+            hub.publish(SessionEvent::HeldResults {
+                jobs: now.0,
+                subagents: now.1,
+                failed: now.2,
+                room: now.3,
+            });
+        }
+    }
+}
+
 /// How many settled handles the duplicate guard keeps. A second `watch` for a handle only arrives while its first call is still finishing, so recent history suffices and a long session need not keep every name.
 const SETTLED_KEPT: usize = 1024;
 
@@ -647,7 +696,12 @@ impl JobWatchers {
         if self.parent.is_none() {
             return Vec::new();
         }
-        self.take_completions()
+        let taken = self.take_completions();
+        // Queued results count as held (`HeldSay::counts`), so taking them is said too.
+        if !taken.is_empty() {
+            self.say_held();
+        }
+        taken
     }
 
     /// Queue a settlement as a watcher would, without the ring - the door a settlement that
@@ -673,6 +727,7 @@ impl JobWatchers {
             recorder: None,
             sweeps: Arc::clone(&self.sweeps),
             killed: Arc::clone(&self.killed),
+            held: Some(self.held_say()),
         };
         queue.push(c);
     }
@@ -955,35 +1010,21 @@ impl JobWatchers {
     /// the session's pen holds. The room lines are not held RESULTS, but they are the same fact to
     /// a reader: what this daemon has not put in front of its model yet.
     pub fn held_counts(&self) -> (u64, u64, u64, u64) {
-        let h = self.held.lock().expect("held results");
-        let jobs = h.iter().filter(|c| c.kind == BackgroundKind::Job).count() as u64;
-        let subagents = h.len() as u64 - jobs;
-        let failed = h.iter().filter(|c| crate::delivery::failed(c)).count() as u64;
-        (
-            jobs,
-            subagents,
-            failed,
-            crate::room::wake::waiting(&self.me) as u64,
-        )
+        self.held_say().counts()
     }
 
     /// Publish [`SessionEvent::HeldResults`] when the held counts changed since the last one - the head's counter beside *Responding*. A set whose hub has gone publishes nothing.
     pub(crate) fn say_held(&self) {
-        let now = self.held_counts();
-        {
-            let mut said = self.held_said.lock().expect("held counts said");
-            if *said == now {
-                return;
-            }
-            *said = now;
-        }
-        if let Some(hub) = self.hub.upgrade() {
-            hub.publish(SessionEvent::HeldResults {
-                jobs: now.0,
-                subagents: now.1,
-                failed: now.2,
-                room: now.3,
-            });
+        self.held_say().say();
+    }
+
+    fn held_say(&self) -> HeldSay {
+        HeldSay {
+            held: Arc::clone(&self.held),
+            queued: Arc::clone(&self.completions),
+            said: Arc::clone(&self.held_said),
+            hub: Weak::clone(&self.hub),
+            me: self.me.clone(),
         }
     }
 
@@ -1160,6 +1201,7 @@ impl JobWatchers {
             recorder: self.recorder.lock().expect("job recorder").clone(),
             sweeps: Arc::clone(&self.sweeps),
             killed: Arc::clone(&self.killed),
+            held: Some(self.held_say()),
         });
         let watching = Arc::clone(&self.watching);
         let settled = Arc::clone(&self.settled);
@@ -1261,6 +1303,8 @@ struct SettlementQueue {
     /// Handles whose substrate was taken down under them - see
     /// [`JobWatchers::killed_with_the_substrate`]. Read at the settle.
     killed: Arc<Mutex<HashSet<String>>>,
+    /// The owner's held counter, said the moment a settlement is queued for it.
+    held: Option<HeldSay>,
 }
 
 impl SettlementQueue {
@@ -1301,6 +1345,9 @@ impl SettlementQueue {
         g.push_back(c);
         self.own.any.store(true, Ordering::SeqCst);
         drop(g);
+        if let Some(h) = &self.held {
+            h.say();
+        }
         self.ring(&self.owner);
     }
 
