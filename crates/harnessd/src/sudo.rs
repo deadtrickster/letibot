@@ -3,6 +3,7 @@
 //! authenticate*. Three pieces make one work 1.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Where the pieces are.
 #[derive(Debug, Clone)]
@@ -68,23 +69,142 @@ pub fn install() -> Result<Plumbing, String> {
     write_shim(&shims.join("sudo"), &sudo)?;
     write_secret_shim(&shims.join("secret"), &secret)?;
     if let Some(real) = real_ssh() {
-        let (config, names) = letibot_tools::remote::client_config(
-            &letibot_tools::remote::Hosts::load(),
+        // Always written here, whatever the file did since: this is the door that makes the shims,
+        // so a file deleted out of the directory is put back. [`refresh`] is the gated one.
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        *seen = None;
+        let followed = follow(
+            &mut seen,
+            &shims,
+            &real,
+            &letibot_tools::remote::hosts_file(),
             &letibot_tools::remote::Paths::from_env(),
         );
-        let file = shims.join("ssh_config");
-        if std::fs::read_to_string(&file).ok().as_deref() != Some(config.as_str()) {
-            let tmp = file.with_extension("tmp");
-            std::fs::write(&tmp, &config).map_err(|e| format!("{}: {e}", tmp.display()))?;
-            std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+        if let Ok(Followed::Refused(why)) = &followed {
+            says_kept(why);
         }
-        write_ssh_shim(&shims.join("ssh"), &real, &file, &names)?;
+        // An `Err` is the caller's to say, with what it costs a session.
+        followed?;
     }
     Ok(Plumbing {
         askpass,
         secret,
         shims,
     })
+}
+
+/// Bring the ssh shim up to date with `hosts.toml` if the file moved since the shim was last
+/// written from it: one `stat` unless it did. The daemon asks this wherever a command is handed
+/// the shimmed `PATH` (`HostProcesses::set_keep_shims_fresh`), so a new host needs no restart.
+pub fn refresh() {
+    let Some(real) = real_ssh() else { return };
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    // Nothing was ever installed: [`install`]'s own refusal said why, and there is no shim to keep.
+    if seen.is_none() {
+        return;
+    }
+    match follow(
+        &mut seen,
+        &shim_dir(),
+        &real,
+        &letibot_tools::remote::hosts_file(),
+        &letibot_tools::remote::Paths::from_env(),
+    ) {
+        Ok(Followed::Refused(why)) | Err(why) => says_kept(&why),
+        Ok(_) => {}
+    }
+}
+
+/// The process's memory of `hosts.toml` as the ssh shim was last written from it. The shim
+/// directory is one per box and every daemon writes it, but each keeps its own stamp: a check
+/// that finds the file moved and the shims already current writes nothing.
+static SEEN: std::sync::Mutex<Option<Stamp>> = std::sync::Mutex::new(None);
+
+/// What `hosts.toml` was the last time the ssh shim was written from it, or refused by it: its
+/// mtime and size. One `stat` is the whole of a check between two reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    at: Option<SystemTime>,
+    len: u64,
+}
+
+impl Stamp {
+    /// A missing file is no mtime and no bytes: no hosts, and still a state a later file differs from.
+    fn of(file: &Path) -> Stamp {
+        std::fs::metadata(file).map_or(Stamp { at: None, len: 0 }, |m| Stamp {
+            at: m.modified().ok(),
+            len: m.len(),
+        })
+    }
+}
+
+/// What a check of `hosts.toml` found for the ssh shim.
+#[derive(Debug, PartialEq, Eq)]
+enum Followed {
+    /// The file is what the shim was last written from: nothing was read.
+    Unchanged,
+    Written,
+    /// The file moved and would not parse: the shim keeps the hosts it had, and the file is not
+    /// read again until it moves.
+    Refused(String),
+}
+
+/// Write the ssh half of the shims, `ssh_config` and the `ssh` script that names the hosts, from
+/// `hosts_file` as it stands, unless it is what `seen` was last written from. A write the disk
+/// refuses leaves `seen` alone, so the next check asks again.
+fn follow(
+    seen: &mut Option<Stamp>,
+    shims: &Path,
+    real: &Path,
+    hosts_file: &Path,
+    paths: &letibot_tools::remote::Paths,
+) -> Result<Followed, String> {
+    let now = Stamp::of(hosts_file);
+    if *seen == Some(now) {
+        return Ok(Followed::Unchanged);
+    }
+    let hosts = match read_hosts(hosts_file) {
+        Ok(h) => h,
+        Err(why) => {
+            *seen = Some(now);
+            return Ok(Followed::Refused(why));
+        }
+    };
+    let (config, names) = letibot_tools::remote::client_config(&hosts, paths);
+    let file = shims.join("ssh_config");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(config.as_str()) {
+        // Whole, through a rename: an `ssh` that starts while this runs reads the old file or the
+        // new one, never half of either.
+        let tmp = file.with_extension("tmp");
+        std::fs::write(&tmp, &config).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    write_ssh_shim(&shims.join("ssh"), real, &file, &names)?;
+    *seen = Some(now);
+    Ok(Followed::Written)
+}
+
+/// The operator's hosts, or why the file cannot be read as them. A missing file is no hosts, as
+/// [`letibot_tools::remote::Hosts::load`] reads it; anything else about the file is its own fault.
+fn read_hosts(file: &Path) -> Result<letibot_tools::remote::Hosts, String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(letibot_tools::remote::Hosts::default());
+        }
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    letibot_tools::remote::Hosts::parse(&text).map_err(|why| format!("{}: {why}", file.display()))
+}
+
+/// Say why the shims stay as they are, once per distinct sentence. A broken file is not read
+/// again until it moves, so that one is once by construction; a write the disk refuses is retried
+/// at the next check, and would otherwise repeat on every one.
+fn says_kept(why: &str) {
+    letibot_tools::exec::scope::said_once(
+        why,
+        &format!("{why} — the ssh shim keeps the hosts it had"),
+    );
 }
 
 /// `secret NAME [for-text]` — the door for anything that is not `sudo`, `ssh` or `git`.
@@ -273,6 +393,147 @@ mod tests {
         );
         assert!(text.contains("StrictHostKeyChecking yes"), "{text}");
         assert!(!text.contains("10.0.0.9"), "{text}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A `hosts.toml` naming `names`, each with its key under `paths`, as the operator's file.
+    fn hosts_file(paths: &letibot_tools::remote::Paths, names: &[&str]) -> PathBuf {
+        std::fs::create_dir_all(paths.config()).unwrap();
+        std::fs::create_dir_all(paths.keys()).unwrap();
+        let mut text = String::new();
+        for n in names {
+            std::fs::write(paths.default_key(n), "k").unwrap();
+            text.push_str(&format!("[host.{n}]\nuser = \"dead\"\nroot = \"/build\"\n"));
+        }
+        let file = paths.config().join("hosts.toml");
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+
+    /// Move a file's mtime forward, as a second edit does: two writes in a row usually differ,
+    /// but a test must not depend on the clock's resolution.
+    fn touch_later(file: &Path) {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(later))
+            .unwrap();
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    /// What the shim handed its `ssh`, one line: the stub above prints its argv.
+    fn handed(shim: &Path, args: &[&str]) -> String {
+        String::from_utf8_lossy(&run(shim, args).stdout)
+            .trim()
+            .to_string()
+    }
+
+    /// The bug: the ssh shim was written at daemon start and never again, so a host the operator
+    /// added under a running session stayed unreachable until a restart. A check is one `stat`.
+    #[test]
+    fn a_hosts_file_that_moved_is_followed_at_the_next_check() {
+        use letibot_tools::remote::Paths;
+        let home = std::env::temp_dir().join(format!("letibot-ssh-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::in_home(&home);
+        let shims = home.join("shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        let real = home.join("real-ssh");
+        letibot_tools::testing::write_stub(&real, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
+        let mut seen = None;
+        let check =
+            |seen: &mut Option<Stamp>, hosts: &Path| follow(seen, &shims, &real, hosts, &paths);
+
+        // Installed from one host: the config has it, and the shim hands only its name to the config.
+        let hosts = hosts_file(&paths, &["one"]);
+        assert_eq!(check(&mut seen, &hosts), Ok(Followed::Written));
+        let config = shims.join("ssh_config");
+        let ssh = shims.join("ssh");
+        assert!(read(&config).starts_with("Host one\n"), "{}", read(&config));
+        let to_config = |host: &str| format!("-F {} {host} true", config.display());
+        assert_eq!(handed(&ssh, &["one", "true"]), to_config("one"));
+        assert_eq!(handed(&ssh, &["two", "true"]), "two true");
+
+        // Nothing moved: the file is not read again and the shims are not touched.
+        let before = std::fs::metadata(&config).unwrap().modified().unwrap();
+        assert_eq!(check(&mut seen, &hosts), Ok(Followed::Unchanged));
+        assert_eq!(
+            std::fs::metadata(&config).unwrap().modified().unwrap(),
+            before
+        );
+
+        // A second host is added, with the mtime a second edit leaves.
+        let hosts = hosts_file(&paths, &["one", "two"]);
+        touch_later(&hosts);
+        assert_eq!(check(&mut seen, &hosts), Ok(Followed::Written));
+        let text = read(&config);
+        assert!(
+            text.contains("Host one\n") && text.contains("Host two\n"),
+            "{text}"
+        );
+        assert_eq!(handed(&ssh, &["two", "true"]), to_config("two"));
+
+        // And an edit that keeps the size, `two` renamed: only the mtime moved.
+        let sized = std::fs::metadata(&hosts).unwrap().len();
+        let hosts = hosts_file(&paths, &["one", "six"]);
+        assert_eq!(std::fs::metadata(&hosts).unwrap().len(), sized);
+        touch_later(&hosts);
+        assert_eq!(check(&mut seen, &hosts), Ok(Followed::Written));
+        let text = read(&config);
+        assert!(
+            !text.contains("Host two\n") && text.contains("Host six\n"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A file that will not parse is the operator's to fix: the shim keeps the hosts it had, and
+    /// the reason belongs to that edit alone - the file is not read again until it moves.
+    #[test]
+    fn a_hosts_file_that_will_not_parse_keeps_the_last_good_shims() {
+        use letibot_tools::remote::Paths;
+        let home = std::env::temp_dir().join(format!("letibot-ssh-broken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::in_home(&home);
+        let shims = home.join("shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        let real = home.join("real-ssh");
+        letibot_tools::testing::write_stub(&real, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n");
+        let mut seen = None;
+        let hosts = hosts_file(&paths, &["one"]);
+        follow(&mut seen, &shims, &real, &hosts, &paths).unwrap();
+        let config = shims.join("ssh_config");
+        let ssh = shims.join("ssh");
+        let good = (read(&config), read(&ssh));
+        assert!(good.0.starts_with("Host one\n"), "{}", good.0);
+
+        std::fs::write(&hosts, "[host.one\n").unwrap();
+        touch_later(&hosts);
+        let refused = follow(&mut seen, &shims, &real, &hosts, &paths);
+        assert!(
+            matches!(&refused, Ok(Followed::Refused(why)) if why.contains("hosts.toml") && why.contains("line 1")),
+            "{refused:?}"
+        );
+        assert_eq!((read(&config), read(&ssh)), good);
+        // Not again: the broken file is left alone until it moves.
+        assert_eq!(
+            follow(&mut seen, &shims, &real, &hosts, &paths),
+            Ok(Followed::Unchanged)
+        );
+
+        // A missing file is no hosts rather than a fault, as `Hosts::load` reads it.
+        std::fs::remove_file(&hosts).unwrap();
+        assert_eq!(
+            follow(&mut seen, &shims, &real, &hosts, &paths),
+            Ok(Followed::Written)
+        );
+        assert_eq!(read(&config), "");
+        assert_eq!(handed(&ssh, &["one", "true"]), "one true");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

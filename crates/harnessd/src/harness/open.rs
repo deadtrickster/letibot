@@ -1665,6 +1665,10 @@ impl Harness {
                             plumbing.secret.display().to_string(),
                         ));
                         h.set_path_prefix(Some(plumbing.shims.display().to_string()));
+                        // The `ssh` shim in that directory is written from `hosts.toml`, which the
+                        // operator edits under a running session: brought up to date wherever the
+                        // prefix is handed out, so a host added needs no restart.
+                        h.set_keep_shims_fresh(Some(Arc::new(crate::sudo::refresh)));
                     }
                     Err(why) => {
                         eprintln!(

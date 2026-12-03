@@ -2499,3 +2499,58 @@ fn cap_whole_inner() {
     let _ = std::fs::remove_dir_all(&root);
     println!("INNER MEASURED");
 }
+
+/// The daemon's shims are written from a file of the operator's that changes under a running
+/// session, so every door that hands out the prefixed `PATH` asks the daemon to bring them up to
+/// date first: a monitor's `command_env` and a `bash` call's spawn are both that door.
+#[test]
+fn the_prefixed_path_asks_the_daemon_to_bring_its_shims_up_to_date_first() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = std::env::temp_dir().join(format!("letibot-shims-fresh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("a root");
+    let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
+    h.set_path_prefix(Some("/nowhere/shims".into()));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    h.set_keep_shims_fresh(Some(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    })));
+
+    let env = h.command_env().expect("the seat's pairs");
+    assert_eq!(
+        env.iter().find(|(k, _)| k == "PATH"),
+        Some(&(
+            "PATH".to_string(),
+            format!("/nowhere/shims:{}", h.pinned_path)
+        ))
+    );
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "a monitor's command is handed the prefix"
+    );
+
+    let id = h
+        .spawn(&SpawnRequest {
+            command: "true".into(),
+            slug: None,
+            cwd: "/".into(),
+            scope: ScopeKind::Session,
+            scope_name: None,
+            background: true,
+            env: vec![],
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .expect("a run starts");
+    h.wait_job(&id, std::time::Duration::from_secs(60))
+        .expect("the job answers");
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        2,
+        "a bash call's spawn is the other door"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

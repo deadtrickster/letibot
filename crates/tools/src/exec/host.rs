@@ -1158,6 +1158,10 @@ pub struct HostProcesses {
     /// A directory put in FRONT of the pinned `PATH`: the daemon's shims, so a
     /// `sudo` the session runs is the one that asks the head instead of a tty.
     path_prefix: Mutex<Option<String>>,
+    /// What the daemon asks before a command is handed that directory: its `ssh` shim is written
+    /// from a file of the operator's that a running session does not see change, so this is where
+    /// it is brought up to date - at the use, and on no clock of its own.
+    shims_fresh: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// The monitors this session declared. On the host, not beside it, because a monitor's
     /// owner is one of this host's scopes and the reaping path has to take its watchers with it.
     monitors: Arc<Monitors>,
@@ -1589,6 +1593,7 @@ impl HostProcesses {
             secret_env: Mutex::new(Default::default()),
             given_secrets: Mutex::new(Vec::new()),
             path_prefix: Mutex::new(None),
+            shims_fresh: Mutex::new(None),
             monitors: Arc::new(Monitors::new()),
             protected: Mutex::new(Vec::new()),
             capture_bytes: DEFAULT_CAPTURE_BYTES,
@@ -1963,6 +1968,33 @@ impl HostProcesses {
         *self.path_prefix.lock().unwrap_or_else(|e| e.into_inner()) = dir;
     }
 
+    /// What to ask before a command is handed the shim directory (see the `shims_fresh` field).
+    pub fn set_keep_shims_fresh(&self, ask: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self.shims_fresh.lock().unwrap_or_else(|e| e.into_inner()) = ask;
+    }
+
+    /// `PATH` as the seat pins it, the daemon's shim directory in front when there is one. The one
+    /// place the prefix is handed out, so the one place the shims in it are brought up to date first.
+    fn prefixed_path(&self) -> String {
+        let ask = self
+            .shims_fresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(ask) = ask {
+            ask();
+        }
+        let prefix = self
+            .path_prefix
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match prefix {
+            Some(p) => format!("{p}:{}", self.pinned_path),
+            None => self.pinned_path.clone(),
+        }
+    }
+
     /// Resolve a listening TCP port to the pid holding it, and protect it: the model can see
     /// `:8080` in a config and has no way to know which pid that is. `None` is a real answer,
     /// since another user's `/proc/<pid>/fd` may not be readable from here.
@@ -2270,15 +2302,7 @@ impl ProcessHost for HostProcesses {
     /// session's own tmux socket, because a monitor's command is one of its commands and runs under
     /// [`CommandCondition::any_in`] with exactly this list.
     fn command_env(&self) -> Option<Vec<(String, String)>> {
-        let prefix = self
-            .path_prefix
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let path = match prefix {
-            Some(p) => format!("{p}:{}", self.pinned_path),
-            None => self.pinned_path.clone(),
-        };
+        let path = self.prefixed_path();
         let standing = self
             .standing_env
             .lock()
@@ -2390,16 +2414,7 @@ impl ProcessHost for HostProcesses {
         // environment. A tight view is another disk and gets only the seat's pairs.
         #[cfg(target_os = "linux")]
         let carried: Vec<(String, String)> = if confined.boundary().is_some_and(|b| b.view.wide) {
-            let prefix = self
-                .path_prefix
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            let path = match prefix {
-                Some(p) => format!("{p}:{}", self.pinned_path),
-                None => self.pinned_path.clone(),
-            };
-            std::iter::once(("PATH".to_string(), path))
+            std::iter::once(("PATH".to_string(), self.prefixed_path()))
                 .chain(
                     self.standing_env
                         .lock()
@@ -2495,15 +2510,7 @@ impl ProcessHost for HostProcesses {
         // by the trailer, which names what the command started with. Two spellings would let the
         // report compare against an environment the run never had.
         let applied: Vec<(String, String)> = {
-            let prefix = self
-                .path_prefix
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            let path = match prefix {
-                Some(p) => format!("{p}:{}", self.pinned_path),
-                None => self.pinned_path.clone(),
-            };
+            let path = self.prefixed_path();
             let standing = self
                 .standing_env
                 .lock()
