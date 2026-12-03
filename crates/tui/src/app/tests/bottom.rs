@@ -40,14 +40,10 @@ struct Mark {
     /// (`window = room - 1`), so `body_len` carries it and neither the history nor the pane does.
     /// Counting it as the pane's is how a correct frame reads as a call that left a line behind.
     pane: usize,
-    /// 1 while the frame keeps the row `App::marker_row` reserves for the run's marker, and 0
-    /// otherwise. That row is the FRAME's: it is neither the history's nor the pane's, and it is
-    /// there whether or not a marker is drawn in it.
+    /// How many of the frame's rows the run's marker owns: 2 while `App::marker_row` keeps them (the
+    /// air the reply ends with and the counts' own row under it), 0 otherwise. Neither is the
+    /// history's nor the pane's, and both are there whether or not a marker is drawn in them.
     marker: usize,
-    /// 1 while the frame PAINTED the counts in that row (`App::marker_drawn`). The air above it is
-    /// the reply's own row and the frame keeps it either way, so this is the second row the counts
-    /// cost - and neither is the history's nor the pane's.
-    air: usize,
     /// The glass row the conversation's last line was drawn on.
     foot: Option<usize>,
 }
@@ -76,7 +72,7 @@ fn grows(e: &SessionEvent) -> Grows {
             Grows::Content
         }
         // A call proposed: the pane gains its card and the run's count. Both are rows, and the count
-        // takes the row the frame keeps for it rather than a new one - [`Replay::settle`] is what
+        // takes the marker's own reserved row rather than a new one - [`Replay::settle`] is what
         // checks the bill.
         SessionEvent::ToolCallProposed { .. } => Grows::Content,
         // Started, progressing, finished, the round's end, the turn's end, the prefill, a warning:
@@ -90,14 +86,12 @@ fn mark(a: &App, screen: &[String]) -> Mark {
     // The margin: the blank row between the conversation and the status row. The layout keeps
     // exactly one, in every state, so it is the blank directly above the status row.
     let margin = margin_row(screen);
-    let marker = usize::from(a.marker_row);
-    let air = usize::from(a.marker_row && a.marker_drawn);
+    let marker = 2 * usize::from(a.marker_row);
     Mark {
         body: a.body_len,
         hist,
-        pane: a.body_len.saturating_sub(hist + margin + marker + air),
+        pane: a.body_len.saturating_sub(hist + margin + marker),
         marker,
-        air,
         spans: a.spans.iter().map(|s| (s.row, s.at, s.lines)).collect(),
         foot: foot_row(screen),
     }
@@ -179,10 +173,10 @@ impl Replay {
     /// history's lines and the frame's own - the pane holds nothing of the call. That is the strongest
     /// form of *the card came and went and cost nothing*, and it catches every leftover: a card left
     /// behind, a count that stayed, the air under either, and the separator the frame keeps for a pane
-    /// that drew something. The frame's own are the TWO rows the run's marker owns while it is
-    /// drawn: the air the reply ends with (`Mark::air`) and the row under it (`Mark::marker`) - one
-    /// of them when no marker is drawn, since the air is then the margin itself. Neither is the
-    /// history's or the pane's, and both are `Mark::pane`'s subtraction.
+    /// that drew something. The frame's own are the TWO rows the run's marker owns while the rung
+    /// keeps them: the air the reply ends with and the counts' row under it (`Mark::marker`, both of
+    /// them in BOTH states, painted or not). Neither is the history's or the pane's, and both are
+    /// `Mark::pane`'s subtraction.
     ///
     /// The second is that `hist_from` - the frame just after the round's answer moved into its own
     /// row - to the end, the history grew by exactly the lines of the row that landed.
@@ -198,8 +192,8 @@ impl Replay {
         );
         assert_eq!(
             a.body,
-            a.hist + margin_row(&self.frames[end].screen) + a.marker + a.air,
-            "{what}: the body is not the history, its margin and the marker's two rows\n{}",
+            a.hist + margin_row(&self.frames[end].screen) + a.marker,
+            "{what}: the body is not the history, its margin and the marker's rows\n{}",
             self.frames[end].screen.join("\n"),
         );
         let appended = self.appended_since(hist_from);
@@ -842,13 +836,12 @@ fn the_live_cards_fold_is_the_same_one_line_in_every_state() {
     );
 }
 
-/// The run's count under a reply is drawn in a row of its OWN, and the air the reply ends with is
-/// the row above it - so the counts' appearance costs the frame that one row and nothing else.
-/// RESERVED, this source's choice: the air row is kept whether or not the marker is drawn and the
-/// MARGIN is the blank under the counts, so the counts moving inside their row move nothing, and
-/// the transcript still ends on the row above the margin.
+/// The run's count under a reply is drawn in a row of its OWN, under the air the reply ends with -
+/// and BOTH rows are reserved whether or not the counts are painted (`App::marker_row`, which the
+/// trim pays for in both states), so the counts appearing costs the frame nothing at all. That is
+/// this source's choice, and this is the pin it keeps.
 #[test]
-fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
+fn the_run_marker_takes_the_air_row_and_costs_the_frame_none() {
     let mut a = conversation();
     // The rung that keeps the counts and hides the rows they count: the pane then has no card to
     // draw for the call, and the marker is the only thing it says about the work in flight.
@@ -904,8 +897,8 @@ fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
     );
     assert_eq!(
         mark(&a, &marked).body,
-        before.body + 1,
-        "the marker did not cost the frame the one row it stands in:\n{}",
+        before.body,
+        "the counts cost the frame a line:\n{}",
         marked.join("\n")
     );
     // And the counts moving inside that one row move nothing else - the thinking line joins it.
@@ -922,7 +915,7 @@ fn the_run_marker_stands_under_the_airs_row_and_costs_the_frame_one_line() {
     // The count grew and the frame did not: a number is not a line.
     assert_eq!(
         mark(&a, &counted).body,
-        before.body + 1,
+        before.body,
         "the thinking count cost the frame a line:\n{}",
         counted.join("\n")
     );
@@ -1141,9 +1134,9 @@ fn at_the_foot(f: &Frame, marker: usize, what: &str) {
 }
 
 /// The operator's own sequence, on the rung that hides the working: a reply with thinking, then the
-/// first tool call. The count at the foot of a reply is drawn in the AIR THE REPLY ENDS WITH, and
-/// that row is the marker's whether or not a marker is drawn - so the pane's count and the walk's
-/// marker are one row, and a hidden row landing costs nothing.
+/// first tool call. The count at the foot of a reply is drawn in the marker's own row, under the air
+/// the reply ends with - and both rows are the frame's whether or not a marker is drawn in them - so
+/// the pane's count and the walk's marker are one row, and a hidden row landing costs nothing.
 ///
 /// At the base the walk drew its marker as a line of its own behind a separator, on the frame the
 /// run's first hidden row landed: the `[ ]` block lifted, the reply moved down with it and the frame

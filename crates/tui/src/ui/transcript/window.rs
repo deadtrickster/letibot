@@ -164,7 +164,6 @@ impl App {
         // Last frame's foot marker is last frame's: the walk below finds this frame's, and the pane's
         // count is added after it.
         self.foot_marker = None;
-        self.marker_drawn = false;
         // Is a run of hidden ROWS the transcript's foot - a marker owed with no reply to stand under
         // it? The newest stretch of undrawn rows reaching the end of `items` is the only run that is:
         // `newest_unseen_run` answers a stretch that either hides a row or carries the live tail, and
@@ -176,26 +175,22 @@ impl App {
                 && unseen_run_at(&self.runs_index(), live, start)
                     .is_some_and(|(s0, end)| s0 == start && end == self.items.len())
         });
-        // Does this frame keep a ROW for the run marker - the air the reply ends with? The rung that
-        // hides the working, a reader on the tail, and something for the marker to stand for: a reply
-        // streaming into the pane (whose trailing air IS that row), work in flight with no row yet (the
-        // pane's own count), or a run of hidden rows at the foot. ONE answer, read by the walk
-        // (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot. In every
-        // one of those states the row is the frame's whether or not a marker is drawn in it, which is
-        // what keeps the counts at the LEFT EDGE of that row instead of glued to the last line above it.
+        // Does this frame keep the run marker's TWO rows - the air the reply ends with and the row the
+        // counts stand in under it? The rung that hides the working, a reader on the tail, and something
+        // for the marker to stand for: a reply streaming into the pane, work in flight with no row yet
+        // (the pane's own count), or a run of hidden rows at the foot. ONE answer, read by the walk
+        // (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
         //
-        // AND IT COSTS ONE LINE, which is the price of that column and cannot be avoided. At the foot
-        // the transcript is `prose line` + `margin` (two rows) while the counts are GLUED into the prose
-        // - the operator's defect - and `prose line` + `marker row` + `margin` (three) once they are not.
-        // Measured, 2026-12-03: the reviewer's smaller shape (the marker written into the frame's own
-        // `gap` with no reservation) loses the row the margin needs - `the_run_markers_row_stays_at_the_
-        // foot_through_the_whole_turn` reports the counts at `status - 1`, and the replay reads the gap as
-        // a line the pane gained (`Mark::pane`) - so the row is reserved for the marker's own cause and
-        // its cost is stated out loud in `a_count_with_no_line_under_it_takes_the_frames_own_row_at_its_
-        // left_edge` rather than hidden.
+        // BOTH rows are the frame's whether or not the counts are painted in them (`count_at_the_foot`
+        // writes into the second), which is what keeps the counts at the LEFT EDGE of their row instead
+        // of glued to the last line above it - and what makes their appearing, counting and going move
+        // nothing. Measured 2026-12-03: writing them INTO the air drew them as the second line of
+        // whatever came last (a prompt, a reply's prose, a `[meanwhile]` card), and dropping the second
+        // row instead loses the margin (`the_run_markers_row_stays_at_the_foot_through_the_whole_turn`
+        // reports the counts at `status - 1` and the replay reads the gap as a line the pane gained).
         //
         // Armed by a fact that arrives with CONTENT (a call proposed, a byte streamed, a row landed), so
-        // the row it adds is never a row a quiet frame grew; `run_at_the_foot` outlives both the turn and
+        // the rows are never ones a quiet frame grew; `run_at_the_foot` outlives both the turn and
         // `superseded`, because a landed run of hidden rows owes its marker either way.
         let work_is_drawn = !superseded
             && (live.work() > 0 || self.turn.as_ref().is_some_and(|t| !t.text.is_empty()));
@@ -330,10 +325,11 @@ impl App {
                 .painted(&self.cfg),
             );
         }
-        // The reply's air is the marker's row, and the MARGIN is the blank under it. While a reply is
-        // streaming at the rung that hides the working, the frame keeps BOTH - so the marker appearing,
-        // counting or going moves nothing, and the transcript still ends on `room - 2` with its blank
-        // on `room - 1` in every state. See the trim below and [`App::foot_marker`].
+        // The reply's air is a row of its own and the counts stand in the row UNDER it, with the
+        // MARGIN under them. While the rung hides the working, the frame keeps all three whether or
+        // not the counts are painted - so the counts appearing, counting or going moves nothing, and
+        // the transcript still ends on `room - 3` with its blank on `room - 2`. See the trim below
+        // and [`App::marker_row`].
         let reserve = self.marker_row;
 
         // Scrolling up back-fills: a belt to `scroll_up`'s braces, catching anything that moved the scroll
@@ -542,14 +538,12 @@ impl App {
             );
         }
 
-        // And the marker itself, in the row the reply ends with: the pane's own trailing air, the frame's
-        // air under the history, or - for a frame with nothing above it at all - a line of its own
-        // ([`count_at_the_foot`]). Drawing it here rather than in either source is what makes ONE row
-        // of it: the walk's marker for a run of hidden rows and the pane's count are the same thing to
-        // the frame, and the row is reserved for whichever arrives. `reserve` is that reservation, and
-        // it is what forbids gluing the counts to a line above: a marker with a row of its own starts at
-        // that row's left edge, which is the left edge of the prose.
-        self.marker_drawn = self.foot_marker.is_some();
+        // And the counts themselves, in the marker's OWN row - the one under the air the reply ends with
+        // ([`count_at_the_foot`]). Drawing them here rather than in either source is what makes ONE row
+        // of them: the walk's marker for a run of hidden rows and the pane's count are the same thing to
+        // the frame, and both of the marker's rows are reserved (`App::marker_row`) whether or not the
+        // counts are painted. That is what forbids gluing them to a line above: the counts start at
+        // their own row's left edge, which is the left edge of the prose.
         if let Some(painted) = self.foot_marker.take() {
             if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
                 eprintln!("MARKER foot draws: {painted}");
@@ -628,10 +622,9 @@ impl App {
         // whatever drew last, and 547d7025e trimmed the band away and took the margin with it. Keep
         // ONE, drop the rest - in every state, so the transcript's last row is always `room - 2`.
         //
-        // The one exception is the run marker's row: the air a reply ends with IS that row
-        // (`App::foot_marker`), so at the rung that hides the working and while a reply streams, the
-        // frame keeps the row AND the margin under it - the marker fills a row the frame already had,
-        // and the row above it does not move when the marker appears or goes.
+        // The one exception is the run marker's TWO rows: the air the reply ends with and the row
+        // the counts stand in under it (`App::foot_marker`), plus the margin - kept in BOTH states,
+        // so the counts appearing, counting or going moves nothing. See [`App::marker_row`].
         let mut total: usize = segs.iter().map(Seg::len).sum();
         let drawn = total;
         let mut blanks = 0usize;
@@ -640,8 +633,12 @@ impl App {
             blanks += 1;
         }
         if reserve {
-            // The marker's row, when it is a blank in this frame, and the margin under it.
-            total += usize::from(blanks > 0) + 1;
+            // The marker's TWO rows and the margin under them: the air the reply ends with and the
+            // row the counts stand in, plus the margin. When the counts are painted they ARE the
+            // last line, so only the margin is added; when they are not, the blank tail is the air
+            // and both of the marker's rows are still owed - which is what keeps the counts'
+            // appearing, counting and going from moving a single row above them.
+            total += 1 + 2 * usize::from(blanks > 0);
         } else if total > 0 && total < drawn {
             total += 1;
         }

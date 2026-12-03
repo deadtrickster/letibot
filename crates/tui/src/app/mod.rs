@@ -1132,24 +1132,29 @@ pub struct App {
     /// the marker draws is a fact the key holds and the row cannot go stale behind it.
     pub(crate) marker_facts: MarkerFacts,
     /// The run marker this frame owes at its FOOT, painted: a run of hidden rows reaching the end of
-    /// the transcript (`walk_history` finds it), or the pane's own count of the work in flight. The
-    /// row it is drawn in is the air the reply ends with, which the frame keeps whether or not the
-    /// marker is drawn - so its appearing, its count moving and its going all cost nothing.
+    /// the transcript (`walk_history` finds it), or the pane's own count of the work in flight. Its
+    /// row and the air above it are the frame's [`App::marker_row`], so the counts appearing, their
+    /// count moving and their going all cost nothing.
     pub(crate) foot_marker: Option<String>,
     /// The run whose marker is drawn in the foot row, by its first row: the walk finds it, and the
     /// frame repaints the marker from it every time because the walk is INCREMENTAL - a frame that
     /// appends a row below the run does not walk the run again, and a marker that only lived in a line
     /// the walk drew blinked out on the next frame (measured: the reply's own row announced).
     pub(crate) foot_run: Option<usize>,
-    /// Does this frame keep a ROW for the run marker? The rung that hides the working, a reader on the
-    /// tail, and something for the marker to say: a reply streaming into the pane, work in flight with
-    /// no row yet, or a run of hidden rows at the foot. One answer, computed once a frame, read by the
-    /// walk (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
+    /// Does this frame keep the run marker's ROWS - the air the reply ends with and the row the counts
+    /// stand in under it? The rung that hides the working, a reader on the tail, and something for the
+    /// marker to say: a reply streaming into the pane, work in flight with no row yet, or a run of
+    /// hidden rows at the foot. One answer, computed once a frame, read by the walk (`at_the_foot`), by
+    /// the repaint of the run it hands up, and by the trim at the foot, which keeps both rows and the
+    /// margin in BOTH states - so the counts appearing, counting or going moves nothing above them.
+    ///
+    /// TWO rows, not one: writing the counts INTO the air (`count_at_the_foot`'s old arm) drew them as
+    /// the second line of whatever came last - the operator's own prompt, a reply's last line of prose,
+    /// a `[meanwhile]` card's last row (measured 2026-12-03, all three). The cheaper reservation was
+    /// measured and does not hold: with the marker in the frame's own one-line `gap` and no row under
+    /// it, `the_run_markers_row_stays_at_the_foot_through_the_whole_turn` reports the counts at
+    /// `status - 1` with no blank under them, and the replay reads the gap as a line the pane gained.
     pub(crate) marker_row: bool,
-    /// Whether this frame PAINTED the counts in that row. The air above it is the reply's and the
-    /// frame keeps it either way, so the two states differ by one row (`count_at_the_foot` pushed it)
-    /// - which is what [`App::body_len`]'s bill has to know to tell the pane from the frame.
-    pub(crate) marker_drawn: bool,
     /// The model this session is talking to, kept past the end of a turn: the composer's line has
     /// to say what it is talking to while nothing is running, which is most of the time. It
     /// arrives on `Hello` too, so a head with no turn yet has an answer.
@@ -1788,7 +1793,6 @@ impl App {
             foot_marker: None,
             foot_run: None,
             marker_row: false,
-            marker_drawn: false,
             body_len: 0,
             attaching: false,
             fetching: None,
