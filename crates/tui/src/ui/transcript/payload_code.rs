@@ -219,7 +219,38 @@ fn lang_of(sample: &str, named: Option<&str>) -> Option<Lang> {
 /// (`Makefile`) or `name.ext`, then [`C_FAMILY`]. `detect` gets no sample, so it never reads
 /// contents; a command naming nothing (`cargo test`) leaves the answer to the shape probe.
 fn named_lang(named: &str) -> Option<Lang> {
-    named_paths(named).into_iter().find_map(lang_of_name)
+    read_paths(named).into_iter().find_map(lang_of_name)
+}
+
+/// The commands whose output is the text of the files they name. `python3 x.py`, `wc -l *.jsonl`
+/// and `scp a.jsonl .` name a file too, but print a program's output, and a grammar drawing that
+/// colours the digits of a hash and the columns of a table.
+const READERS: &[&str] = &[
+    "cat", "head", "tail", "sed", "nl", "bat", "less", "more", "grep", "egrep", "fgrep", "rg",
+    "ag", "awk", "cut", "tac", "sort", "uniq", "view",
+];
+
+/// The file names a command line gives to a [`READERS`] verb: each `&&`, `||`, `;` or `|`
+/// segment's first word that is not an `X=y` assignment, its own `/`-prefix dropped.
+fn read_paths(command: &str) -> Vec<&str> {
+    // A `read` call's target (`src/x.cpp 40 337`, or its numbers first) is a file and its body
+    // that file's text: every word a number or a file name, and no verb.
+    if command
+        .split_whitespace()
+        .all(|w| w.bytes().all(|b| b.is_ascii_digit()) || lang_of_name(w).is_some() || is_path(w))
+    {
+        return named_paths(command);
+    }
+    command
+        .split(['&', '|', ';', '\n'])
+        .filter(|seg| {
+            seg.split_whitespace()
+                .find(|w| !w.contains('='))
+                .map(|w| w.rsplit('/').next().unwrap_or(w))
+                .is_some_and(|verb| READERS.contains(&verb))
+        })
+        .flat_map(named_paths)
+        .collect()
 }
 
 /// The language one word of a command names: rano's table first, then the C family. **rano has no
@@ -965,6 +996,18 @@ impl Pty {
     #[test]
     fn the_first_name_rano_knows_wins() {
         assert_eq!(named_lang("cat a.py b.rs"), Some(Lang::Python));
+        // A command that RUNS or counts a file prints its output, not its text.
+        assert_eq!(
+            named_lang("cd bench && python3 analyse_v3.py a.jsonl | tail -40"),
+            None
+        );
+        assert_eq!(named_lang("wc -l v3_s_*.jsonl"), None);
+        assert_eq!(
+            named_lang("scp -q lab1x1:/b/v3.jsonl . && wc -l v3.jsonl"),
+            None
+        );
+        assert_eq!(named_lang("cd src && sed -n '1,9p' x.rs"), Some(Lang::Rust));
+        assert_eq!(named_lang("LC_ALL=C grep -n fn *.go"), Some(Lang::Go));
         assert_eq!(
             named_lang("cat notes.txt b.rs"),
             Some(Lang::Rust),
@@ -1085,7 +1128,7 @@ impl Pty {
 
     /// The command that made it a Rust block: the last word of a `git status` names a `.rs`, and
     /// `named_lang` believes a statement over everything the lines look like.
-    const STATUS_CMD: &str = "git status --short crates/harnessd/src/harness.rs";
+    const STATUS_CMD: &str = "grep -n harness crates/harnessd/src/harness.rs";
 
     /// The role of every span one drawn line has, with the columns it covers.
     fn covers(line: &Line) -> Vec<(usize, usize, Role)> {
@@ -1249,7 +1292,7 @@ impl Pty {
                              check-fmt: 2 files checked\n";
 
     /// The command, which names `todo.rs` last: `named_lang` believes it over the lines.
-    const CHECK_FMT_CMD: &str = "cd /Users/dead/Projects/letibot/letibot && git diff --stat \
+    const CHECK_FMT_CMD: &str = "cd /Users/dead/Projects/letibot/letibot && grep -n check \
                                  crates/tools/src/builtins/todo.rs";
 
     /// The spans that cover the columns `from..to`, in order — the instrument for *is this word one
@@ -1688,7 +1731,7 @@ impl Pty {
             "the name rung answers Python for a prose payload's target"
         );
         assert_eq!(
-            named_lang(PROSE_DEPS),
+            named_lang("deps"),
             Some(Lang::Python),
             "and for `deps`, a file name rano's table knows"
         );
