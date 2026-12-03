@@ -1210,12 +1210,21 @@ fn a_run_marker_is_drawn_in_the_row_the_reply_ends_with() {
             }),
         },
     );
-    assert_eq!(
-        r.at(body),
-        r.at(pane),
-        "the body of a hidden row moved the conversation"
+    // The thought came BEFORE the reply, so its count stands above the reply while it streams, and
+    // the foot keeps only the call that came after it: nothing reorders when the reply's row lands.
+    let screen = &r.frames[body].screen;
+    let thought_at = row_with(screen, "[1 thinking line]")
+        .unwrap_or_else(|| panic!("no thought count:\n{}", screen.join("\n")));
+    let prose = row_with(screen, "I will check the ledger")
+        .unwrap_or_else(|| panic!("{}", screen.join("\n")));
+    assert!(thought_at < prose, "{}", screen.join("\n"));
+    let foot = row_with(screen, "tool call").expect("the call's count");
+    assert!(
+        !screen[foot].contains("thinking"),
+        "the thought is counted twice:\n{}",
+        screen.join("\n")
     );
-    at_the_foot(&r.frames[body], marker, "the walk's marker");
+    at_the_foot(&r.frames[body], foot, "the pane's count");
     r.check();
 }
 
@@ -1789,4 +1798,51 @@ fn a_run_marker_under_a_reply_that_ends_in_a_picture_is_on_one_row_and_moves_not
         "the counts are not the conversation's last row after a hidden row landed:\n{}",
         after.join("\n")
     );
+}
+
+/// The operator's arangodb turn: a round of hidden work landed, then the next round's reply streamed.
+/// The counts are the work BEFORE the reply, so they stand above it while it streams - not at the foot
+/// under it, where the reply's row landing lifted them over it and a new count started under it.
+#[test]
+fn a_landed_runs_count_stays_above_the_reply_that_streams_after_it() {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let mut r = Replay::new(a);
+    bare_round(&mut r, 1, "read");
+    r.apply("the next round starts", testing::turn_started("t2"));
+    let streams = r.apply(
+        "the next reply streams",
+        text("t2", "The ledger says nine."),
+    );
+    let screen = &r.frames[streams].screen;
+    let marker = row_with(screen, "1 tool call")
+        .unwrap_or_else(|| panic!("no count:\n{}", screen.join("\n")));
+    let prose =
+        row_with(screen, "The ledger says").unwrap_or_else(|| panic!("{}", screen.join("\n")));
+    assert!(
+        marker < prose,
+        "the earlier round's count is drawn under the reply that came after it:\n{}",
+        screen.join("\n")
+    );
+    r.apply(
+        "the reply's row is announced",
+        testing::appended("a2", "assistant"),
+    );
+    let landed = r.apply(
+        "the reply's row lands",
+        SessionEvent::TranscriptContent {
+            item_id: "a2".into(),
+            item: Box::new(TranscriptItem::Assistant {
+                text: "The ledger says nine.".into(),
+                tool_calls: Vec::new(),
+                truncated: false,
+            }),
+        },
+    );
+    let screen = &r.frames[landed].screen;
+    let marker = row_with(screen, "1 tool call")
+        .unwrap_or_else(|| panic!("no count:\n{}", screen.join("\n")));
+    let prose =
+        row_with(screen, "The ledger says").unwrap_or_else(|| panic!("{}", screen.join("\n")));
+    assert!(marker < prose, "{}", screen.join("\n"));
 }

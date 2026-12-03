@@ -1155,6 +1155,9 @@ pub struct App {
     /// no row yet, or a run of hidden rows at the foot. One answer, computed once a frame, read by the
     /// walk (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot.
     pub(crate) marker_row: bool,
+    /// Is a reply streaming into the pane this frame? A landed run is then work BEFORE that reply, so
+    /// its counts are drawn in place above it and never take the foot row under it.
+    pub(crate) pane_speaks: bool,
     /// Whether this frame PAINTED the counts in that row. Nothing in `body_len`'s bill reads it - the
     /// bill is `reserve` and the trailing blanks alone - so it is the replay instrument's term and not
     /// production arithmetic: `bottom::Mark` needs it to tell the row the marker owns from the one the
@@ -1819,6 +1822,7 @@ impl App {
             foot_marker: None,
             foot_run: None,
             marker_row: false,
+            pane_speaks: false,
             marker_drawn: false,
             body_len: 0,
             attaching: false,
