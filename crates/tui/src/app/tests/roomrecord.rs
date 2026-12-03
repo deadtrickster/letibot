@@ -8,6 +8,7 @@
 //! popup resolves that pointer instead: it asks the daemon for the message in this session's own
 //! name and shows it whole. See `app::diff_popup`.
 
+use super::redcard::rows_with;
 use super::*;
 
 /// The row the room sent, as `room::chat::record_line` spells a filed post.
@@ -15,14 +16,20 @@ const STUB: &str = "#221 [dm] from cc@etcd-a36 (external) to dm\n> Tranche, in o
                     [record #221, 1645 bytes: room read #221]";
 
 /// `#1109` as the operator was sent it: 353 bytes and two numbered gaps, under the room's own bound
-/// (`chat::RECORD_LINES` 20 lines, `RECORD_CHARS` 2000), so the room carries the message rather than
-/// a pointer. `Message::delivered` writes the header, then every body line under `> `.
+/// (`chat::RECORD_LINES` 20 lines, `RECORD_INLINE` 600 bytes), so the room carries the message
+/// rather than a pointer. `Message::delivered` writes the header, then every body line under `> `.
 const DM: &str = "#1109 [dm] from cc@letibot-835 (external) to dm\n\
                   > review d0010aef0..c78aafa8b, 2 gaps:\n\
                   > \n\
                   > 1. the notice card cuts its body after the first clause and prints a placeholder in place of the rest, so the message a person was sent cannot be read on the screen they read it.\n\
                   > \n\
                   > 2. a 353-byte message is a message: reading it must not mean running a tool, and the record form is for a post that is too big to draw.";
+
+/// The same shape said into a project room, where the wake's own cap (600 bytes) is the binding one:
+/// what the room carries whole, a reader must be woken with whole.
+const ROOM: &str = "#42 [project] from s-a (session) to all\n\
+                    > the gate is red at step three of the build, and the cause is the parser: it reads the caller's shape as its own, so \
+                    > every row that names a field is refused before it is compared. Fix the parser before the next landing.";
 
 /// The message the room holds under #221 - what only a read can answer.
 const WHOLE: &str = "Tranche, in order of value:\n\n1. the parser takes the caller's shape\n2. \
@@ -143,8 +150,8 @@ fn a_short_room_message_opens_as_it_was_sent() {
 }
 
 /// The operator's own dm: 353 bytes and two numbered gaps is under the room's bound, so what the
-/// reader gets is the message. Nothing on the screen names a record, the row the model was sent is
-/// the text itself, and the click opens it whole - the second gap, not a first clause.
+/// reader gets is the message - folded into its own rows at a width that cannot hold the card's one
+/// line, both gaps and all, never a first clause and never a pointer. A click still opens it whole.
 #[test]
 fn a_dm_of_353_bytes_is_drawn_as_its_message_and_never_as_a_record() {
     let mut a = with_row(DM);
@@ -155,13 +162,31 @@ fn a_dm_of_353_bytes_is_drawn_as_its_message_and_never_as_a_record() {
     let y = screen
         .iter()
         .position(|l| l.contains("chat cc@letibot-835 · #1109 in dm"))
-        .unwrap_or_else(|| panic!("the dm's card is drawn:\n{joined}")) as u16;
+        .unwrap_or_else(|| panic!("the dm's chat head is drawn:\n{joined}")) as u16;
     assert_eq!(
         crate::ui::transcript::user::agent_row_text(&a.items[0]).as_deref(),
         Some(DM),
         "what was sent is the message, whole"
     );
-    // The click on the row opens it, and the room is asked nothing: there is no pointer to resolve.
+    // The body is on the DRAWN rows, not one click away: the fold is the tree's own, each of the
+    // message's lines under the head that names who said it.
+    for said in [
+        "the notice card cuts its body",
+        "a 353-byte message is a message",
+        // And the LAST words of the body: a fold that dropped the tail would pass the two above.
+        "too big to draw.",
+    ] {
+        assert!(
+            !rows_with(&screen, said).is_empty(),
+            "`{said}` is not on a drawn row:\n{joined}"
+        );
+    }
+    assert_eq!(
+        rows_with(&screen, "chat cc@letibot-835").len(),
+        1,
+        "{joined}"
+    );
+    // And the click on the row opens it, with the room asked nothing: there is no pointer to resolve.
     assert_eq!(a.key(Key::Click { x: 6, y }), None);
     assert!(a.diff_popup.is_some(), "a click on the dm opens it");
     assert!(
@@ -170,13 +195,36 @@ fn a_dm_of_353_bytes_is_drawn_as_its_message_and_never_as_a_record() {
     );
     let opened = a.screen(140, 40).join("\n");
     assert!(
-        opened.contains("the notice card cuts its body"),
-        "the first gap is in the view:\n{opened}"
+        opened.contains("the notice card cuts its body")
+            && opened.contains("a 353-byte message is a message"),
+        "both gaps are in the view:\n{opened}"
     );
+}
+
+/// The room-wide path the bound moves, which at the base was a record pointer: a project-room post
+/// the room carries arrives whole - no `[record`, and no `[+N bytes]` cut from the wake either - and
+/// it is drawn here, on its own rows.
+#[test]
+fn a_room_wide_message_the_room_carries_is_drawn_and_not_cut_on_the_way_out() {
+    let mut a = with_row(ROOM);
+    let screen = a.screen(120, 40);
+    let joined = screen.join("\n");
+    assert!(!joined.contains("[record #"), "{joined}");
     assert!(
-        opened.contains("a 353-byte message is a message"),
-        "the second gap is in the view:\n{opened}"
+        !joined.contains("[+"),
+        "a carried message is not cut: {joined}"
     );
+    assert_eq!(
+        rows_with(&screen, "chat s-a · #42 in project").len(),
+        1,
+        "{joined}"
+    );
+    for said in ["the cause is the parser", "before the next landing."] {
+        assert!(
+            !rows_with(&screen, said).is_empty(),
+            "`{said}` is not on a drawn row:\n{joined}"
+        );
+    }
 }
 
 /// A post past the bound still reaches the reader as its pointer, and the pointer says how to read

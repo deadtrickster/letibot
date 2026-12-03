@@ -185,6 +185,11 @@ fn notice_parts(
                     .into_iter()
                     .map(|(l, c)| (CardLine::plain(trim_to(&l, cols)), c)),
             );
+        } else if let Some(lines) = crate::ui::transcript::notice_card::room_rows(part, cols, &card)
+        {
+            // A room message the card's one line cannot hold: drawn as the chat block it is, each
+            // row cut to the width - never at its first clause (see `room_rows`).
+            out.extend(lines.into_iter().map(|l| (l, None)));
         } else {
             out.push((card.cut(cols), None));
         }

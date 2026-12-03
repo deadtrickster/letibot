@@ -15,9 +15,8 @@
 
 use rano::style::Role;
 
-#[cfg(test)]
-use crate::ui::render::visible_width;
-use crate::ui::transcript::line_cards::{CLICK, Card, first_clause, flat, sentences};
+use crate::ui::render::{trim_to, visible_width, wrap};
+use crate::ui::transcript::line_cards::{CLICK, Card, CardLine, first_clause, flat, sentences};
 
 /// The longest a summarised part of a line is before it is cut with `…` - so the line's other
 /// facts and its hint survive at an ordinary width.
@@ -78,6 +77,36 @@ fn gist(text: &str) -> String {
 /// shape none of them knows. What a popup holding only a row's words draws, and what a test asks.
 pub(crate) fn session_notice(text: &str) -> Card {
     crate::app::Cards::readers_only().lines(&[text]).remove(0)
+}
+
+/// A room message whose card's one line cannot hold it (`cols` columns), drawn as the chat it is:
+/// the row naming who said it and where, then the message's own lines under it. The room files a
+/// post it cannot carry, so a body that reached this row is one a reader can read HERE - a line cut
+/// at its first clause is what sent the operator to `room read` for a paragraph (#1109).
+///
+/// `None` when the card fits - the row a short message still draws - and for a filed post, whose
+/// body IS the pointer and whose card names the read.
+pub(crate) fn room_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<CardLine>> {
+    use letibot_plugin::card::readers;
+    if readers::record_of(text).is_some() || visible_width(&card.line) <= cols {
+        return None;
+    }
+    let (head, body) = readers::room_chat(text)?;
+    let text = trim_to(&format!("{head} · {CLICK}"), cols);
+    let accent = (text.len() >= head.len()).then_some((0..head.len(), Role::Info));
+    let mut out = vec![CardLine { text, accent }];
+    for line in body {
+        if line.trim().is_empty() {
+            out.push(CardLine::plain(String::new()));
+            continue;
+        }
+        // Indented under the head, every row of a wrapped line alike, and never wider than `cols`
+        // (a line the block had to wrap would drop every accent on it - see `session_card_block`).
+        for row in wrap(line, cols.saturating_sub(2)) {
+            out.push(CardLine::plain(format!("  {row}")));
+        }
+    }
+    Some(out)
 }
 
 /// Whether a `\n\n` group opens a notice of its own - where [`notices`] splits a row.

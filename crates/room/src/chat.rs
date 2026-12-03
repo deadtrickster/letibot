@@ -911,13 +911,15 @@ pub fn echo_of(text: &str, recent: &[Message]) -> Option<u64> {
     None
 }
 
-/// The most lines, and the most characters, a post may have before the room files it as a record:
-/// the room carries the first line and a pointer, and the whole text is one `read` away. The bound
-/// is a READER's screen, not a byte budget - `#1109`, a 353-byte dm of five lines, was filed under
-/// the old three lines and reached its reader as `room read #1109`, a tool call for a paragraph.
-/// A record is the other shape: a report nobody wants in their transcript ([`MAX_TEXT`] largest).
+/// The most lines, and the most BYTES, a post may have before the room files it as a record: the
+/// room carries the first line and a pointer, and the whole text is one `read` away.
+///
+/// One number, and it is the smallest bound on the walk to a reader: a row carried here has to
+/// survive every wake (`harnessd::room::wake::CHAT_TEXT_MAX` also 600), because a body carried by
+/// the room and cut by the wake has no door at all. #1109 - a 353-byte dm of five lines - was filed
+/// under the old three lines and reached its reader as `room read #1109`: a tool call for a paragraph.
 pub const RECORD_LINES: usize = 20;
-pub const RECORD_CHARS: usize = 2000;
+pub const RECORD_INLINE: usize = 600;
 /// The most of a record's first line the room itself carries, in bytes.
 pub const RECORD_HEAD: usize = 240;
 /// The most whole-record text kept beside the ring, in bytes. Past it the oldest goes: the ring's own
@@ -926,7 +928,7 @@ pub const RECORD_BYTES: usize = 1024 * 1024;
 
 /// Is this post one the room files as a record instead of carrying whole?
 pub fn is_record_post(text: &str) -> bool {
-    text.lines().count() > RECORD_LINES || text.chars().count() > RECORD_CHARS
+    text.lines().count() > RECORD_LINES || text.len() > RECORD_INLINE
 }
 
 /// The line the room carries for a record: its first line, and the number `read` takes for the rest.
@@ -4074,7 +4076,7 @@ mod store_tests {
         .trim_end()
         .to_string();
         assert!(
-            whole.chars().count() > RECORD_CHARS,
+            whole.len() > RECORD_INLINE,
             "the fixture is past the bound that files it"
         );
         assert!(is_record_post(&whole));
@@ -4135,6 +4137,9 @@ mod store_tests {
             .expect("a message");
         assert_eq!(m.text, "three lines at most\nand this is two");
         assert!(!c.is_record(m.seq));
+        // The bound is BYTES, so a row the room carries is one every wake carries too.
+        assert!(!is_record_post(&"x".repeat(RECORD_INLINE)));
+        assert!(is_record_post(&"x".repeat(RECORD_INLINE + 1)));
     }
 
     /// The operator's own dm: 353 bytes, a review with two numbered gaps. It is a MESSAGE, not a

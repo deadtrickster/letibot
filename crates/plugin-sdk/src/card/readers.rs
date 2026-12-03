@@ -579,10 +579,7 @@ pub fn record_of(text: &str) -> Option<(u64, &str)> {
 fn room_message(text: &str) -> Option<Lines> {
     let (seq, room, after) = room_head(text)?;
     // The room's own fold of older lines carries no sender: `#41 [project] digest`.
-    let who = after
-        .strip_prefix("from ")
-        .map(|m| m.split_once(' ').map_or(m, |(w, _)| w))
-        .unwrap_or_default();
+    let who = sender_of(after);
     // The body as it arrived, flattened. NOT cut at its first clause: a body the room carried whole
     // IS the message, and a body it could not carry is the pointer naming how to read the rest
     // (`room read #N`). The clause cut hid both - `#1109`'s dm and `#221`'s record.
@@ -604,6 +601,36 @@ fn room_message(text: &str) -> Option<Lines> {
         parts,
         format!("chat · {room} #{seq}"),
     ))
+}
+
+/// The sender a room line's header names: `dead` in `from dead (say) to all`, and empty for the
+/// room's own digest, which carries none.
+fn sender_of(after: &str) -> &str {
+    after
+        .strip_prefix("from ")
+        .map(|m| m.split_once(' ').map_or(m, |(w, _)| w))
+        .unwrap_or_default()
+}
+
+/// A room line for a head that draws the body ITSELF when the card's one line cannot hold it: the
+/// phrase naming who said it and where (`chat dead · #41 in project`, or `chat project digest`), and
+/// the body as the lines it was written in. `None` for anything that is not a room line.
+///
+/// A room files a post it cannot carry whole, so a body that reached this row is one a reader can
+/// read here; the card's one line is what a narrow terminal cuts, which is the shape #1109 came in.
+pub fn room_chat(text: &str) -> Option<(String, Vec<&str>)> {
+    let (seq, room, after) = room_head(text)?;
+    let who = sender_of(after);
+    let head = match who.is_empty() {
+        true => format!("chat {room} digest"),
+        false => format!("chat {who} · #{seq} in {room}"),
+    };
+    let body = text
+        .lines()
+        .skip(1)
+        .map(|l| l.strip_prefix("> ").unwrap_or(l))
+        .collect();
+    Some((head, body))
 }
 
 /// The text a room message carries: every line after the header, without the room's `> `.
@@ -749,6 +776,28 @@ mod tests {
         let quoted = "#7 [project] from dead (say) to all\n> see [record #221, 1645 bytes: room \
                       read #221] for the rest";
         assert_eq!(record_of(quoted), None);
+    }
+
+    /// The pieces a head folds a room message from: who said it and where, then the body's own
+    /// lines - and nothing at all for a shape that is not a room line.
+    #[test]
+    fn a_room_line_gives_a_head_its_head_and_its_own_lines() {
+        let row = "#1109 [dm] from cc@letibot-835 (external) to dm\n> one\n> \n> two";
+        let (head, body) = room_chat(row).expect("a room line");
+        assert_eq!(head, "chat cc@letibot-835 · #1109 in dm");
+        assert_eq!(body, vec!["one", "", "two"]);
+        let digest = "#42 [project] digest\n12 earlier lines, summarised: the gate is green.";
+        assert_eq!(
+            room_chat(digest).map(|(h, _)| h).as_deref(),
+            Some("chat project digest")
+        );
+        assert_eq!(room_chat("a sentence no reader knows"), None);
+        // The one-line card is the same row, read whole: a short message still draws it.
+        let card = read(row).expect("the readers know a room line");
+        assert_eq!(
+            line(&card),
+            "chat cc@letibot-835 · #1109 in dm · one two · click for details"
+        );
     }
 
     /// A watch's news drawn from the bullets and from the one line per watch is one card: the

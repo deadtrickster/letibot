@@ -1949,7 +1949,7 @@ fn a_long_post_becomes_a_record_one_read_answers_whole() {
     let whole = format!("the build is red at step three\n{}", "detail. ".repeat(400))
         .trim_end()
         .to_string();
-    assert!(whole.len() > letibot_room::chat::RECORD_CHARS);
+    assert!(whole.len() > letibot_room::chat::RECORD_INLINE);
     let m = said(peer.say("1", "", &whole));
     assert_eq!(
         m.text,

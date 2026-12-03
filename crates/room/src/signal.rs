@@ -77,7 +77,7 @@ pub enum Count {
     /// A post refused as a repeat of one of the last few messages.
     EchoRefused,
     /// A post filed as a record: over [`crate::chat::RECORD_LINES`] lines or
-    /// [`crate::chat::RECORD_CHARS`] characters.
+    /// [`crate::chat::RECORD_INLINE`] bytes.
     RecordMade,
     /// A `read` of a message the room filed as a record: did the overflow get opened again?
     RecordOpen,

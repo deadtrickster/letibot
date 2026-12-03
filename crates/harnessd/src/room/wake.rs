@@ -608,6 +608,37 @@ mod tests {
         }
     }
 
+    /// Every row the room carries whole fits the smallest wake. A body the room keeps and the wake
+    /// then cuts arrives as `[+N bytes]`, which names no door - the room-wide twin of #1109's
+    /// truncation - so the two bounds move together or this fails. The room's own bound is
+    /// `RECORD_INLINE`, in bytes, because this one is.
+    #[test]
+    fn a_row_the_room_carries_whole_is_never_cut_on_its_way_out() {
+        use letibot_room::chat::{DM_ROOM, RECORD_INLINE};
+        assert!(
+            RECORD_INLINE <= CHAT_TEXT_MAX && RECORD_INLINE <= DM_TEXT_MAX,
+            "the room carries {RECORD_INLINE} bytes whole and a wake stops at {CHAT_TEXT_MAX}"
+        );
+        let at_bound = "x".repeat(RECORD_INLINE);
+        assert!(!letibot_room::chat::is_record_post(&at_bound));
+        for (room, to, names) in [
+            (DM_ROOM, Some("s-me"), true),
+            ("project/aaaaaaaaaaaa", None, true),
+            ("project/aaaaaaaaaaaa", None, false),
+        ] {
+            let mut m = said(to, &at_bound);
+            m.kind = letibot_room::Seat::Session;
+            m.author = "s-peer".into();
+            m.room = room.into();
+            let got = chat_sentence(&m, names);
+            assert!(
+                !got.contains("bytes]"),
+                "a post the room carried whole was cut on its way out ({room}, names={names}): {}",
+                &got[got.len().saturating_sub(RECORD_INLINE + 80)..]
+            );
+        }
+    }
+
     /// The operator's text is never cut, an agent's DM stops at [`DM_TEXT_MAX`], and a line that
     /// only passes by stops at [`CHAT_TEXT_MAX`].
     #[test]
