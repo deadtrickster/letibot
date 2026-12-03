@@ -1565,6 +1565,9 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     let stored = stored_sessions(&cfg);
     let session_id = cfg.session_id.clone();
     let store_path = cfg.store.clone();
+    // Where the store is, kept past the move into the open: a start that is REFUSED has one more
+    // question to ask it - who holds the session - and `cfg` is gone by then.
+    let store_at = cfg.store_at();
 
     // The seat, before the first session: a `--flowy` that cannot be honoured is a startup
     // error, not a session that quietly hears nothing. Opening takes the local waiter claim
@@ -2012,6 +2015,18 @@ pub fn run(args: &[String]) -> Result<i32, String> {
             Ok(s) => s,
             Err(e) => {
                 let why = boot.failed(e.to_string());
+                // And a head on its way to this socket is owed the reason rather than the fact:
+                // this daemon was started for a session another live process holds, and the
+                // sentence names that process, its folder and the command that opens it there.
+                // Said before the shutdown, because the hub's goodbye is what the head reads.
+                if let Some(held) = store_at
+                    .as_ref()
+                    .and_then(|at| at.open_existing().ok())
+                    .and_then(|s| crate::writer::held_elsewhere(&s, &session_id))
+                    && let Some(hub) = registry.get(&session_id)
+                {
+                    hub.close_saying(held);
+                }
                 daemon.shutdown();
                 // A start that failed is a stop too: the next daemon reads it as one, not a crash.
                 lifeline.stopped();
@@ -3476,20 +3491,59 @@ fn same_folder(ws: &std::path::Path, here: &std::path::Path) -> bool {
         || ws.starts_with(here.join(".claude/worktrees"))
 }
 
+/// The row an ID named, as the one row to offer. `Named::of` answers `None` for an unnamed
+/// session, which is right for a NAME and wrong for an ID: an id names exactly one session however
+/// it is titled, so an untitled one is named by its id. (The launcher reads these rows as TABS, and
+/// a tab-separated empty field cannot survive that read - so the title is never empty here.)
+fn named_by_id(s: &letibot_tokencore::store::StoredSession) -> letibot_tokencore::store::Named {
+    let title = s
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| s.id.clone());
+    letibot_tokencore::store::Named {
+        id: s.id.clone(),
+        title,
+        folder: s
+            .workspace_canon
+            .clone()
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| letibot_tokencore::store::canonical_folder(&s.workspace_root)),
+        archived: s.archived_ms.is_some(),
+        created_ms: s.created_ms,
+        last_activity_ms: s.last_activity_ms,
+    }
+}
+
 /// What a typed name means for `--continue`/`-r`, by the store's ONE rule
-/// ([`letibot_tokencore::store::meaning_of`]): an exact live name of this folder is opened; a
-/// prefix, an archived session or a session of another folder is OFFERED, because opening the
-/// wrong conversation is worse than a question. An id is an id and skips the search.
+/// ([`letibot_tokencore::store::meaning_of`]): an exact live name of this folder is opened; a prefix,
+/// an archived session or a session of another folder is OFFERED. An id skips the NAME search and
+/// still answers its FOLDER - a daemon started for a folder that merely contains it refuses it.
 fn find_session(
     all: &[letibot_tokencore::store::StoredSession],
     name: &str,
     here: &std::path::Path,
 ) -> Result<Found, String> {
-    if let Some(s) = all.iter().find(|s| s.id == name) {
-        return Ok(Found::Here(s.id.clone()));
-    }
     let canon = letibot_tokencore::store::canonical_folder(&here.to_string_lossy());
     let here_path = std::path::Path::new(&canon);
+    if let Some(s) = all.iter().find(|s| s.id == name) {
+        let ws = s
+            .workspace_canon
+            .as_deref()
+            .filter(|c| !c.is_empty())
+            .map(std::path::Path::new)
+            .unwrap_or_else(|| std::path::Path::new(&s.workspace_root));
+        if same_folder(ws, here_path) || same_folder(std::path::Path::new(&s.workspace_root), here)
+        {
+            return Ok(Found::Here(s.id.clone()));
+        }
+        return Ok(Found::Offer {
+            kind: "there",
+            rows: vec![named_by_id(s)],
+        });
+    }
     let local: Vec<_> = all
         .iter()
         .filter(|s| is_conversation(s))

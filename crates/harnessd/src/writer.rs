@@ -181,3 +181,31 @@ pub(crate) fn daemon_workspace(pid: u32) -> Option<String> {
         .find(|(_, at, _)| *at == Some(pid))
         .map(|(workspace, _, _)| workspace)
 }
+
+/// The sentence a head is owed when a daemon started for `session_id` finds the writer row held by
+/// another live process: who holds it, the folder that process serves, and the one command that
+/// opens the session there. `None` when the row is nobody else's, so a start refused for some other
+/// reason still says the plain goodbye. The folder is the runtime record's ([`daemon_workspace`]).
+pub(crate) fn held_elsewhere(store: &Store, session_id: &str) -> Option<String> {
+    let Held::By(h) = held(store, session_id).ok()? else {
+        return None;
+    };
+    // Our own claim is not a refusal: this daemon took the row and failed at something else, and
+    // naming itself as the holder would send the operator to the folder they are already in.
+    if h.pid == std::process::id() {
+        return None;
+    }
+    Some(match daemon_workspace(h.pid) {
+        Some(ws) => format!(
+            "session {session_id} is held by the daemon of {ws}, pid {pid} — open it there: \
+             cd {ws} && letibot --session {session_id}",
+            pid = h.pid
+        ),
+        None => format!(
+            "session {session_id} is held by pid {pid} on {host}, which no launcher record places \
+             — stop it, or `letibot --status` in each folder to find the daemon that serves it",
+            pid = h.pid,
+            host = h.host
+        ),
+    })
+}

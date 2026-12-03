@@ -162,3 +162,90 @@ fn the_resume_door_is_told_who_holds_a_session_by_the_rule_the_open_refuses_by()
         .expect("the claim is released");
     assert!(source.holder_of("s-contended").is_none(), "released");
 }
+
+/// The sentence a head is owed when the daemon it reached found the session held ELSEWHERE: the
+/// process, the folder the runtime record places it in, and the one command that opens the session
+/// there. Without the folder the head can only say "shutting down", which is the defect.
+#[test]
+fn a_session_held_by_another_launched_daemon_says_where_to_open_it() {
+    let dir = TempDir::new("elsewhere");
+    let db = dir.0.join("sessions.db");
+    let store = Store::open(&db).expect("the store opens");
+
+    // A live process that is NOT this one: the guard reads a daemon's claim, and a test process's
+    // own claim is not a refusal (`held_elsewhere` says so).
+    let mut holder = std::process::Command::new("/bin/sleep")
+        .arg("60")
+        .spawn()
+        .expect("a stand-in for the other daemon");
+    let pid = holder.id();
+    store
+        .claim_session_writer(
+            "s-contended",
+            &format!("elsewhere/{pid}/1"),
+            pid,
+            &crate::mergequeue::lease::this_daemon().host,
+            letibot_sessionlog::registry::now_ms(),
+            0,
+        )
+        .expect("the claim writes");
+
+    // The record a launcher writes beside its socket. It lands in THIS box's runtime dir - there
+    // is one per box and the reader has no other door - under a name of its own, and it is removed
+    // below.
+    let rundir = letibot_tools::lifecycle::rundir();
+    std::fs::create_dir_all(&rundir).expect("the runtime dir");
+    let record = rundir.join(format!("held-test-{}-{pid}.json", std::process::id()));
+    let elsewhere = dir.0.join("llama.cpp-cachetier");
+    std::fs::write(
+        &record,
+        serde_json::json!({
+            "workspace": elsewhere.display().to_string(),
+            "socket": dir.0.join("far.sock").display().to_string(),
+            "pid": pid,
+            "role": "leticode",
+        })
+        .to_string(),
+    )
+    .expect("the daemon record");
+
+    let said = crate::writer::held_elsewhere(&store, "s-contended").expect("it is held elsewhere");
+    assert!(
+        said.contains(&format!("held by the daemon of {}", elsewhere.display())),
+        "the holder's folder comes from the runtime record: {said}"
+    );
+    assert!(
+        said.contains(&format!("pid {pid}")),
+        "and the process, so a person can find it: {said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "cd {} && letibot --session s-contended",
+            elsewhere.display()
+        )),
+        "and the way in, spelled out: {said}"
+    );
+
+    // Our own claim is not somebody else's: a daemon that took the row and failed at something
+    // else must not be sent to the folder it is already in.
+    store
+        .release_session_writer("s-contended", &format!("elsewhere/{pid}/1"))
+        .expect("the claim is released");
+    store
+        .claim_session_writer(
+            "s-contended",
+            &format!("mine/{}/1", std::process::id()),
+            std::process::id(),
+            &crate::mergequeue::lease::this_daemon().host,
+            letibot_sessionlog::registry::now_ms(),
+            0,
+        )
+        .expect("this process's claim writes");
+    assert!(
+        crate::writer::held_elsewhere(&store, "s-contended").is_none(),
+        "this process's own claim is not a refusal"
+    );
+    let _ = holder.kill();
+    let _ = holder.wait();
+    let _ = std::fs::remove_file(&record);
+}

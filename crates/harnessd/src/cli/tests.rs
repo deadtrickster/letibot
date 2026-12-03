@@ -130,6 +130,75 @@ fn a_folder_below_this_one_is_elsewhere_so_home_moves() {
     }
 }
 
+/// An ID names one session exactly, and its FOLDER is still asked: the row says which daemon the
+/// session belongs to, and a daemon started for a folder that merely contains that one is refused
+/// by the session's own writer row a moment later (the defect this answers).
+#[test]
+fn an_id_says_its_folder_and_a_folder_that_only_contains_it_is_not_here() {
+    let all = spread(&[
+        (
+            "s-9",
+            "cachetier",
+            "/u/Projects/llama.cpp-cachetier",
+            None,
+            None,
+        ),
+        ("s-7", "home", "/u", None, None),
+    ]);
+    let home = std::path::Path::new("/u");
+    match find_session(&all, "s-9", home).unwrap() {
+        Found::Offer {
+            kind: "there",
+            rows,
+        } => {
+            assert_eq!(rows.len(), 1, "an id is one row: {rows:?}");
+            assert_eq!(
+                (
+                    rows[0].id.as_str(),
+                    rows[0].folder.as_str(),
+                    rows[0].title.as_str()
+                ),
+                ("s-9", "/u/Projects/llama.cpp-cachetier", "cachetier"),
+                "the row the launcher offers names the folder to go to"
+            );
+        }
+        f => panic!("a session in a folder below ~ is not this folder's: {f:?}"),
+    }
+    // The same id, asked FROM the folder it is in, is this folder's and nothing is asked.
+    match find_session(
+        &all,
+        "s-9",
+        std::path::Path::new("/u/Projects/llama.cpp-cachetier"),
+    )
+    .unwrap()
+    {
+        Found::Here(id) => assert_eq!(id, "s-9"),
+        f => panic!("asked from its own folder, an id is here: {f:?}"),
+    }
+    match find_session(&all, "s-7", home).unwrap() {
+        Found::Here(id) => assert_eq!(id, "s-7"),
+        f => panic!("{f:?}"),
+    }
+}
+
+/// A session nobody titled is offered by its ID. The launcher reads these rows as TABS, where an
+/// empty field cannot survive, so the row an id names always carries a title - its own id.
+#[test]
+fn an_untitled_session_is_offered_by_its_id() {
+    let all = spread(&[("s-8", "", "/p/far", None, None)]);
+    match find_session(&all, "s-8", std::path::Path::new("/p/here")).unwrap() {
+        Found::Offer {
+            kind: "there",
+            rows,
+        } => assert_eq!(
+            (rows[0].id.as_str(), rows[0].title.as_str()),
+            ("s-8", "s-8"),
+            "an untitled session is named by its id, never by an empty field"
+        ),
+        f => panic!("{f:?}"),
+    }
+}
+
 #[test]
 fn a_name_in_several_other_folders_gives_all_of_them() {
     let all = spread(&[
