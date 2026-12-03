@@ -1361,11 +1361,15 @@ impl Bridge {
     /// Move the session's approval point, and ask a PERSON for the one that needs them -
     /// `leticode_mode`. The bridge never consents: a program that sent `consented: true`
     /// for `allow-all` would be exactly the lie the consent exists to prevent.
+    ///
+    /// A CHILD of a session this bridge holds is a session of its own here: `… -sub-…` answers, and
+    /// the point set on it is the child's own - its parent's later `/mode` does not take it back
+    /// (`Harness::point_is_own`). A child of a session it does not hold is refused by name.
     pub fn set_mode(&self, session: &str, mode: &str) -> Result<Value, String> {
         if mode.trim().is_empty() {
             return Err("`mode` is empty: name the approval point, e.g. `writes-allowed`".into());
         }
-        let h = self.head(session)?;
+        let h = self.head_or_child(session)?;
         // Inside a VM the boundary IS the guest, so `allow-all` there needs nobody - and before the
         // worker has opened there is nobody who could be asked. The point is queued instead of a
         // card being put in front of a person who would be answering a question already settled.
@@ -1854,6 +1858,59 @@ impl Bridge {
                 held.join(", ")
             }
         ))
+    }
+
+    /// The head a verb about a session's OWN approval point speaks through: the session this
+    /// bridge holds, or a CHILD of one it holds.
+    ///
+    /// A subagent is a session in its parent's daemon (`Hub::attach` serves it like any other), and
+    /// its point is its own the moment somebody sets it - so `leticode_mode` on
+    /// `…-sub-…` is the door the operator asked to be open, and no child of a session this bridge
+    /// does NOT hold is reachable: the parent edge in the store is what makes a child this seat's.
+    /// The head attached for a child is not held (`hold` is what `leticode_list` and `listicode_stop`
+    /// read), so one verb about one child leaves the bridge's holds exactly as they were.
+    fn head_or_child(&self, session: &str) -> Result<Arc<Head>, String> {
+        if let Some(h) = self.held(session) {
+            return Ok(h);
+        }
+        // Not a child of anything the store knows: the held-session refusal, whole.
+        let Some(parent) = parent_of(self, session)? else {
+            return self.head(session);
+        };
+        let held_parent = self.held(&parent).ok_or_else(|| {
+            format!(
+                "`{session}` is a subagent of `{parent}`, which this bridge does not hold: a \
+                 child's point is set through the session that started it, and that one is not \
+                 held here"
+            )
+        })?;
+        if held_parent.watch_only {
+            return Err(format!(
+                "`{parent}` is watched, not held, so its child `{session}` is not this bridge's to \
+                 move: attach with `watch_only: false` if you mean to drive it"
+            ));
+        }
+        let d = daemon::resolve(&held_parent.worktree)
+            .map_err(|why| format!("its parent's daemon cannot be found: {why}"))?;
+        Ok(Arc::new(Head::attach(&d, session)?))
+    }
+}
+
+/// The parent a session hangs off, from the store's own row: `None` for a root, and an `Err` only
+/// when the store could not be read - which is not the same fact as *no parent*.
+fn parent_of(bridge: &Bridge, session: &str) -> Result<Option<String>, String> {
+    let at = crate::holds::store_of(bridge)?;
+    if !crate::store::exists(&at) {
+        return Ok(None);
+    }
+    let store = crate::store::open_read(&at, "session", None)?;
+    match store.session(session) {
+        Ok(Some(row)) => Ok(row.parent_session_id.filter(|p| !p.is_empty())),
+        Ok(None) => Ok(None),
+        Err(e) => Err(format!(
+            "`{session}` could not be read from {}: {e}",
+            at.display()
+        )),
     }
 }
 
@@ -3391,5 +3448,62 @@ mod tests {
         assert!(why.contains("NOT collected"), "{why}");
         assert!(why.contains("never copied out"), "{why}");
         assert!(why.contains("firecode extract r1"), "{why}");
+    }
+
+    /// `leticode_mode` on a CHILD is the child's own point, and the store's parent edge is the
+    /// whole of what makes a subagent a session this seat may speak for: a child whose parent this
+    /// bridge does not hold is refused NAMING that parent, and a root keeps the held-session
+    /// refusal. What is NOT covered here is the attach itself - that needs a live daemon, and
+    /// `crates/bridge/tests/mode_consent.rs` is where a head exists.
+    #[test]
+    fn a_childs_mode_names_the_parent_that_has_to_hold_it() {
+        let dir = letibot_sessionlog::testing::scratch_root()
+            .join(format!("sub-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("sessions.db");
+        let store = letibot_tokencore::Store::open(&db).expect("a store");
+        for (id, parent) in [
+            ("s-held", None),
+            ("s-held-sub-1", Some("s-held")),
+            ("s-other-sub-1", Some("s-other")),
+            ("s-rootless", None),
+        ] {
+            store
+                .put_session(&letibot_tokencore::store::SessionRecord {
+                    id: id.into(),
+                    title: None,
+                    model_id: String::new(),
+                    dialect_sha: String::new(),
+                    workspace_root: dir.display().to_string(),
+                    owner: "dead".into(),
+                    approvers: Vec::new(),
+                    role: None,
+                    parent_session_id: parent.map(str::to_string),
+                })
+                .expect("a row");
+        }
+        drop(store);
+        let b = Bridge::new().with_names(&db, &dir);
+
+        // A child names the session that started it, so the operator learns which hold is missing
+        // rather than that the id is unknown.
+        let e = b
+            .set_mode("s-other-sub-1", "read-only")
+            .expect_err("its parent is not held");
+        assert!(
+            e.contains("`s-other-sub-1` is a subagent of `s-other`"),
+            "{e}"
+        );
+        assert!(e.contains("which this bridge does not hold"), "{e}");
+
+        // And a session with no parent keeps the refusal that names what it does hold.
+        let e = b
+            .set_mode("s-rootless", "read-only")
+            .expect_err("nothing is held");
+        assert!(
+            e.contains("no session `s-rootless` is held by this bridge"),
+            "{e}"
+        );
     }
 }
