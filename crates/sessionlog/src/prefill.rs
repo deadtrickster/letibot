@@ -24,12 +24,8 @@ pub const MIN_SPAN_MS: u64 = 400;
 pub const MIN_AVERAGE_MS: u64 = 50;
 
 /// The frames of one prefill inside [`WINDOW_MS`], and the two numbers a reader takes from them.
-///
-/// `time_ms` is the frame's own stamp rather than the head's clock: it rides the frame, so the
-/// rate is measured on the same clock the counters were taken on even when the head's frame is
-/// late. On a chat-completions door it is the request's elapsed time, on the local `/completion`
-/// door the server's own prompt clock - either way a difference of two frames is a duration, and
-/// dividing one by the other is the server's speed over that span.
+/// `time_ms` is the frame's own stamp, so the rate is read on the clock the counters were taken on,
+/// and a difference of two frames is a duration whatever base it starts at.
 #[derive(Debug, Clone, Default)]
 pub struct PrefillWindow {
     /// The last frame, as the bar draws it. Kept here too, so the rate and the counts a row shows
@@ -76,11 +72,9 @@ impl PrefillWindow {
         self.frame
     }
 
-    /// Tokens a second over the window, or `None` when it cannot support a rate: a span too short to
-    /// divide, or frames that advanced nothing (a server that has stopped).
-    ///
-    /// A window of one frame falls back to the average since the request started, which is all one
-    /// frame can support and what a head had before this.
+    /// Tokens a second over the window, or `None` when the span cannot support a rate - too short to
+    /// divide, or frames that advanced nothing (a stopped server). One frame falls back to the
+    /// average since the request started, which is all one frame can support.
     pub fn rate(&self) -> Option<f64> {
         let (Some(&(newest, to)), Some(&(oldest, from))) =
             (self.samples.back(), self.samples.front())

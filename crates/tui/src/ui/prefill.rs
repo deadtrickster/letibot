@@ -17,10 +17,9 @@ use crate::ui::render::trim_to;
 /// number that small spends columns a narrow row does not have.
 pub(crate) const MIN_WAIT_MS: u64 = 1_000;
 
-/// The segment, fullest first: the bar, the rate, the estimate, then the first-progress wait - and
-/// without the wait, without the estimate, without the rate, the bar alone, and `prefill N%`. The
-/// wait is the first thing given up because it explains the past rather than the now; the label is
-/// never given up.
+/// The segment, fullest first: bar, rate, estimate, then the first-progress wait - and without the
+/// wait, the estimate, the rate, bar alone, and `prefill N%`. The wait goes first because it is about
+/// the past rather than the now; the label never goes.
 pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize) -> Line {
     let pct = (p.fraction() * 100.0).round() as u64;
     let head = format!("prefill {pct}%");

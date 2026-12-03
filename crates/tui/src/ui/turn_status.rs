@@ -43,9 +43,8 @@ impl App {
             slow: self.turn_slow(),
         };
         // A prefill is the one phase whose row is not rano's: the rate a reader needs is the last few
-        // seconds' (the round's average drags while a server ramps) and the wait before the first frame
-        // is a number of its own. Everything around the segment - the spinner, the tone, the cut - is the
-        // row's as it was.
+        // seconds', and the wait before the first frame is a number of its own. The spinner, the tone
+        // and the cut around the segment are the row's as they were.
         let mut line = match status
             .prefill
             .filter(|p| p.total > 0 && p.processed < p.total)

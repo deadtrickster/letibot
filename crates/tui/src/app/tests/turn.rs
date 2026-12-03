@@ -381,7 +381,10 @@ fn a_later_rounds_wait_is_measured_from_its_own_start() {
     )));
     let line = a.turn_status(120);
     assert!(line.contains("waited 3.0s"), "{line}");
-    assert!(!line.contains("waited 62"), "the turn is not the round: {line}");
+    assert!(
+        !line.contains("waited 62"),
+        "the turn is not the round: {line}"
+    );
 }
 
 /// A turn of only reasoning and tool-call deltas still draws its row: it says `Responding`, carries
