@@ -158,15 +158,31 @@ pub struct TextRepeat {
     buf: Vec<u8>,
     last_space: bool,
     unchecked: usize,
+    min_span: usize,
 }
+
+/// Characters a tool call's repeat must cover: a call may write a file whose content repeats
+/// legitimately, so it takes a longer run than prose before it reads as a loop.
+pub const CALL_REPEAT_MIN_SPAN: usize = TEXT_REPEAT_WINDOW;
 
 impl TextRepeat {
     pub fn new(channel: &'static str) -> Self {
+        Self::spanning(channel, TEXT_REPEAT_MIN_SPAN)
+    }
+
+    /// The guard for a tool call's streamed arguments: a model can loop inside a call's JSON
+    /// (one key written thousands of times) as well as in its prose.
+    pub fn for_calls() -> Self {
+        Self::spanning("tool_call", CALL_REPEAT_MIN_SPAN)
+    }
+
+    fn spanning(channel: &'static str, min_span: usize) -> Self {
         TextRepeat {
             channel,
             buf: Vec::with_capacity(2 * TEXT_REPEAT_WINDOW),
             last_space: false,
             unchecked: 0,
+            min_span: min_span.min(TEXT_REPEAT_WINDOW),
         }
     }
 
@@ -193,7 +209,7 @@ impl TextRepeat {
             return None;
         }
         self.unchecked = 0;
-        let (period, copies) = repeating_tail(&self.buf)?;
+        let (period, copies) = repeating_tail(&self.buf, self.min_span)?;
         let block = &self.buf[self.buf.len() - period..];
         let shown = String::from_utf8_lossy(&block[..block.len().min(120)]);
         Some(Trip {
@@ -208,10 +224,10 @@ impl TextRepeat {
 
 /// The shortest period in the guard's range whose copies cover the tail far enough, and how
 /// many copies that is. Each candidate stops at its first mismatch, so prose costs one compare.
-fn repeating_tail(s: &[u8]) -> Option<(usize, usize)> {
+fn repeating_tail(s: &[u8], min_span: usize) -> Option<(usize, usize)> {
     let n = s.len();
     for p in TEXT_REPEAT_MIN_PERIOD..=TEXT_REPEAT_MAX_PERIOD {
-        let copies = TEXT_REPEAT_MIN_COPIES.max(TEXT_REPEAT_MIN_SPAN.div_ceil(p));
+        let copies = TEXT_REPEAT_MIN_COPIES.max(min_span.div_ceil(p));
         let need = p * copies;
         if need > n {
             if p * TEXT_REPEAT_MIN_COPIES > n {
@@ -421,5 +437,33 @@ mod tests {
         text.push_str("}\n");
         let mut g = TextRepeat::new("text");
         assert!(feed(&mut g, &text, &[11]).is_none());
+    }
+
+    /// The arangodb runaway: one key written over and over inside a `task` call's arguments.
+    #[test]
+    fn a_call_that_repeats_one_key_trips_the_call_guard() {
+        let mut g = TextRepeat::for_calls();
+        assert!(g.observe("{\"prompt\":\"x\"").is_none());
+        let mut tripped = None;
+        for i in 0..2000 {
+            if let Some(t) = g.observe(",\"perimeter\":\"code\"") {
+                tripped = Some((i, t));
+                break;
+            }
+        }
+        let (i, t) = tripped.expect("the loop was never caught");
+        assert_eq!(t.code, "repetition_collapse");
+        assert!(t.detail.contains("tool_call"), "{}", t.detail);
+        assert!(i < 600, "caught only after {i} copies");
+    }
+
+    /// A file written through a call may repeat a line: a run shorter than the call's span passes.
+    #[test]
+    fn a_call_writing_a_short_repeated_block_is_not_a_loop() {
+        let mut g = TextRepeat::for_calls();
+        let row = "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\\n";
+        for _ in 0..100 {
+            assert!(g.observe(row).is_none());
+        }
     }
 }

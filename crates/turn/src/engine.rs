@@ -1233,6 +1233,7 @@ impl TurnEngine {
         // A provider stream has no token ids for `GuardSet`, so its loops are caught as text.
         let mut text_guard = TextRepeat::new("text");
         let mut reasoning_guard = TextRepeat::new("reasoning");
+        let mut call_guard = TextRepeat::for_calls();
         let mut guard_trip: Option<Trip> = None;
         let mut on_delta = |d: &Delta| -> StreamFlow {
             // A server we run reports the prompt it is processing on the stream (`return_progress`).
@@ -1275,7 +1276,17 @@ impl TurnEngine {
                     });
                     reasoning_guard.observe(t)
                 }
-                Delta::ToolCall { .. } | Delta::Progress { .. } => None,
+                // Said on the call channel, so a head can show a call being written rather than a
+                // silent round, and guarded, because a model can loop inside a call's JSON too.
+                Delta::ToolCall { arguments, .. } => {
+                    sink.emit(TurnEvent::Delta {
+                        turn_id: turn_id.clone(),
+                        target: DeltaTarget::ToolCall,
+                        text: arguments.clone(),
+                    });
+                    call_guard.observe(arguments)
+                }
+                Delta::Progress { .. } => None,
             };
             if let Some(t) = tripped {
                 guard_trip = Some(t);
