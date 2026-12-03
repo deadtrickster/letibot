@@ -93,6 +93,10 @@ pub(crate) struct CapturingSink {
     /// Set on a `PromptProgress`, for the prefill watch: the stream itself carried the progress, so
     /// the door has no endpoint to poll and the next round must not try one.
     progress: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The round's prefill frames, windowed: what the daemon learns the server's speed from when a
+    /// door reports no `prompt_ms` of its own (a chat-completions door reports none, and the frames
+    /// are the only measurement there is).
+    prefill: Option<std::sync::Arc<std::sync::Mutex<letibot_sessionlog::prefill::PrefillWindow>>>,
 }
 
 impl CapturingSink {
@@ -109,6 +113,7 @@ impl CapturingSink {
             started: None,
             streamed: None,
             progress: None,
+            prefill: None,
         }
     }
 
@@ -132,6 +137,15 @@ impl CapturingSink {
     /// one place that knows which round is running.
     pub(crate) fn note_speech_to(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         self.spoke = Some(flag);
+    }
+
+    /// Arm the window the round's prefill frames are sampled into. The round loop keeps its own
+    /// handle and reads the rate at the round's end.
+    pub(crate) fn note_prefill_to(
+        &mut self,
+        window: std::sync::Arc<std::sync::Mutex<letibot_sessionlog::prefill::PrefillWindow>>,
+    ) {
+        self.prefill = Some(window);
     }
 
     /// Holds the round's ending back for [`Self::finish`], which is the round loop's, since it is the
@@ -176,9 +190,25 @@ impl EventSink for CapturingSink {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             }
-            TurnEvent::PromptProgress { .. } => {
+            TurnEvent::PromptProgress { progress, .. } => {
                 if let Some(flag) = &self.progress {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                if let Some(window) = &self.prefill {
+                    // The four counters, as `lift.rs` maps them onto the wire: this is the same frame
+                    // on the other side of that conversion, and the window holds the session's type.
+                    window.lock().unwrap_or_else(|e| e.into_inner()).observe(
+                        letibot_sessionlog::PromptProgress {
+                            total: progress.total,
+                            cache: progress.cache,
+                            processed: progress.processed,
+                            time_ms: progress.time_ms,
+                        },
+                        // The daemon's own clock is all this needs: it wants the speed, and the
+                        // wait before the first frame is the head's to say.
+                        letibot_sessionlog::event::now_ms(),
+                        0,
+                    );
                 }
             }
             _ => {}
@@ -2362,6 +2392,12 @@ impl Harness {
             // This sink holds the round's ending, because the round's end and the turn's end are two
             // facts and this loop is the only place that decides the second (see `CapturingSink`).
             let mut sink = CapturingSink::holding_the_rounds_end(self.hub.clone());
+            // And this round's prefill frames, windowed: the one measurement of a door that reports
+            // no `prompt_ms` - a chat-completions door reports none - and the steady rate everywhere.
+            let prefill_window = std::sync::Arc::new(std::sync::Mutex::new(
+                letibot_sessionlog::prefill::PrefillWindow::new(),
+            ));
+            sink.note_prefill_to(prefill_window.clone());
             // This round's offer, a trailing item `session.items` never sees. Not on a compaction turn,
             // where it would settle against calls the summary never made, nor on a cheap turn.
             if !self.compacting && !self.cheap_turn {
@@ -2513,7 +2549,17 @@ impl Harness {
                 // This round's own prefill rate, for the ONE line a later fold prints about what its
                 // new base costs to read again. Only a round that actually processed tokens has
                 // one: a prompt served whole from the cache measured nothing.
-                if ok.metrics.prompt_processed > 0 && ok.metrics.prompt_ms > 0.0 {
+                //
+                // The frames first, where the door sent any: `prompt_ms` is one average over a
+                // whole prompt, so a short round under-reads a server still warming up (800 where
+                // it runs at 2,000), and a chat-completions door reports no `prompt_ms` at all.
+                let windowed = prefill_window
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .rate();
+                if let Some(rate) = windowed {
+                    self.prefill_rate = Some(rate);
+                } else if ok.metrics.prompt_processed > 0 && ok.metrics.prompt_ms > 0.0 {
                     self.prefill_rate =
                         Some(ok.metrics.prompt_processed as f64 * 1000.0 / ok.metrics.prompt_ms);
                 }
@@ -6262,6 +6308,87 @@ mod endpoint_retry {
             "a round that spoke is not a stalled round, and the streak must not grow"
         );
         assert_eq!(said, 0, "a streaming round was named silent");
+    }
+
+    /// A progress frame does NOT end the silence watch, and this is the misread a self-hosted door
+    /// pays for: `spoke` is set by a `Delta` alone, so a prefill that streams `prompt_progress` for
+    /// longer than `slow_notice_seconds` (15 by default) is announced as a stall - while the counters
+    /// are arriving and the server is working. Pinned rather than changed: the rule and the threshold
+    /// are the operator's to rule on.
+    #[test]
+    fn a_progress_frame_does_not_end_the_silence_watch() {
+        use letibot_sessionlog::SessionEvent;
+        use letibot_turn::{EventSink, TurnEvent};
+        let hub = letibot_sessionlog::hub::Hub::new("silence-prefill");
+        let spoke = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut sink = CapturingSink::new(hub.clone());
+        sink.note_speech_to(spoke.clone());
+        let progress = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        sink.note_progress_to(progress.clone());
+        let watch = SilenceWatch::start(
+            hub.clone(),
+            // A `hosting = "self"` door is a PROVIDER route, so it is on this side of the fork.
+            Some("10.0.0.7:8080".into()),
+            std::time::Duration::from_millis(50),
+            "darwin/qwen3.8-flash-next".into(),
+            0,
+            spoke,
+        );
+        sink.emit(TurnEvent::PromptProgress {
+            turn_id: "t#1".into(),
+            progress: letibot_turn::PromptProgress {
+                total: 40_000,
+                cache: 0,
+                processed: 8_000,
+                time_ms: 3_000,
+            },
+        });
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let said = hub
+            .retained()
+            .iter()
+            .filter(|e| {
+                matches!(&e.event,
+                    SessionEvent::Warning { code, .. } if code == "model_slow_first_byte")
+            })
+            .count();
+        assert!(progress.load(std::sync::atomic::Ordering::SeqCst));
+        watch.finish();
+        assert_eq!(
+            said, 1,
+            "a prefill longer than the notice is announced as a stall"
+        );
+    }
+
+    /// The daemon's own reading of a prefill: the sink samples the frames into the window the round
+    /// loop holds, and the round's rate comes out of it - the measurement a chat-completions door has
+    /// no `prompt_ms` to give.
+    #[test]
+    fn a_progress_frame_feeds_the_daemons_prefill_window() {
+        use letibot_turn::{EventSink, TurnEvent};
+        let hub = letibot_sessionlog::hub::Hub::new("prefill-window");
+        let mut sink = CapturingSink::new(hub);
+        let window = std::sync::Arc::new(std::sync::Mutex::new(
+            letibot_sessionlog::prefill::PrefillWindow::new(),
+        ));
+        sink.note_prefill_to(window.clone());
+        for (processed, time_ms) in [(2_000u64, 1_000u64), (4_000, 2_000)] {
+            sink.emit(TurnEvent::PromptProgress {
+                turn_id: "t#1".into(),
+                progress: letibot_turn::PromptProgress {
+                    total: 40_000,
+                    cache: 0,
+                    processed,
+                    time_ms,
+                },
+            });
+        }
+        let rate = window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .rate()
+            .expect("two frames a second apart are a rate");
+        assert!((rate - 2_000.0).abs() < 1.0, "{rate}");
     }
 
     /// And a local round is never nagged about silence: a cold GGUF reload is 29-31 s and a long prefill is minutes,

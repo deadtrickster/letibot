@@ -130,6 +130,9 @@ impl App {
                     turn_id,
                     state: Some(TurnState::Running),
                     started_ms: started,
+                    // The ROUND's own start on the log's clock, beside the turn's: a prefill belongs
+                    // to a round, and its first frame's wait is measured from here.
+                    round_ms: ts,
                     last_ms: started,
                     turn_rows,
                     ..TurnPane::default()
@@ -150,6 +153,11 @@ impl App {
             }
             SessionEvent::PromptProgress { progress, .. } => {
                 if let Some(t) = self.turn.as_mut() {
+                    // The window is fed the envelope's clock as well as the frame: the frame says
+                    // how far the prompt got, the envelope when it arrived, and the wait before the
+                    // first frame is the second of those against the ROUND's own start.
+                    let round = t.round_ms;
+                    t.prefill.observe(progress, ts, round);
                     t.progress = Some(progress);
                 }
                 // Shown on the status line, not in the transcript - which is what a

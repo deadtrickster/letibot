@@ -65,6 +65,9 @@ pub mod peer;
 // process fact the protocol does not carry, so a head about to reuse a daemon can tell where its
 // caller's tools would run.
 pub mod placement;
+// A prefill's rate over its last few frames: one window, so a head's row and the daemon's estimate
+// of a cold fold cannot disagree about how fast the server is.
+pub mod prefill;
 pub mod protocol;
 pub mod question;
 pub mod registry;
@@ -103,6 +106,7 @@ pub use origin::{
     GroupRow, MCP_IDENTITY, SessionGroup, SessionOrigin, group_of, is_agent_identity,
     is_operator_top_level, is_shadow,
 };
+pub use prefill::PrefillWindow;
 pub use protocol::{
     Ack, AnswerMode, Attachment, AttachmentKind, Caps, ClientFrame, ContextAsk, ContextPos,
     ContextRange, ContextRef, DAEMON_FEATURES, DRIVER_TODOS_SINCE, EditorContext,

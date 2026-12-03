@@ -232,6 +232,158 @@ fn the_prefill_line_reads_as_nearly_done_when_the_prompt_was_mostly_cached() {
     }
 }
 
+/// One frame of a scripted prefill: `(arrived_ms, cache, processed, time_ms)`, against a 40,000-token
+/// prompt. The head's own clock is the daemon's here, so a frame's `arrived_ms` is what the envelope
+/// carries and the turn starts at `STARTED`.
+const STARTED: u64 = 1_000;
+const PROMPT: u64 = 40_000;
+
+fn a_stream(a: &mut App, frames: &[(u64, u64, u64, u64)]) {
+    a.clock(STARTED);
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        STARTED,
+        SessionEvent::TurnStarted {
+            turn_id: "t1".into(),
+            model: "qwen3-next-80b".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(STARTED),
+        },
+    )));
+    for (i, (at, cache, processed, time_ms)) in frames.iter().enumerate() {
+        a.apply(ServerFrame::Event(env_at(
+            2 + i as u64,
+            *at,
+            SessionEvent::PromptProgress {
+                turn_id: "t1".into(),
+                progress: letibot_sessionlog::event::PromptProgress {
+                    total: PROMPT,
+                    cache: *cache,
+                    processed: *processed,
+                    time_ms: *time_ms,
+                },
+            },
+        )));
+    }
+}
+
+/// The rate ramps 400 -> 2,000 tok/s over ten seconds, and the row follows the last window rather
+/// than the average: at this point the average is 1,200 and the server is running at 2,000.
+#[test]
+fn a_ramping_prefill_reads_as_the_last_window_and_not_the_average() {
+    let mut a = app();
+    let ramp = [
+        400u64, 800, 1_200, 1_600, 2_000, 4_000, 6_000, 8_000, 10_000, 12_000,
+    ];
+    let frames: Vec<(u64, u64, u64, u64)> = ramp
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                STARTED + 1_000 * (i as u64 + 1),
+                0,
+                *p,
+                1_000 * (i as u64 + 1),
+            )
+        })
+        .collect();
+    a_stream(&mut a, &frames);
+    let line = a.turn_status(120);
+    assert!(line.contains("prefill 30%"), "{line}");
+    assert!(
+        line.contains("2000 tok/s"),
+        "the last window, not 1,200: {line}"
+    );
+    assert!(!line.contains("1200 tok/s"), "{line}");
+    // The estimate is from that rate: 28,000 tokens left at 2,000 a second.
+    assert!(line.contains("~14.0s left"), "{line}");
+    // And the wait before the server said anything is its own number.
+    assert!(line.contains("waited 1.0s"), "{line}");
+}
+
+/// A server that takes twelve seconds to its first frame: the wait says twelve, and the rate is the
+/// rate - an average from the request's start would read 500 tok/s here.
+#[test]
+fn a_long_wait_before_the_first_frame_is_said_and_does_not_drag_the_rate() {
+    let mut a = app();
+    a_stream(
+        &mut a,
+        &[
+            // The 0% frame a server sends when the slot starts: the wait's marker, no work in it.
+            (STARTED + 12_000, 5_000, 5_000, 12_000),
+            (STARTED + 13_000, 5_000, 7_000, 13_000),
+            (STARTED + 14_000, 5_000, 9_000, 14_000),
+            (STARTED + 15_000, 5_000, 11_000, 15_000),
+            (STARTED + 16_000, 5_000, 13_000, 16_000),
+        ],
+    );
+    let line = a.turn_status(120);
+    assert!(line.contains("waited 12.0s"), "{line}");
+    assert!(line.contains("2000 tok/s"), "the gap is not in it: {line}");
+    assert!(!line.contains("500 tok/s"), "{line}");
+}
+
+/// A flat stream is unchanged: the window and the average are the same number when nothing ramps.
+#[test]
+fn a_flat_prefill_reads_its_own_rate() {
+    let mut a = app();
+    let frames: Vec<(u64, u64, u64, u64)> = (1..=6u64)
+        .map(|i| (STARTED + 1_000 * i, 0, 2_000 * i, 1_000 * i))
+        .collect();
+    a_stream(&mut a, &frames);
+    let line = a.turn_status(120);
+    // 12,000 processed in 6,000 ms: the same number either way.
+    assert!(line.contains("2000 tok/s"), "{line}");
+    assert!(line.contains("~14.0s left"), "{line}");
+    // And a wait of exactly a second is still a wait worth saying.
+    assert!(line.contains("waited 1.0s"), "{line}");
+}
+
+/// A prefill belongs to a ROUND. Round 2's first frame is measured from round 2's own start: from the
+/// turn's, a three-round turn would report the rounds before it as a wait for this prefill.
+#[test]
+fn a_later_rounds_wait_is_measured_from_its_own_start() {
+    let mut a = app();
+    a.clock(STARTED);
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        STARTED,
+        SessionEvent::TurnStarted {
+            turn_id: "t1".into(),
+            model: "qwen3-next-80b".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(STARTED),
+        },
+    )));
+    // The same turn, a minute later: a tool call ran in between and this is round 2.
+    a.apply(ServerFrame::Event(env_at(
+        2,
+        STARTED + 60_000,
+        SessionEvent::TurnStarted {
+            turn_id: "t2".into(),
+            model: "qwen3-next-80b".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(STARTED),
+        },
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        3,
+        STARTED + 63_000,
+        SessionEvent::PromptProgress {
+            turn_id: "t2".into(),
+            progress: letibot_sessionlog::event::PromptProgress {
+                total: PROMPT,
+                cache: 0,
+                processed: 8_000,
+                time_ms: 3_000,
+            },
+        },
+    )));
+    let line = a.turn_status(120);
+    assert!(line.contains("waited 3.0s"), "{line}");
+    assert!(!line.contains("waited 62"), "the turn is not the round: {line}");
+}
+
 /// A turn of only reasoning and tool-call deltas still draws its row: it says `Responding`, carries
 /// no character count, and the spinner and clock move on the head's own clock with nothing arriving.
 #[test]

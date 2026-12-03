@@ -15,6 +15,9 @@ pub mod hint_bar;
 pub mod loading;
 pub mod paint;
 pub mod panes;
+// The prefill's segment of the status row: the window's rate, its estimate and the wait before the
+// server's first frame, in place of rano's average from the request's start.
+pub mod prefill;
 pub mod progress_row;
 pub mod render;
 pub mod rows;

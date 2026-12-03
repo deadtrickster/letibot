@@ -54,6 +54,10 @@ pub(crate) struct TurnPane {
     /// `raw_call` and is not in a call.
     pub(crate) writing_call: bool,
     pub(crate) progress: Option<letibot_sessionlog::event::PromptProgress>,
+    /// This round's prefill frames, for a rate read over the last few seconds rather than from the
+    /// round's start. One per pane, and a pane is one round, so a new request never inherits the
+    /// last one's window.
+    pub(crate) prefill: letibot_sessionlog::prefill::PrefillWindow,
     pub(crate) state: Option<TurnState>,
     /// Transcript rows appended while this turn ran - per ROUND, since each round builds a fresh pane.
     /// Once the turn has ended and those rows carry their content the transcript is authoritative, so
@@ -92,6 +96,10 @@ pub(crate) struct TurnPane {
     /// elapsed time as the one that watched it.
     pub(crate) started_ms: u64,
     pub(crate) last_ms: u64,
+    /// The `ts` of THIS round's `TurnStarted`, or 0 for a pane out of a snapshot. A prefill belongs
+    /// to a round, so the wait before its first frame is measured from here and not from
+    /// `started_ms`, which is the whole turn's beginning and would count every round before it.
+    pub(crate) round_ms: u64,
     /// The `ts` of the first and last `Delta { target: Reasoning }`, which is where
     /// `card::reasoning`'s `Thought for 4.2s` comes from. Zero means the reasoning arrived in a
     /// snapshot and has no honest duration.

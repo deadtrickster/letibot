@@ -42,7 +42,30 @@ impl App {
             now_ms: self.now_ms,
             slow: self.turn_slow(),
         };
-        let mut line = status.line(w);
+        // A prefill is the one phase whose row is not rano's: the rate a reader needs is the last few
+        // seconds' (the round's average drags while a server ramps) and the wait before the first frame
+        // is a number of its own. Everything around the segment - the spinner, the tone, the cut - is the
+        // row's as it was.
+        let mut line = match status
+            .prefill
+            .filter(|p| p.total > 0 && p.processed < p.total)
+        {
+            Some(p) => {
+                let tone = if status.slow {
+                    Role::Pending
+                } else {
+                    Role::Success
+                };
+                let mut l = Line::new(vec![
+                    Span::role(rano::agent::text::spinner(self.now_ms).to_string(), tone),
+                    Span::raw(" "),
+                ]);
+                l.spans
+                    .extend(crate::ui::prefill::line(&p, &t.prefill, w.saturating_sub(6)).spans);
+                rano::render::text::truncate_owned(l, w)
+            }
+            None => status.line(w),
+        };
         // What this turn is holding, and a switch waiting for it to end - the two facts about
         // NOW that are neither the phase nor the progress. Joined into ONE faint span so a narrow
         // row cuts the last word rather than losing a whole segment's separator.
