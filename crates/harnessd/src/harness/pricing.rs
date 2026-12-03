@@ -49,29 +49,30 @@ impl Harness {
     /// on the idle pass and at a round boundary - the two places a session can be told anything
     /// without landing a row between a call and its result.
     ///
+    /// **What is remembered is the STATE, never the words.** The words are a rendering of it: the
+    /// clock names a weekday while the end is more than a day away and only the hour once it is
+    /// nearer, so a window longer than a day - deepseek's weekend off-peak runs 63 hours - renders
+    /// two ways while it stands. Keyed on the words, that threshold was read as a turn and the
+    /// session was told `off-peak started` a second time, fifteen hours after it started.
+    ///
     /// The first look of a daemon's life records the state and says nothing: a session that opened
     /// in the middle of a window was not told it "started".
     pub(crate) fn flush_price(&self) {
         let now = self.limit_now_ms();
         let door = self.price_door();
         let price = self.price_now(now);
-        let state = match price {
-            Some(p) => letibot_provider::pricing::words(p, now, local_offset_s(now)),
-            None => match letibot_provider::pricing::door(&door) {
-                Some(letibot_provider::pricing::Door::Refused(why)) => {
-                    format!("pricing unreadable ({why})")
-                }
-                _ => "flat".to_string(),
-            },
-        };
-        let changed = {
+        let turned = {
             let mut said = self.price_said.lock().unwrap_or_else(|e| e.into_inner());
-            let was = said.insert(door.clone(), state.clone());
-            was.filter(|was| *was != state)
+            match said.insert(door.clone(), price) {
+                // Never looked before: this look is the seed, and a seed says nothing.
+                None => false,
+                Some(was) => was != price,
+            }
         };
         // Nothing turned: no frame and no sentence. The row itself is built at read time
-        // (`install_limits_source`), so a head that asks always gets the state of the moment.
-        let Some(price) = changed.and(price) else {
+        // (`install_limits_source`), so a head that asks always gets the state of the moment, and
+        // its words move with the clock without anyone being told the window started again.
+        let (true, Some(price)) = (turned, price) else {
             return;
         };
         // The row, pushed rather than stored: a head draws the model segment and its picker from

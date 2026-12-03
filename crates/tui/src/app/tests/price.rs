@@ -20,6 +20,18 @@ fn price_row(prices: &[&str]) -> letibot_sessionlog::protocol::SettingRow {
     }
 }
 
+/// The daemon's `models.doors` row: the door names a one-word spelling may be (`door catalogue`).
+fn doors_row(doors: &[&str]) -> letibot_sessionlog::protocol::SettingRow {
+    letibot_sessionlog::protocol::SettingRow {
+        key: letibot_sessionlog::protocol::MODEL_DOORS_KEY.into(),
+        value: String::new(),
+        source: String::new(),
+        editable: String::new(),
+        choices: doors.iter().map(|d| (*d).to_string()).collect(),
+        tools: Vec::new(),
+    }
+}
+
 /// The round's live model fact, exactly as the engine emits it: `TurnStarted.model` is `cfg.model`
 /// (`crates/turn/src/engine.rs`), the LOCAL BINDING alias the prompt is rendered with - never the
 /// `provider/model` the settings row carries. `seq` is past the row's, which is how a live turn
@@ -134,18 +146,42 @@ fn a_bare_alias_on_a_metered_session_names_the_door_it_is_metered_by() {
     }
 }
 
+/// A one-word spelling names a door when it is a name the daemon PUBLISHED as one. A preset whose
+/// default model does not resolve reports the provider's own name (`prompt_model_name`'s
+/// empty-model arm), so the row reads `deepseek` and the session is on DeepSeek: matched against
+/// `models.doors`, that is the door, and the segment says PEAK. Saying nothing here would leave the
+/// operator watching the expensive hour in silence on the one row that spells the door out.
+#[test]
+fn a_row_that_names_only_a_published_door_is_that_door() {
+    let mut a = app();
+    a.session_id = "s".into();
+    a.head_id = "h1".into();
+    a.apply(ServerFrame::Settings {
+        rows: vec![
+            model_row("deepseek"),
+            doors_row(&["deepseek deepseek", "glm zhipuai"]),
+            price_row(&["deepseek 1 PEAK until 18:30", "local 3 flat"]),
+        ],
+    });
+    a_round_on(&mut a, "deepseek-flash");
+    // The live alias is the NAME (it outranks the row for it); the ROW is what named the door, and
+    // without this arm the `None` it used to answer would leave the expensive window unstated.
+    assert_eq!(a.header_view().model, "deepseek-flash · PEAK until 18:30");
+}
+
 /// A door the head cannot name draws NO price segment. Two shapes with no door in them, both real:
-/// a daemon that could not resolve its preset's default model publishes the provider's NAME alone
-/// (`prompt_model_name`'s empty-model arm), and a head can hold nothing but the alias. `flat` for
-/// either would be a claim about a door nobody named - the claim above, one frame earlier.
+/// a one-word spelling that is no door's published name, and a head holding nothing but the alias.
+/// `flat` for either would be a claim about a door nobody named - the claim above, one frame
+/// earlier.
 #[test]
 fn a_door_the_head_cannot_name_draws_no_price_segment() {
-    for named in [Some("deepseek"), None] {
+    for named in [Some("deepseek-flash"), Some("nobody-at-all"), None] {
         let mut a = app();
         a.session_id = "s".into();
         a.head_id = "h1".into();
         let mut rows = Vec::new();
         rows.extend(named.map(model_row));
+        rows.push(doors_row(&["deepseek deepseek", "glm zhipuai"]));
         rows.push(price_row(&["deepseek 1 PEAK until 18:30", "local 3 flat"]));
         a.apply(ServerFrame::Settings { rows });
         a_round_on(&mut a, "deepseek-flash");

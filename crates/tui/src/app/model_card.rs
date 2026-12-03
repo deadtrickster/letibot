@@ -292,20 +292,33 @@ impl App {
     /// the daemon keeps them fresh: the `model` settings row (`deepseek/deepseek-flash`, or
     /// `local (alias)` for its own server), then the wiring the head was attached with.
     ///
-    /// `None` when neither names one. The header then says nothing about a price: an unnameable door
+    /// A one-word spelling names a door only when it is a name the daemon PUBLISHED as one: a preset
+    /// whose default model does not resolve reports the provider's own name (`prompt_model_name`'s
+    /// empty-model arm), and `models.doors` is the row that lists those names - so the word is
+    /// MATCHED, never guessed, and a bare alias that is no door's name still names nothing.
+    ///
+    /// `None` when nothing names one. The header then says nothing about a price: an unnameable door
     /// is a missing fact, and `flat` would be a claim about a door nobody identified.
     pub(crate) fn header_door(&self, model: &str) -> Option<String> {
         if let Some((door, _)) = model.split_once('/') {
             return Some(door.to_string());
         }
+        let doors = self.model_doors();
+        let named = |spelling: &str| -> Option<String> {
+            door_named_by(spelling).map(str::to_string).or_else(|| {
+                let word = spelling.trim();
+                doors
+                    .iter()
+                    .find(|(door, _)| door.as_str() == word)
+                    .map(|(door, _)| door.clone())
+            })
+        };
         let row = self
             .settings
             .iter()
             .find(|r| r.key == letibot_sessionlog::protocol::MODEL_KEY)
             .map(|r| r.value.as_str());
-        row.and_then(door_named_by)
-            .or_else(|| door_named_by(&self.wiring.model))
-            .map(str::to_string)
+        row.and_then(named).or_else(|| named(&self.wiring.model))
     }
 
     /// One `<door> <level> <words>` row, read the way both the limits and the price rows are

@@ -73,13 +73,17 @@ impl App {
                     }
                     let p = card.providers.iter().find(|p| p.key == key);
                     // The door the cursor would take first, else the first this box holds a key
-                    // for: one door's price stands for the row, since the row names the door.
+                    // for: one door's price stands for the row, since the row names the door. A
+                    // provider with NO doors - the daemon's own server, the fleet - is named by its
+                    // label, so `local` still gets the `flat` that is true of it.
                     let price = p.and_then(|p| {
                         let at = self.model_door_at(p);
                         p.doors
                             .get(at)
                             .into_iter()
                             .chain(&p.doors)
+                            .map(String::as_str)
+                            .chain(std::iter::once(p.label.as_str()))
                             .find_map(|d| prices.iter().find(|(x, _, _)| x == d))
                             .map(|(_, level, words)| (*level, words.clone()))
                     });

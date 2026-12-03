@@ -525,6 +525,27 @@ mod tests {
         assert_eq!(words(p.at(at), at, 0), "off-peak -70% until 01:00");
     }
 
+    /// The window that outlives a day is the one that taught this lesson: deepseek's weekend off-peak
+    /// runs Fri 10:00 to Mon 01:00, and the clock names the weekday while the end is over a day away
+    /// and only the hour once it is nearer - so the SAME state renders two ways while it stands. A
+    /// session told by those words would be told `off-peak started` twice.
+    #[test]
+    fn a_window_that_outlives_a_day_renders_two_ways_without_turning() {
+        let p = priced();
+        let friday = THURSDAY + 24 * H + 11 * H;
+        let sunday = THURSDAY + 3 * 24 * H + 2 * H;
+        assert_eq!(
+            p.at(friday),
+            p.at(sunday),
+            "one window: nothing turned between Friday morning and Sunday night"
+        );
+        assert_eq!(
+            words(p.at(friday), friday, 0),
+            "off-peak -50% until Mon 01:00"
+        );
+        assert_eq!(words(p.at(sunday), sunday, 0), "off-peak -50% until 01:00");
+    }
+
     /// The notice names the window that just started, once per turn: the words a head shows and
     /// the notice a session is told are the same instant.
     #[test]

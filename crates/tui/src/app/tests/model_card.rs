@@ -932,7 +932,12 @@ fn card_with_prices(lines: &[&str]) -> App {
 fn the_picker_says_the_price_of_the_hour_per_model_and_flat_once_per_door() {
     use letibot_ui::painter::Sgr;
     use rano::render::Role;
-    let mut a = card_with_prices(&["deepseek 1 PEAK until 18:30", "glm 3 flat", "gemini 3 flat"]);
+    let mut a = card_with_prices(&[
+        "deepseek 1 PEAK until 18:30",
+        "glm 3 flat",
+        "gemini 3 flat",
+        "local 3 flat",
+    ]);
     // Level two: deepseek's own models, each carrying the window it would be taken in.
     a.model_open = Some("deepseek".into());
     let models = rows(&a, 120);
@@ -953,6 +958,13 @@ fn the_picker_says_the_price_of_the_hour_per_model_and_flat_once_per_door() {
         .find(|l| l.contains("glm") && l.contains("keyed"))
         .unwrap_or_else(|| panic!("no glm row: {all}"));
     assert!(glm.ends_with("flat"), "{glm}");
+    // The daemon's own server has no model list to hang a door on, and is still a door whose price
+    // does not move: the row named by its label says so once.
+    let local = providers
+        .iter()
+        .find(|l| l.contains("local") && l.contains("key"))
+        .unwrap_or_else(|| panic!("no local row: {all}"));
+    assert!(local.ends_with("flat"), "{local}");
     let deepseek = providers
         .iter()
         .find(|l| l.contains("deepseek") && l.contains("keyed"))

@@ -165,6 +165,80 @@ fn each_turn_of_the_window_is_said_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The weekend's off-peak runs Friday 10:00 to Monday 01:00 - sixty-three hours, and a rendering
+/// that names the weekday and then, on Sunday, only the hour. **One start, however the words move:**
+/// the notice is keyed on the state, so the clock's own threshold is not a turn and does not announce
+/// a start that happened a day and a half earlier. This is the count the brief asks for, across a
+/// window longer than a day, on the branch's own record.
+#[test]
+fn a_weekend_is_said_once_however_its_words_are_rendered() {
+    let dir = scratch("weekend");
+    // Open in Thursday evening's off-peak, so the WEEKEND's start is one the session witnesses.
+    let (h, hub, clock) = on_deepseek(&dir, THURSDAY + 20 * H);
+    let at = |hours: u64| THURSDAY + hours * H;
+    let step = |hours: u64| {
+        clock.store(at(hours), std::sync::atomic::Ordering::SeqCst);
+        h.flush_price();
+    };
+    step(20);
+    assert!(
+        said(&hub).is_empty(),
+        "the first look seeds and says nothing"
+    );
+    // Friday's two expensive ranges: 01:00-04:00, then 06:00-10:00. Four true turns, and the last is
+    // the one that opens the weekend, at 10:00 UTC.
+    step(25);
+    step(28);
+    step(30);
+    step(34);
+    assert_eq!(said(&hub).len(), 4, "{:?}", said(&hub));
+    let weekend = said(&hub).last().cloned().expect("the weekend's start");
+    assert!(
+        weekend.starts_with("deepseek: off-peak started -50% until "),
+        "{weekend}"
+    );
+    // The end is over a day away, so the words name the DAY as well as the clock - whatever this
+    // box's zone is. A plain clock here would be the rendering of a window about to close.
+    let tail = weekend.rsplit(" until ").next().unwrap_or_default();
+    assert!(
+        tail.len() > "00:00".len(),
+        "the weekend's end is named by its day: {weekend}"
+    );
+    // Now walk the weekend to Sunday 02:00, an hour at a time. The row's words change there, when the
+    // end is under a day away; the window does not change at all.
+    let mut rendered: std::collections::BTreeSet<String> = Default::default();
+    for hours in 34..=74 {
+        step(hours);
+        rendered.insert(price_words(at(hours), 0, &["deepseek"])[0].clone());
+    }
+    assert!(
+        rendered
+            .iter()
+            .any(|w| w == "deepseek 0 off-peak -50% until Mon 01:00")
+            && rendered
+                .iter()
+                .any(|w| w == "deepseek 0 off-peak -50% until 01:00"),
+        "the walk must cross the clock's own threshold, or it proves nothing: {rendered:?}"
+    );
+    assert_eq!(
+        said(&hub).len(),
+        4,
+        "sixty-three hours of one window, and the words moving inside it is not a start: {:?}",
+        said(&hub)
+    );
+    // And the turn that IS a turn, at Monday 01:00, is the fifth sentence.
+    step(97);
+    assert_eq!(said(&hub).len(), 5, "{:?}", said(&hub));
+    assert!(
+        said(&hub)
+            .last()
+            .is_some_and(|s| s.starts_with("deepseek: peak started until ")),
+        "{:?}",
+        said(&hub)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The court has a deadline to arm: the instant the answer next changes, which is what makes the
 /// flip said while the session is idle. A door whose price is `flat` arms nothing and says nothing.
 #[test]

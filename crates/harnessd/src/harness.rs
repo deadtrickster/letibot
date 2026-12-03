@@ -322,9 +322,13 @@ pub struct Harness {
     /// say a threshold again.
     usage_said: std::sync::Arc<std::sync::Mutex<usage::UsageSaid>>,
     /// The price window each door this session has shown was last in, by door, so a turn of the
-    /// window is said once. Seeded by the first look, which says nothing: a session that opened
-    /// mid-window was not told it started.
-    price_said: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    /// window is said once. The STATE and the instant it ends - never the words, which are a
+    /// rendering of it that moves on the clock's own thresholds (a weekday named while the end is
+    /// over a day away, only the hour nearer). Seeded by the first look, which says nothing: a
+    /// session that opened mid-window was not told it started.
+    price_said: std::sync::Mutex<
+        std::collections::BTreeMap<String, Option<letibot_provider::pricing::Price>>,
+    >,
     /// The session's todo list, shared with the tool that writes it. The harness is the persister:
     /// `flush_todos` compares the board's version with the last one it handled and writes.
     todos: Arc<TodoBoard>,
