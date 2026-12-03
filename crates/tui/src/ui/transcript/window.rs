@@ -164,6 +164,8 @@ impl App {
         // Last frame's foot marker is last frame's: the walk below finds this frame's, and the pane's
         // count is added after it.
         self.foot_marker = None;
+        // The replay instrument's term, not the bill's: `body_len` is `reserve` and the trailing blanks
+        // alone, so this only tells `bottom::Mark` which frame it is looking at.
         self.marker_drawn = false;
         // Is a run of hidden ROWS the transcript's foot - a marker owed with no reply to stand under
         // it? The newest stretch of undrawn rows reaching the end of `items` is the only run that is:
@@ -176,13 +178,13 @@ impl App {
                 && unseen_run_at(&self.runs_index(), live, start)
                     .is_some_and(|(s0, end)| s0 == start && end == self.items.len())
         });
-        // Does this frame keep a ROW for the run marker - the air the reply ends with? The rung that
-        // hides the working, a reader on the tail, and something for the marker to stand for: a reply
-        // streaming into the pane (whose trailing air IS that row), work in flight with no row yet (the
-        // pane's own count), or a run of hidden rows at the foot. ONE answer, read by the walk
-        // (`at_the_foot`), by the repaint of the run it hands up, and by the trim at the foot. In every
-        // one of those states the row is the frame's whether or not a marker is drawn in it, which is
-        // what keeps the counts at the LEFT EDGE of that row instead of glued to the last line above it.
+        // Does this frame keep a ROW for the run marker? The rung that hides the working, a reader on the
+        // tail, and something for the marker to stand for: a reply streaming into the pane (whose trailing
+        // air is the blank the counts sit UNDER), work in flight with no row yet (the pane's own count), or
+        // a run of hidden rows at the foot. ONE answer, read by the walk (`at_the_foot`), by the repaint of
+        // the run it hands up, and by the trim at the foot. The row the counts stand in is the frame's
+        // whether or not they are painted there, which is what keeps them at the LEFT EDGE of that row
+        // instead of glued to the last line above it.
         //
         // AND THAT COSTS A ROW, which is the operator's question and is billed out loud. The counts stand
         // in a row of their own UNDER the air, so their FIRST appearance costs one line while a reply
@@ -278,11 +280,9 @@ impl App {
         // The live pane's count is NOT joined onto the last line the transcript drew. That door
         // (`live_joins`, and the `live_join` undo that went with it) glued the counts onto the end of
         // whatever the last speech row said - measured 2026-12-03, `[1 tool call, 1 thinking line]` at
-        // column 80 of a 160-column pane, the operator's *floating in the middle of the screen* - and
-        // it is not needed: the frame always keeps its own one-line air under the history, and
-        // `count_at_the_foot` lands the count there, at that blank's LEFT EDGE, for no line at all (the
-        // blank is in the buffer in both states). ONE door for one marker, and it writes a row the frame
-        // already had.
+        // column 80 of a 160-column pane, the operator's *floating in the middle of the screen* - and it
+        // is not needed: `count_at_the_foot` gives the counts a row of their own under the frame's air,
+        // at that row's LEFT EDGE. ONE door for one marker, at the price of that row.
 
         // The walk's foot marker, repainted from the run it stands for. The walk does not draw it as a
         // line (`foot_run`, above), and it cannot be remembered as a painted string either: the walk is
@@ -330,8 +330,8 @@ impl App {
 
         // The frame owes a run marker at its foot when no run of rows has carried the work in
         // flight: the pane's own count. One row, one door - the walk's marker (`foot_marker`, set
-        // above) or this one - and `window::body_window` draws whichever the frame has, in the frame's
-        // own air under the history (`count_at_the_foot`).
+        // above) or this one - and `window::body_window` draws whichever the frame has, in a row of
+        // its own under the frame's air (`count_at_the_foot`).
         let pane_foot = !superseded
             && self.visibility.hides_the_working()
             && live.work() > 0
@@ -573,6 +573,8 @@ impl App {
         // the same thing to the frame. `reserve` is the row they stand in, and it is what forbids gluing
         // them to a line above - the counts start at their own row's left edge, the left edge of the
         // prose - at the cost of that one row when they first appear.
+        // Recorded for `bottom::Mark` (the bill does not read it): this frame painted the counts in the
+        // row it reserved, which is one row more than a frame that only kept the row.
         self.marker_drawn = self.foot_marker.is_some();
         if let Some(painted) = self.foot_marker.take() {
             if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
