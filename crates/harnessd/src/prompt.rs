@@ -26,6 +26,9 @@ struct Run {
     /// run: the condition holds as long as the run does, and a sentence per beat is a sentence
     /// nobody reads.
     unreadable_said: bool,
+    /// A head asked for this run to stop and the ask was taken up: the interrupt character is down
+    /// its terminal and its wait loop owes the rest. A second ask is answered, not sent again.
+    interrupting: bool,
 }
 
 /// See the module header.
@@ -79,6 +82,7 @@ impl Prompts {
             stdin,
             req: None,
             unreadable_said: false,
+            interrupting: false,
         });
         self.hub.publish(SessionEvent::OperatorShellStarted {
             job: job.to_string(),
@@ -201,6 +205,72 @@ impl Prompts {
     }
 }
 
+/// The half of stopping the operator's own run that runs on the thread which read the head's
+/// frame: what is done at once, and what is left to the run's own wait loop. A value the tests
+/// read, since the hub's channel is the loop's to take and the loop is not in a unit test.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Interrupted {
+    /// The interrupt character went down the run's terminal, and the loop has the request.
+    Terminal,
+    /// The run has no terminal (a pipe), so the request is the loop's SIGINT alone.
+    SignalledByTheLoop,
+    /// The run's input is already closed: the request is recorded, and the loop's SIGINT and grace
+    /// are all there is.
+    InputGone,
+    /// A head asked before this ask, and that one was taken up: nothing was sent twice.
+    Already,
+}
+
+impl Prompts {
+    /// A head's Esc on the operator's own run. `job` names the run it was aimed at, or is empty for
+    /// whatever is in flight; a name that is not the run in flight is refused, so an Esc that aimed
+    /// at a run which has ended cannot stop the next one. The request is RECORDED before anything is
+    /// written, so a run that ends on the interrupt character finds it when its wait loop wakes;
+    /// then the character goes down the run's terminal - Ctrl+C as the person would have pressed it,
+    /// and the one signal that reaches a `! sudo`'s root processes. The loop owes the SIGINT to the
+    /// cgroup, the grace and the SIGKILL, and the run's rows say how it ended. A password card this
+    /// run raised is settled here: its asker is about to die with the run.
+    pub fn interrupt(&self, job: &str) -> Result<Interrupted, String> {
+        let (command, stdin, job, again) = {
+            let mut g = self.lock();
+            let Some(run) = g.as_mut() else {
+                return Err(
+                    "no command of yours is running in this session, so there was nothing to \
+                     stop. A `!` line starts one; Esc stops it while it runs."
+                        .into(),
+                );
+            };
+            if !job.is_empty() && run.job != job {
+                return Err(format!(
+                    "`{job}` is not the command in flight - it had ended - and `{}` is; nothing \
+                     was stopped, since the Esc was not aimed at it",
+                    run.command
+                ));
+            }
+            let again = run.interrupting;
+            run.interrupting = true;
+            (
+                run.command.clone(),
+                run.stdin.clone(),
+                run.job.clone(),
+                again,
+            )
+        };
+        if again {
+            return Ok(Interrupted::Already);
+        }
+        self.hub.request_run_interrupt(&job);
+        let taken = match stdin.interrupt() {
+            Ok(true) => Interrupted::Terminal,
+            Ok(false) => Interrupted::SignalledByTheLoop,
+            Err(_) => Interrupted::InputGone,
+        };
+        self.hub
+            .settle_secrets_of(&command, "the command was stopped");
+        Ok(taken)
+    }
+}
+
 impl PromptDriver for Prompts {
     /// Write one line to this session's own running command. See the trait for the two shapes of
     /// `req` and for why nothing here may block.
@@ -260,6 +330,33 @@ impl PromptDriver for Prompts {
         self.lock()
             .as_ref()
             .map(|run| (run.job.clone(), run.command.clone()))
+    }
+
+    /// See [`Prompts::interrupt`]. The sentence names what was done, for the daemon's log.
+    fn interrupt(&self, job: &str) -> Result<String, String> {
+        let job = if job.is_empty() {
+            self.in_flight().map(|(job, _)| job).unwrap_or_default()
+        } else {
+            job.to_string()
+        };
+        let command = self.in_flight().map(|(_, c)| c).unwrap_or_default();
+        self.interrupt(&job).map(|how| match how {
+            Interrupted::Terminal => format!(
+                "`{command}` (`{job}`) is being stopped: the interrupt character went down its \
+                 terminal; its wait loop sends SIGINT, then SIGKILL after the grace"
+            ),
+            Interrupted::SignalledByTheLoop => format!(
+                "`{command}` (`{job}`) is being stopped: it has no terminal, so its wait loop's \
+                 SIGINT is the interrupt, then SIGKILL after the grace"
+            ),
+            Interrupted::InputGone => format!(
+                "`{command}` (`{job}`) is being stopped; its input was already closed, so the \
+                 wait loop's SIGINT and grace are all there is"
+            ),
+            Interrupted::Already => {
+                format!("`{command}` (`{job}`) is already being stopped; nothing was sent twice")
+            }
+        })
     }
 }
 
@@ -637,6 +734,135 @@ mod tests {
                 .into_iter()
                 .any(|e| matches!(e, SessionEvent::PromptRequested { .. })),
             "the new run's card is raised"
+        );
+    }
+
+    /// Esc on a run: the request is on the hub's channel - before anything is written, so the
+    /// run's wait loop finds it whenever it wakes - and the interrupt character went down the
+    /// run's own terminal. A run with no terminal (a pipe) is still recorded, and the loop's
+    /// SIGINT is the interrupt; a run whose input is closed is recorded too.
+    #[test]
+    fn esc_on_a_run_records_the_request_and_writes_the_character_down_its_terminal() {
+        let hub = a_hub();
+        let p = Prompts::new("p-1", hub.clone());
+        // Nothing running: refused in a sentence, and nothing recorded for a later run to take.
+        let refused = p.interrupt("").expect_err("nothing is running");
+        assert!(refused.contains("no command of yours"), "{refused}");
+        assert_eq!(
+            hub.run_interrupt_channel().lock().unwrap().take(),
+            None,
+            "a refused Esc leaves nothing on the channel"
+        );
+
+        // A real pty: the character is the line discipline's business, so the master is real.
+        let pty = letibot_tools::exec::pty::Pty::open().expect("a pty on this box");
+        let slave = pty.slave_path().to_string();
+        let master = pty.into_master();
+        p.opened("j1", "sudo apt install mc", Stdin::terminal(master, slave));
+        // An Esc aimed at a run that has ended cannot stop this one.
+        let stale = p.interrupt("j0").expect_err("not the run in flight");
+        assert!(
+            stale.contains("`j0` is not the command in flight"),
+            "{stale}"
+        );
+        assert_eq!(
+            hub.run_interrupt_channel().lock().unwrap().take(),
+            None,
+            "an Esc aimed at another run records nothing"
+        );
+
+        assert_eq!(
+            p.interrupt("j1").expect("the run is stopped"),
+            Interrupted::Terminal,
+            "the character went down the terminal"
+        );
+        assert_eq!(
+            hub.run_interrupt_channel().lock().unwrap().take(),
+            Some("j1".into()),
+            "and the loop's request names the job"
+        );
+        // A second Esc while that one is pending sends nothing twice.
+        assert_eq!(p.interrupt("j1").expect("answered"), Interrupted::Already);
+        assert_eq!(
+            hub.run_interrupt_channel().lock().unwrap().take(),
+            None,
+            "nothing was recorded a second time"
+        );
+
+        // A run on a pipe: the character cannot go, and the request is the loop's alone.
+        let mut cat = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("a cat");
+        let pipe = cat.stdin.take().expect("the pipe");
+        p.opened("j2", "sleep 300", Stdin::pipe(pipe));
+        assert_eq!(
+            p.interrupt("").expect("the run is stopped"),
+            Interrupted::SignalledByTheLoop
+        );
+        assert_eq!(
+            hub.run_interrupt_channel().lock().unwrap().take(),
+            Some("j2".into())
+        );
+        let _ = cat.kill();
+        let _ = cat.wait();
+
+        // The driver's door: an empty job is whatever is in flight, and the sentence names it.
+        p.opened("j3", "top", Stdin::none());
+        let said = PromptDriver::interrupt(p.as_ref(), "").expect("the run is stopped");
+        assert!(said.contains("`top` (`j3`) is being stopped"), "{said}");
+        assert_eq!(
+            hub.run_interrupt_channel().lock().unwrap().take(),
+            Some("j3".into())
+        );
+    }
+
+    /// A password card the run raised comes down when the run is stopped: its asker is about to die
+    /// with it, and a card left up would take a password for a program that is gone. The settlement
+    /// says why, and is not a refusal by the person.
+    #[test]
+    fn stopping_a_run_settles_the_password_card_it_raised() {
+        let hub = a_hub();
+        let p = Prompts::new("p-1", hub.clone());
+        let (card, _wait) = hub.request_secret(
+            &letibot_sessionlog::vault::SecretWant {
+                command: "sudo apt install mc".into(),
+                ..Default::default()
+            },
+            u64::MAX,
+        );
+        p.opened("j1", "sudo apt install mc", Stdin::none());
+        assert_eq!(p.interrupt("j1").expect("stopped"), Interrupted::InputGone);
+        let settled = events(&hub)
+            .into_iter()
+            .find_map(|e| match e {
+                SessionEvent::SecretSettled { req_id, given, by } => Some((req_id, given, by)),
+                _ => None,
+            })
+            .expect("the card was settled");
+        assert_eq!(settled.0, card);
+        assert!(!settled.1, "nothing was given");
+        assert!(
+            settled.2.contains("stopped"),
+            "the settlement names the stop, not a refusal: {}",
+            settled.2
+        );
+        // And a card raised for another command is left alone.
+        let (other, _wait) = hub.request_secret(
+            &letibot_sessionlog::vault::SecretWant {
+                command: "ssh prod".into(),
+                ..Default::default()
+            },
+            u64::MAX,
+        );
+        p.opened("j2", "sleep 300", Stdin::none());
+        p.interrupt("j2").expect("stopped");
+        assert!(
+            !events(&hub).into_iter().any(
+                |e| matches!(&e, SessionEvent::SecretSettled { req_id, .. } if *req_id == other)
+            ),
+            "another command's card was settled"
         );
     }
 }

@@ -1317,6 +1317,10 @@ impl Harness {
         // A head's Ctrl+B reaches the `bash` wait loop through the hub's promote
         // channel, so the request is honoured while the worker is blocked inside it.
         let backend = backend.with_promote_channel(hub.promote_channel());
+        // Esc on the operator's own `!` run reaches the run's wait loop the same way: the job the
+        // head named, on a channel the loop takes, so it owes the SIGINT, the grace and the SIGKILL
+        // while the thread that read the frame has already written the interrupt character.
+        let backend = backend.with_run_interrupt_channel(hub.run_interrupt_channel());
         // A stop reaches the same loop by a peek at the hub's queue; the turn still takes it after
         // the call returns. Weak, so the backend does not keep the hub alive.
         let stops = Arc::downgrade(hub);

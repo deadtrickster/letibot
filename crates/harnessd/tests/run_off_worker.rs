@@ -181,6 +181,8 @@ struct Record {
     rows_at_start: Option<usize>,
     /// The warning codes the hub said, in order.
     warned: Vec<String>,
+    /// The job's settlement as the head read it: the handle and the state word.
+    settled: Option<(String, String)>,
 }
 
 /// One event off the head's pump, flattened to what the drivers match on.
@@ -190,6 +192,7 @@ enum Seen {
     ToolRow(u64),
     Started(u64, String, String),
     Warned(String),
+    Settled(String, String),
     Rejected(String),
     Other,
 }
@@ -209,6 +212,9 @@ fn classify(frame: ServerFrame) -> Seen {
             }
             SessionEvent::OperatorShellStarted { job, command } => {
                 Seen::Started(env.seq, job.clone(), command.clone())
+            }
+            SessionEvent::JobSettled { job, state, .. } => {
+                Seen::Settled(job.clone(), state.clone())
             }
             _ => Seen::Other,
         },
@@ -248,6 +254,7 @@ fn fold(hub: &letibot_sessionlog::hub::Hub, rec: &mut Record, inb: Inbound) {
             }
         }
         Seen::Warned(code) => rec.warned.push(code),
+        Seen::Settled(job, state) => rec.settled = Some((job, state)),
         Seen::Rejected(reason) => {
             panic!("the daemon refused a frame this test depends on: {reason}")
         }
@@ -681,5 +688,185 @@ fn a_promote_frame_moves_the_bang_run_to_the_background() {
         row.1.contains("moved this to the background"),
         "in the words the operator reads: {}",
         row.1
+    );
+}
+
+/// The run's result row by its call id: the outcome and the payload.
+fn result_row(
+    hub: &letibot_sessionlog::hub::Hub,
+    call_id: &str,
+) -> (letibot_transcript::ToolOutcome, String) {
+    hub.snapshot()
+        .items
+        .iter()
+        .filter_map(|i| i.item.as_ref())
+        .find_map(|i| match i {
+            TranscriptItem::ToolResult {
+                call_id: at,
+                outcome,
+                payload,
+                ..
+            } if at == call_id => Some((outcome.clone(), payload.clone())),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the result row `{call_id}`"))
+}
+
+/// Esc at a head, on a `! sleep 600`: the `InterruptShell` frame reaches the run's own wait loop,
+/// the run ends long before the command would have, and its row says it was interrupted and how it
+/// ended - on the interrupt, or on the SIGKILL after the grace. Measured 2026-12-03: the same Esc
+/// said *nothing is running* and the command ran on.
+#[test]
+fn an_interrupt_frame_stops_the_bang_run_and_its_row_says_how_it_ended() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let (setup, cfg) = setup("interrupt", "bang-worker-interrupt");
+    let p = parts(&cfg);
+    let Setup {
+        daemon,
+        client,
+        rx,
+        hub,
+        registry,
+    } = setup;
+    let mut sessions = Sessions::open_first(&p, cfg, registry.clone()).expect("the session opens");
+
+    let driver = {
+        let registry = registry.clone();
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            let mut client = client;
+            client
+                .operator_shell(0, "! sleep 600")
+                .expect("the `!` line is accepted");
+            let mut rec = Record::default();
+            watch(&rx, &hub, &mut rec, |rec| rec.started.is_some());
+            let job = rec
+                .started
+                .as_ref()
+                .map(|(_, job, _)| job.clone())
+                .expect("the daemon said the run started");
+            // Exactly the frame Esc sends at a head, naming the job it was announced under.
+            client
+                .interrupt_shell(&job)
+                .expect("the interrupt frame is written");
+            let took = Instant::now();
+            watch(&rx, &hub, &mut rec, |rec| {
+                rec.note_seq.is_some() && !rec.tool_rows.is_empty()
+            });
+            registry.close();
+            (rec, job, took.elapsed())
+        })
+    };
+
+    daemon.run(&mut sessions, |_, _| {});
+    let (rec, job, took) = driver.join().expect("the driver thread");
+    daemon.shutdown();
+
+    assert!(
+        took < Duration::from_secs(30),
+        "the run was not stopped: {took:?} for a 600s sleep"
+    );
+    assert!(
+        !rec.warned.iter().any(|c| c == "nothing_to_interrupt"),
+        "the daemon said there was nothing to stop: {:?}",
+        rec.warned
+    );
+    let row = result_row(&hub, "bang-1");
+    assert!(
+        matches!(
+            &row.0,
+            letibot_transcript::ToolOutcome::Failed { reason } if reason.starts_with(&format!("`{job}` was interrupted — "))
+        ),
+        "the row's outcome says the run was interrupted, and how it ended: {:?}",
+        row.0
+    );
+    assert!(
+        row.1
+            .contains(&format!("[interrupted] the operator stopped `{job}`")),
+        "in the words the operator reads: {}",
+        row.1
+    );
+    assert!(
+        ["ended on signal", "exited", "SIGKILL to its cgroup"]
+            .iter()
+            .any(|how| row.1.contains(how)),
+        "and how it ended - the exit or the signal: {}",
+        row.1
+    );
+}
+
+/// ctrl-o, then the jobs pane's `x`: a `!` run moved to the background is a job like any other,
+/// `/job kill` ends it, and the head reads its settlement as killed by the operator - not a row
+/// left saying `running` for a process that is gone.
+#[test]
+fn a_promoted_bang_run_is_killed_by_the_job_kill_verb_and_settles_as_killed() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let (setup, cfg) = setup("kill", "bang-worker-kill");
+    let p = parts(&cfg);
+    let Setup {
+        daemon,
+        client,
+        rx,
+        hub,
+        registry,
+    } = setup;
+    let mut sessions = Sessions::open_first(&p, cfg, registry.clone()).expect("the session opens");
+
+    let driver = {
+        let registry = registry.clone();
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            let mut client = client;
+            client
+                .operator_shell(0, "! sleep 600")
+                .expect("the `!` line is accepted");
+            let mut rec = Record::default();
+            watch(&rx, &hub, &mut rec, |rec| rec.started.is_some());
+            let (at, job, _) = rec
+                .started
+                .clone()
+                .expect("the daemon said the run started");
+            // ctrl-o: the run moves to the background and its rows land as `Backgrounded`.
+            client.promote(at).expect("the promote frame is written");
+            watch(&rx, &hub, &mut rec, |rec| {
+                rec.note_seq.is_some() && !rec.tool_rows.is_empty()
+            });
+            // The jobs pane's `x`, exactly as the head sends it.
+            client
+                .slash(0, &format!("job kill {job}"))
+                .expect("the kill is written");
+            watch(&rx, &hub, &mut rec, |rec| rec.settled.is_some());
+            registry.close();
+            (rec, job)
+        })
+    };
+
+    daemon.run(&mut sessions, |_, _| {});
+    let (rec, job) = driver.join().expect("the driver thread");
+    daemon.shutdown();
+
+    let row = result_row(&hub, "bang-1");
+    assert!(
+        matches!(row.0, letibot_transcript::ToolOutcome::Backgrounded { ref handle, .. } if handle == &job),
+        "the row says the run moved to the background: {:?}",
+        row.0
+    );
+    let settled = rec
+        .settled
+        .expect("the job's settlement never reached the head");
+    assert_eq!(settled.0, job, "the settlement names the job");
+    assert!(
+        settled.1.contains("killed by the operator"),
+        "and it ended as the operator's kill, not `running`: {}",
+        settled.1
+    );
+    assert!(
+        !rec.warned.iter().any(|c| c == "slash_refused"),
+        "the kill verb was refused: {:?}",
+        rec.warned
     );
 }
