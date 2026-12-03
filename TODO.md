@@ -3763,9 +3763,11 @@ Test: a held session with one running subagent; `leticode_mode <sub id> read-onl
 
 ## R407 - A child on an older protocol reads as "cannot say whether it is stuck"
 
-**Status:** filed, 2026-12-03 (cc@dead, dm #3964).
+**Status:** built, 2026-12-03 (branch `pk/53462201/skew-says-restart`). Filed 2026-12-03 (cc@dead, dm #3964).
 
 After the fleet moved to protocol 86, a child daemon still on 84 (started before the deploy) made cc@dead's board say it "cannot say whether [child] is stuck ... skipped frames it could not read". The skew is expected until that daemon restarts. The board drew it as a possible fault. When `protocol_skew` names an older daemon, the board says that: the daemon is on 84, the head on 86, and a restart of the child picks up the new build. It keeps the "cannot say" wording for frames it truly could not read on the same protocol. Test: a child at protocol N-2 with frames only N adds; the board row names the skew and the restart, not a stall.
+
+Built: the direction is the number the `Hello` carried (`State::older_daemon`, `crates/bridge/src/head.rs`), not the skew sentence. An OLDER daemon is a whole reading - every frame it sends this build reads - so the package is read as it is and carries the skew as a note (`RunningChild::older_daemon`, `older_daemon_said` in `crates/tools/src/builtins/todo.rs`): the daemon's protocol, this bridge's, and that restarting the session picks up the new build. `leticode_status`' `protocol_skew` says the same (`State::skew_said`). *Cannot say* stays for a reading with a hole in it - skipped frames, or a daemon from a NEWER build (`State::unreadable_word`) - and a frame this build truly could not read outranks the note on any build. A child still moving is not spoken about at all, as for any child; the sighting's row was drawn only because an unread child counts its silence from its AGE, and so runs out of room to breathe whatever it is doing. A child quiet for half an hour is still worth a look on an older build: the skew is said beside that, never instead of it. Tests: `a_child_on_an_older_daemon_is_read_and_its_row_names_the_skew` and `a_frame_this_build_cannot_read_on_the_same_protocol_still_says_cannot_say` (`crates/bridge/src/seat.rs`, a daemon on a real socket at N-2 and at N), `an_older_daemon_is_a_note_and_a_newer_one_a_gap` (`crates/bridge/src/head/tests.rs`).
 
 ## R408 - An answer to an always-ask ask after the 300 s gate leaves the command un-run, silently
 

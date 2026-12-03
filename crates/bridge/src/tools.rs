@@ -1252,8 +1252,11 @@ impl Bridge {
             // see the refusal would keep believing it answered.
             "last_rejection": s.rejection,
             "seq": s.seq,
-            // Non-null when the daemon is another build than this bridge, and says which is older.
-            "protocol_skew": s.skew,
+            // Non-null when the daemon is another build than this bridge. An OLDER daemon is said
+            // plainly - both builds, and that a restart of the session picks up the new build -
+            // because after a deploy that skew is expected and everything it sends is read. A NEWER
+            // daemon keeps the sentence about skipped frames, which is what the caller must know.
+            "protocol_skew": s.skew_said(),
             // Lines from the daemon this build could not read and skipped.
             "unreadable_frames": s.unreadable,
             // What keeps the daemon from its idle exit, `nothing holds it`, or null for a daemon

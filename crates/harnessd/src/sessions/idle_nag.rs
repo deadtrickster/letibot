@@ -78,6 +78,7 @@ fn child(
         quiet_for: quiet_secs.map(std::time::Duration::from_secs),
         working,
         unknown: None,
+        older_daemon: None,
     }
 }
 

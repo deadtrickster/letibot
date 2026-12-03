@@ -560,7 +560,8 @@ pub struct State {
     /// answered by the trouble it saw rather than by one that was already true.
     pub troubles: u64,
     /// The sentence for a daemon on another protocol number than this build, naming the older
-    /// side and the restart command. `None` when they match.
+    /// side and the restart command. `None` when they match. What [`State::skew_said`] answers
+    /// for a NEWER daemon; an older one is said plainly, as the note it is.
     pub skew: Option<String>,
     /// The daemon's protocol number, from its `Hello`. Below `TURN_ENDED_SINCE` a round's
     /// `ends_turn` is the prompt's end, since that daemon sends no `TurnEnded`.
@@ -587,23 +588,53 @@ impl State {
         }
     }
 
-    /// Whether this reading is whole enough to call an absence an ending. A daemon on another
-    /// protocol number, or frames this build skipped, mean the facts held here may be missing -
-    /// and a turn, child or job that is missing is not one that ended.
+    /// Whether this reading is whole enough to call an absence an ending. Frames this build
+    /// skipped, or a daemon from a NEWER build that may send some, mean the facts held here may be
+    /// missing - and a turn, child or job that is missing is not one that ended. A daemon from an
+    /// OLDER build is whole: everything it sends, this build reads ([`Self::older_daemon`]).
     pub fn is_readable(&self) -> bool {
         self.unreadable_word().is_none()
     }
 
     /// Why it is not, as the clause the plan check prints - `None` when it is.
     pub fn unreadable_word(&self) -> Option<&'static str> {
-        if self.skew.is_some() {
+        if self.unreadable > 0 {
+            // Frames this build truly could not read, whatever build the daemon is on.
+            Some("this bridge skipped frames it could not read from it")
+        } else if self.older_daemon().is_some() {
+            // The skew a deploy leaves behind: expected, and no gap in the reading.
+            None
+        } else if self.skew.is_some() {
+            // A newer daemon: a frame this build does not know can arrive at any moment and be
+            // the one that says a turn ended, so the reading is not trusted to be whole.
             Some(
                 "its daemon is on another protocol number, so this bridge skipped frames it could not read",
             )
-        } else if self.unreadable > 0 {
-            Some("this bridge skipped frames it could not read from it")
         } else {
             None
+        }
+    }
+
+    /// The daemon's protocol number and this build's, when the daemon is from an OLDER build - the
+    /// skew a deploy leaves behind until the session restarts. Everything an older daemon sends
+    /// this build reads, so it is a note on a whole reading and never a gap in one. `None` for a
+    /// daemon of this build or newer, and for a reading whose `Hello` named no number.
+    pub fn older_daemon(&self) -> Option<(u32, u32)> {
+        let daemon = self.daemon_protocol?;
+        (daemon < letibot_sessionlog::protocol::PROTOCOL_VERSION)
+            .then_some((daemon, letibot_sessionlog::protocol::PROTOCOL_VERSION))
+    }
+
+    /// What `leticode_status` answers under `protocol_skew`: `None` when the two builds match. A
+    /// daemon from an older build is said plainly, because after a deploy that skew is expected
+    /// and the reading is whole - the restart is the news, in the words the board's row uses too.
+    /// A newer daemon keeps [`Self::skew`], whose skipped-frames half is what the caller needs.
+    pub fn skew_said(&self) -> Option<String> {
+        match self.older_daemon() {
+            Some((daemon, here)) => Some(letibot_tools::builtins::todo::older_daemon_said(
+                daemon, here,
+            )),
+            None => self.skew.clone(),
         }
     }
 }

@@ -70,6 +70,7 @@ fn child(age_secs: u64, quiet_secs: Option<u64>, working: bool) -> RunningChild 
         quiet_for: quiet_secs.map(Duration::from_secs),
         working,
         unknown: None,
+        older_daemon: None,
     }
 }
 

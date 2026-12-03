@@ -100,6 +100,58 @@ fn skew_and_unreadable_lines_reach_the_status() {
     );
 }
 
+/// R407's rule on one reading: a daemon from an OLDER build is a note, a NEWER one is a gap, and a
+/// frame this build truly could not read is a gap whatever the daemon's build. The direction is the
+/// number the `Hello` carried, so a sentence set by hand cannot make an older daemon unreadable.
+#[test]
+fn an_older_daemon_is_a_note_and_a_newer_one_a_gap() {
+    let n = letibot_sessionlog::protocol::PROTOCOL_VERSION;
+    let skewed = |daemon: u32| {
+        let mut s = State::of("s");
+        s.daemon_protocol = Some(daemon);
+        s.skew = letibot_sessionlog::protocol_skew(daemon, n);
+        s
+    };
+
+    let older = skewed(n - 2);
+    assert!(
+        older.is_readable(),
+        "everything an older daemon sends is read"
+    );
+    assert_eq!(older.older_daemon(), Some((n - 2, n)));
+    let said = older.skew_said().expect("the skew is still said");
+    assert!(
+        said.contains(&format!("protocol {}", n - 2))
+            && said.contains(&format!("this bridge on {n}")),
+        "both builds: {said}"
+    );
+    assert!(
+        said.contains("restarting the session picks up the new build"),
+        "and the act that ends it: {said}"
+    );
+    assert!(!said.contains("skipped"), "nothing was skipped: {said}");
+
+    let newer = skewed(n + 1);
+    assert!(
+        !newer.is_readable(),
+        "a newer daemon may send what this build cannot read"
+    );
+    assert_eq!(newer.older_daemon(), None);
+    assert_eq!(
+        newer.skew_said().as_deref(),
+        newer.skew.as_deref(),
+        "the skipped-frames sentence is the caller's to have"
+    );
+
+    // A frame this build truly could not read outranks the note, on any build.
+    let mut skipped = skewed(n - 2);
+    skipped.unreadable = 1;
+    assert!(!skipped.is_readable(), "{:?}", skipped.unreadable_word());
+
+    let same = skewed(n);
+    assert!(same.is_readable() && same.skew_said().is_none());
+}
+
 /// A close the daemon never acks is reported with the wait, not as a closed session.
 #[test]
 fn a_close_nobody_acks_is_reported_as_not_confirmed() {

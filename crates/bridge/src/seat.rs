@@ -562,7 +562,9 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
 
 /// The packages and their open jobs out of the heads' snapshots, split from [`Seat::packages`] so a
 /// test states a reading as a value. A package is a child while its turn is in flight; one whose
-/// head could not be read says `cannot say`, never that it ended.
+/// head could not be read says `cannot say`, never that it ended. A daemon from an older build is
+/// read like this one - every frame it sends is read - with the skew as a note beside the reading
+/// (`RunningChild::older_daemon`), never as the reading's gap.
 fn read_packages(
     states: &[State],
     working: &mut HashMap<String, Working>,
@@ -575,10 +577,14 @@ fn read_packages(
     for state in states {
         let running = matches!(state.turn, Turn::Running);
         let unknown = state.unreadable_word();
+        // The skew a deploy leaves, as the note it is. Half of the signature too: it leaves the
+        // board's sentence when the session restarts onto the new build, and that is a change in
+        // the plan's reading like any other.
+        let older_daemon = state.older_daemon();
         // The trust flag is half the signature: a head that starts or stops being readable is a
         // change in the plan's reading, so the check must re-arm on it.
         signature.push_str(&format!(
-            "|{}:{running}:{}:{:?}",
+            "|{}:{running}:{}:{:?}:{older_daemon:?}",
             state.session,
             state.is_readable(),
             state.jobs_open
@@ -624,6 +630,7 @@ fn read_packages(
                     .then(|| now.saturating_duration_since(entry.last_change)),
                 working: running || !state.jobs_open.is_empty(),
                 unknown,
+                older_daemon,
             },
         );
     }
@@ -971,6 +978,7 @@ mod tests {
                 quiet_for: Some(Duration::from_secs(30)),
                 working: false,
                 unknown: None,
+                older_daemon: None,
             },
         );
         let jobs = RunningJobs::none()
@@ -1099,6 +1107,7 @@ mod tests {
                 quiet_for: Some(Duration::from_secs(1)),
                 working: true,
                 unknown: None,
+                older_daemon: None,
             },
         );
         let t0 = Instant::now();
@@ -1215,14 +1224,16 @@ mod tests {
         assert!(!said.contains("parked"), "{said}");
     }
 
-    /// A head that is on another protocol number, or that skipped frames this build could not
-    /// read, is not a head that ended its turn: its package is still a child, and a row waiting on
-    /// it is never told it waits on nothing.
+    /// A head whose daemon is from a NEWER build, or that skipped frames this build could not read,
+    /// is not a head that ended its turn: its package is still a child, and a row waiting on it is
+    /// never told it waits on nothing. (An OLDER daemon is the other skew, and is read - R407.)
     #[test]
     fn a_package_whose_head_could_not_be_read_is_never_read_as_idle() {
         let window = Duration::from_millis(50);
         let t0 = Instant::now();
         let mut skewed = State::of("s-pkg");
+        // A daemon one protocol AHEAD of this bridge: the direction is its number, not the sentence.
+        skewed.daemon_protocol = Some(letibot_sessionlog::protocol::PROTOCOL_VERSION + 1);
         skewed.skew = Some("this bridge speaks 67 and the daemon 68".into());
         let mut skipped = State::of("s-pkg");
         skipped.unreadable = 3;
@@ -1277,9 +1288,10 @@ mod tests {
         let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
         let mut working = HashMap::new();
 
-        // The head is skewed, so the job list the seat reads never arrived: j2 is running and
-        // invisible, and an absence is not an ending.
+        // The head is skewed to a NEWER daemon, so the job list the seat reads never arrived: j2 is
+        // running and invisible, and an absence is not an ending.
         let mut skewed = State::of("s-pkg");
+        skewed.daemon_protocol = Some(letibot_sessionlog::protocol::PROTOCOL_VERSION + 1);
         skewed.skew = Some("this bridge speaks 67 and the daemon 68".into());
         let (children, jobs, _) = read_packages(std::slice::from_ref(&skewed), &mut working, t0);
         assert!(jobs.is_uncertain(), "a list that was skipped is not a list");
@@ -1352,6 +1364,281 @@ mod tests {
         assert!(
             said.is_none(),
             "a package still at work is not a wait that ended: {said:?}"
+        );
+    }
+
+    /// A daemon on a socket that answers this bridge's attach with a `Hello` on `protocol` and then
+    /// says `lines`: the frames a daemon of that build sends, spelled the way THIS build spells
+    /// them, so they carry every field the current protocol adds. The head attaches the way the
+    /// seat attaches to a package, and the fake stays up until the head goes.
+    fn a_daemon_on(tag: &str, session: &str, protocol: u32, lines: Vec<String>) -> Head {
+        use letibot_sessionlog::protocol::ServerFrame;
+        use std::io::{BufRead, BufReader, Write};
+        let socket = letibot_sessionlog::testing::scratch_root()
+            .join(format!("bridge-{tag}-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+        let said = session.to_string();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut theirs = BufReader::new(stream.try_clone().expect("clone")).lines();
+            let _attach = theirs.next();
+            let hello = ServerFrame::Hello {
+                protocol_version: protocol,
+                session_id: said.clone(),
+                head_id: "h1".into(),
+                dropped: 0,
+                snapshot: Some(Box::new(
+                    letibot_sessionlog::view::SessionView::new(
+                        said.clone(),
+                        letibot_sessionlog::view::ViewBounds::default(),
+                    )
+                    .snapshot(0, 0),
+                )),
+                resumed_from: None,
+                scrubbed: letibot_sessionlog::ScrubReport::default(),
+                wiring: letibot_sessionlog::SessionWiring::default(),
+                sessions: Vec::new(),
+            };
+            let _ = writeln!(stream, "{}", serde_json::to_string(&hello).unwrap());
+            for line in lines {
+                let _ = writeln!(stream, "{line}");
+            }
+            while theirs.next().is_some() {}
+        });
+        let d = crate::daemon::Daemon {
+            workspace: socket.clone(),
+            key: "k".into(),
+            socket,
+            log: Default::default(),
+            store: Default::default(),
+            placement: None,
+            started: false,
+        };
+        Head::attach(&d, session).expect("attach")
+    }
+
+    /// One event off a daemon of that build, on the wire as this build writes it.
+    fn an_event(session: &str, seq: u64, event: letibot_sessionlog::event::SessionEvent) -> String {
+        serde_json::to_string(&letibot_sessionlog::protocol::ServerFrame::Event(
+            letibot_sessionlog::event::Envelope {
+                session_id: session.into(),
+                seq,
+                ts: letibot_sessionlog::event::now_ms(),
+                event,
+            },
+        ))
+        .unwrap()
+    }
+
+    /// R407: after a deploy a child daemon is from the older build until it restarts, and the
+    /// seat's board drew that as a fault - *cannot say whether it is stuck ... skipped frames it
+    /// could not read* - though every frame an older daemon sends, this bridge reads. The skew is a
+    /// note on a whole reading and never a gap in one: the child is read as it is, a moving child
+    /// is not spoken about (the shape the sighting had), and when the board does speak it names
+    /// both builds and the restart that ends the skew.
+    #[test]
+    fn a_child_on_an_older_daemon_is_read_and_its_row_names_the_skew() {
+        let n = letibot_sessionlog::protocol::PROTOCOL_VERSION;
+        let h = a_daemon_on(
+            "r407-older",
+            "s-pkg",
+            n - 2,
+            vec![an_event(
+                "s-pkg",
+                1,
+                letibot_sessionlog::testing::turn_started("t1"),
+            )],
+        );
+        let end = Instant::now() + Duration::from_secs(10);
+        while h.snapshot().turn != Turn::Running {
+            assert!(
+                Instant::now() < end,
+                "the turn never started under this head"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let state = h.snapshot();
+        assert_eq!(state.daemon_protocol, Some(n - 2), "said by its Hello");
+        assert_eq!(
+            state.unreadable, 0,
+            "nothing an older daemon sends is unreadable here"
+        );
+        drop(h);
+
+        let window = Duration::from_millis(50);
+        let t0 = Instant::now();
+        let half_an_hour = Duration::from_secs(31 * 60);
+        let mut waiting = row("R407 package", TodoStatus::InProgress);
+        waiting.needs = vec![TodoNeed::Child { id: "s-pkg".into() }];
+        let rows = vec![waiting];
+
+        // Moving: its turn in flight and its last word ten seconds ago. The check does not speak
+        // about a moving child, and that silence is the whole of "not a stall" - the sighting's
+        // row was drawn only because a child nobody could read counts its silence from its AGE, and
+        // so runs out of room to breathe whatever it is doing.
+        let mut working = HashMap::new();
+        working.insert(
+            "s-pkg".into(),
+            Working {
+                since: t0 - half_an_hour,
+                last_seq: state.seq,
+                last_change: t0 - Duration::from_secs(10),
+            },
+        );
+        let (children, jobs, _) = read_packages(std::slice::from_ref(&state), &mut working, t0);
+        let package = children
+            .child("s-pkg")
+            .expect("a turn in flight is a child");
+        assert!(
+            package.unknown.is_none(),
+            "an older daemon's frames are all read: {package:?}"
+        );
+        assert_eq!(
+            package.older_daemon,
+            Some((n - 2, n)),
+            "and it carries the skew as the note it is"
+        );
+        assert_eq!(child_doing(package), ChildDoing::Working, "{package:?}");
+        assert!(
+            !jobs.is_uncertain(),
+            "and its job list is a list, not a guess"
+        );
+        let said = a_pass(
+            &mut TodoNagClock::with_window(window).keyed_by_plan(),
+            &rows,
+            &children,
+            &jobs,
+            true,
+            t0,
+            t0 + window,
+        );
+        assert!(
+            said.is_none(),
+            "a moving child is not spoken about: {said:?}"
+        );
+
+        // Quiet for half an hour: now the board speaks, and what it says is the evidence with the
+        // skew beside it - both builds, and the restart that ends it. Never *cannot say*: the
+        // reading is whole, so a child this quiet is worth a look on any build.
+        working.insert(
+            "s-pkg".into(),
+            Working {
+                since: t0 - half_an_hour,
+                last_seq: state.seq,
+                last_change: t0 - half_an_hour,
+            },
+        );
+        let (children, jobs, _) = read_packages(std::slice::from_ref(&state), &mut working, t0);
+        let package = children.child("s-pkg").expect("still a child");
+        assert!(package.unknown.is_none(), "and still read: {package:?}");
+        let said = a_pass(
+            &mut TodoNagClock::with_window(window).keyed_by_plan(),
+            &rows,
+            &children,
+            &jobs,
+            true,
+            t0,
+            t0 + window,
+        )
+        .expect("the check is due")
+        .expect("the row is named");
+        assert!(
+            said.contains(&format!("protocol {}", n - 2))
+                && said.contains(&format!("this bridge on {n}")),
+            "both builds, so nobody has to guess which is old: {said}"
+        );
+        assert!(
+            said.contains("restarting") && said.contains("new build"),
+            "and the act that ends it: {said}"
+        );
+        assert!(
+            !said.contains("cannot say"),
+            "a whole reading is never drawn as a gap in one: {said}"
+        );
+        assert!(
+            !said.contains("skipped frames"),
+            "and nothing was skipped: {said}"
+        );
+    }
+
+    /// The wording R407 keeps: a frame this build truly could not read, on the same protocol, is a
+    /// reading with a hole in it, and the board says so and waits. No skew is named, because there
+    /// is none.
+    #[test]
+    fn a_frame_this_build_cannot_read_on_the_same_protocol_still_says_cannot_say() {
+        let n = letibot_sessionlog::protocol::PROTOCOL_VERSION;
+        let h = a_daemon_on(
+            "r407-unreadable",
+            "s-pkg",
+            n,
+            vec![r#"{"frame":"from_the_future"}"#.to_string()],
+        );
+        let end = Instant::now() + Duration::from_secs(10);
+        while h.snapshot().unreadable == 0 {
+            assert!(
+                Instant::now() < end,
+                "the unreadable line was never counted"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let state = h.snapshot();
+        assert_eq!(state.daemon_protocol, Some(n), "the same protocol");
+        assert!(state.skew.is_none(), "so no skew to name");
+        drop(h);
+
+        let window = Duration::from_millis(50);
+        let t0 = Instant::now();
+        let mut working = HashMap::new();
+        // Half an hour old and never read: the one shape in which the board speaks about it.
+        working.insert(
+            "s-pkg".into(),
+            Working {
+                since: t0 - Duration::from_secs(31 * 60),
+                last_seq: 0,
+                last_change: t0,
+            },
+        );
+        let (children, jobs, _) = read_packages(std::slice::from_ref(&state), &mut working, t0);
+        let package = children
+            .child("s-pkg")
+            .expect("unread is a child, never ended");
+        assert!(package.unknown.is_some(), "and says why");
+        assert!(
+            package.older_daemon.is_none(),
+            "no older build to note: {package:?}"
+        );
+        assert_eq!(child_doing(package), ChildDoing::Unknown);
+        assert!(
+            jobs.is_uncertain(),
+            "its job list cannot vouch for an absence"
+        );
+
+        let mut waiting = row("R407 package", TodoStatus::InProgress);
+        waiting.needs = vec![TodoNeed::Child { id: "s-pkg".into() }];
+        let rows = vec![waiting];
+        let said = a_pass(
+            &mut TodoNagClock::with_window(window).keyed_by_plan(),
+            &rows,
+            &children,
+            &jobs,
+            true,
+            t0,
+            t0 + window,
+        )
+        .expect("the check is due")
+        .expect("the row is named");
+        assert!(
+            said.contains("cannot say whether it is stuck"),
+            "a hole in the reading is still said as one: {said}"
+        );
+        assert!(
+            said.contains("skipped frames it could not read"),
+            "and as the skip it is: {said}"
+        );
+        assert!(
+            !said.contains("restarting"),
+            "no build to restart into: {said}"
         );
     }
 

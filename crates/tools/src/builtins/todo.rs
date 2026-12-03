@@ -1441,9 +1441,16 @@ pub struct RunningChild {
     /// turn rather than `SessionStatus::running`, which is the round's flag and so reads false
     /// through a round's tool calls. Not a verdict: see [`ChildDoing`].
     pub working: bool,
-    /// Why the reader cannot say what this child is doing - a head on another protocol number,
+    /// Why the reader cannot say what this child is doing - a daemon from a NEWER build, or
     /// frames this build could not read. `None` is a child read clearly; `Some` is never *ended*.
+    /// A daemon from an OLDER build is not here: everything it sends is read ([`Self::older_daemon`]).
     pub unknown: Option<&'static str>,
+    /// The daemon's protocol number and this reader's, when the daemon is from an OLDER build - the
+    /// skew a deploy leaves until the session restarts. A note on a whole reading and never a gap
+    /// in one: the verdict is the evidence's ([`child_doing`]) and this is said beside it
+    /// ([`older_daemon_said`]). `None` for a daemon of this build or newer, and for every child
+    /// this daemon runs itself.
+    pub older_daemon: Option<(u32, u32)>,
 }
 
 /// What the daemon knows about the children a plan waits on: a fact no board can hold, so the
@@ -1529,8 +1536,9 @@ impl RunningJobs {
     }
 
     /// The same snapshot, saying that it cannot vouch for what it does not list: the reader is a
-    /// seat whose head is on another protocol number, or skipped frames it could not read, so a
-    /// handle missing from it may still be running. Unknown is running, and never ended.
+    /// seat whose head skipped frames it could not read, or reads a daemon from a newer build that
+    /// may send some, so a handle missing from it may still be running. Unknown is running, and
+    /// never ended. An older daemon's list is a list.
     pub fn uncertain(mut self) -> Self {
         self.uncertain = true;
         self
@@ -2792,11 +2800,12 @@ fn blocked_line(row: &TodoItem, unmet: &[(String, NeedFate)]) -> String {
             ),
             // The one sentence that says what the reader does NOT know: a missing handle on a
             // snapshot that skipped frames is not an ended job, and a row read as ready here
-            // would be a row asked to start on a lie.
+            // would be a row asked to start on a lie. A newer daemon's skipped frames or this
+            // build's own - never an older daemon's, whose list is a list.
             NeedFate::JobUnseen => format!(
-                "the job `{name}`, which this board cannot see — the head it reads is on another \
-                 protocol number or skipped frames it could not read, so an absence is not an \
-                 ending: the wait stands until it can be read"
+                "the job `{name}`, which this board cannot see — the head it reads skipped frames \
+                 it could not read, so an absence is not an ending: the wait stands until it can be \
+                 read"
             ),
             NeedFate::PidRunning => format!(
                 "the process `{name}`, still running — nothing here reports its exit, so this row \
@@ -2878,8 +2887,9 @@ pub enum ChildDoing {
     Quiet,
     /// Nothing has been published in it at all, so the daemon has no evidence either way.
     NoEvidence,
-    /// The reader could not read the child's state at all - a head on another protocol number, or
-    /// frames this build skipped. Not an absence of work: an absence of evidence.
+    /// The reader could not read the child's state at all - a daemon from a newer build, or frames
+    /// this build skipped. Not an absence of work: an absence of evidence. A daemon from an older
+    /// build is read like this one ([`RunningChild::older_daemon`] is the note that carries it).
     Unknown,
 }
 
@@ -2945,9 +2955,10 @@ pub fn child_evidence(child: &RunningChild) -> String {
 
 /// What the check says about a child it is waiting on: the evidence and the steering, in one
 /// clause. Liveness alone says the child has not died and nothing about whether it is stuck, so
-/// the steering follows [`ChildDoing`].
+/// the steering follows [`ChildDoing`]. A child on an older daemon gets [`older_daemon_said`]
+/// beside whichever it is: the skew is a fact about the install and never the verdict.
 fn child_said(child: &RunningChild) -> String {
-    match child_doing(child) {
+    let said = match child_doing(child) {
         ChildDoing::Working => format!("it is working ({})", child_evidence(child)),
         // The state that had no sentence: a child whose turn has ended is parked, not stuck, and
         // the one door that reaches a parked child is its parent's message.
@@ -2962,13 +2973,31 @@ fn child_said(child: &RunningChild) -> String {
              `job_kill` stops a child that is wedged",
             child_evidence(child)
         ),
-        // Nothing here can look at it, and a guess is worse than the truth: the row waits.
+        // Nothing here can look at it, and a guess is worse than the truth: the row waits. Kept for
+        // a reading with a hole in it - skipped frames, a newer daemon - and never for an older
+        // one, whose every frame is read (R407).
         ChildDoing::Unknown => format!(
             "this board cannot say whether it is stuck: {} — unknown is not ended, so the row \
              waits until it can be read",
             child_evidence(child)
         ),
+    };
+    match child.older_daemon {
+        Some((daemon, here)) => format!("{said} — {}", older_daemon_said(daemon, here)),
+        None => said,
     }
+}
+
+/// The note on a child whose daemon is from an older build - the skew a deploy leaves behind until
+/// the session restarts - in the words both doors say it: the board's row, and `leticode_status`'s
+/// `protocol_skew`. Everything an older daemon sends this build reads, so the note names both
+/// builds and the act that ends the skew, and is said BESIDE what the child is doing, never instead
+/// of it: a child that is really quiet is worth a look on any build.
+pub fn older_daemon_said(daemon: u32, here: u32) -> String {
+    format!(
+        "the daemon is on protocol {daemon} and this bridge on {here}: an older build, expected \
+         after a deploy until the session restarts — restarting the session picks up the new build"
+    )
 }
 
 /// What the check says about the rows it cannot ask for, in one line, so the model learns the

@@ -145,12 +145,20 @@ measured from `quiet_for`, not `age`, so an hour-long package that is still movi
 quiet, and one quiet for thirty minutes is the *stuck* case the notice steers to, exactly as a
 subagent is (`when_a_young_child_grows_up` arms that deadline).
 
-A head the bridge could not read is the exception: `protocol_skew` and `unreadable`
-(`State::is_readable`) mean the frames it skipped include the turn state and the job list, so the
-package is a child that says `cannot say` (`RunningChild::unknown`) and its jobs are a table that
-cannot vouch for its own absences (`RunningJobs::uncertain`). Unknown is running, never ended: a
-row waiting on one stays quiet, and a notice that would have read its wait as met - *in progress
-and waits on nothing*, or *nothing can start* - is not said.
+A head the bridge could not read is the exception: a daemon from a NEWER build (`protocol_skew`,
+`State::unreadable_word`) or lines this build skipped (`unreadable`) mean the frames it missed may
+include the turn state and the job list, so the package is a child that says `cannot say`
+(`RunningChild::unknown`) and its jobs are a table that cannot vouch for its own absences
+(`RunningJobs::uncertain`). Unknown is running, never ended: a row waiting on one stays quiet, and a
+notice that would have read its wait as met - *in progress and waits on nothing*, or *nothing can
+start* - is not said.
+
+A daemon from an OLDER build is the other skew, and not a gap (R407): after a deploy a child daemon is
+the old build until it restarts, and every frame it sends this bridge reads. So the package is read
+as it is - working, between turns or quiet, on the evidence - and carries the skew as a note
+(`RunningChild::older_daemon`, `older_daemon_said`): the daemon's protocol, this bridge's, and that
+restarting the session picks up the new build. `leticode_status`' `protocol_skew` says the same
+(`State::skew_said`). *Cannot say* is kept for a reading with a hole in it.
 
 ## How a met wait is detected
 
