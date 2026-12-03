@@ -202,6 +202,10 @@ fn every_door_of_a_session_the_daemon_holds_runs_one_tail() {
     // Each door: spend the sweep first (what the idle arm does), run the door, check the list. The
     // pass spends a clock that has come DUE and leaves one that has not, so the slate is cleared by
     // making the previous door's arm due rather than by waiting out its grace.
+    //
+    // The idle plan-check goes FIRST. Since 7e859c9bd a provider refusing turns holds the plan-check
+    // (an hour, doubling, until a round lands), and this model refuses every request: after any other
+    // door's failed turn the check owes no turn, so its tail would have nothing to run.
     let door = |name: &str, sessions: &mut Sessions<'_>, run: &dyn Fn(&mut Sessions<'_>)| {
         sessions.arm_sweep(Duration::ZERO);
         sessions.sweep_abandoned_calls();
@@ -214,6 +218,13 @@ fn every_door_of_a_session_the_daemon_holds_runs_one_tail() {
         the_tail_ran(name, &hub, before, Some(sessions.sweep_due_at().is_some()));
     };
 
+    door("the idle plan-check", &mut sessions, &|s| {
+        s.set_nag_window(Duration::from_millis(1));
+        // The 1 ms nag window is the interval on the wall clock, so this is the wait for it to pass,
+        // not a wait for anything the test can see.
+        std::thread::sleep(Duration::from_millis(20));
+        let _ = s.deliver_due_nags();
+    });
     door("a prompt", &mut sessions, &|s| {
         hub.submit(
             &head.head_id,
@@ -249,13 +260,6 @@ fn every_door_of_a_session_the_daemon_holds_runs_one_tail() {
             matches!(s.wake(id), Outcome::Failed(_)),
             "the due row gave the wake a turn to run"
         );
-    });
-    door("the idle plan-check", &mut sessions, &|s| {
-        s.set_nag_window(Duration::from_millis(1));
-        // The 1 ms nag window is the interval on the wall clock, so this is the wait for it to pass,
-        // not a wait for anything the test can see.
-        std::thread::sleep(Duration::from_millis(20));
-        let _ = s.deliver_due_nags();
     });
     door("the turn after a `!` line", &mut sessions, &|s| {
         assert!(hub.submit_daemon(
