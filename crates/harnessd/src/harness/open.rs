@@ -4482,6 +4482,13 @@ impl Harness {
         // to reseat is not told; otherwise the update is the person's call.
         let stale_for_model =
             stale_for_model.filter(|_| self.cfg.on_stale() != crate::config::OnStale::Reseat);
+        // A session that asks is not asked about a prompt its own server holds nothing of: the
+        // next turn prefills the conversation anyway and re-seats with it (`auto_reseat_before_turn`).
+        let (stale, stale_for_model) = if stale.is_some() && self.cold_cache_reseats() {
+            (None, None)
+        } else {
+            (stale, stale_for_model)
+        };
         self.session_registry
             .set_stale_prefix(&self.cfg.session_id, stale, stale_for_model);
     }

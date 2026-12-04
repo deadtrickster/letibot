@@ -1505,6 +1505,17 @@ impl Harness {
         }
     }
 
+    /// A session that asks, on a server we run that holds nothing of its prompt: its next turn
+    /// re-seats by itself, so there is no card to raise.
+    pub(crate) fn cold_cache_reseats(&self) -> bool {
+        self.cfg.on_stale() == crate::config::OnStale::Ask
+            && self.cfg.own_server()
+            && matches!(
+                self.probe_prefix_cache().read.warmth,
+                crate::prefix_cache::Warmth::Gone
+            )
+    }
+
     /// The door this session's turns go through, which is the one the warmth question is put to.
     /// Read now rather than remembered from the open: `/models` moves a conversation between the
     /// daemon's own server, a self-hosted door and a metered API, and a cache question asked of
