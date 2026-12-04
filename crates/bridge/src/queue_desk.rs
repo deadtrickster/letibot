@@ -25,6 +25,7 @@ pub fn definition() -> Value {
             "properties": {
                 "action": { "type": "string", "enum": ["enqueue", "status"] },
                 "branch": { "type": "string", "description": "enqueue: the pushed local branch." },
+                "fixes_red": { "type": "boolean", "description": "enqueue: this branch fixes the target's red tip, so a red target lets it through first. Refused when the target is not red." },
                 "why": { "type": "string", "description": "enqueue: what the work is for - the reviewer judges the branch against it." },
                 "target": { "type": "string", "description": "enqueue: the branch to land on. Omitted: the project's `[queue] target`." },
                 "id": { "type": "string", "description": "status: the row id `enqueue` answered." },
@@ -73,6 +74,9 @@ pub fn call(bridge: &Bridge, args: &Value) -> Result<Value, String> {
                 arg(args, "target"),
                 why,
                 &by,
+                args.get("fixes_red")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
                 letibot_tools::lifecycle::now_ms().max(0) as u64,
             )?;
             // An `approved` row out of this door is an approval CARRIED over a rebase (the head still

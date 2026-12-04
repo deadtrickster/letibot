@@ -37,6 +37,7 @@ fn judged_head(r: &ReviewRow) -> String {
 
 /// Put `branch` of `repo` up for review onto `target` (the project's when `None`), for `brief`.
 /// Every refusal names what is missing and changes nothing.
+#[allow(clippy::too_many_arguments)] // each is a separate fact about the one row
 pub fn enqueue_branch(
     store: &Store,
     repo: &Path,
@@ -44,6 +45,7 @@ pub fn enqueue_branch(
     target: Option<&str>,
     brief: &str,
     session: &str,
+    fixes_red: bool,
     now: u64,
 ) -> Result<ReviewRow, String> {
     let key = repo.display().to_string();
@@ -68,6 +70,24 @@ pub fn enqueue_branch(
                 .map(|c| format!(" (the project lands on `{c}`)"))
                 .unwrap_or_default()
         ));
+    };
+    // A branch that fixes a red target is the one row a red target lets through, so it is
+    // marked only while the target IS red, and with the red tip it answers.
+    let fixes = if fixes_red {
+        match store
+            .target_health(&key, &target)
+            .map_err(|e| e.to_string())?
+        {
+            Some(h) if h.state == letibot_tokencore::store::HealthState::Red => Some(h.sha),
+            _ => {
+                return Err(format!(
+                    "`{target}` is not red, so there is no red tip for `{branch}` to fix: enqueue it \
+                     without `fixes_red`"
+                ));
+            }
+        }
+    } else {
+        None
     };
     if branch == target {
         return Err(format!(
@@ -119,6 +139,31 @@ pub fn enqueue_branch(
         r.state != ReviewState::Approved
             && (r.id == id || (r.branch == branch && r.state.is_open()))
     }) {
+        // A branch already waiting that is now said to fix the red is marked, not refused: the
+        // red hold is the only thing between it and its review.
+        if let Some(red) = fixes.as_deref()
+            && r.fixes.is_none()
+            && r.state == ReviewState::Waiting
+        {
+            let why = format!("{session} says `{branch}` fixes the red tip {red}");
+            let moved = store
+                .move_review(
+                    &r.id,
+                    ReviewState::Waiting,
+                    ReviewState::Waiting,
+                    &letibot_tokencore::store::Move::new(session, why)
+                        .set("fixes", red.to_string()),
+                    now,
+                )
+                .map_err(|e| format!("`{}` could not be marked as the fix: {e}", r.id))?;
+            if !moved {
+                return Err(format!("`{}` moved while you asked; look again", r.id));
+            }
+            return store
+                .review_row(&r.id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("`{}` was marked and read back as nothing", r.id));
+        }
         return Err(format!(
             "`{branch}` is already held as `{}` ({}): {}. `queue` with `action: \"status\"` shows \
              why it is where it is",
@@ -221,9 +266,18 @@ pub fn enqueue_branch(
         base_sha: base,
         head_sha: head,
         brief: brief.trim().to_string(),
-        priority: MergePriority::Subagent,
-        fixes: None,
-        evidence: format!("put up for review onto `{target}` by {session}"),
+        priority: if fixes.is_some() {
+            MergePriority::Urgent
+        } else {
+            MergePriority::Subagent
+        },
+        evidence: match &fixes {
+            Some(red) => format!(
+                "put up for review onto `{target}` by {session} - it fixes the red tip {red}"
+            ),
+            None => format!("put up for review onto `{target}` by {session}"),
+        },
+        fixes,
     };
     let born = store
         .enqueue_review(&new, session, now)
@@ -263,7 +317,16 @@ mod tests {
         branch: &str,
         target: Option<&str>,
     ) -> Result<ReviewRow, String> {
-        enqueue_branch(store, repo, branch, target, "wire the thing", "s-me", 5)
+        enqueue_branch(
+            store,
+            repo,
+            branch,
+            target,
+            "wire the thing",
+            "s-me",
+            false,
+            5,
+        )
     }
 
     /// An approved row and its landing, the pair `approve_review` writes in one transaction.
@@ -412,6 +475,65 @@ mod tests {
         );
     }
 
+    /// A branch that says it fixes the red target carries the red tip, so the red hold lets it
+    /// through; on a target that is not red the claim is refused.
+    #[test]
+    fn a_branch_that_fixes_the_red_target_carries_its_tip() {
+        let (_dir, repo, store) = fixture("enqueue-fixes-red");
+        let key = repo.display().to_string();
+        sh(&repo, &["checkout", "-q", "-b", "fix/red"]);
+        commit(&repo, "f.txt", "f\n", "the fix");
+        sh(&repo, &["checkout", "-q", "main"]);
+        let fix = |store: &Store| {
+            enqueue_branch(
+                store,
+                &repo,
+                "fix/red",
+                None,
+                "fix the red",
+                "s-me",
+                true,
+                5,
+            )
+        };
+        let why = fix(&store).unwrap_err();
+        assert!(why.contains("is not red"), "{why}");
+
+        let red = git::branch_head(&repo, "main").unwrap();
+        store
+            .set_target_health(
+                &letibot_tokencore::store::TargetHealth {
+                    repository: key,
+                    target: "main".into(),
+                    sha: red.clone(),
+                    state: letibot_tokencore::store::HealthState::Red,
+                    checked_ms: 1,
+                    evidence: "cargo test failed".into(),
+                    gate_steps: Vec::new(),
+                },
+                "test",
+            )
+            .unwrap();
+        let row = fix(&store).expect("queued as the fix");
+        assert_eq!(row.fixes.as_deref(), Some(red.as_str()));
+        assert!(
+            row.evidence.contains("fixes the red tip"),
+            "{}",
+            row.evidence
+        );
+
+        // One already waiting without the claim is marked rather than refused.
+        sh(&repo, &["checkout", "-q", "-b", "fix/later"]);
+        commit(&repo, "g.txt", "g\n", "another fix");
+        sh(&repo, &["checkout", "-q", "main"]);
+        let plain = go(&store, &repo, "fix/later", None).expect("queued");
+        assert_eq!(plain.fixes, None);
+        let marked = enqueue_branch(&store, &repo, "fix/later", None, "fix", "s-me", true, 6)
+            .expect("marked");
+        assert_eq!(marked.id, plain.id);
+        assert_eq!(marked.fixes.as_deref(), Some(red.as_str()));
+    }
+
     fn fixture(name: &str) -> (TempDir, std::path::PathBuf, Store) {
         let dir = TempDir::new(name);
         let repo = repo(&dir.0);
@@ -439,7 +561,8 @@ mod tests {
             "{held}"
         );
 
-        let none = enqueue_branch(&store, &repo, "feat/x", None, " ", "s-me", 5).unwrap_err();
+        let none =
+            enqueue_branch(&store, &repo, "feat/x", None, " ", "s-me", false, 5).unwrap_err();
         assert!(none.contains("what the work is for"), "{none}");
 
         let target = go(&store, &repo, "feat/x", Some("nope")).unwrap_err();

@@ -3007,6 +3007,55 @@ fn a_fixer_that_ends_without_a_branch_is_a_stop_after_its_grace() {
     );
 }
 
+/// A fixer with no run record whose end the review pass wrote on the red tip's row is a stop,
+/// and a re-gate that finds the same tip red again is a new notice.
+#[test]
+fn a_recorded_fixer_end_is_a_stop_and_a_regate_is_news() {
+    let w = World::new("fixer-end");
+    commit(&w.repo, "broken", "x\n", "red");
+    let (wt, base, head) = branch(&w.repo, "b", "b.txt");
+    w.enqueue("b", &wt, &base, &head);
+    let q = w.worker(Arc::new(LocalGate), "a");
+    run(&q, 3);
+    reject_red_tip(&w, Some("s-fixer"));
+    let first = |w: &World| {
+        crate::mergequeue::behind::behind(&w.store(), Some(&w.key()), gate::now_ms()).unwrap()[0]
+            .clone()
+    };
+    let going = first(&w);
+    assert!(
+        matches!(going.fix, crate::mergequeue::behind::Fix::Going(_)),
+        "no run and no recorded end: still working"
+    );
+
+    let row = w
+        .store()
+        .review_rows(Some(&w.key()))
+        .unwrap()
+        .into_iter()
+        .find(|r| r.kind == ReviewKind::Target)
+        .unwrap();
+    assert!(
+        w.store()
+            .move_review(
+                &row.id,
+                row.state,
+                row.state,
+                &Move::new("reviewer", "ended").set("failure", "the fixer `s-fixer` ended"),
+                gate::now_ms(),
+            )
+            .unwrap()
+    );
+    let stopped = first(&w);
+    assert_eq!(stopped.fix.key(), "gave-up:s-fixer", "{:?}", stopped.fix);
+    assert!(crate::mergequeue::behind::told(&stopped, &[]).contains("fixes_red"));
+
+    let mut h = stopped.health.clone();
+    h.checked_ms += 1;
+    w.store().set_target_health(&h, "test").unwrap();
+    assert_ne!(first(&w).key(), stopped.key(), "the same red, gated again");
+}
+
 /// A queue's store is the shared file alone; the fixer's run is read from its own project's file.
 #[test]
 fn a_fixer_run_is_read_from_its_project_file() {
@@ -7265,6 +7314,7 @@ fn a_verdict_on_an_enqueued_branch_wakes_its_session_once() {
         None,
         "wire the thing",
         "s-one",
+        false,
         gate::now_ms(),
     )
     .expect("queued");
@@ -7364,6 +7414,7 @@ fn a_restart_asks_again_so_the_next_verdict_wakes_again() {
         None,
         "wire the thing",
         "s-one",
+        false,
         gate::now_ms(),
     )
     .expect("queued");

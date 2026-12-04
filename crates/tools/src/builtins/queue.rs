@@ -30,6 +30,7 @@ pub trait QueueDesk: Send + Sync {
         target: Option<&str>,
         why: &str,
         repository: Option<&str>,
+        fixes_red: bool,
     ) -> Result<(String, String), String>;
     /// A parked row back in line.
     fn restart(&self, id: &str) -> Result<String, String>;
@@ -60,6 +61,7 @@ impl QueueDesk for NoQueue {
         _t: Option<&str>,
         _w: &str,
         _r: Option<&str>,
+        _f: bool,
     ) -> Result<(String, String), String> {
         Err(Self::WHY.into())
     }
@@ -180,6 +182,7 @@ impl Tool for QueueTool {
                     "target": {"type": "string", "description": "enqueue / regate: the target branch (default: the project's). propose_target: the branch the project should land on."},
                     "repository": {"type": "string", "description": "status / stop: the repository — a path, a path's tail or its directory name (default: this session's). regate: the repository's path, when it is not this session's."},
                     "why": {"type": "string", "description": "enqueue: the ask or work the branch is for. stop / withdraw / propose_target: your reason, in a sentence the operator reads."},
+                    "fixes_red": {"type": "boolean", "description": "enqueue: this branch fixes the target's red tip. A red target holds every other branch; this one is reviewed and landed first. Refused when the target is not red."},
                     "todo": {"type": "string", "description": "enqueue: a row of your plan, by its exact words. It waits on the queue row, and the board closes it when the branch lands."},
                     "all": {"type": "boolean", "description": "status: one line per repository on the box, instead of this session's repository in detail."}
                 },
@@ -239,6 +242,9 @@ impl Tool for QueueTool {
                         text(args, "target"),
                         why,
                         text(args, "repository"),
+                        args.get("fixes_red")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false),
                     ) {
                         Ok((id, line)) => match text(args, "todo") {
                             None => Ok(line),
@@ -337,6 +343,7 @@ mod tests {
             t: Option<&str>,
             w: &str,
             _r: Option<&str>,
+            _f: bool,
         ) -> Result<(String, String), String> {
             self.said
                 .lock()

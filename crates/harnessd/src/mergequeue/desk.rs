@@ -115,6 +115,7 @@ impl QueueDesk for SessionQueue {
         target: Option<&str>,
         why: &str,
         repository: Option<&str>,
+        fixes_red: bool,
     ) -> Result<(String, String), String> {
         let (repo, _) = resolve(&self.workspace, repository, Some("-"))?;
         let row = super::enqueue::enqueue_branch(
@@ -124,6 +125,7 @@ impl QueueDesk for SessionQueue {
             target,
             why,
             &self.session,
+            fixes_red,
             now_ms(),
         )?;
         self.registry.broadcast(SessionEvent::QueueMoved {

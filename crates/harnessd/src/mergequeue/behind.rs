@@ -54,13 +54,15 @@ pub struct Behind {
 
 impl Behind {
     /// The once-only key of one wake: the tip, its state and the fix's stop.
+    /// One notice per gate verdict: a re-gate that finds the same tip red again is news too.
     pub fn key(&self) -> String {
         format!(
-            "behind:{}:{}:{}:{}:{}",
+            "behind:{}:{}:{}:{}:{}:{}",
             self.health.repository,
             self.health.target,
             self.health.sha,
             self.health.state.as_str(),
+            self.health.checked_ms,
             self.fix.key()
         )
     }
@@ -233,6 +235,8 @@ fn fix_of(
                     run.state
                 ),
             ),
+            // No run is recorded for a queue's fixer; the review pass puts its end on the row.
+            None if !t.failure.is_empty() => stop("gave-up", fixer, t.failure.clone()),
             None => Fix::Going(format!("the fixer `{fixer}` is working on it")),
         });
     };
@@ -307,8 +311,8 @@ pub fn told(b: &Behind, mine: &[&Waiter]) -> String {
     let next = match &b.fix {
         Fix::Going(_) => "nothing to do yet - you are told again if the fix stops".to_string(),
         Fix::Stopped { .. } => format!(
-            "fix `{}` yourself and put the fix up for review, or tell the operator; the rows wait \
-             until `{}` is green",
+            "fix `{}` yourself and enqueue the fix with `fixes_red: true` (a branch already in \
+             line is marked the same way), or tell the operator; the rows wait until `{}` is green",
             h.target, h.target
         ),
     };

@@ -611,6 +611,42 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
         }
     }
 
+    // ---- A fixer whose turn ended with no fix branch up for review: the end goes on the red
+    // tip's row, once, so the rows behind it are told it gave up instead of waiting on it.
+    for r in rows
+        .iter()
+        .filter(|r| r.kind == ReviewKind::Target && !r.state.is_open() && r.failure.is_empty())
+    {
+        let Some(fixer) = r.fixes.as_deref() else {
+            continue;
+        };
+        if git::branch_head(Path::new(&r.repository), &r.target).as_deref()
+            != Some(r.head_sha.as_str())
+        {
+            continue;
+        }
+        let up = rows.iter().any(|b| {
+            b.kind == ReviewKind::Branch && b.fixes.as_deref() == Some(r.head_sha.as_str())
+        });
+        if up {
+            continue;
+        }
+        let ended = match p.runner.collect(fixer, std::time::Duration::ZERO) {
+            TaskStatus::Running { .. } => continue,
+            TaskStatus::Done { answer, .. } => format!("its turn ended: {}", first_line(&answer)),
+            TaskStatus::Failed { why } => format!("it failed: {}", first_line(&why)),
+            other => format!("it is no longer running ({other:?})"),
+        };
+        let why = format!("the fixer `{fixer}` ended without a fix branch up for review - {ended}");
+        if p.mv(
+            r,
+            r.state,
+            Move::new(p.me, why.clone()).set("failure", why.clone()),
+        )? {
+            out.moved = true;
+        }
+    }
+
     // ---- Collect: verdicts, deaths, and reviewers whose row moved on without them.
     let mut still: Vec<String> = Vec::new();
     let now = now_ms();
@@ -1797,3 +1833,7 @@ mod placement_tests;
 
 #[cfg(test)]
 mod reseat_tests;
+
+fn first_line(s: &str) -> &str {
+    s.lines().next().unwrap_or_default()
+}
