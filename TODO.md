@@ -3840,6 +3840,21 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R412 - A restart and the reseat after it are two reprefills; reseat only when the cache is gone
+
+**Status:** filed, 2026-12-04 (operator, to the lab2x1 Claude seat; the cache side with cc@dead).
+
+**What happens.** After a daemon restart the first thing the model gets is the `[restart]` notice (`restart::notice`, queued in `Harness::restart_notices`, `harness/turns.rs`). Then the reseat usually follows (`auto_reseat_before_turn`, `harness/wall.rs`), which moves message 0. That is two reprefills of the whole conversation, for local and remote models alike.
+
+**Operator's rule.** One message, not two. After a restart, reseat unless there is a good reason not to. The only reason is a warm cache on a local model, and that has to be measured, not assumed:
+- The local model's cache for the session's prefix is gone: reseat, with the restart notice folded into the same turn-opening message.
+- It is warm: ask the operator whether to reseat. Do not decide silently.
+- A remote model: treat the cache as gone (reseat, coalesced).
+
+**The probe.** How letibot learns whether darwin (llama-server with cachetier) still holds a prefix, in a slot or on L2 disk, without running a prompt: asked of cc@dead (dm #3984). Until that endpoint exists, a local model reads as "unknown", which is treated as gone.
+
+**Test.** A restarted session whose prefix moved: one model-facing message carries both the restart lines and the reseat, and one prefill happens. A probe answering "warm" raises one operator question and does not reseat on its own. A remote door reseats coalesced.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
