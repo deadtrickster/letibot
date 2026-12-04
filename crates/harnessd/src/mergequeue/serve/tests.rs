@@ -3018,17 +3018,30 @@ fn a_fixer_run_is_read_from_its_project_file() {
     let ws = "/work/fixer-project";
     let key = letibot_tokencore::migrate_split::project_key(ws);
     let set = split::open_handle(&dir, &key, true).expect("the set");
-    set.put_session(&SessionRecord {
-        id: "s-fixer".into(),
+    let session = |id: &str, workspace: &str, parent: Option<&str>| SessionRecord {
+        id: id.into(),
         title: None,
         model_id: "m".into(),
         dialect_sha: "d".into(),
-        workspace_root: ws.into(),
+        workspace_root: workspace.into(),
         owner: "dead".into(),
         approvers: Vec::new(),
         role: None,
-        parent_session_id: Some("s-queue".into()),
-    })
+        parent_session_id: parent.map(Into::into),
+    };
+    set.put_session(&session("s-queue", ws, None)).unwrap();
+    // A fixer works in its own worktree, whose key has no file: its run is in its parent's.
+    set.put_session(&session(
+        "s-fixer",
+        "/work/fixer-project/worktrees/fix",
+        Some("s-queue"),
+    ))
+    .unwrap();
+    set.put_session(&session(
+        "s-unrecorded",
+        "/work/fixer-project/worktrees/other",
+        Some("s-queue"),
+    ))
     .unwrap();
     set.put_subagent_run(&SubagentRun {
         child_id: "s-fixer".into(),
@@ -3049,6 +3062,11 @@ fn a_fixer_run_is_read_from_its_project_file() {
     let shared = Store::open(&dir.join("shared.db")).expect("the shared file");
     let run = crate::mergequeue::behind::fixer_run(&shared, "s-fixer").expect("no error");
     assert_eq!(run.map(|r| r.state), Some("done".to_string()));
+    let none = crate::mergequeue::behind::fixer_run(&shared, "s-unrecorded").expect("no error");
+    assert!(
+        none.is_none(),
+        "a fixer no file records is no answer, not an error"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -128,8 +128,9 @@ pub fn behind(
     Ok(out)
 }
 
-/// The fixer's run, from its own project's file: a queue's store is the shared file alone, and
-/// `subagent_run` lives in the project file of the daemon that spawned the child.
+/// The fixer's run, from the project file of the first session up its tree that has one: a
+/// queue's store is the shared file alone, and a fixer's own workspace is its worktree. `None`
+/// when no file holds the run - never an error, or the whole pass fails on it.
 pub(crate) fn fixer_run(
     store: &Store,
     fixer: &str,
@@ -138,14 +139,27 @@ pub(crate) fn fixer_run(
         Err(e) if e.to_string().contains("no such table") => {}
         read => return read,
     }
-    let Some(workspace) = store.session_workspace(fixer)? else {
-        return Ok(None);
-    };
     let Some(dir) = store.path().and_then(|p| p.parent()) else {
         return Ok(None);
     };
-    let key = letibot_tokencore::migrate_split::project_key(&workspace);
-    letibot_tokencore::store::split::open_reader_handle(dir, &key)?.subagent_run(fixer)
+    let projects = dir.join(letibot_tokencore::store::split::PROJECTS_DIR);
+    let mut id = fixer.to_string();
+    for _ in 0..8 {
+        if let Some(workspace) = store.session_workspace(&id)? {
+            let key = letibot_tokencore::migrate_split::project_key(&workspace);
+            if projects.join(format!("{key}.db")).is_file() {
+                let set = letibot_tokencore::store::split::open_reader_handle(dir, &key)?;
+                if let Some(run) = set.subagent_run(fixer)? {
+                    return Ok(Some(run));
+                }
+            }
+        }
+        match store.session_parent(&id)? {
+            Some(Some(parent)) => id = parent,
+            _ => break,
+        }
+    }
+    Ok(None)
 }
 
 fn fix_of(
