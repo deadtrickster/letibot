@@ -1,6 +1,6 @@
 //! A brief the repository already did, said at the tail of the request like the notes and skills: earned by a score floor, once per record, silent when nothing clears it.
 //!
-//! The corpus is this workspace's recent commit subjects (keyed by short sha), bounded. A settled TODO entry lives in its closing commit's message, so the log covers it.
+//! The corpus is the commit subjects above the session's cut point (keyed by short sha), bounded: a commit from before the session started is what it was cut from, not work it did.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -20,6 +20,11 @@ pub const COMMITS: usize = 200;
 
 /// The file the take-up log is appended to, in the session's logs directory beside the others.
 pub const LOG: &str = "done-offers.jsonl";
+
+/// The file the session's cut point is kept in, beside the log: `HEAD` at the session's first
+/// turn. A package is cut from a commit whose subject names its own brief (the TODO entry it is
+/// for), so the base and the history under it are never offered as the session's work.
+pub const CUT: &str = "cut-point";
 
 /// One record: a commit with the score that earned it. `commit` stays so older log rows still parse.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +65,8 @@ pub struct Offers {
     offered: HashSet<String>,
     open: Option<Offer>,
     last: Option<Offer>,
+    /// The offer the session took up, for a caller that records why a session ended.
+    taken: Option<Offer>,
     /// The box's second tier, when it has one: this workspace's records and nothing of another
     /// caller's. `None` is no score at all, which is the default.
     tier: Option<Tier>,
@@ -182,7 +189,16 @@ impl Offers {
             let _ = f.write_all(line.as_bytes());
         }
         self.last = Some(offer);
+        if taken {
+            self.taken = self.last.clone();
+        }
         self.last.as_ref()
+    }
+
+    /// The offer a call of this round named, taken out so it is said once: checking it is the
+    /// whole of what the line asks, and a model that did was told its brief was already done.
+    pub fn took(&mut self) -> Option<Offer> {
+        self.taken.take()
     }
 
     /// The offer the round just settled, for a caller that reports on it.
@@ -200,19 +216,23 @@ fn offer_of(path: &Path, score: f64) -> Offer {
     }
 }
 
-/// What a new brief is scored against: the workspace's recent commits. A workspace that is not a
-/// repository is an empty corpus and never an error.
-pub fn records(workspace: &Path) -> Vec<(PathBuf, String)> {
-    commits(workspace)
-}
-
-/// The last [`COMMITS`] subjects, keyed by short sha. Bounded rather than timed: a local `git log`
-/// of a bounded count is one fork and a page of output, and the daemon asks once a turn.
-fn commits(workspace: &Path) -> Vec<(PathBuf, String)> {
+/// What a new brief is scored against: the commits above the session's cut point. `logs` is the
+/// session's own log directory. A workspace that is not a repository is an empty corpus, never
+/// an error.
+pub fn records(logs: &Path, workspace: &Path) -> Vec<(PathBuf, String)> {
+    let Some(cut) = cut_point(logs, workspace) else {
+        return Vec::new();
+    };
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(workspace)
-        .args(["log", "-n", &COMMITS.to_string(), "--format=%h%x09%s"])
+        .args([
+            "log",
+            "-n",
+            &COMMITS.to_string(),
+            "--format=%h%x09%s",
+            &format!("{cut}..HEAD"),
+        ])
         .output();
     let Ok(out) = out else {
         return Vec::new();
@@ -221,6 +241,27 @@ fn commits(workspace: &Path) -> Vec<(PathBuf, String)> {
         return Vec::new();
     }
     subjects_of(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The session's cut point: read from its log directory, or `HEAD` written there at its first
+/// turn. A session resumed after a restart keeps the one it started from; one whose point is no
+/// longer a commit of this repository starts again from `HEAD`.
+fn cut_point(logs: &Path, workspace: &Path) -> Option<String> {
+    let at = logs.join(CUT);
+    if let Ok(text) = std::fs::read_to_string(&at)
+        && let Some(sha) = text.lines().next().map(str::trim)
+        && !sha.is_empty()
+        && letibot_tools::git::rev_parse(workspace, sha).is_some()
+    {
+        return Some(sha.to_string());
+    }
+    let head = letibot_tools::git::head_of(workspace).ok()?;
+    std::fs::create_dir_all(logs).ok()?;
+    // Whole, through a temp name and a rename, so a turn never reads a half-written sha.
+    let tmp = logs.join(format!(".{CUT}.{}", std::process::id()));
+    std::fs::write(&tmp, format!("{head}\n")).ok()?;
+    std::fs::rename(&tmp, &at).ok()?;
+    Some(head)
 }
 
 /// The log's text as records: one `sha<TAB>subject` line each, which is the format the call above

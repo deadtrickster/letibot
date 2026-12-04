@@ -3,7 +3,8 @@
 //! paths: socket `<rundir>/<sha256(workspace)[..12]>.sock`, store `$LETIBOT_STORE` or the config dir.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::{Arc, Condvar, Mutex};
 
 use letibot_tools::builtins::task::Placement;
 
@@ -578,17 +579,17 @@ fn start_with(
 /// Every child this process starts is waited for - the tree's rule: *any process letibot
 /// starts is supervised*. A `Child` is not waited for on drop, so a bridge that dropped it at
 /// the pid left every exited daemon `<defunct>`. Waiting is not owning: the child is `setsid`'d.
-fn reap(mut child: std::process::Child) -> Exited {
+fn reap(mut child: std::process::Child) -> Ended {
     let pid = child.id();
-    let exited = Exited::default();
-    let flag = exited.clone();
+    let ended = Ended::default();
+    let slot = ended.clone();
+    let at = std::time::Instant::now();
     let spawned = std::thread::Builder::new()
         .name(format!("reap-{pid}"))
         .spawn(move || {
-            // The status is not this thread's business: the log's tail says why. That it ended
-            // is, because the start wait gives up on an exited daemon at once.
-            let _ = child.wait();
-            flag.0.store(true, std::sync::atomic::Ordering::Release);
+            // That it ended ends the start wait; what `wait` said is what a refusal quotes.
+            let status = child.wait().ok();
+            slot.set(status, at.elapsed());
         });
     if let Err(e) = spawned {
         // Said rather than silent, and the daemon is not harmed by it: the only thing lost
@@ -600,7 +601,7 @@ fn reap(mut child: std::process::Child) -> Exited {
              is unaffected and outlives this bridge."
         );
     }
-    exited
+    ended
 }
 
 /// This folder's daemon started, detached, and reaped when it exits - the pid the answer
@@ -614,20 +615,216 @@ fn spawn(
     mode: &str,
     placement: &Placement,
     session: Option<&str>,
-) -> Result<(u32, Exited), String> {
+) -> Result<(u32, Ended), String> {
     let child = start(binary, d, model, mode, placement, session)?;
     let pid = child.id();
-    let exited = reap(child);
-    Ok((pid, exited))
+    let ended = reap(child);
+    Ok((pid, ended))
 }
 
-/// Set once a started daemon has exited and been reaped.
+/// How a daemon this process started ended, once its reaper has its status. One shared slot per
+/// daemon: the reaper fills it and a refusal reads it.
 #[derive(Clone, Default)]
-struct Exited(std::sync::Arc<std::sync::atomic::AtomicBool>);
+struct Ended(Arc<EndedSlot>);
 
-impl Exited {
+#[derive(Default)]
+struct EndedSlot {
+    how: Mutex<Option<How>>,
+    told: Condvar,
+}
+
+/// What `wait` said, and how long the daemon ran first. `status` is `None` when `wait` itself
+/// failed, which has nobody to tell but the refusal that reads this.
+#[derive(Clone, Copy)]
+struct How {
+    status: Option<ExitStatus>,
+    ran_for: std::time::Duration,
+}
+
+impl Ended {
+    /// Set once a started daemon has exited and been reaped.
     fn yes(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire)
+        self.0
+            .how
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    fn set(&self, status: Option<ExitStatus>, ran_for: std::time::Duration) {
+        *self.0.how.lock().unwrap_or_else(|e| e.into_inner()) = Some(How { status, ran_for });
+        self.0.told.notify_all();
+    }
+
+    /// The status once the reaper has it, waiting up to `patience` otherwise: the EOF a head
+    /// reads can come moments before the reaper's `wait` returns.
+    fn how_within(&self, patience: std::time::Duration) -> Option<How> {
+        let how = self.0.how.lock().unwrap_or_else(|e| e.into_inner());
+        let (how, _) = self
+            .0
+            .told
+            .wait_timeout_while(how, patience, |how| how.is_none())
+            .unwrap_or_else(|e| e.into_inner());
+        *how
+    }
+}
+
+/// The file a daemon started FOR a session writes its output to: that session's own log
+/// directory, beside its start record, so a crash before any logging is set up lands there.
+const OUTPUT: &str = "daemon.log";
+
+/// How long a refusal waits for the status of a daemon whose socket has just closed.
+const END_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How many of the record's last lines a refusal quotes.
+const RECORD_LINES: usize = 12;
+
+/// A daemon this process started, beyond what its [`Daemon`] carries: where its output went,
+/// where it keeps its start record, and how it ended.
+#[derive(Clone)]
+struct Started {
+    pid: u32,
+    log: PathBuf,
+    record: Option<PathBuf>,
+    ended: Ended,
+}
+
+/// Every daemon this process started, by the socket it was started for. One folder has one
+/// socket. Nothing is evicted: a row outlives the daemon it describes, and is what a later call
+/// reads when that daemon is gone.
+static STARTED: Mutex<Vec<(PathBuf, Started)>> = Mutex::new(Vec::new());
+
+/// Write down the daemon this call started, so a later call can say how it ended.
+fn note_started(d: &Daemon, pid: u32, record: Option<PathBuf>, ended: &Ended) {
+    let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    started.retain(|(socket, _)| socket != &d.socket);
+    started.push((
+        d.socket.clone(),
+        Started {
+            pid,
+            log: d.log.clone(),
+            record,
+            ended: ended.clone(),
+        },
+    ));
+}
+
+/// A daemon this process started, and how it ended: for a refusal that would otherwise say only
+/// that the daemon went away.
+#[derive(Debug, Clone)]
+pub struct End {
+    /// The pid the start's answer would have named.
+    pub pid: u32,
+    /// What `wait` said; `None` when `wait` itself could not.
+    pub status: Option<ExitStatus>,
+    /// How long the daemon ran.
+    pub ran_for: std::time::Duration,
+    /// Where its output went: the file its stdout and stderr were tied to.
+    pub log: PathBuf,
+    /// Its own start record, where it keeps one: a daemon started for a session
+    /// ([`letibot_paths::START_RECORD`]).
+    pub record: Option<PathBuf>,
+}
+
+impl End {
+    /// `with exit status 3`, `killed by signal 9 (SIGKILL)`: what `wait` said, in words.
+    pub fn in_words(&self) -> String {
+        use std::os::unix::process::ExitStatusExt;
+        match self.status {
+            Some(status) => match (status.code(), status.signal()) {
+                (Some(code), _) => format!("with exit status {code}"),
+                (None, Some(signal)) => {
+                    format!("killed by signal {signal} ({})", signal_name(signal))
+                }
+                (None, None) => "in a way `wait` did not name".to_string(),
+            },
+            None => "and `wait` could not say how".to_string(),
+        }
+    }
+
+    /// How long it ran: `0.0s`, `6.4s`, `2m 3s`, `1h 2m`.
+    pub fn ran(&self) -> String {
+        let secs = self.ran_for.as_secs_f64();
+        if secs < 60.0 {
+            return format!("{secs:.1}s");
+        }
+        let secs = self.ran_for.as_secs();
+        let (h, m, s) = (secs / 3600, (secs / 60) % 60, secs % 60);
+        if h > 0 {
+            format!("{h}h {m}m")
+        } else {
+            format!("{m}m {s}s")
+        }
+    }
+
+    /// The whole of it, for a refusal: the status, how long it ran, where its output went and the
+    /// last lines of its record.
+    pub fn said(&self) -> String {
+        let mut said = format!(
+            "The daemon (pid {}) ended {} after it started: {}. Its output is {}.",
+            self.pid,
+            self.ran(),
+            self.in_words(),
+            self.log.display()
+        );
+        if let Some(record) = &self.record {
+            said.push_str(&format!(
+                "\nIts start record is {}, and its last lines are:\n{}",
+                record.display(),
+                tail(record, RECORD_LINES)
+            ));
+        }
+        said
+    }
+}
+
+/// The names of the signals a daemon is killed by on every platform this builds for; a number
+/// the table does not know is said as a number.
+fn signal_name(signal: i32) -> &'static str {
+    match signal {
+        libc::SIGHUP => "SIGHUP",
+        libc::SIGINT => "SIGINT",
+        libc::SIGQUIT => "SIGQUIT",
+        libc::SIGILL => "SIGILL",
+        libc::SIGTRAP => "SIGTRAP",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGSEGV => "SIGSEGV",
+        libc::SIGPIPE => "SIGPIPE",
+        libc::SIGALRM => "SIGALRM",
+        libc::SIGTERM => "SIGTERM",
+        _ => "a signal",
+    }
+}
+
+/// The end of the daemon this process started for `socket` ([`End`]), or `None` while it runs
+/// and for a daemon this process never started. A daemon that has just died is given
+/// [`END_PATIENCE`] for its reaper to be heard.
+pub fn end_of(socket: &Path) -> Option<End> {
+    let started = {
+        let table = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        table
+            .iter()
+            .find(|(at, _)| at == socket)
+            .map(|(_, started)| started.clone())?
+    };
+    let how = started.ended.how_within(END_PATIENCE)?;
+    Some(End {
+        pid: started.pid,
+        status: how.status,
+        ran_for: how.ran_for,
+        log: started.log,
+        record: started.record,
+    })
+}
+
+/// `why`, and under it how the daemon this process started for `socket` ended, when it has:
+/// "went away" on its own names neither the status nor the record.
+pub fn saying_how_it_ended(socket: &Path, why: String) -> String {
+    match end_of(socket) {
+        Some(end) => format!("{why}\n{}", end.said()),
+        None => why,
     }
 }
 
@@ -646,7 +843,7 @@ enum Came {
 /// Poll `up` until it answers, the daemon exits, or `patience` runs out.
 fn wait_up(
     up: impl Fn() -> bool,
-    exited: &Exited,
+    ended: &Ended,
     patience: std::time::Duration,
     step: std::time::Duration,
 ) -> Came {
@@ -656,7 +853,7 @@ fn wait_up(
             return Came::Up;
         }
         // Read after `up`, so a daemon that bound and then exited is not called gone.
-        if exited.yes() {
+        if ended.yes() {
             return if up() { Came::Up } else { Came::Exited };
         }
         if std::time::Instant::now() >= deadline {
@@ -774,16 +971,25 @@ pub fn ensure_here_with(
     // A second daemon for one folder is what corrupts a transcript, and the refusal that
     // catches it is harnessd's own folder claim. So the start is attempted, and a refusal
     // reaches the caller as the log tail rather than being pre-empted by a guess.
-    let (pid, exited) = spawn(&daemon_binary()?, &d, model, mode, placement, session)?;
+    //
+    // A daemon started for a session writes its output into that session's own log directory,
+    // beside its start record, and a refusal quotes both.
+    let record = session
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| for_a_session(&mut d, s))
+        .unwrap_or_default();
+    let (pid, ended) = spawn(&daemon_binary()?, &d, model, mode, placement, session)?;
+    note_started(&d, pid, record.clone(), &ended);
     let came = wait_up(
         || is_up(&d.socket),
-        &exited,
+        &ended,
         START_PATIENCE,
         std::time::Duration::from_millis(500),
     );
     if came == Came::Up && serving_pid(&d.socket).is_some_and(|p| p != pid) {
         // Two starts raced past `is_up`: this call's daemon lost the folder claim and the
-        // socket is the winner's. Joining it lets the caller open its own session there.
+        // socket is the winner's, so what ends on it later is not this call's to explain.
+        forget_started(&d.socket);
         return join_winner(d, placement);
     }
     if came == Came::Up {
@@ -813,14 +1019,51 @@ pub fn ensure_here_with(
             START_PATIENCE.as_secs()
         ),
     };
-    Err(format!(
-        "the daemon for {} (pid {pid}) did not come up: {how} {}.\n\
+    // How it ended, when it ended; a daemon still starting has neither yet.
+    let end = (came == Came::Exited).then(|| end_of(&d.socket)).flatten();
+    let ended = end
+        .as_ref()
+        .map(|end| format!(" — {}, {} after it started", end.in_words(), end.ran()))
+        .unwrap_or_default();
+    let mut said = format!(
+        "the daemon for {} (pid {pid}) did not come up: {how}{}{ended}.\n\
          Its log is {} and its last lines are:\n{}",
         d.workspace.display(),
         d.socket.display(),
         d.log.display(),
         tail(&d.log, 15)
-    ))
+    );
+    if let Some(end) = &end
+        && let Some(record) = &end.record
+    {
+        said.push_str(&format!(
+            "\nIts start record is {}, and its last lines are:\n{}",
+            record.display(),
+            tail(record, RECORD_LINES)
+        ));
+    }
+    Err(said)
+}
+
+/// A daemon started for `session`: its output goes to [`OUTPUT`] in the session's own log
+/// directory unless `$LETIBOT_LOG` names one, and its start record is the one the daemon keeps
+/// there either way.
+fn for_a_session(d: &mut Daemon, session: &str) -> Option<PathBuf> {
+    if std::env::var_os("LETIBOT_LOG").is_none_or(|v| v.is_empty())
+        && let Some(dir) = letibot_paths::session_logs_dir(session)
+    {
+        d.log = dir.join(OUTPUT);
+    }
+    letibot_paths::start_record_at(session)
+}
+
+/// The daemon started for `socket` is not this process's to describe any more: another
+/// daemon serves that socket (`ensure_here_with`, when two starts raced).
+fn forget_started(socket: &Path) {
+    STARTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(at, _)| at != socket);
 }
 
 /// The pid serving `socket`, from the kernel at connect. `None` when it will not say.
@@ -878,11 +1121,13 @@ fn placed_elsewhere(d: &Daemon, asked: &Placement) -> String {
 
 /// The last `n` lines of a file, or the reason it could not be read.
 fn tail(path: &Path, n: usize) -> String {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return format!("(could not read {})", path.display());
-    };
-    let lines: Vec<&str> = text.lines().rev().take(n).collect();
-    lines.into_iter().rev().collect::<Vec<&str>>().join("\n")
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let lines: Vec<&str> = text.lines().rev().take(n).collect();
+            lines.into_iter().rev().collect::<Vec<&str>>().join("\n")
+        }
+        Err(e) => format!("(could not read {}: {e})", path.display()),
+    }
 }
 
 #[cfg(test)]
@@ -897,7 +1142,7 @@ mod tests {
         let polls = std::sync::atomic::AtomicU32::new(0);
         let came = wait_up(
             || polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 80,
-            &Exited::default(),
+            &Ended::default(),
             START_PATIENCE,
             std::time::Duration::ZERO,
         );
@@ -911,12 +1156,12 @@ mod tests {
     /// A daemon that exited is not waited for at all: the caller gets the log tail now.
     #[test]
     fn an_exited_daemon_fails_the_wait_at_once() {
-        let exited = Exited::default();
-        exited.0.store(true, std::sync::atomic::Ordering::Release);
+        let ended = Ended::default();
+        ended.set(None, std::time::Duration::ZERO);
         let t = std::time::Instant::now();
         let came = wait_up(
             || false,
-            &exited,
+            &ended,
             START_PATIENCE,
             std::time::Duration::from_millis(500),
         );
@@ -929,12 +1174,127 @@ mod tests {
         assert_eq!(
             wait_up(
                 || false,
-                &Exited::default(),
+                &Ended::default(),
                 std::time::Duration::ZERO,
                 std::time::Duration::ZERO
             ),
             Came::TimedOut,
             "and a running daemon still has a ceiling"
+        );
+    }
+
+    /// A daemon that ended is said with what `wait` saw and with the last lines of its record.
+    #[test]
+    fn a_daemon_that_ended_is_said_with_its_status_and_its_record() {
+        let dir =
+            letibot_sessionlog::testing::scratch(&format!("letibot-ended-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let record = dir.join(letibot_paths::START_RECORD);
+        // What a real daemon writes to its record before it dies, and then its end: it never binds.
+        letibot_tools::testing::write_stub(
+            &dir.join("harnessd"),
+            &format!(
+                "#!/bin/sh\n[ $# -eq 0 ] && exit 0\n\
+                 {{ echo \"start: pid $$, session s-ended, argv: harnessd\"; \
+                    echo \"step: binding the socket\"; }} > {record}\n\
+                 exit 7\n",
+                record = record.display()
+            ),
+        );
+        let d = Daemon {
+            workspace: dir.clone(),
+            key: "ended0000000".into(),
+            socket: dir.join("daemon.sock"),
+            log: dir.join("daemon.log"),
+            store: dir.join("sessions.db"),
+            placement: None,
+            started: false,
+        };
+        let (pid, ended) = spawn(
+            &dir.join("harnessd"),
+            &d,
+            None,
+            "writes-allowed",
+            &Placement::Host,
+            None,
+        )
+        .expect("the stub starts");
+        note_started(&d, pid, Some(record.clone()), &ended);
+
+        let why = "the daemon closed this connection: the daemon went away without saying goodbye"
+            .to_string();
+        let said = saying_how_it_ended(&d.socket, why.clone());
+        assert!(
+            said.starts_with(&format!("{why}\nThe daemon (pid {pid}) ended ")),
+            "the refusal, and under it the end:\n{said}"
+        );
+        assert!(
+            said.contains("after it started: with exit status 7. Its output is "),
+            "{said}"
+        );
+        assert!(
+            said.contains("start: pid ") && said.contains("step: binding the socket"),
+            "the record's last lines:\n{said}"
+        );
+        assert!(said.contains(&record.display().to_string()), "{said}");
+
+        // A socket this process started no daemon for is nobody's end, and a row taken off the
+        // book (another daemon serves that socket now) is not one either: `why` as it was.
+        assert_eq!(
+            saying_how_it_ended(&dir.join("other.sock"), why.clone()),
+            why
+        );
+        forget_started(&d.socket);
+        assert_eq!(saying_how_it_ended(&d.socket, why.clone()), why);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What `wait` said, in words: a status is a status, a signal names itself, and nothing from
+    /// `wait` is said as nothing.
+    #[test]
+    fn a_status_is_said_in_words_and_a_signal_names_itself() {
+        use std::os::unix::process::ExitStatusExt;
+        let end = |raw: i32| End {
+            pid: 1,
+            status: Some(ExitStatus::from_raw(raw)),
+            ran_for: std::time::Duration::from_millis(6_400),
+            log: PathBuf::from("/l"),
+            record: None,
+        };
+        assert_eq!(end(7 << 8).in_words(), "with exit status 7");
+        assert_eq!(end(0).in_words(), "with exit status 0");
+        assert_eq!(
+            end(libc::SIGKILL).in_words(),
+            "killed by signal 9 (SIGKILL)"
+        );
+        assert_eq!(
+            end(libc::SIGSEGV).in_words(),
+            "killed by signal 11 (SIGSEGV)"
+        );
+        assert_eq!(end(libc::SIGKILL).ran(), "6.4s");
+        assert_eq!(
+            End {
+                ran_for: std::time::Duration::from_secs(123),
+                ..end(0)
+            }
+            .ran(),
+            "2m 3s"
+        );
+        assert_eq!(
+            End {
+                ran_for: std::time::Duration::from_secs(3720),
+                ..end(0)
+            }
+            .ran(),
+            "1h 2m"
+        );
+        assert_eq!(
+            End {
+                status: None,
+                ..end(0)
+            }
+            .in_words(),
+            "and `wait` could not say how"
         );
     }
 

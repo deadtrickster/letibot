@@ -44,6 +44,8 @@ static SIGNAL_HEARD: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(sig: libc::c_int) {
     if SIGNALS_SEEN.fetch_add(1, Ordering::SeqCst) >= 1 && !SIGNAL_HEARD.load(Ordering::SeqCst) {
+        // On the record first: this exit has no return for anything else to say it.
+        crate::start_record::write_raw(crate::start_record::RAW_SECOND_SIGNAL);
         // SAFETY: `_exit` is async-signal-safe and runs no destructors.
         unsafe { libc::_exit(130) };
     }
@@ -123,6 +125,11 @@ fn stop_on_signal(
     // this stop keep the host jobs. An older daemon never looks, so the launcher can tell it ended
     // them.
     let restart = marker.is_some_and(|m| std::fs::remove_file(m).is_ok());
+    let keeping = if restart {
+        ", keeping the host jobs"
+    } else {
+        ""
+    };
     if restart {
         eprintln!(
             "harnessd: {what} with the restart marker - interrupting the turn and stopping, keeping \
@@ -131,6 +138,8 @@ fn stop_on_signal(
     } else {
         eprintln!("harnessd: {what} — interrupting the turn and stopping; a second one exits now");
     }
+    // The record names the signal too.
+    crate::start_record::say(format!("signal: {what}, stopping{keeping}"));
     // On its own thread: a close that blocks on a wedged session must not keep this one from
     // the grace and the second signal.
     let started = std::time::Instant::now();
@@ -179,6 +188,7 @@ fn stop_on_signal(
                         "Ctrl-C"
                     }
                 );
+                crate::start_record::exiting(130, "a second signal: exiting now");
                 bring_guests_down();
                 std::process::exit(130);
             }
@@ -192,6 +202,7 @@ fn stop_on_signal(
                  store is consistent to the last settled row",
                 ONE_SHOT_EXIT_GRACE.as_secs()
             );
+            crate::start_record::exiting(130, "the turn did not come back within the grace");
             bring_guests_down();
             std::process::exit(130);
         }
@@ -201,6 +212,7 @@ fn stop_on_signal(
                  store is consistent to the last settled row",
                 SERVE_EXIT_GRACE.as_secs()
             );
+            crate::start_record::exiting(130, "the stop did not finish within its grace");
             bring_guests_down();
             std::process::exit(130);
         }
@@ -479,6 +491,10 @@ impl Daemon {
                              start runs the new build; every session is in the store",
                             exe.display()
                         );
+                        crate::start_record::say(format!(
+                            "exit: {} was rebuilt and nothing holds this daemon",
+                            exe.display()
+                        ));
                         self.registry().close();
                         break;
                     }
@@ -488,6 +504,10 @@ impl Daemon {
                              — exiting; every session is in the store",
                             sessions.idle_window().map_or(0, |w| w.as_secs() / 60)
                         );
+                        crate::start_record::say(format!(
+                            "exit: idle for {} min, nothing holding the daemon",
+                            sessions.idle_window().map_or(0, |w| w.as_secs() / 60)
+                        ));
                         self.registry().close();
                         for line in sessions.checkpoint_store() {
                             eprintln!("  {line}");

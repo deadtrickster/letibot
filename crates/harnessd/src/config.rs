@@ -2170,10 +2170,9 @@ impl Config {
             cfg.spill_storage = SpillStorage::Dir(data.join(letibot_tools::spill::SPILLS_DIR));
             cfg.spill_roots = Some(data.join(letibot_tools::spill::SPILLS_DIR));
         }
-        cfg.logs_root = std::env::var_os("LETIBOT_LOGS_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| crate::mergequeue::git::letibot_data_dir().map(|d| d.join("logs")));
+        // One rule, read by the start record before any config exists and by the bridge that
+        // captures a daemon's output (`letibot_paths::logs_root`), so all three name one directory.
+        cfg.logs_root = letibot_paths::logs_root();
         // And this daemon's sessions may join the box's room (the room's slice 2). Set HERE and
         // not in `for_this_box`, which every fixture builds on: a test's session must not post into
         // the operator's queue, and the socket existing is not consent.

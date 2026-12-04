@@ -119,6 +119,8 @@ pub mod shadow;
 pub mod skills_offer;
 pub mod slash;
 pub mod standing_notes;
+/// The daemon's own record of its start and of an early end.
+pub mod start_record;
 pub mod store_floor;
 pub mod subagent_record;
 pub mod sudo;

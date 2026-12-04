@@ -655,7 +655,11 @@ pub fn event(head: &Head, attention: &Attention) -> Option<(String, Value)> {
         Attention::Failed { why } => (
             "failed",
             format!("failed:{why}"),
-            format!("{who} failed: {why}"),
+            // The key is the failure's own words; the text also says how the daemon ended.
+            format!(
+                "{who} failed: {}",
+                crate::daemon::saying_how_it_ended(&head.socket, why.clone())
+            ),
         ),
         Attention::Trouble(t) => (
             "trouble",

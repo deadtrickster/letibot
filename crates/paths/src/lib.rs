@@ -1,7 +1,7 @@
 //! Where this box's letibot config lives: one resolver for every reader, so the launcher, the
 //! daemon, the head and the bridge cannot read different files.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 
 /// The variables the rule reads, taken once so a test names its own instead of setting the
@@ -71,6 +71,38 @@ pub fn data_dir_in(env: &Env) -> Option<PathBuf> {
 
 pub fn data_dir() -> Option<PathBuf> {
     data_dir_in(&Env::of_process())
+}
+
+/// The variable that moves every session's logs: what a test that spawns a daemon sets, so it
+/// never writes into the box's real data directory.
+pub const LOGS_ROOT: &str = "LETIBOT_LOGS_ROOT";
+
+/// `$LETIBOT_LOGS_ROOT`, else `<data dir>/logs`: under it each session keeps its own record
+/// streams, `<root>/<session id>/`. One rule for the daemon and for a parent that captures a
+/// daemon's output. `None` with no `$HOME` and no `XDG_DATA_HOME`.
+pub fn logs_root_in(env: &Env, var: Option<&OsStr>) -> Option<PathBuf> {
+    var.filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| data_dir_in(env).map(|d| d.join("logs")))
+}
+
+pub fn logs_root() -> Option<PathBuf> {
+    logs_root_in(&Env::of_process(), std::env::var_os(LOGS_ROOT).as_deref())
+}
+
+/// [`logs_root`] under one session's id: that session's own log directory.
+pub fn session_logs_dir(session: &str) -> Option<PathBuf> {
+    logs_root().map(|root| root.join(session))
+}
+
+/// The file a daemon writes its start record to, in its first session's log directory: its pid,
+/// session and argv before anything that can fail, and how it ended whenever it ends early. The
+/// bridge reads the same file to say why a daemon it started ended, so the name is one spelling.
+pub const START_RECORD: &str = "daemon-start.log";
+
+/// Where the daemon of `session` keeps its start record ([`START_RECORD`]).
+pub fn start_record_at(session: &str) -> Option<PathBuf> {
+    session_logs_dir(session).map(|dir| dir.join(START_RECORD))
 }
 
 /// Says whether a process under test refuses the default data directory. A debug build answers yes
@@ -260,6 +292,36 @@ mod tests {
         assert_eq!(config_dir_in(&env(None, None)), None);
         assert_eq!(config_dir_in(&env(Some(""), Some(""))), None);
         assert_eq!(config_dir_in(&env(None, Some("rel"))), None);
+    }
+
+    /// The variable's when it is set and not empty, the data directory's otherwise, and nowhere
+    /// with no `$HOME` and no `XDG_DATA_HOME`; one session's directory and record are under it.
+    #[test]
+    fn the_logs_root_is_the_variables_else_the_data_dirs() {
+        let e = env(None, Some("/home/op"));
+        assert_eq!(
+            logs_root_in(&e, Some(OsStr::new("/tmp/a-test/logs"))),
+            Some(PathBuf::from("/tmp/a-test/logs"))
+        );
+        for unset in [None, Some(OsStr::new(""))] {
+            assert_eq!(
+                logs_root_in(&e, unset),
+                Some(PathBuf::from("/home/op/.local/share/letibot/logs")),
+                "LETIBOT_LOGS_ROOT={unset:?}"
+            );
+        }
+        let xdg = Env {
+            xdg_config_home: None,
+            xdg_data_home: Some(OsString::from("/xdg/data")),
+            home: Some(OsString::from("/home/op")),
+        };
+        assert_eq!(
+            logs_root_in(&xdg, None),
+            Some(PathBuf::from("/xdg/data/letibot/logs")),
+            "the data directory is `$XDG_DATA_HOME/letibot` before `~/.local/share/letibot`"
+        );
+        assert_eq!(logs_root_in(&env(None, None), None), None);
+        assert_eq!(logs_root_in(&env(None, None), Some(OsStr::new(""))), None);
     }
 
     /// The flag answers yes and no outright; with nothing said, the build profile answers - a debug

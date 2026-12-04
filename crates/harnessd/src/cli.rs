@@ -77,6 +77,8 @@ impl Boot {
     /// The next step of the boot.
     fn step(&self, what: impl std::fmt::Display) {
         eprintln!("  starting: {what}");
+        // On the record too: for a daemon killed outright, the last step on it is where it was.
+        crate::start_record::step(&what);
         self.say("daemon_starting", format!("starting: {what}"));
     }
 
@@ -568,7 +570,16 @@ fn check_known(arg: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The daemon's command line: [`run_armed`] with its start record around it, which is written
+/// before anything that can fail and says how the run returned.
 pub fn run(args: &[String]) -> Result<i32, String> {
+    let record = crate::start_record::arm(args);
+    let out = run_armed(args, &record);
+    record.ended(&out);
+    out
+}
+
+fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i32, String> {
     // Declared first, so it is dropped LAST: after every session, daemon and seat has had its own
     // chance to close its backend and say where its work went.
     let _guests = GuestsDown;
@@ -586,6 +597,11 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     // live operator's box running the review queue, so this is where the PROJECT's answer to
     // *where do my reviewers run* is read (`[queue] reviewers`) - every fixture builds its
     let mut cfg = Config::for_the_daemon(cwd);
+    // A line that named no session has its id minted with the record: one id, the config's and
+    // the record's, so the directory is the session's own from the first act.
+    if !record.named() {
+        cfg.session_id = record.session().to_string();
+    }
     // The guard model comes from config, not from a flag. `[gatekeeper] endpoint =
     // "HOST:PORT"` in `~/.config/letibot/providers.toml`, beside the provider keys, because an
     // endpoint is a property of the box and not of an invocation.
@@ -1249,6 +1265,12 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         }
     }
 
+    // A daemon's line - a query, help and version returned inside the loop - begins its record
+    // here, unless `--session` began it before anything at all.
+    if query.is_none() {
+        record.begun(args);
+    }
+
     // A RUN OF STEPS IS A ONE-SHOT, and the session's tools are told so. `--prompt` and
     // `--slash` are what `letibot "a question"` passes: the daemon runs the steps, prints the
     // answers and exits, and it exits with them.
@@ -1417,6 +1439,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     // What is on disk, so a head's picker can show sessions from daemons that are no
     // longer running and `ResumeSession` can find them. A daemon with no `--store`
     // sets no source and lists only what it holds, which is what it always did.
+    crate::start_record::step("opening the store");
     if let Some(src) = crate::sessions::StoreSessions::open(&cfg) {
         // One store, two questions : the same instance lists sessions the registry is
         // not holding, and answers `FetchRow` for a row its bounded view has trimmed. Both are set
@@ -1506,6 +1529,7 @@ pub fn run(args: &[String]) -> Result<i32, String> {
     // Bind before opening the session: a socket that is already served means
     // another daemon owns it, and finding that out after loading a vocabulary
     // wastes the load.
+    crate::start_record::step(format!("binding the socket at {}", cfg.socket.display()));
     let mut daemon = Daemon::serve(registry.clone(), &cfg.socket).map_err(|e| e.to_string())?;
     // The socket is ours, so this process is the log's one writer: it rotates the log, the
     // launcher's shared start log beside it, and bounds its jobs' output files (`[gc.logs]`).

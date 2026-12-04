@@ -558,6 +558,37 @@ impl Bridge {
             &placement,
             id.as_deref(),
         )?;
+        // From here on, a failure is the daemon's doing when it has ended in the meantime, and
+        // is said with how it ended.
+        self.start_on(
+            &d,
+            prepared.as_ref(),
+            &worktree,
+            brief,
+            model.as_deref(),
+            mode,
+            &placement,
+            fell_back,
+        )
+        .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))
+    }
+
+    /// The rest of [`Bridge::start`] once the daemon is up: open or join its session, set the
+    /// model and the mode, and send the brief. `prepared` is the package this call made when it
+    /// made one; `fell_back` is the warning the seat's default placement left, when it left one.
+    #[allow(clippy::too_many_arguments)]
+    fn start_on(
+        &self,
+        d: &daemon::Daemon,
+        prepared: Option<&Prepared>,
+        worktree: &str,
+        brief: &str,
+        model: Option<&str>,
+        mode: &str,
+        placement: &Placement,
+        fell_back: Option<(String, String)>,
+    ) -> Result<Value, String> {
+        let id = prepared.map(|p| p.id.as_str());
         // WHOSE WORK THIS IS: the session that asked for it, which is this bridge's own seat - a
         // Claude Code conversation. A daemon this call STARTED opened its own first session from its
         // command line, and that one is the seat's package (`--parent-seat`), not a child; nothing
@@ -565,35 +596,22 @@ impl Bridge {
         let parent = if d.started { None } else { self.caller() };
         let (session, opened) = if d.started {
             // The daemon opened its own first session, and a package's was told which id to use.
-            (head::open_default(&d)?, "daemon")
+            (head::open_default(d)?, "daemon")
         } else {
-            let title = prepared
-                .as_ref()
-                .map(|p| p.name.clone())
-                .unwrap_or_default();
+            let title = prepared.map(|p| p.name.clone()).unwrap_or_default();
             (
-                head::create_session_under(
-                    &d,
-                    &title,
-                    &worktree,
-                    id.as_deref(),
-                    "",
-                    parent.as_deref(),
-                )?,
+                head::create_session_under(d, &title, worktree, id, "", parent.as_deref())?,
                 "new",
             )
         };
-        if let Some(want) = &id
-            && &session != want
+        if let Some(want) = id
+            && session != want
         {
             // A daemon from a build that ignores the id would write the transcript under a name
             // nothing of this package is recorded against: said, not papered over.
             let branch = letibot_tools::lifecycle::branch_name(
                 want,
-                prepared
-                    .as_ref()
-                    .map(|p| p.name.as_str())
-                    .unwrap_or_default(),
+                prepared.map(|p| p.name.as_str()).unwrap_or_default(),
             );
             return Err(format!(
                 "the daemon on {} opened `{session}` and this package is recorded as `{want}`: \
@@ -603,7 +621,7 @@ impl Bridge {
                 d.log.display()
             ));
         }
-        let h = Arc::new(Head::attach(&d, &session)?);
+        let h = Arc::new(Head::attach(d, &session)?);
         self.leased
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -612,7 +630,7 @@ impl Bridge {
         // the session, so the next process under the same seat re-derives the hold (`reclaim`).
         // Written off this thread: the row it goes on is the daemon's worker's, seconds away.
         self.record_starter(&session);
-        if let Err(why) = placed_as_asked(&placement, h.placement.as_ref()) {
+        if let Err(why) = placed_as_asked(placement, h.placement.as_ref()) {
             // Held and briefless: a VM session whose tools would run here must not start work.
             self.hold(&h);
             return Err(format!(
@@ -659,7 +677,7 @@ impl Bridge {
         // order, which the daemon applies in arrival order.
         let placed = placement.is_vm() || placement.host().is_some();
         let mut queued: Vec<&str> = Vec::new();
-        if let Some(m) = model.as_deref() {
+        if let Some(m) = model {
             let set = if placed {
                 h.queue_model(m)
             } else {
@@ -2862,14 +2880,16 @@ pub fn wait_with(
         Ok(d) => d,
         Err(e) => return (20, e),
     };
+    // A daemon that ended while this call reached for it, or while the head waited, is said with
+    // how it ended when this bridge started it.
     let h = match Head::attach_watching(&d, session) {
         Ok(h) => h,
-        Err(e) => return (20, e),
+        Err(e) => return (20, daemon::saying_how_it_ended(&d.socket, e)),
     };
     match h.wait_with(deadline, exit_on_stall) {
         Attention::TurnEnded { message } => (0, message),
         Attention::Ask(ask) => (10, ask.to_json().to_string()),
-        Attention::Failed { why } => (20, why),
+        Attention::Failed { why } => (20, daemon::saying_how_it_ended(&d.socket, why)),
         // The typed event itself, so a caller's next move - sleep until `reset_ms`, or switch the
         // session's model - needs no second call to ask what happened.
         Attention::Trouble(t) => (40, t.to_json().to_string()),

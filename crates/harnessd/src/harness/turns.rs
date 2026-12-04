@@ -2347,7 +2347,10 @@ impl Harness {
         // Read once per turn, not per round: the log is a fork, and a turn cannot change history.
         // Only read when the box has an embedder, so a box without one forks nothing.
         let done_records = match self.cfg.embedder.get().is_some() {
-            true => crate::done_offer::records(&self.cfg.workspace),
+            true => crate::done_offer::records(
+                &self.cfg.logs_for(&self.cfg.session_id),
+                &self.cfg.workspace,
+            ),
             false => Vec::new(),
         };
         // And the index of turns the prompt no longer carries, for "remember we did that?", with the
@@ -2637,6 +2640,14 @@ impl Harness {
             let mut staged = self.offer_rows(note_offer.as_ref(), &skill_taken);
             waits.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
             done.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
+            // On the record: a model that was told its brief looks done and went to look is how a
+            // session ends a minute old with nothing built.
+            if let Some(offer) = done.took() {
+                crate::start_record::say(format!(
+                    "done offer taken on {}, score {:.3}",
+                    offer.label, offer.score
+                ));
+            }
             // The recall hint's take-up: the round's own `transcript`/`digest` call, matched on the
             // term the hint named. Logged either way, because the ratio is what tunes the floor.
             recall.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);

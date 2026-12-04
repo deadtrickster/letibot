@@ -41,7 +41,14 @@ impl CloseSettler for Settles {
         // Its own thread: the connection's next act is the ack a head is waiting for, and a `down`
         // waits on a client and then on the copy-out.
         std::thread::spawn(move || {
-            owner_closed(at.as_ref(), &session);
+            // On the record: a session closed a minute after it started is how a daemon ends
+            // with nothing built, and the owner row's sentence is the why.
+            match owner_closed(at.as_ref(), &session) {
+                Some(why) => {
+                    crate::start_record::say(format!("session {session} closed: {why}"));
+                }
+                None => crate::start_record::say(format!("session {session} closed")),
+            }
             if !letibot_tools::firecode::held_for(&session) {
                 return;
             }
@@ -66,28 +73,20 @@ impl CloseSettler for Settles {
 
 /// Write the owner's `closed` state down, once: this is the close trigger the design calls
 /// `leticode_stop`, and what it leaves is the row the plan and the daemon's idle exit read.
-fn owner_closed(at: Option<&StoreAt>, session: &str) {
-    let Some(at) = at else {
-        return;
-    };
-    let Ok(store) = at.open() else {
-        return;
-    };
-    let Ok(Some(owner)) = store.owner(session) else {
-        return;
-    };
+/// Answers the sentence it wrote, for the record.
+fn owner_closed(at: Option<&StoreAt>, session: &str) -> Option<&'static str> {
+    let at = at?;
+    let store = at.open().ok()?;
+    let owner = store.owner(session).ok()??;
     if owner.state.compute_gone() {
-        return;
+        return None;
     }
     let now = letibot_metrics::now_ms() as i64;
     let why =
         "closed by `leticode_stop` (or a head quitting): its compute is gone and the rows stay";
-    if store
+    store
         .set_owner_state(session, OwnerState::Closed, why, now)
-        .is_err()
-    {
-        return;
-    }
+        .ok()?;
     let _ = store.put_reap_event(&ReapEvent {
         at_ms: now,
         owner_id: session.to_string(),
@@ -98,4 +97,5 @@ fn owner_closed(at: Option<&StoreAt>, session: &str) {
         said: why.to_string(),
         by: "the session's close".into(),
     });
+    Some(why)
 }
