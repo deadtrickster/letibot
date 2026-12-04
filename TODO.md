@@ -3840,6 +3840,20 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R420 - Three refusals trip the bash circuit breaker, and only a head can reopen it
+
+**Status:** filed, 2026-12-05 (cc@dead #4047, session s-1796400942346339296).
+
+**What happened.** The session fixing darwin@0's segfault had three bash calls refused: one by its seat with `deny_and_tell` (a wrong ASan flag, with the reason sent to the model), and one or more from a subagent asking to read the venv's python. The bash circuit breaker tripped after the third refusal. `/gate grant`, which reopens it, works only at a head, so the session was dead to the seat that started it. The seat replaced it with s-1796427121631244866.
+
+**Asked for.**
+- A `deny_and_tell` refusal is a correction the model is told about, not a sign the session is going wrong, so it does not count toward the breaker.
+- The seat that started a session may reopen its breaker.
+
+**Decision.** Operator's: both change what the breaker protects against.
+
+**Test.** Three `deny_and_tell` refusals leave the breaker closed; three plain denies still trip it. The starting seat's reopen works; another seat's is refused.
+
 ## R419 - A session memory grant does not cover the same ask two minutes later
 
 **Status:** filed, 2026-12-04 (cc@dead #4035, session s-1796380012858409395).
