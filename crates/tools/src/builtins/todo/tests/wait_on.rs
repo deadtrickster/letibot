@@ -558,7 +558,6 @@ fn a_new_job_need_on_an_ended_job_is_refused_and_a_restated_one_is_kept() {
     let board = Arc::new(TodoBoard::new(vec![waiting_on_a_job(CRITERION, "j7")]));
     let tool = TodoWriteTool::new(board.clone());
     let ended = vec![job("j7", None, JobState::Exited { code: 0 })];
-    let v = board.version();
 
     // A NEW row naming it: the row is written without the edge, and the reply says the job ended.
     let r = tool.write(
@@ -574,7 +573,6 @@ fn a_new_job_need_on_an_ended_job_is_refused_and_a_restated_one_is_kept() {
         .find(|t| t.content == "push")
         .expect("the row is written");
     assert!(push.needs.is_empty(), "no edge on an ended job: {push:?}");
-    let v = board.version();
 
     // The same row restating the edge it already carries: kept, not refused - the plan is whole.
     let r = tool.write(
