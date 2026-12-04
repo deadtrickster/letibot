@@ -15,6 +15,7 @@ struct Recorder {
     seen: Arc<Mutex<Asked>>,
     finish: letibot_backend::Finish,
     reasoning: &'static str,
+    reshapes: bool,
 }
 
 impl letibot_backend::MessagesBackend for Recorder {
@@ -29,6 +30,9 @@ impl letibot_backend::MessagesBackend for Recorder {
     }
     fn authority(&self) -> String {
         "a fake provider".into()
+    }
+    fn thinking_off_reshapes_the_prompt(&self) -> bool {
+        self.reshapes
     }
     fn complete(
         &self,
@@ -65,6 +69,15 @@ fn a_harness(
     finish: letibot_backend::Finish,
     reasoning: &'static str,
 ) -> Option<(Harness, Seen, std::path::PathBuf)> {
+    a_harness_on(id, finish, reasoning, false)
+}
+
+fn a_harness_on(
+    id: &str,
+    finish: letibot_backend::Finish,
+    reasoning: &'static str,
+    reshapes: bool,
+) -> Option<(Harness, Seen, std::path::PathBuf)> {
     let gguf = crate::vocab_gguf()?;
     let dir =
         letibot_sessionlog::testing::scratch_root().join(format!("{id}-{}", std::process::id()));
@@ -80,6 +93,7 @@ fn a_harness(
         seen: seen.clone(),
         finish,
         reasoning,
+        reshapes,
     }));
     Some((h, seen, dir))
 }
@@ -155,5 +169,31 @@ fn a_silent_end_after_a_cheap_wake_is_not_nudged() {
     assert_eq!(reply.text, "");
     assert_eq!(seen.lock().unwrap().len(), 1, "no second round");
     assert!(!nudged(&h), "a cheap turn's silence was nudged");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// On a door whose template renders the thinking switch, a passing-by wake is a full turn: a
+/// cheap one would change the prompt's head and cost the next turn a whole prefill.
+#[test]
+fn a_passing_by_wake_keeps_the_prompt_on_a_door_whose_template_reads_the_switch() {
+    let Some((mut h, seen, dir)) =
+        a_harness_on("s-r169-reshapes", letibot_backend::Finish::Stop, "", true)
+    else {
+        return;
+    };
+    let me = h.cfg.session_id.clone();
+    crate::room::wake::push_chat(
+        &me,
+        0,
+        Reach::Passing,
+        "#3 [host] from s-b (session) to all, passing by\n> build is red".into(),
+    );
+    let _ = h.wake().expect("the wake runs");
+    assert_eq!(
+        seen.lock().unwrap().first().copied(),
+        Some((None, None)),
+        "the conversation's own thinking and no cap"
+    );
+    assert!(!h.cheap_turn);
     let _ = std::fs::remove_dir_all(&dir);
 }

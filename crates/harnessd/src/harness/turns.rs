@@ -917,8 +917,14 @@ impl Harness {
 
     /// Run `f` as a cheap turn when `cheap`: thinking off and [`CHEAP_WAKE_TOKENS`] for every
     /// round, restored however the turn ends.
+    /// Not on a door whose template renders the thinking switch: there a cheap turn's prompt head
+    /// differs from the conversation's, and the next full turn prefills the whole record again.
     pub(crate) fn cheaply<T>(&mut self, cheap: bool, f: impl FnOnce(&mut Self) -> T) -> T {
-        if !cheap {
+        let reshapes = self
+            .provider
+            .as_ref()
+            .is_some_and(|p| p.thinking_off_reshapes_the_prompt());
+        if !cheap || reshapes {
             return f(self);
         }
         let was = (self.cheap_turn, self.engine.thinking);
