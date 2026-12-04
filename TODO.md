@@ -3840,6 +3840,16 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R414 - Automode asks the seat for a package's own test commands whenever the shell has a substitution
+
+**Status:** filed, 2026-12-04 (lab2x1 seat, from s-1796380709186063312, mode automode).
+
+**What happened.** Four permission asks in a few minutes from one automode package, each for its own work: reading its test logs in `/tmp` (`ls`, `awk`, `grep`), running `cargo test -p letibot-harnessd --lib` per failed test name in a `while read` loop, and `sh scripts/check-test-attrs.sh` on its own changed files. Every command stays in its worktree, its brief-named `CARGO_TARGET_DIR` (`/build/target-pkg-r412`) and its own `/tmp` logs. The asks gave as the reason "the command's meaning is not resolved" (`$(cargo test ...)`, `"$t"`, `"$out"`) or "it runs a program its arguments name - `sh`", so allow-for-the-session was not offered and each loop needed a new answer. Nobody watching means each one waits for the 300 s gate, so an unwatched package spends its time stalled on test runs it was briefed to do.
+
+**Fix wanted.** In automode, a command whose resolved parts are all in the session's own scope (its worktree, its target dir, its tmp, cargo and the repo's `scripts/`) is decided by the automode judge, not escalated, even when a substitution or loop variable is unresolved. An unresolved part that is only a loop variable or the output of an in-scope command does not widen the scope. `sh scripts/<x>.sh` from the worktree's own `scripts/` is in scope.
+
+**Test.** An automode session runs `while read -r t; do out=$(cargo test -p <crate> -- "$t" --exact); ...; done < /tmp/<own>.txt` in its worktree with no ask. The same loop with a path outside the scope still asks.
+
 ## R413 - Pane fixes never reach a box whose plugin cache holds a higher version
 
 **Status:** filed, 2026-12-04. Worked around on lab2x1 (`claude plugin update leticode@leticode`, then `/reload-plugins`).
