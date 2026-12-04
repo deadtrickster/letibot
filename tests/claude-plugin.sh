@@ -226,6 +226,37 @@ for said in "$ROOT/README.md" "$PLUGIN/README.md"; do
 done
 
 # ---------------------------------------------------------------------------------------
+# **What the panes read, and who reads it.** The plugin's panes (the packages, the seat's todos,
+# the followed transcript) used to refresh themselves by calling the bridge's `leticode_list`,
+# `leticode_status`, `todos` and `leticode_transcript` tools every five seconds, over the seat's own
+# MCP connection. The engine reports a plugin MCP call back to the session, so a seat that had
+# called nothing received a stream of background task completions it never asked for - one per
+# minute for an hour, for a session that had closed hours earlier, because the followed id lived
+# only in the plugin's own atom and nothing there ever dropped it (TODO R400). The reads now happen
+# INSIDE the bridge, which publishes a board file the pane reads. Without Claude Code this proves
+# the shape: no bridge tool call for a pane refresh, a named board to read, the follow written
+# where the bridge can delete it, one clock, and an `unfollowed` verdict for a session that ended.
+PANE="$PLUGIN/hooks/register.tsx"
+[ -f "$PANE" ] && note "the plugin's pane module is there" || fail "the pane module is there" "no $PANE"
+pane="$(cat "$PANE" 2>/dev/null)"
+for tool in leticode_list leticode_status leticode_transcript todos; do
+  if has "$pane" "call(\$, '$tool'"; then
+    fail "the panes do not call the bridge's $tool tool" "register.tsx still calls it, on the seat's connection"
+  else
+    note "the panes do not call the bridge's $tool tool"
+  fi
+done
+has "$pane" "panes" && has "$pane" ".board.json" &&
+  note "the panes read a board file the bridge publishes" ||
+  fail "the panes read a board file the bridge publishes" "no panes/.board.json read in register.tsx"
+has "$pane" ".follow" && note "  ...and write their follow request where the bridge can delete it" ||
+  fail "  ...and write their follow request where the bridge can delete it" "no follow file in register.tsx"
+has "$pane" "pollArmed" && note "the poll is armed once per plugin host, not once per session.start" ||
+  fail "the poll is armed once per plugin host, not once per session.start" "no pollArmed guard in register.tsx"
+has "$pane" "unfollowed" && note "a transcript whose session ended is said, and dropped" ||
+  fail "a transcript whose session ended is said, and dropped" "no unfollowed handling in register.tsx"
+
+# ---------------------------------------------------------------------------------------
 [ "$fails" -eq 0 ] || {
   echo "$fails check(s) failed"
   exit 1

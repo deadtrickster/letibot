@@ -1,36 +1,27 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Board, Job, Pkg, Run, SeatTodo, Tail, TailEntry } from '../types'
+import type { Board, BoardFile, Job, Pkg, Run, SeatTodo, Tail, TailEntry } from '../types'
 
 const PANE = 'letibot-packages'
-/** The manifest's key for the bridge; the engine names the connected server `plugin:leticode:leticode`. */
-const SERVER_KEY = 'leticode'
-let serverName: string | null = null
-
-/** One call to the bridge, by the name the engine gave its server: asked once, then kept. */
-async function call($: any, tool: string, args: Record<string, unknown>): Promise<any> {
-  if (!serverName) {
-    const got = await $.mcp.connect(SERVER_KEY)
-    if (!got?.isConnected) throw new Error(`the leticode bridge is not connected: ${got?.message ?? got?.reason ?? 'no reason given'}`)
-    serverName = got.server
-  }
-  try {
-    return await $.mcp.call(serverName, tool, args)
-  } catch (e) {
-    // A reconnect may rename it; ask again next time rather than keep a dead name.
-    serverName = null
-    throw e
-  }
-}
+/** How often a pane re-reads the bridge's board. A FILE read, so a tick costs the seat nothing.
+ * R400 was this cadence spent on `leticode_list` / `leticode_status` / `todos` /
+ * `leticode_transcript` calls made over the seat's own MCP connection: the engine reports a
+ * plugin's MCP call back into the session, so a seat that had called nothing received a stream of
+ * background task completions it never asked for - for a session that had closed hours earlier. */
 const POLL_MS = 5000
 const RUNS_PANE = 'letibot-runs'
 const TAIL_PANE = 'letibot-tail'
 /** How many ring entries the tail keeps; the ring itself holds 500. */
 const TAIL_KEEP = 400
-/** Rows per transcript poll, and how far back a new follow starts. */
-const TAIL_BATCH = 12
-const TAIL_START = 40
+/** The bridge's two files for this folder: the board it writes, and the follow request it DELETES
+ * the first time that session is not held (`crates/bridge/src/panes.rs`). The bridge names them; a
+ * pane finds its own by matching the `cwd` field inside and swaps the suffix for the follow, so the
+ * naming rule is written once, in Rust. */
+const BOARD_SUFFIX = '.board.json'
+const FOLLOW_SUFFIX = '.follow.json'
+/** The clocks are armed once per plugin host, not once per `session.start`. */
+let pollArmed = false
 const tail = atom({ plugin: 'leticode', key: 'tail' } as const, {
   session: null,
   name: '',
@@ -46,20 +37,73 @@ const JOBS_CMD = 'Projects/stroppy-conformity-local/bin/jobs-json.sh'
 const TODOS_PANE = 'leticode-todos'
 const todos = atom({ plugin: 'leticode', key: 'todos' } as const, { rows: [], error: null } as { rows: SeatTodo[]; error: string | null })
 
-/** This seat's board as the bridge stores it (the `todos` tool), the rows letibot nags about. */
-async function refreshTodos($: any): Promise<void> {
-  try {
-    const got = json(await call($, 'todos', {}))
-    const rows: SeatTodo[] = (got.rows ?? []).map((r: any) => ({
-      content: String(r.content ?? r.title ?? ''),
-      status: String(r.status ?? 'pending'),
-      waits: (r.needs ?? []).map((n: any) => `${n.kind ?? ''} ${n.id ?? n.pid ?? ''}`.trim()),
-    }))
-    await update($, todos, () => ({ rows, error: null }))
-  } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    await update($, todos, t => ({ ...t, error: why }))
+let panesDir: string | null = null
+/** Where the bridge folds what these panes show: `<data dir>/panes`, the one data directory. */
+async function panesDirOf($: any): Promise<string> {
+  if (panesDir) return panesDir
+  const { stdout } = await $.process.run(['sh', '-c', 'printf %s "${XDG_DATA_HOME:-$HOME/.local/share}"'])
+  panesDir = `${stdout.trim()}/letibot/panes`
+  return panesDir
+}
+
+let here: string | null = null
+/** This folder, at the spelling the bridge's own process has: `pwd -P`, symlinks resolved. */
+async function cwdOf($: any): Promise<string> {
+  if (here) return here
+  const { stdout } = await $.process.run(['sh', '-c', 'pwd -P'])
+  here = stdout.trim()
+  return here
+}
+
+let boardFile: string | null = null
+/** This folder's board file: the one in the directory whose `cwd` is ours. Remembered, because the
+ *  bridge's file name is its own rule and a pane must not guess at it - only match what is inside. */
+async function boardFileOf($: any): Promise<string | null> {
+  const dir = await panesDirOf($)
+  const cwd = await cwdOf($)
+  if (!(await $.fs.exists(dir))) return null
+  const ours = async (name: string): Promise<string | null> => {
+    try {
+      return JSON.parse(await $.fs.read(`${dir}/${name}`))?.cwd === cwd ? `${dir}/${name}` : null
+    } catch {
+      return null // mid-write, or gone between the list and the read: the next poll
+    }
   }
+  if (boardFile) {
+    const kept = await ours(boardFile.slice(dir.length + 1))
+    if (kept) return kept
+  }
+  for (const e of await $.fs.list(dir)) {
+    if (e.kind !== 'file' || !e.name.endsWith(BOARD_SUFFIX)) continue
+    const found = await ours(e.name)
+    if (found) {
+      boardFile = found
+      return found
+    }
+  }
+  return null
+}
+
+/** The bridge's board, or `null` when it has not written one for this folder yet. */
+async function readBoardFile($: any): Promise<BoardFile | null> {
+  const file = await boardFileOf($)
+  if (!file) return null
+  try {
+    return JSON.parse(await $.fs.read(file))
+  } catch {
+    return null
+  }
+}
+
+/** Ask the bridge to fold one session's transcript into the board. The file is the board's name
+ *  with the other suffix, and the bridge deletes it the first time the session is not held - which
+ *  is what keeps a dead id out of every poll list, across a reconnect and across the pane. */
+async function writeFollow($: any, session: string): Promise<string | null> {
+  if (!boardFile) return 'the bridge has written no board for this folder, so there is nothing to ask'
+  const [dir, cwd] = await Promise.all([panesDirOf($), cwdOf($)])
+  const file = boardFile.replace(BOARD_SUFFIX, FOLLOW_SUFFIX)
+  await $.process.run(['sh', '-c', 'mkdir -p "$1" && printf %s "$2" > "$3"', 'sh', dir, JSON.stringify({ cwd, session }), file])
+  return null
 }
 
 async function refreshJobs($: any): Promise<void> {
@@ -115,18 +159,6 @@ const board = atom({ plugin: 'leticode', key: 'board' } as const, {
   error: null,
 } as Board)
 
-/** The JSON a bridge tool answered with: its first text block, parsed. */
-function json(result: { content: { type: string; text?: string }[]; isError: boolean }): any {
-  const text = result.content.find(c => c.type === 'text')?.text ?? ''
-  if (result.isError) throw new Error(text || 'the bridge refused')
-  try {
-    return JSON.parse(text)
-  } catch {
-    // the bridge answers a refusal (a session it no longer holds) as plain text
-    throw new Error(text.replace(/^Error:\s*/, '') || 'the bridge answered nothing')
-  }
-}
-
 /** A worktree's last path segment, without the `wt-` every package worktree starts with. */
 function nameOf(worktree: string): string {
   const base = worktree.split('/').filter(Boolean).pop() ?? worktree
@@ -139,49 +171,41 @@ function line(s: string, n: number): string {
   return one.length > n ? one.slice(0, n - 1) + '…' : one
 }
 
-/** The bridge's sessions, with each live one's status folded in. */
-async function poll($: any): Promise<Board> {
-  const listed = json(await call($, 'leticode_list', {}))
-  const pkgs: Pkg[] = []
-  for (const s of listed.sessions ?? []) {
-    const pkg: Pkg = {
-      session: s.session,
-      worktree: s.worktree,
-      name: nameOf(s.worktree),
-      state: s.state,
-      watchOnly: !!s.watch_only,
-      closed: s.closed != null,
-      asks: s.pending_asks ?? 0,
-      last: s.last_message ?? '',
-      waitingOn: [],
-      todosDone: 0,
-      todosTotal: 0,
-      costUsd: null,
-      rounds: null,
-      reported: null,
-    }
-    if (!pkg.closed) {
-      try {
-        const st = json(await call($, 'leticode_status', { session: s.session }))
-        const todos: { status: string }[] = st.todos ?? []
-        pkg.state = st.state ?? pkg.state
-        pkg.todosTotal = todos.length
-        pkg.todosDone = todos.filter(t => t.status === 'completed').length
-        pkg.costUsd = st.spent?.cost_usd ?? null
-        pkg.rounds = st.spent?.rounds ?? null
-        pkg.waitingOn = st.waiting_on ?? (st.jobs_open ?? []).map((j: string) => `job ${j}`)
-        pkg.last = st.last_message ?? pkg.last
-        pkg.asks = (st.pending_asks ?? []).length
-        // **A package is done when it has reported**: the bridge parses the brief's closing
-        // report into `report`, and keeps the newest one even when words came after it.
-        if (st.report) pkg.reported = st.report.commits ?? []
-      } catch {
-        // A status that failed leaves the listing's own row: the pane says what it knows.
-      }
-    }
-    pkgs.push(pkg)
+/** One listing row, with the status the bridge folded into it, as the pane draws it. */
+function pkgOf(s: any): Pkg {
+  const st = s.status ?? {}
+  const rows: { status: string }[] = st.todos ?? []
+  return {
+    session: s.session,
+    worktree: s.worktree,
+    name: nameOf(s.worktree),
+    state: st.state ?? s.state,
+    watchOnly: !!s.watch_only,
+    closed: s.closed != null,
+    asks: Array.isArray(st.pending_asks) ? st.pending_asks.length : (s.pending_asks ?? 0),
+    last: st.last_message ?? s.last_message ?? '',
+    waitingOn: st.waiting_on ?? (st.jobs_open ?? []).map((j: string) => `job ${j}`),
+    todosDone: rows.filter(t => t.status === 'completed').length,
+    todosTotal: rows.length,
+    costUsd: st.spent?.cost_usd ?? null,
+    rounds: st.spent?.rounds ?? null,
+    // **A package is done when it has reported**: the bridge parses the brief's closing
+    // report into `report`, and keeps the newest one even when words came after it.
+    reported: st.report ? (st.report.commits ?? []) : null,
   }
-  return { pkgs, at: await $.clock.now(), error: null }
+}
+
+/** Everything the three panes show, from one board the bridge folded: the packages, this seat's
+ *  todo rows, and the followed transcript. */
+async function applyBoard($: any, b: BoardFile): Promise<void> {
+  await update($, board, () => ({ pkgs: (b.sessions ?? []).map(pkgOf), at: b.at ?? 0, error: null }))
+  const rows: SeatTodo[] = (b.todos?.rows ?? []).map((r: any) => ({
+    content: String(r.content ?? r.title ?? ''),
+    status: String(r.status ?? 'pending'),
+    waits: (r.needs ?? []).map((n: any) => `${n.kind ?? ''} ${n.id ?? n.pid ?? ''}`.trim()),
+  }))
+  await update($, todos, () => ({ rows, error: b.todos?.said ? String(b.todos.said) : null }))
+  await applyTail($, b)
 }
 
 /** Arguments of a tool call as one short line: the path or command when there is one. */
@@ -197,84 +221,88 @@ function argLine(raw: string): string {
 }
 
 /**
- * Read the followed session's conversation since the last read through `leticode_transcript`:
- * the operator's prompts, the model's answers in full, and each tool call and outcome folded to
- * one line. Reasoning is left out. New rows scroll the tail to its end, like `tail -f`.
+ * Put the transcript the bridge folded into the follow pane: the operator's prompts, the model's
+ * answers in full, and each tool call and outcome folded to one line. Reasoning is left out. New
+ * rows scroll the tail to its end, like `tail -f`. Nothing is asked for here — the ask went in the
+ * follow file, and the bridge answered it in the board.
  */
-async function pollTail($: any): Promise<void> {
+async function applyTail($: any, b: BoardFile): Promise<void> {
   const t = await read($, tail)
   if (!t.session) return
-  try {
-    // Tool payloads run to 8000 characters a row, so a poll asks for a few rows only: a large
-    // answer is refused by the MCP result limit. A new follow starts near the end, not at row 0.
-    let since = t.next
-    if (since == null) {
-      const probe = json(await call($, 'leticode_transcript', { session: t.session, limit: 1 }))
-      since = Math.max(0, (probe.rows_total ?? 0) - TAIL_START)
-    }
-    const args: Record<string, unknown> = { session: t.session, limit: TAIL_BATCH, since }
-    let got: any
-    try {
-      got = json(await call($, 'leticode_transcript', args))
-    } catch (err) {
-      // A stopped session is not held any more: say so once instead of every poll.
-      const why = err instanceof Error ? err.message : String(err)
-      if (/not held|no session/.test(why)) {
-        await update($, tail, cur => ({ ...cur, error: 'the session has ended; its transcript is no longer served' }))
-        return
-      }
-      throw err
-    }
-    const fresh: TailEntry[] = []
-    for (const r of got.rows ?? []) {
-      if (r.kind === 'user') fresh.push({ cursor: r.i, kind: 'user', text: r.text ?? '' })
-      else if (r.kind === 'assistant') {
-        if (r.text) fresh.push({ cursor: r.i, kind: 'message', text: r.text })
-        for (const c of r.calls ?? [])
-          fresh.push({ cursor: r.i + 0.5, kind: 'tool', name: c.name, text: argLine(c.arguments ?? '') })
-      } else if (r.kind === 'tool_result' && r.outcome !== 'ok')
-        fresh.push({ cursor: r.i, kind: 'result', name: r.name, state: r.outcome, text: (r.payload ?? '').split('\n')[0] })
-    }
-    await update($, tail, cur =>
-      cur.session !== t.session
-        ? cur
-        : {
-            ...cur,
-            entries: [...cur.entries, ...fresh].slice(-TAIL_KEEP),
-            next: got.next ?? cur.next,
-            error: null,
-          },
-    )
-    if (fresh.length > 0) void $.ui.scroll({ in: TAIL_PANE, to: 'end' })
-  } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    await update($, tail, cur => ({ ...cur, error: why }))
+  // The bridge stopped folding this session and said so once: stop following, and say it too.
+  if (b.unfollowed === t.session) {
+    await update($, tail, cur => ({
+      ...cur,
+      error: 'the session has ended; the bridge no longer folds its transcript',
+    }))
+    return
   }
+  const tr = b.transcript
+  if (!tr) {
+    // A board with no transcript of ours: say what the bridge said rather than show nothing.
+    if (b.said) await update($, tail, cur => ({ ...cur, error: String(b.said) }))
+    return
+  }
+  const fresh: TailEntry[] = []
+  for (const r of tr.rows ?? []) {
+    if (r.kind === 'user') fresh.push({ cursor: r.i, kind: 'user', text: r.text ?? '' })
+    else if (r.kind === 'assistant') {
+      if (r.text) fresh.push({ cursor: r.i, kind: 'message', text: r.text })
+      for (const c of r.calls ?? [])
+        fresh.push({ cursor: r.i + 0.5, kind: 'tool', name: c.name, text: argLine(c.arguments ?? '') })
+    } else if (r.kind === 'tool_result' && r.outcome !== 'ok')
+      fresh.push({
+        cursor: r.i,
+        kind: 'result',
+        name: r.name,
+        state: r.outcome,
+        text: (r.payload ?? '').split('\n')[0],
+      })
+  }
+  if (fresh.length === 0) return
+  await update($, tail, cur =>
+    cur.session !== t.session
+      ? cur
+      : {
+          ...cur,
+          entries: [...cur.entries, ...fresh].slice(-TAIL_KEEP),
+          next: tr.next ?? cur.next,
+          error: null,
+        },
+  )
+  void $.ui.scroll({ in: TAIL_PANE, to: 'end' })
 }
 
-/** Follow a package's session in the tail pane, from what the ring still holds. */
+/** Follow a package's session in the tail pane. The ask is a file; the bridge does the reading. */
 async function follow($: any, p: Pkg): Promise<void> {
-  await update($, tail, () => ({ session: p.session, name: p.name, entries: [], next: null, error: null }))
+  // `next: 0` is the bridge's cue to start near the END of what it holds, not at row 0.
+  await update($, tail, () => ({ session: p.session, name: p.name, entries: [], next: 0, error: null }))
   await $.ui.open({ id: TAIL_PANE, title: `${p.name} — transcript` })
-  await pollTail($)
+  const why = await writeFollow($, p.session)
+  if (why) {
+    await update($, tail, cur => ({ ...cur, error: why }))
+    return
+  }
+  await refresh($)
 }
 
 async function refresh($: any): Promise<void> {
-  void pollTail($)
-  void refreshTodos($)
   try {
     const r = await readRuns($)
     await update($, runs, () => r)
   } catch {
     // the runs view keeps its last answer
   }
-  try {
-    const next = await poll($)
-    await update($, board, () => next)
-  } catch (err) {
-    const why = err instanceof Error ? err.message : String(err)
-    await update($, board, b => ({ ...b, error: why }))
+  const b = await readBoardFile($)
+  if (b) {
+    await applyBoard($, b)
+    return
   }
+  // No board: the bridge is not publishing. Say it plainly — the clock retries on its own.
+  await update($, board, cur => ({
+    ...cur,
+    error: `no letibot board for this folder yet (${await panesDirOf($)}): the seat is not running with the leticode bridge`,
+  }))
 }
 
 export const register: Register = on => {
@@ -294,13 +322,17 @@ export const register: Register = on => {
     void $.ui.open({ id: PANE, title: 'letibot packages' })
     void $.ui.open({ id: RUNS_PANE, title: 'Runs' })
     void refresh($)
-    $.clock.every(POLL_MS, () => {
-      void refresh($)
-    })
-    void refreshJobs($)
-    $.clock.every(JOBS_MS, () => {
+    // One pair of clocks per plugin host. A `session.start` per session would arm another each time.
+    if (!pollArmed) {
+      pollArmed = true
+      $.clock.every(POLL_MS, () => {
+        void refresh($)
+      })
       void refreshJobs($)
-    })
+      $.clock.every(JOBS_MS, () => {
+        void refreshJobs($)
+      })
+    }
     return next(e)
   })
 
@@ -311,7 +343,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'leticode-todos' }, async $ => {
-    await refreshTodos($)
+    await refresh($)
     await $.ui.open({ id: TODOS_PANE, title: 'Todos' })
     return { text: 'Todos pane opened.' }
   })

@@ -23,6 +23,7 @@ pub mod head;
 pub mod holds;
 pub mod mcp;
 pub mod names;
+pub mod panes;
 pub mod plugins;
 pub mod push;
 pub mod queue;

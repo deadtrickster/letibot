@@ -608,7 +608,9 @@ fn seat_cell() -> &'static Mutex<String> {
     SEAT.get_or_init(|| Mutex::new(mint_seat(&data_dir(), &cwd())))
 }
 
-fn cwd() -> PathBuf {
+/// This bridge's working folder. The pane board is filed by it, so the board's publisher reads it
+/// here rather than asking the environment a second way.
+pub(crate) fn cwd() -> PathBuf {
     std::env::current_dir().unwrap_or_default()
 }
 

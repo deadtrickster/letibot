@@ -212,7 +212,24 @@ fn serve() -> i32 {
             }
         });
     }
-    match mcp::serve(stdin.lock(), stdout, &bridge) {
+    // R400: what the plugin's panes show - the packages this bridge holds, the seat's todo rows,
+    // the followed transcript - is folded to a FILE here, on a cadence, for as long as this client
+    // is here. The panes used to ask for each of those themselves, every five seconds, with tool
+    // calls made on the seat's own MCP connection; the engine reports a plugin's call back into the
+    // session, so a seat that had called nothing received a stream of background completions it
+    // never asked for - for a session that had closed hours earlier, and forever. A pane refresh is
+    // a file read now, and a session this bridge no longer holds leaves the poll list at once.
+    let publishing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (polls, stop, folding, at) = (
+            letibot_bridge::panes::Polls::new(),
+            publishing.clone(),
+            bridge.clone(),
+            letibot_bridge::panes::dir(),
+        );
+        std::thread::spawn(move || letibot_bridge::panes::serve(&polls, &*folding, &at, &stop));
+    }
+    let code = match mcp::serve(stdin.lock(), stdout, &bridge) {
         Ok(()) => 0,
         Err(e) => {
             // A writer error is the client leaving; a reader error is the pipe. Neither is
@@ -220,7 +237,11 @@ fn serve() -> i32 {
             eprintln!("letibot-mcp: {e}");
             1
         }
-    }
+    };
+    // The client is gone, so the fold stops with it: no thread is left asking a daemon about a
+    // seat that no longer exists.
+    publishing.store(true, std::sync::atomic::Ordering::SeqCst);
+    code
 }
 
 /// SIGTERM and SIGHUP are the client stopping this server, so they are blocked and waited for,

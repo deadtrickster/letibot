@@ -20,6 +20,23 @@ export type Pkg = {
 /** What the pane knows: the packages, when it last asked, and why the last ask failed. */
 export type Board = { pkgs: Pkg[]; at: number; error: string | null }
 
+/**
+ * What the bridge folds into `<data dir>/panes/<folder>.board.json` (R400): the answers these panes
+ * used to ask for over the seat's own MCP connection, published as a file instead. `todos` and
+ * `transcript` are those tools' own answers, absent when nothing asked for them; `said` is why the
+ * bridge could not answer, and `unfollowed` the session it stopped folding - said once, and the
+ * follow request that asked for it is gone by then. See `crates/bridge/src/panes.rs`.
+ */
+export type BoardFile = {
+  cwd: string
+  at: number
+  sessions?: any[]
+  todos?: any
+  transcript?: any
+  said?: string
+  unfollowed?: string
+}
+
 /** One step of a remote run, as the host's runner recorded it. */
 export type RunStep = {
   cmd: string
