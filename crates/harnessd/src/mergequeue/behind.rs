@@ -128,6 +128,26 @@ pub fn behind(
     Ok(out)
 }
 
+/// The fixer's run, from its own project's file: a queue's store is the shared file alone, and
+/// `subagent_run` lives in the project file of the daemon that spawned the child.
+pub(crate) fn fixer_run(
+    store: &Store,
+    fixer: &str,
+) -> Result<Option<letibot_tokencore::store::SubagentRun>, StoreError> {
+    match store.subagent_run(fixer) {
+        Err(e) if e.to_string().contains("no such table") => {}
+        read => return read,
+    }
+    let Some(workspace) = store.session_workspace(fixer)? else {
+        return Ok(None);
+    };
+    let Some(dir) = store.path().and_then(|p| p.parent()) else {
+        return Ok(None);
+    };
+    let key = letibot_tokencore::migrate_split::project_key(&workspace);
+    letibot_tokencore::store::split::open_reader_handle(dir, &key)?.subagent_run(fixer)
+}
+
 fn fix_of(
     store: &Store,
     h: &TargetHealth,
@@ -187,8 +207,7 @@ fn fix_of(
         .filter(|r| r.kind == ReviewKind::Branch && r.fixes.as_deref() == Some(&h.sha))
         .max_by_key(|r| r.state_ms);
     let Some(f) = fixes else {
-        let ended = store
-            .subagent_run(fixer)?
+        let ended = fixer_run(store, fixer)?
             .filter(|run| !matches!(run.state.as_str(), "running" | "opening"))
             .filter(|run| run.updated_ms.saturating_add(FIXER_GRACE_MS) <= now_ms);
         return Ok(match ended {

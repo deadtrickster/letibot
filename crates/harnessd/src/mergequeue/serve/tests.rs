@@ -3007,6 +3007,51 @@ fn a_fixer_that_ends_without_a_branch_is_a_stop_after_its_grace() {
     );
 }
 
+/// A queue's store is the shared file alone; the fixer's run is read from its own project's file.
+#[test]
+fn a_fixer_run_is_read_from_its_project_file() {
+    use letibot_tokencore::store::{SessionRecord, SubagentRun, split};
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("behind-split-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ws = "/work/fixer-project";
+    let key = letibot_tokencore::migrate_split::project_key(ws);
+    let set = split::open_handle(&dir, &key, true).expect("the set");
+    set.put_session(&SessionRecord {
+        id: "s-fixer".into(),
+        title: None,
+        model_id: "m".into(),
+        dialect_sha: "d".into(),
+        workspace_root: ws.into(),
+        owner: "dead".into(),
+        approvers: Vec::new(),
+        role: None,
+        parent_session_id: Some("s-queue".into()),
+    })
+    .unwrap();
+    set.put_subagent_run(&SubagentRun {
+        child_id: "s-fixer".into(),
+        parent_id: "s-queue".into(),
+        state: "done".into(),
+        prompt: "fix main".into(),
+        spec_json: "{}".into(),
+        instance: "test".into(),
+        resumes: 0,
+        outcome: None,
+        later_answer: None,
+        delivered: false,
+        started_ms: 1,
+        updated_ms: 1,
+    })
+    .unwrap();
+    drop(set);
+    let shared = Store::open(&dir.join("shared.db")).expect("the shared file");
+    let run = crate::mergequeue::behind::fixer_run(&shared, "s-fixer").expect("no error");
+    assert_eq!(run.map(|r| r.state), Some("done".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ===== The review queue's upkeep =====
 
 /// A reviewer has a deadline; attempts are counted; the third is a raise, not a fourth.
