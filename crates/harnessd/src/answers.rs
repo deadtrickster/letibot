@@ -1,6 +1,6 @@
 //! The half a head was missing: a way to answer a gate, and a way to answer a question.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,10 +10,12 @@ use letibot_sessionlog::event::{
 };
 use letibot_sessionlog::hub::{AnswerSink, Hub, Reply};
 use letibot_sessionlog::pending_asks::RelayedCall;
+use letibot_sessionlog::protocol::REJECT_EXPIRED_DECISION;
 use letibot_tools::adjudicate::{
     AdjudicationDecision, AdjudicationRequest, Adjudicator, DecisionOutcome, ModelAdvice,
     OnTimeout, OptionKind as ToolOptionKind, RequestKind,
 };
+use letibot_tools::authorise::ASK_AGAIN;
 // The question vocabulary, which is not the adjudication vocabulary: a permission is
 // answered by an option id and a question by a person's words, and neither may settle the
 // other. `Hub::submit` refuses that crossing at the door, and these types are why it can.
@@ -29,6 +31,10 @@ pub const ANSWER_BUDGET: Duration = Duration::from_secs(300);
 /// this long rather than at the deadline.
 const HEAD_WATCH: Duration = Duration::from_millis(250);
 
+/// How many asks whose deadline passed are remembered, so an answer that is late is refused with
+/// what happened instead of dropped (R408). An answerer is late by seconds, not by sessions.
+const EXPIRED_KEEP: usize = 64;
+
 /// What became of one open request.
 enum Slot {
     /// Posted, nobody has said anything.
@@ -38,6 +44,9 @@ enum Slot {
     Answered { reply: Reply, by: String },
     /// An interrupt or a close arrived while this was open.
     Cancelled { why: String },
+    /// The deadline passed with nobody answering. Kept, bounded by [`EXPIRED_KEEP`], so a late
+    /// answer is refused with what happened rather than dropped.
+    Expired { at_ms: u64, told: String },
 }
 
 /// The rendezvous: one slot per open request, and the condvar the tool thread sleeps on.
@@ -45,6 +54,9 @@ enum Slot {
 /// self` method on purpose
 pub struct Answers {
     slots: Mutex<HashMap<String, Slot>>,
+    /// The [`Slot::Expired`] ids, oldest first: the bound is on them, and the oldest takes its
+    /// slot with it.
+    expired: Mutex<VecDeque<String>>,
     cv: Condvar,
     /// `(req_id, glob)` for the last answer that carried one, so
     /// [`HeadAdjudicator::last_pattern`] can pick it up after `ask` returns. Keyed by request
@@ -62,6 +74,7 @@ impl Answers {
     pub fn new() -> Answers {
         Answers {
             slots: Mutex::new(HashMap::new()),
+            expired: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
             pattern: Mutex::new(None),
         }
@@ -107,7 +120,9 @@ impl Answers {
         loop {
             match g.get(req_id) {
                 Some(Slot::Answered { .. }) | Some(Slot::Cancelled { .. }) | None => break,
-                Some(Slot::Waiting) => {}
+                // An expired slot is a record a late answer reads, not a waiter: nobody waits on
+                // an id twice, so this arm only exists to be exhaustive.
+                Some(Slot::Waiting) | Some(Slot::Expired { .. }) => {}
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -130,7 +145,12 @@ impl Answers {
     /// Take the slot out and read it. A slot still `Waiting`, or gone entirely, is *nobody
     /// answered*; an answer that landed between the last look and this call is still read.
     fn take(&self, req_id: &str) -> Waited {
-        match self.lock().remove(req_id) {
+        let mut g = self.lock();
+        // An expired slot is a record, not a waiter: left for the late answer it refuses.
+        if matches!(g.get(req_id), Some(Slot::Expired { .. })) {
+            return Waited::TimedOut;
+        }
+        match g.remove(req_id) {
             Some(Slot::Answered { reply, by }) => Waited::Answered { reply, by },
             Some(Slot::Cancelled { why }) => Waited::Cancelled { why },
             _ => Waited::TimedOut,
@@ -340,13 +360,18 @@ impl Answers {
                     // always used, because it is the same fact with a deadline on it.
                     one_line(&no_head(subagent, budget))
                 } else {
+                    // A sentence the model can act on: it is the refusal's `basis` on the call's
+                    // row and what a late answerer reads back, so it says what to do (R408).
                     format!(
-                        "nobody answered within {}s (asked {}). This is not a denial — nobody \
-                         decided.",
+                        "the approval timed out: nobody answered within {}s (asked {}). This is not a \
+                         denial — nobody decided — so nothing ran and nothing changed; {ASK_AGAIN}.",
                         budget.as_secs(),
                         asked.join(",")
                     )
                 };
+                // Remembered before the close is published, so an answer that lands in between
+                // is refused as late rather than dropped.
+                self.expire(&req.id, deadline_ms, &basis);
                 AdjudicationDecision {
                     request_id: req.id.clone(),
                     outcome: DecisionOutcome::Timeout,
@@ -1131,15 +1156,49 @@ impl Questioner for SlotQuestioner {
     }
 }
 
+impl Answers {
+    /// Keep the ask as expired, so an answer that is late is refused with what happened. Bounded:
+    /// the oldest record goes with its slot. Locks in one order, `expired` then `slots`.
+    fn expire(&self, req_id: &str, at_ms: u64, told: &str) {
+        let mut order = self.expired.lock().unwrap_or_else(|e| e.into_inner());
+        while order.len() >= EXPIRED_KEEP {
+            if let Some(old) = order.pop_front() {
+                self.lock().remove(&old);
+            }
+        }
+        order.push_back(req_id.to_string());
+        self.lock().insert(
+            req_id.to_string(),
+            Slot::Expired {
+                at_ms,
+                told: told.to_string(),
+            },
+        );
+    }
+}
+
+/// The sentence a late answer to `req_id` is refused with: when the ask expired, and what the asker
+/// was told - the decision's own basis, which is in the model's result word for word.
+fn expired_saying(req_id: &str, at_ms: u64, told: &str) -> String {
+    format!(
+        "{REJECT_EXPIRED_DECISION} - `{req_id}` expired at {}: nobody answered before the \
+         deadline, and the call ended there without running. The model was told: {told}",
+        crate::subagent_record::utc(at_ms)
+    )
+}
+
 impl AnswerSink for Answers {
     fn answer(&self, req_id: &str, identity: &str, reply: &Reply) -> bool {
         let mut g = self.lock();
         let Some(slot) = g.get_mut(req_id) else {
-            // Nothing is waiting. Dropped rather than held: a reply to a question asked ten
-            // minutes ago is input arriving from nowhere, and applying a late allow to a call
-            // already reported as `not_run` is the worst outcome available here.
+            // Nothing is waiting, and nothing here let a deadline pass on it: input from nowhere.
             return false;
         };
+        if matches!(slot, Slot::Expired { .. }) {
+            // The deadline passed and the close is still on its way to the hub: the same refusal as
+            // after it lands, never an answer applied to a call already reported not run.
+            return false;
+        }
         *slot = Slot::Answered {
             reply: reply.clone(),
             by: identity.to_string(),
@@ -1147,6 +1206,14 @@ impl AnswerSink for Answers {
         drop(g);
         self.cv.notify_all();
         true
+    }
+
+    fn expired(&self, req_id: &str) -> Option<String> {
+        let g = self.lock();
+        match g.get(req_id) {
+            Some(Slot::Expired { at_ms, told }) => Some(expired_saying(req_id, *at_ms, told)),
+            _ => None,
+        }
     }
 
     fn cancel(&self, why: &str) {
@@ -1239,10 +1306,10 @@ fn no_head(subagent: Option<&SubagentAsk>, budget: Duration) -> String {
     let secs = budget.as_secs();
     let Some(s) = subagent else {
         return format!(
-            "no head that can answer was attached to this session for the {secs}s the card was \
-             open, so nobody was asked and nobody decided. The gate fails closed: nothing ran and \
-             nothing changed. Attach a head, or run this seat in a foreground terminal where the \
-             console adjudicator can reach a person."
+            "the approval timed out: no head that can answer was attached to this session for the \
+             {secs}s the card was open, so nobody was asked and nobody decided. The gate fails \
+             closed: nothing ran and nothing changed. Attach a head, or run this seat in a foreground \
+             terminal where the console adjudicator can reach a person; then {ASK_AGAIN}."
         );
     };
     let task = if s.task.is_empty() {
@@ -1251,12 +1318,12 @@ fn no_head(subagent: Option<&SubagentAsk>, budget: Duration) -> String {
         format!(" — `{}`", s.task)
     };
     format!(
-        "this is subagent `{}`'s call{task}, and its card belongs on session `{}`: the root \
-         of its tree, which is the only session in a subagent tree with a head to draw it \
-         (a child has none of its own). No head that can answer was attached there for the {secs}s \
-         the card was open, so nobody was asked and nobody decided. The gate fails closed: nothing \
-         ran and nothing changed. Attaching a head to that session is the operator's move; the \
-         subagent's is to STOP AND REPORT this call rather than retry it — a retry reaches \
+        "the approval timed out: this is subagent `{}`'s call{task}, and its card belongs on session \
+         `{}`: the root of its tree, which is the only session in a subagent tree with a head to \
+         draw it (a child has none of its own). No head that can answer was attached there for the \
+         {secs}s the card was open, so nobody was asked and nobody decided. The gate fails closed: \
+         nothing ran and nothing changed. Attaching a head to that session is the operator's move; \
+         the subagent's is to STOP AND REPORT this call rather than retry it — a retry reaches \
          the same unattended session.",
         s.handle, s.root
     )

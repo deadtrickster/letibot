@@ -100,7 +100,7 @@ one head connection per session it started or attached to, so asks reach it.
 | `leticode_mode` | `{session, mode}` - a point that needs nobody applies at once; `allow-all` with no boundary asks the operator (B8) |
 | `leticode_model` | `{session, model}` - moves a RUNNING session to another model; the daemon's `/models` verb, so a switch that arrives mid-turn takes when the turn ends |
 | `leticode_asks` | `{session}` - the pending asks: id, the call, the options offered |
-| `leticode_answer` | `{session, ask, option, note}` - sent as the protocol's `Answer`, so it lands in the decision corpus |
+| `leticode_answer` | `{session, ask, option, note}` - sent as the protocol's `Answer`, so it lands in the decision corpus; `answered: true` once the daemon has taken it, and `expired: true` - with when it expired and what the model was told - for an ask past its deadline, which settles nothing |
 | `leticode_diff` | `{session, full}` - the branch against its merge base: `git log --oneline`, `git diff --stat`, and the diff when `full` |
 | `leticode_stop` | `{session}` - interrupts a running turn, closes the session here and detaches; a placement settles as it closes (`branch` names the branch the work comes home on), and the rows stay on disk |
 | `leticode_collect` | `{session, host, folder, vm}` - fetches what a session that is already stopped committed on `host` into `remote/<host>/<short id>`, in `folder` or this process's own directory. A stop that never reached the close - `letibot --stop`, a daemon that died - leaves the work on that machine, and this is the way back that needs nothing of the daemon |

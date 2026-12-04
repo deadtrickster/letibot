@@ -1683,6 +1683,10 @@ pub const NOTE_STOPPING: &str = "stopping";
 /// staying, which is its own word rather than a `Stop`.
 pub const NOTE_SESSION_CLOSED: &str = "session closed";
 pub const REJECT_UNKNOWN_DECISION: &str = "no such open decision";
+/// An answer arrived after the decision's deadline had closed it (R408): it settled nothing and
+/// nothing ran. It begins [`REJECT_UNKNOWN_DECISION`] because the decision IS no longer open, and a
+/// head that reads that as *do not put the card back* must read this so too; the rest says when.
+pub const REJECT_EXPIRED_DECISION: &str = "no such open decision: expired";
 pub const REJECT_READ_ONLY: &str = "this head declared can_decide: false";
 /// A bridge seat answered a permission card of a session no package started. A seat may answer
 /// cards only for the sessions it started; the operator's own sessions are theirs to decide.

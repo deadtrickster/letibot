@@ -1044,6 +1044,31 @@ fn an_answered_card_closes_at_once_and_a_refusal_reopens_it() {
     assert!(a.open.is_empty(), "settled elsewhere: not reopened");
 }
 
+/// A refusal that says the card EXPIRED (R408) is the daemon's *gone* in more words - when it
+/// expired and what the model was told follow the constant. The card does not come back, and the
+/// in-flight answer is spent.
+#[test]
+fn an_expired_refusal_puts_nothing_back() {
+    let mut a = app();
+    ask(&mut a, 1, testing::requested("r1", "rm"));
+    a.key(Key::Down);
+    assert_eq!(a.key(Key::Enter), answer("r1", "deny"));
+    a.answer_sent("r1", "c7".into());
+    a.apply(ServerFrame::Rejected {
+        client_request_id: "c7".into(),
+        reason: format!(
+            "{}: expired at 12:00:00 UTC, nobody answered",
+            letibot_sessionlog::protocol::REJECT_UNKNOWN_DECISION
+        ),
+        expected_seq: 1,
+        actual_seq: 1,
+    });
+    assert!(
+        a.open.is_empty() && a.answering.is_empty(),
+        "an expired card is gone: it does not come back, and the answer is not in flight"
+    );
+}
+
 // ──────── A question's digits are its answer, and an answer in flight is not a card ────────
 
 /// Typing `16` as the free answer to "how many workers?" marked row 1 and left `6` in the field,

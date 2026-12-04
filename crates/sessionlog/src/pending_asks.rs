@@ -357,6 +357,12 @@ impl AnswerSink for Settling {
     /// An interrupt of the main session's turn is not an answer to another session's ask.
     fn cancel(&self, _why: &str) {}
 
+    /// The asker kept the deadline, so the asker has the expiry: the sentence a late answer gets
+    /// on the asking session's own hub, handed back on the session the card was shown on.
+    fn expired(&self, req_id: &str) -> Option<String> {
+        self.inner.expired(req_id)
+    }
+
     fn describe(&self) -> String {
         self.inner.describe()
     }

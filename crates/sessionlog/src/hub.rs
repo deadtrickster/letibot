@@ -335,8 +335,17 @@ impl Reply {
 /// door: the thread that would drain it is the one blocked.
 pub trait AnswerSink: Send + Sync {
     /// Deliver an answer to whoever is waiting for `req_id`, and say whether anybody was. `false`
-    /// means the answer reached nobody and the caller must persist it instead.
+    /// means the answer reached nobody: the hub refuses it to the head, with [`Self::expired`]'s
+    /// sentence when a deadline closed the ask first, and never announces it as made.
     fn answer(&self, req_id: &str, identity: &str, reply: &Reply) -> bool;
+
+    /// Why an answer to `req_id` is late, when this sink waited on it and its deadline passed
+    /// first: when it expired and what the asker was told, beginning with
+    /// [`crate::protocol::REJECT_EXPIRED_DECISION`]. `None` for any other id - never asked here,
+    /// still open, or answered in time.
+    fn expired(&self, _req_id: &str) -> Option<String> {
+        None
+    }
 
     /// An interrupt arrived: stop waiting for anything still open. A waiter woken this way has not
     /// been answered, and reports that rather than a made-up reply.
@@ -344,6 +353,21 @@ pub trait AnswerSink: Send + Sync {
 
     /// For the startup disclosure and `EXPLAIN`: who can actually answer here.
     fn describe(&self) -> String;
+}
+
+/// An answer on its way to whoever waits on it, carried out of the hub's lock: the sink takes its
+/// own mutex and a relay reaches another hub, and what it says decides the head's reply.
+struct ToWaiter {
+    sink: Arc<dyn AnswerSink>,
+    req_id: String,
+    reply: Reply,
+    by: String,
+    head_id: String,
+    client_request_id: String,
+    expected_seq: u64,
+    at_seq: u64,
+    note: String,
+    verb: &'static str,
 }
 
 impl CommandKind {
@@ -2163,10 +2187,9 @@ impl Hub {
         // Declared, not initialised: every early return below leaves the function
         // without ringing, and `None` here would be a value nothing ever reads.
         let ring: Option<(Arc<crate::registry::Bell>, String)>;
-        // Declared beside `ring` and for the same reason: every early return below leaves
-        // without delivering, and a `None` initialiser would be a value nothing ever reads.
-        let delivery: Option<(Arc<dyn AnswerSink>, String, Reply, String)>;
         let cancellation: Option<(Arc<dyn AnswerSink>, String)>;
+        // An answer that has a waiter comes out of the lock as `Err`, to be handed to the waiter
+        // before anything is announced: the waiter's own word decides what the head is told.
         let frame = {
             let mut g = self.lock();
             let actual = g.log.head_seq();
@@ -2238,9 +2261,17 @@ impl Hub {
                 }
                 let Some(open) = g.view.open_decisions().iter().find(|d| &d.req_id == req_id)
                 else {
+                    // Not open: settled, or never asked here. When the waiter let its deadline pass
+                    // it says so, in the words a late answerer needs (R408). Asked with the lock
+                    // released: the sink takes its own.
+                    let waiter = g.relays.get(req_id).cloned().or_else(|| g.answers.clone());
+                    drop(g);
+                    let reason = waiter
+                        .and_then(|sink| sink.expired(req_id))
+                        .unwrap_or_else(|| REJECT_UNKNOWN_DECISION.to_string());
                     return ServerFrame::Rejected {
                         client_request_id,
-                        reason: REJECT_UNKNOWN_DECISION.into(),
+                        reason,
                         expected_seq,
                         actual_seq: actual,
                     };
@@ -2439,9 +2470,10 @@ impl Hub {
 
             let verb = kind.verb();
             // An answer does not go on the command queue when anybody is waiting for one - see
-            // [`AnswerSink`]. Taken here and delivered after the lock is released, because the
-            // sink takes its own mutex. A hub with no sink queues it instead.
-            // A relayed card's answer belongs to the session that asked, never to this one.
+            // [`AnswerSink`]. It leaves the lock as a [`ToWaiter`] and reaches the waiter before
+            // anything is announced, because the waiter's own word decides the head's reply. A hub
+            // with no sink queues it instead. A relayed card's answer belongs to the session that
+            // asked, never to this one.
             let relayed = match &kind {
                 CommandKind::Answer { req_id, .. } => g.relays.remove(req_id),
                 _ => None,
@@ -2463,38 +2495,90 @@ impl Hub {
                 (CommandKind::Interrupt { reason }, Some(sink)) => Some((sink, reason.clone())),
                 _ => None,
             };
-            if deliver.is_none() && !collapsed && off_queue.is_none() {
-                g.commands.push_back(QueuedCommand {
-                    head_id: head_id.to_string(),
-                    identity: identity.clone(),
-                    client_request_id: client_request_id.clone(),
-                    at_seq: actual,
-                    enqueued_ms: crate::event::now_ms(),
-                    kind,
-                });
-            }
-            delivery = deliver.map(|(sink, req_id, reply)| (sink, req_id, reply, identity.clone()));
             cancellation = cancel;
-            // Announced as an event, so both heads see it and who did it.
-            let env = g.append_and_fan(SessionEvent::CommandIssued {
-                head_id: head_id.to_string(),
-                identity,
-                command: verb.to_string(),
-                client_request_id: client_request_id.clone(),
-                note: note.clone(),
-            });
-            ServerFrame::Accepted {
-                client_request_id,
-                seq: env.seq,
-                note,
+            if let Some((sink, req_id, reply)) = deliver {
+                Err(ToWaiter {
+                    sink,
+                    req_id,
+                    reply,
+                    by: identity,
+                    head_id: head_id.to_string(),
+                    client_request_id: client_request_id.clone(),
+                    expected_seq,
+                    at_seq: actual,
+                    note,
+                    verb,
+                })
+            } else {
+                // An ask the take-back found still queued is not queued in its place either.
+                if !collapsed && off_queue.is_none() {
+                    g.commands.push_back(QueuedCommand {
+                        head_id: head_id.to_string(),
+                        identity: identity.clone(),
+                        client_request_id: client_request_id.clone(),
+                        at_seq: actual,
+                        enqueued_ms: crate::event::now_ms(),
+                        kind,
+                    });
+                }
+                // Announced as an event, so both heads see it and who did it.
+                let env = g.append_and_fan(SessionEvent::CommandIssued {
+                    head_id: head_id.to_string(),
+                    identity,
+                    command: verb.to_string(),
+                    client_request_id: client_request_id.clone(),
+                    note: note.clone(),
+                });
+                Ok(ServerFrame::Accepted {
+                    client_request_id,
+                    seq: env.seq,
+                    note,
+                })
             }
         };
         self.cv.notify_all();
-        // Outside the lock: the waiter wakes on the sink's own condition and takes its own mutex,
-        // and must not be doing that while this lock is held.
-        if let Some((sink, req_id, reply, identity)) = delivery {
-            sink.answer(&req_id, &identity, &reply);
-        }
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(w) => {
+                // Outside the lock: the waiter wakes on the sink's own condition and takes its own
+                // mutex, and a relay reaches another hub - none of that under this lock.
+                let took = w.sink.answer(&w.req_id, &w.by, &w.reply);
+                self.cv.notify_all();
+                if took {
+                    let mut g = self.lock();
+                    // Announced once it is true, so both heads see it and who did it.
+                    let env = g.append_and_fan(SessionEvent::CommandIssued {
+                        head_id: w.head_id,
+                        identity: w.by,
+                        command: w.verb.to_string(),
+                        client_request_id: w.client_request_id.clone(),
+                        note: w.note.clone(),
+                    });
+                    ServerFrame::Accepted {
+                        client_request_id: w.client_request_id,
+                        seq: env.seq,
+                        note: w.note,
+                    }
+                } else {
+                    // Nobody was waiting, so the answer settled nothing: refused to the head, in
+                    // the waiter's own words when a deadline closed the ask first (R408) - never
+                    // accepted-and-dropped, and never announced as made.
+                    let reason = w.sink.expired(&w.req_id).unwrap_or_else(|| {
+                        format!(
+                            "{REJECT_UNKNOWN_DECISION}: nothing on this session is waiting for an \
+                             answer to `{}`, so it settled nothing",
+                            w.req_id
+                        )
+                    });
+                    ServerFrame::Rejected {
+                        client_request_id: w.client_request_id,
+                        reason,
+                        expected_seq: w.expected_seq,
+                        actual_seq: w.at_seq,
+                    }
+                }
+            }
+        };
         if let Some((sink, reason)) = cancellation {
             sink.cancel(&reason);
         }

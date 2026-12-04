@@ -26,7 +26,9 @@ use letibot_sessionlog::client::{ClientError, HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
     DeltaTarget, Envelope, PrefixCheck, SessionEvent, TodoEntry, TodoStatus,
 };
-use letibot_sessionlog::protocol::{Ack, Caps, PeekShape, PromptDelivery, ServerFrame};
+use letibot_sessionlog::protocol::{
+    Ack, Caps, PeekShape, PromptDelivery, REJECT_EXPIRED_DECISION, ServerFrame,
+};
 use letibot_sessionlog::view::{
     CallState, OpenDecision, Snapshot, SnapshotItem, TurnState as ViewTurnState,
 };
@@ -63,6 +65,20 @@ const MESSAGE_LINE: usize = 160;
 /// How many mode answers a head keeps. A caller collects its own the moment it lands; the
 /// rest are the tail of a conversation about `allow-all` that nobody is reading.
 pub const SETTLED_KEEP: usize = 8;
+
+/// How many of the daemon's words on individual frames a head keeps, by `client_request_id`.
+/// Every prompt, todo write and answer is acked, so the ring turns; a caller reads its own within
+/// one round trip.
+const WORDS_KEEP: usize = 64;
+
+/// How many asks that settled a head still knows by id. An answer that comes after the deadline
+/// is late by seconds, and the daemon refuses it in its own words - which the seat can only be
+/// given if the id is still known here (R408).
+const SETTLED_ASKS_KEEP: usize = 32;
+
+/// How long an answer waits for the daemon's word on it. One round trip: the daemon replies on
+/// the thread that read the frame, so the patience is for a daemon that has stopped talking.
+pub const ANSWER_PATIENCE: Duration = Duration::from_secs(10);
 
 /// How long a reader waits for the daemon to answer a `Peek`. One round trip: the
 /// patience is for a daemon that has stopped talking, not for one that is thinking.
@@ -185,6 +201,31 @@ impl Ask {
             "from": self.from,
         })
     }
+}
+
+/// An ask this head saw settle: enough to send a late answer to the daemon, which refuses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledAsk {
+    pub req_id: String,
+    /// `permission` or `question`, as the card had it.
+    pub kind: String,
+}
+
+/// The daemon's word on a frame this head sent: its note on taking it, or its reason for refusing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Word {
+    Accepted(String),
+    Refused(String),
+}
+
+/// How the daemon took an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answered {
+    /// The waiter has it: the daemon's own note on the answer.
+    Took { said: String },
+    /// The ask's deadline passed before it arrived, so it settled nothing and nothing ran. The
+    /// daemon's sentence says when the ask expired and what the model was told (R408).
+    Expired { said: String },
 }
 
 fn option_kind(k: letibot_sessionlog::event::OptionKind) -> String {
@@ -536,6 +577,12 @@ pub struct State {
     pub mode_settled: Vec<(String, ModeSettled)>,
     /// Request ids of `CloseSession` frames the daemon has acked as done.
     pub close_acks: Vec<String>,
+    /// The daemon's word on the last few frames that carried a `client_request_id`, newest last
+    /// and bounded by [`WORDS_KEEP`]. An answer's word is what `leticode_answer` reports (R408).
+    pub words: Vec<(String, Word)>,
+    /// The asks that settled recently and are no longer open, newest last and bounded by
+    /// [`SETTLED_ASKS_KEEP`]: a late answer to one is the daemon's to refuse, in its own words.
+    pub settled_asks: Vec<SettledAsk>,
     /// `Some(reason)` when the daemon closed the connection; every later send says so
     /// rather than failing on a dead socket two frames later.
     pub closed: Option<String>,
@@ -841,6 +888,15 @@ impl State {
         self.events.push(Entry::of("turn", "ended"));
     }
 
+    /// Keep the daemon's word on one frame, by the id the frame was sent under, newest last.
+    fn heard(&mut self, on: String, word: Word) {
+        // Bounded: every ack lands here, and a caller reads its own within one round trip.
+        if self.words.len() >= WORDS_KEEP {
+            self.words.remove(0);
+        }
+        self.words.push((on, word));
+    }
+
     /// Fold one server frame in. Returns the `seq` to acknowledge, when the frame was an
     /// event with one.
     fn fold(&mut self, frame: ServerFrame) {
@@ -928,7 +984,8 @@ impl State {
                 if let Some(on) = client_request_id.strip_prefix("peek:") {
                     self.peek_error = Some((on.to_string(), reason.clone()));
                 }
-                self.rejection = Some(reason);
+                self.rejection = Some(reason.clone());
+                self.heard(client_request_id, Word::Refused(reason));
             }
             // The rows `leticode_transcript` asked for. Kept together with the session it
             // names, because a reader waiting on it must be sure it is not somebody else's
@@ -972,8 +1029,11 @@ impl State {
                 client_request_id,
                 note,
                 ..
-            } if note == letibot_sessionlog::protocol::NOTE_SESSION_CLOSED => {
-                self.close_acks.push(client_request_id);
+            } => {
+                if note == letibot_sessionlog::protocol::NOTE_SESSION_CLOSED {
+                    self.close_acks.push(client_request_id.clone());
+                }
+                self.heard(client_request_id, Word::Accepted(note));
             }
             ServerFrame::Settings { rows } => {
                 // The `model` row moves when a switch applies, before the next turn starts.
@@ -1064,6 +1124,19 @@ impl State {
         }
         self.asks = snap.open_decisions.iter().map(Ask::from_open).collect();
         self.asks.retain(|a| !a.req_id.is_empty());
+        // And the ones that already settled, so a late answer to one is the daemon's to refuse
+        // rather than *no such ask*: the newest the head keeps, oldest first like the snapshot.
+        self.settled_asks = snap
+            .settled_decisions
+            .iter()
+            .rev()
+            .take(SETTLED_ASKS_KEEP)
+            .rev()
+            .map(|d| SettledAsk {
+                req_id: d.req_id.clone(),
+                kind: d.kind.clone(),
+            })
+            .collect();
         // The children, as the parent's own view last reported them: a head that attaches
         // mid-review has seen no `Subagent` event, and a child already finished before this head
         // existed is history, not progress.
@@ -1496,6 +1569,17 @@ impl State {
                         .coded(by.kind.clone())
                         .saying(one_line(&said, LINE)),
                 );
+                // Still known by id once it is off the open list: a late answer to it is the
+                // daemon's to refuse, and the daemon needs the id to say in what words (R408).
+                if let Some(a) = self.asks.iter().find(|a| a.req_id == req_id) {
+                    if self.settled_asks.len() >= SETTLED_ASKS_KEEP {
+                        self.settled_asks.remove(0);
+                    }
+                    self.settled_asks.push(SettledAsk {
+                        req_id: req_id.clone(),
+                        kind: a.kind.clone(),
+                    });
+                }
                 self.asks.retain(|a| a.req_id != req_id);
             }
             SessionEvent::TodosUpdated { todos } => self.todos = todos,
@@ -1833,6 +1917,9 @@ impl Head {
             peek_error: None,
             mode_settled: Vec::new(),
             close_acks: Vec::new(),
+            // Nor these: the one verb that reads a frame's word reads it off the live state.
+            words: Vec::new(),
+            settled_asks: Vec::new(),
             closed: g.closed.clone(),
             boot_failed: g.boot_failed.clone(),
             rejection: g.rejection.clone(),
@@ -2048,62 +2135,113 @@ impl Head {
 
     /// Answer a card, by an option the card itself offered. The check is the bridge's as
     /// well as the daemon's, because the two failures differ: an option the ask never had is
-    /// refused here with the list, and one the daemon no longer wants arrives as a `Rejected`.
-    pub fn answer(&self, ask: &str, option: &str, note: Option<&str>) -> Result<(), String> {
+    /// refused here with the list, and one the daemon no longer wants is its own `Rejected`,
+    /// waited for and handed back. `Expired` is the card whose deadline passed first: it settled
+    /// nothing, and the daemon's sentence says when and what the model was told (R408).
+    pub fn answer(&self, ask: &str, option: &str, note: Option<&str>) -> Result<Answered, String> {
         // Before the ask is looked for. A caller that tried to answer a watched session's
         // card must be told the bridge is not holding it, not that the card is gone - the
         // card is very likely still open, and somebody else is going to settle it.
         self.may_write()?;
+        let mut settled = false;
         let (kind, offered, choices): (String, Vec<String>, Vec<String>) = {
             let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(found) = g.asks.iter().find(|a| a.req_id == ask) else {
-                let open: Vec<String> = g.asks.iter().map(|a| a.req_id.clone()).collect();
-                return Err(format!(
-                    "no ask `{ask}` is open on this session; it holds {}",
-                    if open.is_empty() {
-                        "none".to_string()
-                    } else {
-                        open.join(", ")
-                    }
-                ));
-            };
-            (
-                found.kind.clone(),
-                found.options.iter().map(|o| o.option_id.clone()).collect(),
-                found.choices.clone(),
-            )
+            match g.asks.iter().find(|a| a.req_id == ask) {
+                Some(a) => (
+                    a.kind.clone(),
+                    a.options.iter().map(|o| o.option_id.clone()).collect(),
+                    a.choices.clone(),
+                ),
+                // Off the open list. An ask that settled a moment ago is still the daemon's to
+                // refuse in its own words (R408), so it is sent with no ladder to check against.
+                None if g.settled_asks.iter().any(|a| a.req_id == ask) => {
+                    settled = true;
+                    (String::new(), Vec::new(), Vec::new())
+                }
+                None => {
+                    let open: Vec<String> = g.asks.iter().map(|a| a.req_id.clone()).collect();
+                    return Err(format!(
+                        "no ask `{ask}` is open on this session; it holds {}",
+                        if open.is_empty() {
+                            "none".to_string()
+                        } else {
+                            open.join(", ")
+                        }
+                    ));
+                }
+            }
         };
-        // A question carries the model's own choices, and is answered with
-        // `AnswerQuestion`: `option` names a choice by its exact words or its 1-based number,
-        // `free:<words>` is a typed reply, `abstain` the deliberate no-answer.
-        if kind == "question" {
-            let answer =
-                question_answer(option, note, &choices).map_err(|e| format!("ask `{ask}`: {e}"))?;
+        if !settled {
+            // A question carries the model's own choices, and is answered with
+            // `AnswerQuestion`: `option` names a choice by its exact words or its 1-based number,
+            // `free:<words>` is a typed reply, `abstain` the deliberate no-answer.
+            if kind == "question" {
+                let answer = question_answer(option, note, &choices)
+                    .map_err(|e| format!("ask `{ask}`: {e}"))?;
+                let id = {
+                    let mut c = self.said_client()?;
+                    c.answer_question(ask, answer).map_err(|e| e.to_string())?
+                };
+                return self.word_on(&id);
+            }
+            // A question is not a permission, and the two have different frames. Sending an
+            // `Answer` for a question would be refused by the daemon for a reason that names
+            // neither - so it is refused here, saying what could answer it.
+            if kind != "permission" {
+                return Err(format!(
+                    "ask `{ask}` is a {kind}: only permissions and questions can be answered from \
+                     the bridge"
+                ));
+            }
+            if !offered.iter().any(|o| o == option) {
+                return Err(format!(
+                    "`{option}` is not an option of ask `{ask}`; it offers {}",
+                    offered.join(", ")
+                ));
+            }
+        }
+        let id = {
             let mut c = self.said_client()?;
-            return c
-                .answer_question(ask, answer)
-                .map(|_| ())
-                .map_err(|e| e.to_string());
+            c.answer_with(ask, option, None, note)
+                .map_err(|e| e.to_string())?
+        };
+        self.word_on(&id)
+    }
+
+    /// The daemon's word on a frame this head sent as `id`: taken, or refused - as `Expired`
+    /// when the refusal says the ask's deadline passed before the answer arrived.
+    fn word_on(&self, id: &str) -> Result<Answered, String> {
+        let deadline = Instant::now() + ANSWER_PATIENCE;
+        let mut g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some((_, word)) = g.words.iter().rev().find(|(on, _)| on == id) {
+                return match word {
+                    Word::Accepted(said) => Ok(Answered::Took { said: said.clone() }),
+                    Word::Refused(why) if why.starts_with(REJECT_EXPIRED_DECISION) => {
+                        Ok(Answered::Expired { said: why.clone() })
+                    }
+                    Word::Refused(why) => Err(why.clone()),
+                };
+            }
+            if let Some(why) = &g.closed {
+                return Err(format!("the daemon closed this connection: {why}"));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                // A timeout says *may have been taken*, never that it was not.
+                return Err(format!(
+                    "the answer was sent, but the daemon said neither taken nor refused within \
+                     {ANSWER_PATIENCE:?}, so it MAY have been taken: `leticode_asks` says whether \
+                     the card is still open"
+                ));
+            }
+            g = self
+                .shared
+                .bell
+                .wait_timeout(g, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
-        // A question is not a permission, and the two have different frames. Sending an
-        // `Answer` for a question would be refused by the daemon for a reason that names
-        // neither - so it is refused here, saying what could answer it.
-        if kind != "permission" {
-            return Err(format!(
-                "ask `{ask}` is a {kind}: only permissions and questions can be answered from \
-                 the bridge"
-            ));
-        }
-        if !offered.iter().any(|o| o == option) {
-            return Err(format!(
-                "`{option}` is not an option of ask `{ask}`; it offers {}",
-                offered.join(", ")
-            ));
-        }
-        let mut c = self.said_client()?;
-        c.answer_with(ask, option, None, note)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
     }
 
     /// Interrupt whatever is running, then close the session here and leave. The rows stay on disk

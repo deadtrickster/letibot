@@ -1048,3 +1048,15 @@ fn an_old_heads_todos_frame_drops_the_seats_it_does_not_know() {
     // And this head reads its own field back, edge and all.
     assert_eq!(f, serde_json::from_str::<ServerFrame>(&json).unwrap());
 }
+
+/// The expired refusal (R408) is a kind of *no such open decision*: a head that reads the one
+/// constant to mean *do not put the card back* must read the other so too, so it is spelled as
+/// the constant's prefix and this holds the two together.
+#[test]
+fn the_expired_refusal_is_a_kind_of_unknown_decision() {
+    assert!(
+        REJECT_EXPIRED_DECISION.starts_with(REJECT_UNKNOWN_DECISION),
+        "{REJECT_EXPIRED_DECISION:?} must begin {REJECT_UNKNOWN_DECISION:?}"
+    );
+    assert_ne!(REJECT_EXPIRED_DECISION, REJECT_UNKNOWN_DECISION);
+}

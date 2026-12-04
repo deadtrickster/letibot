@@ -172,3 +172,40 @@ fn a_late_grant_cannot_reach_a_call_the_rules_refuse() {
         "nobody was asked"
     );
 }
+
+/// What a timed-out card leaves the model with (R408): the approval timed out, nothing ran, and
+/// the call to make again if it is still needed. The one refusal a retry IS the answer to, so the
+/// standing advice to wait and ask for a grant by name is not on it.
+#[test]
+fn a_timed_out_card_tells_the_model_to_ask_again() {
+    let (mut g, _) = timed_out_gate("s-late-gate-4");
+    let args = json!({"command": "sh /home/dead/one.sh"});
+    let GateDecision::Refuse {
+        outcome: ToolOutcome::NotRun { why },
+        tell,
+    } = g.admit(&kept_outside(&args))
+    else {
+        panic!("a timed-out card refuses as not-run");
+    };
+    assert!(
+        why.starts_with("the approval timed out"),
+        "the row's own words lead with what happened: {why}"
+    );
+    assert!(why.contains("nobody decided"), "nobody refused it: {why}");
+    assert!(
+        tell.contains("outcome: timed_out"),
+        "the model's text files it as a timeout, not as a refusal somebody made: {tell}"
+    );
+    assert!(
+        tell.contains(crate::authorise::ASK_AGAIN),
+        "and says the one thing a model can do with it: {tell}"
+    );
+    assert!(
+        !tell.contains("Do not retry a variant"),
+        "a timeout is the one refusal a retry is the answer to: {tell}"
+    );
+    assert!(
+        tell.contains("nobody answered within 300s"),
+        "the decision's own basis travels whole: {tell}"
+    );
+}

@@ -1,5 +1,5 @@
 use super::*;
-use letibot_sessionlog::protocol::Caps;
+use letibot_sessionlog::protocol::{Caps, REJECT_EXPIRED_DECISION, ServerFrame};
 use letibot_sessionlog::view::OpenDecision;
 
 pub(super) fn request() -> AdjudicationRequest {
@@ -1266,6 +1266,77 @@ fn an_answer_that_lands_before_the_wait_begins_is_still_the_answer() {
         Waited::TimedOut => panic!("the answer was overwritten and the wait timed out"),
         Waited::Cancelled { why } => panic!("cancelled instead of answered: {why}"),
     }
+}
+
+/// A late answer meets the waiter's own refusal (R408): the sink takes no answer to an expired
+/// ask, it has the expiry on record - when, and the decision the model got, word for word - and
+/// the hub hands that sentence to the head instead of *no such open decision*.
+#[test]
+fn a_late_answer_is_refused_as_expired_with_the_decision_the_model_got() {
+    let hub = Hub::new("s");
+    let answers = Arc::new(Answers::new());
+    hub.set_answer_sink(answers.clone());
+    let head = hub.attach("tui", "alice", Caps::default(), 0);
+    let adj =
+        HeadAdjudicator::new(hub.clone(), answers.clone()).with_budget(Duration::from_millis(30));
+    let d = adj.decide(&request());
+    assert_eq!(d.outcome, DecisionOutcome::Timeout, "{d:?}");
+    let late = Reply::Permission {
+        option_id: "allow_once".into(),
+        pattern: None,
+        note: None,
+    };
+    assert!(
+        !answers.answer("adj-1", "alice", &late),
+        "an answer to an expired ask reaches nobody: the call already ended"
+    );
+    let said = answers.expired("adj-1").expect("the expiry is on record");
+    assert!(said.starts_with(REJECT_EXPIRED_DECISION), "{said}");
+    assert!(said.contains("expired at"), "{said}");
+    assert!(
+        said.contains(&d.basis),
+        "the late answerer reads the decision the model got: {said}"
+    );
+    assert!(
+        answers.expired("adj-never").is_none(),
+        "an id nothing here waited on has no expiry to report"
+    );
+    let f = hub.submit(
+        &head.head_id,
+        "c1",
+        0,
+        letibot_sessionlog::hub::CommandKind::Answer {
+            req_id: "adj-1".into(),
+            reply: late,
+        },
+    );
+    assert!(
+        matches!(&f, ServerFrame::Rejected { reason, .. } if reason == &said),
+        "{f:?}"
+    );
+    assert_eq!(
+        hub.snapshot().settled_decisions.len(),
+        1,
+        "a refused late answer settles nothing a second time"
+    );
+}
+
+/// The record is bounded: past [`EXPIRED_KEEP`] the oldest expiry is forgotten with its slot.
+#[test]
+fn the_expired_records_are_bounded() {
+    let answers = Answers::new();
+    for i in 0..(EXPIRED_KEEP + 5) {
+        answers.expire(&format!("adj-{i}"), 1_000 + i as u64, "nobody answered");
+    }
+    assert!(answers.expired("adj-0").is_none(), "the oldest went");
+    assert!(answers.expired("adj-4").is_none());
+    assert!(
+        answers
+            .expired(&format!("adj-{}", EXPIRED_KEEP + 4))
+            .is_some(),
+        "the newest EXPIRED_KEEP stay"
+    );
+    assert!(answers.lock().len() == EXPIRED_KEEP);
 }
 
 // ---- a question's default, taken at the deadline and written down ---------------------

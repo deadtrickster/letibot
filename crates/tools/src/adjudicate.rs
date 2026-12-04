@@ -4957,9 +4957,30 @@ impl Gate for AdjudicatedGate {
                 self.record(req, decision, "refuse", direction.key());
                 GateDecision::refuse_and_tell(ToolOutcome::NotRun { why: msg }, tell)
             }
-            DecisionOutcome::Unavailable
-            | DecisionOutcome::Timeout
-            | DecisionOutcome::Cancelled => {
+            // A policy row saying `Allow` at the deadline has somewhere to land: `request_for` never
+            // sets it, so this is reached only by a hand-built request.
+            DecisionOutcome::Timeout if req.on_timeout == OnTimeout::Allow => {
+                self.breaker.admitted(&direction);
+                self.record(req, decision, "admit", direction.key());
+                GateDecision::Admit
+            }
+            DecisionOutcome::Timeout => {
+                // The card's deadline passed with nobody answering: nothing ran, nobody refused it,
+                // and the call to make again is the one thing a model can do with that (R408).
+                let why = format!(
+                    "the approval timed out: `{}` is a {} tool, and the adjudicator answered \
+                     `timeout`: nobody decided in time. {}. The gate fails closed, so nothing was \
+                     executed and nothing on disk changed.",
+                    req.tool,
+                    req.class.access.as_str(),
+                    decision.basis
+                );
+                let tell = self.surface(&req, &decision, "timed_out", breaker_state.clone());
+                self.breaker.refused(&direction, &decision.by);
+                self.record(req, decision, "refuse", direction.key());
+                GateDecision::refuse_and_tell(ToolOutcome::NotRun { why }, tell)
+            }
+            DecisionOutcome::Unavailable | DecisionOutcome::Cancelled => {
                 // Never a silent allow: route to `on_timeout`. `OnTimeout::Allow` is not
                 // reachable from `request_for`, which always sets `Deny`; the arm exists so a
                 // policy row saying `Allow` has somewhere to land.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::protocol::REJECT_EXPIRED_DECISION;
 use crate::testing::*;
 
 fn attach(hub: &Hub, queue: usize) -> Attached {
@@ -1393,4 +1394,87 @@ fn a_flooding_pane_never_evicts_a_settings_frame() {
         .filter(|f| matches!(f, ServerFrame::Settings { .. }))
         .collect();
     assert_eq!(facts, vec![&settings("deepseek/deepseek-flash")]);
+}
+
+/// A waiter that let a card's deadline pass (R408): it takes no answer any more, and it says why.
+struct Expired;
+
+impl AnswerSink for Expired {
+    fn answer(&self, _req_id: &str, _identity: &str, _reply: &Reply) -> bool {
+        false
+    }
+    fn cancel(&self, _why: &str) {}
+    fn describe(&self) -> String {
+        "a waiter whose deadline passed".into()
+    }
+    fn expired(&self, req_id: &str) -> Option<String> {
+        (req_id == "r1").then(|| format!("{REJECT_EXPIRED_DECISION} at 12:00:00 UTC"))
+    }
+}
+
+fn allow(req_id: &str) -> CommandKind {
+    CommandKind::Answer {
+        req_id: req_id.into(),
+        reply: Reply::Permission {
+            option_id: "allow".into(),
+            pattern: None,
+            note: None,
+        },
+    }
+}
+
+/// An answer is handed to whoever waits on it BEFORE it is announced, and the waiter's own word
+/// decides: one that reached nobody is refused to the head with the waiter's sentence, not
+/// accepted and dropped. Before, `Accepted` was built first and the sink's `false` was ignored.
+#[test]
+fn an_answer_the_waiter_refuses_is_refused_to_the_head_and_never_announced() {
+    let hub = Hub::new("s");
+    hub.set_answer_sink(Arc::new(Expired));
+    let a = attach(&hub, 64);
+    // The card is still open on the view: the close is on its way and has not landed.
+    hub.publish(requested("r1", "rm -rf /"));
+    let f = hub.submit(&a.head_id, "c1", 0, allow("r1"));
+    assert!(
+        matches!(&f, ServerFrame::Rejected { reason, .. }
+            if reason == &format!("{REJECT_EXPIRED_DECISION} at 12:00:00 UTC")),
+        "{f:?}"
+    );
+    // Nothing was said on the log, and nothing was queued: nobody was waiting to drain it.
+    let Delivery::Events(batch) = hub.next_batch(&a.head_id, 64) else {
+        panic!()
+    };
+    assert!(
+        batch
+            .events()
+            .iter()
+            .all(|e| !matches!(&e.event, SessionEvent::CommandIssued { .. })),
+        "a refused answer was announced as made: {:?}",
+        batch.events()
+    );
+    assert!(
+        hub.try_command().is_none(),
+        "an answer nobody took must not sit on the queue the waiter would have drained"
+    );
+}
+
+/// A decision the view no longer holds is refused with the waiter's own sentence when the waiter
+/// let it expire, and with the hub's plain words for any other id.
+#[test]
+fn an_answer_to_an_expired_decision_is_refused_with_what_the_waiter_said() {
+    let hub = Hub::new("s");
+    hub.set_answer_sink(Arc::new(Expired));
+    let a = attach(&hub, 64);
+    hub.publish(requested("r1", "rm -rf /"));
+    hub.publish(answered("r1", "deny"));
+    let f = hub.submit(&a.head_id, "c1", 0, allow("r1"));
+    assert!(
+        matches!(&f, ServerFrame::Rejected { reason, .. }
+            if reason == &format!("{REJECT_EXPIRED_DECISION} at 12:00:00 UTC")),
+        "{f:?}"
+    );
+    let f = hub.submit(&a.head_id, "c2", 0, allow("r9"));
+    assert!(
+        matches!(&f, ServerFrame::Rejected { reason, .. } if reason == REJECT_UNKNOWN_DECISION),
+        "an id nobody here ever waited on: {f:?}"
+    );
 }

@@ -1302,6 +1302,11 @@ fn decided_by_a_rule(by: &str) -> bool {
 // Surfacing a denial
 // ---------------------------------------------------------------------------
 
+/// What a model is told to do with a call whose approval timed out (R408): the ask is over and
+/// nobody refused anything, so this is the one move. One spelling for the prose, the daemon's
+/// basis on the decision, and the tests that read either.
+pub const ASK_AGAIN: &str = "ask again if you still need it";
+
 /// What the operator is told, at the moment it happens: not at turn end and not on request, because
 /// the defect being fixed is an operator who learns about a denial by noticing a task that stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1318,7 +1323,8 @@ pub struct DenialNotice {
     pub by: String,
     pub basis: String,
     pub tier: &'static str,
-    /// `"denied"` (somebody decided) or `"not_run"` (nobody did).
+    /// `"denied"` (somebody decided), `"not_run"` (nobody did) or `"timed_out"` (the card's
+    /// deadline passed first, R408).
     pub outcome: &'static str,
     /// Whether this direction has been refused before, and how often.
     pub repeat: BreakerState,
@@ -1429,7 +1435,28 @@ pub fn refusal_text(notice: &DenialNotice, reached: Reach) -> String {
              only the operator can lift it. Stop and say what you were trying to do."
         ),
     };
-    // No "`tool` was not run": the call names the tool, and every remedy says nothing ran.
+    // No "`tool` was not run": the call names the tool, and every remedy says nothing ran. A timeout
+    // (R408) keeps the envelope - a model must not read it as *failed* - and none of the rest: *a
+    // different spelling reaches the same decision* is the opposite of what to do with a lapsed card.
+    if notice.outcome == "timed_out" {
+        return format!(
+            "REFUSED — not failed.\n\n\
+             The approval timed out: the card was up and nobody answered before its deadline, so \
+             the gate failed closed and nothing was executed. Nobody decided, so this is not a \
+             decision about what is permitted, and the same call asked again is not a variant.\n\n\
+             who decided: {}\n\
+             basis: {}\n\
+             outcome: timed_out (the approval's deadline passed — nothing ran, and nobody refused \
+             it)\n\
+             reading: {}\n\n\
+             {}{}",
+            notice.by,
+            notice.basis,
+            notice.baseline,
+            telling(notice, reached),
+            repeat
+        );
+    }
     format!(
         "REFUSED — not failed.\n\n\
          This is a DECISION about what is permitted, not an error \
@@ -1457,7 +1484,7 @@ pub fn refusal_text(notice: &DenialNotice, reached: Reach) -> String {
 
 /// Who holds this decision, and what to do next. Three states, because "the operator knows"
 /// is a claim about a screen: one holds it, one is handed the open ask when it attaches, or
-/// neither, and then the model must not wait for anybody.
+/// neither, and then the model must not wait for anybody. A timeout (R408) has nothing to wait for.
 fn telling(notice: &DenialNotice, reached: Reach) -> String {
     let id = &notice.request_id;
     // What a person finds after the window. A gate with a store keeps a corpus row per decision
@@ -1477,6 +1504,21 @@ fn telling(notice: &DenialNotice, reached: Reach) -> String {
              call that made it."
         )
     };
+    if notice.outcome == "timed_out" {
+        // The deadline, not a person, ended this one, so the grant is the operator's way in and the
+        // model's is the same call again - said differently by whether anybody is there to answer.
+        return match reached {
+            Reach::OnScreen | Reach::OpenAsk => format!(
+                "A head that can answer is attached now, so {ASK_AGAIN}: the same call raises a new \
+                 card, and an answer to that one runs it. {recorded}"
+            ),
+            Reach::Nobody => format!(
+                "No head that can answer is attached, so asked again now the call would wait as long \
+                 and end the same way. Say what you were trying to achieve so the operator reads it, \
+                 and {ASK_AGAIN} once a head is. {recorded}"
+            ),
+        };
+    }
     match reached {
         Reach::OnScreen => format!(
             "The operator has been told, with this: {}\n\

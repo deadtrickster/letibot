@@ -1,6 +1,7 @@
 //! The ten verbs, and the map of sessions the bridge holds (`docs/claude-code-bridge.md`).
 //! `leticode_start` keeps the head, `leticode_attach` joins and does not start, and
-//! `leticode_answer` sends the protocol's `Answer` so the decision is attributed. Nothing here talks to a model.
+//! `leticode_answer` sends the protocol's `Answer` so the decision is attributed, and says what the
+//! daemon did with it. Nothing here talks to a model.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -1324,6 +1325,8 @@ impl Bridge {
 
     /// Answer a card. The option must be one the ask offered; anything else is refused
     /// with the list, because an answer to a question nobody asked is input from nowhere.
+    /// `answered` is the daemon's own word, not the fact that the frame was sent: an ask past its
+    /// deadline comes back `expired: true`, with when and what the model was told (R408).
     pub fn answer(
         &self,
         session: &str,
@@ -1332,8 +1335,19 @@ impl Bridge {
         note: Option<&str>,
     ) -> Result<Value, String> {
         let h = self.head(session)?;
-        h.answer(ask, option, note)?;
-        Ok(json!({ "answered": true, "session": session, "ask": ask, "option": option }))
+        let mut out = json!({ "session": session, "ask": ask, "option": option });
+        match h.answer(ask, option, note)? {
+            crate::head::Answered::Took { said } => {
+                out["answered"] = json!(true);
+                out["said"] = json!(said);
+            }
+            crate::head::Answered::Expired { said } => {
+                out["answered"] = json!(false);
+                out["expired"] = json!(true);
+                out["said"] = json!(said);
+            }
+        }
+        Ok(out)
     }
 
     /// The worktree's branch against its merge base.
@@ -2283,7 +2297,7 @@ pub fn list() -> Value {
         tool(
             "leticode_answer",
             "Answer an open ask: a permission's option id, or a question's choice, \
-             `free:<words>` or `abstain`.",
+             `free:<words>` or `abstain`. An ask past its deadline answers `expired`.",
             json!({
                 "type": "object",
                 "properties": {

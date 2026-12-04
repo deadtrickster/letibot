@@ -411,7 +411,8 @@ impl App {
 
     /// The daemon refused an answer this head sent - its card goes back in front, the
     /// marked row as it was. `false` when `request` was not an answer of ours. A refusal that
-    /// says the decision is no longer open puts nothing back: it was settled elsewhere.
+    /// says the decision is no longer open puts nothing back: it was settled elsewhere, or its
+    /// deadline passed (the daemon's expired sentence begins with the same words).
     pub(crate) fn answer_refused(&mut self, request: &str, reason: &str) -> bool {
         let Some(i) = self
             .answering
@@ -421,7 +422,7 @@ impl App {
             return false;
         };
         let a = self.answering.remove(i);
-        if reason != letibot_sessionlog::protocol::REJECT_UNKNOWN_DECISION {
+        if !reason.starts_with(letibot_sessionlog::protocol::REJECT_UNKNOWN_DECISION) {
             self.open.insert(0, a.decision.clone());
             self.sel_for = a.decision.req_id.clone();
             self.sel = a.sel;

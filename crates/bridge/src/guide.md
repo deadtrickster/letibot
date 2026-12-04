@@ -131,7 +131,9 @@ option ids it offered (`allow_once`, `allow_session`, `allow_always`, `reject_on
 operator's. A question ask (the model's own `ask_user_question`) takes a choice by exact text or
 1-based number, `free:<words>` for a typed reply, or `abstain`; `note` qualifies the choice. Note
 that an abstention is an answer. Answer the gate's routine asks yourself; take a question that
-needs a person to the operator.
+needs a person to the operator. An ask is open until its deadline: answered after it, the tool says
+`expired: true` with when it expired and what the model was told, and nothing runs. The model has
+already been told to ask again if it still needs the call.
 
 **Ending one.** `leticode_stop` interrupts, closes the session here and detaches. Closing is what
 settles a placement: what a host session committed comes home as `remote/<host>/<short id>` as it
