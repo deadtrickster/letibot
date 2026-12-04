@@ -3787,6 +3787,26 @@ Built: the direction is the number the `Hello` carried (`State::older_daemon`, `
 
 An always-ask permission (fanout, unclassified programs) that is answered after its 300 s deadline is lost: the command never runs, and the answerer is not told. Either a late `allow_once` is refused with "expired at T, the model was told no" and the model is told to ask again, or the gate re-offers the call to the model as denied-by-timeout so it can retry. Never a silent drop. Test: an ask answered at deadline + 1 s; `leticode_answer` returns `expired`, and the session's transcript shows the call ended as timed out.
 
+## R409 - A limit lifting puts the limited model back over an explicit pick
+
+**Status:** filed, 2026-12-04 (cc@dead, dm #3976/#3977). Severity: low.
+
+**What happened.** `s-1796304507911530476` hit glm-coding's 429 (reset 11:47). The seat then set `deepseek` explicitly with `leticode_model`. When the limit lifted, the ladder "resumed" `glm-coding/glm-5.4` (`limit_returned`) and overrode the seat's pick.
+
+**What to build.** The limit path undoes only a switch the limit itself forced. A model chosen by a person or a seat after the switch stands, and the lift says so ("glm-coding is back; keeping deepseek, chosen at T"). Test: a 429 forces glm -> fallback; `leticode_model deepseek`; the reset passes; the session stays on deepseek and one row names the kept choice.
+
+**Also, the word.** `model_said` prints "METERED" (`crates/harnessd/src/harness/models.rs:972`) for `BackendCaps::METERED_API`, which is a cache fact (a remote door, so the prefix check is skipped), not billing. Two seats read it as "this costs money". Say what it means: "remote API: the prefix check is skipped".
+
+## R410 - A package daemon exited 6 s after start and left no log
+
+**Status:** filed, 2026-12-04 (lab2x1 Claude seat).
+
+**What happened.** Five `leticode_start` packages were started within 30 s. One (`s-1796338927253462201`, worktree `skew-says-restart`) failed with "the daemon went away without saying goodbye". Its systemd scope `letibot-package-b23f7b419a77-1796338927810833471.scope` ran 6.4 s (5.9 s CPU, 539 MB peak) and exited. No `~/.local/share/letibot/logs/<session>` directory was ever created, and the journal holds nothing from the daemon. A second start on the same worktree ran normally. Earlier, at 23:58, the OOM killer had acted in `letibot.slice`; memory was not short at 00:02 (140 GB available).
+
+**Why it matters.** It fails while the operator is away and leaves nothing to read. A seat sees only "went away".
+
+**What to build.** (1) The daemon writes its log directory, or a start record with pid and argv, before anything else, and a panic or early `exit` writes its reason there. (2) The package's scope captures stderr to that file, so a crash before logging is set up is still recorded. (3) `leticode_start` reports the exit status and the last lines of that record when the daemon dies during start. Test: a daemon forced to exit in its first second leaves a record naming the cause, and the bridge's failure message quotes it.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
