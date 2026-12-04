@@ -3503,9 +3503,20 @@ impl Gate for AdjudicatedGate {
         access: crate::view::ViewAccess,
     ) -> crate::runtime::ViewGrant {
         use crate::runtime::ViewGrant;
-        use crate::view::{Answer, Claim};
+        use crate::view::{Answer, Claim, ViewAccess};
         self.refresh_grants();
+        // R416, at the door a view opens: a point that admits everything covers a path outside
+        // this session's bind too - the word that opened the box was not scoped to one directory.
+        // The claim settles by the mode rather than by a card, and nothing is kept in the ledger
+        // for it: the point is the reason, it is revocable only by moving the point, and a row
+        // here would read later as a grant somebody made.
+        let writable_bind = matches!(access, ViewAccess::Write);
         let Some(view) = self.view.clone() else {
+            if self.mode.admits_everything() {
+                return ViewGrant::Granted {
+                    writable: writable_bind,
+                };
+            }
             let answer = self.ask_to_see(path, tool, access);
             let at = self.view_root.clone().unwrap_or_else(|| path.to_path_buf());
             self.keep_view(&at, &answer);
@@ -3522,6 +3533,18 @@ impl Gate for AdjudicatedGate {
                 Some(Answer::Nobody) | None => ViewGrant::NotAsked,
             },
             Claim::Raises(raised) => {
+                if self.mode.admits_everything() {
+                    view.settle(
+                        raised,
+                        Answer::Granted {
+                            writable: writable_bind,
+                            at: None,
+                        },
+                    );
+                    return ViewGrant::Granted {
+                        writable: writable_bind,
+                    };
+                }
                 let answer = self.ask_to_see(path, tool, access);
                 // The root the answer grants: the folder when the operator took that rung, so the
                 // record and the ledger name what was granted rather than the file that asked.
@@ -3594,6 +3617,12 @@ impl Gate for AdjudicatedGate {
         ask: &crate::exec::memory::MemoryAsk,
     ) -> crate::exec::memory::MemoryGrant {
         use crate::exec::memory::MemoryGrant;
+        // A point that admits everything asks nobody, and this card is an ask (R416): the cap the
+        // call asked for stands, because the operator's word already covered what this session may
+        // take from the box.
+        if self.mode.admits_everything() {
+            return MemoryGrant::Granted;
+        }
         self.refresh_grants();
         // A session grant covers an ask no larger than it and no larger than what is free.
         // Uncapped is covered only by an uncapped grant, and an uncapped ask has no size to hold
@@ -3740,6 +3769,13 @@ impl Gate for AdjudicatedGate {
         ask: &crate::exec::perimeter::PerimeterAsk,
     ) -> crate::exec::perimeter::PerimeterGrant {
         use crate::exec::perimeter::PerimeterGrant;
+        // R416, at the door a spawn opens: a point that admits everything covers a child doing
+        // this session's own work - the child inherits the point, the widening lands on that one
+        // child, and everything the wider perimeter would let it do the parent's word already
+        // admits. A card here is a card in allow-all, which is the bug whatever the class.
+        if self.mode.admits_everything() {
+            return PerimeterGrant::Granted;
+        }
         if self.adjudicator.describe().starts_with("none") {
             return PerimeterGrant::NotAsked;
         }
@@ -4464,8 +4500,9 @@ impl Gate for AdjudicatedGate {
             || self.exec_follows_mode
             // At a point that admits everything exec follows too, whatever substrate was built to
             // follow it: a session moved to `/mode allow-all` mid-run must stop asking as well.
-            // A review-queue seat is the exception - its limits ARE its narrowing.
-            || (self.mode.admits_everything() && !self.reviewer_limits))
+            // A review-queue seat is NOT an exception (R416): its limits narrow every point that
+            // can still ask, and a point that admits everything has no card left to narrow.
+            || self.mode.admits_everything())
             && self.mode.admits_unasked(&req.tier, access)
             && (!self.unasked || access == Access::Read)
         {
@@ -4636,7 +4673,29 @@ impl Gate for AdjudicatedGate {
             return GateDecision::Admit;
         }
 
-        // 11. Ask - and when supervision is on, ask the model FIRST. A verdict formed after
+        // 11. Ask - the one door that mints a card, and it does not open at a point that admits
+        // everything. R416's rule is that a card in allow-all is a bug whatever the class, so it
+        // is held here, at the door, and not only by the arms above: nothing the mode must not
+        // reach falls through (`Blocked` is refused at 1b), and every arm between the point and
+        // here only admits - so what reaches this line at such a point is a step added later, and
+        // it is admitted rather than asked.
+        if self.mode.admits_everything() {
+            let d = AdjudicationDecision::selected(
+                &req,
+                "allow_once",
+                "gate:mode",
+                &format!(
+                    "the `{}` mode admits {} calls without asking; nothing was consulted",
+                    self.mode.name,
+                    access.as_str()
+                ),
+            );
+            self.breaker.admitted(&direction);
+            self.record(req, d, "admit", direction.key());
+            return GateDecision::Admit;
+        }
+
+        // And when supervision is on, ask the model FIRST. A verdict formed after
         // seeing which way the operator went is not worth training on, and one they never saw is
         // advice nobody could agree with.
         self.advice = self.ask_the_advisor(&req);

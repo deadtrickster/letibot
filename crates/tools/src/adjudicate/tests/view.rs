@@ -694,3 +694,49 @@ fn an_unreadable_ledger_unbinds_the_view_grants_it_held() {
     assert_eq!(g.view_revocations(), vec![crate::view::key(path)]);
     assert_eq!(view.covers(path, ViewAccess::Read), None);
 }
+
+/// R416, at the door a view opens: a point that admits everything binds a hidden path by the
+/// mode rather than putting a card up, and settles the claim so a later look is covered. The
+/// other points still ask - a path outside the bind is a question wherever somebody has to be
+/// standing inside one.
+#[test]
+fn a_point_that_admits_everything_binds_a_hidden_path_without_a_card() {
+    for mode in [
+        crate::mode::Mode::ALLOW_ALL,
+        crate::mode::Mode::ALLOW_ALL_HERE,
+    ] {
+        let cards = Cards::new("grant_ro");
+        let view = Arc::new(ViewGrants::new());
+        let mut g = gate(cards.clone(), &view, None).with_mode(mode);
+        assert_eq!(
+            g.grant_view(&p("/outside/thing"), "bash", ViewAccess::Read),
+            ViewGrant::Granted { writable: false },
+            "`{}` did not let the read through",
+            mode.name
+        );
+        assert_eq!(cards.count(), 0, "`{}` raised a view card", mode.name);
+        assert!(
+            matches!(
+                g.grant_view(&p("/outside/thing"), "bash", ViewAccess::Read),
+                ViewGrant::Covered { .. }
+            ),
+            "the settled claim must cover the next look"
+        );
+        // A write ask settles writable: the point admits the write, so the bind must not
+        // leave the next one below a read-only mount.
+        assert_eq!(
+            g.grant_view(&p("/outside/other"), "write", ViewAccess::Write),
+            ViewGrant::Granted { writable: true }
+        );
+        assert_eq!(cards.count(), 0, "`{}` raised a view card", mode.name);
+    }
+    let cards = Cards::new("grant_ro");
+    let view = Arc::new(ViewGrants::new());
+    let mut g = gate(cards.clone(), &view, None).with_mode(crate::mode::Mode::WRITES_ALLOWED);
+    g.grant_view(&p("/outside/thing"), "bash", ViewAccess::Read);
+    assert_eq!(
+        cards.count(),
+        1,
+        "`writes-allowed` stopped asking about the view"
+    );
+}

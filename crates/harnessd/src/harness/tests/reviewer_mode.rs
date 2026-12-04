@@ -1,6 +1,7 @@
 //! The review queue's seats at the operator's point: a project at `allow-all` (as `/mode` leaves
-//! it) opens a gatekeeper-seated session there, its probes inside the clone run without a card, and
-//! a write outside it still asks.
+//! it) opens a gatekeeper-seated session there, and its calls run without a card (R416). The
+//! clone limits narrow every point that can still ask, and a point that admits everything asks
+//! nobody - confined substrate or not.
 
 use std::path::Path;
 
@@ -47,7 +48,7 @@ fn bash<'a>(args: &'a serde_json::Value, ws: &'a str) -> GateCall<'a> {
 }
 
 #[test]
-fn a_reviewer_at_the_operators_allow_all_probes_its_clone_unasked_and_asks_beyond_it() {
+fn a_reviewer_at_the_operators_allow_all_asks_nothing_at_all() {
     let ws = letibot_sessionlog::testing::scratch_root().join(format!(
         "letibot-reviewer-mode-{}-{}",
         std::process::id(),
@@ -90,7 +91,8 @@ fn a_reviewer_at_the_operators_allow_all_probes_its_clone_unasked_and_asks_beyon
             .unwrap_or_else(|e| e.into_inner())
             .admit(&bash(&args, &at))
     };
-    // No head is attached, so anything that asks fails closed instead of admitting.
+    // No head is attached, so anything that asks fails closed instead of admitting; every one of
+    // these calls admits, so nothing here depends on that.
     assert_eq!(admit("clippy-driver --version"), GateDecision::Admit);
     assert_eq!(
         admit(&format!(
@@ -99,24 +101,23 @@ fn a_reviewer_at_the_operators_allow_all_probes_its_clone_unasked_and_asks_beyon
         GateDecision::Admit,
         "a write inside the clone is the probe's own"
     );
-    // The shared /tmp is every process's, so writing there is not a probe.
-    assert!(
-        matches!(
-            admit("python3 -c \"open('/tmp/mc.rs','w').write('fn main() {}')\""),
-            GateDecision::Refuse { .. }
-        ),
-        "a write into /tmp asks"
+    // R416: what a review seat used to put to a person even at the operator's `allow-all` - the
+    // shared /tmp, a write outside the clone, a push - runs unasked too. The word that opened the
+    // box was for the whole box; the clone limits narrow a point that can still ask, not this one.
+    assert_eq!(
+        admit("python3 -c \"open('/tmp/mc.rs','w').write('fn main() {}')\""),
+        GateDecision::Admit,
+        "a write into /tmp was asked"
     );
-    assert!(
-        matches!(
-            admit("python3 -c \"open('/home/dead/mc.rs','w').write('x')\""),
-            GateDecision::Refuse { .. }
-        ),
-        "a write outside the clone still asks"
+    assert_eq!(
+        admit("python3 -c \"open('/home/dead/mc.rs','w').write('x')\""),
+        GateDecision::Admit,
+        "a write outside the clone was asked"
     );
-    assert!(
-        matches!(admit("git push origin HEAD"), GateDecision::Refuse { .. }),
-        "a push still asks"
+    assert_eq!(
+        admit("git push origin HEAD"),
+        GateDecision::Admit,
+        "a push was asked"
     );
     let _ = std::fs::remove_dir_all(&ws);
     if let Some(db) = &cfg.store {

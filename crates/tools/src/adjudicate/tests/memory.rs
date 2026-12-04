@@ -119,3 +119,35 @@ fn a_once_grant_covers_nothing_after_it_and_a_mode_change_drops_the_session_gran
         "a mode change clears session grants, this one with them"
     );
 }
+
+/// R416: the memory card is an ask, and a point that admits everything asks nobody. The cap the
+/// call named stands even beyond what is free - the operator's word about this box is already the
+/// answer the card would have asked for.
+#[test]
+fn a_point_that_admits_everything_is_never_shown_the_memory_card() {
+    for mode in [
+        crate::mode::Mode::ALLOW_ALL,
+        crate::mode::Mode::ALLOW_ALL_HERE,
+    ] {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut g = AdjudicatedGate::new(Box::new(Answers {
+            option: "grant_memory",
+            asked: asked.clone(),
+        }))
+        .with_mode(mode);
+        assert!(
+            matches!(
+                g.grant_memory(&ask(Some(16 * GIB), 10 * GIB)),
+                MemoryGrant::Granted
+            ),
+            "`{}` did not let the cap stand",
+            mode.name
+        );
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            0,
+            "`{}` put a memory card to a person",
+            mode.name
+        );
+    }
+}

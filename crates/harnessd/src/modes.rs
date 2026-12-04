@@ -151,7 +151,11 @@ impl ModeStore {
     /// Put a project at a point, and write its row. The prerequisite check is not here.
     pub fn set(&mut self, root: &Path, mode: Mode) -> std::io::Result<()> {
         let root = canonical(root);
-        let keep = (mode.name == Mode::ALLOW_ALL.name)
+        // The consented spelling of `allow-all` keeps the recorded word too - it is the same
+        // point, held under its other name (see [`stored_row`]).
+        let allow_all = mode.name == Mode::ALLOW_ALL.name
+            || mode.boundary == letibot_tools::mode::Boundary::OperatorConsented;
+        let keep = allow_all
             .then(|| self.consented.get(&root).cloned())
             .flatten();
         self.write(&root, mode, keep)
@@ -234,13 +238,19 @@ impl ModeStore {
         let Some(db) = &self.session_db else {
             return Ok(());
         };
+        let (name, consented) = stored_row(mode, consented);
         Store::open(db)
-            .and_then(|st| st.set_session_mode(session_id, mode.name, consented))
+            .and_then(|st| st.set_session_mode(session_id, name, consented.as_deref()))
             .map_err(std::io::Error::other)
     }
 
     /// One row, written; then the table read back.
     fn write(&mut self, root: &Path, mode: Mode, consent: Option<String>) -> std::io::Result<()> {
+        let (name, consent) = stored_row(mode, consent.as_deref());
+        // What the in-memory table holds is what the row says, so `by_root` never carries the
+        // confirmation's name: `clear_consent` reads a mode back out of it and a HERE there would
+        // rewrite a consent the call means to forget.
+        let mode = Mode::parse(name).unwrap_or(mode);
         let Some(db) = &self.db else {
             match &consent {
                 Some(w) => self.consented.insert(root.to_path_buf(), w.clone()),
@@ -253,7 +263,7 @@ impl ModeStore {
         };
         Store::open(db)
             .and_then(|st| {
-                st.set_project_mode(&root.display().to_string(), mode.name, consent.as_deref())
+                st.set_project_mode(&root.display().to_string(), name, consent.as_deref())
             })
             .map_err(std::io::Error::other)?;
         self.refresh();
@@ -294,6 +304,28 @@ impl ModeStore {
             ));
         }
         s
+    }
+}
+
+/// The row a point is written as. A consented `allow-all` lives under two spellings: the live
+/// point is [`Mode::ALLOW_ALL_HERE`], and the row holds `allow-all` beside the operator's word,
+/// because [`Mode::parse`] must not take the confirmation's name from a string (`Mode::NAMED`
+/// deliberately omits it). A row written under the live name cannot be read back - and an
+/// unparseable SESSION row is a silent drop, not an `unreadable` line: the session reopens at its
+/// project's or the daemon's point while every word the operator read said allow-all (R416). The
+/// consent defaults to the moment of writing when the caller carries none: the point standing at
+/// all is the evidence a word was given, and the row must be able to say so on its own.
+fn stored_row(mode: Mode, consented: Option<&str>) -> (&'static str, Option<String>) {
+    if mode.boundary == letibot_tools::mode::Boundary::OperatorConsented {
+        (
+            Mode::ALLOW_ALL.name,
+            Some(match consented {
+                Some(when) => when.to_string(),
+                None => letibot_flowy::seat::rfc3339_now(),
+            }),
+        )
+    } else {
+        (mode.name, consented.map(str::to_string))
     }
 }
 
@@ -485,6 +517,39 @@ mod tests {
         assert!(!c.is_set(&d.0.join("later")));
         c.refresh();
         assert!(c.is_set(&d.0.join("later")), "a fresh read sees it");
+    }
+
+    /// The consented `allow-all` round-trips (R416): the live point is `ALLOW_ALL_HERE`, whose
+    /// name `Mode::parse` refuses, so the row must go down as `allow-all` beside the recorded
+    /// word - a session row written under the confirmation's own name came back as NO ROW on the
+    /// reopen, and the session stood at automode while every word the operator had read said
+    /// allow-all. Both rows, and the in-memory table, carry the stored spelling.
+    #[test]
+    fn the_consented_allow_all_round_trips_under_its_stored_name() {
+        let d = db("here-round-trip");
+        let ws = d.0.join("cachetier");
+        let s = ModeStore::load(&d.path());
+        s.set_session("s-1", Mode::ALLOW_ALL_HERE, None).unwrap();
+        let (m, when, _) = ModeStore::load(&d.path())
+            .session_at("s-1")
+            .expect("the row reads back, not a silent drop");
+        assert_eq!(m.name, "allow-all");
+        assert!(when.is_some(), "the row carries a word of its own");
+
+        let mut s = ModeStore::load(&d.path());
+        s.set(&ws, Mode::ALLOW_ALL_HERE).unwrap();
+        assert_eq!(s.for_project(&ws).name, "allow-all");
+        assert!(s.consent(&ws).is_some(), "the project's word survived");
+        let back = ModeStore::load(&d.path());
+        assert_eq!(back.for_project(&ws).name, "allow-all");
+        assert!(back.consent(&ws).is_some());
+        assert!(back.unreadable.is_empty(), "nothing there failed to parse");
+
+        // And forgetting the word forgets it, from the HERE-spelled row too: `/mode <other>`
+        // takes the point back and the confirmation must not resurrect on the next open.
+        let mut s = ModeStore::load(&d.path());
+        s.set(&ws, Mode::WRITES_ALLOWED).unwrap();
+        assert_eq!(ModeStore::load(&d.path()).consent(&ws), None);
     }
 
     /// A session keeps the point it was put at, whatever its project's row says later.
