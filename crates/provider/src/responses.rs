@@ -383,7 +383,9 @@ fn input_items(
                         "type": "function_call",
                         "call_id": call.id,
                         "name": call.name,
-                        "arguments": call.arguments,
+                        // A JSON string here too, so the same R415 rule: never text the
+                        // server would fail to parse.
+                        "arguments": crate::messages::wire_arguments_text(&call.arguments),
                     })));
                 }
             }

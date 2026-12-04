@@ -156,6 +156,46 @@ fn the_request_is_input_items_and_the_record_is_ours() {
     assert!(body["tools"][0].get("function").is_none(), "{body:#?}");
 }
 
+/// R415: `arguments` is a JSON string on this wire too, so a stored call whose text does not parse
+/// goes out as `{"_raw": "<text>"}` and the request keeps building.
+#[test]
+fn a_malformed_call_carries_its_text_and_the_request_still_builds() {
+    let bad = r#"{"memory": 8G}"#;
+    let items = vec![
+        user("build it"),
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![ToolCall {
+                id: "call_1".into(),
+                name: "bash".into(),
+                arguments: bad.into(),
+            }],
+            truncated: false,
+        },
+        result("call_1"),
+    ];
+    let body = provider(Some("gpt-6-astra"))
+        .body(&TurnRequest {
+            system: "",
+            tools_json: &[],
+            items: &items,
+            tail: &[],
+            max_output_tokens: None,
+            thinking: None,
+            json: false,
+        })
+        .expect("a body");
+    let call = body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["type"] == "function_call")
+        .expect("the call");
+    let args = call["arguments"].as_str().expect("a string");
+    let parsed: Value = serde_json::from_str(args).expect("valid JSON");
+    assert_eq!(parsed["_raw"], bad, "{args}");
+}
+
 /// A reasoning row goes back as the ITEM the account issued, or not at all. Its summary is
 /// the only part the transcript kept, so it is what pairs the row with the ciphertext.
 #[test]

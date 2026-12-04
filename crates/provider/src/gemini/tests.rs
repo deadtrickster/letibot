@@ -124,6 +124,24 @@ fn a_transcript_becomes_contents_with_two_roles_and_a_system_instruction() {
     );
 }
 
+/// R415: a call whose stored argument text is not an object travels as `{"_raw": "<text>"}`, not as
+/// an empty `args` — the model still sees the call it made, and `args` stays the object the API
+/// validates against.
+#[test]
+fn a_call_whose_arguments_are_not_json_keeps_its_text_in_args() {
+    let bad = r#"{"memory": 8G}"#;
+    let items = vec![
+        user("build it"),
+        assistant("", vec![call("call_1", "bash", bad)]),
+        result("call_1", "bash", "nothing ran"),
+    ];
+    let b = body(&items, &[], "");
+    let contents = b["contents"].as_array().expect("contents");
+    let args = &contents[1]["parts"][0]["functionCall"]["args"];
+    assert_eq!(args["_raw"], bad, "{b}");
+    assert_eq!(args.as_object().map(|o| o.len()), Some(1), "{args}");
+}
+
 /// Unanswered calls at the end are filled, and an orphan result is dropped, unless the operator ran
 /// it, in which case it is the person's own turn.
 #[test]

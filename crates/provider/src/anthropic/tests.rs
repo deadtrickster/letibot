@@ -501,6 +501,35 @@ fn a_result_answers_its_call_and_a_failure_carries_is_error() {
     assert_eq!(messages[4]["content"][0]["is_error"], true);
 }
 
+/// R415: a call whose stored argument text is not an object still travels as an object, with the
+/// text under `_raw`. This door never 500ed for a malformed call — it answered by forgetting it,
+/// which loses the call from the model's own history.
+#[test]
+fn a_call_whose_arguments_are_not_json_carries_its_text_as_input() {
+    let bad = r#"{"memory": 8G}"#;
+    let items = vec![
+        user("build it"),
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![ToolCall {
+                id: "toolu_1".into(),
+                name: "bash".into(),
+                arguments: bad.into(),
+            }],
+            truncated: false,
+        },
+    ];
+    let body = provider().body(&request("", &items, &[])).expect("a body");
+    let open = &body["messages"].as_array().unwrap()[1]["content"][0];
+    assert_eq!(open["type"], "tool_use");
+    assert_eq!(open["input"]["_raw"], bad, "{open}");
+    assert_eq!(
+        open["input"].as_object().map(|o| o.len()),
+        Some(1),
+        "{open}"
+    );
+}
+
 /// A result the OPERATOR ran has no `tool_use` above it, so a `tool_result` would answer an id this
 /// request never opened. It becomes the person's own turn, with the output still in the request.
 #[test]

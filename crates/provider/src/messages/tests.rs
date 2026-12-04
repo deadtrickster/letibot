@@ -1205,3 +1205,35 @@ fn an_empty_tool_result_is_sent_as_no_output() {
     let tool = m.iter().find(|x| x["role"] == "tool").expect("the result");
     assert_eq!(tool["content"], "(no output)");
 }
+
+/// R415's two forms, which every dialect shares: an object goes out as the stored bytes — these are
+/// prompt prefix, and a re-serialised call is a re-prefilled one — and anything else goes out as an
+/// object holding the text, because a server that parses it wants an object rather than a string.
+#[test]
+fn a_call_that_is_not_a_json_object_carries_its_text() {
+    let bad = r#"{"memory": 8G}"#;
+    let kept = wire_arguments(bad);
+    assert_eq!(kept[RAW_ARGS_KEY], bad, "{kept}");
+    // The chat wire's `arguments` is a STRING of JSON: the same object, serialised.
+    let text = wire_arguments_text(bad);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).ok(),
+        Some(kept),
+        "{text}"
+    );
+    // Deterministic — same input, same bytes — because a prefix that varies is a lost cache hit.
+    assert_eq!(text, wire_arguments_text(bad));
+
+    // An object is the stored text, not a re-serialisation: the model's spacing and key order are
+    // the bytes a warm prefix was built on.
+    let good = r#"{"pattern": "crates/*", "limit": 40}"#;
+    assert_eq!(wire_arguments_text(good), good);
+    assert_eq!(wire_arguments(good)["pattern"], "crates/*");
+
+    // A bare scalar is valid JSON and not an object, so it is kept the same way; and nothing to
+    // keep says no arguments rather than a key that names no parameter.
+    assert_eq!(wire_arguments("8G")[RAW_ARGS_KEY], "8G");
+    assert_eq!(wire_arguments_text("8G"), r#"{"_raw":"8G"}"#);
+    assert_eq!(wire_arguments("  "), json!({}));
+    assert_eq!(wire_arguments_text(""), "{}");
+}

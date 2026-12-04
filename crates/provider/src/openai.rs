@@ -1701,6 +1701,96 @@ mod tests {
         );
     }
 
+    /// R415: glm wrote one call's arguments as `{"memory": 8G}` and the transcript kept that text,
+    /// and llama-server parses every past `tool_calls[].function.arguments` — so the whole request
+    /// answers 500 and the session is dead on that door. One malformed call must cost its own
+    /// arguments, not the request; a well-formed one must not move a byte.
+    #[test]
+    fn one_malformed_tool_call_in_history_does_not_poison_the_request() {
+        use letibot_transcript::{SystemOrigin, TranscriptItem, UserPart};
+        let bad = r#"{"memory": 8G}"#;
+        let good = r#"{"pattern": "crates/*"}"#;
+        let items = vec![
+            TranscriptItem::System {
+                text: "be terse".into(),
+                origin: SystemOrigin::Bootstrap,
+            },
+            TranscriptItem::User {
+                speaker: Default::default(),
+                parts: vec![UserPart::Text {
+                    text: "build it".into(),
+                }],
+            },
+            TranscriptItem::Assistant {
+                text: String::new(),
+                tool_calls: vec![
+                    letibot_transcript::ToolCall {
+                        id: "c1".into(),
+                        name: "bash".into(),
+                        arguments: bad.into(),
+                    },
+                    letibot_transcript::ToolCall {
+                        id: "c2".into(),
+                        name: "glob".into(),
+                        arguments: good.into(),
+                    },
+                ],
+                truncated: false,
+            },
+        ];
+        let creds = Credentials {
+            key: "k".into(),
+            from: "test".into(),
+            prices: Default::default(),
+            url: None,
+        };
+        let p = OpenAiProvider::new(&crate::presets::OPENAI, Some("darwin-180b"), creds)
+            .with_self_hosted(true);
+        let req = TurnRequest {
+            system: "be terse",
+            tools_json: &[],
+            items: &items,
+            tail: &[],
+            max_output_tokens: None,
+            thinking: None,
+            json: false,
+        };
+        let body = p.body(&req).expect("the body builds");
+
+        let mut seen = 0usize;
+        for m in body["messages"].as_array().unwrap() {
+            for c in m["tool_calls"].as_array().into_iter().flatten() {
+                let args = c["function"]["arguments"].as_str().expect("a string");
+                let parsed: Value = serde_json::from_str(args)
+                    .unwrap_or_else(|e| panic!("{args:?} does not parse: {e}"));
+                // An OBJECT, not a string that happens to be valid JSON: the template walks the
+                // arguments and raises on anything it cannot read as one.
+                let obj = parsed
+                    .as_object()
+                    .unwrap_or_else(|| panic!("{args:?} is not an object"));
+                seen += 1;
+                if c["id"] == "c1" {
+                    assert_eq!(obj.get("_raw").and_then(Value::as_str), Some(bad), "{args}");
+                } else {
+                    // Byte-identical to the stored text: a re-serialised call is a re-prefilled
+                    // prefix, which is the other half of why this fix must not be a rewrite.
+                    assert_eq!(args, good);
+                }
+            }
+        }
+        assert_eq!(seen, 2, "both calls reached the body: {body:#?}");
+        // Deterministic: the same transcript gives the same bytes, so the prefix cache holds.
+        assert_eq!(
+            serde_json::to_string(&body).unwrap(),
+            serde_json::to_string(&p.body(&req).unwrap()).unwrap()
+        );
+        // The transcript itself is untouched: the row keeps what the model wrote.
+        let TranscriptItem::Assistant { tool_calls, .. } = &items[2] else {
+            unreachable!()
+        };
+        assert_eq!(tool_calls[0].arguments, bad);
+    }
+
     /// A self-hosted door is asked for its progress on the stream, and a metered one is not: the
     /// field means nothing to a cloud API, and a strict one may refuse a body it did not expect.
     #[test]

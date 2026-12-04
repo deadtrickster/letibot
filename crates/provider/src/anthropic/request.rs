@@ -238,8 +238,9 @@ pub(super) fn messages(
                             "id": call.id,
                             "name": call.name,
                             // The API wants an object; the tree keeps the model's raw text
-                            // because a dialect replays it verbatim.
-                            "input": input_of(&call.arguments),
+                            // because a dialect replays it verbatim, and R415 keeps the text of a
+                            // call whose raw text is not one.
+                            "input": crate::messages::wire_arguments(&call.arguments),
                         }),
                         false,
                     );
@@ -351,15 +352,6 @@ fn document_block(mime: &str, data_ref: &str) -> Value {
             "data": letibot_transcript::media::wire_payload(data_ref),
         },
     })
-}
-
-/// Tool arguments as the object the API validates `input` against. The tree keeps raw text for
-/// byte replay; text that is not an object is sent as no arguments, and its result still answers it.
-fn input_of(arguments: &str) -> Value {
-    match serde_json::from_str::<Value>(arguments) {
-        Ok(v @ Value::Object(_)) => v,
-        _ => json!({}),
-    }
 }
 
 /// Did this call fail? A refusal, a timeout and a call that never ran are failures to the model in

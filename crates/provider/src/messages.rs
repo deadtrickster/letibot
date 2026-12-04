@@ -524,6 +524,35 @@ fn budget_drop<'a>(kept: &[bool], said: Option<&'a str>, at: &mut usize) -> Opti
     }
 }
 
+/// The key a tool call's arguments travel under when the stored text is not a JSON object.
+/// llama-server parses every past `tool_calls[].function.arguments` and answers 500 for the whole
+/// request when one does not (R415), and its template wants an object rather than a bare string;
+/// `_raw` is what the server side keys the same case by, so both sides say one thing.
+pub(crate) const RAW_ARGS_KEY: &str = "_raw";
+
+/// A stored tool call's arguments as the object to send: the parsed object when the text is one,
+/// and the original text under [`RAW_ARGS_KEY`] when it is not, so a malformed call neither kills
+/// the request nor vanishes from the model's own history. Nothing to keep says no arguments.
+/// Deterministic — the same stored text always gives the same bytes — because these bytes are the
+/// prompt prefix. The transcript itself is never rewritten.
+pub(crate) fn wire_arguments(arguments: &str) -> Value {
+    match serde_json::from_str::<Value>(arguments) {
+        Ok(v @ Value::Object(_)) => v,
+        _ if arguments.trim().is_empty() => json!({}),
+        _ => json!({ (RAW_ARGS_KEY): arguments }),
+    }
+}
+
+/// The chat wire's `arguments`, which is a STRING holding JSON. Text that already parses as an
+/// object goes out as the stored bytes, so a well-formed call is byte-identical to before R415 and
+/// the prefix cache keeps its hit; anything else goes out as [`wire_arguments`] serialised.
+pub(crate) fn wire_arguments_text(arguments: &str) -> String {
+    match serde_json::from_str::<Value>(arguments) {
+        Ok(Value::Object(_)) => arguments.to_string(),
+        _ => wire_arguments(arguments).to_string(),
+    }
+}
+
 /// The `messages` array. `system` is prepended when non-empty and no `System` item leads the
 /// transcript. `echo_reasoning` is this harness's own choice about how much to send: the caller
 /// computes it, because the caller knows whether `tools` is about to go. `mid_system` is the
@@ -747,7 +776,12 @@ pub fn convert_with_tail(
                                 json!({
                                     "id": c.id,
                                     "type": "function",
-                                    "function": {"name": c.name, "arguments": c.arguments}
+                                    // R415: never the raw text, which a server that parses every
+                                    // past call refuses the whole request for.
+                                    "function": {
+                                        "name": c.name,
+                                        "arguments": wire_arguments_text(&c.arguments)
+                                    }
                                 })
                             })
                             .collect(),

@@ -912,7 +912,10 @@ fn contents(
                 let mut owed = Vec::new();
                 for c in tool_calls {
                     let mut part = json!({
-                        "functionCall": {"name": c.name, "args": args_of(&c.arguments)}
+                        "functionCall": {
+                            "name": c.name,
+                            "args": crate::messages::wire_arguments(&c.arguments)
+                        }
                     });
                     let signed = sigs.of(&c.id);
                     // "You must return this signature in the exact part where it was received":
@@ -1140,15 +1143,6 @@ fn inline_blob(data_ref: &str) -> Option<(&str, &str)> {
     let (head, _) = data_ref.split_once(";base64,")?;
     let mime = head.strip_prefix("data:")?;
     Some((mime, letibot_transcript::media::wire_payload(data_ref)))
-}
-
-/// A tool call's arguments as the `args` object. Text that is not a JSON object is sent as no
-/// arguments; its result row says it was cut off.
-fn args_of(arguments: &str) -> Value {
-    match serde_json::from_str::<Value>(arguments) {
-        Ok(v @ Value::Object(_)) => v,
-        _ => json!({}),
-    }
 }
 
 /// Tool schemas as `functionDeclarations`. The harness hands over its dialect's rendering —
