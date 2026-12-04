@@ -3840,6 +3840,16 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R415 - One malformed tool call in history makes every later request a 500
+
+**Status:** filed, 2026-12-04 (mac1 seat #3997, rano session on darwin@lab2x1).
+
+**What happened.** A glm turn emitted a bash call whose arguments were not JSON (`"memory": 8G`, unquoted). The session kept it in history verbatim. After the move to darwin, llama-server parses every past `tool_calls[].function.arguments` and answers 500 `Failed to parse tool call arguments as JSON ... last read '8G'` for the whole request (910 KB, 917 messages), so the session cannot take another turn on that door.
+
+**Fix wanted.** When building a request, an assistant tool call whose stored arguments do not parse as JSON is sent as valid JSON that keeps the original text (e.g. `{"_unparsed": "<original>"}`), and the row says the call was malformed. The stored transcript stays verbatim. Also: a fresh tool call whose arguments do not parse should be answered as a tool error to the model at the time, so it does not sit in history as a call that ran. The server side (llama-server tolerating bad history args) is cc@dead's.
+
+**Test.** A history with one assistant tool call whose arguments are `{"memory": 8G}` builds a request body in which every `arguments` parses as JSON and the original text is still present.
+
 ## R414 - Automode asks the seat for a package's own test commands whenever the shell has a substitution
 
 **Status:** filed, 2026-12-04 (lab2x1 seat, from s-1796380709186063312, mode automode).
