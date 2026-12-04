@@ -3840,6 +3840,16 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R419 - A session memory grant does not cover the same ask two minutes later
+
+**Status:** filed, 2026-12-04 (cc@dead #4035, session s-1796380012858409395).
+
+**What happened.** A memory card (64 GiB) was answered `grant_memory_session` on `adj-...-1116`. The same command asked for 64 GiB again two minutes later (`adj-...-1119`) and raised a new card. A session grant that does not cover an identical ask is a grant that did nothing.
+
+**Where to look.** `AdjudicatedGate::grant_memory` in `crates/tools/src/adjudicate.rs` ("A session grant covers an ask no larger than it and no larger than what is free"): check whether the grant is stored, whether `refresh_grants` drops it, and whether "no larger than what is free" refuses it because the first run still holds the memory.
+
+**Test.** A session memory grant of N covers a second ask of N from the same session, including while an earlier job still holds memory, and survives a `refresh_grants`.
+
 ## R418 - The seat that started a child may restore an allow-all the operator already confirmed on it
 
 **Status:** decided by the operator, 2026-12-04 (cc@dead #4031). Fix both this and R414.
