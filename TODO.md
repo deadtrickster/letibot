@@ -3840,6 +3840,14 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R417 - Two bridge tests read the box's live sessions
+
+**Status:** filed, 2026-12-04 (lab2x1 seat, landing check of `a71964611`).
+
+`bridge::mcp::tests::a_listing_of_nothing_is_not_an_error` (`mcp.rs:865`) and `bridge::tools::tests::an_unknown_session_is_refused_with_what_is_held` (`tools.rs:3409`) expect an empty listing and get one session on lab2x1, with `TMPDIR=/tmp` and with the seat's `TMPDIR`. They passed (235/0) earlier the same day, so the extra entry is a live session on the box that the test bridge can see. The test bridge must not read the real data dir or runtime sockets.
+
+**Test.** Both pass on a box with live sessions in the same folder.
+
 ## R416 - An allow-all session still asks, per call, to run the project's code
 
 **Status:** filed, 2026-12-04 (cc@dead #4006, session s-1796400942346339296, mode allow-all).
