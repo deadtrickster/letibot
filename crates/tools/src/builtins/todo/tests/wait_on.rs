@@ -206,10 +206,11 @@ fn an_unknown_or_ended_job_is_refused_by_name() {
         refusal(&r)
     );
 
+    // An ended job is no wait: nothing is put on the row, and the reply says how it ended.
     let ended = vec![job("j7", None, JobState::Exited { code: 0 })];
     let r = tool.wait_on(&json!([{"content": CRITERION, "job": "j7"}]), Some(&ended));
-    assert!(!ok(&r));
-    assert!(refusal(&r).contains("already ended"), "{}", refusal(&r));
+    assert!(ok(&r), "{}", refusal(&r));
+    assert!(refusal(&r).contains("had already ended"), "{}", refusal(&r));
 
     // No process host at all: no job here could ever end the wait.
     let r = tool.wait_on(&json!([{"content": CRITERION, "job": "j123"}]), None);
@@ -559,20 +560,21 @@ fn a_new_job_need_on_an_ended_job_is_refused_and_a_restated_one_is_kept() {
     let ended = vec![job("j7", None, JobState::Exited { code: 0 })];
     let v = board.version();
 
-    // A NEW row naming it: refused, and nothing is written - the wait nothing would end.
+    // A NEW row naming it: the row is written without the edge, and the reply says the job ended.
     let r = tool.write(
         &json!({"todos": [{"content": "push", "status": "pending",
                            "needs": [{"kind": "job", "handle": "j7"}]}]}),
         Some(&ended),
     );
-    assert!(!ok(&r), "an edge on an ended job was written");
-    assert!(refusal(&r).contains("already ended"), "{}", refusal(&r));
-    assert!(
-        refusal(&r).contains("nothing was written"),
-        "{}",
-        refusal(&r)
-    );
-    assert_eq!(board.version(), v, "nothing moved");
+    assert!(ok(&r), "{}", refusal(&r));
+    assert!(refusal(&r).contains("had already ended"), "{}", refusal(&r));
+    let push = board
+        .snapshot()
+        .into_iter()
+        .find(|t| t.content == "push")
+        .expect("the row is written");
+    assert!(push.needs.is_empty(), "no edge on an ended job: {push:?}");
+    let v = board.version();
 
     // The same row restating the edge it already carries: kept, not refused - the plan is whole.
     let r = tool.write(

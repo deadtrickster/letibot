@@ -216,12 +216,12 @@ fn a_wait_on_a_seat_task_keeps_the_row_quiet_until_the_seat_reports_it_done() {
         "{check}"
     );
 
-    // An ended task is nothing to wait on: refused as over, in the seat's own words.
+    // An ended task is nothing to wait on: no edge, and said in the seat's own words.
     let r = tool.wait_on(
         &json!([{"content": CRITERION, "job": "b7c1d2e3a"}]),
         Some(&table),
     );
-    assert!(!ok(&r));
+    assert!(ok(&r));
     assert!(
         said(&r).contains("already ended (you reported it done)"),
         "{}",
@@ -391,7 +391,11 @@ fn task_done_takes_a_list_of_task_ids_and_only_on_a_seat() {
         &json!([{"content": CRITERION, "job": "k1x2y3z4"}]),
         Some(&table),
     );
-    assert!(!ok(&r), "so a later wait on it is refused as over");
+    assert!(
+        said(&r).contains("had already ended"),
+        "so a later wait on it is said as over and not written: {}",
+        said(&r)
+    );
 }
 
 /// The top-level door: an unknown field is refused by name and the argument list names

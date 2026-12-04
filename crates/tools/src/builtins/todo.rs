@@ -1227,6 +1227,9 @@ pub struct Waits {
     pub pending: Vec<PendingAsk>,
     pub steered: Vec<String>,
     pub room_said: Vec<String>,
+    /// Jobs a wait was asked on that had already ended: no edge is written for them, and the
+    /// reply says so with what they ended as.
+    pub ended: Vec<String>,
 }
 
 /// A question this call asks another session, resolved to the row it goes on but not yet asked: the
@@ -3632,9 +3635,10 @@ impl TodoWriteTool {
         if let Err(inv) = resolve_child_needs(&mut rows, self.children.as_deref(), jobs) {
             return inv;
         }
-        if let Err(inv) = resolve_job_needs(&mut rows, jobs, &before) {
-            return inv;
-        }
+        let ended_needs = match resolve_job_needs(&mut rows, jobs, &before) {
+            Ok(notes) => notes,
+            Err(inv) => return inv,
+        };
         // And a wait on ANOTHER board is read now, in this call, so a name or a row this project has
         // not got costs nothing and is said by name rather than stored as an edge nothing frees.
         if let Err(inv) = resolve_seat_needs(&mut rows, self.boards.as_deref()) {
@@ -3842,6 +3846,12 @@ impl TodoWriteTool {
                 &attached.steered,
                 &attached.room_said,
             ));
+            for note in &attached.ended {
+                out.push_str(&format!("{note}\n"));
+            }
+        }
+        for note in &ended_needs {
+            out.push_str(&format!("{note}\n"));
         }
         Invocation::ok(out)
     }
@@ -3959,6 +3969,7 @@ impl TodoWriteTool {
         let room_said: Vec<String> = Vec::new();
         // What each `external` became, said back so the model knows which wait its row carries.
         let mut steered: Vec<String> = Vec::new();
+        let mut ended: Vec<String> = Vec::new();
         let mut roster: Option<Vec<(String, String)>> = None;
         for (i, entry) in list.iter().enumerate() {
             let n = i + 1;
@@ -4237,26 +4248,11 @@ impl TodoWriteTool {
                         Ok(found) if found.running => Wait::On(TodoNeed::Job {
                             handle: found.handle,
                         }),
+                        // Already over: nothing to wait for, so no edge, and the rest of the call
+                        // is written. The reply names the ending and where its output is.
                         Ok(found) => {
-                            return refused(
-                                format!(
-                                    "`{asked}` has already ended ({}) — there is nothing to wait \
-                                     for",
-                                    found.word
-                                ),
-                                // A task of the seat's own tool is read with the seat's own tools; a
-                                // job with `job_output`.
-                                if seat_task_shaped(asked) {
-                                    "read what it said with your own task tools and act on the row \
-                                     now."
-                                        .to_string()
-                                } else {
-                                    format!(
-                                        "read what it said with `job_output {}` and act on the row now.",
-                                        found.handle
-                                    )
-                                },
-                            );
+                            ended.push(ended_note(asked, &found.word, &found.handle, content));
+                            continue;
                         }
                         Err(JobLookup::Several(_)) => return Err(table.several(asked)),
                         // A background task of the SEAT's own tool, by the shape of its id: nothing
@@ -4312,6 +4308,7 @@ impl TodoWriteTool {
             pending,
             steered,
             room_said,
+            ended,
         })
     }
 
@@ -4579,6 +4576,9 @@ impl TodoWriteTool {
             &waits.steered,
             &waits.room_said,
         ));
+        for note in &waits.ended {
+            out.push_str(&format!("{note}\n"));
+        }
         Invocation::ok(out)
     }
 }
@@ -4851,6 +4851,14 @@ fn parse_moves(v: Option<&Value>, field: &str) -> Result<Vec<(String, TodoStatus
     Ok(out)
 }
 
+/// What a wait asked on a job that had already ended says instead of being written.
+fn ended_note(asked: &str, word: &str, handle: &str, content: &str) -> String {
+    format!(
+        "`{asked}` had already ended ({word}), so `{content}` was not put waiting on it: read \
+         what it said with `job_output {handle}` and act on the row."
+    )
+}
+
 /// A `job` need's name, turned into the handle every reader asks about. A name the table holds
 /// becomes that job's handle, a name that fits two jobs is refused, and a name it does not hold is
 /// kept only when it is handle-shaped - it may be one this session ran before a restart.
@@ -4866,11 +4874,13 @@ fn resolve_job_needs(
     rows: &mut [(String, TodoStatus, Vec<TodoNeed>)],
     jobs: Option<&dyn JobTable>,
     before: &[TodoItem],
-) -> Result<(), Invocation> {
+) -> Result<Vec<String>, Invocation> {
+    let mut notes = Vec::new();
     let Some(table) = jobs else {
-        return Ok(());
+        return Ok(notes);
     };
     for (content, _, needs) in rows.iter_mut() {
+        let mut over: Vec<String> = Vec::new();
         // The edges the row already has, which the restatement is keeping.
         let carried: &[TodoNeed] = before
             .iter()
@@ -4886,22 +4896,12 @@ fn resolve_job_needs(
                     let already = carried
                         .iter()
                         .any(|n| matches!(n, TodoNeed::Job { handle } if handle == &found.handle));
+                    // Already over and not an edge the row carries: not written, and said. The rest
+                    // of the row and of the call is written.
                     if !found.running && !already {
-                        return Err(Invocation::failed(
-                            format!(
-                                "nothing was written: the row `{content}` needs a job `{handle}` \
-                                 that has already ended ({}) — there is nothing to wait for",
-                                found.word
-                            ),
-                            format!(
-                                "read what it said with `job_output {}` and act on the row now, \
-                                 or leave that need off. A wait on a job that has ended is refused \
-                                 rather than written, exactly as `wait_on`'s `job` refuses it: a \
-                                 row that re-armed it would announce the same ending a second \
-                                 time.",
-                                found.handle
-                            ),
-                        ));
+                        notes.push(ended_note(handle, &found.word, &found.handle, content));
+                        over.push(handle.clone());
+                        continue;
                     }
                     *handle = found.handle;
                 }
@@ -4941,8 +4941,9 @@ fn resolve_job_needs(
                 }
             }
         }
+        needs.retain(|n| !matches!(n, TodoNeed::Job { handle } if over.contains(handle)));
     }
-    Ok(())
+    Ok(notes)
 }
 
 /// A child named in `needs` by its slug is stored as its session id, through the door `wait_on`'s
