@@ -3789,13 +3789,24 @@ An always-ask permission (fanout, unclassified programs) that is answered after 
 
 ## R409 - A limit lifting puts the limited model back over an explicit pick
 
-**Status:** filed, 2026-12-04 (cc@dead, dm #3976/#3977). Severity: low.
+**Status:** built on `pk/11095803/explicit-pick-beats-limit-lift`, 2026-12-04. Filed 2026-12-04 (cc@dead, dm #3976/#3977). Severity: low.
 
 **What happened.** `s-1796304507911530476` hit glm-coding's 429 (reset 11:47). The seat then set `deepseek` explicitly with `leticode_model`. When the limit lifted, the ladder "resumed" `glm-coding/glm-5.4` (`limit_returned`) and overrode the seat's pick.
 
 **What to build.** The limit path undoes only a switch the limit itself forced. A model chosen by a person or a seat after the switch stands, and the lift says so ("glm-coding is back; keeping deepseek, chosen at T"). Test: a 429 forces glm -> fallback; `leticode_model deepseek`; the reset passes; the session stays on deepseek and one row names the kept choice.
 
 **Also, the word.** `model_said` prints "METERED" (`crates/harnessd/src/harness/models.rs:972`) for `BackendCaps::METERED_API`, which is a cache fact (a remote door, so the prefix check is skipped), not billing. Two seats read it as "this costs money". Say what it means: "remote API: the prefix check is skipped".
+
+**Built.** The lift undoes only the switch the limit itself forced: a pick made while the way back stands is kept, and the lift is spent saying so.
+
+- `LimitReturn.picked` (`crates/harnessd/src/harness/limit.rs`) is the model a person or a seat chose and when, kept in the session row with the rest of the limit state. It is written at the one pick door, `Harness::apply_model_choice` (`/models` at a head, `leticode_model` from a seat, a switch card answered after the turn): by name and before the switch consumes the choice, so a pick that waits for the turn's end counts, and so does choosing the model already on. A switch nobody chose (`switch_on_a_refusal`: the limit's own move, a dead account's fallback) clears it.
+- `return_from_a_limit` keeps the pick and spends the way back with ONE `limit_returned` row, `<limited> is back; keeping <picked>, chosen at T`, T the pick's instant on the limit clock. The row is written once on every arm now: the switch back wrote it twice.
+- The status row stops saying `on X until then` the moment a pick stands (`limit_row_while_moved`).
+- The word: the switch's own line says `remote API: the prefix check is skipped; the ledger stays the record` where it said `METERED`.
+
+**Tests.** `crates/harnessd/tests/limits.rs`: `a_lift_keeps_a_model_picked_after_the_limit_moved_the_session`, `a_pick_of_the_model_the_limit_moved_to_is_kept_too`, `a_pick_survives_a_restart_and_the_lift_after_it_keeps_the_pick`. `crates/tui/src/app/tests/statusrow.rs` pins the new switch line.
+
+**Left.** The head's limit notice (`crates/tui/src/app/limit_notice.rs`) has no reader for the kept sentence and draws its first clause, which is the whole sentence. One way back exists: a second limit on the picked model replaces the first. The open disclosure (`crates/harnessd/src/config.rs`) keeps its own `METERED` sentence, which is about cost.
 
 ## R410 - A package daemon exited 6 s after start and left no log
 

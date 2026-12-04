@@ -912,7 +912,7 @@ fn a_switch_waiting_for_the_turn_rides_the_status_row_until_it_lands() {
             boot(
                 "model_switch_applied",
                 "the turn has ended, so the switch stands: turns go to glm/glm-4.6 from the next \
-                 one on — METERED",
+                 one on — remote API: the prefix check is skipped; the ledger stays the record",
             ),
         )));
         let after = a.screen(W, H);

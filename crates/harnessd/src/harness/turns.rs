@@ -4073,6 +4073,8 @@ impl Harness {
         // `fallback_notice`'s, said by the caller with the provider's own refusal in it.
         let target = model_name_of(&Some(pc.clone()));
         self.pend_switch(Some(pc), target.clone());
+        // Nobody chose this one, so a pick the limit's way back held no longer says what answers.
+        self.a_forced_switch_leaves_the_pick();
         // The work goes on: `run_turn` opens this turn after the refused one ends, with the notice as
         // its user item. Not when this turn is already a continuation, or a fallback chain would
         // ping-pong between two names for ever.

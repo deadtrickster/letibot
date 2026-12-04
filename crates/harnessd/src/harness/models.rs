@@ -966,14 +966,15 @@ impl Harness {
                     Some(self.cfg.session_id.as_str()),
                 )
                 .map_err(HarnessError::Setup)?;
-                let kind = if pc.self_hosted(self.cfg.providers_file.as_deref()) {
-                    "SELF-HOSTED"
+                // Not "METERED": a remote door's caps are a cache fact (the prefix check is
+                // skipped), and two seats read the old word as a bill (R409).
+                let tail = if pc.self_hosted(self.cfg.providers_file.as_deref()) {
+                    "SELF-HOSTED; the prefix check is skipped, the ledger stays the record"
                 } else {
-                    "METERED"
+                    "remote API: the prefix check is skipped; the ledger stays the record"
                 };
                 let mut line = format!(
-                    "turns go to {}/{} from the next one on — {kind}; the prefix check is \
-                     skipped, the ledger stays the record",
+                    "turns go to {}/{} from the next one on — {tail}",
                     p.name(),
                     p.model()
                 );
@@ -1117,6 +1118,13 @@ impl Harness {
         // this name alone, and a row written with the other model's name would make a restart resume
         // on a model this daemon never ran.
         let was = self.model_name();
+        // The name the pick is for, read before the switch consumes the choice: in flight it waits
+        // for the turn's end, so what answers now is not yet it.
+        let picked = match &choice {
+            crate::slash::ModelChoice::OwnServer => "local".to_string(),
+            crate::slash::ModelChoice::Metered(pc) => model_name_of(&Some(pc.clone())),
+            crate::slash::ModelChoice::Local(m) => m.name.clone(),
+        };
         let applied = match choice {
             crate::slash::ModelChoice::OwnServer => self.set_provider(None),
             crate::slash::ModelChoice::Metered(pc) => self.set_provider(Some(pc)),
@@ -1135,6 +1143,8 @@ impl Harness {
                     lines.push(why);
                 }
                 lines.push(line);
+                // A pick that took stands over a limit's way back: the lift keeps it (R409).
+                self.note_a_pick(&picked);
                 crate::slash::SlashReply { lines, ok: true }
             }
             Err(e) => {

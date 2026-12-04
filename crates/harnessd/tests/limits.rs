@@ -2492,9 +2492,8 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     assert!(notice.contains("glm-coding/glm-5.4"), "{notice}");
     assert!(notice.contains("Pick the work up"), "{notice}");
 
-    // Exactly once: the lift is spent, and a second pass takes nothing up. (The way back is
-    // said by both `return_from_a_limit` and the idle loop, as it always was - the head draws
-    // it once; this is about the turn, not the row.)
+    // Exactly once: the lift is spent, and a second pass takes nothing up. The way back is
+    // said once, by the idle loop that drove it.
     assert_eq!(s.resume_due_limits(), 0);
     assert_eq!(coding.count(), 2);
     assert!(
@@ -2513,6 +2512,211 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     assert!(!said(&hub, "turn_failed").is_empty());
     assert_eq!(s.resume_due_limits(), 0, "nothing is owed for a 400");
     assert_eq!(glm.count(), 1, "and the model was not asked again");
+}
+
+/// R409: the lift undoes only the switch the limit itself forced. glm-coding's `429` moved the
+/// session to the fallback; a seat then picked a third model (`leticode_model`, which is the
+/// `/models` line a head types); the reset passed; the session stays on the pick, and ONE row
+/// names the kept choice and when it was made.
+#[test]
+fn a_lift_keeps_a_model_picked_after_the_limit_moved_the_session() {
+    let _alone = alone();
+    let scratch = scratch_home("keep-pick");
+    let glm = model(&[Act::Answer]);
+    let coding = model(&[Act::RefuseWith(GLM_1308_FAR)]);
+    let deepseek = model(&[Act::Answer]);
+    providers3(&scratch, glm.port, coding.port, deepseek.port);
+    let parts = Parts::load(&byte_config(&scratch, "parts", ("glm", "glm-5.3"), Vec::new()).0)
+        .expect("the byte vocabulary needs no file");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    let (mut cfg, handle) = byte_config(
+        &scratch,
+        "keep-pick",
+        ("glm-coding", "glm-5.4"),
+        vec!["deepseek/deepseek-flash".into()],
+    );
+    cfg.on_limit = leticode_on_limit_switch();
+    cfg.wait_if_within = Duration::ZERO;
+    let (mut s, hub, id) = open(&parts, cfg);
+    let name = |s: &Sessions| s.harness_of(&id).expect("open").model_name();
+
+    // The 429 forces the move: the turn goes on on the fallback.
+    let out = s
+        .submit_operator(&id, PROMPT)
+        .expect("the fallback answered");
+    assert!(out.text.contains(ANSWER), "{}", out.text);
+    assert_eq!(
+        name(&s),
+        "deepseek/deepseek-flash",
+        "the limit moved the session"
+    );
+    assert!(
+        limit_row(&hub).is_some_and(|row| row.ends_with("on deepseek/deepseek-flash until then")),
+        "while the move is the limit's, the row says where the turns go"
+    );
+
+    // The seat's explicit pick of a third model, a minute on.
+    handle.store(T0 + 60_000, Ordering::SeqCst);
+    let reply = s.slash(&id, "models glm/glm-5.3");
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(name(&s), "glm/glm-5.3");
+    assert_eq!(
+        limit_row(&hub),
+        None,
+        "a model that was picked is not \"on X until then\""
+    );
+
+    // The reset passes: the pick stands, and one row says so.
+    handle.store(T0 + 4 * 3_600_000 + 10_000, Ordering::SeqCst);
+    assert_eq!(s.resume_due_limits(), 1, "the way back was spent");
+    assert_eq!(name(&s), "glm/glm-5.3", "the session stays on the pick");
+    assert_eq!(
+        coding.count(),
+        1,
+        "the limited model was asked once and never again"
+    );
+    assert_eq!(
+        s.harness_of(&id).expect("open").limit_return_at(),
+        None,
+        "no way back is owed any more"
+    );
+    assert_eq!(limit_row(&hub), None);
+    let rows = said(&hub, "limit_returned");
+    assert_eq!(rows.len(), 1, "one row names the kept choice: {rows:?}");
+    assert!(
+        rows[0].contains("glm-coding/glm-5.4 is back; keeping glm/glm-5.3, chosen at 21:21:00 UTC"),
+        "{}",
+        rows[0]
+    );
+}
+
+/// The pick may be the very model the limit moved the session to: choosing it by name is a
+/// choice too, so the lift keeps it rather than reading "the same name" as "no pick".
+#[test]
+fn a_pick_of_the_model_the_limit_moved_to_is_kept_too() {
+    let _alone = alone();
+    let scratch = scratch_home("keep-same");
+    let glm = model(&[Act::Answer]);
+    let coding = model(&[Act::RefuseWith(GLM_1308_FAR)]);
+    let deepseek = model(&[Act::Answer]);
+    providers3(&scratch, glm.port, coding.port, deepseek.port);
+    let parts = Parts::load(&byte_config(&scratch, "parts", ("glm", "glm-5.3"), Vec::new()).0)
+        .expect("the byte vocabulary needs no file");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    let (mut cfg, handle) = byte_config(
+        &scratch,
+        "keep-same",
+        ("glm-coding", "glm-5.4"),
+        vec!["deepseek/deepseek-flash".into()],
+    );
+    cfg.on_limit = leticode_on_limit_switch();
+    cfg.wait_if_within = Duration::ZERO;
+    let (mut s, hub, id) = open(&parts, cfg);
+
+    s.submit_operator(&id, PROMPT)
+        .expect("the fallback answered");
+    handle.store(T0 + 120_000, Ordering::SeqCst);
+    let reply = s.slash(&id, "models deepseek/deepseek-flash");
+    assert!(reply.ok, "{:?}", reply.lines);
+
+    handle.store(T0 + 4 * 3_600_000 + 10_000, Ordering::SeqCst);
+    assert_eq!(s.resume_due_limits(), 1);
+    assert_eq!(
+        s.harness_of(&id).expect("open").model_name(),
+        "deepseek/deepseek-flash",
+        "the session stays on the model it picked by name"
+    );
+    assert_eq!(coding.count(), 1, "the limited model was not asked again");
+    let rows = said(&hub, "limit_returned");
+    assert_eq!(rows.len(), 1, "one row: {rows:?}");
+    assert!(
+        rows[0].contains(
+            "glm-coding/glm-5.4 is back; keeping deepseek/deepseek-flash, chosen at 21:22:00 UTC"
+        ),
+        "{}",
+        rows[0]
+    );
+}
+
+/// The pick is the session row's fact, kept with the way back: a daemon that stops between the
+/// pick and the lift brings both back, and the lift after the restart still keeps the pick.
+#[test]
+fn a_pick_survives_a_restart_and_the_lift_after_it_keeps_the_pick() {
+    let _alone = alone();
+    let scratch = scratch_home("keep-restart");
+    let glm = model(&[Act::Answer]);
+    let coding = model(&[Act::RefuseWith(GLM_1308_FAR)]);
+    let deepseek = model(&[Act::Answer]);
+    providers3(&scratch, glm.port, coding.port, deepseek.port);
+    let parts = Parts::load(&byte_config(&scratch, "parts", ("glm", "glm-5.3"), Vec::new()).0)
+        .expect("the byte vocabulary needs no file");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    let cfg_at = |tag: &str| {
+        let (mut cfg, handle) = byte_config(
+            &scratch,
+            tag,
+            ("glm-coding", "glm-5.4"),
+            vec!["deepseek/deepseek-flash".into()],
+        );
+        cfg.on_limit = leticode_on_limit_switch();
+        cfg.wait_if_within = Duration::ZERO;
+        (cfg, handle)
+    };
+    let (cfg, handle) = cfg_at("keep-restart");
+    let (mut s, _hub, id) = open(&parts, cfg);
+    s.submit_operator(&id, PROMPT)
+        .expect("the fallback answered");
+    handle.store(T0 + 60_000, Ordering::SeqCst);
+    assert!(s.slash(&id, "models glm/glm-5.3").ok);
+    drop(s);
+
+    // The daemon stops and another one opens the same store later, before the reset.
+    {
+        let store = letibot_tokencore::store::Store::open(&scratch.join("keep-restart.db"))
+            .expect("the store");
+        let now = letibot_sessionlog::event::now_ms();
+        store
+            .life_started("d-the-earlier-one", now - 3_600_000)
+            .expect("began");
+        store
+            .life_stopped("d-the-earlier-one", now - 60_000)
+            .expect("stopped");
+        store
+            .connection()
+            .execute(
+                "UPDATE session SET created_at = ?2 WHERE id = ?1",
+                (&id, (now - 3_600_000) as i64),
+            )
+            .expect("the session is older than the next daemon");
+    }
+    let (cfg, handle) = cfg_at("keep-restart");
+    let (mut s, hub, id) = open(&parts, cfg);
+    let h = s.harness_of(&id).expect("open");
+    assert_eq!(
+        h.model_name(),
+        "glm/glm-5.3",
+        "the pick came back with the session"
+    );
+    assert!(
+        h.limit_return_at().is_some(),
+        "and so did the way back it stands against"
+    );
+
+    handle.store(T0 + 4 * 3_600_000 + 10_000, Ordering::SeqCst);
+    assert_eq!(s.resume_due_limits(), 1);
+    assert_eq!(
+        s.harness_of(&id).expect("open").model_name(),
+        "glm/glm-5.3",
+        "the session stays on the pick"
+    );
+    assert_eq!(coding.count(), 1, "the limited model was not asked again");
+    let rows = said(&hub, "limit_returned");
+    assert_eq!(rows.len(), 1, "one row: {rows:?}");
+    assert!(
+        rows[0].contains("keeping glm/glm-5.3, chosen at 21:21:00 UTC"),
+        "the row names the pick and ITS instant, not the restart's: {}",
+        rows[0]
+    );
 }
 
 /// How long a finished child keeps its thread in these scenarios - the idle-child policy's own

@@ -47,6 +47,19 @@ pub(crate) struct LimitReturn {
     /// too. At the lift this is the turn taken up ONCE ([`Harness::take_the_turn_a_limit_owed`]).
     #[serde(default)]
     pub owed: Option<String>,
+    /// A model a person or a seat chose while this way back stood. The lift undoes only the
+    /// switch the limit itself forced, so with a pick standing it is spent and the pick kept.
+    #[serde(default)]
+    pub picked: Option<Pick>,
+}
+
+/// A model a person or a seat chose, and when: `/models` at a head, `leticode_model` from a seat.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Pick {
+    /// The model, in `/models` spelling.
+    pub model: String,
+    /// When it was chosen, on the clock a park is measured by.
+    pub at_ms: u64,
 }
 
 /// Early re-tries of a park ([`crate::config::Config::limit_probe`]): a park comes due at the next
@@ -548,8 +561,37 @@ impl Harness {
             model: model.to_string(),
             at_ms,
             owed,
+            picked: None,
         });
         self.save_limit_state();
+    }
+
+    /// A person or a seat chose this session's model while a limit's way back stands: the lift
+    /// undoes only the switch the limit forced, so the choice is kept. The status row's "on X
+    /// until then" goes now - the session is where it was put by choice, not until a reset.
+    pub(crate) fn note_a_pick(&mut self, model: &str) {
+        let at_ms = self.limit_now_ms();
+        let Some(back) = self.limit_return.as_mut() else {
+            return;
+        };
+        back.picked = Some(Pick {
+            model: model.to_string(),
+            at_ms,
+        });
+        self.save_limit_state();
+        self.set_limit_row(None);
+    }
+
+    /// A switch nobody chose is on - a fallback, the limit's own move - so the model answering
+    /// after it is not a pick: a pick the way back held no longer says what answers.
+    pub(crate) fn a_forced_switch_leaves_the_pick(&mut self) {
+        let spent = self
+            .limit_return
+            .as_mut()
+            .is_some_and(|back| back.picked.take().is_some());
+        if spent {
+            self.save_limit_state();
+        }
     }
 
     /// The turn a limit's move owed and no model answered, as the notice the lift opens a turn
@@ -569,7 +611,8 @@ impl Harness {
     }
 
     /// The switch back, owed once and made here: `/models`' own door, so a session that moved for a
-    /// limit comes home the same way one the operator typed a switch does.
+    /// limit comes home the same way one the operator typed a switch does. `Some` is the row the
+    /// caller writes once, whatever the lift came to.
     pub fn return_from_a_limit(&mut self) -> Option<String> {
         let back = self.limit_return.clone()?;
         if !self.limit_return_due(self.limit_now_ms()) {
@@ -581,6 +624,14 @@ impl Harness {
             // Already home: an operator who moved the session back by hand owes nobody a notice.
             self.set_limit_row(None);
             return None;
+        }
+        if let Some(pick) = &back.picked {
+            // R409: a choice made after the limit's move stands. The lift is the limited model's
+            // fact now, not a switch, so nothing is sent to make it happen.
+            self.set_limit_row(None);
+            self.limited.remove(&back.model);
+            self.save_limit_state();
+            return Some(kept_words(&back.model, pick));
         }
         let (provider, model) = crate::slash::split_model_name(&back.model);
         let Ok((choice, _notes)) =
@@ -609,9 +660,7 @@ impl Harness {
                 if let Err(why) = self.persist_provider_choice() {
                     self.hub.warn("model_switch_applied", why);
                 }
-                let said = format!("the limit on {} lifted: {line}", back.model);
-                self.hub.warn("limit_returned", said.clone());
-                Some(said)
+                Some(format!("the limit on {} lifted: {line}", back.model))
             }
             Err(e) => Some(format!(
                 "the limit on {} lifted, and the switch back did not take: {e}. This session \
@@ -864,11 +913,15 @@ impl Harness {
     /// The row a session that MOVED carries: which model is limited, until when, and where the
     /// turns go instead. `None` when nothing is limited or the session is on it.
     pub(crate) fn limit_row_while_moved(&self) -> Option<String> {
-        // Only a session a limit MOVED says so: one the operator put on another model is not
-        // "on X until then", however long the old model stays limited.
+        // Only a session a limit MOVED says so: one the operator put on another model - by a
+        // switch or by a pick since the move - is not "on X until then", however long the old
+        // model stays limited.
         let now = self.limit_now_ms();
         let here = self.model_name();
         let back = self.limit_return.as_ref()?;
+        if back.picked.is_some() {
+            return None;
+        }
         let at = self.limited.get(&back.model).copied().unwrap_or(back.at_ms);
         if at <= now || back.model == here {
             return None;
@@ -974,6 +1027,16 @@ fn switch_words(
         "{model} reset {} is past wait_if_within {} - on {next} until then",
         clock_words_from(now_ms, reset_ms),
         crate::leticode_config::span_words(within)
+    )
+}
+
+/// The lift that kept a pick: `glm-coding/glm-5.4 is back; keeping deepseek/deepseek-flash,
+/// chosen at 11:30:00 UTC`. The instant is the pick's, not the lift's.
+fn kept_words(limited: &str, pick: &Pick) -> String {
+    format!(
+        "{limited} is back; keeping {}, chosen at {}",
+        pick.model,
+        clock_words(pick.at_ms)
     )
 }
 

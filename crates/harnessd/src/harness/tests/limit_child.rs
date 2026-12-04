@@ -128,6 +128,7 @@ fn only_a_move_a_limit_made_puts_the_old_model_on_the_row() {
         model: "glm-coding/glm-5.4".into(),
         at_ms: until,
         owed: None,
+        picked: None,
     });
     let row = h.limit_row_while_moved().expect("a limit moved it");
     assert!(
