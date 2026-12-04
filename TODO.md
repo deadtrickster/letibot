@@ -3840,15 +3840,25 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R413 - Pane fixes never reach a box whose plugin cache holds a higher version
+
+**Status:** filed, 2026-12-04. Worked around on lab2x1 (`claude plugin update leticode@leticode`, then `/reload-plugins`).
+
+**What happened.** R400 (`c179762e0`) moved the panes off bridge tool calls. After the deploy and a `/reload-plugins`, the lab2x1 seat still got the unrequested `leticode_status`/`leticode_list`/`todos`/`leticode_transcript` tasks, including for the dead `s-1796297396282049700`. The loaded plugin was `~/.claude/plugins/cache/leticode/leticode/0.7.3` (installed 2026-11-23), not the repo. The repo manifest says `0.7.2`, because `tests/claude-plugin.sh` pins the plugin version to `[workspace.package]`. A cache at a higher version is never replaced, and a cache at the same version is never refreshed, so no plugin change since 2026-11-23 has reached this box. `/reload-plugins` re-reads the cached copy.
+
+**Fix wanted.** A plugin change must reach every box's loaded copy without a workspace release. Options: the install loop (`install.sh` or the deploy) runs `claude plugin marketplace update leticode` and `claude plugin update leticode@leticode` and fails loudly when the installed `installPath` is not the repo's version; or the manifest version carries a build suffix so each landing that touches `claude-plugin/` changes it. Check every box, the Mac included, for a stale cache.
+
+**Test.** A box whose cache holds a higher or equal version with different `hooks/register.tsx` ends the install with the repo's copy loaded, or the install says it did not.
+
 ## R412 - A restart and the reseat after it are two reprefills; reseat only when the cache is gone
 
 **Status:** filed, 2026-12-04 (operator, to the lab2x1 Claude seat; the cache side with cc@dead).
 
 **What happens.** After a daemon restart the first thing the model gets is the `[restart]` notice (`restart::notice`, queued in `Harness::restart_notices`, `harness/turns.rs`). Then the reseat usually follows (`auto_reseat_before_turn`, `harness/wall.rs`), which moves message 0. That is two reprefills of the whole conversation, for local and remote models alike.
 
-**Operator's rule.** One message, not two. After a restart, reseat unless there is a good reason not to. The only reason is a warm cache on a local model, and that has to be measured, not assumed:
-- The local model's cache for the session's prefix is gone: reseat, with the restart notice folded into the same turn-opening message.
-- It is warm: ask the operator whether to reseat. Do not decide silently.
+**Operator's rule.** It can become one message, depending on the cache state. After a restart, reseat unless there is a good reason not to. The only reason is a warm cache on a local model, and that has to be measured, not assumed:
+- The local model's cache for the session's prefix is gone or unknown: reseat, with the restart notice folded into the same turn-opening message. One prefill.
+- It is warm: do not reseat on its own, and always ask the operator whether to reseat.
 - A remote model: treat the cache as gone (reseat, coalesced).
 
 **The probe.** How letibot learns whether darwin (llama-server with cachetier) still holds a prefix, in a slot or on L2 disk, without running a prompt: asked of cc@dead (dm #3984). Until that endpoint exists, a local model reads as "unknown", which is treated as gone.
