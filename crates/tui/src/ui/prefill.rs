@@ -26,7 +26,10 @@ pub(crate) fn rate_text(rate: f64) -> String {
 /// The segment, fullest first: bar, rate, estimate, then the first-progress wait - and without the
 /// wait, the estimate, the rate, bar alone, and `prefill N%`. The wait goes first because it is about
 /// the past rather than the now; the label never goes.
-pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize) -> Line {
+/// `clock` is the turn's own running time: the one number that moves while the server is between
+/// frames, so a prefill that went quiet is not drawn as a frozen row.
+pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize, clock: Option<u64>) -> Line {
+    let clock = clock.map(duration);
     let pct = (p.fraction() * 100.0).round() as u64;
     let head = format!("prefill {pct}%");
     let rate = seen.rate().map(rate_text);
@@ -48,9 +51,10 @@ pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize) -> Line {
         l
     };
     for c in [
-        with(&[&rate, &eta, &waited]),
-        with(&[&rate, &eta]),
-        with(&[&rate]),
+        with(&[&clock, &rate, &eta, &waited]),
+        with(&[&clock, &rate, &eta]),
+        with(&[&clock, &rate]),
+        with(&[&clock]),
         with(&[]),
         Line::raw(head.clone()),
     ] {
@@ -94,7 +98,7 @@ mod tests {
             processed: 12_000,
             time_ms: 10_000,
         };
-        line(&p, &window(), cols).plain()
+        line(&p, &window(), cols, Some(14_200)).plain()
     }
 
     /// The ramp the operator reported, drawn: the last window's rate, the estimate at that rate, and
@@ -107,6 +111,10 @@ mod tests {
         // 28,000 tokens left at 2,000 a second.
         assert!(l.contains("~14.0s left"), "{l}");
         assert!(l.contains("waited 12.0s"), "{l}");
+        assert!(
+            l.contains("14.2s"),
+            "the turn's clock, which moves between frames: {l}"
+        );
     }
 
     /// Every narrower form is still one row, and the wait is the first piece given up.

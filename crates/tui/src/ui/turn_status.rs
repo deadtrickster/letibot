@@ -63,8 +63,15 @@ impl App {
                     Span::role(rano::agent::text::spinner(self.now_ms).to_string(), tone),
                     Span::raw(" "),
                 ]);
-                l.spans
-                    .extend(crate::ui::prefill::line(&p, &t.prefill, w.saturating_sub(6)).spans);
+                l.spans.extend(
+                    crate::ui::prefill::line(
+                        &p,
+                        &t.prefill,
+                        w.saturating_sub(6),
+                        status.elapsed_ms,
+                    )
+                    .spans,
+                );
                 rano::render::text::truncate_owned(l, w)
             }
             None if folding => Line::new(vec![Span::role(
