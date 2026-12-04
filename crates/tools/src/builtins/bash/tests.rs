@@ -535,7 +535,7 @@ fn a_deadline_kill_names_one_way_out() {
     // The kill says background, and never "a larger timeout_ms", which the slow-run note on
     // the same tool calls a longer wait. It also says the output is partial: a run cut at its
     // deadline did not finish, and a model that reads it as finished builds on half of it.
-    let text = deadline_killed("out", "j3", 120.0);
+    let text = deadline_killed("out", "j3", 120.0, false);
     assert!(
         text.contains("[`j3`] Killed at its 120s deadline — its output is partial"),
         "{text}"
@@ -547,7 +547,7 @@ fn a_deadline_kill_names_one_way_out() {
         ),
         "{text}"
     );
-    assert!(deadline_killed("out", "j3", 0.3).contains("its 300ms deadline"));
+    assert!(deadline_killed("out", "j3", 0.3, false).contains("its 300ms deadline"));
     assert!(!text.contains("timeout_ms"), "{text}");
 }
 
@@ -1355,4 +1355,39 @@ fn vcs_verbs_are_read_from_the_parse() {
     );
     assert!(v("git stash list; git status").is_empty());
     assert_eq!(v("jj edit abc"), vec![("jj", "edit".to_string())]);
+}
+
+/// A `find` or `fd` anywhere in the line is a tree walk: kept in the foreground and cut at a minute,
+/// whatever it asked for. Anything else keeps its own rule.
+#[test]
+fn a_tree_walk_is_held_to_a_minute_and_never_backgrounded() {
+    use crate::runtime::{Holds, Tool};
+    assert!(walks_a_tree(
+        "find /Users/dead/Projects -iname 'MATCHScope*' 2>/dev/null | head -20; echo ---"
+    ));
+    assert!(walks_a_tree("cd rano && fd -e rs foo"));
+    assert!(!walks_a_tree("grep -rn find src/"));
+    assert!(!walks_a_tree("cargo test"));
+
+    let bash = Bash::default();
+    let asked = |v: serde_json::Value| bash.holds(&v);
+    use serde_json::json;
+    assert_eq!(
+        asked(json!({"command": "find / -name x", "timeout_ms": 900000, "background": true})),
+        Some(Holds::Stops(SEARCH_LIMIT)),
+        "neither a long timeout nor background buys a walk more than a minute"
+    );
+    assert_eq!(
+        asked(json!({"command": "find . -name x", "timeout_ms": 5000})),
+        Some(Holds::Stops(std::time::Duration::from_secs(5))),
+        "a shorter one it asked for stands"
+    );
+    assert_eq!(
+        asked(json!({"command": "cargo build"})),
+        Some(Holds::Background(SLOW_FOREGROUND))
+    );
+
+    let said = deadline_killed("out", "j3", 60.0, true);
+    assert!(said.contains("-maxdepth"), "{said}");
+    assert!(!said.contains("background: true"), "{said}");
 }

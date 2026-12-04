@@ -552,15 +552,44 @@ fn decide_memory(
     }
 }
 
+/// How long a search may run: a `find` over a wide tree is a disk walk that starves everything
+/// else on the box, and the move to the background would let it go on doing that unwatched.
+pub const SEARCH_LIMIT: Duration = Duration::from_secs(60);
+
+/// Whether this command line walks a tree with `find` or `fd`: such a call is kept in the
+/// foreground and cut at [`SEARCH_LIMIT`].
+pub(crate) fn walks_a_tree(command: &str) -> bool {
+    letibot_code::shell::normalise(command)
+        .stages
+        .iter()
+        .any(|st| matches!(st.program_name(), Some("find" | "gfind" | "fd" | "fdfind")))
+}
+
+/// A search's deadline: the one it asked for, never past [`SEARCH_LIMIT`].
+fn search_limit(args: &Value) -> Duration {
+    args.get("timeout_ms")
+        .and_then(|v| v.as_u64())
+        .map_or(SEARCH_LIMIT, Duration::from_millis)
+        .min(SEARCH_LIMIT)
+}
+
 /// What a foreground command killed at its deadline says: one sentence, one way out. Raising the
 /// timeout only makes the wait longer, so `background: true` is the only answer offered — and its
 /// output is named as partial, because a cut run is not a finished one.
-fn deadline_killed(body: &str, label: &str, secs: f32) -> String {
+fn deadline_killed(body: &str, label: &str, secs: f32, search: bool) -> String {
     let deadline = if secs < 1.0 {
         format!("{:.0}ms", secs * 1000.0)
     } else {
         format!("{secs:.0}s")
     };
+    if search {
+        return format!(
+            "{body}\n\n[`{label}`] Killed at {deadline}: a `find` or `fd` is held to that and never \
+             moved to the background, because a walk of a wide tree starves the disk for everything \
+             else. Its output is partial. Search a closer directory, or limit the depth \
+             (`-maxdepth N`)."
+        );
+    }
     format!(
         "{body}\n\n[`{label}`] Killed at its {deadline} deadline — its output is partial, because \
          the run was cut and not finished. Re-run it with `background: true`, which has no \
@@ -702,6 +731,10 @@ fn store_note(inv: Invocation, failed: bool, store: &std::path::Path) -> Invocat
 
 impl Tool for Bash {
     fn holds(&self, args: &Value) -> Option<crate::runtime::Holds> {
+        let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+        if walks_a_tree(command) {
+            return Some(crate::runtime::Holds::Stops(search_limit(args)));
+        }
         if args
             .get("background")
             .and_then(|v| v.as_bool())
@@ -909,10 +942,14 @@ impl Tool for Bash {
             Verdict::Clear => {}
         }
 
+        // A tree walk is never a background job, asked for or not, and the model's own is cut at
+        // the search limit. The operator's `!` run is theirs to wait on.
+        let search = !ctx.tty && walks_a_tree(command);
         let background = args
             .get("background")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && !search;
         // The tree the shell will write into: not simply the workspace, since `cd <other-checkout>`
         // writes a repository the workspace may only contain. A background job is swept from the
         // same snapshot but read at settlement, since only the daemon's watcher sees both ends.
@@ -993,12 +1030,16 @@ impl Tool for Bash {
         // The foreground deadline IS the kill point: a command that outlives `timeout_ms` is
         // killed, not left running. [`deadline_for`] is the one place the choice is made, and the
         // operator flag it takes is the same `ctx.tty` the pty and the shell key on.
-        let timeout = deadline_for(
-            args.get("timeout_ms").and_then(|v| v.as_u64()),
-            background,
-            ctx.tty,
-            self.foreground.auto_background,
-        );
+        let timeout = if search {
+            Some(search_limit(args))
+        } else {
+            deadline_for(
+                args.get("timeout_ms").and_then(|v| v.as_u64()),
+                background,
+                ctx.tty,
+                self.foreground.auto_background,
+            )
+        };
 
         let cwd = match ctx.backend.workdir(cwd) {
             Ok(c) => c,
@@ -1158,7 +1199,12 @@ impl Tool for Bash {
             ScopeKind::Turn => Some(OnStop::Kill),
             kept => Some(OnStop::Leave(kept)),
         };
-        let foreground = wait_with_progress(ctx, host, &id, timeout, self.foreground, on_stop);
+        // A search is not moved at the threshold: its deadline is the end of it.
+        let policy = ForegroundPolicy {
+            auto_background: self.foreground.auto_background && !search,
+            ..self.foreground
+        };
+        let foreground = wait_with_progress(ctx, host, &id, timeout, policy, on_stop);
         // The run is over, so whatever card was up for it comes down: after the wait and before every
         // branch below, because a state, a promotion and a deadline all mean this tool is no longer
         // waiting, and a card that outlived its command would be a person answering nothing.
@@ -1292,6 +1338,7 @@ impl Tool for Bash {
                     &body,
                     &label,
                     timeout.map(|t| t.as_secs_f32()).unwrap_or(0.0),
+                    search,
                 ));
                 if let Err(e) = &reaped {
                     inv = inv.with_note(format!("the kill did not complete: {e}"));
@@ -1305,6 +1352,7 @@ impl Tool for Bash {
                         &body,
                         &label,
                         timeout.as_secs_f32(),
+                        search,
                     ));
                     if let Err(e) = &reaped {
                         inv = inv.with_note(format!("the kill did not complete: {e}"));
