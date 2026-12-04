@@ -219,6 +219,15 @@ impl Settlements {
         self.any.store(true, Ordering::SeqCst);
     }
 
+    /// Drop what `read` says was read, keeping the rest in order. A third place `any` moves.
+    fn forget(&self, read: impl Fn(&JobCompletion) -> bool) -> usize {
+        let mut g = self.queue.lock().expect("job completions");
+        let before = g.len();
+        g.retain(|c| !read(c));
+        self.any.store(!g.is_empty(), Ordering::SeqCst);
+        before - g.len()
+    }
+
     /// Everything queued, taken - the other place `any` moves.
     fn drain(&self) -> Vec<JobCompletion> {
         let mut g = self.queue.lock().expect("job completions");
@@ -968,6 +977,24 @@ impl JobWatchers {
         r.seen
             .retain(|_, (ended, at)| turns <= *at + 1 && left(*ended).is_some());
         r.seen.get(handle).and_then(|(ended, _)| left(*ended))
+    }
+
+    /// The model read an ended job's output itself (`job_output`): its completion is not said again.
+    /// `handle` is the job's handle or the name it was started under. The count it dropped.
+    pub fn forget_read(&self, handle: &str) -> usize {
+        let read = |c: &JobCompletion| c.job == handle || c.slug.as_deref() == Some(handle);
+        let mut dropped = self.completions.forget(read);
+        {
+            let mut h = self.held.lock().expect("held results");
+            let before = h.len();
+            h.retain(|c| !read(c));
+            dropped += before - h.len();
+            self.held_now.store(h.len(), Ordering::SeqCst);
+        }
+        if dropped > 0 {
+            self.say_held();
+        }
+        dropped
     }
 
     /// Hold these until the next break. See [`JobWatchers::held`].

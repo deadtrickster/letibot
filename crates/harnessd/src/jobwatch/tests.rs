@@ -1888,3 +1888,37 @@ fn a_result_queued_mid_round_is_said_held_at_once() {
     assert_eq!(said, Some(1), "the queued result was not said held");
     assert_eq!(w.held_counts().1, 1);
 }
+
+/// A job whose output the model read itself is not announced to it again: its queued and its held
+/// completions go, and an unrelated one stays.
+#[test]
+fn a_read_jobs_completion_is_not_said_again() {
+    let hub = Hub::new("s-read");
+    let w = JobWatchers::watching_tasks(&hub, None);
+    let ended = |job: &str, slug: Option<&str>| JobCompletion {
+        arrived: std::time::SystemTime::UNIX_EPOCH,
+        later: false,
+        kind: BackgroundKind::Job,
+        owner: "s-read".into(),
+        job: job.into(),
+        command: "cargo install".into(),
+        slug: slug.map(str::to_string),
+        state: "exited 0".into(),
+        produced: 0,
+        elapsed_ms: 200,
+        detail: String::new(),
+        memory: None,
+    };
+    w.queue(ended("j3604", Some("install-rano-master")));
+    w.hold(vec![ended("j3605", None)]);
+    w.queue(ended("j9", None));
+    assert_eq!(
+        w.forget_read("install-rano-master"),
+        1,
+        "by the name it ran under"
+    );
+    assert_eq!(w.forget_read("j3605"), 1, "and a held one by its handle");
+    let left: Vec<String> = w.take_completions().into_iter().map(|c| c.job).collect();
+    assert_eq!(left, vec!["j9".to_string()]);
+    assert!(w.take_held().is_empty());
+}

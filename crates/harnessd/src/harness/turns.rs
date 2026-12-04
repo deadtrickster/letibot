@@ -4476,10 +4476,44 @@ impl Harness {
         // `messages_scanned` has to be what was looked at, and this is the one
         // place that knows how much there is.
         self.trail.note_items(items.len());
+        self.forget_what_was_read(items);
         let ids = reconcile_rows(&self.hub, sink, items);
         // And what each reply cited, read now - the moment it landed.
         for (id, item) in ids.iter().zip(items) {
             self.publish_citations(id, item);
+        }
+    }
+
+    /// A `job_output` that answered is the model reading the job itself: the job's completion, if it
+    /// ended and is still owed, is not said to it again later.
+    fn forget_what_was_read(&self, items: &[TranscriptItem]) {
+        let Some(watch) = self.job_watch.as_ref() else {
+            return;
+        };
+        for item in items {
+            let TranscriptItem::ToolResult {
+                call_id,
+                name,
+                outcome,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            if name != "job_output" || !matches!(outcome, letibot_transcript::ToolOutcome::Ok) {
+                continue;
+            }
+            let job = self.session.items.iter().rev().find_map(|i| match i {
+                TranscriptItem::Assistant { tool_calls, .. } => tool_calls
+                    .iter()
+                    .find(|c| &c.id == call_id)
+                    .and_then(|c| serde_json::from_str::<serde_json::Value>(&c.arguments).ok())
+                    .and_then(|v| v.get("job").and_then(|j| j.as_str()).map(str::to_string)),
+                _ => None,
+            });
+            if let Some(job) = job {
+                watch.forget_read(&job);
+            }
         }
     }
 
