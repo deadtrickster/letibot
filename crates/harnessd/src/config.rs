@@ -654,6 +654,10 @@ pub struct Config {
     /// a limit somebody else's clock lifts is worth three more calls, and not an afternoon.
     pub limit_retry_wait: std::time::Duration,
     pub limit_retry_rounds: u32,
+    /// The waits before a round is taken again after its retries were spent on a server that kept
+    /// failing (5xx, refused connections), one per try: a turn left while the operator is away is
+    /// not lost to an outage that passes.
+    pub endpoint_waits: Vec<std::time::Duration>,
     /// The steps a park re-tries its request on before the reset, the last repeating:
     /// `[provider] limit_probe`. Empty waits for the reset alone.
     pub limit_probe: Vec<std::time::Duration>,
@@ -1991,6 +1995,10 @@ impl Config {
             wait_if_within: crate::leticode_config::DEFAULT_WAIT_IF_WITHIN,
             limit_retry_wait: std::time::Duration::from_secs(300),
             limit_retry_rounds: 3,
+            endpoint_waits: [1u64, 2, 5, 10, 30, 30, 30]
+                .into_iter()
+                .map(|m| std::time::Duration::from_secs(m * 60))
+                .collect(),
             limit_probe: crate::leticode_config::DEFAULT_LIMIT_PROBE.to_vec(),
             limit_clock: LimitClock::Wall,
             // No overrides until `run` loads the operator's `prompts.toml`. `Default`

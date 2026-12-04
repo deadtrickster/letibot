@@ -247,6 +247,8 @@ fn config(scratch: &std::path::Path, tag: &str, answer_within: Option<Duration>)
     let ws = scratch.join(format!("ws-{tag}"));
     std::fs::create_dir_all(&ws).expect("the workspace");
     let mut cfg = Config::for_this_box(&ws);
+    // These scenarios are about the retries themselves: the long waits after them are off.
+    cfg.endpoint_waits = Vec::new();
     cfg.dialect = Dialect::Qwen;
     cfg.seat = Seat::Leticode;
     cfg.unconfined = true;

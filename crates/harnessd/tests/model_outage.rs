@@ -222,6 +222,8 @@ fn config(scratch: &std::path::Path, tag: &str, retries: u32) -> Config {
     let ws = scratch.join("ws");
     std::fs::create_dir_all(&ws).expect("the workspace");
     let mut cfg = Config::for_this_box(&ws);
+    // These scenarios are about the retries themselves: the long waits after them are off.
+    cfg.endpoint_waits = Vec::new();
     // Not this box's configuration (`wired.rs`'s rule): no web search, no permission file.
     cfg.web_search = None;
     cfg.permission = Vec::new();
@@ -492,6 +494,26 @@ fn one_outage_is_one_row_with_a_counter() {
         "and the line the reader was watching goes with it: {:?}",
         rec.series
     );
+
+    // ── D. A spent ladder with no model to move to waits and takes the round again ──────────
+    // Two ladders of two attempts run out, each followed by a wait, and the third is answered: the
+    // turn is not lost to an outage that passes while nobody watches.
+    endpoint.refuse(4);
+    let before = endpoint.seen();
+    let mut cfg = config(&scratch, "waits", 1);
+    cfg.endpoint_waits = vec![Duration::from_millis(20); 3];
+    let rec = drive(&parts, cfg, |client, rx, hub, rec| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        watch(rx, rec, |rec| {
+            answers(hub) >= 1 && rec.series.last().is_some_and(|r| r.gone)
+        });
+    });
+    assert_eq!(
+        endpoint.seen() - before,
+        5,
+        "two spent ladders of two attempts, then the answer"
+    );
+    assert_eq!(rec.failed, 0, "the turn was not lost");
 }
 
 /// The failed attempts `metrics.db` recorded for one session's outages, in the order they ended. The

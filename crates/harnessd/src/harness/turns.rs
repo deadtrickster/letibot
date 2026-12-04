@@ -3275,6 +3275,8 @@ impl Harness {
         // How many of the LONG waits this round has taken - a rate limit that named no instant is
         // worth a few five-minute beats and not an afternoon. Bounded by `limit_retry_rounds`.
         let mut limit_retries = 0u32;
+        // How many of the long waits after a spent ladder on a failing server this round has taken.
+        let mut endpoint_waits = 0usize;
         let outcome = loop {
             // The operator's own line, answered before the attempt rather than after
             // it - the window they type in. What comes back says when the switch
@@ -3545,6 +3547,56 @@ impl Harness {
                             limit::AfterTheLadder::Moved { next, why } => (Some(next), Some(why)),
                             _ => (self.fall_back_from(&e, &mut tried_fallbacks), None),
                         };
+                        // No model to move to and a server that may come back: wait and take the
+                        // round again, on a growing step, so a turn is not lost to an outage that
+                        // passes while nobody watches.
+                        if next.is_none()
+                            && letibot_http::retry::Policy::standard()
+                                .class(&e)
+                                .retryable()
+                            && let Some(wait) = self.cfg.endpoint_waits.get(endpoint_waits).copied()
+                        {
+                            endpoint_waits += 1;
+                            self.publish_trouble(&e, None);
+                            self.hub.warn(
+                                "endpoint_wait",
+                                format!(
+                                    "the model server kept failing ({}), so the daemon waits {} \
+                                     and takes the round again ({} of {}); esc esc stops the \
+                                     turn. Nothing was recorded by the round that failed.",
+                                    limit::said_one_line(&e.to_string(), 160),
+                                    crate::restart::span(wait),
+                                    endpoint_waits,
+                                    self.cfg.endpoint_waits.len(),
+                                ),
+                            );
+                            match self.sleep_unless_closed(wait) {
+                                Waited::Out => {
+                                    ladder = letibot_http::retry::Ladder::new(
+                                        letibot_http::retry::Policy::new(self.cfg.http_retries)
+                                            .offline_for(self.cfg.http_offline_budget),
+                                    );
+                                    continue;
+                                }
+                                Waited::Closed => break Err(TurnFailure::Http(e)),
+                                Waited::Interrupted => {
+                                    let reason =
+                                        self.hub.take_queued_interrupt().unwrap_or_default();
+                                    stop_children_first(Some(&self.subagents), &self.hub);
+                                    self.stopped.store(true, Ordering::SeqCst);
+                                    self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
+                                    self.settle_outage(false);
+                                    return Err(HarnessError::Endpoint {
+                                        said: format!(
+                                            "stopped while waiting for the model server to come \
+                                             back: {reason}. It said {e}. Nothing was recorded by \
+                                             the round that failed."
+                                        ),
+                                        cause: e,
+                                    });
+                                }
+                            }
+                        }
                         // The provider's own trouble, as a type, here and not per attempt: a ladder of five
                         // attempts on one 429 is one fact, and an automation wakes once for it.
                         self.publish_trouble(&e, next.clone());

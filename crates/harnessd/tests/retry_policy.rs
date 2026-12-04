@@ -210,6 +210,8 @@ fn config(scratch: &std::path::Path, tag: &str, retries: u32) -> Config {
     let ws = scratch.join("ws");
     std::fs::create_dir_all(&ws).expect("the workspace");
     let mut cfg = Config::for_this_box(&ws);
+    // These scenarios are about the retries themselves: the long waits after them are off.
+    cfg.endpoint_waits = Vec::new();
     // Not this box's configuration: no web search, no permission file.
     cfg.web_search = None;
     cfg.permission = Vec::new();

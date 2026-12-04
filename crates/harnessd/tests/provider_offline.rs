@@ -198,6 +198,8 @@ fn config(scratch: &std::path::Path, tag: &str, budget: &str) -> Config {
     )
     .expect("the workspace's leticode.toml");
     let mut cfg = Config::for_this_box(&ws);
+    // These scenarios are about the retries themselves: the long waits after them are off.
+    cfg.endpoint_waits = Vec::new();
     cfg.web_search = None;
     cfg.permission = Vec::new();
     cfg.dialect = Dialect::Qwen;
