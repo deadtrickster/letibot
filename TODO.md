@@ -3840,6 +3840,18 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R416 - An allow-all session still asks, per call, to run the project's code
+
+**Status:** filed, 2026-12-04 (cc@dead #4006, session s-1796400942346339296, mode allow-all).
+
+**What happened.** The session runs `/build/tmp/cachetier/venv/bin/python -m pytest ...` (a venv outside the worktree). Every run raises a card: "asks every time: it runs code the agent wrote (...), and this host has no boundary" (`adjudicate.rs` `offer_for`, `runs_project_code_unconfined`). Every suite run blocks on the seat.
+
+**Rule.** allow-all is literal (operator 2026-11-18, 2026-11-23): nothing asks, no sandbox, children inherit. A card in allow-all is a bug, whatever the class. The always-ask list and the "runs code the agent wrote" rule apply to the other modes only.
+
+**Fix wanted.** Find where a call in an allow-all session still reaches the card and admit it before any ladder or always-ask rule. Check every ask source (bash, edits, network, always-ask list, runs-project-code, sudo/prompt) against allow-all.
+
+**Test.** An allow-all session running a venv python on the project's tests, an `rm -rf` on its target dir, and a command on the always-ask list raises no ask. The same calls in automode keep today's behaviour.
+
 ## R415 - One malformed tool call in history makes every later request a 500
 
 **Status:** filed, 2026-12-04 (mac1 seat #3997, rano session on darwin@lab2x1).
