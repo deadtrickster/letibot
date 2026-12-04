@@ -3807,6 +3807,12 @@ An always-ask permission (fanout, unclassified programs) that is answered after 
 
 **What to build.** (1) The daemon writes its log directory, or a start record with pid and argv, before anything else, and a panic or early `exit` writes its reason there. (2) The package's scope captures stderr to that file, so a crash before logging is set up is still recorded. (3) `leticode_start` reports the exit status and the last lines of that record when the daemon dies during start. Test: a daemon forced to exit in its first second leaves a record naming the cause, and the bridge's failure message quotes it.
 
+## R411 - The gate's "a running step's tail grows" test is flaky under load
+
+**Status:** filed, 2026-12-04 (lab2x1 Claude seat, seen in the R409 session's full harnessd lib run).
+
+`mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
+
 ## R383 - A VCS command drew as nine hand edits
 
 **Status:** built on `vcs-fold`, 2026-11-16. Severity: medium (misleading row).
