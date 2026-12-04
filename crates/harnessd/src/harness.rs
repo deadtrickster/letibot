@@ -377,6 +377,9 @@ pub struct Harness {
     /// target fingerprint. It is why the question is asked ONCE per target, and why their yes is
     /// not lost: it makes the turn that follows re-seat without asking again.
     prefix_warm_answer: Option<(String, wall::WarmAnswer)>,
+    /// The stale target a session that asks last had its cache probed for, so the probe runs
+    /// once per target and a warm answer leaves the card alone.
+    pub(crate) cold_probed: Option<String>,
     /// The standing notes' fingerprint as the model was last TOLD about them, not as the prompt
     /// carries them: a notes change is a tail row and never a re-seat, so the same change must not
     /// be said again on every turn before a compaction folds it into the prompt.

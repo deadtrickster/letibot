@@ -4321,6 +4321,7 @@ impl Harness {
             // actually goes through, so a `/models` switch needs no refresh here.
             prefix_cache: None,
             prefix_warm_answer: None,
+            cold_probed: None,
             notes_said: None,
             unsealed_fork: None,
             meter: Default::default(),

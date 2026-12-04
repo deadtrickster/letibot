@@ -1397,7 +1397,10 @@ impl Harness {
     /// own say-so — the operator is asked, and the restart sentence goes out alone. Every other
     /// turn re-seats exactly as it always did.
     pub(crate) fn auto_reseat_before_turn(&mut self, over_restart: bool) -> Option<AutoSeat> {
-        if self.cfg.on_stale() != crate::config::OnStale::Reseat
+        // A session that asks re-seats by itself only onto a cold cache of a server we run: the
+        // turn prefills the whole conversation anyway, and keeping the old prompt saves nothing.
+        let ask = self.cfg.on_stale() == crate::config::OnStale::Ask && self.cfg.own_server();
+        if (self.cfg.on_stale() != crate::config::OnStale::Reseat && !ask)
             || self.compacting
             || self.prompt_in_flight.load(Ordering::SeqCst)
             || self.store.is_none()
@@ -1405,6 +1408,9 @@ impl Harness {
             return None;
         }
         let next = self.reseat_candidate()?;
+        if ask && !prompt_moved(&self.prefix, &next) {
+            return None;
+        }
         if !prompt_moved(&self.prefix, &next) {
             return self
                 .notes_moved_before_turn(&next)
@@ -1433,27 +1439,40 @@ impl Harness {
         // that says what happened has to carry the same answer the decision used — including on the
         // path where the answer was "nothing holds it" and the re-seat went ahead anyway.
         let mut probe: Option<Probe> = None;
-        match self
-            .prefix_warm_answer
-            .as_ref()
-            .filter(|(target, _)| *target == want)
-            .map(|(_, answer)| *answer)
-        {
-            Some(WarmAnswer::Approved) => {
-                // Spent here: it is an answer about this target, and a prompt that moves again
-                // after this is a new question.
-                self.prefix_warm_answer = None;
+        if ask {
+            // Once per target: a warm or unknown reading leaves the card to the person.
+            if self.cold_probed.as_deref() == Some(want.as_str()) {
+                return None;
             }
-            Some(WarmAnswer::Kept) | Some(WarmAnswer::Asked) => return None,
-            None if over_restart => {
-                let read = self.probe_prefix_cache();
-                let held = self.held_warm_prompt(&want, &read);
-                probe = Some(read);
-                if held {
-                    return None;
+            self.cold_probed = Some(want.clone());
+            let read = self.probe_prefix_cache();
+            if !matches!(read.read.warmth, crate::prefix_cache::Warmth::Gone) {
+                return None;
+            }
+            probe = Some(read);
+        } else {
+            match self
+                .prefix_warm_answer
+                .as_ref()
+                .filter(|(target, _)| *target == want)
+                .map(|(_, answer)| *answer)
+            {
+                Some(WarmAnswer::Approved) => {
+                    // Spent here: it is an answer about this target, and a prompt that moves again
+                    // after this is a new question.
+                    self.prefix_warm_answer = None;
                 }
+                Some(WarmAnswer::Kept) | Some(WarmAnswer::Asked) => return None,
+                None if over_restart => {
+                    let read = self.probe_prefix_cache();
+                    let held = self.held_warm_prompt(&want, &read);
+                    probe = Some(read);
+                    if held {
+                        return None;
+                    }
+                }
+                None => {}
             }
-            None => {}
         }
         let was = self.prefix.clone();
         match self.reingest() {

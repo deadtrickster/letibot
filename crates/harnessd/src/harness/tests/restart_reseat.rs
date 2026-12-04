@@ -160,6 +160,12 @@ impl letibot_backend::MessagesBackend for Recorded {
 /// A session on `dir`'s store, opened with `system` as the base prompt when given, whose rounds
 /// are recorded in the box handed back with it.
 fn opened_recording(dir: &Scratch, id: &str, system: Option<&str>) -> (Harness, Sent) {
+    opened_as(dir, id, system, true)
+}
+
+/// [`opened_recording`] for a session a person answers (`unattended: false`): it asks on a stale
+/// prompt instead of re-seating by itself.
+fn opened_as(dir: &Scratch, id: &str, system: Option<&str>, unattended: bool) -> (Harness, Sent) {
     let mut cfg = Config::for_this_box(&dir.0);
     cfg.dialect = crate::Dialect::Qwen;
     cfg.store = Some(dir.store());
@@ -167,7 +173,7 @@ fn opened_recording(dir: &Scratch, id: &str, system: Option<&str>) -> (Harness, 
     cfg.vocab_gguf = None;
     at_always_ask(&mut cfg);
     // Unattended: this is the case the automatic re-seat exists for.
-    cfg.one_shot = true;
+    cfg.one_shot = unattended;
     if let Some(system) = system {
         cfg.system = system.into();
     }
@@ -745,4 +751,60 @@ fn a_provider_door_coalesces_without_asking() {
             .is_empty(),
         "a cache we cannot ask raises no question"
     );
+}
+
+/// A session that asks re-seats by itself when the server it runs has nothing cached: the restart
+/// turn prefills the whole conversation anyway, so the re-seat rides it instead of costing a
+/// second prefill after the card.
+#[test]
+fn an_asking_session_reseats_onto_a_cold_cache_with_the_restart() {
+    let dir = Scratch::new("restart-reseat-ask-cold");
+    let mut h = opened_as(&dir, ID, Some(OLD), false);
+    h.0.submit_operator("first").expect("the earlier turn runs");
+    drop(h);
+    leave_a_restart(&dir, ID);
+
+    let (mut h, sent) = opened_as(&dir, ID, None, false);
+    assert_eq!(h.cfg.on_stale(), crate::config::OnStale::Ask);
+    let door = StubDoor::new(Reading {
+        warmth: Warmth::Gone,
+        replica: Some("darwin-0".into()),
+    });
+    h.prefix_cache = Some(Arc::new(door.clone()));
+
+    h.restore_after_restart().expect("a restart is said");
+    h.wake().expect("the wake runs").expect("a turn ran");
+
+    let said = session_rows(&h);
+    assert_eq!(said.len(), 1, "one opening message: {said:#?}");
+    assert!(
+        said[0].contains("[reseat] "),
+        "the re-seat rides it: {}",
+        said[0]
+    );
+    assert_eq!(sent.rounds().len(), 1, "one prefill");
+}
+
+/// ...and keeps the old prompt, leaving the card to the person, when the cache is warm.
+#[test]
+fn an_asking_session_keeps_a_warm_prompt_for_the_card() {
+    let dir = Scratch::new("restart-reseat-ask-warm");
+    let mut h = opened_as(&dir, ID, Some(OLD), false);
+    h.0.submit_operator("first").expect("the earlier turn runs");
+    drop(h);
+    leave_a_restart(&dir, ID);
+
+    let (mut h, _sent) = opened_as(&dir, ID, None, false);
+    let door = StubDoor::new(held_in_vram());
+    h.prefix_cache = Some(Arc::new(door.clone()));
+
+    h.restore_after_restart().expect("a restart is said");
+    h.wake().expect("the wake runs").expect("a turn ran");
+
+    let said = session_rows(&h);
+    assert!(
+        said.iter().all(|r| !r.contains("[reseat] ")),
+        "no re-seat: {said:#?}"
+    );
+    assert!(warned(&h, "reseated").is_empty());
 }
