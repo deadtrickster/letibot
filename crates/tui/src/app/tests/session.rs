@@ -1624,6 +1624,7 @@ fn a_running_call_joined_from_a_snapshot_shows_no_epoch() {
         call_id: "c1".into(),
         name: "edit".into(),
         access: "write".into(),
+        holds: None,
     });
     let snap = hub.snapshot();
     let started = snap.turn.as_ref().unwrap().calls[0].started_ts;

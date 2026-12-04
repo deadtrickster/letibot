@@ -87,6 +87,7 @@ fn a_turn_with_a_cleared_wall() -> App {
                 call_id: (*id).into(),
                 name: (*name).into(),
                 access: Default::default(),
+                holds: None,
             },
         )));
     }

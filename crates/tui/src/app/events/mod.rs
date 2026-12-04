@@ -498,6 +498,7 @@ impl App {
                         ended_ms: 0,
                         note: None,
                         decision: None,
+                        holds: None,
                     })
                     .collect(),
                 progress: t.progress,

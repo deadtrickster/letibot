@@ -1261,6 +1261,7 @@ fn a_finished_call_is_finished_while_the_call_beside_it_still_runs() {
             call_id: "call_0".into(),
             name: "todo_write".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env(
@@ -1284,6 +1285,7 @@ fn a_finished_call_is_finished_while_the_call_beside_it_still_runs() {
             call_id: "call_1".into(),
             name: "task".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     let screen = a.screen(120, 40).join("\n");

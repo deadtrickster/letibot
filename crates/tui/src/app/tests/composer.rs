@@ -529,6 +529,7 @@ fn the_panes_and_the_promote_are_reachable_as_verbs() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     // The premise is the two questions apart: the turn's state name says the round is over while the

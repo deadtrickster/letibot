@@ -1457,6 +1457,7 @@ mod tests {
             call_id: "c1".into(),
             name: "read".into(),
             access: "read".into(),
+            holds: None,
         });
         log.append(tool_progress("c1", "…400 lines so far…"));
         let snap = fold(&log).snapshot(4, 0);

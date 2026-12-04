@@ -281,6 +281,7 @@ fn the_editor_head_attaches_prompts_streams_answers_and_interrupts() {
         call_id: "c1".into(),
         name: "read".into(),
         access: "read".into(),
+        holds: None,
     });
     daemon.hub.publish(SessionEvent::ToolFinished {
         turn_id: "t1".into(),

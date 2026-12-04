@@ -143,6 +143,7 @@ fn a_scrolled_viewport_holds_while_the_transcript_grows() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: "exec".into(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env(

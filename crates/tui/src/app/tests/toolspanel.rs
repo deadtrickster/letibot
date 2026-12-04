@@ -90,6 +90,7 @@ fn a_turn_with_two_calls_running() -> App {
                 call_id: (*id).into(),
                 name: (*name).into(),
                 access: Default::default(),
+                holds: None,
             },
         )));
     }

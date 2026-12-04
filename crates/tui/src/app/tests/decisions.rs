@@ -890,6 +890,7 @@ fn a_settled_card_keeps_the_decision_that_gated_it() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: "exec".into(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env(
@@ -994,6 +995,7 @@ fn results_out_of_order_keep_their_own_call_facts() {
         call_id: call.into(),
         name: "bash".into(),
         access: "exec".into(),
+        holds: None,
     };
     let finished = |call: &str| SessionEvent::ToolFinished {
         turn_id: "t1".into(),
@@ -1555,6 +1557,7 @@ fn the_guards_note_does_not_survive_the_tool_starting() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     let screen = a.screen(120, 30).join("\n");

@@ -276,6 +276,7 @@ pub fn one_of_each() -> Vec<SessionEvent> {
             call_id: "c1".into(),
             name: "read".into(),
             access: "read".into(),
+            holds: None,
         },
         tool_progress("c1", "half"),
         SessionEvent::ToolFinished {
@@ -443,6 +444,7 @@ pub fn recorded_session() -> Vec<SessionEvent> {
         call_id: "c1".into(),
         name: "read".into(),
         access: "read".into(),
+        holds: None,
     });
     out.push(tool_progress("c1", "40 of 276 lines"));
     // The assistant row that MADE the call, appended before the row that answers it - which is

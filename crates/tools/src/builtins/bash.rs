@@ -701,6 +701,27 @@ fn store_note(inv: Invocation, failed: bool, store: &std::path::Path) -> Invocat
 }
 
 impl Tool for Bash {
+    fn holds(&self, args: &Value) -> Option<crate::runtime::Holds> {
+        if args
+            .get("background")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            return None;
+        }
+        Some(
+            match deadline_for(
+                args.get("timeout_ms").and_then(|v| v.as_u64()),
+                false,
+                false,
+                self.foreground.auto_background,
+            ) {
+                Some(d) => crate::runtime::Holds::Stops(d),
+                None => crate::runtime::Holds::Background(self.foreground.threshold),
+            },
+        )
+    }
+
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             "bash",

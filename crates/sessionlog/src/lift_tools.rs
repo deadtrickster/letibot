@@ -14,10 +14,21 @@ pub fn from_tool_event(e: ToolEvent) -> SessionEvent {
             call_id,
             name,
             access,
+            holds,
         } => SessionEvent::ToolStarted {
             turn_id,
             call_id,
             name,
+            holds: holds.map(|h| match h {
+                letibot_tools::runtime::Holds::Background(d) => crate::event::CallHolds {
+                    after_ms: d.as_millis() as u64,
+                    then: "background".into(),
+                },
+                letibot_tools::runtime::Holds::Stops(d) => crate::event::CallHolds {
+                    after_ms: d.as_millis() as u64,
+                    then: "stop".into(),
+                },
+            }),
             // A string on the wire: the head protocol is versioned by content, and
             // an enum here would make adding an access class a protocol break.
             access: access.as_str().to_string(),
@@ -139,6 +150,7 @@ mod tests {
                 call_id: "c1".into(),
                 name: "read".into(),
                 access: Access::Read,
+                holds: None,
             },
             ToolEvent::Progress {
                 turn_id: "t1".into(),

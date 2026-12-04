@@ -603,6 +603,7 @@ fn a_live_thinking_lift_draws_the_running_call_under_the_thought() {
             call_id: "c9".into(),
             name: "read".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     let closed = frame(&mut a);

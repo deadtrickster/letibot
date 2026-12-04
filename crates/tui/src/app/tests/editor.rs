@@ -945,6 +945,7 @@ fn acceptance_session() -> String {
             call_id: "c1".into(),
             name: "edit".into(),
             access: "write".into(),
+            holds: None,
         },
         // The row that made the call, before the call's result - the daemon's order.
         testing::appended("s.2", "assistant"),

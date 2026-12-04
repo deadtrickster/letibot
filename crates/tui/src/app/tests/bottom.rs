@@ -380,6 +380,7 @@ fn started(turn: &str, id: &str, name: &str) -> SessionEvent {
         call_id: id.into(),
         name: name.into(),
         access: Default::default(),
+        holds: None,
     }
 }
 

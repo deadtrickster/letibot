@@ -32,6 +32,8 @@ pub(crate) struct CallRow {
     /// the card in the dim register - the approval is a fact about the call, not a
     /// stray note - and expanded to the brief the oracle saw and its reply.
     pub(crate) decision: Option<SettledDecision>,
+    /// How long the call may hold the turn and what happens then, from `ToolStarted`.
+    pub(crate) holds: Option<letibot_sessionlog::event::CallHolds>,
 }
 
 #[derive(Debug, Default)]

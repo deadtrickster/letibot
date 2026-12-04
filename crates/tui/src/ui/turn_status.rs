@@ -48,6 +48,7 @@ impl App {
         // A fold is the turn's work while it runs, and the progress after this row names it: the
         // phase words would say `Responding` beside `Compacting`.
         let folding = self.compacting.is_some() || self.compaction_pending.is_some();
+        let waiting_on = (!folding).then(|| self.blocking_call()).flatten();
         let mut line = match status
             .prefill
             .filter(|p| p.total > 0 && p.processed < p.total && !folding)
@@ -74,7 +75,10 @@ impl App {
                     Role::Success
                 },
             )]),
-            None => status.line(w),
+            None => match waiting_on {
+                Some(c) => self.call_wait_line(c, &status, w),
+                None => status.line(w),
+            },
         };
         // What this turn is holding, and a switch waiting for it to end - the two facts about
         // NOW that are neither the phase nor the progress. Joined into ONE faint span so a narrow
@@ -521,6 +525,57 @@ impl App {
     /// What the daemon is holding back from the model, in a few words (`held: 2 jobs · 1 room
     /// line`), or `None`. Results are held only so a running turn is not interrupted, and room
     /// lines until their quiet window passes, so it sits after the turn's own words.
+    /// The call this turn is blocked on: the newest that is running. `None` while the model
+    /// generates, or when no call runs.
+    pub(crate) fn blocking_call(&self) -> Option<&crate::app::CallRow> {
+        self.turn
+            .as_ref()?
+            .calls
+            .iter()
+            .rev()
+            .find(|c| matches!(c.state, letibot_sessionlog::view::CallState::Running))
+    }
+
+    /// The row while the turn waits on a call: what runs, when it stops holding the turn, and the
+    /// turn's own clock. The call's row above carries the command and its elapsed time.
+    fn call_wait_line(&self, c: &crate::app::CallRow, status: &TurnStatus, w: usize) -> Line {
+        let tone = if status.slow {
+            Role::Pending
+        } else {
+            Role::Success
+        };
+        let mut said = format!("Running {}", c.name);
+        let start = if c.started_at != 0 {
+            c.started_at
+        } else {
+            c.started_ms
+        };
+        if let Some(h) = c.holds.as_ref().filter(|_| start != 0) {
+            let ran = self.now_ms.saturating_sub(start);
+            let left = rano::agent::text::duration(h.after_ms.saturating_sub(ran));
+            said.push_str(&match h.then.as_str() {
+                "background" => format!(" · background in {left}"),
+                _ => format!(" · stops in {left}"),
+            });
+        }
+        if let Some(ms) = status.elapsed_ms {
+            said.push_str(&format!(" · turn {}", rano::agent::text::duration(ms)));
+        }
+        // The two ways out, since a call that runs looks the same as one that hangs: esc twice ends the
+        // turn and the command with it, ctrl-o moves the command to the background.
+        let mut ways = "esc esc stops it".to_string();
+        if c.holds.as_ref().is_some_and(|h| h.then == "background") || c.name == "bash" {
+            ways.push_str(" · ctrl-o backgrounds it");
+        }
+        let line = Line::new(vec![
+            Span::role(rano::agent::text::spinner(self.now_ms).to_string(), tone),
+            Span::raw(" "),
+            Span::role(said, tone),
+            Span::role(format!(" · {ways}"), Role::Faint),
+        ]);
+        rano::render::text::truncate_owned(line, w)
+    }
+
     pub(crate) fn held_label(&self) -> Option<String> {
         let (jobs, subagents, failed, room) = self.held?;
         let n = |k: u64, one: &str, many: &str| match k {
@@ -544,6 +599,10 @@ impl App {
             f if f == jobs + subagents => " (failed)".to_string(),
             f => format!(" ({f} failed)"),
         };
+        // While a call blocks the turn, what is held is said when the call returns.
+        if self.blocking_call().is_some() {
+            return Some(format!("after this call: {}{failed}", kinds.join(" · ")));
+        }
         Some(format!("held: {}{failed}", kinds.join(" · ")))
     }
 

@@ -553,6 +553,7 @@ mod tests {
                 call_id: call_id.into(),
                 name: name.into(),
                 access: Access::Read,
+                holds: None,
             });
             self.sink.emit(ToolEvent::Finished {
                 turn_id: "turn_1".into(),

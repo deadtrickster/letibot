@@ -15,6 +15,7 @@ fn start(a: &mut App, seq: u64, n: u64) {
             call_id: format!("c{n}"),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
 }
@@ -101,7 +102,10 @@ fn find(screen: &[String], needle: &str) -> (u16, u16) {
 fn cards(screen: &[String]) -> Vec<String> {
     screen
         .iter()
-        .filter(|l| l.contains("Ran (") || l.contains("Running "))
+        // The status row names a running call too (`⠋ Running bash · …`); a card is not that row.
+        .filter(|l| {
+            (l.contains("Ran (") || l.contains("Running ")) && !l.contains("esc esc stops it")
+        })
         .map(|l| l.trim().to_string())
         .collect()
 }

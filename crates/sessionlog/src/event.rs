@@ -1131,6 +1131,14 @@ pub struct TurnPark {
     pub retry_at_ms: Option<u64>,
 }
 
+/// What a foreground call does if it runs long, and when: `then` is `background` (the call moves
+/// to the background and the turn goes on) or `stop` (it is killed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallHolds {
+    pub after_ms: u64,
+    pub then: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // events are built once and matched by every head and sink; boxing payloads would touch them all
@@ -1246,6 +1254,10 @@ pub enum SessionEvent {
         name: String,
         /// `read | write | exec | network`, from the tool's schema.
         access: String,
+        /// How long the call may hold the turn, and what happens then. Absent for a tool with no
+        /// such rule, and on the wire, so an older head reads the event as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        holds: Option<CallHolds>,
     },
     /// Partial tool output, which a late head must never be replayed: see [`crate::scrub`].
     /// `note` is free text the tool wrote.

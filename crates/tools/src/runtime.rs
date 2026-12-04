@@ -626,6 +626,16 @@ impl InvokeCtx<'_> {
 }
 
 /// One tool.
+/// What a foreground call does if it runs long: a head counts down to it, because until then the
+/// turn waits on the call and nothing else says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// Moved to the background at this mark, and the turn goes on.
+    Background(std::time::Duration),
+    /// Killed at this deadline.
+    Stops(std::time::Duration),
+}
+
 pub trait Tool: Send + Sync {
     fn schema(&self) -> ToolSchema;
 
@@ -637,6 +647,12 @@ pub trait Tool: Send + Sync {
     /// What this call does, when a tool's verbs differ in kind. The schema's class is one
     /// value for the whole tool, so a tool that dispatches on an argument would get its most
     /// consequential verb's class for every verb. A tool may only narrow, never widen.
+    /// How long this call may hold the turn, and what happens then. `None` for a tool with no
+    /// such rule.
+    fn holds(&self, _args: &Value) -> Option<Holds> {
+        None
+    }
+
     fn access_for(&self, _args: &Value) -> Option<crate::schema::Access> {
         None
     }
@@ -2701,6 +2717,7 @@ impl ToolRuntime {
             call_id: call.id.clone(),
             name: schema.name.clone(),
             access: schema.access,
+            holds: self.registry.get(&call.name).and_then(|t| t.holds(&args)),
         });
 
         // A tree this call makes ITSELF is the session's own work, not a widening to ask about: a

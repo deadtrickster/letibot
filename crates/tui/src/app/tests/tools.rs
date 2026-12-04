@@ -59,6 +59,7 @@ fn a_running_tool_call_shows_how_long_it_has_been_running_and_what_it_last_said(
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env_at(
@@ -246,6 +247,7 @@ fn a_running_call_counts_up_while_the_daemon_says_nothing() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
 
@@ -279,7 +281,7 @@ fn a_running_call_counts_up_while_the_daemon_says_nothing() {
     // that is the whole of this defect: a row whose spinner turns while its
     // duration sits still reads as a stalled turn with a working clock beside it.
     assert!(
-        late.contains("Responding"),
+        late.contains("Running bash"),
         "the border's own spinner is the comparison: {late}"
     );
 
@@ -305,6 +307,7 @@ fn a_running_call_counts_up_while_the_daemon_says_nothing() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     assert_eq!(b.now_ms, 0, "the premise: nobody told this head the time");
@@ -462,6 +465,7 @@ fn a_running_tool_call_says_what_it_is_running_on() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     let screen = a.screen(120, 24).join("\n");
@@ -626,6 +630,7 @@ fn a_snapshot_that_carries_a_finished_call_is_seated_and_counts_as_nothing_execu
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         });
     }
 
@@ -1086,6 +1091,7 @@ fn a_restarted_head_still_draws_the_last_turns_edit_panels() {
         call_id: "c1".into(),
         name: "edit".into(),
         access: "write".into(),
+        holds: None,
     });
     hub.publish(SessionEvent::ToolFinished {
         turn_id: "t1".into(),
@@ -1446,6 +1452,7 @@ fn ctrl_o_promotes_a_running_command_even_after_the_turn_went_terminal() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     // Mid-call, with the turn still running: promote, as it always did.

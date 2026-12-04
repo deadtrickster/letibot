@@ -19,6 +19,8 @@ pub enum ToolEvent {
         /// The declared access class: the fact a head needs to show why a call did or did
         /// not stop for a decision, and it is known the moment the call starts.
         access: Access,
+        /// How long the call may hold the turn, and what happens then.
+        holds: Option<crate::runtime::Holds>,
     },
     /// Liveness, and it counts as such. Interactive: a late head is never replayed
     /// partial tool output.

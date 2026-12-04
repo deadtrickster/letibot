@@ -1190,6 +1190,7 @@ fn edit_row(edit: Option<letibot_sessionlog::event::ToolEdit>) -> CallRow {
         ended_ms: 2_000,
         note: None,
         decision: None,
+        holds: None,
     }
 }
 

@@ -43,6 +43,7 @@ fn a_result_without_its_body(bytes: u64) -> App {
             call_id: "c0".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env_at(
@@ -159,6 +160,7 @@ fn a_row_below_the_window_is_fetched_back_and_drawn_in_the_same_turn() {
             call_id: "c0".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env_at(

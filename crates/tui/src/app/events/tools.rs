@@ -37,11 +37,17 @@ impl App {
                         ended_ms: 0,
                         note: None,
                         decision: None,
+                        holds: None,
                     });
                 }
                 Disposition::Rendered
             }
-            SessionEvent::ToolStarted { call_id, name, .. } => {
+            SessionEvent::ToolStarted {
+                call_id,
+                name,
+                holds,
+                ..
+            } => {
                 if let Some(t) = self.turn.as_mut() {
                     match open_call(&mut t.calls, &call_id) {
                         Some(c) => {
@@ -58,6 +64,7 @@ impl App {
                             // about right now, so one collected while `Proposed` describes the decision
                             // and would read as the run's state for its whole length.
                             c.note = None;
+                            c.holds = holds;
                         }
                         None => t.calls.push(CallRow {
                             call_id,
@@ -73,6 +80,7 @@ impl App {
                             ended_ms: 0,
                             note: None,
                             decision: None,
+                            holds,
                         }),
                     }
                 }

@@ -1005,6 +1005,7 @@ mod tests {
                 call_id: call.into(),
                 name: name.into(),
                 access: crate::schema::Access::Read,
+                holds: None,
             },
             ToolEvent::Finished {
                 turn_id: turn.into(),

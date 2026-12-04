@@ -47,6 +47,7 @@ fn esc_twice_interrupts_a_turn_that_is_only_waiting_on_a_call() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     // The premise, and it is the whole bug: nothing is generating, and the model is working.
@@ -2469,4 +2470,52 @@ fn the_only_figure_the_status_row_carries_is_the_markup_being_written() {
     );
     // And no figure of the round's own rides beside it.
     assert!(!writing.contains(" tok"), "{writing}");
+}
+
+/// While the turn waits on a running call, the row names the call and counts down to when it
+/// stops holding the turn, instead of saying `Responding`.
+#[test]
+fn a_running_call_names_the_wait_and_counts_to_its_move() {
+    let started = |seq, ts, id: &str, began: u64| {
+        ServerFrame::Event(env_at(
+            seq,
+            ts,
+            SessionEvent::TurnStarted {
+                turn_id: id.into(),
+                model: "m".into(),
+                ledger_head: "0000".into(),
+                began_ms: Some(began),
+            },
+        ))
+    };
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(started(1, 1_000, "t1", 1_000));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::proposed_on("t1", "c1", "bash", "\"cargo install\""),
+    )));
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::ToolStarted {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            name: "bash".into(),
+            access: Default::default(),
+            holds: Some(letibot_sessionlog::event::CallHolds {
+                after_ms: 60_000,
+                then: "background".into(),
+            }),
+        },
+    )));
+    a.clock(25_000);
+    let line = a.turn_status(120);
+    assert!(line.contains("Running bash"), "{line:?}");
+    assert!(!line.contains("Responding"), "{line:?}");
+    assert!(line.contains("background in 36.0s"), "{line:?}");
+    assert!(line.contains("turn 24.0s"), "{line:?}");
+    assert!(
+        line.contains("esc esc stops it"),
+        "the way out is on the row: {line:?}"
+    );
 }

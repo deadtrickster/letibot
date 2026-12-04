@@ -973,6 +973,7 @@ fn the_conversation_rung_hides_no_warning_no_card_and_no_liveness() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: "exec".into(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env(
@@ -1027,7 +1028,7 @@ fn the_conversation_rung_hides_no_warning_no_card_and_no_liveness() {
     // Liveness: with the tool rows hidden the composer's border is the only thing saying a turn runs,
     // so it must still say so.
     assert!(
-        all.contains("Responding"),
+        all.contains("Responding") || all.contains("Running "),
         "the turn's own status line must survive the rung: {all}"
     );
 }
@@ -3928,6 +3929,7 @@ fn a_call_in_flight_is_counted_before_its_row_exists() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: "exec".into(),
+            holds: None,
         },
     )));
     a.visibility = Visibility::of(Profile::CONVERSATION);
@@ -4365,6 +4367,7 @@ fn only_the_newest_runs_marker_is_yellow_in_a_turn_of_many_rounds() {
                 call_id: call_id.into(),
                 name: "bash".into(),
                 access: "exec".into(),
+                holds: None,
             },
         )));
         a.apply(ServerFrame::Event(env(
@@ -4416,6 +4419,7 @@ fn only_the_newest_runs_marker_is_yellow_in_a_turn_of_many_rounds() {
             call_id: "c3".into(),
             name: "bash".into(),
             access: "exec".into(),
+            holds: None,
         },
     )));
     let live = a.live_work_now();
@@ -4518,6 +4522,7 @@ fn the_yellow_does_not_stay_on_a_run_the_work_has_left() {
                 call_id: format!("c{round}"),
                 name: "bash".into(),
                 access: Default::default(),
+                holds: None,
             },
         )));
         seq += 1;
@@ -4574,6 +4579,7 @@ fn the_yellow_does_not_stay_on_a_run_the_work_has_left() {
             call_id: "c3".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     assert!(
@@ -4862,6 +4868,7 @@ fn the_calls_count_goes_pending_and_nothing_else_in_the_marker_does() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env(12, testing::turn_finished("t1"))));
@@ -4943,6 +4950,7 @@ fn a_finished_call_keeps_its_number_and_loses_the_yellow() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
 
@@ -5032,6 +5040,7 @@ fn a_call_the_transcript_has_answered_is_not_drawn_executing() {
             call_id: "c1".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     // The control, so the assertions below are about the colour leaving and not about a marker
@@ -5175,6 +5184,7 @@ fn settling_call_is_drawn_in_every_frame(tail: bool) {
         call_id: "c1".into(),
         name: "edit".into(),
         access: Default::default(),
+        holds: None,
     })));
     let result_id = if tail { "s.901" } else { "s.1" };
 
@@ -5342,6 +5352,7 @@ fn a_reused_call_id_does_not_inherit_the_last_rounds_answer() {
             call_id: "call_0".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     a.apply(ServerFrame::Event(env(
@@ -5394,6 +5405,7 @@ fn a_reused_call_id_does_not_inherit_the_last_rounds_answer() {
             call_id: "call_0".into(),
             name: "bash".into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     let live = a.live_work_now();
@@ -6093,6 +6105,7 @@ fn the_yellow_arrives_when_the_call_starts_not_when_a_row_lands() {
             call_id: "c1".into(),
             name: "read".into(),
             access: "read".into(),
+            holds: None,
         },
     )));
     let screen = a.screen(120, 30).join("\n");

@@ -7196,6 +7196,7 @@ mod a_childs_state_is_read_from_the_right_facts {
             call_id: call.into(),
             name: "bash".into(),
             access: "exec".into(),
+            holds: None,
         });
     }
 

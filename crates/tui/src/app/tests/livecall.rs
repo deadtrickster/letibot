@@ -64,6 +64,7 @@ fn a_call_in_flight(name: &str) -> App {
             call_id: "c0".into(),
             name: name.into(),
             access: Default::default(),
+            holds: None,
         },
     )));
     a.invalidate_history();

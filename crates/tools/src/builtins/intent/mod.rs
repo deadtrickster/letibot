@@ -379,6 +379,7 @@ mod tests {
                 call_id: "c1".into(),
                 name: "write".into(),
                 access: Access::Write,
+                holds: None,
             },
         );
         crate::events::ToolEventSink::emit(
