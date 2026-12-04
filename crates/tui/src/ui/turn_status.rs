@@ -563,10 +563,11 @@ impl App {
         }
         // The two ways out, since a call that runs looks the same as one that hangs: esc twice ends the
         // turn and the command with it, ctrl-o moves the command to the background.
-        let mut ways = "esc esc stops it".to_string();
-        if c.holds.as_ref().is_some_and(|h| h.then == "background") || c.name == "bash" {
-            ways.push_str(" · ctrl-o backgrounds it");
-        }
+        let ways = if c.name == "bash" {
+            "esc stops the command · esc esc the turn · ctrl-o backgrounds it"
+        } else {
+            "esc esc stops the turn"
+        };
         let line = Line::new(vec![
             Span::role(rano::agent::text::spinner(self.now_ms).to_string(), tone),
             Span::raw(" "),

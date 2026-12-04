@@ -354,6 +354,9 @@ pub struct App {
     /// the daemon says it started and is drawn here as `running` until the line's rows land: they
     /// land at the settle, which for a long command is minutes after the echo said `queued`.
     pub(crate) operator_run: Option<OperatorRun>,
+    /// The model's call this head asked to stop with Esc, so a second press goes on to the turn's
+    /// own interrupt instead of asking again.
+    pub(crate) call_stop_asked: Option<String>,
     /// Set by Tab for the one `submit` it makes, so the prompt goes out on the queue lane.
     pub(crate) queue_lane: bool,
     /// The chips in the composer: the pictures and files the person pasted, each with the text
@@ -1578,6 +1581,7 @@ impl App {
             after_turn: Vec::new(),
             skill_echoes: Vec::new(),
             operator_run: None,
+            call_stop_asked: None,
             queue_lane: false,
             chips: Vec::new(),
             contexts: Vec::new(),

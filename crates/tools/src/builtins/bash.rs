@@ -1577,9 +1577,11 @@ fn operator_stop(
     host: &dyn ProcessHost,
     id: &crate::exec::JobId,
 ) -> Option<Stopped> {
+    // A head names the operator's run by its job, and the model's run by its call.
+    let call = format!("call:{}", ctx.call_id());
     ctx.backend
         .run_interrupt_requested()
-        .filter(|job| job == &id.0)?;
+        .filter(|job| job == &id.0 || *job == call)?;
     for pid in host.job_pids(id).unwrap_or_default() {
         // SAFETY: a pid read from this job's own cgroup a moment ago; the cgroup holds only the
         // run's processes, never this daemon or its ancestors. A pid this user cannot signal - a

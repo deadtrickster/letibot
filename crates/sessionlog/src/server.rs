@@ -1378,6 +1378,14 @@ pub fn serve_conn_on(
             // Esc at a head, on the operator's own `!` run. Off the queue like the two above: the
             // thread that would drain it is never the one holding the run, and the run's own thread
             // takes the request through the hub's channel. The daemon's answer is the run's rows.
+            // The model's own running command, named by its call: the run's wait loop takes it.
+            Ok(ClientFrame::InterruptShell { job }) if job.starts_with("call:") => {
+                seat.hub.request_run_interrupt(&job);
+                eprintln!(
+                    "  {} · {identity}: the command of {job} is being stopped",
+                    seat.hub.session_id()
+                );
+            }
             Ok(ClientFrame::InterruptShell { job }) => {
                 let session = seat.hub.session_id().to_string();
                 match registry.prompt(&session) {

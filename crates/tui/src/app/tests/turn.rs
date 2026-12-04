@@ -53,7 +53,14 @@ fn esc_twice_interrupts_a_turn_that_is_only_waiting_on_a_call() {
     // The premise, and it is the whole bug: nothing is generating, and the model is working.
     assert!(!a.turn_generating(), "the round is over");
     assert!(a.turn_busy(), "and the call is running");
-    assert_eq!(a.key(Key::Esc), None, "one press arms, it does not fire");
+    // One press stops the command, named by its call, and the turn goes on.
+    assert_eq!(
+        a.key(Key::Esc),
+        Some(Action::InterruptShell {
+            job: "call:c1".into()
+        }),
+        "one press stops the command"
+    );
     assert!(
         matches!(a.key(Key::Esc), Some(Action::Interrupt(_))),
         "esc esc reaches the daemon while a command runs"
@@ -2515,7 +2522,7 @@ fn a_running_call_names_the_wait_and_counts_to_its_move() {
     assert!(line.contains("background in 36.0s"), "{line:?}");
     assert!(line.contains("turn 24.0s"), "{line:?}");
     assert!(
-        line.contains("esc esc stops it"),
+        line.contains("esc stops the command"),
         "the way out is on the row: {line:?}"
     );
 }

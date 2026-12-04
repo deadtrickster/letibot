@@ -104,7 +104,7 @@ fn cards(screen: &[String]) -> Vec<String> {
         .iter()
         // The status row names a running call too (`⠋ Running bash · …`); a card is not that row.
         .filter(|l| {
-            (l.contains("Ran (") || l.contains("Running ")) && !l.contains("esc esc stops it")
+            (l.contains("Ran (") || l.contains("Running ")) && !l.contains("esc esc the turn")
         })
         .map(|l| l.trim().to_string())
         .collect()

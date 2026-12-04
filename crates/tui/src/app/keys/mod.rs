@@ -445,6 +445,13 @@ impl App {
         if matches!(k, Key::Esc) && self.operator_run.is_some() {
             return self.esc_on_operator_run();
         }
+        // Esc on the model's running command: that command stops and the turn goes on with what it
+        // printed. A second Esc is the turn's own interrupt, as before.
+        if matches!(k, Key::Esc)
+            && let Some(stop) = self.esc_on_model_call()
+        {
+            return Some(stop);
+        }
         // Esc on a held prompt, with nothing to close, no turn to stop and nothing typed, drops it: the
         // way out of a wait the daemon cannot shorten, a restore above all. Every closing arm above keeps
         // its press, and the words stay in the composer's history, so Up recalls them.

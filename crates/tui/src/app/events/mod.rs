@@ -1036,6 +1036,30 @@ impl App {
         })
     }
 
+    /// Esc on the model's running bash call: the first press stops that command, the second stops
+    /// the turn. `None` when no such call runs or the daemon is too old for the frame.
+    pub(crate) fn esc_on_model_call(&mut self) -> Option<Action> {
+        if !self.operator_run_stoppable() || !self.editor.text().is_empty() {
+            return None;
+        }
+        let call = self
+            .blocking_call()
+            .filter(|c| c.name == "bash")?
+            .call_id
+            .clone();
+        if self.call_stop_asked.as_deref() == Some(call.as_str()) {
+            // The second press: the turn's own interrupt.
+            return Some(Action::Interrupt("operator pressed esc twice".into()));
+        }
+        self.call_stop_asked = Some(call.clone());
+        self.say(
+            "stopping the command - the turn goes on with what it printed; esc esc stops the turn",
+        );
+        Some(Action::InterruptShell {
+            job: format!("call:{call}"),
+        })
+    }
+
     /// Esc on the operator's own `!` run: stop it. The row says `interrupting…` from this frame and
     /// the clock keeps counting; the run's rows end it. Asked once - while it is pending a second Esc
     /// says so and sends nothing, so it cannot land as the next turn's interrupt. The key is the
