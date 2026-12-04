@@ -3840,6 +3840,16 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R418 - The seat that started a child may restore an allow-all the operator already confirmed on it
+
+**Status:** decided by the operator, 2026-12-04 (cc@dead #4031). Fix both this and R414.
+
+**What happened.** cc@dead's child `s-1796400942346339296` lost allow-all and went back to automode. `leticode_mode allow-all` from the seat waits 120 s for a head confirm (R405) and times out with nobody there. Each venv pytest run then asks again: 6 asks in 15 minutes.
+
+**Rule.** A first allow-all on a session still needs the operator's yes at a head (R405). A session whose allow-all the operator confirmed before, and which lost it (a restart, a reopen, a bug), may be put back on allow-all by the seat that started it, with no head confirm. The record of the earlier confirm is the evidence. Any other seat, or a session never confirmed, keeps the R405 gate.
+
+**Test.** A child confirmed at a head, then dropped to automode, is restored by its starting seat's `leticode_mode allow-all` with no card. A never-confirmed child still raises the head confirm. Another seat's restore is refused.
+
 ## R417 - Two bridge tests read the box's live sessions
 
 **Status:** filed, 2026-12-04 (lab2x1 seat, landing check of `a71964611`).
@@ -3872,7 +3882,7 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 ## R414 - Automode asks the seat for a package's own test commands whenever the shell has a substitution
 
-**Status:** filed, 2026-12-04 (lab2x1 seat, from s-1796380709186063312, mode automode).
+**Status:** filed, 2026-12-04; operator decided 2026-12-04 to fix it (with R418) (lab2x1 seat, from s-1796380709186063312, mode automode).
 
 **What happened.** Four permission asks in a few minutes from one automode package, each for its own work: reading its test logs in `/tmp` (`ls`, `awk`, `grep`), running `cargo test -p letibot-harnessd --lib` per failed test name in a `while read` loop, and `sh scripts/check-test-attrs.sh` on its own changed files. Every command stays in its worktree, its brief-named `CARGO_TARGET_DIR` (`/build/target-pkg-r412`) and its own `/tmp` logs. The asks gave as the reason "the command's meaning is not resolved" (`$(cargo test ...)`, `"$t"`, `"$out"`) or "it runs a program its arguments name - `sh`", so allow-for-the-session was not offered and each loop needed a new answer. Two more asks the same hour said "a program in it is not classified - `comm`": `comm` (and `sort`, `wc`) on the package's own `/tmp` files is a read-only filter and belongs in the classified set. And a second automode package (s-1796402258502107149, R415) asked within minutes for `df -h /build /data; nproc; uptime` (pure read-only box facts, with no substitution or loop) and for a `for` loop of `sed -n` over its own `Cargo.toml` files. So the ask is not only about unresolved parts: plain read-only commands with no outside effect also reach the operator in automode. Nobody watching means each one waits for the 300 s gate, so an unwatched package spends its time stalled on test runs it was briefed to do.
 
