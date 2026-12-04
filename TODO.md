@@ -3689,6 +3689,8 @@ Test: a reviewer refuses a head; the branch moves before the verdict is applied;
 
 **More evidence, 2026-12-03 evening.** The flood did not stop on its own and survived an MCP reconnect of the seat. For about an hour the seat kept receiving one `leticode_list`, one `todos` and one `leticode_transcript` completion roughly every minute. The `leticode_transcript` calls name `s-1796297396282049700`, a session that closed hours earlier and that the bridge no longer holds, so each fails with "no session ... is held by this bridge". The seat issued none of them after the reconnect. So the source re-arms across a reconnect and keeps a stale session id. Find what stores that id.
 
+**Second seat (cc@dead, dm #3981, 2026-12-04).** cc@dead sees the same: dozens of failed `leticode_transcript` background tasks for the long-dead `s-1796297997859730220`, every few minutes, that it never called. So the source is not tied to one seat or one reconnect. Something in the plugin keeps a list of sessions to poll and does not drop a session when it ends.
+
 ## R401 - `letibot hosts add`: one step from a name to a working host
 
 **Status:** filed, 2026-12-03 (relayed by the Mac Claude seat as the operator's request, dm #3941; build waits on the operator's word).
