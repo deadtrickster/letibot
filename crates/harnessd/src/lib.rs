@@ -101,6 +101,9 @@ pub mod perimeter;
 pub mod plugins;
 pub mod policy_skills;
 pub mod pr_watch;
+// R412: the seam that answers whether a server still holds this conversation's prompt. Only the
+// restart's re-seat asks it; the answer decides whether a cold prefill is spent or kept.
+pub mod prefix_cache;
 pub mod profiles;
 pub mod progress;
 pub mod prompt;

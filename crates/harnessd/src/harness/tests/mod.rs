@@ -133,6 +133,7 @@ mod prune;
 mod questions;
 mod recall;
 mod restart_notice;
+mod restart_reseat;
 mod reviewer_guard;
 mod reviewer_mode;
 mod roles;

@@ -4317,6 +4317,10 @@ impl Harness {
             stale_told: None,
             monitor_told: Default::default(),
             auto_reseat_refused: None,
+            // R412: no door of its own — `prefix_door` reads the config and the provider the turn
+            // actually goes through, so a `/models` switch needs no refresh here.
+            prefix_cache: None,
+            prefix_warm_answer: None,
             notes_said: None,
             unsealed_fork: None,
             meter: Default::default(),

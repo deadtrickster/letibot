@@ -263,6 +263,17 @@ pub trait MessagesBackend: Send + Sync {
         false
     }
 
+    /// The body a round on this door WOULD post, built by the same function the real round calls —
+    /// not a copy of it. R412 puts these exact bytes to a server's prompt-cache probe
+    /// (`POST <base>/v1/cache/probe`), and a probe asked with a hand-made body is a question about
+    /// bytes nobody intends to send: the answer would be about a different prefix from the one the
+    /// router hashes and the cache holds. `None` is a door with no builder to ask — a backend whose
+    /// request we do not shape, or one whose cache is not ours to query — and the caller then says
+    /// "nobody can say" instead of guessing from a body it invented.
+    fn probe_body(&self, _req: &TurnRequest<'_>) -> Option<String> {
+        None
+    }
+
     /// One completion over the request, streaming deltas to `on_delta` as they
     /// arrive. `StreamFlow::Stop` from the callback closes the connection and
     /// the result is `Err(BackendError::Aborted)`.

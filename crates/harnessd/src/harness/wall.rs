@@ -381,6 +381,63 @@ pub fn reseated_for_the_model(summarise: bool, r: &ReseatReport) -> String {
     said
 }
 
+/// What [`Harness::auto_reseat_before_turn`] decided the front of a turn owes. Two kinds, because
+/// the fold is only for the re-seat: the standing-notes row is a `System` row and rides where it
+/// always rode.
+pub(crate) enum AutoSeat {
+    /// The `[reseat]` sentence. On a turn that opens with the daemon's restart sentence this is
+    /// folded INTO that sentence (R412) so one message carries both and the conversation is
+    /// prefilled once onto the new prompt; on any other turn it opens the turn as it always did.
+    Reseat(String),
+    /// A row that is not the re-seat, delivered as it has always been delivered. Boxed: a
+    /// `TranscriptItem` is a large enum and this arm sits beside a `String`, so an unboxed one makes
+    /// every `AutoSeat` the size of the biggest row a turn can carry.
+    Row(Box<TranscriptItem>),
+}
+
+/// R412: what the operator said when a re-seat was held back because the server still held the
+/// conversation's prompt warm. Kept by target fingerprint, so it is said once and their answer is
+/// not lost between the turn that asked and the turn that acts on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WarmAnswer {
+    /// Asked, and nobody decided — no head, no answer, or words that chose neither option. The
+    /// prompt is kept for now (it costs nothing while it is warm) and the question is not asked
+    /// again for this target.
+    Asked,
+    /// The operator's no: keep the prompt this conversation is on. It holds until the prompt moves
+    /// again, and the cache going cold does not overturn it.
+    Kept,
+    /// The operator's yes: re-seat. The next turn does it without putting the question again,
+    /// whatever the door says by then.
+    Approved,
+}
+
+/// The register code for what happened to a held-back re-seat, so a log reader can tell the three
+/// endings apart without reading the sentence.
+fn warn_code_of(answer: WarmAnswer) -> &'static str {
+    match answer {
+        WarmAnswer::Kept => "reseat_cache_kept",
+        WarmAnswer::Approved => "reseat_cache_approved",
+        WarmAnswer::Asked => "reseat_cache_unasked",
+    }
+}
+
+/// A prompt-cache reading and the door it came from, kept together: a verdict is only actionable
+/// with the place it was read at, and the door is what a reader checks a surprising answer against.
+struct Probe {
+    /// The door, in its own words — a server's address, or a provider API that cannot be asked.
+    door: String,
+    /// What it said, and which of its replicas said it.
+    read: crate::prefix_cache::Reading,
+}
+
+impl Probe {
+    /// The answer as one clause of a row: the verdict, the replica, the door.
+    fn said(&self) -> String {
+        format!("{} at {}", self.read.said(), self.door)
+    }
+}
+
 /// What a base's item is called in a sentence about where the room went: the call and the words it
 /// was asked in, the reply's first line, or the row's kind. Clipped, because a name in a warning is
 /// an index entry and not the body.
@@ -1328,12 +1385,18 @@ impl Harness {
 
     /// Before a turn of a session no person answers: when the prompt it speaks is stale by the
     /// same fingerprint the open's card reads, carry the conversation onto the current one. Returns
-    /// the model's `[reseat]` line for the turn to open with. A refusal is said once per target.
+    /// what the turn should open with. A refusal is said once per target.
     ///
     /// A change confined to the standing notes - which carry the skill pins - is NOT this: moving
     /// message 0 re-prefills the whole conversation, so the change is a tail row instead, and the
     /// section rides the next base rebuild that happens for another reason (`system_with_live_notes`).
-    pub(crate) fn auto_reseat_before_turn(&mut self) -> Option<TranscriptItem> {
+    ///
+    /// `over_restart` says this turn opens with the daemon's restart sentence. That is the one
+    /// moment R412 asks the cache about: the re-seat's cold prefill and the restart's own reprefill
+    /// are the same bytes, so a prompt the server still holds is not re-ingested on the daemon's
+    /// own say-so — the operator is asked, and the restart sentence goes out alone. Every other
+    /// turn re-seats exactly as it always did.
+    pub(crate) fn auto_reseat_before_turn(&mut self, over_restart: bool) -> Option<AutoSeat> {
         if self.cfg.on_stale() != crate::config::OnStale::Reseat
             || self.compacting
             || self.prompt_in_flight.load(Ordering::SeqCst)
@@ -1343,7 +1406,9 @@ impl Harness {
         }
         let next = self.reseat_candidate()?;
         if !prompt_moved(&self.prefix, &next) {
-            return self.notes_moved_before_turn(&next);
+            return self
+                .notes_moved_before_turn(&next)
+                .map(|row| AutoSeat::Row(Box::new(row)));
         }
         // Two fingerprints, because a skill pin or a note is frozen in message 0 too and the
         // card's own one strips them.
@@ -1360,19 +1425,52 @@ impl Harness {
         if want == have || self.auto_reseat_refused.as_deref() == Some(want.as_str()) {
             return None;
         }
+        // The operator's own answer about THIS target outranks the door: a yes means this turn
+        // re-seats whatever the cache says now, and a no — or a question nobody could be asked —
+        // means the warm prompt is kept and the question is not asked twice.
+        //
+        // The door is asked BEFORE anything is decided, and the reading is kept, because the row
+        // that says what happened has to carry the same answer the decision used — including on the
+        // path where the answer was "nothing holds it" and the re-seat went ahead anyway.
+        let mut probe: Option<Probe> = None;
+        match self
+            .prefix_warm_answer
+            .as_ref()
+            .filter(|(target, _)| *target == want)
+            .map(|(_, answer)| *answer)
+        {
+            Some(WarmAnswer::Approved) => {
+                // Spent here: it is an answer about this target, and a prompt that moves again
+                // after this is a new question.
+                self.prefix_warm_answer = None;
+            }
+            Some(WarmAnswer::Kept) | Some(WarmAnswer::Asked) => return None,
+            None if over_restart => {
+                let read = self.probe_prefix_cache();
+                let held = self.held_warm_prompt(&want, &read);
+                probe = Some(read);
+                if held {
+                    return None;
+                }
+            }
+            None => {}
+        }
         let was = self.prefix.clone();
         match self.reingest() {
             Ok(r) => {
                 let instructions = instructions_of(&was.system) != instructions_of(&next.system);
                 let notes = notes_fingerprint(&was) != notes_fingerprint(&next);
-                self.hub
-                    .warn("reseated", auto_reseated_line(instructions, notes, &r));
+                let mut line = auto_reseated_line(instructions, notes, &r);
+                // The verdict this re-seat was made on, and the replica that gave it. Without it a
+                // `Gone` that was wrong leaves no trace: the row says the prompt moved and nothing
+                // that a cache was asked about it, or where the answer came from.
+                if let Some(read) = &probe {
+                    line.push_str(&format!(" Prompt cache: {}.", read.said()));
+                }
+                self.hub.warn("reseated", line);
                 let text = reseated_for_the_model(false, &r);
                 self.trail.say(Speaker::Agent, &text, Some(Instant::now()));
-                Some(TranscriptItem::User {
-                    speaker: letibot_transcript::Speaker::Agent,
-                    parts: vec![UserPart::Text { text }],
-                })
+                Some(AutoSeat::Reseat(text))
             }
             Err(e) => {
                 self.auto_reseat_refused = Some(want);
@@ -1385,6 +1483,157 @@ impl Harness {
                 );
                 None
             }
+        }
+    }
+
+    /// The door this session's turns go through, which is the one the warmth question is put to.
+    /// Read now rather than remembered from the open: `/models` moves a conversation between the
+    /// daemon's own server, a self-hosted door and a metered API, and a cache question asked of
+    /// the wrong door is a wrong answer. `prefix_cache` overrides it — the seam a test sets, or a
+    /// caller with a probe of its own wires in.
+    fn prefix_door(&self) -> Arc<dyn crate::prefix_cache::PrefixCache> {
+        match &self.prefix_cache {
+            Some(door) => Arc::clone(door),
+            None => crate::prefix_cache::for_session(&self.cfg, self.provider.as_deref()),
+        }
+    }
+
+    /// The body this session's next round would post, from the backend that would post it: the SAME
+    /// builder the real round calls, with the arguments a round called from here would carry. It is
+    /// deliberately not assembled here — a probe asked with a body this file shaped would report the
+    /// cache of a prompt nobody sends, and the router's answer is about the bytes it is given.
+    /// `None` is a session whose next round is not a request we shape: no provider at all (the
+    /// daemon's own byte-token `/completion` server), or a door with no probe builder.
+    fn next_probe_body(&self) -> Option<String> {
+        let provider = self.provider.as_deref()?;
+        let req = letibot_backend::TurnRequest {
+            system: &self.prefix.system,
+            tools_json: &self.prefix.tools_json,
+            items: &self.session.items,
+            // The rows THIS turn opens with are not in it: the decision is made before they land.
+            // They ride at the end, so the prefix the router hashes and the cache holds is the one
+            // this body carries, and what they add is cold whichever way the decision goes.
+            tail: &[],
+            // A round from here is not a cheap wake, and the thinking flag is the engine's own: the
+            // two values `run_rounds` would pass at this moment, so the body is the next one's.
+            max_output_tokens: None,
+            thinking: self.engine.thinking,
+            json: false,
+        };
+        provider.probe_body(&req)
+    }
+
+    /// R412: the reading this turn's decision is made on. The body is built only if the door can use
+    /// one — a door we do not run says `Gone` without being handed the conversation, and serialising
+    /// a whole transcript to post it nowhere is a cost and not a free try.
+    fn probe_prefix_cache(&self) -> Probe {
+        let door = self.prefix_door();
+        Probe {
+            door: door.describe(),
+            read: door.probe(&mut || self.next_probe_body()),
+        }
+    }
+
+    /// R412. The prompt moved and this turn opens with the daemon's restart sentence, so the
+    /// re-seat is about to spend a cold prefill of the whole conversation — on top of the restart's
+    /// own reprefill of the very bytes it would replace. The door has already been asked; this is
+    /// what its answer does.
+    ///
+    /// `true` means: do NOT re-seat now. The restart sentence goes out alone, appended to the tail
+    /// of a prompt the server still holds, which is the cheap path; and the operator is asked
+    /// whether to re-seat at all. They decide, because the two sides are a prompt that stays stale
+    /// and a spend of the box's time, and neither is the daemon's to trade away for them. The
+    /// answer is kept by target, so the question is put once.
+    fn held_warm_prompt(&mut self, want: &str, probe: &Probe) -> bool {
+        use crate::prefix_cache::Warmth;
+        use letibot_tools::builtins::intent::Question;
+        const RESEAT: &str =
+            "re-seat onto the current prompt (a cold prefill of the whole conversation)";
+        const KEEP: &str = "keep the prompt it is on (the cache stays warm)";
+        let Warmth::Warm { .. } = probe.read.warmth else {
+            // Gone, or a door that cannot be asked: the re-seat goes ahead, which is what this
+            // session did before the seam existed, and the one case that is not worth a question.
+            return false;
+        };
+        // The reading as the row says it: the counts, the tier, the replica that answered and the
+        // door it answered from. A warm reading with no replica names the door alone.
+        let reading = probe.said();
+        let keep = |h: &mut Self, answer, detail: String| {
+            h.hub.warn(warn_code_of(answer), detail);
+            h.prefix_warm_answer = Some((want.to_string(), answer));
+            true
+        };
+        let asker = self
+            .question_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(asker) = asker else {
+            return keep(
+                self,
+                WarmAnswer::Asked,
+                format!(
+                    "the prompt moved while the daemon was down and the re-seat was held back \
+                     because {reading}, but this session has no head to ask: it keeps the prompt \
+                     it is on, and re-seats on its own once the cache is gone. `/reseat` now."
+                ),
+            );
+        };
+        let q = Question {
+            text: format!(
+                "The daemon restarted and this session's prompt is stale: this build would seat a \
+                 different one. {reading}, so re-seating now costs a cold prefill of the whole \
+                 conversation. Re-seat anyway?"
+            ),
+            options: vec![RESEAT.into(), KEEP.into()],
+            verbs: Vec::new(),
+            because: "the prompt moved while the daemon was down; the re-seat is otherwise \
+                      automatic, and this one is a spend of the box's time rather than a \
+                      correction"
+                .into(),
+            default: None,
+            timeout: None,
+        };
+        match asker.ask(&q) {
+            Ok((a, by)) => match a.option {
+                Some(0) => keep(
+                    self,
+                    WarmAnswer::Approved,
+                    format!(
+                        "{by} chose to re-seat even though {reading}; the next turn moves the \
+                         conversation onto the current prompt"
+                    ),
+                ),
+                Some(1) => keep(
+                    self,
+                    WarmAnswer::Kept,
+                    format!(
+                        "{by} chose to keep the prompt this conversation is on: {reading}, so it \
+                         stays there until the prompt moves again. `/reseat` to move it now."
+                    ),
+                ),
+                // Words instead of a choice, or a deliberate no-answer: neither is the yes a cold
+                // prefill needs, and reading them as one would be deciding for the person.
+                _ => keep(
+                    self,
+                    WarmAnswer::Asked,
+                    format!(
+                        "the re-seat was held back because {reading}; the question was answered \
+                         without choosing ({}) so nothing was decided and the prompt is kept. \
+                         `/reseat` to move it.",
+                        a.free.as_deref().unwrap_or("abstained")
+                    ),
+                ),
+            },
+            Err(e) => keep(
+                self,
+                WarmAnswer::Asked,
+                format!(
+                    "the re-seat was held back because {reading}, and the question about it was \
+                     not answered ({e:?}), so the prompt is kept and the re-seat is not retried. \
+                     `/reseat` to move it."
+                ),
+            ),
         }
     }
 

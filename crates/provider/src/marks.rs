@@ -258,6 +258,13 @@ impl MessagesBackend for Scoped {
         self.inner.thinking_off_reshapes_the_prompt()
     }
 
+    /// Forwarded, and it must be: the default is `None`, which the warmth probe reads as "nobody
+    /// could say", so a wrapper that did not forward it would silently turn every cache question
+    /// about a door that CAN answer into one that cannot.
+    fn probe_body(&self, req: &TurnRequest<'_>) -> Option<String> {
+        self.inner.probe_body(req)
+    }
+
     fn complete(
         &self,
         req: &TurnRequest<'_>,

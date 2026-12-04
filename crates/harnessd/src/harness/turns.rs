@@ -1885,8 +1885,22 @@ impl Harness {
         // Between turns, before the clock: the reseat forks the conversation the rows go into. The clock
         // then starts before the rows, since the append publishes and a waiting head should read `turn`.
         // Idempotent: a wall-continuation arrives with the clock running.
-        if let Some(said) = self.auto_reseat_before_turn() {
-            items.insert(0, said);
+        //
+        // R412: on the turn that opens with the daemon's own restart sentence, the re-seat's sentence
+        // joins that row as a second paragraph instead of opening a message of its own. Two rows are
+        // two messages to the model and to anyone reading the transcript; the restart's reprefill and
+        // the re-ingest's cold prefill were being spent on the same turn-opening bytes.
+        let opens_with_restart = items.iter().any(is_restart_notice);
+        match self.auto_reseat_before_turn(opens_with_restart) {
+            None => {}
+            // Not the re-seat: the standing-notes row rides where it always rode.
+            Some(super::wall::AutoSeat::Row(row)) => items.insert(0, *row),
+            Some(super::wall::AutoSeat::Reseat(text)) => {
+                match items.iter_mut().find(|row| is_restart_notice(row)) {
+                    Some(row) => append_as_a_paragraph(row, &text),
+                    None => items.insert(0, agent_said(&text)),
+                }
+            }
         }
         // What these rows deliver (`intents::Marks`): the words deliver the intents the door
         // named, and what was KEPT while nothing could hear it goes after them, marked as stored.
@@ -5398,6 +5412,46 @@ fn openai_context_numbers(body: &str) -> Option<ContextLengthRefusal> {
         requested: Some(requested),
         limit: Some(limit),
     })
+}
+
+/// R412: the row the daemon's restart sentence opens a turn with. Every sentence `restart.rs`
+/// builds stands on this header, and requiring it is what makes the fold safe to do by text: a row
+/// that carries it is the daemon talking about itself, which is the one message the re-seat's
+/// sentence belongs inside rather than beside.
+fn is_restart_notice(item: &TranscriptItem) -> bool {
+    matches!(item, TranscriptItem::User { speaker, parts }
+        if *speaker == letibot_transcript::Speaker::Agent
+            && parts.iter().any(|part| matches!(part,
+                UserPart::Text { text } if text.contains("[restart] The daemon restarted"))))
+}
+
+/// Fold a sentence into a row as a paragraph of its own, in the part that already holds words. A row
+/// with no text part gains one: the restart row always has one, and a message that must carry a
+/// sentence is not one that gets to lose it.
+fn append_as_a_paragraph(row: &mut TranscriptItem, text: &str) {
+    if let TranscriptItem::User { parts, .. } = row {
+        for part in parts.iter_mut() {
+            if let UserPart::Text { text: had } = part {
+                had.push_str("\n\n");
+                had.push_str(text);
+                return;
+            }
+        }
+        parts.push(UserPart::Text {
+            text: text.to_string(),
+        });
+    }
+}
+
+/// A row in this session's own voice: what the re-seat's sentence opens a turn with when there is no
+/// restart row to fold it into, which is every turn but the one after a restart.
+fn agent_said(text: &str) -> TranscriptItem {
+    TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Agent,
+        parts: vec![UserPart::Text {
+            text: text.to_string(),
+        }],
+    }
 }
 
 /// The digits immediately after `anchor`, skipping spaces - `is 1048576 tokens`,

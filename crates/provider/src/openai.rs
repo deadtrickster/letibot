@@ -612,6 +612,15 @@ impl MessagesBackend for OpenAiProvider {
         )
     }
 
+    /// The body [`Self::complete`] would post, from [`Self::body`] — the same builder, with the
+    /// arguments a first attempt uses. This is what R412's cache probe is asked with, and the whole
+    /// point is that it is not a reconstruction: `messages`, `tools`, the reasoning-effort kwargs
+    /// and the router's `prompt_cache_key` all decide which replica answers and how much of the
+    /// prompt it still holds, so a body that drifted would report a cache nobody is going to hit.
+    fn probe_body(&self, req: &TurnRequest<'_>) -> Option<String> {
+        self.body(req).ok().map(|v| v.to_string())
+    }
+
     fn complete(
         &self,
         req: &TurnRequest<'_>,
@@ -1735,6 +1744,91 @@ mod tests {
             MessagesBackend::progress_on_the_stream(&self_hosted),
             "and the daemon must not poll an endpoint for it"
         );
+    }
+
+    /// R412: the cache probe is asked with the request the NEXT round would post, built by the same
+    /// builder `complete` posts from — not a reconstruction of it. Which replica a router sends a
+    /// request to, and how much of its prompt that replica still holds, is decided by `messages`,
+    /// `tools` and the template kwargs; a body assembled separately would report the cache of a
+    /// prompt nobody sends, and the session would keep or drop a prompt on the strength of the wrong
+    /// bytes.
+    #[test]
+    fn the_probe_body_is_the_body_the_round_posts() {
+        use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+        let creds = Credentials {
+            key: "k".into(),
+            from: "test".into(),
+            prices: Default::default(),
+            url: None,
+        };
+        let items = vec![TranscriptItem::User {
+            speaker: Speaker::Operator,
+            parts: vec![UserPart::Text {
+                text: "what is the date?".into(),
+            }],
+        }];
+        let tools = vec![
+            r#"{"type":"function","function":{"name":"get_date","parameters":{"type":"object"}}}"#
+                .to_string(),
+        ];
+        let req = TurnRequest {
+            system: "the prompt this conversation is seated on",
+            tools_json: &tools,
+            items: &items,
+            tail: &[],
+            max_output_tokens: None,
+            thinking: Some(true),
+            json: false,
+        };
+        // The door the probe is asked at: one of ours, behind the router.
+        let door = OpenAiProvider::new(&crate::presets::DEEPSEEK, Some("deepseek-flash"), creds)
+            .with_self_hosted(true);
+        let probe = MessagesBackend::probe_body(&door, &req).expect("the probe body builds");
+        assert_eq!(
+            probe,
+            door.body(&req).expect("the body builds").to_string(),
+            "the probe is asked with the round's own bytes"
+        );
+        // The parts the answer depends on are in there, so the equality above is about a real
+        // request and not about two empty bodies agreeing with each other.
+        assert!(
+            probe.contains("the prompt this conversation is seated on"),
+            "the seated prompt is the one asked about: {probe}"
+        );
+        assert!(probe.contains("get_date"), "the tools ride it: {probe}");
+        assert!(
+            probe.contains("what is the date?"),
+            "the conversation rides it: {probe}"
+        );
+        // A door that cannot build a body says so rather than guessing: the caller reads `None` as
+        // "nobody could say", which is not an answer about the cache.
+        assert!(MessagesBackend::probe_body(&ResponsesLike, &req).is_none());
+    }
+
+    /// A backend that never overrides the default — which is what every non-chat-completions door
+    /// is today: no probe body, and no claim about a cache it did not ask about.
+    struct ResponsesLike;
+
+    impl MessagesBackend for ResponsesLike {
+        fn caps(&self) -> BackendCaps {
+            BackendCaps::METERED_API
+        }
+        fn name(&self) -> &str {
+            "responses-like"
+        }
+        fn model(&self) -> &str {
+            "not-called"
+        }
+        fn authority(&self) -> String {
+            "nowhere:0".into()
+        }
+        fn complete(
+            &self,
+            _req: &TurnRequest<'_>,
+            _on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+        ) -> Result<Completion, BackendError> {
+            unreachable!("the probe body is asked without a round")
+        }
     }
 
     /// `llama.cpp`'s `prompt_progress` chunk, verbatim in shape from its own unit test

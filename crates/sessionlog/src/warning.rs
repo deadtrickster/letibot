@@ -754,6 +754,16 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // the notice above has stopped being true. A head takes this as the signal to take its
     // reseat card down.
     ("prefix_current", Class::Routine, Action::Nothing),
+    // R412. The re-seat a restart would have run was held back because the server still held the
+    // conversation's prompt: the operator said keep it. Nothing is broken - the session runs on a
+    // prompt one build behind, deliberately, and `/reseat` moves it.
+    ("reseat_cache_kept", Class::Routine, Action::Nothing),
+    // The other half of the same question: they said re-seat anyway, and the next turn does it. Said
+    // so the spend is on the record as their choice and not the daemon's.
+    ("reseat_cache_approved", Class::Routine, Action::Nothing),
+    // And the third: warm, and nobody could be asked - no head, no answer, or words that chose
+    // neither. The prompt is kept (no yes is no) and the question is not put twice.
+    ("reseat_cache_unasked", Class::Routine, Action::Nothing),
     // A question nobody answered in time, and the model's own default taken: a fact for the
     // operator to review later. Nothing is broken, and the sentence names the choice so it can
     // be undone.
@@ -1957,16 +1967,16 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_115_routine_16_refused_and_127_failures() {
+    fn the_table_is_118_routine_16_refused_and_127_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 258, "the table's size");
-        // 115: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 115, "the limits are routine");
+        assert_eq!(TABLE.len(), 261, "the table's size");
+        // 118: housekeeping, a command's own answer, and a hiccup already being handled.
+        assert_eq!(count(Class::Routine), 118, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 127, and 115 + 16 + 127 is the 258 above: every row sits in exactly one register.
-        // `providers_file_refused` is the newest: a `providers.toml` that will not parse keeps the
-        // model list on the rows it had, and the person is the one who fixes the file.
+        // 127, and 118 + 16 + 127 is the 261 above: every row sits in exactly one register.
+        // The `reseat_cache_*` three are the newest: a restart's re-seat held back by a warm prefix
+        // cache is a decision the operator is asked about, and all three endings are housekeeping.
         assert_eq!(count(Class::Failure), 127);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);

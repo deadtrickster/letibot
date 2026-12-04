@@ -368,6 +368,15 @@ pub struct Harness {
     /// The prompt an automatic reseat last failed onto, by fingerprint: the same target is not
     /// tried again before every turn, only a prompt that moved since.
     auto_reseat_refused: Option<String>,
+    /// R412: the door this session puts the warmth question to when a re-seat is about to spend a
+    /// cold prefill. `None` is the door the session's own route implies
+    /// (`crate::prefix_cache::for_session`); `Some` is the seam — a test's door, or a caller with
+    /// a probe of its own wired in.
+    prefix_cache: Option<Arc<dyn crate::prefix_cache::PrefixCache>>,
+    /// R412: what the operator said about a stale prompt whose cache the door still held warm, by
+    /// target fingerprint. It is why the question is asked ONCE per target, and why their yes is
+    /// not lost: it makes the turn that follows re-seat without asking again.
+    prefix_warm_answer: Option<(String, wall::WarmAnswer)>,
     /// The standing notes' fingerprint as the model was last TOLD about them, not as the prompt
     /// carries them: a notes change is a tail row and never a re-seat, so the same change must not
     /// be said again on every turn before a compaction folds it into the prompt.

@@ -1,0 +1,560 @@
+//! R412: whether the endpoint a session's turns run through still holds its prompt warm.
+//!
+//! A re-seat moves message 0, and moving message 0 re-prefills the whole conversation. That cost is
+//! exactly what the automatic re-seat pays when a daemon comes back and finds the prompt moved
+//! while it was down — and it is only a cost when nothing holds the old prompt any more. A metered
+//! API's cache is not ours to ask about; a server the operator runs is, and it answers: [`Local`]
+//! puts the conversation's own request body to `POST /v1/cache/probe`, which reads the KV cache and
+//! touches nothing.
+//!
+//! **The body is the real one.** The probe is asked with exactly what the next round to that door
+//! would post — the same `/v1/chat/completions` JSON, built by the same function that builds the
+//! real request ([`letibot_backend::MessagesBackend::probe_body`]), not a hand-made copy of it. The
+//! server counts THOSE bytes and answers about the replica the router would send them to, so a body
+//! reconstructed here would report a cache nobody is going to hit.
+//!
+//! The rule the answer feeds: a warm prompt is NOT re-ingested on the daemon's own say-so. The
+//! restart sentence goes out alone and the operator is asked whether to re-seat, because they are
+//! the one who decides whether a stale prompt is worth more than a cold prefill. Gone — or a door
+//! that cannot be asked — and the re-seat runs as it always did, folded into the same sentence.
+//! The probe is not deployed yet, so 404 and timeout are the live path and both mean `Unknown`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The probe, and the door it is asked at. `POST`, because the question carries a request body.
+/// It is read-only on the server's side and asks nothing to be done.
+pub const PROBE_PATH: &str = "/v1/cache/probe";
+
+/// How patient the probe is. It is a question asked in the middle of a session's first turn after
+/// a restart, not a request that may hold that turn open: a door that does not answer this fast
+/// is a door that cannot be asked, and `Unknown` is an answer the session can act on.
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+const READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The share of the prompt the server must hold for KEEPING it to be the cheap path. Below it,
+/// most of the conversation prefills either way, so the tie goes to the re-seat — which is what
+/// the session did before this seam existed, and the answer that stops a prompt going stale for
+/// nothing.
+const WARM_SHARE_PER_MILLE: u64 = 750;
+
+/// What the door says about the prompt a conversation is sitting on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Warmth {
+    /// Nothing holds it: the cache went with whatever held it, so keeping the old prompt saves
+    /// nothing and the re-seat runs.
+    Gone,
+    /// The endpoint still holds this conversation's prompt: `held` of the `asked` tokens the server
+    /// counted in the body we sent, in `tier` — which is said to the operator with the question,
+    /// because "it is warm" means one thing about a full vram hit and another about a disk restore.
+    /// A re-seat is then a cold prefill bought for nothing, so the automatic one does not run.
+    Warm { held: u64, asked: u64, tier: String },
+    /// Nobody could say: no probe endpoint (404), a door that refused the question, a door that was
+    /// not there, a body the backend would not build. The action is the same as [`Warmth::Gone`] —
+    /// the session does what it did before this seam existed — but it is a different fact and it is
+    /// said as one. Kept apart so the difference is never assumed away, and a door that learns to
+    /// answer answers `Warm` here.
+    Unknown,
+}
+
+/// A door's answer: what it said about the prompt, and WHICH of its replicas said it. A door behind
+/// a router with prefix affinity answers about the replica the request would land on, so the row
+/// that records a verdict names it — and nothing branches on it, because there is no second request
+/// to route and a choice made here would be a guess about the router's next decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub warmth: Warmth,
+    pub replica: Option<String>,
+}
+
+impl Reading {
+    /// The one question the caller asks of it.
+    pub fn is_warm(&self) -> bool {
+        matches!(self.warmth, Warmth::Warm { .. })
+    }
+
+    /// The answer, in the words a row carries: the verdict and the replica that gave it. Said, not
+    /// branched on.
+    pub fn said(&self) -> String {
+        let verdict = match &self.warmth {
+            Warmth::Gone => "nothing holds the prompt".to_string(),
+            Warmth::Unknown => "the prompt cache could not be asked".to_string(),
+            Warmth::Warm { held, asked, tier } => {
+                format!("{held} of {asked} prompt tokens held in {tier}")
+            }
+        };
+        match &self.replica {
+            Some(r) if !r.is_empty() => format!("{verdict} (replica {r})"),
+            _ => verdict,
+        }
+    }
+}
+
+/// The one question a session puts before it spends a cold prefill on its own behalf.
+pub trait PrefixCache: Send + Sync {
+    /// Whether a round posting exactly the body `body` builds — the request the next round would
+    /// send, byte for byte — would find its prompt still held where this session's turns run.
+    ///
+    /// The body is asked for THROUGH a closure rather than handed in: building it means serialising
+    /// the whole conversation, and a door that cannot use it must not make the session pay for it.
+    /// A door that does not call `body` is saying it has no question to ask with those bytes.
+    fn probe(&self, body: &mut dyn FnMut() -> Option<String>) -> Reading;
+
+    /// The door, in the words an operator reads. The answer is only actionable with it.
+    fn describe(&self) -> String;
+}
+
+/// A door we neither run nor can query: a metered provider API. Its cache is its own; there is no
+/// endpoint we can put this question to, and nothing survives the connection for us to assume.
+pub struct Remote;
+
+impl PrefixCache for Remote {
+    /// Gone, and the body is never asked for: there is nowhere to post it, so serialising the
+    /// conversation would be a cost bought for a foregone conclusion.
+    fn probe(&self, _body: &mut dyn FnMut() -> Option<String>) -> Reading {
+        Reading {
+            warmth: Warmth::Gone,
+            replica: None,
+        }
+    }
+    fn describe(&self) -> String {
+        "a provider API, whose prompt cache is not ours to ask about".into()
+    }
+}
+
+/// A server the operator runs — this box's daemon server, or a `hosting = "self"` door, or a router
+/// in front of a fleet of them. It outlives the daemon that talks to it, so it CAN still hold the
+/// conversation, and it says whether it does.
+pub struct Local {
+    /// The door's `HOST:PORT`, as every other read of this server takes it (`/slots`,
+    /// `/metrics.json` — see `crate::harness::prefill_watch`).
+    pub endpoint: letibot_http::Endpoint,
+}
+
+impl Local {
+    pub fn new(endpoint: letibot_http::Endpoint) -> Local {
+        Local { endpoint }
+    }
+}
+
+impl PrefixCache for Local {
+    fn probe(&self, body: &mut dyn FnMut() -> Option<String>) -> Reading {
+        let Some(body) = body() else {
+            return unknown();
+        };
+        if body.is_empty() {
+            // Nothing to ask with — no backend that can build a request, or a body with no bytes in
+            // it. Not `Gone`: a question never put is not an answer about the cache, and `Unknown`
+            // is the one that keeps the session from claiming it looked.
+            return unknown();
+        }
+        let mut ep = self.endpoint.clone();
+        ep.connect_timeout = CONNECT_TIMEOUT;
+        ep.read_timeout = READ_TIMEOUT;
+        match letibot_http::post_json(&ep, PROBE_PATH, &body) {
+            Ok(b) => match b.read_to_string() {
+                Ok(text) => verdict(&text),
+                // It answered and the answer did not arrive: nothing was learned.
+                Err(_) => unknown(),
+            },
+            // A door with no probe endpoint (404), one that refused the question, or one that was
+            // not there at all. None of them is an answer about the cache, and the short timeout is
+            // what makes "was not there" cheap to find out. The probe is not deployed yet, so this
+            // is the path every session takes today.
+            Err(_) => unknown(),
+        }
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "the server at {} ({} probe)",
+            self.endpoint.authority(),
+            PROBE_PATH
+        )
+    }
+}
+
+/// A reading that says nobody was told.
+fn unknown() -> Reading {
+    Reading {
+        warmth: Warmth::Unknown,
+        replica: None,
+    }
+}
+
+/// The reading, decided from the reply alone so the verdict is testable without a server: warm when
+/// the best tier is not `"none"` and its tokens cover the prompt the server counted in the body we
+/// sent; gone when the tier is `"none"` or the tokens fall well short of it; unknown when the reply
+/// is not a reading at all — a body that is not JSON, or JSON without the `best` the spec names.
+/// The server counts the prompt, so `asked` comes from the reply and not from anything here.
+pub fn verdict(reply: &str) -> Reading {
+    match serde_json::from_str::<serde_json::Value>(reply) {
+        Ok(v) => verdict_of(&v),
+        Err(_) => unknown(),
+    }
+}
+
+/// [`verdict`] for a body already parsed.
+fn verdict_of(v: &serde_json::Value) -> Reading {
+    let replica = v
+        .get("replica")
+        .and_then(|r| r.as_str())
+        .map(|r| r.to_string())
+        .filter(|r| !r.is_empty());
+    // The prompt the server counted in the body it was given. Without it there is no denominator,
+    // and a share with no denominator is a guess.
+    let Some(asked) = v.get("prompt_tokens").and_then(|t| t.as_u64()) else {
+        return Reading {
+            warmth: Warmth::Unknown,
+            replica,
+        };
+    };
+    if asked == 0 {
+        return Reading {
+            warmth: Warmth::Unknown,
+            replica,
+        };
+    }
+    let Some(best) = v.get("best").filter(|b| b.is_object()) else {
+        return Reading {
+            warmth: Warmth::Unknown,
+            replica,
+        };
+    };
+    // The two fields the spec names, both required: a `best` that names no tier, or names one with
+    // no count, is not a reading — and the safe direction is `Unknown`, because the reply's silence
+    // must not be read as "nothing holds it" and re-seat the conversation for nothing.
+    let Some(tier) = best.get("tier").and_then(|t| t.as_str()) else {
+        return Reading {
+            warmth: Warmth::Unknown,
+            replica,
+        };
+    };
+    let tier = tier.to_string();
+    let Some(held) = best.get("tokens").and_then(|t| t.as_u64()) else {
+        return Reading {
+            warmth: Warmth::Unknown,
+            replica,
+        };
+    };
+    let warmth = if tier == "none" || held == 0 {
+        Warmth::Gone
+    } else if held.saturating_mul(1000) >= asked.saturating_mul(WARM_SHARE_PER_MILLE) {
+        // `held * 1000 >= asked * 750`, without a division that rounds a near-miss either way.
+        Warmth::Warm { held, asked, tier }
+    } else {
+        Warmth::Gone
+    };
+    Reading { warmth, replica }
+}
+
+/// The door a session's turns run through. One fact decides it — `Config::own_server`, hardware the
+/// operator runs — and the address comes from the backend that is actually wired up, so a session
+/// on a `hosting = "self"` door asks that door and not the daemon's own server.
+pub fn for_session(
+    cfg: &crate::config::Config,
+    provider: Option<&dyn letibot_backend::MessagesBackend>,
+) -> Arc<dyn PrefixCache> {
+    if !cfg.own_server() {
+        return Arc::new(Remote);
+    }
+    // `authority()` is the HOST:PORT the requests are actually posted to, read off the URL rather
+    // than from a field that could drift from it. A backend that names nothing parseable is asked
+    // at the daemon's own server, which is the door `own_server` means.
+    let endpoint = provider
+        .map(|p| p.authority())
+        .filter(|a| !a.trim().is_empty())
+        .and_then(|a| letibot_http::Endpoint::parse(&a).ok())
+        .unwrap_or_else(|| cfg.endpoint.clone());
+    Arc::new(Local::new(endpoint))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A door we do not run never holds a conversation: the re-seat goes ahead, which is what it
+    /// did before this seam existed — and it is not handed the conversation to ask with.
+    #[test]
+    fn a_provider_door_says_gone() {
+        let mut built = 0usize;
+        let mut body = || {
+            built += 1;
+            Some("{\"messages\":[]}".to_string())
+        };
+        assert_eq!(Remote.probe(&mut body).warmth, Warmth::Gone);
+        assert!(!Remote.probe(&mut body).is_warm());
+        assert_eq!(
+            built, 0,
+            "a door with nowhere to post does not make the session serialise the \
+            conversation for it"
+        );
+    }
+
+    /// The verdict, per tier, at the numbers the probe returns.
+    #[test]
+    fn a_tier_that_holds_the_prompt_is_warm_and_none_is_gone() {
+        for tier in ["vram", "ram", "disk", "peer"] {
+            assert_eq!(
+                verdict(&format!(
+                    r#"{{"prompt_tokens":100,"best":{{"tier":"{tier}","tokens":100,"est_restore_ms":0}}}}"#
+                )),
+                Reading {
+                    warmth: Warmth::Warm {
+                        held: 100,
+                        asked: 100,
+                        tier: tier.into()
+                    },
+                    replica: None,
+                },
+                "`{tier}` holding every token is warm"
+            );
+        }
+        assert_eq!(
+            verdict(
+                r#"{"prompt_tokens":100,"best":{"tier":"none","tokens":0,"est_restore_ms":0}}"#
+            )
+            .warmth,
+            Warmth::Gone,
+            "nothing holds it"
+        );
+        // A tier named but holding nothing is a cache miss, whatever it is called.
+        assert_eq!(
+            verdict(r#"{"prompt_tokens":100,"best":{"tier":"vram","tokens":0}}"#).warmth,
+            Warmth::Gone
+        );
+    }
+
+    /// Most of the prompt held is warm enough to be the cheap path; a fraction of it is not, and
+    /// the tie goes to the re-seat.
+    #[test]
+    fn a_partial_reading_is_warm_only_where_keeping_is_the_cheap_path() {
+        assert!(
+            verdict(r#"{"prompt_tokens":100,"best":{"tier":"ram","tokens":75}}"#).is_warm(),
+            "three quarters held is a warm prompt with a cold tail"
+        );
+        assert_eq!(
+            verdict(r#"{"prompt_tokens":100,"best":{"tier":"ram","tokens":74}}"#).warmth,
+            Warmth::Gone,
+            "well short of it is a cold prefill either way"
+        );
+        // A reading longer than the question cannot be a partial hit.
+        assert!(
+            verdict(r#"{"prompt_tokens":100,"best":{"tier":"vram","tokens":500}}"#).is_warm(),
+            "a door that holds more than was asked holds what was asked"
+        );
+    }
+
+    /// A body that is not the reading the spec names teaches nothing, and the seam says so rather
+    /// than guessing: a wrong `Warm` is the one answer that silently leaves a session on a stale
+    /// prompt, and a wrong `Gone` re-seats it for nothing.
+    #[test]
+    fn a_reply_that_is_not_a_reading_is_unknown() {
+        for body in [
+            "",
+            "not json",
+            "[]",
+            "{}",
+            r#"{"best":null}"#,
+            r#"{"tier":"vram"}"#,
+            // A tier and a count with no prompt counted: nothing to compare them against.
+            r#"{"best":{"tier":"vram","tokens":90}}"#,
+            r#"{"prompt_tokens":0,"best":{"tier":"vram","tokens":0}}"#,
+            // A `best` that names no tier, or names one and no count: not a reading, and the
+            // session must not read a door's silence as "nothing holds it".
+            r#"{"prompt_tokens":100,"best":{}}"#,
+            r#"{"prompt_tokens":100,"best":{"tier":"vram"}}"#,
+            r#"{"prompt_tokens":100,"best":{"tokens":100}}"#,
+        ] {
+            assert_eq!(verdict(body).warmth, Warmth::Unknown, "`{body}`");
+        }
+    }
+
+    /// Which replica answered is recorded with the verdict — a door behind a router answers about
+    /// the replica the request lands on, so a row that gives a verdict without naming it cannot be
+    /// read against the fleet. Every verdict carries it, including a gone one, and `said` prints
+    /// it. Nothing else reads it.
+    #[test]
+    fn the_replica_that_answered_is_recorded_with_the_verdict() {
+        let warm = verdict(
+            r#"{"prompt_tokens":100,"best":{"tier":"vram","tokens":100},"replica":"darwin-3"}"#,
+        );
+        assert!(warm.is_warm());
+        assert_eq!(warm.replica.as_deref(), Some("darwin-3"));
+        assert_eq!(
+            warm.said(),
+            "100 of 100 prompt tokens held in vram (replica darwin-3)"
+        );
+        let gone = verdict(
+            r#"{"prompt_tokens":100,"best":{"tier":"none","tokens":0},"replica":"darwin-1"}"#,
+        );
+        assert_eq!(gone.warmth, Warmth::Gone);
+        assert_eq!(gone.replica.as_deref(), Some("darwin-1"));
+        assert_eq!(gone.said(), "nothing holds the prompt (replica darwin-1)");
+        // A door that does not name one says so by not naming it, and the row reads clean.
+        let plain = verdict(r#"{"prompt_tokens":10,"best":{"tier":"vram","tokens":10}}"#);
+        assert_eq!(plain.replica, None);
+        assert_eq!(plain.said(), "10 of 10 prompt tokens held in vram");
+        // A door that could not be asked has no replica either; `said` still reads as a verdict.
+        assert_eq!(unknown().said(), "the prompt cache could not be asked");
+    }
+
+    /// The door is chosen from the one fact that decides it: hardware the operator runs holds a
+    /// cache that outlives the daemon and can be asked about; a metered API's is not ours.
+    #[test]
+    fn the_door_is_the_server_we_run_or_the_api_we_do_not() {
+        // The two doors' descriptions say which one answered, because the answer is only
+        // actionable with that.
+        assert!(Remote.describe().contains("provider API"));
+        assert!(
+            Local::new(letibot_http::Endpoint::new("127.0.0.1", 8080))
+                .describe()
+                .contains(PROBE_PATH)
+        );
+    }
+
+    /// A stub server that answers the probe with the next body, then 404 forever, recording the
+    /// requests it was asked for. It reads the whole request before answering, because the probe
+    /// carries a request body and a half-read body is a broken pipe on the caller's side.
+    fn serve(replies: Vec<(u16, String)>) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap().to_string();
+        let asked: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let record = asked.clone();
+        std::thread::spawn(move || {
+            let mut replies = replies.into_iter();
+            for c in l.incoming() {
+                let Ok(mut c) = c else { return };
+                use std::io::{Read, Write};
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                let mut content_length = 0usize;
+                // Read to the end of the headers, then the body they promise.
+                while let Ok(1) = c.read(&mut byte) {
+                    head.push(byte[0]);
+                    if head.ends_with(b"\r\n\r\n") {
+                        let text = String::from_utf8_lossy(&head).into_owned();
+                        content_length = text
+                            .lines()
+                            .find(|l| l.to_ascii_lowercase().starts_with("content-length:"))
+                            .and_then(|l| l.split(':').nth(1))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break;
+                    }
+                }
+                let mut body = vec![0u8; content_length];
+                let _ = c.read_exact(&mut body);
+                record
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(format!(
+                        "{} {}",
+                        String::from_utf8_lossy(&head).lines().next().unwrap_or(""),
+                        String::from_utf8_lossy(&body)
+                    ));
+                let (code, payload) = replies.next().unwrap_or((404, String::new()));
+                let reply = format!(
+                    "HTTP/1.1 {code} {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    if code == 200 { "OK" } else { "Not Found" },
+                    payload.len()
+                );
+                let _ = c.write_all(reply.as_bytes());
+            }
+        });
+        (at, asked)
+    }
+
+    fn local(at: &str) -> Local {
+        Local::new(letibot_http::Endpoint::parse(at).expect("the stub's address"))
+    }
+
+    /// The request body is posted UNCHANGED: the probe asks about the bytes the next round sends,
+    /// and a probe that reshaped or re-serialised them would be asking about a different prompt
+    /// than the one the router hashes.
+    const BODY: &str = r#"{"model":"darwin-1","messages":[{"role":"system","content":"you are"},{"role":"user","content":"hi"}],"tools":[{"type":"function"}],"chat_template_kwargs":{"reasoning_effort":"high","thinking":{"type":"auto"}},"prompt_cache_key":"s-1"}"#;
+
+    /// The door's own path, end to end: the question is the round's body verbatim, and each answer
+    /// the server can give becomes the matching verdict.
+    #[test]
+    fn the_probe_posts_the_real_request_body_and_reads_the_answer() {
+        let mut ask = || Some(BODY.to_string());
+        let (at, asked) = serve(vec![
+            (
+                200,
+                r#"{"prompt_tokens":40,"best":{"tier":"vram","tokens":40,"est_restore_ms":0},"replica":"r2"}"#
+                    .into(),
+            ),
+            (
+                200,
+                r#"{"prompt_tokens":40,"best":{"tier":"none","tokens":0,"est_restore_ms":0}}"#.into(),
+            ),
+            (
+                200,
+                r#"{"prompt_tokens":40,"best":{"tier":"disk","tokens":1,"est_restore_ms":900}}"#.into(),
+            ),
+            (404, String::new()),
+        ]);
+        let read = local(&at).probe(&mut ask);
+        assert!(read.is_warm(), "the vram hit: {:?}", read);
+        assert_eq!(read.replica.as_deref(), Some("r2"), "which one answered");
+        assert_eq!(local(&at).probe(&mut ask).warmth, Warmth::Gone, "the miss");
+        assert_eq!(
+            local(&at).probe(&mut ask).warmth,
+            Warmth::Gone,
+            "a token of forty is well short"
+        );
+        assert_eq!(
+            local(&at).probe(&mut ask).warmth,
+            Warmth::Unknown,
+            "a door with no probe endpoint teaches nothing, and 404 is not an error the session \
+             pays for"
+        );
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.len(), 4, "{asked:?}");
+        assert!(
+            asked[0].starts_with("POST /v1/cache/probe HTTP/1.1"),
+            "{}",
+            asked[0]
+        );
+        // Byte for byte the body that was handed in: same fields, same order, nothing added.
+        assert!(
+            asked[0].ends_with(BODY),
+            "the probe is asked with the round's own body:\n{}\n---\nasked: {}",
+            asked[0],
+            BODY
+        );
+    }
+
+    /// A door that is not there, and a door that answers nonsense, are both `Unknown` — and the
+    /// session does not wait for either. The bound is generous: the timeouts are 500ms and 2s.
+    #[test]
+    fn a_door_that_does_not_answer_is_unknown_and_costs_seconds_not_minutes() {
+        // Nothing is listening on this port: the bind gives one no stub took.
+        let at = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().to_string()
+        };
+        let began = std::time::Instant::now();
+        let mut ask = || Some(BODY.to_string());
+        assert_eq!(local(&at).probe(&mut ask).warmth, Warmth::Unknown);
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
+
+        // A 200 whose body is not a reading.
+        let (at, _) = serve(vec![(200, "<html>no</html>".into())]);
+        assert_eq!(local(&at).probe(&mut ask).warmth, Warmth::Unknown);
+        // Nothing to ask with is not an answer either: no request is put — neither a door with no
+        // body to build nor one whose body is empty bytes.
+        let (at, asked) = serve(vec![]);
+        assert_eq!(local(&at).probe(&mut || None).warmth, Warmth::Unknown);
+        assert_eq!(
+            local(&at).probe(&mut || Some(String::new())).warmth,
+            Warmth::Unknown
+        );
+        assert!(asked.lock().unwrap().is_empty(), "no body, no probe");
+    }
+}

@@ -318,10 +318,10 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
     h.cfg.system = format!("{}\nA rule read live.", h.cfg.system);
     let old = h.prefix.clone();
     assert!(
-        h.auto_reseat_before_turn().is_none(),
+        h.auto_reseat_before_turn(false).is_none(),
         "nothing to open with"
     );
-    assert!(h.auto_reseat_before_turn().is_none(), "and no retry");
+    assert!(h.auto_reseat_before_turn(false).is_none(), "and no retry");
     // The table is back, so a turn can be stored; the same target is still not retried.
     other
         .connection_of("stable_prefix")
