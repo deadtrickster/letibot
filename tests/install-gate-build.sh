@@ -211,6 +211,38 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
+# **The plugin rides the gate, and a stale one does not red it (TODO.md R413).** The step runs the
+# repository's own sync against the MAIN tree — the checkout the box's Claude Code marketplace is
+# registered against — so a landing that touched `claude-plugin/` reaches the box at the next gate
+# with nothing to remember. A box whose marketplace points elsewhere, or whose Claude Code cannot be
+# reached, is that box's condition and not the branch under review: the line is loud, the gate lands.
+mkdir -p "$main/claude-plugin"
+cat >"$main/scripts/claude-plugin-sync.sh" <<'SYNC'
+#!/bin/sh
+printf '%s\n' "$*" >"$STUB_SYNC_LOG"
+exit "${STUB_SYNC_RC:-0}"
+SYNC
+chmod 755 "$main/scripts/claude-plugin-sync.sh"
+touch "$build/release/harnessd"
+st=0
+out="$(cd "$gate" && STUB_SYNC_LOG="$T/sync.ok" CARGO_TARGET_DIR="$build" \
+  sh scripts/install-gate-build.sh 2>&1)" || st=$?
+if [ "$st" = 0 ] && grep -qF -- "--repo $main" "$T/sync.ok" 2>/dev/null; then
+  note "the gate syncs the plugin from the MAIN tree, not from its own worktree"
+else
+  fail "the gate syncs the plugin from the MAIN tree, not from its own worktree" \
+    "exit $st: the sync saw $(cat "$T/sync.ok" 2>&1): $out"
+fi
+st=0
+out="$(cd "$gate" && STUB_SYNC_LOG="$T/sync.stale" STUB_SYNC_RC=1 CARGO_TARGET_DIR="$build" \
+  sh scripts/install-gate-build.sh 2>&1)" || st=$?
+if [ "$st" = 0 ] && printf '%s' "$out" | grep -qF "is NOT $main's copy"; then
+  note "a stale plugin is named and the gate still lands — it is the box's condition, not the branch's"
+else
+  fail "a stale plugin is named and the gate still lands" "exit $st: $out"
+fi
+
+# ---------------------------------------------------------------------------------------
 [ "$fails" -eq 0 ] || {
   echo "$fails check(s) failed"
   exit 1

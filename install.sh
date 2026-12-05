@@ -1007,6 +1007,19 @@ main() {
     say "  $INSTALL_DIR/letibot-tui"
   fi
   say ""
+  # **From a checkout, this install moves the plugin too.** Claude Code keys its copy of a plugin
+  # by the manifest version and refuses to refresh a copy at the version it already holds, so a
+  # pane fix reached no box until someone ran the two `claude plugin` commands by hand (TODO.md
+  # R413). An install is where that step belongs. A downloaded archive carries no `claude-plugin/`,
+  # so there the printed line below is all there is to go on.
+  if [ "$have_bridge" = 1 ]; then
+    tree=$(local_checkout) || tree=""
+    if [ -n "$tree" ] && [ -d "$tree/claude-plugin" ] &&
+      [ -f "$tree/scripts/claude-plugin-sync.sh" ]; then
+      sh "$tree/scripts/claude-plugin-sync.sh" ||
+        die "the leticode plugin on this box is not this checkout's copy - see the lines above."
+    fi
+  fi
   # **The Claude Code plugin, which this script cannot install.** Claude Code installs its
   # own plugins, so the honest next step is its own command plus the flag the channel still
   # needs. Both lines are printed by `--help` too, and `tests/claude-plugin.sh` reads them

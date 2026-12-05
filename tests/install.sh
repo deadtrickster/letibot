@@ -538,6 +538,44 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
+# **From a checkout, an install moves the Claude Code plugin too (TODO.md R413).** Claude Code keys
+# its copy of a plugin by the manifest version and refuses to refresh the version it already holds,
+# so a pane fix landed in the repo reached no box until someone ran the `claude plugin` commands by
+# hand. The sync is a stub here: what is worth proving is that an install from a checkout runs it,
+# and that a box it leaves stale is an install that ENDS — not one that says a line and calls it
+# done, which is how R413 stayed silent for eleven days.
+checkout "$T/plugin"
+mkdir -p "$T/plugin/claude-plugin"
+cat >"$T/plugin/scripts/claude-plugin-sync.sh" <<'SYNC'
+#!/bin/sh
+# Records what it was asked for and answers with the code the case wrote, so both outcomes are
+# reachable with no Claude Code on the box.
+here=$(dirname "$0")
+printf '%s\n' "$*" >"$here/../sync.log"
+rc=0
+if [ -f "$here/../sync.rc" ]; then
+  rc=$(cat "$here/../sync.rc")
+fi
+exit "$rc"
+SYNC
+chmod 755 "$T/plugin/scripts/claude-plugin-sync.sh"
+out="$(install plug "$T/plugin/install.sh")"
+st=$?
+if [ "$st" -eq 0 ] && [ -f "$T/plugin/sync.log" ]; then
+  note "from a checkout, the install runs the plugin sync"
+else
+  fail "from a checkout, the install runs the plugin sync" "exit $st: $out"
+fi
+echo 1 >"$T/plugin/sync.rc"
+out="$(install plugbad "$T/plugin/install.sh")"
+st=$?
+if [ "$st" != 0 ] && printf '%s' "$out" | grep -q 'plugin on this box is not this'; then
+  note "and a box the sync left stale is an install that ends, naming it"
+else
+  fail "and a box the sync left stale is an install that ends, naming it" "exit $st: $out"
+fi
+
+# ---------------------------------------------------------------------------------------
 [ "$fails" -eq 0 ] || {
   echo "$fails check(s) failed"
   exit 1

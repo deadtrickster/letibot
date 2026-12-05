@@ -75,13 +75,14 @@ done
 [ -n "$(field "$MANIFEST" 'd.get("author", {}).get("name")')" ] && note "the manifest names an author" ||
   fail "the manifest names an author" "absent"
 
-# **The plugin's version is the workspace's.** A version here PINS the plugin until it changes, so
-# a number left behind is every user frozen on the first one they installed — the drift
-# `check-tag.sh` exists for, one file over.
+# **The plugin's version is the workspace's, plus a stamp of this content** (R413). A version here
+# PINS the copy Claude Code loads: at the version a box already holds it refuses to refresh it, so
+# the number alone could not carry a pane fix without a release. The base is still the workspace's
+# (the drift `check-tag.sh` exists for), and the `+<stamp>` part is checked against the files below.
 ws="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' "$ROOT/Cargo.toml" | head -1)"
 pv="$(field "$MANIFEST" 'd.get("version")')"
-[ -n "$ws" ] && [ "$pv" = "$ws" ] && note "the plugin version is the workspace's ($ws)" ||
-  fail "the plugin version is the workspace's" "plugin is '$pv', [workspace.package] is '$ws'"
+[ -n "$ws" ] && has "$pv" "$ws+" && note "the plugin version is based on the workspace's ($pv)" ||
+  fail "the plugin version is based on the workspace's" "plugin is '$pv', [workspace.package] is '$ws'"
 
 # **The command is the bridge, by bare name.** `letibot-mcp` is what `install.sh` puts in
 # `~/.local/bin`, so the manifest names it rather than a path only one box has.
@@ -255,6 +256,89 @@ has "$pane" "pollArmed" && note "the poll is armed once per plugin host, not onc
   fail "the poll is armed once per plugin host, not once per session.start" "no pollArmed guard in register.tsx"
 has "$pane" "unfollowed" && note "a transcript whose session ended is said, and dropped" ||
   fail "a transcript whose session ended is said, and dropped" "no unfollowed handling in register.tsx"
+
+# ---------------------------------------------------------------------------------------
+# **R413: the version is the cache key, so it has to carry the content.** Claude Code installs a
+# plugin into `cache/<marketplace>/<plugin>/<version>/` and, measured on 2.1.335, refuses to touch
+# a copy at the version it already holds — `install` says "already installed", `update` says
+# "nothing to update", and only a DIFFERENT version (even a lower one) makes it copy. So the version
+# carries a stamp of the plugin's own bytes, and `--check-version` is what makes a landing that
+# changed a pane and not the version fail instead of reaching nobody.
+SYNC="$ROOT/scripts/claude-plugin-sync.sh"
+[ -f "$SYNC" ] && note "scripts/claude-plugin-sync.sh is there" ||
+  fail "scripts/claude-plugin-sync.sh is there" "no $SYNC"
+
+said="$(sh "$SYNC" --repo "$ROOT" --check-version 2>&1)"
+st=$?
+[ "$st" -eq 0 ] && note "the manifest carries this content's stamp ($(field "$MANIFEST" 'd.get("version")'))" ||
+  fail "the manifest carries this content's stamp" "exit $st: $said"
+
+# **And it can fail.** A copy of the plugin with the stamp dropped from the version is the exact
+# tree a landing produces when nobody regenerates it, and the guard has to name it.
+T="$(mktemp -d "${TMPDIR:-/tmp}/claude-plugin-r413.XXXXXX")"
+trap 'rm -rf "$T"' EXIT
+cp "$ROOT/Cargo.toml" "$T/Cargo.toml"
+cp -R "$ROOT/.claude-plugin" "$T/.claude-plugin"
+cp -R "$PLUGIN" "$T/claude-plugin"
+sed -i.bak 's/"version": "[^"]*"/"version": "0.0.1"/' "$T/claude-plugin/.claude-plugin/plugin.json"
+rm -f "$T/claude-plugin/.claude-plugin/plugin.json.bak"
+said="$(sh "$SYNC" --repo "$T" --check-version 2>&1)"
+st=$?
+if [ "$st" -ne 0 ] && has "$said" "--write-version"; then
+  note "a manifest left behind the content is refused, and says how to fix it"
+else
+  fail "a manifest left behind the content is refused" "exit $st: $said"
+fi
+
+# ---------------------------------------------------------------------------------------
+# **The verify, against a fake `~/.claude`.** `--check` reads the record Claude Code writes and
+# hashes what that record points at, so the whole stale-cache case is provable without Claude Code
+# and without touching this box's plugin. The two cases are the two R413 said were silent: a copy
+# whose bytes differ at the version already installed, and a copy that matches.
+# install_record PATH -- a one-plugin installed_plugins.json pointing at PATH. The cache's PARENT
+# is made here; the version directory itself is the caller's to fill, or to leave absent for the
+# case where the plugin was never copied into it.
+install_record() {
+  mkdir -p "$T/home/.claude/plugins" "$(dirname "$1")"
+  printf '{"version":2,"plugins":{"leticode@leticode":[{"scope":"user","installPath":"%s","version":"0.7.2"}]}}\n' \
+    "$1" >"$T/home/.claude/plugins/installed_plugins.json"
+}
+CACHE="$T/home/.claude/plugins/cache/leticode/leticode/0.7.2"
+
+install_record "$CACHE"
+cp -R "$PLUGIN" "$CACHE"
+said="$(HOME="$T/home" sh "$SYNC" --repo "$ROOT" --check 2>&1)"
+st=$?
+[ "$st" -eq 0 ] && note "a cache that matches the repository passes" ||
+  fail "a cache that matches the repository passes" "exit $st: $said"
+
+# The stale one: R400's pane fix, absent from the copy the box loads.
+printf '\n// the copy on disk is the OLD one, before the pane fix\n' >>"$CACHE/hooks/register.tsx"
+said="$(HOME="$T/home" sh "$SYNC" --repo "$ROOT" --check 2>&1)"
+st=$?
+if [ "$st" -ne 0 ] && has "$said" "$CACHE"; then
+  note "a stale cache is refused, naming the path it loaded from"
+else
+  fail "a stale cache is refused, naming the path" "exit $st: $said"
+fi
+# The same, for a cache at a HIGHER version than the manifest — how lab2x1 sat on 0.7.3 for
+# eleven days. The version in the record does not make the copy right.
+printf '{"version":2,"plugins":{"leticode@leticode":[{"scope":"user","installPath":"%s","version":"9.9.9"}]}}\n' \
+  "$CACHE" >"$T/home/.claude/plugins/installed_plugins.json"
+said="$(HOME="$T/home" sh "$SYNC" --repo "$ROOT" --check 2>&1)"
+st=$?
+[ "$st" -ne 0 ] && note "  ...including one recorded at a higher version" ||
+  fail "  ...including one recorded at a higher version" "exit $st: $said"
+
+# A box where the plugin was never installed is not a stale box.
+rm -rf "$T/home/.claude/plugins/installed_plugins.json"
+said="$(HOME="$T/home" sh "$SYNC" --repo "$ROOT" --check 2>&1)"
+st=$?
+if [ "$st" -eq 0 ] && has "$said" "not installed"; then
+  note "a box with no installed plugin is said, not failed"
+else
+  fail "a box with no installed plugin is said, not failed" "exit $st: $said"
+fi
 
 # ---------------------------------------------------------------------------------------
 [ "$fails" -eq 0 ] || {

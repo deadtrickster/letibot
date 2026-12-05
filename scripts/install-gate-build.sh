@@ -247,6 +247,28 @@ echo "install-gate-build: built from $tree at $(git -C "$tree" rev-parse --short
 "$dest/harnessd" --version
 "$dest/letibot-tui" --version
 
+# **The Claude Code plugin: the delivery of the last landing, and a drift check.** Claude Code keys
+# a plugin copy by the manifest version and refuses to refresh the version it already holds, so a
+# landing that touched `claude-plugin/` reached no box until someone ran the `claude plugin`
+# commands by hand (TODO.md R413). `--repo` is the MAIN tree, not this worktree: the box's
+# marketplace is registered against the checkout, and installing from a gate worktree would put a
+# tree that is about to be thrown away behind that name. So this installs main's plugin — which,
+# once a landing has merged, IS the change that just landed; the box picks the last landing up at
+# the next gate, with nothing to remember.
+#
+# **It warns rather than reds the gate.** A box whose marketplace points at a different checkout,
+# or whose Claude Code cannot be reached, is that box's condition and not the branch under review —
+# and a merge gate that is red forever for it teaches people to ignore the gate. The script's own
+# lines name the stale path and the command that fixes it; `sh scripts/claude-plugin-sync.sh
+# --check` is what proves it afterwards, and `install.sh` (where the plugin IS this install's
+# business) does end on it.
+if [ -d "$main/claude-plugin" ] && [ -f "$main/scripts/claude-plugin-sync.sh" ]; then
+  sh "$main/scripts/claude-plugin-sync.sh" --repo "$main" || {
+    echo "install-gate-build: the plugin this box's Claude Code loads is NOT $main's copy." >&2
+    echo "install-gate-build:   the lines above name the path and the fix. The binaries installed." >&2
+  }
+fi
+
 echo "install-gate-build: installed$installed into $dest"
 echo "install-gate-build: the launcher (~/bin/letibot -> scripts/letibot) execs $dest/harnessd"
 echo "install-gate-build: and $dest/letibot-tui — a daemon ALREADY RUNNING keeps the old inode until"

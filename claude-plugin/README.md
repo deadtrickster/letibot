@@ -34,7 +34,40 @@ does the same against the working tree.
 
 `install.sh` puts `letibot-mcp` in `~/.local/bin` with the daemon and the head, so the server the
 plugin names is on `PATH` already; Claude Code must be started with that directory on its `PATH`
-for both the server and the waiter.
+for both the server and the waiter. `install.sh` then runs `scripts/claude-plugin-sync.sh` for you,
+which is the next section.
+
+## Getting a change onto a box
+
+**The version in `.claude-plugin/plugin.json` is the cache key, and a version a box already holds
+is never refreshed.** Claude Code copies the plugin into
+`~/.claude/plugins/cache/leticode/leticode/<version>/` and loads *that* folder. Measured on 2.1.335:
+at the version already installed, `claude plugin update` answers `nothing to update` and leaves the
+folder's bytes alone, and `claude plugin install` answers `it loads in place from <folder>`; only a
+**different** version copies the folder afresh, and `plugin list` follows the source folder while
+the record still points at the stale copy. So a landing that changed a pane or a monitor without a
+version bump reached nobody (R400's pane fix sat on lab2x1 for eleven days this way).
+
+The version is therefore the workspace's version **plus a stamp of this directory's content** —
+`0.7.2+<10 hex>`, as `scripts/claude-plugin-sync.sh` computes it, writes it, and does the sync:
+
+```sh
+sh scripts/claude-plugin-sync.sh --write-version   # on the branch, when you changed claude-plugin/
+sh scripts/claude-plugin-sync.sh                   # on a box, after an rsync of the checkout
+sh scripts/claude-plugin-sync.sh --check           # verify only: is the loaded copy this copy?
+```
+
+The stamp covers every file in `claude-plugin/` except the manifest, so a version bump never looks
+stale, and an edit to `hooks/register.tsx` or a monitor moves it. **`tests/claude-plugin.sh` is red
+when the manifest lags the content**, so forgetting `--write-version` is caught by the gate rather
+than discovered on a box.
+
+The sync asks Claude Code for the refresh (`marketplace update`, then `plugin update … -y`) and then
+**verifies what the record points at**: a stale path is named, with both stamps and the command that
+would have moved it. It never copies files into `~/.claude` itself. A box whose `leticode`
+marketplace is registered somewhere other than this checkout is refused by name, with the
+`marketplace remove` / `marketplace add` pair that fixes it; a box with no Claude Code is skipped,
+because there is nothing to be stale.
 
 ## The flag, until the channel is allowlisted
 
@@ -107,10 +140,12 @@ answered.
 ## Checking a change to this directory
 
 ```sh
-claude plugin validate ./claude-plugin     # the manifest, its paths, and the MCP entry
-sh tests/claude-plugin.sh                  # what can be checked without Claude Code
+sh scripts/claude-plugin-sync.sh --write-version   # stamp the content into the version
+claude plugin validate ./claude-plugin             # the manifest, its paths, and the MCP entry
+sh tests/claude-plugin.sh                          # what can be checked without Claude Code
 ```
 
 `tests/claude-plugin.sh` walks the two JSON files, the skills, `install.sh --help` and the
-README, and runs in `cargo test` beside the other shell suites
-(`crates/tools/tests/shell_suites.rs`).
+README, checks that the manifest carries this content's stamp, and runs in `cargo test` beside the
+other shell suites (`crates/tools/tests/shell_suites.rs`). A change here that does not run
+`--write-version` is red there.
