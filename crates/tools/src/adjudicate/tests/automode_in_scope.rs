@@ -150,6 +150,18 @@ fn a_read_of_the_host_or_an_unknown_program_still_asks() {
     assert!(automode("cat ~/.ssh/id_ed25519").is_err());
 }
 
+/// The key store spelled relative is placed in the worktree by layer A, so its own substitution
+/// must not carry it in as the session's work.
+#[test]
+fn the_key_store_is_never_the_sessions() {
+    for command in [
+        "cat .config/letibot/keys/anthropic.key $(date)",
+        "while read -r t; do cat .config/letibot/keys/$t; done < /tmp/a.txt",
+    ] {
+        assert!(automode(command).is_err(), "{command} reads the key store");
+    }
+}
+
 /// Item 4: running the project's own tests in its own scope, in a venv or out of one, is the
 /// session's work. The same command aimed at another tree is not.
 #[test]

@@ -231,6 +231,16 @@ pub fn admits(
     if !reading.flows.is_empty() {
         return Err("it moves a secret, which is never owned".into());
     }
+    // Layer A places a relative `.config/letibot/keys/x` in the worktree, so the key store is
+    // screened by its spelling, as the shadow does.
+    if req
+        .arguments
+        .get("command")
+        .and_then(|c| c.as_str())
+        .is_some_and(|c| c.contains(".config/letibot/keys"))
+    {
+        return Err("it names ~/.config/letibot/keys, which no session owns".into());
+    }
     // R414: the parts the grammar could not spell out widen the call only when they come from
     // outside it. A loop variable this command's own `read` binds, a name it assigns, or the output
     // of its own substitution is the session's own data: the stages say what runs and where it
