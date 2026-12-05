@@ -5501,6 +5501,38 @@ fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `SCHEMA_SQL` without `session.starter`: the schema a v64 store has, which is what a fixture
+/// that wants a store the column was never in needs. The cut runs from the comma that ends the
+/// definition BEFORE `starter` to the table's own `)` - the one column, because the newest is the
+/// last - and takes the index over it with it, since a partial index on a column the schema does
+/// not have is a CREATE that fails.
+///
+/// Not `ALTER TABLE session DROP COLUMN starter`, which is what every other walk-back in this file
+/// uses: sqlite refuses it on THIS table. Dropping the last column of a table is a textual rewrite
+/// of the stored `CREATE TABLE`, and for the last one sqlite takes the comma to remove as the
+/// nearest comma in the raw text before the column name WITHOUT skipping comments. In this schema
+/// every column definition is followed by a `--` comment that holds commas, so the comma it finds
+/// is inside `subagent_model`'s comment and the closing `)` is re-emitted inside that comment,
+/// where it never closes: `error in table session after drop column: incomplete input`. Only the
+/// newest column of a table meets this - a column in the middle has a following comma to bound the
+/// cut - and a real upgrade never drops one: the v65 arm is an `ADD COLUMN`, and a table sqlite
+/// appended the column to (``, starter TEXT`` on its own line after the comment) drops fine.
+fn schema_without_session_starter() -> String {
+    // Everything from the column before `starter` onwards: the comma that ends that column's
+    // definition, `starter` itself, its comment, and the table's own `)`.
+    let at = SCHEMA_SQL
+        .find("subagent_model")
+        .expect("`session` has a `subagent_model` column");
+    let rest = &SCHEMA_SQL[at..];
+    let comma = at + rest.find(',').expect("the comma that ends its definition");
+    let close = at + rest.find("\n);").expect("the end of the `session` table");
+    let cut = format!("{}{}", &SCHEMA_SQL[..comma], &SCHEMA_SQL[close..]);
+    // And the index over the column, spelled the same in `SCHEMA_SQL` as in the v65 arm.
+    let index = STARTER_INDEX_SQL.trim();
+    let mark = cut.find(index).expect("the index over the column");
+    format!("{}{}", &cut[..mark], &cut[mark + index.len()..])
+}
+
 /// A session's STARTER is the seat that opened it, written once and kept where every process can
 /// read it back: the bridge's hold on a session is this fact, not a map in the process that made
 /// it. A store walked back to before the column gives every row `None`, which is *nobody said* -
@@ -5547,9 +5579,31 @@ fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
             "a bridge that cannot say who it is holds nothing"
         );
     }
-    // And a store walked back to before the column: the migration adds it, and its rows say NULL.
+    // And a store whose schema predates the column: the migration adds it, and its rows say NULL.
+    // It starts from a store the column was never in rather than dropping it from the one above -
+    // see `schema_without_session_starter` for why the drop is refused on this table - and then
+    // takes the column back the way a real upgrade does, so the walk-back below is the same one
+    // every other fixture in this file does.
+    let prior = dir.join("pre-v65.db");
     {
-        let c = rusqlite::Connection::open(&path).unwrap();
+        let c = rusqlite::Connection::open(&prior).unwrap();
+        c.execute_batch(&schema_without_session_starter()).unwrap();
+        // A version row, not an UPDATE: tables and no version read as an interrupted creation and
+        // `Store::open` refuses the file rather than guess at it.
+        c.execute("INSERT INTO schema_version (version) VALUES (64)", [])
+            .unwrap();
+    }
+    {
+        // The upgrade arrives over a store that never had the column, and a row written into it
+        // before any seat said so is nobody's hold.
+        let s = Store::open(&prior).unwrap();
+        seeded(&s);
+        assert_eq!(s.session_starter("sess-1").unwrap(), None);
+        assert!(s.sessions_started_by(seat).unwrap().is_empty());
+        s.set_session_starter("sess-1", seat).unwrap();
+    }
+    {
+        let c = rusqlite::Connection::open(&prior).unwrap();
         // The index first: sqlite refuses to drop a column one of its indexes names.
         c.execute("DROP INDEX session_by_starter", []).unwrap();
         c.execute("ALTER TABLE session DROP COLUMN starter", [])
@@ -5557,7 +5611,7 @@ fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
         c.execute("UPDATE schema_version SET version = 64", [])
             .unwrap();
     }
-    let s = Store::open(&path).unwrap();
+    let s = Store::open(&prior).unwrap();
     assert_eq!(
         s.session_starter("sess-1").unwrap(),
         None,
