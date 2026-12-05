@@ -91,12 +91,13 @@ impl App {
         // NOW that are neither the phase nor the progress. Joined into ONE faint span so a narrow
         // row cuts the last word rather than losing a whole segment's separator.
         let spans = line.spans.len();
+        // The switch first: it is the one the reader is waiting on, and a narrow row cuts the end.
         let mut extra: Vec<String> = Vec::new();
-        if let Some(held) = self.held_label() {
-            extra.push(held);
-        }
         if let Some(pending) = self.pending_line().or_else(|| self.pending_fallback()) {
             extra.push(pending);
+        }
+        if let Some(held) = self.held_label() {
+            extra.push(held);
         }
         if !extra.is_empty() {
             line.spans.push(rano::render::Span::role(
@@ -168,8 +169,8 @@ impl App {
     pub(crate) fn pending_line(&self) -> Option<String> {
         let (target, when) = self.model_pending_when()?;
         let mut said = match when {
-            PendingWhen::TurnEnd => format!("switching to {target} when the current turn ends"),
-            PendingWhen::NextRound => format!("switching to {target} at the next round"),
+            PendingWhen::TurnEnd => format!("switching to {target} at turn end"),
+            PendingWhen::NextRound => format!("switching to {target} next round"),
             PendingWhen::Now => {
                 format!("switching to {target} now: the call in flight is cancelled")
             }

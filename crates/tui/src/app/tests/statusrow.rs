@@ -934,7 +934,7 @@ fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     const WIDE: usize = 150;
     const SAID: &str = "turns go to glm/glm-4.6 when this turn ends; this one finishes on \
                           deepseek/deepseek-chat";
-    const SHORT: &str = "switching to glm/glm-4.6 when the current turn ends";
+    const SHORT: &str = "switching to glm/glm-4.6 at turn end";
     let (mut a, _hub) = conversation(true);
     let seq = a.seq;
     a.apply(ServerFrame::Event(env(
@@ -1017,7 +1017,7 @@ fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     a.apply(row("next-round"));
     let one = a.screen(WIDE, H);
     assert!(
-        one[at].contains("at the next round")
+        one[at].contains("switching to glm/glm-4.6 next round")
             && one[at].matches("next round").count() == 1
             && one[at].contains("· abort now"),
         "promoted to a round, only `abort now` is on offer: {}",
