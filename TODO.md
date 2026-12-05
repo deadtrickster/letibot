@@ -3840,6 +3840,16 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R421 - A model switch cannot land while a turn hangs on a stalled provider
+
+**Status:** filed, 2026-12-05 (cc@dead #4052, session s-1796427121631244866). The operator kept darwin as the glm-limit fallback until 2026-12-10, so only this half is filed.
+
+**What happened.** `leticode_model deepseek` on a session whose turn was stalled on darwin timed out twice after 120 s ("worker still opening"). The switch waits for the running turn to end, and a turn stalled on a provider does not end, so the seat cannot move it off the stalled provider.
+
+**Fix wanted.** A model switch asked while the turn is stalled on its provider (the stall reading already on the status) interrupts the stalled round and re-runs it on the new model, instead of waiting for a turn end that is not coming. A switch while the turn is making progress keeps today's behaviour (lands at the next turn).
+
+**Test.** A turn stalled on a provider that never answers, then `leticode_model <other>`: the switch answers within a few seconds, the round re-runs on the new model and the turn completes.
+
 ## R420 - Three refusals trip the bash circuit breaker, and only a head can reopen it
 
 **Status:** filed, 2026-12-05 (cc@dead #4047, session s-1796400942346339296).
