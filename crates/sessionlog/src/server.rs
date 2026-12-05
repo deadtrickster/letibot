@@ -2552,12 +2552,18 @@ pub fn serve_conn_on(
                 client_request_id,
                 expected_seq,
                 name,
+                // Named apart: `seat` is the connection's own struct everywhere in this arm, and the
+                // frame's field is a string saying WHO is asking (R418).
+                seat: from_seat,
             }) => {
                 let f = seat.hub.submit(
                     &seat.head_id,
                     client_request_id,
                     expected_seq,
-                    CommandKind::ModeConfirm { name },
+                    CommandKind::ModeConfirm {
+                        name,
+                        seat: from_seat,
+                    },
                 );
                 writer.lock().unwrap().write(&f)?;
             }

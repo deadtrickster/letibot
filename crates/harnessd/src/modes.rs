@@ -244,6 +244,34 @@ impl ModeStore {
             .map_err(std::io::Error::other)
     }
 
+    /// Say that a PERSON confirmed `allow-all` for this session at `when`, beside its row. The
+    /// point's own `consented_at` is overwritten by the next move; this is not, which is the whole
+    /// reason it exists (R418).
+    pub fn confirm_session_allow_all(&self, session_id: &str, when: &str) -> std::io::Result<()> {
+        let Some(db) = &self.session_db else {
+            return Ok(());
+        };
+        Store::open(db)
+            .and_then(|st| st.confirm_session_allow_all(session_id, when))
+            .map_err(std::io::Error::other)?;
+        Ok(())
+    }
+
+    /// The last instant a person confirmed `allow-all` on this session, if one ever did — including
+    /// now, while the session stands somewhere narrower. This is the evidence a restore stands on
+    /// (R418), so it is read from the row and never from what the asking seat claims.
+    ///
+    /// A row that cannot be read answers `None`, which is the direction that keeps the gate up: a
+    /// store that predates the column, or a row that is not there, gets the head confirm.
+    pub fn session_allow_all_confirmed(&self, session_id: &str) -> Option<String> {
+        let db = self.session_db.as_ref()?;
+        Store::open(db)
+            .ok()?
+            .session_allow_all_confirmed(session_id)
+            .ok()
+            .flatten()
+    }
+
     /// One row, written; then the table read back.
     fn write(&mut self, root: &Path, mode: Mode, consent: Option<String>) -> std::io::Result<()> {
         let (name, consent) = stored_row(mode, consent.as_deref());
@@ -340,11 +368,28 @@ pub fn record(
 ) -> std::io::Result<()> {
     let consented_here = consented && mode.name == Mode::ALLOW_ALL.name;
     let when = consented_here.then(letibot_flowy::seat::rfc3339_now);
+    record_at(store, project, session_id, mode, when.as_deref())
+}
+
+/// `record` with the answer's instant GIVEN rather than now. `Some(when)` means *a person confirmed
+/// this `allow-all` at `when`*: it goes beside the point, and it is stamped in the column that a
+/// later narrowing does not clear. A restore passes the ORIGINAL instant, because what the record
+/// is quoting is the moment the word was given, not the moment a seat asked again (R418).
+pub fn record_at(
+    store: &std::sync::RwLock<ModeStore>,
+    project: Option<&Path>,
+    session_id: &str,
+    mode: Mode,
+    when: Option<&str>,
+) -> std::io::Result<()> {
     let mut st = store.write().unwrap_or_else(|e| e.into_inner());
-    st.set_session(session_id, mode, when.as_deref())?;
+    st.set_session(session_id, mode, when)?;
+    if let Some(when) = when {
+        st.confirm_session_allow_all(session_id, when)?;
+    }
     if let Some(workspace) = project {
         st.set(workspace, mode)?;
-        if let Some(when) = &when {
+        if let Some(when) = when {
             st.set_consent(workspace, when)?;
         }
     }
@@ -692,6 +737,70 @@ mod tests {
         s.set(Path::new("/tmp/x"), Mode::WRITES_ALLOWED).unwrap();
         let d = s.describe(Path::new("/tmp/x"));
         assert!(d.contains("will not survive"), "{d}");
+    }
+
+    /// R418: a person's answer is written TWICE - beside the point, where a resume reads it, and in
+    /// the column a later move cannot clear - and the restore of that point writes the ORIGINAL
+    /// instant, because a record saying "confirmed at the moment of the retry" records something that
+    /// never happened.
+    #[test]
+    fn a_confirmed_answer_outlives_the_move_that_drops_its_point() {
+        let d = db("record-at");
+        let store = std::sync::RwLock::new(ModeStore::load(&d.path()));
+
+        record(&store, None, "s-1", Mode::ALLOW_ALL, true).expect("the confirm is recorded");
+        let given = {
+            let g = store.read().unwrap();
+            let (m, when) = g.session("s-1").expect("the row reads");
+            assert_eq!(m.name, Mode::ALLOW_ALL.name);
+            let when = when.expect("the answer is written beside the point it opened");
+            assert_eq!(
+                g.session_allow_all_confirmed("s-1").as_deref(),
+                Some(when.as_str()),
+                "the same instant is stamped where a move cannot reach it"
+            );
+            when
+        };
+
+        // The point is dropped. Its own answer goes with it - that is the bug's root, and the reason
+        // the answer is kept a second time.
+        record(&store, None, "s-1", Mode::READ_ONLY, false).expect("the narrowing is recorded");
+        {
+            let g = store.read().unwrap();
+            assert_eq!(
+                g.session("s-1").expect("the row").1,
+                None,
+                "the point's own answer belongs to the point"
+            );
+            assert_eq!(
+                g.session_allow_all_confirmed("s-1").as_deref(),
+                Some(given.as_str()),
+                "the record that a person answered outlives the point it answered"
+            );
+        }
+
+        // The restore writes that ORIGINAL instant back beside the point, which is what a resume
+        // re-derives the consented point from (`harness/open.rs`).
+        record_at(&store, None, "s-1", Mode::ALLOW_ALL, Some(&given))
+            .expect("the point is put back on the strength of its own record");
+        {
+            let g = store.read().unwrap();
+            let (m, when) = g.session("s-1").expect("the row reads");
+            assert_eq!(m.name, Mode::ALLOW_ALL.name);
+            assert_eq!(
+                when.as_deref(),
+                Some(given.as_str()),
+                "the original instant"
+            );
+        }
+
+        // A move nobody confirmed stamps nothing: a point cannot gain an answer it was never given.
+        record(&store, None, "s-2", Mode::READ_ONLY, false).expect("a plain move");
+        assert_eq!(
+            store.read().unwrap().session_allow_all_confirmed("s-2"),
+            None,
+            "an answer nobody gave is not on record"
+        );
     }
 }
 

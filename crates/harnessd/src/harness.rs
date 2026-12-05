@@ -980,28 +980,60 @@ impl Harness {
         consented: bool,
     ) -> Result<String, String> {
         let mut said = self.move_and_record(mode, consented, false)?;
-        said.push_str(
-            ". Only this session: the project's standing point is unchanged, and `/mode` in a \
-             head is what records it",
-        );
+        said.push_str(Self::SESSION_ONLY_NOTE);
         Ok(said)
     }
 
-    /// The check, the move and the write, with the one thing the two doors above differ in: whether
-    /// the PROJECT's row is written as well as this session's.
+    /// The half a seat's `leticode_mode` says about SCOPE: one session moved, the checkout's
+    /// standing point untouched (R402). Kept as one line because the plain move and the restore of
+    /// R418 both owe the reader the same sentence, and two copies of it drift.
+    pub(crate) const SESSION_ONLY_NOTE: &'static str = ". Only this session: the project's standing \
+        point is unchanged, and `/mode` in a head is what records it";
+
+    /// `move_session_point` for a point this session had ALREADY been given: the seat that started
+    /// it is putting back an `allow-all` the operator confirmed on it earlier (R418). The one thing
+    /// that differs is the instant written beside it - the original confirm's, not now - because a
+    /// record that said "confirmed at the moment of the retry" would be a record of something that
+    /// never happened, and `harness/open.rs` re-derives the confirmed point from that row.
+    pub(crate) fn move_session_point_restored(
+        &mut self,
+        mode: letibot_tools::mode::Mode,
+        when: &str,
+    ) -> Result<String, String> {
+        let mut said = self.move_and_record_at(mode, true, Some(when), false)?;
+        said.push_str(Self::SESSION_ONLY_NOTE);
+        Ok(said)
+    }
+
+    /// The move and the write, with the answer's own instant when there is one.
     fn move_and_record(
         &mut self,
         mode: letibot_tools::mode::Mode,
         consented: bool,
         record_project: bool,
     ) -> Result<String, String> {
+        let when = (consented && mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name)
+            .then(letibot_flowy::seat::rfc3339_now);
+        self.move_and_record_at(mode, consented, when.as_deref(), record_project)
+    }
+
+    /// The check, the move and the write, with the two things the doors above differ in: whether the
+    /// PROJECT's row is written as well as this session's, and whether the answer beside the point
+    /// carries an instant of its own (`Some`) rather than this moment (`None` with `consented`).
+    fn move_and_record_at(
+        &mut self,
+        mode: letibot_tools::mode::Mode,
+        consented: bool,
+        when: Option<&str>,
+        record_project: bool,
+    ) -> Result<String, String> {
         let mut said = self.set_mode_consented(mode, consented)?;
-        if let Err(e) = crate::modes::record(
+        if let Err(e) = crate::modes::record_at(
             &self.mode_store,
             record_project.then_some(self.cfg.workspace.as_path()),
             &self.cfg.session_id,
             mode,
-            consented,
+            when,
         ) {
             self.warn(
                 "mode_unpersisted",
@@ -1237,15 +1269,63 @@ impl Harness {
         }
     }
 
+    /// The instant the operator confirmed `allow-all` on THIS session, when `from_seat` is the seat
+    /// that started it and the point asked for is `allow-all` (R418). Two facts, both read out of the
+    /// store and neither out of the claim: the session's row names this seat as its starter, and a
+    /// confirm is on record for THIS session - the durable stamp that outlives the point, or the
+    /// answer still standing beside the session's own row for a confirm given before that column
+    /// existed.
+    ///
+    /// A bridge lying about its seat gains nothing: the claim is only a key into the store's own
+    /// rows, and a wrong key answers `None`. So does a session never confirmed, a seat that did not
+    /// start it, a point that is not `allow-all`, and a head that is not a seat - which is the head
+    /// confirm, unchanged.
+    fn restored_allow_all(
+        &self,
+        mode: letibot_tools::mode::Mode,
+        from_seat: &str,
+    ) -> Option<String> {
+        if mode.name != letibot_tools::mode::Mode::ALLOW_ALL.name || from_seat.is_empty() {
+            return None;
+        }
+        let store = self.store()?;
+        let session = self.cfg.session_id.as_str();
+        let starter = store.session_starter(session).ok().flatten()?;
+        if starter != from_seat {
+            return None;
+        }
+        let stamped = self
+            .mode_store
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .session_allow_all_confirmed(session);
+        if stamped.is_some() {
+            return stamped;
+        }
+        // The answer beside the point itself, read from the RAW row rather than through
+        // `ModeStore::session`: `Mode::parse` drops a row naming the confirmation, and a session
+        // that lost its `allow-all` is exactly the row this question is about (R416).
+        store
+            .session_mode_at(session)
+            .ok()
+            .flatten()
+            .and_then(|(_, when, _)| when)
+    }
+
     /// A head ASKS for the point that needs a person: the confirmation is pushed to the session's other
     /// deciding heads, and the point moves only when one says yes. A point nobody has to approve is
     /// applied here; with no other head the caller gets the refusal naming `leticode --session`.
+    ///
+    /// `from_seat` is who is asking, in the seat's own spelling, empty for a head that is not a seat.
+    /// It is the key into one exception (R418): the seat that STARTED this session may put back an
+    /// `allow-all` the operator confirmed on it before. Nothing else about this door reads it.
     pub fn ask_mode_confirm(
         &mut self,
         name: &str,
         from_head: &str,
         from_identity: &str,
         client_request_id: &str,
+        from_seat: &str,
     ) -> Result<(), String> {
         let mode = letibot_tools::mode::Mode::parse(name)?;
         self.mode_past_parent(mode, true)?;
@@ -1292,6 +1372,57 @@ impl Harness {
                     },
                     applied: applied.0,
                     answer: "nobody".into(),
+                    said: applied.1,
+                });
+            return Ok(());
+        }
+        // R418: the seat that STARTED this session may put back an `allow-all` the operator
+        // confirmed on it before - the record of that answer is the evidence, and a seat that lost
+        // the point to a restart or a reopen was asking a person the same question every run.
+        if let Some(when) = self.restored_allow_all(mode, from_seat) {
+            let applied = match self.move_session_point_restored(mode, &when) {
+                Ok(said) => {
+                    self.warn_mode(
+                        "mode_restored",
+                        format!(
+                            "`{}` restored on this session by {from_identity}: the operator \
+                             confirmed it at {when}, and this is the seat that started the \
+                             session, so nobody was asked again",
+                            mode.name
+                        ),
+                    );
+                    (
+                        true,
+                        format!("{said}. restored: confirmed by the operator at {when}"),
+                    )
+                }
+                // A point the session cannot carry is not applied. The settle still says
+                // `restored` with `applied: false`, which is how a `yes` that could not be
+                // carried already settles: the word names the route, `applied` the outcome.
+                Err(why) => {
+                    self.warn_mode(
+                        "mode_unconfirmed",
+                        format!(
+                            "`{}` was asked for by {from_identity} and could not be restored on \
+                             the strength of the operator's earlier confirm: {why}",
+                            mode.name
+                        ),
+                    );
+                    (false, why)
+                }
+            };
+            self.hub
+                .push_frame(letibot_sessionlog::protocol::ServerFrame::ModeSettled {
+                    session_id: session,
+                    req_id,
+                    client_request_id: client_request_id.to_string(),
+                    name: if applied.0 {
+                        self.cfg.mode.name.to_string()
+                    } else {
+                        mode.name.to_string()
+                    },
+                    applied: applied.0,
+                    answer: "restored".into(),
                     said: applied.1,
                 });
             return Ok(());

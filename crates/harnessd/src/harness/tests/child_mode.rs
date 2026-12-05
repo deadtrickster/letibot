@@ -129,7 +129,7 @@ fn a_child_cannot_widen_past_its_parent_by_mode_or_by_the_bridge() {
 
     // `leticode_mode`, which the bridge sends as a confirmation request.
     let e = h
-        .ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1")
+        .ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "")
         .expect_err("the bridge's door is refused too");
     assert!(e.contains("wider than this session's parent"), "{e}");
     assert_eq!(h.config().mode, Mode::WRITES_ALLOWED);
@@ -174,7 +174,7 @@ fn child_cannot_move_human_to_model_decider() {
     assert!(e.contains("wider than this session's parent"), "{e}");
     assert!(h.set_mode(Mode::AUTO).is_err());
     assert!(
-        h.ask_mode_confirm("automode-edits", "head-bridge", "bridge", "r1")
+        h.ask_mode_confirm("automode-edits", "head-bridge", "bridge", "r1", "")
             .is_err(),
         "nor through the bridge's door"
     );
@@ -413,7 +413,7 @@ fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
     let ws = h.workspace().to_path_buf();
 
     // Narrowing: no card, no question, applied where it was asked.
-    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r1")
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r1", "")
         .expect("a narrowing is applied, not asked about");
     assert_eq!(h.config().mode, Mode::READ_ONLY, "the child moved");
     assert!(
@@ -446,7 +446,7 @@ fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
         },
         0,
     );
-    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2")
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2", "")
         .expect("the child may stand where its parent does");
     assert_eq!(
         h.config().mode,
@@ -480,7 +480,7 @@ fn ask_mode_confirm_persists_session_row() {
     let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
         .expect("the first session opens");
     let h = sessions.held("s-first").unwrap();
-    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r1")
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r1", "")
         .expect("a narrowing needs nobody's confirmation");
     assert_eq!(h.config().mode, Mode::READ_ONLY);
     assert_eq!(session_row(&path, "s-first"), Some(Mode::READ_ONLY.name));
@@ -509,7 +509,7 @@ fn a_taken_back_ask_is_refused_and_a_late_yes_settles_nothing() {
     *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
     let row_before = session_row(&path, "s-parent-sub-1");
     let head = deciding_head(&mut h);
-    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1")
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "")
         .expect("the child may stand where its parent does");
 
     h.withdraw_mode_confirm("r1", "head-bridge", "bridge")
@@ -555,7 +555,7 @@ fn only_the_asker_takes_its_own_ask_back_by_its_own_id() {
     let (mut h, parent, _path) = child_at(&dir, "s-parent-sub-1", Mode::WRITES_ALLOWED);
     *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
     let head = deciding_head(&mut h);
-    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1")
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "")
         .expect("asked");
     for (ask, by) in [("r1", head.head_id.as_str()), ("r2", "head-bridge")] {
         let refused = h
@@ -580,11 +580,11 @@ fn a_retry_after_a_take_back_asks_afresh_and_narrowing_still_asks_nobody() {
     let (mut h, parent, _path) = child_at(&dir, "s-parent-sub-1", Mode::WRITES_ALLOWED);
     *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
     let head = deciding_head(&mut h);
-    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1")
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "")
         .expect("asked");
     h.withdraw_mode_confirm("r1", "head-bridge", "bridge")
         .expect("taken back");
-    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2")
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2", "")
         .expect("asked again");
     assert_eq!(
         h.config().mode,
@@ -600,7 +600,7 @@ fn a_retry_after_a_take_back_asks_afresh_and_narrowing_still_asks_nobody() {
     assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
 
     // Narrowing is nobody's to confirm (R402), take-back or no take-back.
-    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r3")
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r3", "")
         .expect("a narrowing needs nobody's confirmation");
     assert_eq!(h.config().mode, Mode::READ_ONLY);
     assert!(
@@ -651,12 +651,12 @@ fn every_mode_door_writes_the_session_row() {
     );
 
     // The ask door, applied at once.
-    h.ask_mode_confirm("always-ask", "head-bridge", "bridge", "r3")
+    h.ask_mode_confirm("always-ask", "head-bridge", "bridge", "r3", "")
         .unwrap();
     assert_eq!(session_row(&path, "s-first"), Some(Mode::ALWAYS_ASK.name));
 
     // The ask door with a person's yes, from a head that was asked.
-    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r4")
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r4", "")
         .expect("another head may decide");
     h.answer_mode_confirm("head-bridge:r4", true, &tui.head_id, "dead")
         .expect("the person says yes");
@@ -685,7 +685,7 @@ fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
         .expect("the daemon holds the session it opened first");
 
     // Narrowing: the one move that asks nobody, and the one the report asked for.
-    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r-narrow")
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r-narrow", "")
         .expect("a narrowing is applied, not refused");
     assert_eq!(h.config().mode, Mode::READ_ONLY, "this session moved");
     let rows = crate::modes::ModeStore::load(&path);
@@ -710,7 +710,7 @@ fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
         },
         0,
     );
-    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-widen")
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-widen", "")
         .expect("a widening is asked for, not refused");
     assert_eq!(
         h.config().mode,
@@ -972,6 +972,263 @@ fn a_switched_tree_survives_a_restart() {
         None,
         "with no row of its own"
     );
+}
+
+/// Say which seat started a session, the way `Bridge::record_starter` does when it opens one. The
+/// row is the open's; the starter is the seat's claim about whose session it is, and R418 keys on
+/// exactly this column - which is why these tests write it rather than reaching past the store.
+fn started(path: &std::path::Path, id: &str, seat: &str) {
+    let store = letibot_tokencore::Store::open(path).expect("the store opens");
+    store
+        .set_session_starter(id, seat)
+        .expect("the row the session's open wrote takes a starter");
+}
+
+/// R418. The seat that STARTED a session may put back an `allow-all` the operator confirmed on it:
+/// the record of that answer is the evidence. The first `allow-all` still goes to a head, the
+/// restore writes the ORIGINAL instant rather than this moment, and no question is left open behind
+/// it - which is the report: six venv runs, six asks, every one of them a question already answered.
+#[test]
+fn the_seat_that_started_a_session_puts_back_a_confirmed_allow_all_with_no_card() {
+    let dir = Scratch::new("mode-restore-own-seat");
+    let (parts, cfg, registry, path) = daemon_at(&dir, Mode::ALWAYS_ASK);
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
+        .expect("a root session opens, which is what writes its row");
+    let seat = "lab2x1/cc-r418";
+    started(&path, "s-first", seat);
+    let h = sessions
+        .held("s-first")
+        .expect("the daemon holds the session it opened first");
+    let head = deciding_head(h);
+
+    // The FIRST `allow-all` still asks a person, whoever is asking: a seat's own word about whose
+    // session it started is not an answer to whether this box may run without a gate.
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-first", seat)
+        .expect("the ask goes out to the session's heads");
+    assert_eq!(
+        h.config().mode,
+        Mode::ALWAYS_ASK,
+        "a first `allow-all` moved the point before anybody answered it"
+    );
+    assert!(
+        warnings(&h.hub, "mode_restored").is_empty(),
+        "nothing had been confirmed on this session, so there was nothing to restore"
+    );
+    h.answer_mode_confirm("head-bridge:r-first", true, &head.head_id, "dead")
+        .expect("the operator says yes in a head");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+    let confirmed = crate::modes::ModeStore::load(&path)
+        .session("s-first")
+        .expect("the session's own row")
+        .1
+        .expect("the answer is written beside the point it opened");
+
+    // Then the point is lost - a reopen, a narrowing, the bug the report is about. The drop takes
+    // the point's own answer with it, which is exactly why the confirm is kept where a move cannot
+    // reach it.
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r-drop", seat)
+        .expect("a narrowing asks nobody");
+    let rows = crate::modes::ModeStore::load(&path);
+    assert_eq!(
+        rows.session("s-first").map(|(m, _)| m),
+        Some(Mode::READ_ONLY)
+    );
+    assert_eq!(
+        rows.session("s-first").expect("the row").1,
+        None,
+        "the point's own answer went with the point: this is the fact the restore stands on"
+    );
+
+    // The same seat asks again, and nobody is asked.
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-again", seat)
+        .expect("the seat that started this session puts its own confirmed point back");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE, "the point is back");
+    assert!(
+        h.mode_confirm.is_none(),
+        "a question that was never put in front of anybody is not left open on the session"
+    );
+    let restored = warnings(&h.hub, "mode_restored");
+    assert!(
+        restored.iter().any(|w| w.contains(&confirmed)),
+        "the log names the confirm the restore stood on: {restored:?}"
+    );
+    assert_eq!(
+        warnings(&h.hub, "mode_confirmed").len(),
+        1,
+        "the person who answered the first time was not asked a second time"
+    );
+
+    // And the record says WHEN the word was given, not when the seat asked again - the same pair a
+    // resume reads to re-derive the consented point (`harness/open.rs`).
+    let (m, when) = crate::modes::ModeStore::load(&path)
+        .session("s-first")
+        .expect("the row a resume reads");
+    assert_eq!(m.name, Mode::ALLOW_ALL.name);
+    assert_eq!(
+        when.as_deref(),
+        Some(confirmed.as_str()),
+        "the original instant"
+    );
+    let store = letibot_tokencore::Store::open(&path).expect("the store opens");
+    assert_eq!(
+        store
+            .session_allow_all_confirmed("s-first")
+            .expect("a read"),
+        Some(confirmed),
+        "and the stamp that outlives the point is the same answer, once"
+    );
+}
+
+/// R418, the other half of the rule: a session the operator never confirmed is NOT put on `allow-all`
+/// by the seat that started it. Being the starter is not a credential - the record of somebody's
+/// answer is - and with nobody to ask the ask is refused outright rather than applied.
+#[test]
+fn a_session_the_operator_never_confirmed_still_asks_a_person() {
+    let dir = Scratch::new("mode-restore-never-confirmed");
+    let (parts, cfg, registry, path) = daemon_at(&dir, Mode::ALWAYS_ASK);
+    let mut sessions =
+        crate::sessions::Sessions::open_first(&parts, cfg, registry).expect("a root session opens");
+    let seat = "lab2x1/cc-r418-never";
+    started(&path, "s-first", seat);
+    let h = sessions.held("s-first").expect("held");
+
+    let e = h
+        .ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", seat)
+        .expect_err("this seat started the session and has no answer on record for it");
+    assert!(
+        e.contains("needs the operator's confirmation"),
+        "and the refusal still names the head to open: {e}"
+    );
+    assert_eq!(h.config().mode, Mode::ALWAYS_ASK, "nothing moved");
+    assert!(
+        warnings(&h.hub, "mode_restored").is_empty(),
+        "the starter alone is not evidence: {:?}",
+        warnings(&h.hub, "mode_restored")
+    );
+
+    // With a head to ask, the same ask opens a question - and only the person's yes moves it.
+    let head = deciding_head(h);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2", seat)
+        .expect("a head may be asked");
+    assert_eq!(
+        h.config().mode,
+        Mode::ALWAYS_ASK,
+        "the ask moved nothing by itself"
+    );
+    assert!(
+        h.mode_confirm.is_some(),
+        "the question is open for the person it was put in front of"
+    );
+    h.answer_mode_confirm("head-bridge:r2", true, &head.head_id, "dead")
+        .expect("the yes lands on the ask that opened it");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+}
+
+/// R418, the seat half: the confirm is the session's AND the restore belongs to the seat that
+/// started it. Another seat naming the same session gets the head confirm, not the record - and the
+/// seat that started it still gets its restore afterwards.
+#[test]
+fn another_seats_restore_of_a_confirmed_allow_all_is_refused() {
+    let dir = Scratch::new("mode-restore-other-seat");
+    let (parts, cfg, registry, path) = daemon_at(&dir, Mode::ALWAYS_ASK);
+    let mut sessions =
+        crate::sessions::Sessions::open_first(&parts, cfg, registry).expect("a root session opens");
+    let seat = "lab2x1/cc-r418-owner";
+    started(&path, "s-first", seat);
+    let h = sessions.held("s-first").expect("held");
+    let head = deciding_head(h);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-first", seat)
+        .expect("the first ask goes to a head");
+    h.answer_mode_confirm("head-bridge:r-first", true, &head.head_id, "dead")
+        .expect("the operator says yes");
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r-drop", seat)
+        .expect("then it is lost");
+    assert_eq!(h.config().mode, Mode::READ_ONLY);
+
+    // A different seat, the same session, the same confirmed point: no restore, a card.
+    h.ask_mode_confirm(
+        "allow-all",
+        "head-bridge",
+        "bridge",
+        "r-stranger",
+        "lab2x1/cc-somebody-else",
+    )
+    .expect("another seat gets the thing every ask used to get: a question for a person");
+    assert_eq!(
+        h.config().mode,
+        Mode::READ_ONLY,
+        "a stranger's word did not move the point"
+    );
+    assert!(
+        h.mode_confirm.is_some(),
+        "the question is open, which is what a stranger's ask is"
+    );
+    assert!(
+        warnings(&h.hub, "mode_restored").is_empty(),
+        "nothing was restored on the strength of another seat's claim: {:?}",
+        warnings(&h.hub, "mode_restored")
+    );
+
+    // The seat that started it asks, and the point comes back with no card behind it.
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-owner", seat)
+        .expect("the starter's own ask is the one the record answers");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+    assert_eq!(warnings(&h.hub, "mode_restored").len(), 1);
+}
+
+/// R418, the evidence half: the record is a SESSION's, not a seat's. A seat that had `allow-all`
+/// confirmed on one session it started does not carry that answer into the next one it starts - the
+/// operator said yes to that conversation, not to every conversation this bridge opens.
+#[test]
+fn a_confirm_on_another_session_is_not_evidence() {
+    let dir = Scratch::new("mode-restore-other-session");
+    let (parts, cfg, registry, path) = daemon_at(&dir, Mode::ALWAYS_ASK);
+    let seat = "lab2x1/cc-r418-two";
+    let mut sessions =
+        crate::sessions::Sessions::open_first(&parts, cfg, registry).expect("a root session opens");
+    started(&path, "s-first", seat);
+    let h = sessions.held("s-first").expect("held");
+    let head = deciding_head(h);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-first", seat)
+        .expect("the first ask goes to a head");
+    h.answer_mode_confirm("head-bridge:r-first", true, &head.head_id, "dead")
+        .expect("the operator says yes on THIS session");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+
+    // The same seat's other session, which nobody has ever confirmed.
+    sessions
+        .open("s-root")
+        .expect("the daemon's other root opens");
+    started(&path, "s-root", seat);
+    let other = sessions.held("s-root").expect("held");
+    assert_eq!(
+        other.config().mode,
+        Mode::ALWAYS_ASK,
+        "it opened at the daemon's point, not at the other session's"
+    );
+    let other_head = deciding_head(other);
+    other
+        .ask_mode_confirm("allow-all", "head-bridge", "bridge", "r-second", seat)
+        .expect("the ask goes to this session's heads");
+    assert_eq!(
+        other.config().mode,
+        Mode::ALWAYS_ASK,
+        "the answer given for `s-first` did not move `s-root`"
+    );
+    assert!(
+        other.mode_confirm.is_some(),
+        "the question is open here, as it is for any first `allow-all`"
+    );
+    assert!(
+        warnings(&other.hub, "mode_restored").is_empty(),
+        "a confirm recorded on another session is not this session's evidence: {:?}",
+        warnings(&other.hub, "mode_restored")
+    );
+    // And a person's yes here is this session's own answer, from now on.
+    other
+        .answer_mode_confirm("head-bridge:r-second", true, &other_head.head_id, "dead")
+        .expect("the operator says yes for this session");
+    assert_eq!(other.config().mode, Mode::ALLOW_ALL_HERE);
 }
 
 /// A child whose gate can be asked what it would do with a command: the report's fixture.

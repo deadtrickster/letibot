@@ -2547,7 +2547,17 @@ impl Head {
     /// Ask the daemon to put a confirmation in front of a person - `leticode_mode`.
     /// The one route to `allow-all` this bridge has, and deliberately not a set: the daemon
     /// lets any head attached to the session EXCEPT this one answer, so the answer is a person's.
-    pub fn ask_mode(&self, name: &str, patience: Duration) -> Result<ModeSettled, String> {
+    ///
+    /// `seat` is this bridge's own seat id, which the daemon weighs for ONE thing (R418): putting
+    /// back an `allow-all` the operator had already confirmed on this session, from the seat that
+    /// started it. It is not a credential — the daemon checks the claim against the session's row —
+    /// and every other ask still ends at a person.
+    pub fn ask_mode(
+        &self,
+        name: &str,
+        patience: Duration,
+        seat: &str,
+    ) -> Result<ModeSettled, String> {
         self.may_write()?;
         // What this head had already been refused, so a refusal from BEFORE the ask is not read
         // as the answer to it. The tools are called one at a time by one client, so the only
@@ -2560,7 +2570,7 @@ impl Head {
             let mut c = self.said_client()?;
             // `expected_seq = 0` for `prompt`'s reason: a request is not a position, and a
             // bridge must never be the head that loses a race to a person's typing.
-            c.mode_confirm(0, name).map_err(|e| e.to_string())?
+            c.mode_confirm(0, name, seat).map_err(|e| e.to_string())?
         };
         let deadline = Instant::now() + patience;
         loop {

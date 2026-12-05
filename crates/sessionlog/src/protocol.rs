@@ -12,7 +12,13 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 87;
+pub const PROTOCOL_VERSION: u32 = 88;
+
+/// The first version whose daemons read [`ClientFrame::ModeConfirm`]'s `seat`: who is asking. A
+/// daemon below it parses the frame and drops the field in silence, which costs the asker nothing
+/// but its restore - the R405 head confirm still runs - so a head sends it to either and needs no
+/// negotiation of its own.
+pub const MODE_CONFIRM_SEAT_SINCE: u32 = 88;
 
 /// The first version whose daemons read [`ClientFrame::ModeWithdraw`]: an asker taking back the
 /// confirmation it asked for once it stops waiting. A daemon below it fails the frame and answers
@@ -895,6 +901,15 @@ pub enum ClientFrame {
         client_request_id: String,
         expected_seq: u64,
         name: String,
+        /// Who is asking, in the seat's own spelling (`<host>/cc-<conversation>`) - empty for a head
+        /// that is not a seat. R418: the seat that STARTED this session may put back an `allow-all`
+        /// the operator confirmed on it before, and this is the only way the daemon learns whose ask
+        /// it is, because every bridge head attaches under one identity. A claim, not proof: the
+        /// daemon checks it against the session's own row and the confirm it has on record, so a
+        /// bridge that names a seat that never started the session gets the head confirm it would
+        /// have got anyway. Defaulted, so a version-87 daemon ignores it and asks a person.
+        #[serde(default)]
+        seat: String,
     },
     /// A person's answer to a [`ClientFrame::ModeConfirm`]: `yes` is a consent and nothing else.
     ModeConsent {

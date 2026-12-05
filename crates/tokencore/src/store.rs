@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 65;
+pub const SCHEMA_VERSION: i64 = 66;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3185,6 +3185,25 @@ impl Store {
                         .execute_batch("ALTER TABLE session ADD COLUMN starter TEXT")?;
                 }
                 self.batch_for(file, STARTER_INDEX_SQL)?;
+            }
+        }
+        if from < 66 {
+            // v66: the instant a PERSON confirmed `allow-all` for a session, kept when the point
+            // later drops (R418). Additive: a NULLed column, and true - no earlier row ever held a
+            // confirm apart from the point in force, so every row already here reads as *no confirm
+            // on record*, which is the hold it already was. Guarded by the TABLE and not by the v27
+            // arm that makes it: a fixture's hand-written `session_mode` table takes this one too.
+            let table = self.probe(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_mode'",
+            )?;
+            let stamped = self.probe(
+                "SELECT 1 FROM pragma_table_info('session_mode') \
+                 WHERE name = 'allow_all_confirmed_at'",
+            )?;
+            if table && !stamped {
+                self.conn().execute_batch(
+                    "ALTER TABLE session_mode ADD COLUMN allow_all_confirmed_at TEXT",
+                )?;
             }
         }
         Ok(())

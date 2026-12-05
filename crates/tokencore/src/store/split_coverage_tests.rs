@@ -250,6 +250,8 @@ const EXERCISED: &[&str] = &[
     "set_session_mode",
     "session_mode",
     "session_mode_at",
+    "confirm_session_allow_all",
+    "session_allow_all_confirmed",
     "put_process",
     "process",
     "processes_of",
@@ -568,6 +570,24 @@ fn every_project_method_runs_on_a_split_set() {
     s.set_session_mode("s1", "allow-all", None).unwrap();
     assert!(s.session_mode("s1").unwrap().is_some());
     assert!(s.session_mode_at("s1").unwrap().is_some());
+    // The record a person's confirm leaves (R418): a stamp only lands on a row that exists, and it
+    // outlives the point, so a session that comes back down to automode still says it was confirmed.
+    assert!(
+        !s.confirm_session_allow_all("s-nobody", "2026-12-04T00:00:00Z")
+            .unwrap(),
+        "a confirm with no row behind it stamps nothing, and says so"
+    );
+    assert!(
+        s.confirm_session_allow_all("s1", "2026-12-04T00:00:00Z")
+            .unwrap()
+    );
+    s.set_session_mode("s1", "automode", None).unwrap();
+    assert_eq!(
+        s.session_allow_all_confirmed("s1").unwrap().as_deref(),
+        Some("2026-12-04T00:00:00Z"),
+        "a move off allow-all keeps the confirmation"
+    );
+    assert_eq!(s.session_allow_all_confirmed("s-nobody").unwrap(), None);
 
     s.put_process(&ProcessRecord::starting("s1", "j7", None, 42))
         .unwrap();

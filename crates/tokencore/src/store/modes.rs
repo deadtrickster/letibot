@@ -27,7 +27,13 @@ CREATE TABLE IF NOT EXISTS session_mode (
     session_id   TEXT PRIMARY KEY,
     mode         TEXT NOT NULL,
     consented_at TEXT,
-    set_at       INTEGER NOT NULL
+    set_at       INTEGER NOT NULL,
+    -- R418: the last instant a PERSON confirmed `allow-all` for THIS session, kept when the point
+    -- later drops. `consented_at` belongs to the point in force and `set_session_mode` overwrites
+    -- it with every move, so a session that came back down to automode lost the fact that its
+    -- allow-all had ever been confirmed, and a seat putting it back was asked all over again.
+    -- This is the record that answer was already given. Nothing clears it.
+    allow_all_confirmed_at TEXT
 );
 "#;
 
@@ -158,7 +164,9 @@ impl Store {
         Ok(())
     }
 
-    /// Record the point this session was put at.
+    /// Record the point this session was put at. The write overwrites `consented_at` — that column
+    /// describes the point now in force — but never `allow_all_confirmed_at`, so a session moving
+    /// back to automode keeps the record that a person had confirmed its allow-all (R418).
     pub fn set_session_mode(
         &self,
         session_id: &str,
@@ -172,6 +180,32 @@ impl Store {
             params![session_id, mode, consented, now_ms()],
         )?;
         Ok(())
+    }
+
+    /// Stamp the row that a PERSON confirmed `allow-all` for this session at `when`. Only an
+    /// existing row is stamped: the confirm answers a session that already has a point, and a stamp
+    /// with no row behind it would be an answer about a session nobody put anywhere. Whether there
+    /// was a row to stamp.
+    pub fn confirm_session_allow_all(&self, session_id: &str, when: &str) -> Result<bool> {
+        Ok(self.exec(
+            "UPDATE session_mode SET allow_all_confirmed_at = ?1 WHERE session_id = ?2",
+            params![when, session_id],
+        )? > 0)
+    }
+
+    /// The instant a person last confirmed `allow-all` for this session, if ever — including while
+    /// the session stands at some narrower point. This is the evidence a seat's restore is allowed
+    /// to stand on (R418), so it is read from the row and never from what the requester claims.
+    pub fn session_allow_all_confirmed(&self, session_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .at("session_mode")
+            .query_row(
+                "SELECT allow_all_confirmed_at FROM session_mode WHERE session_id = ?1",
+                params![session_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
     }
 }
 
@@ -223,6 +257,52 @@ mod tests {
         assert_eq!(
             s.session_mode("s-1").unwrap(),
             Some(("allow-all".into(), Some("t2".into())))
+        );
+    }
+
+    /// R418. The instant beside the POINT belongs to the point: `set_session_mode` overwrites it, so
+    /// the next narrowing drops it along with the point. `allow_all_confirmed_at` is the record that a
+    /// PERSON answered, which is what a restore stands on, and a move must not reach it.
+    #[test]
+    fn a_confirmed_allow_all_outlives_the_point_it_confirmed() {
+        let s = store();
+        assert_eq!(
+            s.session_allow_all_confirmed("s-1").unwrap(),
+            None,
+            "a session with no row has no answer on record"
+        );
+        assert!(
+            !s.confirm_session_allow_all("s-1", "t").unwrap(),
+            "an answer about a session nobody put anywhere is not kept"
+        );
+
+        s.set_session_mode("s-1", "allow-all", Some("t1")).unwrap();
+        assert!(s.confirm_session_allow_all("s-1", "t1").unwrap());
+        assert_eq!(
+            s.session_allow_all_confirmed("s-1").unwrap().as_deref(),
+            Some("t1")
+        );
+
+        // The point is lost. The answer beside it goes with it; the record of the answer stays.
+        s.set_session_mode("s-1", "automode", None).unwrap();
+        assert_eq!(
+            s.session_mode("s-1").unwrap().and_then(|(_, when)| when),
+            None,
+            "the point's own answer belongs to the point"
+        );
+        assert_eq!(
+            s.session_allow_all_confirmed("s-1").unwrap().as_deref(),
+            Some("t1"),
+            "the record of the answer is not the point's to take"
+        );
+
+        // Per session, never per project or per seat: this is the fact a restore may stand on for ONE
+        // session and no other.
+        s.set_session_mode("s-2", "allow-all", Some("t9")).unwrap();
+        assert_eq!(
+            s.session_allow_all_confirmed("s-2").unwrap(),
+            None,
+            "an answer given for `s-1` is not one given for `s-2`"
         );
     }
 }

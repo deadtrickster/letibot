@@ -570,12 +570,23 @@ impl HeadClient {
 
     /// Ask a PERSON to confirm the point that needs one. Not `set_mode` with `consented: true`:
     /// a head that is a program cannot consent on a person's behalf.
-    pub fn mode_confirm(&mut self, expected_seq: u64, name: &str) -> Result<String, ClientError> {
+    ///
+    /// `seat` is who is asking, in the seat's own spelling, or empty for a head that is not a seat.
+    /// R418: a daemon at [`crate::protocol::MODE_CONFIRM_SEAT_SINCE`] or past may put an `allow-all`
+    /// back on a session this seat had it confirmed on, with no card; an older daemon drops the field
+    /// and asks a person, which is what it always did.
+    pub fn mode_confirm(
+        &mut self,
+        expected_seq: u64,
+        name: &str,
+        seat: &str,
+    ) -> Result<String, ClientError> {
         let client_request_id = self.next_id();
         self.writer.write(&ClientFrame::ModeConfirm {
             client_request_id: client_request_id.clone(),
             expected_seq,
             name: name.to_string(),
+            seat: seat.to_string(),
         })?;
         Ok(client_request_id)
     }

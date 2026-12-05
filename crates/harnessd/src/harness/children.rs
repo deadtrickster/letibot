@@ -1736,12 +1736,13 @@ pub(crate) fn serve_child_with(
             // the same frames it reads on a root: the card, the settle, and a refusal that names
             // the request it refuses and goes to the head that asked for it.
             ChildCommand::ModeAsk => {
-                let letibot_sessionlog::CommandKind::ModeConfirm { name } = &kind else {
+                let letibot_sessionlog::CommandKind::ModeConfirm { name, seat } = &kind else {
                     unreachable!("`child_command` asks a mode for ModeConfirm and nothing else");
                 };
-                let name = name.clone();
+                let (name, seat) = (name.clone(), seat.clone());
                 let (head, request_id) = asking;
-                if let Err(why) = sub.ask_mode_confirm(&name, &head, &identity, &request_id) {
+                if let Err(why) = sub.ask_mode_confirm(&name, &head, &identity, &request_id, &seat)
+                {
                     hub.push_frame_to(
                         &head,
                         letibot_sessionlog::protocol::ServerFrame::Rejected {

@@ -5231,13 +5231,14 @@ impl<'a> Sessions<'a> {
             // A head ASKS for the point that needs a person (`PROTOCOL_VERSION` 54, B8), and a person
             // ANSWERS it. Two arms rather than one because they come from different heads and mean
             // different things
-            CommandKind::ModeConfirm { name } => {
+            CommandKind::ModeConfirm { name, seat } => {
                 let said = match self.harness(session_id) {
                     Ok(h) => h.ask_mode_confirm(
                         name,
                         &cmd.head_id,
                         &cmd.identity,
                         &cmd.client_request_id,
+                        seat,
                     ),
                     // A session that cannot be opened is a session that cannot be asked
                     // about, and the words the open failed with are the answer.

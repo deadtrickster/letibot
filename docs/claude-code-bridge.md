@@ -97,7 +97,7 @@ one head connection per session it started or attached to, so asks reach it.
 | `leticode_status` | `{session}` - `state`, `model`, `last_trouble`, `placement`, `turn`, `todos`, `last_message`, `report?`, `cost_usd`, `tokens`, `spent`, `pending_asks`, `activity`, `waiting_on`, `last_rejection` |
 | `leticode_events` | `{session, since, limit}` - the progress since the cursor: calls, jobs, failures, asks, turns, **subagents**, and a `provider` entry when the provider itself was stuck |
 | `leticode_transcript` | `{session, since, limit, reasoning}` - the CONVERSATION, row by row, up to the stated `cap` (B8) |
-| `leticode_mode` | `{session, mode}` - a point that needs nobody applies at once; `allow-all` with no boundary asks the operator (B8) |
+| `leticode_mode` | `{session, mode}` - a point that needs nobody applies at once; `allow-all` with no boundary asks the operator (B8), and this seat's own confirmed `allow-all` comes back with `answer: restored` (R418) |
 | `leticode_model` | `{session, model}` - moves a RUNNING session to another model; the daemon's `/models` verb, so a switch that arrives mid-turn takes when the turn ends |
 | `leticode_asks` | `{session}` - the pending asks: id, the call, the options offered |
 | `leticode_answer` | `{session, ask, option, note}` - sent as the protocol's `Answer`, so it lands in the decision corpus; `answered: true` once the daemon has taken it, and `expired: true` - with when it expired and what the model was told - for an ask past its deadline, which settles nothing |
@@ -390,7 +390,7 @@ exactly what must not confirm. So the ask and the set are two frames, added in `
 
 | frame | direction | meaning |
 |---|---|---|
-| `ClientFrame::ModeConfirm { name }` | head → daemon | *put the confirmation for this point in front of a person* - it consents to nothing |
+| `ClientFrame::ModeConfirm { name, seat }` | head → daemon | *put the confirmation for this point in front of a person* - it consents to nothing; `seat` says WHO is asking, added in protocol 88 and read for one thing (R418, below) |
 | `ServerFrame::ModeConfirm { req_id, name, asked_by }` | daemon → the OTHER heads | the card, on every head that declared `can_decide` except the one that asked |
 | `ClientFrame::ModeConsent { req_id, yes }` | head → daemon | a person's answer, which settles the request it names |
 | `ServerFrame::ModeSettled { req_id, client_request_id, name, applied, answer, said }` | daemon → every head | how it ended, and every other head's card coming down |
@@ -410,13 +410,30 @@ same `Harness::set_mode_consented` the operator's `/mode` reaches, while `no` ap
 says so on the settle frame. The card is the same card `/mode allow-all` raises (`App::mode_confirm`),
 answered by `Action::ModeConsent` carrying the request's id.
 
-**Nothing is written down for the point.** The consented `allow-all` lives for this session, as
-`set_mode_consented` has always said (*"nothing was written down, and a daemon restart drops it"*);
-a request a program made and a person agreed to is not the project's standing point, and `/mode
-allow-all` typed at a head still writes the row. **One open request per session, and a new ask
-supersedes it**, settled `answer: nobody, applied: false` with the reason so the old card comes down
-first. **A caller reads back the point IN FORCE**: a consented `allow-all` on a bare host lands on
-`allow-all (this box, consented)`.
+**A fourth end is the restore (R418).** The seat that STARTED a session may put back an `allow-all`
+the operator confirmed on it before, with no card: `Harness::ask_mode_confirm` checks the ask's
+`seat` against the session's own row, and looks for a confirm recorded for THIS session - the durable
+`session_mode.allow_all_confirmed_at`, or the answer still standing beside the session's row for one
+given before that column existed. On both facts it applies the point and settles
+`answer: restored, applied: true`, `said` naming the instant the word was given and the warn line
+`mode_restored` saying the same. It is a key into the daemon's rows, not a credential: a bridge that
+names a seat it is not, a session nobody ever confirmed, and a confirm recorded on one of the seat's
+OTHER sessions all end at the card above, and a FIRST `allow-all` still goes through a person (R405).
+What it ends is the loop where a session's point is lost to a reopen or a narrowing and every run
+afterwards asks a person the same question again.
+
+**The point is written down; the ANSWER is written down twice.** The row a person's yes writes
+(`modes::record`) carries the instant beside the point, and a resume re-derives the consented
+`allow-all` from that pair (`harness/open.rs`). The instant is ALSO stamped in
+`session_mode.allow_all_confirmed_at`, because `set_session_mode` overwrites `consented_at` - so the
+next narrowing, which drops the point, does not drop the fact that a person answered. That column is
+the restore's whole evidence, and a restore writes the ORIGINAL instant back beside the point rather
+than the moment the seat asked again.
+
+**One open request per session, and a new ask supersedes it**, settled `answer: nobody, applied:
+false` with the reason so the old card comes down first - including an ask superseded by a restore,
+which is how a card that a person never answered comes down. **A caller reads back the point IN
+FORCE**: a consented `allow-all` on a bare host lands on `allow-all (this box, consented)`.
 
 ## Reading a Claude Code conversation
 

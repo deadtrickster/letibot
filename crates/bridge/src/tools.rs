@@ -1443,13 +1443,15 @@ impl Bridge {
                          project's",
             }));
         }
-        let settled = h.ask_mode(mode.trim(), patience)?;
+        let settled = h.ask_mode(mode.trim(), patience, &self.seat_id())?;
         Ok(json!({
             "session": session,
             "mode": settled.name,
             "applied": settled.applied,
             // Who settled it, in one word: `yes` (a person in a head), `no` (a person in a
-            // head), or `nobody` (no person had to be asked).
+            // head), `nobody` (no person had to be asked), or `restored` (R418: this seat started
+            // the session and the operator's earlier confirm on it is on record, so no card was
+            // put in front of anybody — `said` names the instant that confirm was given).
             "answer": settled.answer,
             // The ask door moves the session and no project row (`Harness::move_session_point`).
             "scope": "session",

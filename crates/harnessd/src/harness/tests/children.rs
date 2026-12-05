@@ -1468,7 +1468,8 @@ fn a_child_answers_the_ask_for_its_own_approval_point() {
     use letibot_sessionlog::CommandKind as K;
     assert_eq!(
         child_command(&K::ModeConfirm {
-            name: "read-only".into()
+            name: "read-only".into(),
+            seat: String::new(),
         }),
         ChildCommand::ModeAsk,
         "the ask a seat makes for THIS child is answered on its own thread"

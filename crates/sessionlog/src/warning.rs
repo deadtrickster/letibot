@@ -343,6 +343,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // session has no other head, so nothing was attempted. `mode_consent_refused` is the other
     // half - an answer from a head that was not asked.
     ("mode_confirm_refused", Class::Routine, Action::Nothing),
+    // An `allow-all` put back on a session whose earlier confirm is already on record: the record
+    // working exactly as it should, with nothing left for anyone to do. R418.
+    ("mode_restored", Class::Routine, Action::Nothing),
     // A take-back of a confirmation already settled, or not the asker's own: the answer came
     // first, or the id was wrong. Nothing moved.
     ("mode_withdraw_refused", Class::Routine, Action::Nothing),
@@ -1971,15 +1974,16 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_119_routine_16_refused_and_127_failures() {
+    fn the_table_is_120_routine_16_refused_and_127_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 262, "the table's size");
-        // 119: housekeeping, a command's own answer, and a hiccup already being handled - the
-        // newest is `endpoint_wait`, a wait before a round is taken again on a failing server.
-        assert_eq!(count(Class::Routine), 119, "the limits are routine");
+        assert_eq!(TABLE.len(), 263, "the table's size");
+        // 120: housekeeping, a command's own answer, and a hiccup already being handled - the
+        // newest are `endpoint_wait`, a wait before a round is taken again on a failing server,
+        // and `mode_restored`, an allow-all put back on its earlier confirm.
+        assert_eq!(count(Class::Routine), 120, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 127, and 119 + 16 + 127 is the 262 above: every row sits in exactly one register.
+        // 127, and 120 + 16 + 127 is the 263 above: every row sits in exactly one register.
         // The `reseat_cache_*` three are the newest failures: a restart's re-seat held back by a
         // warm prefix cache is a decision the operator is asked about, and all three endings are
         // housekeeping.

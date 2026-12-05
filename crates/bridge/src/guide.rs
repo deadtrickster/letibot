@@ -148,6 +148,10 @@ mod tests {
             "`allow-all` needs the operator's confirmation",
         ),
         (
+            "the seat that started a session puts back its own confirmed allow-all (R418)",
+            "comes back on the ask of the seat that STARTED it with no card",
+        ),
+        (
             "host runs the session's tools elsewhere",
             "`host` puts the session's tools on another machine",
         ),

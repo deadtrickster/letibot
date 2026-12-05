@@ -145,7 +145,11 @@ reconnect re-derives those from the store before it answers, so the list is what
 holds, not what the daemon has on disk, and what the seat can act on. `leticode_mode` moves the
 approval point of the ONE session named, and its answer says so: the project's standing point, what
 every later session in that checkout opens at, is `/mode` typed in a head to set, and a seat's call
-never writes it. `leticode_model` moves
+never writes it. Its `answer` says WHO settled it - `yes` or `no` from a person, `nobody` where no
+person was needed, or `restored` (R418): an `allow-all` the operator confirmed on this session before,
+which it then lost, comes back on the ask of the seat that STARTED it with no card, and `said` names
+the instant the word was given. A first `allow-all`, another seat's ask, and a session nobody ever
+confirmed still end at a person. `leticode_model` moves
 a running session to another model without restarting it: a switch that arrives mid-turn takes
 effect when the turn ends, never inside one, because the rest of a half-finished turn belongs to
 the model that started it.

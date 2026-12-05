@@ -179,6 +179,12 @@ pub enum CommandKind {
     /// `consented: false`: that command means *set it*, and this one only asks.
     ModeConfirm {
         name: String,
+        /// Who is asking, in the seat's own spelling, empty for a head that is not a seat. Carried
+        /// from the frame: R418 lets the seat that STARTED the session put back an `allow-all` the
+        /// operator confirmed on it, and the daemon can only weigh that claim if the ask says who
+        /// made it. Not trusted on its word - `Harness::restored_allow_all` checks it against the
+        /// session's row.
+        seat: String,
     },
     /// A person's answer to that ask, from the head the card was sent to: accepted only while
     /// the request is open and only from that head.
@@ -2407,10 +2413,10 @@ impl Hub {
                 // Stale-tolerant: neither is a mutation of its own. The ask puts a question in
                 // front of somebody and the answer settles one whose identity is the `req_id`,
                 // so a moved seq says nothing about which consent is still being waited for.
-                (CommandKind::ModeConfirm { name }, true) => {
+                (CommandKind::ModeConfirm { name, .. }, true) => {
                     format!("{REJECT_STALE_SEQ}: asked anyway — the `{name}` confirmation")
                 }
-                (CommandKind::ModeConfirm { name }, false) => {
+                (CommandKind::ModeConfirm { name, .. }, false) => {
                     format!("asked for the `{name}` confirmation")
                 }
                 (CommandKind::ModeConsent { yes, .. }, _) => if *yes {
@@ -2421,7 +2427,7 @@ impl Hub {
                 .into(),
                 (CommandKind::ModeWithdraw { .. }, _) if off_queue.is_some() => {
                     let name = match &off_queue.as_ref().expect("just checked").kind {
-                        CommandKind::ModeConfirm { name } => name.clone(),
+                        CommandKind::ModeConfirm { name, .. } => name.clone(),
                         _ => unreachable!("only a ModeConfirm is taken off for a ModeWithdraw"),
                     };
                     format!(
@@ -3427,6 +3433,7 @@ mod mode_steering_tests {
             0,
             CommandKind::ModeConfirm {
                 name: "allow-all".into(),
+                seat: String::new(),
             },
         );
         let f = hub.submit(
@@ -3457,6 +3464,7 @@ mod mode_steering_tests {
             0,
             CommandKind::ModeConfirm {
                 name: "allow-all".into(),
+                seat: String::new(),
             },
         );
         assert!(matches!(
@@ -3492,6 +3500,7 @@ mod mode_steering_tests {
             0,
             CommandKind::ModeConfirm {
                 name: "allow-all".into(),
+                seat: String::new(),
             },
         );
         hub.submit(

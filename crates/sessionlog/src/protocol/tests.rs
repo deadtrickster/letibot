@@ -166,8 +166,16 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 87,
-        "the match above was last reconciled with the frame list at 87. 87 added \
+        PROTOCOL_VERSION, 88,
+        "the match above was last reconciled with the frame list at 88. 88 gave \
+             `ClientFrame::ModeConfirm` a `seat`: WHO is asking, in the seat's own spelling \
+             (`<host>/cc-<conversation>`). The daemon weighs it for one thing only (R418): the seat \
+             that STARTED this session may put back an `allow-all` the operator confirmed on it \
+             before, and every bridge head attaches under one identity, so the ask frame is the only \
+             place that fact can travel. A claim the daemon checks against the session's own row, not \
+             a credential. Additive and `serde(default)`: a version-87 daemon parses the ask, drops \
+             the field and asks a person, which is what it always did — so a head sends it either way \
+             and negotiates nothing. 87 added \
              `ClientFrame::ModeWithdraw`: an asker taking back the `allow-all` confirmation it asked for, \
              because it stopped waiting for the answer - the daemon closes the ask as taken back, so the \
              card comes down, a late answer on it settles nothing, and an ask still queued behind a \
