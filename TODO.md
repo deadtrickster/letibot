@@ -3840,6 +3840,11 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
 
+## R422 - The notes near-copy gate refuses a per-run log of the same shape, five times
+**Status:** filed, 2026-12-06 (cc@dead #4061, session s-1796511435455657656, llama.cpp rebase).
+**What happened.** The session tried five times to add a per-run note `glm-rebase-1205`, and each `add` was refused as a near-copy of `glm-rebase-1130-superseded.md`. It was a different run with different content (patch accounting, the qwen4exp proof). The gate (`crates/tools/src/builtins/notes.rs` near-copy check) scores the abstract and the headings, and a per-run log follows the same template, so every run of the same kind looks like a copy of the last. The refusal's only way out is "say what distinguishes it in the abstract and the headings", which five attempts did not satisfy. Five identical failures then tripped the stall check and ended the turn.
+**Wanted.** A note that is the same shape but a different run is admitted, or the refusal names a way to file it that works (for example an explicit `distinct from <note>: <why>` that is recorded with the note). Repeating the same refused call should not be the only path left.
+
 ## R421 - A model switch cannot land while a turn hangs on a stalled provider
 
 **Status:** filed, 2026-12-05 (cc@dead #4052, session s-1796427121631244866). The operator kept darwin as the glm-limit fallback until 2026-12-10, so only this half is filed.
