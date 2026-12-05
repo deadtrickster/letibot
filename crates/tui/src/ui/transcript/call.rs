@@ -166,20 +166,57 @@ pub(crate) fn edit_diff_rows(
     let path = without_control_lines(&e.path);
     let before = without_control_lines(&e.before);
     let after = without_control_lines(&e.after);
-    let rows = rano::sidediff::render_edit_view(
-        &path,
-        &before,
-        &after,
-        e.before_start,
-        e.after_start,
-        &dcfg,
-        rano::sidediff::edit_view(diff_split),
-    );
+    // Drawn once per input: the diff and its highlighting re-ran on every frame for every card on
+    // screen, which is what made a long session scroll slowly.
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&path, &before, &after, e.before_start, e.after_start).hash(&mut h);
+        (width, diff_split, max_rows, cfg.color, cfg.light, cfg.exact).hash(&mut h);
+        h.finish()
+    };
+    let rows = match diff_cache_get(key) {
+        Some(rows) => rows,
+        None => {
+            let rows = rano::sidediff::render_edit_view(
+                &path,
+                &before,
+                &after,
+                e.before_start,
+                e.after_start,
+                &dcfg,
+                rano::sidediff::edit_view(diff_split),
+            );
+            diff_cache_put(key, rows.clone());
+            rows
+        }
+    };
     EditDiff {
         path: path.into_owned(),
         rows,
         capped_at: e.truncated.then_some(e.after_lines),
     }
+}
+
+/// Edit diffs already drawn, by a hash of everything that shapes them. Bounded, oldest out first.
+static DIFFS: std::sync::Mutex<Vec<(u64, Vec<rano::render::Line>)>> =
+    std::sync::Mutex::new(Vec::new());
+const DIFFS_KEEP: usize = 256;
+
+fn diff_cache_get(key: u64) -> Option<Vec<rano::render::Line>> {
+    let cache = DIFFS.lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, rows)| rows.clone())
+}
+
+fn diff_cache_put(key: u64, rows: Vec<rano::render::Line>) {
+    let mut cache = DIFFS.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= DIFFS_KEEP {
+        cache.remove(0);
+    }
+    cache.push((key, rows));
 }
 
 /// The tool a row is drawn as: `notes` drawn as the `edit` (or `write`) it is when it hands

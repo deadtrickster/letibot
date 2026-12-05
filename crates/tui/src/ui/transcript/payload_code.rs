@@ -29,7 +29,9 @@ const ENOUGH_ANYWHERE: usize = 3;
 const ENOUGH_STRONG: usize = 2;
 
 /// Payloads whose grid is kept, so a resize or a fold re-draws a card without parsing it again.
-const KEEP: usize = 8;
+/// Enough for every card a long session scrolls past: a screen holds more than eight, and a cache
+/// smaller than a screen parses every visible card again on every frame.
+const KEEP: usize = 256;
 
 /// The extensions a bare `name.ext` is a FILE by. A field has the same shape as a file name
 /// (`self.log`, `harness.rs`), so the only thing that tells them apart is which extensions files
