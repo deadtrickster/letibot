@@ -13,10 +13,6 @@ use rano::render::{Line, Span};
 
 use crate::ui::render::trim_to;
 
-/// The shortest first-progress wait the row says: under a second there is no wait to report, and a
-/// number that small spends columns a narrow row does not have.
-pub(crate) const MIN_WAIT_MS: u64 = 1_000;
-
 /// A prefill rate as the rows say it: rano's compact number, tokens a second. Shared with the
 /// fold's row, whose frames are a prefill of the summary turn's own.
 pub(crate) fn rate_text(rate: f64) -> String {
@@ -37,10 +33,6 @@ pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize, clock: Option
         .eta_ms()
         .filter(|_| p.processed < p.total)
         .map(|ms| format!("~{} left", duration(ms)));
-    let waited = seen
-        .waited_ms()
-        .filter(|ms| *ms >= MIN_WAIT_MS)
-        .map(|ms| format!("waited {}", duration(ms)));
     let barw = 20usize.min(cols / 3);
     let with = |extra: &[&Option<String>]| {
         let mut l = Line::raw(format!("{head} "));
@@ -51,7 +43,6 @@ pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize, clock: Option
         l
     };
     for c in [
-        with(&[&clock, &rate, &eta, &waited]),
         with(&[&clock, &rate, &eta]),
         with(&[&clock, &rate]),
         with(&[&clock]),
@@ -104,13 +95,13 @@ mod tests {
     /// The ramp the operator reported, drawn: the last window's rate, the estimate at that rate, and
     /// the wait before the first frame as its own number.
     #[test]
-    fn the_row_says_the_windows_rate_and_the_wait() {
+    fn the_row_says_the_windows_rate_and_not_the_wait() {
         let l = drawn(120);
         assert!(l.contains("prefill 30%"), "{l}");
         assert!(l.contains("2000 tok/s"), "not the 1200 average: {l}");
         // 28,000 tokens left at 2,000 a second.
         assert!(l.contains("~14.0s left"), "{l}");
-        assert!(l.contains("waited 12.0s"), "{l}");
+        assert!(!l.contains("waited"), "the bar says the wait is over: {l}");
         assert!(
             l.contains("14.2s"),
             "the turn's clock, which moves between frames: {l}"
@@ -119,7 +110,7 @@ mod tests {
 
     /// Every narrower form is still one row, and the wait is the first piece given up.
     #[test]
-    fn a_narrow_row_gives_up_the_wait_first() {
+    fn a_narrow_row_still_fits() {
         for w in [24usize, 40, 60, 80] {
             let l = drawn(w);
             assert!(l.chars().count() <= w, "w={w}: {l}");

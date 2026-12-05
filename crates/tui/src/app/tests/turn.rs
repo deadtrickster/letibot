@@ -306,7 +306,12 @@ fn a_ramping_prefill_reads_as_the_last_window_and_not_the_average() {
     // The estimate is from that rate: 28,000 tokens left at 2,000 a second.
     assert!(line.contains("~14.0s left"), "{line}");
     // And the wait before the server said anything is its own number.
-    assert!(line.contains("waited 1.0s"), "{line}");
+    assert_eq!(
+        a.turn.as_ref().and_then(|t| t.prefill.waited_ms()),
+        Some(1_000),
+        "the wait is still measured, and the row no longer draws it: {line}"
+    );
+    assert!(!line.contains("waited"), "{line}");
 }
 
 /// A server that takes twelve seconds to its first frame: the wait says twelve, and the rate is the
@@ -326,7 +331,12 @@ fn a_long_wait_before_the_first_frame_is_said_and_does_not_drag_the_rate() {
         ],
     );
     let line = a.turn_status(120);
-    assert!(line.contains("waited 12.0s"), "{line}");
+    assert_eq!(
+        a.turn.as_ref().and_then(|t| t.prefill.waited_ms()),
+        Some(12_000),
+        "the wait is still measured, and the row no longer draws it: {line}"
+    );
+    assert!(!line.contains("waited"), "{line}");
     assert!(line.contains("2000 tok/s"), "the gap is not in it: {line}");
     assert!(!line.contains("500 tok/s"), "{line}");
 }
@@ -344,7 +354,12 @@ fn a_flat_prefill_reads_its_own_rate() {
     assert!(line.contains("2000 tok/s"), "{line}");
     assert!(line.contains("~14.0s left"), "{line}");
     // And a wait of exactly a second is still a wait worth saying.
-    assert!(line.contains("waited 1.0s"), "{line}");
+    assert_eq!(
+        a.turn.as_ref().and_then(|t| t.prefill.waited_ms()),
+        Some(1_000),
+        "the wait is still measured, and the row no longer draws it: {line}"
+    );
+    assert!(!line.contains("waited"), "{line}");
 }
 
 /// A prefill belongs to a ROUND. Round 2's first frame is measured from round 2's own start: from the
@@ -388,11 +403,12 @@ fn a_later_rounds_wait_is_measured_from_its_own_start() {
         },
     )));
     let line = a.turn_status(120);
-    assert!(line.contains("waited 3.0s"), "{line}");
-    assert!(
-        !line.contains("waited 62"),
-        "the turn is not the round: {line}"
+    assert_eq!(
+        a.turn.as_ref().and_then(|t| t.prefill.waited_ms()),
+        Some(3_000),
+        "the wait is still measured, and the row no longer draws it: {line}"
     );
+    assert!(!line.contains("waited"), "{line}");
 }
 
 /// A turn of only reasoning and tool-call deltas still draws its row: it says `Responding`, carries
