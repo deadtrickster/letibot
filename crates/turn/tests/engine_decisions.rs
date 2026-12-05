@@ -2336,3 +2336,72 @@ fn a_provider_answer_with_repetitive_but_real_content_is_not_cut() {
     }
     assert_eq!(shown(&sink, DeltaTarget::Text), answer.len());
 }
+
+/// A provider whose server took the request and says nothing: it reports only silent beats, and
+/// stops when its caller says so.
+struct SaysNothing;
+
+impl letibot_backend::MessagesBackend for SaysNothing {
+    fn caps(&self) -> BackendCaps {
+        BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "darwin"
+    }
+    fn model(&self) -> &str {
+        "darwin-180b"
+    }
+    fn authority(&self) -> String {
+        "127.0.0.1:8083".into()
+    }
+    fn complete(
+        &self,
+        _req: &letibot_backend::TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        for _ in 0..1000 {
+            if on_delta(&letibot_backend::Delta::Idle) == letibot_backend::StreamFlow::Stop {
+                return Err(letibot_backend::BackendError::Aborted);
+            }
+        }
+        panic!("a silent beat never asked the steering, so the stop was never heard");
+    }
+}
+
+/// An urgent message that arrives while the server is silent is heard on a silent beat: the round
+/// ends with the interrupt, not with whatever the server eventually says.
+#[test]
+fn an_urgent_steer_is_heard_while_the_server_says_nothing() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
+        return;
+    };
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    let mut session = session(&engine, "silent-beats");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("hello")], &mut sink)
+        .unwrap();
+    // Silent for the greedy pre-poll and a few beats; then the stop.
+    let mut steering = After {
+        left: 3,
+        msgs: vec![SteeringMessage::urgent("STOP")],
+    };
+    let err = engine
+        .run_turn_messages(
+            &mut session,
+            &mut sink,
+            &mut steering,
+            &SaysNothing,
+            "be terse",
+            &[],
+            None,
+        )
+        .expect_err("a stopped round is not an answer");
+    match err {
+        TurnFailure::Guard { trip, .. } => assert_eq!(trip.code, "steering_urgent"),
+        other => panic!("the stop was not heard as one: {other:?}"),
+    }
+}

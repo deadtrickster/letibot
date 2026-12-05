@@ -125,6 +125,9 @@ pub enum Delta {
         cache: u64,
         processed: u64,
     },
+    /// Nothing arrived for a beat. Not from the wire: a backend says it while the server is silent,
+    /// so the caller can still be stopped - a `Stop` answer ends the round at once.
+    Idle,
 }
 
 /// Why the answer stopped, in the API's own terms.

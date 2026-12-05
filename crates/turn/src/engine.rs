@@ -1244,6 +1244,15 @@ impl TurnEngine {
         let mut call_guard = TextRepeat::for_calls();
         let mut guard_trip: Option<Trip> = None;
         let mut on_delta = |d: &Delta| -> StreamFlow {
+            // A silent beat: nothing to show, but the escape hatch is still checked, so an urgent
+            // message stops a round whose server has said nothing yet.
+            if matches!(d, Delta::Idle) {
+                if let Some(u) = pending.absorb(steering) {
+                    urgent = Some(u.text);
+                    return StreamFlow::Stop;
+                }
+                return StreamFlow::Continue;
+            }
             // A server we run reports the prompt it is processing on the stream (`return_progress`).
             // It is the prefill bar and nothing else: not the round speaking, so neither the
             // first-token clock nor a text loop has anything to say about it.
@@ -1262,6 +1271,10 @@ impl TurnEngine {
                         time_ms: started.elapsed().as_millis() as u64,
                     },
                 });
+                if let Some(u) = pending.absorb(steering) {
+                    urgent = Some(u.text);
+                    return StreamFlow::Stop;
+                }
                 return StreamFlow::Continue;
             }
             if first_byte_ms.is_none() {
@@ -1294,7 +1307,7 @@ impl TurnEngine {
                     });
                     call_guard.observe(arguments)
                 }
-                Delta::Progress { .. } => None,
+                Delta::Progress { .. } | Delta::Idle => None,
             };
             if let Some(t) = tripped {
                 guard_trip = Some(t);

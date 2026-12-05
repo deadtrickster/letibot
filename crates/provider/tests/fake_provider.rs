@@ -1435,3 +1435,41 @@ fn an_error_chunk_inside_the_stream_is_the_providers_refusal() {
         other => panic!("expected the provider's own refusal, got {other:?}"),
     }
 }
+
+/// A server that took the request and says nothing still leaves the round stoppable: the caller is
+/// asked in beats while it waits, and its `Stop` ends the call at once instead of at the timeout.
+#[test]
+fn a_silent_server_can_be_stopped_while_it_says_nothing() {
+    let url = raw_server(None);
+    let p = provider(&url);
+    let items = vec![];
+    let req = TurnRequest {
+        system: "",
+        tools_json: &[],
+        items: &items,
+        tail: &[],
+        max_output_tokens: None,
+        thinking: None,
+        json: false,
+    };
+    let started = Instant::now();
+    let mut idle = 0;
+    let err = p
+        .complete(&req, &mut |d| {
+            if matches!(d, Delta::Idle) {
+                idle += 1;
+            }
+            if idle >= 2 {
+                StreamFlow::Stop
+            } else {
+                StreamFlow::Continue
+            }
+        })
+        .unwrap_err();
+    assert!(matches!(err, BackendError::Aborted), "{err:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "stopped within beats, not at a timeout: {:?}",
+        started.elapsed()
+    );
+}

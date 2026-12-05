@@ -862,27 +862,33 @@ impl OpenAiProvider {
         // A signal is not the provider failing: the answer bound makes this wait a timed read,
         // and a timed read ends with `EINTR` when the daemon's own Ctrl-C arrives. Nothing of the
         // answer has been read, so ask again rather than report a signal as an unreachable model.
-        let mut retried = 0u32;
-        let resp = loop {
-            let mut posted = self
-                .agent
-                .post(&self.url)
-                .header("Authorization", &format!("Bearer {}", self.creds.key))
-                .header("Content-Type", "application/json")
-                .header("Accept", "text/event-stream");
-            // An endpoint that admits clients by name must be told ours, and never another
-            // agent's: Moonshot documents a rewritten User-Agent as a violation.
-            if self.preset.compat.client_gate {
-                posted = posted.header("User-Agent", crate::kimi::USER_AGENT);
-            }
-            match posted.send(payload.as_bytes()) {
-                Ok(resp) => break resp,
-                Err(e) if ask_again(&e, &mut retried) => {}
-                Err(e) => {
-                    return Err(BackendError::unreachable(e.to_string(), io_kind(&e)));
+        // The exchange runs on a thread of its own, and this one waits in beats: a server that says
+        // nothing for minutes must not leave the round deaf to a stop or a `/models now`.
+        let (agent, url, key) = (self.agent.clone(), self.url.clone(), self.creds.key.clone());
+        let client_gate = self.preset.compat.client_gate;
+        let sent = payload.clone();
+        let resp = off_thread(on_delta, move || {
+            let mut retried = 0u32;
+            loop {
+                let mut posted = agent
+                    .post(&url)
+                    .header("Authorization", &format!("Bearer {key}"))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream");
+                // An endpoint that admits clients by name must be told ours, and never another
+                // agent's: Moonshot documents a rewritten User-Agent as a violation.
+                if client_gate {
+                    posted = posted.header("User-Agent", crate::kimi::USER_AGENT);
+                }
+                match posted.send(sent.as_bytes()) {
+                    Ok(resp) => break Ok(resp),
+                    Err(e) if ask_again(&e, &mut retried) => {}
+                    Err(e) => {
+                        break Err(BackendError::unreachable(e.to_string(), io_kind(&e)));
+                    }
                 }
             }
-        };
+        })??;
         let status = resp.status().as_u16();
         // Every header the answer carried, read before the body consumes the response: the
         // provider's own `Retry-After` is one of them, and a refusal's record keeps them all.
@@ -976,13 +982,24 @@ impl OpenAiProvider {
                 retry_after,
             });
         }
-        let reader = BufReader::new(resp.into_body().into_reader());
+        let lines = lines_off_thread(resp.into_body().into_reader());
         let mut acc = Accumulator::default();
         let mut aborted = false;
         // Whether the provider said the stream was over. A socket that closes cleanly after half an
         // answer looks exactly like a finished one, so the absence of this has to be a failure.
         let mut ended = false;
-        for line in reader.lines() {
+        loop {
+            let line = match lines.recv_timeout(BEAT) {
+                Ok(Some(line)) => line,
+                Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if on_delta(&Delta::Idle) == StreamFlow::Stop {
+                        aborted = true;
+                        break;
+                    }
+                    continue;
+                }
+            };
             let line = line.map_err(|e| {
                 BackendError::unreachable(format!("mid-stream: {e}"), Some(e.kind()))
             })?;
@@ -1036,6 +1053,55 @@ impl OpenAiProvider {
             &self.catalogue.get(),
         ))
     }
+}
+
+/// How long a silent wait goes before the caller is asked whether to stop.
+const BEAT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Run a blocking exchange on a thread of its own and wait for it in beats, saying
+/// [`Delta::Idle`] at each: a `Stop` leaves the thread to finish on its own and answers `Aborted`.
+fn off_thread<T: Send + 'static>(
+    on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, BackendError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    loop {
+        match rx.recv_timeout(BEAT) {
+            Ok(v) => return Ok(v),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if on_delta(&Delta::Idle) == StreamFlow::Stop {
+                    return Err(BackendError::Aborted);
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(BackendError::unreachable(
+                    "the request's thread ended without an answer".to_string(),
+                    None,
+                ));
+            }
+        }
+    }
+}
+
+/// The body's lines, read on a thread of its own: `None` at the end. Once the receiver is gone the
+/// thread stops at the next line, which drops the connection.
+fn lines_off_thread(
+    body: impl std::io::Read + Send + 'static,
+) -> std::sync::mpsc::Receiver<Option<std::io::Result<String>>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(body).lines() {
+            let stop = line.is_err();
+            if tx.send(Some(line)).is_err() || stop {
+                return;
+            }
+        }
+        let _ = tx.send(None);
+    });
+    rx
 }
 
 /// The refusal a provider sends INSIDE its stream, which has no status of its own: the response's
