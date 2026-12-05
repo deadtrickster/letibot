@@ -1602,9 +1602,9 @@ pub struct CorpusRow {
     pub baseline: String,
     pub tier: &'static str,
     /// What the session owned that made this call its own work (`worktree`, `temp`, `created`,
-    /// `unread_owned_cwd`), when automode admitted it for that reason. It reaches the corpus sink;
-    /// it is NOT yet a column on the `adjudication` table, so the store drops it - the one step
-    /// left on the measurement this row exists for.
+    /// `in_scope_unresolved`, `unread_owned_cwd`), when automode admitted it for that reason. It
+    /// reaches the corpus sink; it is NOT yet a column on the `adjudication` table, so the store
+    /// drops it - the one step left on the measurement this row exists for.
     pub ownership: Option<String>,
 
     // The input unnormalised: `action` above is layer A's reading, and keeping only the reading makes

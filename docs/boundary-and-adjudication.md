@@ -311,6 +311,11 @@ Automode asks one question, and most of the time the answer is no. In order:
    worktree, its scratch, `/tmp` and `/var/tmp`, a path its own command created, its branch by name
    - runs with no card and no model call (`crates/tools/src/ownership.rs`). A command layer A could
    not read that runs in the session's own worktree runs too, and the row says `unread_owned_cwd`.
+   A part the grammar could not resolve is the same session's work when the command makes it itself -
+   a loop variable its own `read` binds, the output of a substitution in the same line - and the row
+   says `in_scope_unresolved`; a value from outside the command, or one that decides where the bytes
+   go, still asks. A line of nothing but box facts (`df`, `nproc`, `uptime`, `free`) is the session
+   looking at the host it was given: their operands name filesystems, not contents.
    The always-ask list and `Blocked` are never owned: privilege, a credential and a delete outside
    the project keep their deterministic path.
 2. **Everything else is reviewed once.** The permission job is asked `SHOULD THIS BE BLOCKED?` The

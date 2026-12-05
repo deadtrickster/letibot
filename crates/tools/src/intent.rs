@@ -1065,6 +1065,25 @@ pub fn flag_reasons(program: &str, argv: &[Word]) -> Vec<&'static str> {
         .collect()
 }
 
+/// The machine's own state, as the programs that print it. The answer is a kernel counter or an
+/// account name, and the paths on the line are the things being MEASURED rather than opened for
+/// reading: `df -h /build` reports the filesystem that path sits on, it does not read `/build`.
+/// [`crate::ownership`] reads this so a line of nothing but box facts is the session looking at the
+/// host it was given, and not a read of something outside the session.
+///
+/// Narrow on purpose. `date` and `hostname` are out because `date -s` and `hostname NAME` SET them;
+/// `du` and `ls` walk a tree and read directory contents; `ps` and `pgrep` print other accounts'
+/// command lines; `printenv` prints credentials.
+pub const BOX_FACTS: [&str; 14] = [
+    "df", "nproc", "uptime", "free", "uname", "vmstat", "lsblk", "lscpu", "lsmod", "id", "whoami",
+    "groups", "logname", "tty",
+];
+
+/// Whether this program's answer is the machine's own state.
+pub fn is_box_fact(program: &str) -> bool {
+    BOX_FACTS.contains(&program)
+}
+
 fn program_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
     let mut v = name_intents(program, argv);
     // The flag table, applied in one place. Additive only: a rule can say an action
@@ -1224,12 +1243,49 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // Load generators drive processes; `fallocate` only allocates, so it writes.
         "stress" | "stress-ng" => vec![ProcessControl],
         "fallocate" => vec![WriteFile],
+        // A database opened READ-ONLY is a read of the file it names: the `-readonly` flag, or a
+        // URI whose query says `mode=ro` or `immutable=1`. The flag alone is not the whole answer,
+        // because the shell's own dot-commands reach the filesystem whatever the connection's mode
+        // (`.output` and `.once` write a named file, `.import`/`.restore`/`.backup` write a
+        // database, `.shell` runs a command) and the shell compiles in `writefile()`/`writetree()`.
+        // Any of those in the arguments takes the read back. Everything else — above all a plain
+        // `sqlite3 <db> <sql>`, whose SQL is a script this table cannot read — stays `Unknown`,
+        // which is the answer that names the program on the card.
+        "sqlite3" => {
+            let texts: Vec<&str> = argv.iter().filter_map(|w| w.text()).collect();
+            let opened_read_only = texts.iter().any(|t| {
+                matches!(*t, "-readonly" | "--readonly")
+                    || t.split_once('?')
+                        .map(|(_, query)| query)
+                        .unwrap_or("")
+                        .split('&')
+                        .any(|p| p == "mode=ro" || p == "immutable=1")
+            });
+            let reaches_the_filesystem = texts.iter().any(|t| {
+                let t = t.to_ascii_lowercase();
+                t.contains("writefile(")
+                    || t.contains("writetree(")
+                    || t.split([' ', '\t', '\n', ';', '('])
+                        .any(|tok| matches!(tok, ".output" | ".once" | ".log" | ".import" | ".restore" | ".backup" | ".shell"))
+            });
+            if opened_read_only && !reaches_the_filesystem {
+                vec![ReadFile]
+            } else {
+                vec![Unknown]
+            }
+        }
         "ps" | "pgrep" | "pidof" | "top" | "htop" | "lsof" | "journalctl" | "dmesg" | "atop"
         | "iotop" | "pstree" | "tty" | "whereis" | "lsb_release" | "printenv" | "tldr"
-        | "whatis" | "locate" => vec![Inspect],
+        | "whatis" | "locate" | "vmstat" | "lsmod" | "groups" | "logname" => vec![Inspect],
         // Checksums and text filters: each reads its input and prints, so `ReadFile`.
         "sha512sum" | "cksum" | "b2sum" | "paste" | "xmllint" | "tr" | "fold" | "expand"
-        | "unexpand" | "fmt" | "iconv" => vec![ReadFile],
+        | "unexpand" | "fmt" | "iconv"
+        // The rest of the filters with NO option that writes to a named file: `comm`, `join`
+        // (whose `-o` takes a FIELD LIST), `colrm`, `numfmt` and `tsort` put every byte on stdout,
+        // so the only place one lands is the redirection the grammar already read. Programs with an
+        // output flag are deliberately absent - `sort -o`, `tac -o` and `col -o` name a file to
+        // write, and a table entry that ignores the flag would be a claim no flag can undo.
+        | "comm" | "join" | "colrm" | "numfmt" | "tsort" => vec![ReadFile],
         // Control-flow and variable builtins with no effect of their own, which appear as stages
         // inside loops and `case` arms; the ones that change the environment have their own arm.
         "break" | "continue" | "return" | "shift" | "read" | "exit" | "let" | "getopts"

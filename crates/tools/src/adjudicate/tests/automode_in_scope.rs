@@ -1,0 +1,201 @@
+//! R414: in automode, the package's own read-only and test commands are the session's work.
+//!
+//! The operator's complaint was a card for every ordinary call a package session makes: a loop that
+//! runs the test binary once per name in a file it wrote itself, the repository's own `sh
+//! scripts/<x>.sh`, `comm` on two temp files, `df` and `nproc` to see whether the disk is full. All
+//! of it lands inside what the session owns, and none of it was the widening a card is for.
+//!
+//! What still asks here is the other half of the same shapes: the loop that writes to
+//! `/home/dead/out.log`, the loop whose list comes from the operator's home, a delete whose target is
+//! a line of a file, and a read of the host. Those are not made cheaper by anything in this file.
+
+use super::*;
+
+/// `Ok(the row's word)` when the gate admitted, `Err` when it put the call to somebody. With no
+/// adjudicator and no head attached an ask comes back a refusal whose outcome is `NotRun` - nobody
+/// decided - which is the ask, and the assertion below reads it as one.
+fn automode(command: &str) -> Result<String, String> {
+    at(command, crate::mode::Mode::AUTO)
+}
+
+/// The same call at another coordinate, for the tests whose subject is that nothing else changed.
+fn at(command: &str, mode: crate::mode::Mode) -> Result<String, String> {
+    let args = json!({ "command": command });
+    let mut g = AdjudicatedGate::new(Box::new(NoAdjudicator))
+        .with_surroundings(pinned())
+        .with_mode(mode);
+    match g.admit(&bash(&args)) {
+        GateDecision::Admit => Ok(g.log[0].ownership.clone().unwrap_or_default()),
+        GateDecision::Refuse { outcome, tell } => Err(format!("{outcome:?} {tell}")),
+    }
+}
+
+/// Item 1: the read-only filters, and the box facts. `comm` was the one this table had never heard
+/// of, so its card said "a program in it is not classified"; `df`/`nproc`/`uptime` ask nothing of any
+/// file the session does not own, because their operands name filesystems, not contents.
+#[test]
+fn the_packages_own_read_only_commands_are_the_sessions() {
+    for command in [
+        "comm -12 /tmp/a.txt /tmp/b.txt",
+        "join /tmp/a.txt /tmp/b.txt",
+        "sort /tmp/a.txt | wc -l",
+        "paste /tmp/a.txt /tmp/b.txt",
+        "numfmt --to=iec 1500",
+        "tsort /tmp/deps.txt",
+        // A database the invocation cannot write is a read of the file it names, and nothing else.
+        "sqlite3 -readonly /tmp/a.db \"select 1\"",
+        "df -h /build /data; nproc; uptime",
+        "free -m; uname -a; whoami",
+        "cargo test -p letibot-tools --lib",
+        "for c in tools harnessd; do sed -n '1,20p' crates/$c/Cargo.toml; done",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "worktree", "{command}");
+    }
+}
+
+/// Item 3: the package's own scripts, run from the session's own worktree - with and without the
+/// names of the files this change touched, which is how the operator's session spelled it.
+#[test]
+fn the_packages_own_scripts_are_the_sessions() {
+    for command in [
+        "sh scripts/check-test-attrs.sh",
+        "sh scripts/check-fmt.sh origin/main",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "worktree", "{command}");
+    }
+    // The same call with the file list from its own `git diff`: still the session's work, and the row
+    // says the unresolved part was judged rather than waved through.
+    let command = "sh scripts/check-test-attrs.sh $(git diff --name-only origin/main)";
+    assert_eq!(
+        automode(command).unwrap_or_else(|why| panic!("{command}: {why}")),
+        "in_scope_unresolved"
+    );
+}
+
+/// Item 2: an unresolved part that is only a loop variable, or the output of a command in the same
+/// line, does not widen the call. The loop reads its names out of a file in `/tmp` that the session
+/// wrote, and the stages say what runs: `cargo test` with a name as its filter, `cat` of a path,
+/// `echo` of the captured output.
+#[test]
+fn a_loop_of_the_commands_own_variables_is_the_sessions() {
+    for command in [
+        "while read -r t; do out=$(cargo test -p x -- \"$t\"); echo \"$out\"; done < /tmp/tests.txt",
+        "while read -r t; do cargo test -p x -- \"$t\"; done < /tmp/tests.txt",
+        "while read -r t; do cat \"$t\"; done < /tmp/a.txt",
+        "while read -r t; do wc -l \"$t\"; done < /tmp/a.txt",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "in_scope_unresolved", "{command}");
+    }
+}
+
+/// Item 5, and the half that keeps the last three tests honest: the same shapes ask when the
+/// unresolved part decides where bytes go, when the file it touches is not the session's, or when an
+/// unknown word could aim a delete.
+#[test]
+fn the_same_shapes_outside_the_scope_still_ask() {
+    for command in [
+        // The destination is the unknown word, so the write could land anywhere.
+        "while read -r t; do echo hi > \"$t\"; done < /tmp/a.txt",
+        "while read -r t; do cp /tmp/a \"$t\"; done < /tmp/a.txt",
+        // The same loop, writing the operator's home.
+        "while read -r t; do cargo test -p x -- \"$t\" > /home/dead/out.log; done < /tmp/a.txt",
+        // The same loop, reading its list out of the operator's home.
+        "while read -r t; do cat \"$t\"; done < /home/dead/list.txt",
+        // A delete whose target is a line of a file could name anything, `/` included.
+        "while read -r t; do rm -rf \"$t\"; done < /tmp/a.txt",
+        // A value from outside the command: not a loop variable, and nothing binds it here.
+        "cat $FILE",
+        "cp \"$SRC\" /tmp/out.txt",
+        // A script nobody can name, run by a shell.
+        "sh \"$SRC\" foo",
+        "python \"$SCRIPT\"",
+        // `git` writes exactly where its operands point.
+        "while read -r t; do git rm \"$t\"; done < /tmp/a.txt",
+        // `sqlite3` without the read-only flag can write the database named on its own line, and a
+        // read-only one whose dot-command opens a file writes that file whatever the mode says.
+        "sqlite3 /tmp/a.db \"update t set x=1\"",
+        "sqlite3 -readonly /tmp/a.db \".output /tmp/x\" \".dump\"",
+        // A read of a database that is not the session's, even with the flag.
+        "sqlite3 -readonly /home/dead/other/x.db \"select 1\"",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command} is not the session's own work: {:#?}",
+            automode(command)
+        );
+    }
+}
+
+/// A read of the host is still not the session's own work, whatever the file is about: this is the
+/// screen that once admitted `cat /etc/hostname`, `nmcli` and `ip` because a read "changes nothing".
+#[test]
+fn a_read_of_the_host_or_an_unknown_program_still_asks() {
+    for command in [
+        "cat /etc/hostname",
+        "cat /home/dead/.bashrc",
+        "nmcli -t dev status",
+        "sh /home/dead/other/x.sh",
+        "python -m pytest /home/dead/other/tests -q",
+        "while read -r t; do cat /home/dead/.bashrc; done < /tmp/a.txt",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command} is a read of the host"
+        );
+    }
+    // And a secret is refused outright, not merely asked.
+    assert!(automode("cat ~/.ssh/id_ed25519").is_err());
+}
+
+/// Item 4: running the project's own tests in its own scope, in a venv or out of one, is the
+/// session's work. The same command aimed at another tree is not.
+#[test]
+fn the_projects_own_tests_are_the_sessions() {
+    for command in [
+        "python3 -m pytest tests/ -q",
+        "/build/tmp/cachetier/venv/bin/python -m pytest tests/test_tier.py -q",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "worktree", "{command}");
+    }
+    assert!(automode("python -m pytest /home/dead/other/tests -q").is_err());
+}
+
+/// Every other coordinate is untouched: the automode ownership screen (rung 4b, the only place this
+/// file's rules are reached) needs the mode's decider to be the model, so at `writes-allowed` and at
+/// `always-ask` none of these is admitted as the session's own work. `df -h /build /data` does admit
+/// at `writes-allowed`, and did before this change - a line that only inspects is read, and a mode
+/// that seats a read admits it. That is the point of asserting on the ground, not on the outcome.
+#[test]
+fn another_mode_is_unchanged() {
+    for command in [
+        "comm -12 /tmp/a.txt /tmp/b.txt",
+        "while read -r t; do cargo test -p x -- \"$t\"; done < /tmp/tests.txt",
+        "sh scripts/check-test-attrs.sh $(git diff --name-only origin/main)",
+        "df -h /build /data; nproc; uptime",
+    ] {
+        for mode in [
+            crate::mode::Mode::WRITES_ALLOWED,
+            crate::mode::Mode::ALWAYS_ASK,
+        ] {
+            // Admitted, but not as something the session owns: the mode itself is what answered.
+            if let Ok(landed) = at(command, mode) {
+                assert!(
+                    landed.is_empty(),
+                    "{command} at {mode:?} admitted as `{landed}`, which is the automode screen"
+                );
+            }
+        }
+    }
+    // Automode, the same calls, all admitted by the screen. The pair of assertions is what makes
+    // "nothing else changed" mean something: the ground differs, not just the verdict.
+    for command in [
+        "comm -12 /tmp/a.txt /tmp/b.txt",
+        "df -h /build /data; nproc; uptime",
+    ] {
+        assert!(!automode(command).unwrap().is_empty(), "{command}");
+    }
+}

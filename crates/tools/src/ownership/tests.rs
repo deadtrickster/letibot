@@ -277,3 +277,72 @@ fn an_unknown_program_is_not_owned() {
     let why = super::admits(&r, &owned(), &workspace()).expect_err("nobody can place this program");
     assert!(why.contains("does not know this program"), "{why}");
 }
+
+/// R414: the parts the grammar could not resolve do not widen the call when the command makes them
+/// itself - a variable its own `read` binds, a name it assigns, the output of its own substitution -
+/// because the stages say what runs and where it lands.
+#[test]
+fn a_value_the_command_makes_for_itself_is_bounded() {
+    for command in [
+        "while read -r t; do cargo test -p x -- \"$t\"; done < /tmp/tests.txt",
+        "while read -r t; do out=$(cargo test -p x -- \"$t\"); echo \"$out\"; done < /tmp/tests.txt",
+        "sh scripts/check-test-attrs.sh $(git diff --name-only origin/main)",
+    ] {
+        let r = request(command);
+        let b = r.reading.as_ref().expect("a reading travels");
+        super::bound_within(b, &owned(), &workspace())
+            .unwrap_or_else(|why| panic!("{command}: {why}"));
+    }
+}
+
+/// The same shapes are a widening when the unknown word decides where the bytes go, which program
+/// runs, or what is destroyed - and when the value comes from outside the command at all.
+#[test]
+fn a_value_that_could_aim_anywhere_is_not_bounded() {
+    for command in [
+        // A value from outside: nothing in this line binds it.
+        "cat $FILE",
+        "cp \"$SRC\" /tmp/out.txt",
+        // Bound by the loop, and it is the destination - so the write could land anywhere.
+        "while read -r f; do echo hi > \"$f\"; done < /tmp/a.txt",
+        "while read -r t; do cp /tmp/a \"$t\"; done < /tmp/a.txt",
+        // A delete whose target is a line of a file, and a script nobody can name.
+        "while read -r t; do rm -rf \"$t\"; done < /tmp/a.txt",
+        "while read -r t; do git rm \"$t\"; done < /tmp/a.txt",
+        "sh \"$SRC\" foo",
+        "python \"$SCRIPT\"",
+        // Neither a variable nor a substitution: nothing here says what the word becomes. (The
+        // grammar resolves `{a,b}.txt` into two literals, so it is not an unknown word at all;
+        // split by a space it is, and nothing in the line says what it becomes.)
+        "echo {a b,c}",
+        "echo $((1 + 1))",
+    ] {
+        let r = request(command);
+        let b = r.reading.as_ref().expect("a reading travels");
+        assert!(
+            super::bound_within(b, &owned(), &workspace()).is_err(),
+            "{command} widens, and was read as the session's own"
+        );
+    }
+}
+
+/// R414: a line of box facts is the session looking at the host it was given - the paths on it name
+/// filesystems, not contents. A read of a host file is not a box fact, and a box fact next to one is
+/// not a line of nothing but box facts.
+#[test]
+fn a_box_fact_is_the_sessions_own_look_at_the_host() {
+    for command in [
+        "df -h /build /data; nproc; uptime",
+        "free -m; uname -a; whoami",
+        "lsblk; lsmod; vmstat 1 2",
+    ] {
+        let mut r = request(command);
+        r.tier = crate::adjudicate::Tier::MayApprove;
+        super::admits(&r, &owned(), &workspace()).unwrap_or_else(|e| panic!("{command}: {e}"));
+    }
+    let mut r = request("df -h /build; cat /etc/hostname");
+    r.tier = crate::adjudicate::Tier::MayApprove;
+    let why =
+        super::admits(&r, &owned(), &workspace()).expect_err("reading /etc is not a box fact");
+    assert!(why.contains("system_config"), "{why}");
+}

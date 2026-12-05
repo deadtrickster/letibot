@@ -4441,13 +4441,28 @@ impl Gate for AdjudicatedGate {
                 crate::ownership::admits(&req, &self.owned(), std::path::Path::new(&ws))
             && landed.unread.is_none()
         {
-            let basis = format!(
-                "admitted: automode, and every effect of this call lands in what the session \
-                 owns ({}, on {}) - the worktree, its scratch, a temp directory or a path its own \
-                 command created. Nothing was consulted, and nothing outside those moved",
-                landed.at.as_str(),
-                self.own_branch.as_deref().unwrap_or("its own branch")
-            );
+            // R414: a call whose unresolved parts are its own loop variables and its own
+            // substitutions is admitted on a different ground, and the row says which: the widening
+            // the grammar attaches to such a word is a claim about the word, not about the command.
+            let basis = if landed.bound {
+                format!(
+                    "admitted: automode, and every effect of this call lands in what the session \
+                     owns ({}, on {}). The parts the grammar could not resolve are the command's own \
+                     loop variables and its own substitutions, judged by the programs and paths of \
+                     the stages they run in; the placed parts are all inside the worktree, its \
+                     scratch, a temp directory or a path its own command created",
+                    landed.at.as_str(),
+                    self.own_branch.as_deref().unwrap_or("its own branch")
+                )
+            } else {
+                format!(
+                    "admitted: automode, and every effect of this call lands in what the session \
+                     owns ({}, on {}) - the worktree, its scratch, a temp directory or a path its own \
+                     command created. Nothing was consulted, and nothing outside those moved",
+                    landed.at.as_str(),
+                    self.own_branch.as_deref().unwrap_or("its own branch")
+                )
+            };
             let d = AdjudicationDecision::selected(&req, "allow_once", "gate:owned", &basis);
             self.owned = Some(landed.label());
             self.breaker.admitted(&direction);

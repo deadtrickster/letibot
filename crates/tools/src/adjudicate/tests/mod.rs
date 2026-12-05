@@ -178,6 +178,7 @@ fn bash_at<'a>(args: &'a Value, turn_id: &'a str) -> GateCall<'a> {
 }
 
 mod allow_all;
+mod automode_in_scope;
 mod boundary;
 mod breaker;
 mod card;

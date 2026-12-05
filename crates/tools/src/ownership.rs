@@ -11,7 +11,10 @@
 //! `AlwaysAsk` and `Blocked` outright (the always-ask list is the operator's whatever the session
 //! owns), and a call it cannot place is not owned.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
+
+use letibot_code::shell::{Construct, Decides, Normalised, Stage};
 
 use crate::adjudicate::{AdjudicationRequest, Tier};
 use crate::intent::{Baseline, Intent, Region, UNRESOLVED_TARGET};
@@ -181,14 +184,19 @@ pub struct Landed {
     /// `None` for a call layer A read, `Some(why)` for one it could not: the operator's data says
     /// an unreadable command in the session's own worktree runs, and the row has to say so.
     pub unread: Option<String>,
+    /// True when the call had parts the grammar could not resolve and every one of them was the
+    /// command's own: a loop variable it binds, an assignment it makes, its own substitution. See
+    /// [`bound_within`].
+    pub bound: bool,
 }
 
 impl Landed {
-    /// The row's word: `worktree`, or `unread, owned cwd`.
+    /// The row's word: `worktree`, `in_scope_unresolved`, or `unread, owned cwd`.
     pub fn label(&self) -> String {
-        match self.unread {
-            None => self.at.label().to_string(),
-            Some(_) => "unread_owned_cwd".to_string(),
+        match (&self.unread, self.bound) {
+            (Some(_), _) => "unread_owned_cwd".to_string(),
+            (None, true) => "in_scope_unresolved".to_string(),
+            (None, false) => self.at.label().to_string(),
         }
     }
 }
@@ -223,12 +231,25 @@ pub fn admits(
     if !reading.flows.is_empty() {
         return Err("it moves a secret, which is never owned".into());
     }
-    if !reading.resolved {
+    // R414: the parts the grammar could not spell out widen the call only when they come from
+    // outside it. A loop variable this command's own `read` binds, a name it assigns, or the output
+    // of its own substitution is the session's own data: the stages say what runs and where it
+    // lands, and the unknown word is an argument inside them.
+    let unresolved = reading
+        .command
+        .as_ref()
+        .is_some_and(|n| !n.unresolved.is_empty());
+    let bound = unresolved && bound_within(reading, owned, workspace).is_ok();
+    if !reading.resolved && !bound {
         // The operator's own data: a command the grammar could not read that runs in the
         // session's own worktree runs. Recorded as such, so the corpus can count them.
         return owned_cwd(req, owned, workspace, reading);
     }
-    effects(reading, workspace, owned).map(|at| Landed { at, unread: None })
+    effects(reading, workspace, owned, bound).map(|at| Landed {
+        at,
+        unread: None,
+        bound,
+    })
 }
 
 /// The unread case, on its own: the worktree itself is what the command runs in, so that is what
@@ -260,12 +281,19 @@ fn owned_cwd(
                 .cloned()
                 .unwrap_or_else(|| "the grammar could not read the command".into()),
         ),
+        bound: false,
     })
 }
 
 /// Every write and destroy target, and where it lands; and, for a call that names no write, what
-/// layer A could read about where it goes.
-fn effects(reading: &Baseline, workspace: &Path, owned: &Owned) -> Result<Where, String> {
+/// layer A could read about where it goes. `bound` says the unresolved parts were already judged by
+/// [`bound_within`], so the widening they carry is not counted a second time.
+fn effects(
+    reading: &Baseline,
+    workspace: &Path,
+    owned: &Owned,
+    bound: bool,
+) -> Result<Where, String> {
     if reading.intents.contains(&Intent::Network) {
         return Err("it reaches the network, which no session owns".into());
     }
@@ -276,10 +304,17 @@ fn effects(reading: &Baseline, workspace: &Path, owned: &Owned) -> Result<Where,
         }
         let t = s.target.trim();
         if t.is_empty() || t == UNRESOLVED_TARGET {
-            return Err(format!(
-                "its {} names no path layer A can place",
-                s.intent.as_str()
-            ));
+            if !bound {
+                return Err(format!(
+                    "its {} names no path layer A can place",
+                    s.intent.as_str()
+                ));
+            }
+            // `bound_within` refused an unknown destination, an unknown program and every destroy
+            // intent, so what is left here is the artefact of an unknown ARGUMENT carried by a
+            // program whose write is its own tree: `cargo test -- "$t"` writes the build tree, which
+            // the regions below place, and the unknown word is a test name.
+            continue;
         }
         let p = Path::new(t);
         let abs = if p.is_absolute() {
@@ -304,12 +339,27 @@ fn effects(reading: &Baseline, workspace: &Path, owned: &Owned) -> Result<Where,
     match placed {
         Some(at) => Ok(at),
         None => {
+            // R414: a box fact is the machine's own state - how full a disk is, how many cores, the
+            // load, the account this runs as - and `df -h /build` names a FILESYSTEM rather than
+            // opening `/build`. So a line of nothing but these is the session looking at the host it
+            // was given. `cat /etc/hostname` is not a box fact and still asks: reading a file the
+            // session does not own is not its own work, whatever the file is about.
+            if all_box_facts(reading) {
+                return owned
+                    .covers(workspace)
+                    .ok_or_else(|| "it runs outside the session's worktree".into());
+            }
             if reading.intents.contains(&Intent::Unknown) {
                 return Err(
                     "layer A does not know this program, so what it does cannot be placed".into(),
                 );
             }
             for r in &reading.regions {
+                if *r == Region::Unbounded && bound {
+                    // The same parts `bound_within` already judged: the value is the command's own,
+                    // and the stages above say where it goes.
+                    continue;
+                }
                 if !matches!(
                     r,
                     Region::Workspace | Region::Scratch | Region::Temp | Region::None
@@ -325,6 +375,288 @@ fn effects(reading: &Baseline, workspace: &Path, owned: &Owned) -> Result<Where,
                 .ok_or_else(|| "it runs outside the session's worktree".into())
         }
     }
+}
+
+/// The intents a reading may carry while some part of it is unresolved and still be the session's
+/// own work: looking, reading, writing where the check above places it, and running its own code.
+/// Everything else - a delete, the network, privilege, a permission, a process, a device, an
+/// install, a publish, a change that outlives the session, the machine itself - is an effect an
+/// unknown word could aim anywhere, so the widening stays. A positive list, so a new [`Intent`] is
+/// refused by default rather than admitted by omission.
+const OWNABLE_WHILE_UNRESOLVED: [Intent; 4] = [
+    Intent::Inspect,
+    Intent::ReadFile,
+    Intent::WriteFile,
+    Intent::ExecuteCode,
+];
+
+/// R414: whether the parts of this reading the grammar could not resolve widen the call.
+///
+/// `Ok` when each of them is a value this command makes for itself - a variable its own `read`
+/// binds, a name it assigns in the same line, or the output of a command this reading resolved as a
+/// stage of its own - and none of them decides *which program runs* or *where the bytes go*. Those
+/// two are the ways an unknown value gets outside the command's own text; an argument of a program
+/// this screen has already placed is the session's own data.
+///
+/// ```text
+/// while read -r t; do cargo test -p x -- "$t"; done < /tmp/tests.txt   Ok: the loop's own name
+/// sh scripts/check.sh $(git diff --name-only)                          Ok: its own substitution
+/// while read -r f; do echo hi > "$f"; done < /tmp/list.txt             Err: an unknown destination
+/// cat $FILE                                                            Err: a value from outside
+/// ```
+///
+/// Judged on the constructs and the stages, never on the prose findings: a finding says the word's
+/// scope is "the widest it could reach", which is true of the word and is not a claim about the
+/// command. The placed half stays [`effects`]' business - a loop that reads its list out of
+/// `/home/dead/list.txt`, or writes to `/home/dead/out.log`, is refused because that file is not the
+/// session's.
+pub fn bound_within(reading: &Baseline, owned: &Owned, workspace: &Path) -> Result<(), String> {
+    let n = reading
+        .command
+        .as_ref()
+        .ok_or("there is no parsed command to judge")?;
+    if !reading
+        .intents
+        .iter()
+        .all(|i| OWNABLE_WHILE_UNRESOLVED.contains(i))
+    {
+        return Err("it carries an effect an unknown word could aim anywhere".into());
+    }
+    let bound = bound_names(n);
+    for u in &n.unresolved {
+        // An unknown program, an unknown redirection target, an unreadable shape: no stage of this
+        // reading says what runs or where the bytes land, so there is nothing to bound it with.
+        if !matches!(u.decides, Decides::Argument | Decides::Assignment) {
+            return Err(format!(
+                "`{}` decides {}, so it is not a value this command makes",
+                u.text,
+                u.decides.as_str()
+            ));
+        }
+        match &u.construct {
+            // The command inside is a stage of this reading, read and placed like any other, so all
+            // this word adds is bytes the session's own command produced.
+            Construct::CommandSubstitutionValue | Construct::ProcessSubstitutionPath => {}
+            Construct::ParameterExpansion { name } => {
+                if !bound.contains(name.as_str()) {
+                    return Err(format!(
+                        "`{}` is a value from outside this command, not a loop variable it binds",
+                        u.text
+                    ));
+                }
+            }
+            // A brace expansion, a heredoc the shell expands, arithmetic, `$'...'`, a compound in an
+            // argument, a parse error: nothing in this reading says what the word becomes.
+            other => {
+                return Err(format!(
+                    "{} is not a loop variable or a substitution",
+                    other.as_str()
+                ));
+            }
+        }
+        // An assignment binds a value: nothing runs and nothing lands because of it. An ARGUMENT is
+        // the session's own data only for a program that cannot turn it into a destination or into
+        // code to run.
+        if u.decides == Decides::Argument {
+            let Some(stage) = u.stage.and_then(|i| n.stages.get(i)) else {
+                return Err(format!(
+                    "`{}` sits in no stage this reading can place",
+                    u.text
+                ));
+            };
+            if !unknown_is_data(stage, owned, workspace) {
+                return Err(format!(
+                    "`{}` is an argument of `{}`, which takes such a word as a destination or as code",
+                    u.text,
+                    stage.program_name().unwrap_or("a program nobody can name")
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The names this command binds for itself: `read`'s operands (its input is a file the command
+/// opened, so the values it reads in are the session's own data) and every `VAR=` it makes. A `for`
+/// list the grammar could unroll is already substituted into the stages, so no variable of it is
+/// left to judge; a list built from a glob is not unrolled, and stays a widening.
+fn bound_names(n: &Normalised) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for a in n
+        .assignments
+        .iter()
+        .chain(n.stages.iter().flat_map(|s| s.assignments.iter()))
+    {
+        out.insert(a.name.as_str());
+    }
+    for s in &n.stages {
+        if s.program_name() != Some("read") {
+            continue;
+        }
+        out.extend(
+            s.argv
+                .iter()
+                .filter_map(|w| w.literal())
+                .filter(|t| !t.starts_with('-')),
+        );
+    }
+    out
+}
+
+/// The programs that may be handed a word nobody can spell out, because they take it as a name to
+/// open, a filter to apply, or a target of their own build - never as a place to write. Everything
+/// else keeps the widening, which is the safe direction: the ask stands. `git` is deliberately
+/// absent, because `git rm "$t"` and `git checkout -- "$t"` write exactly where the word points, and
+/// so are the formatters, because `-w` and `-i` rewrite the file named.
+const UNKNOWN_IS_DATA: &[&str] = &[
+    // Readers: the word names something to open.
+    "cat",
+    "head",
+    "tail",
+    "less",
+    "more",
+    "strings",
+    "od",
+    "xxd",
+    "hexdump",
+    "base64",
+    "cut",
+    "nl",
+    "rev",
+    "sort",
+    "uniq",
+    "column",
+    "comm",
+    "join",
+    "paste",
+    "expand",
+    "unexpand",
+    "fold",
+    "fmt",
+    "colrm",
+    "numfmt",
+    "tsort",
+    "tr",
+    "diff",
+    "cmp",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "jq",
+    "yq",
+    "xmllint",
+    "zcat",
+    "gunzip",
+    "wc",
+    "file",
+    "stat",
+    "ls",
+    "du",
+    "tree",
+    "seq",
+    // Checksums and the binary readers: the word names something to measure.
+    "md5sum",
+    "sha1sum",
+    "sha256sum",
+    "sha512sum",
+    "cksum",
+    "sum",
+    "b2sum",
+    "nm",
+    "objdump",
+    "readelf",
+    "size",
+    "addr2line",
+    "c++filt",
+    "ldd",
+    // The package's own build and test drivers: their writes are their own tree, and the word is a
+    // test name, a package name or a make target.
+    "cargo",
+    "rustc",
+    "make",
+    "cmake",
+    "ninja",
+    "go",
+    "npm",
+    "pnpm",
+    "yarn",
+    "dotnet",
+    "mix",
+    "mvn",
+    "gradle",
+    // Words printed, never opened.
+    "echo",
+    "printf",
+    "true",
+    "false",
+    "test",
+    "[",
+    "[[",
+    "expr",
+    ":",
+    "read",
+];
+
+/// The interpreters [`crate::intent::runs_its_arguments`] does not name. Each runs the file its first
+/// positional names, so an unknown word in that position is code rather than data.
+const RUNS_CODE: [&str; 14] = [
+    "python", "python2", "python3", "perl", "ruby", "node", "deno", "bun", "php", "lua", "luajit",
+    "Rscript", "julia", "tclsh",
+];
+
+/// Whether the program receiving this word can do nothing but read it or filter it.
+///
+/// A shell or an interpreter is the case worth the walk: `sh "$t"` runs a script nobody can name,
+/// while `sh scripts/check.sh $(git diff --name-only)` runs one named literally, inside the session's
+/// own tree, and the unknown words are that script's arguments - the same call the gate already
+/// admits with the script's body unread.
+fn unknown_is_data(stage: &Stage, owned: &Owned, workspace: &Path) -> bool {
+    let Some(prog) = stage.program_name() else {
+        // Nobody can name the program, so nothing here says what the word becomes.
+        return false;
+    };
+    if crate::intent::runs_its_arguments(prog) || RUNS_CODE.contains(&prog) {
+        let mut script: Option<&str> = None;
+        for w in &stage.argv {
+            match w.literal() {
+                // A flag, or a literal word after the script: the script's own arguments.
+                Some(t) if t.starts_with('-') && t.len() > 1 => {}
+                Some(t) if script.is_none() => script = Some(t),
+                Some(_) => {}
+                // An unresolved word. Data only once the file to run has been named, by a literal
+                // path inside what this session owns.
+                None => {
+                    return script.is_some_and(|s| {
+                        s.contains('/') && {
+                            let p = Path::new(s);
+                            let abs = if p.is_absolute() {
+                                p.to_path_buf()
+                            } else {
+                                workspace.join(p)
+                            };
+                            owned.covers(&abs).is_some()
+                        }
+                    });
+                }
+            }
+        }
+        return false;
+    }
+    crate::intent::is_box_fact(prog) || UNKNOWN_IS_DATA.contains(&prog)
+}
+
+/// Every stage of this reading prints the machine's own state, and none of them is a program this
+/// table has never heard of.
+fn all_box_facts(reading: &Baseline) -> bool {
+    let Some(n) = &reading.command else {
+        return false;
+    };
+    !n.stages.is_empty()
+        && n.stages.iter().all(|s| match s.program_name() {
+            Some(p) => crate::intent::is_box_fact(p),
+            None => false,
+        })
 }
 
 /// The lexical spelling of `p`: `..` folded, `.` dropped.
