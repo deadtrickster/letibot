@@ -395,6 +395,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A `[fallback]` name the session could not take, with the reason: the ladder is still trying,
     // so this is why it is not going *there* rather than a fault of its own.
     ("model_fallback_skip", Class::Routine, Action::Nothing),
+    // The ladder is spent, the server is still retryable and there is no other name to move to: the
+    // wait before the round is taken again, one step per `[provider] endpoint_waits`. The wait IS
+    // the handling; `model_endpoint_retry` is the red half, for when the last wait is spent too.
+    ("endpoint_wait", Class::Routine, Action::Nothing),
     // The session store was busy and a turn is waiting to write its rows: the wait IS the
     // handling, nothing is lost (the rows are in memory), and if the store stays wedged the
     // turn fails under its own name.
@@ -1967,16 +1971,18 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_118_routine_16_refused_and_127_failures() {
+    fn the_table_is_119_routine_16_refused_and_127_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 261, "the table's size");
-        // 118: housekeeping, a command's own answer, and a hiccup already being handled.
-        assert_eq!(count(Class::Routine), 118, "the limits are routine");
+        assert_eq!(TABLE.len(), 262, "the table's size");
+        // 119: housekeeping, a command's own answer, and a hiccup already being handled - the
+        // newest is `endpoint_wait`, a wait before a round is taken again on a failing server.
+        assert_eq!(count(Class::Routine), 119, "the limits are routine");
         assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 127, and 118 + 16 + 127 is the 261 above: every row sits in exactly one register.
-        // The `reseat_cache_*` three are the newest: a restart's re-seat held back by a warm prefix
-        // cache is a decision the operator is asked about, and all three endings are housekeeping.
+        // 127, and 119 + 16 + 127 is the 262 above: every row sits in exactly one register.
+        // The `reseat_cache_*` three are the newest failures: a restart's re-seat held back by a
+        // warm prefix cache is a decision the operator is asked about, and all three endings are
+        // housekeeping.
         assert_eq!(count(Class::Failure), 127);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
