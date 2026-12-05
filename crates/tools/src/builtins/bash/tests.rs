@@ -1131,6 +1131,42 @@ fn a_silent_host_asks_rather_than_being_sized_from_this_box() {
     );
 }
 
+/// A cap that machine could never hold comes back `DoesNotFit`, and what the bash caller gets is
+/// that machine's numbers rather than a person's no: nobody was asked, because there was nothing a
+/// person could have approved.
+#[test]
+fn a_cap_that_does_not_fit_is_said_as_the_machines_numbers_not_a_persons_no() {
+    let small = Machine::There {
+        host: "lubuntu3".into(),
+        mem: Some(crate::exec::memory::Meminfo {
+            total: 8 * GIB,
+            available: 6 * GIB,
+            swap_free: 2 * GIB,
+        }),
+    };
+    let (got, cards) = decided(
+        &small,
+        &clippy_12g(),
+        MemoryGrant::DoesNotFit("12 GiB does not fit on lubuntu3.".into()),
+    );
+    assert_eq!(
+        cards.len(),
+        1,
+        "the ask was above the ceiling, so it was put"
+    );
+    let refused = got.expect_err("a cap that cannot exist there does not run");
+    assert!(
+        refused.payload.contains("12 GiB does not fit on lubuntu3"),
+        "{}",
+        refused.payload
+    );
+    assert!(
+        !refused.payload.contains("operator said no"),
+        "nobody refused this call: {}",
+        refused.payload
+    );
+}
+
 /// A fraction of what is free cannot be resolved on a host that did not answer, so the call is
 /// refused with a sentence the model can act on: there is no number to ask a person for.
 #[test]

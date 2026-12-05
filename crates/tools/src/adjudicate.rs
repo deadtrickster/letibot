@@ -3624,20 +3624,47 @@ impl Gate for AdjudicatedGate {
             return MemoryGrant::Granted;
         }
         self.refresh_grants();
-        // A session grant covers an ask no larger than it and no larger than what is free.
-        // Uncapped is covered only by an uncapped grant, and an uncapped ask has no size to hold
-        // against what is free, so the grant itself is the operator's word on it. A machine whose
-        // memory was not read has no "what is free" to hold it against, so every ask is a fresh
-        // question rather than one admitted on figures nobody has.
+        // The operator's word is the whole answer: a session grant of N covers any later ask up to
+        // N for the rest of the session. What is free at the moment is NOT part of it - a cap bounds
+        // the command and reserves nothing, and the amount worth granting is regularly larger than
+        // what happens to be free, so holding the grant against `MemAvailable` made it cover
+        // nothing at all and the same ask came back as a new card (R419). Uncapped is covered only
+        // by an uncapped grant, which is the operator's word about the box itself.
         let covered = match (self.memory_session, ask.bytes) {
-            (Some(None), _) => true,
-            (Some(Some(up_to)), Some(b)) => ask
-                .machine
-                .numbers()
-                .is_some_and(|m| b <= up_to && b <= m.available),
-            _ => false,
+            (Some(None), _) => Some(None),
+            (Some(Some(up_to)), Some(b)) if b <= up_to => Some(Some(up_to)),
+            _ => None,
         };
-        if covered {
+        if let Some(grant) = covered {
+            // What that machine could never hold is not this grant's to cover: a session granted
+            // here and placed on a smaller box is asked about the other machine's memory, and a
+            // person's word about this one does not reach it. Said with those numbers, not asked.
+            if let (Some(b), Some(m)) = (ask.bytes, ask.machine.numbers()) {
+                let fits = m.total.saturating_add(m.swap_free);
+                if b > fits {
+                    let host = ask
+                        .machine
+                        .host()
+                        .map(|h| format!(" on {h}"))
+                        .unwrap_or_default();
+                    return MemoryGrant::DoesNotFit(format!(
+                        "{} does not fit{host}: that machine has {} of memory and {} of swap free, \
+                         so the largest cap a command there can be given is {}. Run it where it \
+                         fits, or ask for less{}.",
+                        crate::exec::human_bytes(b),
+                        crate::exec::human_bytes(m.total),
+                        crate::exec::human_bytes(m.swap_free),
+                        crate::exec::human_bytes(fits),
+                        match grant {
+                            Some(up_to) => format!(
+                                " (this session is granted up to {})",
+                                crate::exec::human_bytes(up_to)
+                            ),
+                            None => String::new(),
+                        },
+                    ));
+                }
+            }
             return MemoryGrant::Granted;
         }
         if self.adjudicator.describe().starts_with("none") {
@@ -3745,6 +3772,8 @@ impl Gate for AdjudicatedGate {
                 "refuse"
             }
             MemoryGrant::NotAsked => "refuse",
+            // Not produced on this path: a cap the machine cannot hold is refused before any card.
+            MemoryGrant::DoesNotFit(_) => "refuse",
         };
         self.record(req, d, effect, direction.key());
         answer

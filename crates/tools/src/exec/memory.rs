@@ -453,6 +453,10 @@ pub enum MemoryGrant {
     Refused(String),
     /// Nobody could be asked: a gate with no person behind it. The call does not run.
     NotAsked,
+    /// More than the machine the command runs on holds in total, so no cap of that size exists
+    /// there and the session's grant cannot reach it. Refused with that machine's numbers rather
+    /// than put to a person, who would be asked to approve a cap that cannot be given.
+    DoesNotFit(String),
 }
 
 #[cfg(test)]

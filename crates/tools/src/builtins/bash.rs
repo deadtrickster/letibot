@@ -547,6 +547,12 @@ fn decide_memory(
                         q.ask_or_smaller(),
                     ),
                 ))),
+                // Nobody refused this: the machine is what cannot hold it, so the sentence is its
+                // numbers rather than a person's no.
+                MemoryGrant::DoesNotFit(why) => Err(Box::new(Invocation::not_run(
+                    "the memory this call asked for does not fit on that machine",
+                    format!("nothing was run. {why}"),
+                ))),
             }
         }
     }
