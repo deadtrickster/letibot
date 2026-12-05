@@ -6693,3 +6693,90 @@ fn walking_down_into_a_live_pane_taller_than_the_glass_reaches_the_tail() {
         a.body_len - a.view_room
     );
 }
+
+/// A page landing above renumbers every row, and the live marker's run with them: a run left at its
+/// old number read on the next frame as a marker that moved, which rebuilt the whole window again.
+#[test]
+fn a_page_landing_above_keeps_the_marker_run_on_its_row() {
+    let mut a = app();
+    // The rung that folds the working away, so the thinking below is a run with a marker.
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    a.session_id = "s".into();
+    a.items_base = 60;
+    let mut seq = 0u64;
+    let mut push = |a: &mut App, id: String, item: TranscriptItem| {
+        seq += 2;
+        let kind = match &item {
+            TranscriptItem::Reasoning { .. } => "reasoning",
+            _ => "user",
+        };
+        a.apply(ServerFrame::Event(env(
+            seq - 1,
+            testing::appended(&id, kind),
+        )));
+        a.apply(ServerFrame::Event(env(
+            seq,
+            SessionEvent::TranscriptContent {
+                item_id: id,
+                item: Box::new(item),
+            },
+        )));
+    };
+    for i in 0..10u64 {
+        push(
+            &mut a,
+            format!("u.{i}"),
+            TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![letibot_transcript::UserPart::Text {
+                    text: format!("row {i}\n"),
+                }],
+            },
+        );
+    }
+    // The newest rows are thinking the fold hides: a run, which the marker counts.
+    for i in 0..3u64 {
+        push(
+            &mut a,
+            format!("r.{i}"),
+            TranscriptItem::Reasoning {
+                text: format!("thinking {i}\n"),
+                field: letibot_transcript::ReasoningField::ReasoningContent,
+                truncated: false,
+            },
+        );
+    }
+    a.walk_limit = 1;
+    let _ = a.screen(100, 20);
+    let live = a.marker_facts.live;
+    let before = a.newest_run_row(&live);
+    assert!(before.is_some(), "no run, so this asserts nothing");
+
+    let page: Vec<SnapshotItem> = (40..60u64)
+        .map(|i| SnapshotItem {
+            item_id: format!("p.{i}"),
+            kind: "user".into(),
+            ledger_head: String::new(),
+            ts: 0,
+            item: Some(TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![letibot_transcript::UserPart::Text {
+                    text: format!("older row {i}\n"),
+                }],
+            }),
+            citations: Vec::new(),
+        })
+        .collect();
+    a.apply(ServerFrame::RowsFetched {
+        session_id: "s".into(),
+        transcript: None,
+        from: 40,
+        rows: page,
+    });
+    assert_eq!(
+        a.marker_facts.run,
+        a.newest_run_row(&live),
+        "the run kept its old number after the rows under it moved"
+    );
+    assert_eq!(a.marker_facts.run, before.map(|r| r + 20));
+}

@@ -87,6 +87,14 @@ impl App {
         )
     }
 
+    /// The live marker's run, read again after the rows under it were renumbered: a page landing above
+    /// or rows dropped above move every index, and a run left at its old number reads next frame as a
+    /// marker that moved, which rebuilt the whole window a second time.
+    pub(crate) fn restate_marker_run(&mut self) {
+        let live = self.marker_facts.live;
+        self.marker_facts.run = self.newest_run_row(&live);
+    }
+
     /// Where the marker counting row `idx` is drawn: the start of the stretch of undrawn rows it
     /// belongs to, and the drawn row before it, whose line the marker is glued to. A run spans
     /// rounds, so its marker can sit on an earlier round's prose line.
@@ -962,6 +970,7 @@ impl App {
         // window is drawn again from the end. One window's work, once per trim.
         self.prune_to_the_rows();
         self.invalidate_history_from(0);
+        self.restate_marker_run();
         if self.items.is_empty() {
             return;
         }
@@ -1308,6 +1317,7 @@ impl App {
                 self.invalidate_history_from(0);
                 self.hist_upto = 0;
             }
+            self.restate_marker_run();
             return;
         }
         // The page was empty or short, so what is above cannot be reached: empty means nothing is above, short means a
@@ -1393,6 +1403,7 @@ impl App {
             self.invalidate_history_from(0);
             self.hist_upto = 0;
         }
+        self.restate_marker_run();
     }
 
     /// The ordinal of the oldest row this head holds, in the transcript that row belongs to. The id
