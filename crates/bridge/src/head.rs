@@ -2376,14 +2376,20 @@ impl Head {
     /// [`Head::set_model`] with the wait named, so the silence it reports is testable.
     pub fn set_model_within(&self, want: &str, patience: Duration) -> Result<String, String> {
         self.may_write()?;
-        let line = model_line(want);
+        self.slash_said(&model_line(want), patience)
+    }
+
+    /// Send a slash verb and wait for the answer to THIS line. A slash reply comes back as a
+    /// `slash` / `slash_refused` warning, so the wait is for the reply that carries this line and
+    /// not for any reply: an answer to a verb typed earlier is still in the state.
+    fn slash_said(&self, line: &str, patience: Duration) -> Result<String, String> {
         let before = {
             let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             g.slashes
         };
         {
             let mut c = self.said_client()?;
-            c.slash(0, &line).map_err(|e| e.to_string())?;
+            c.slash(0, line).map_err(|e| e.to_string())?;
         }
         let deadline = Instant::now() + patience;
         loop {
@@ -2417,6 +2423,21 @@ impl Head {
                 .unwrap_or_else(|e| e.into_inner());
             drop(next);
         }
+    }
+
+    /// `/gate reopen SEAT`: lift this session's refusal circuit breaker so its calls are asked
+    /// again (R420). The seat travels IN THE LINE because every bridge head shares one identity,
+    /// so the daemon can only check the name the line carries - which is why the caller refuses
+    /// before sending a line that names nobody: that spelling is a person at a head's, not a
+    /// seat's to use.
+    pub fn reopen_breaker(&self, seat: &str) -> Result<String, String> {
+        self.reopen_breaker_within(seat, MODEL_PATIENCE)
+    }
+
+    /// [`Head::reopen_breaker`] with the wait named, so a test reports the silence it caused.
+    pub fn reopen_breaker_within(&self, seat: &str, patience: Duration) -> Result<String, String> {
+        self.may_write()?;
+        self.slash_said(&format!("gate reopen {seat}"), patience)
     }
 
     /// The session's own rows, as the daemon serves them to a head - `leticode_transcript`.

@@ -1419,6 +1419,12 @@ impl<'a> Sessions<'a> {
                 Err(e) => SlashReply::refused(vec![e.to_string()]),
             },
             Slash::Gate(verb) => {
+                // A breaker lives in the running gate, not in the corpus, so this verb never goes
+                // through `gate()` - and who may lift it is decided here, where the session's
+                // recorded starter is.
+                if let crate::slash::GateVerb::Reopen { seat } = &verb {
+                    return self.gate_reopen(session_id, seat, by);
+                }
                 let at = self.base.store_at();
                 let reply = crate::slash::gate(at.as_ref(), &verb);
                 // A GRANT is the one ruling with something behind it besides the label: the row
@@ -4159,6 +4165,82 @@ impl<'a> Sessions<'a> {
             None => Outcome::Ignored,
             Some(Ok(reply)) => Outcome::Replied(Box::new(reply)),
             Some(Err(e)) => Outcome::Failed(e.to_string()),
+        }
+    }
+
+    /// `/gate reopen`: lift this session's refusal breaker, if the line is allowed to (R420).
+    /// The rule is the store's - the seat that started the session names itself, a person at a
+    /// head names nobody - and the act is recorded on the session's log as a warning every head
+    /// draws: who lifted it and which directions stopped being refused, at the event's own stamp.
+    fn gate_reopen(
+        &mut self,
+        session_id: &str,
+        seat: &str,
+        by: crate::nag_pause::NagBy,
+    ) -> crate::slash::SlashReply {
+        use crate::slash::SlashReply;
+        // The two traces the store keeps of who started a session - the seat written down as its
+        // starter, and the parent edge - read at this session and at every one above it. A
+        // subagent records no starter of its own, and a bridge's `starter` write can lag its own
+        // row by seconds while the daemon wrote the seat's local half into that row as its parent;
+        // a seat refused for either is refused for a daemon's bookkeeping.
+        let store = match self.base.store_at().map(|at| at.open_existing()) {
+            Some(Ok(store)) => Some(store),
+            _ => None,
+        };
+        let trace = |id: &str| -> crate::slash::SessionTrace {
+            let Some(store) = store.as_ref() else {
+                return (None, None);
+            };
+            (
+                store.session_starter(id).ok().flatten(),
+                store.session_parent(id).ok().flatten().flatten(),
+            )
+        };
+        if let Err(why) = crate::slash::reopen_claim(session_id, seat, &trace) {
+            self.warn(
+                session_id,
+                "breaker_reopen_refused",
+                format!("{seat} · {why}"),
+            );
+            return SlashReply::refused(vec![why]);
+        }
+        // Composed here rather than in the gate: the gate knows what was open, and only this
+        // daemon knows who asked and which session answered.
+        let opened = match self.harness(session_id) {
+            Err(e) => Err(e.to_string()),
+            Ok(h) => h.reopen_breaker(),
+        };
+        let who = if seat.is_empty() {
+            by.words()
+        } else {
+            seat.to_string()
+        };
+        match opened {
+            Ok(opened) => {
+                let said = if opened.is_empty() {
+                    format!("{who} reopened {session_id}'s breaker; nothing was open")
+                } else {
+                    format!(
+                        "{who} reopened {session_id}'s breaker: {} direction(s) lifted - {}",
+                        opened.len(),
+                        opened.join(", ")
+                    )
+                };
+                self.warn(session_id, "breaker_reopened", said.clone());
+                SlashReply {
+                    lines: vec![said],
+                    ok: true,
+                }
+            }
+            Err(e) => {
+                self.warn(
+                    session_id,
+                    "breaker_reopen_refused",
+                    format!("{seat} · {e}"),
+                );
+                SlashReply::refused(vec![e])
+            }
         }
     }
 

@@ -751,6 +751,15 @@ impl Harness {
         self.runtime.gate.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Reopen this session's refusal circuit breaker: every direction the gate had open, cleared,
+    /// and the keys that were open come back so the answer can say what was lifted. WHO may ask is
+    /// the caller's rule - it is a fact about the asker, not about the gate.
+    pub fn reopen_breaker(&self) -> Result<Vec<String>, String> {
+        self.gate()
+            .reopen_breaker()
+            .ok_or_else(|| "this session's gate keeps no circuit breaker".to_string())
+    }
+
     // Point this session's guard at `endpoint`, build it and attach it: the `/supervise HOST:PORT`
     // override, not the normal path, which is `[gatekeeper] endpoint` read at daemon start. Nothing is
     // written here, because config is the operator's file and a rewrite would make an override permanent.

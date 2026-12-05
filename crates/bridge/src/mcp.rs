@@ -581,8 +581,9 @@ mod tests {
     fn tools_list_lists_every_tool_with_a_schema() {
         let answers = run(&[r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
         let tools = answers[0]["result"]["tools"].as_array().expect("tools");
-        // Forty: thirty-nine as they were, and `room_watch` beside the room's other thirteen.
-        assert_eq!(tools.len(), 40, "{:?}", answers[0]);
+        // Forty-one: forty as they were, and `leticode_breaker`, the seat's door onto the
+        // breaker of the session it started.
+        assert_eq!(tools.len(), 41, "{:?}", answers[0]);
         for t in tools {
             assert!(t["name"].is_string(), "{t}");
             assert!(t["description"].is_string(), "{t}");

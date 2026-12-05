@@ -316,6 +316,76 @@ pub enum GateVerb {
         kind: &'static str,
         note: String,
     },
+    /// Lift this session's refusal circuit breaker so its calls are asked again (R420). A SEAT
+    /// names itself and the daemon checks the name against the session's recorded starter; a line
+    /// naming nobody is the person at a head, who needs no name to act.
+    Reopen { seat: String },
+}
+
+/// How far up the parent edge [`reopen_claim`] climbs looking for the seat that started a session.
+/// Subagents nest a level or two; the bound is what makes a store with a cycle in it end the call.
+const STARTER_WALK: usize = 8;
+
+/// What the store says about one session: the seat written down as its starter, and the session it
+/// is a child of. Either can be absent for a reason that is not the seat's - the bridge's own write
+/// lands seconds after the row - so a named seat is checked against both, and both absent is the
+/// refusal's own sentence rather than a silent pass.
+pub type SessionTrace = (Option<String>, Option<String>);
+
+/// Who may lift a session's breaker, and the sentence that says so when the line may not.
+///
+/// The seat that STARTED the session is the one who set it going and reads its refusals, so it is
+/// the seat allowed to say "ask again"; any other seat is refused. `trace` answers one session's
+/// two traces - the seat written down as its starter, and its parent edge - and the walk climbs
+/// the parents because a subagent records no starter of its own: its breaker is the seat that
+/// started its parent's to lift. The parent edge is read at every level because a bridge's
+/// `starter` write lands seconds after the row does, while the daemon writes the seat's local half
+/// into that row at the commit that creates it - the same pair `Bridge::started` reads.
+pub fn reopen_claim(
+    session: &str,
+    named: &str,
+    trace: &dyn Fn(&str) -> SessionTrace,
+) -> Result<(), String> {
+    // A line naming nobody is the person at a head: their yes needs no seat to stand behind it.
+    if named.is_empty() {
+        return Ok(());
+    }
+    let local = letibot_room::SeatId::parse(named).map(|id| id.local);
+    // The nearest starter found on the way up, for the sentence that refuses: who may, or the
+    // fact that nobody here says.
+    let mut owner: Option<String> = None;
+    let mut here = session.to_string();
+    for _ in 0..STARTER_WALK {
+        let (starter, parent) = trace(&here);
+        if starter.as_deref() == Some(named) {
+            return Ok(());
+        }
+        if local
+            .as_deref()
+            .is_some_and(|l| parent.as_deref() == Some(l))
+        {
+            return Ok(());
+        }
+        if owner.is_none() {
+            owner = starter;
+        }
+        match parent {
+            Some(parent) if parent != here => here = parent,
+            _ => break,
+        }
+    }
+    Err(match owner {
+        Some(who) => format!(
+            "{session}'s breaker belongs to the seat that started it, `{who}`, to reopen; this \
+             line named `{named}`. The operator's own way is `/gate reopen` at a head, with no \
+             seat named."
+        ),
+        None => format!(
+            "{session}'s breaker belongs to the seat that started it, and no starter is recorded \
+             for it or for any session above it here, so no seat may reopen it from a line naming \
+             itself. The operator's own way is `/gate reopen` at a head, with no seat named."
+        ),
+    })
 }
 
 /// `PROVIDER[/MODEL]`, split - the one spelling of a model name in this tree. A function
@@ -700,9 +770,12 @@ impl Slash {
                             note: note(3),
                         })
                     }
+                    Some("reopen") => Slash::Gate(GateVerb::Reopen {
+                        seat: words.get(2).copied().unwrap_or("").to_string(),
+                    }),
                     Some(other) => Slash::Help(format!(
                         "/gate {other}: the verbs are recent [N], todo [N], corpus, \
-                         and ok|grant|revoke REQUEST-ID [note]"
+                         ok|grant|revoke REQUEST-ID [note], and reopen [SEAT]"
                     )),
                 }
             }
@@ -2378,6 +2451,11 @@ pub fn gate(at: Option<&crate::config::StoreAt>, verb: &GateVerb) -> SlashReply 
                 });
             } else {
                 lines.push("`/gate ok|grant|revoke REQUEST-ID [note]`".into());
+                lines.push(
+                    "`/gate reopen [SEAT]` lifts this session's refusal circuit breaker: the seat \
+                     that started it names itself, a person at a head names nobody"
+                        .into(),
+                );
             }
             lines.extend(unreadable_line(&unreadable));
             SlashReply { lines, ok: true }
@@ -2419,6 +2497,14 @@ pub fn gate(at: Option<&crate::config::StoreAt>, verb: &GateVerb) -> SlashReply 
                 },
             }
         }
+        // An open breaker is a fact in the session's running gate, not a row in the corpus, so
+        // this door cannot answer it. `Sessions` routes the verb there before calling; the sentence
+        // is what a caller that asked the corpus alone gets instead of silence.
+        GateVerb::Reopen { .. } => SlashReply::refused(vec![
+            "`/gate reopen` lifts a breaker in the session's running gate, not a ruling in the \
+             corpus."
+                .into(),
+        ]),
     }
 }
 
@@ -2941,5 +3027,123 @@ mod a_grant_reaches_the_session_it_was_made_for {
         });
         assert!(!reply.ok);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// `/gate reopen` (R420): the shape of the line, and the one seat the daemon hands a breaker to.
+#[cfg(test)]
+mod the_breaker_opens_for_the_seat_that_started_it {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    type Traces = BTreeMap<String, SessionTrace>;
+
+    /// A stand-in for the store's two traces of who started a session: `id -> (starter, parent)`.
+    fn traces(rows: &[(&str, Option<&str>, Option<&str>)]) -> Traces {
+        rows.iter()
+            .map(|(id, starter, parent)| {
+                (
+                    id.to_string(),
+                    (starter.map(str::to_string), parent.map(str::to_string)),
+                )
+            })
+            .collect()
+    }
+
+    /// The claim reads the store through one door, so a test hands it a map instead of a daemon.
+    fn claim(rows: &Traces, session: &str, named: &str) -> Result<(), String> {
+        reopen_claim(session, named, &|id: &str| -> SessionTrace {
+            rows.get(id).cloned().unwrap_or((None, None))
+        })
+    }
+
+    #[test]
+    fn the_line_parses_with_the_seat_it_names_and_without_one() {
+        assert_eq!(
+            Slash::parse("gate reopen"),
+            Slash::Gate(GateVerb::Reopen {
+                seat: String::new()
+            })
+        );
+        assert_eq!(
+            Slash::parse("gate reopen lab2x1/cc-ab12"),
+            Slash::Gate(GateVerb::Reopen {
+                seat: "lab2x1/cc-ab12".into()
+            })
+        );
+    }
+
+    /// The seat that started the session is the one allowed to say "ask again" - by the row that
+    /// names it as the starter, and by the parent edge alone when its own write has not landed.
+    #[test]
+    fn the_starting_seat_is_admitted_by_either_trace_the_store_keeps() {
+        let written = traces(&[("s-one", Some("lab2x1/cc-ab12"), Some("cc-ab12"))]);
+        assert!(
+            claim(&written, "s-one", "lab2x1/cc-ab12").is_ok(),
+            "the starter row"
+        );
+        // The same session a second before the bridge's write lands: only the parent edge is there,
+        // and a seat refused for that lag is refused for a daemon's bookkeeping.
+        let lagging = traces(&[("s-one", None, Some("cc-ab12"))]);
+        assert!(
+            claim(&lagging, "s-one", "lab2x1/cc-ab12").is_ok(),
+            "the parent edge alone"
+        );
+    }
+
+    /// A subagent records no starter of its own: its breaker is the seat that started its parent's
+    /// to lift, which is what `leticode_breaker` promises a seat.
+    #[test]
+    fn a_childs_breaker_belongs_to_the_seat_that_started_its_parent() {
+        let rows = traces(&[
+            ("s-child", None, Some("s-parent")),
+            ("s-parent", Some("lab2x1/cc-ab12"), Some("cc-ab12")),
+        ]);
+        assert!(claim(&rows, "s-child", "lab2x1/cc-ab12").is_ok());
+        let err = claim(&rows, "s-child", "lab2x1/cc-other").expect_err("not this seat's breaker");
+        assert!(
+            err.contains("`lab2x1/cc-ab12`"),
+            "who may, from above: {err}"
+        );
+    }
+
+    /// Any other seat is refused, and the sentence names whose door it is and the operator's way.
+    #[test]
+    fn another_seat_is_refused_and_told_who_may() {
+        let rows = traces(&[("s-one", Some("lab2x1/cc-ab12"), Some("cc-ab12"))]);
+        let err =
+            claim(&rows, "s-one", "lab2x1/cc-9999").expect_err("only the seat that started it");
+        assert!(err.contains("`lab2x1/cc-ab12`"), "who may: {err}");
+        assert!(err.contains("`lab2x1/cc-9999`"), "who asked: {err}");
+        assert!(err.contains("/gate reopen"), "and the head's way: {err}");
+    }
+
+    /// The person at a head names nobody and needs no seat: their yes is its own authority.
+    #[test]
+    fn a_line_naming_nobody_is_the_operator_at_a_head() {
+        let rows = traces(&[("s-one", Some("lab2x1/cc-ab12"), Some("cc-ab12"))]);
+        assert!(claim(&rows, "s-one", "").is_ok());
+        assert!(claim(&Traces::new(), "s-unknown", "").is_ok());
+    }
+
+    /// A session with no starter recorded anywhere above it is not a seat's to open from a line
+    /// naming itself, and the refusal says that rather than naming a stranger.
+    #[test]
+    fn a_session_with_no_starter_recorded_says_that() {
+        let rows = traces(&[
+            ("s-child", None, Some("s-parent")),
+            ("s-parent", None, None),
+        ]);
+        let err = claim(&rows, "s-child", "lab2x1/cc-ab12").expect_err("nothing here says who may");
+        assert!(err.contains("no starter is recorded"), "{err}");
+    }
+
+    /// A parent edge that points back is the store's bug, not this call's loop: the walk ends and
+    /// the caller is told nothing here says who may.
+    #[test]
+    fn a_cycle_in_the_parent_edge_ends_the_call() {
+        let rows = traces(&[("s-a", None, Some("s-b")), ("s-b", None, Some("s-a"))]);
+        let err = claim(&rows, "s-a", "lab2x1/cc-ab12").expect_err("the walk is bounded");
+        assert!(err.contains("no starter is recorded"), "{err}");
     }
 }

@@ -1494,6 +1494,35 @@ impl Bridge {
         }))
     }
 
+    /// Lift a session's consecutive-refusal circuit breaker so its calls are asked again -
+    /// `leticode_breaker` (R420). Only the seat that STARTED that session may, and the daemon
+    /// checks the name the line carries, so a bridge that cannot name its own seat refuses HERE
+    /// rather than sending the bare line: that spelling is a person at a head's, and sending it
+    /// would spend the operator's permission on a seat's behalf.
+    pub fn reopen_breaker(&self, session: &str) -> Result<Value, String> {
+        // Asked first, because the answer does not depend on the session: a bridge that cannot
+        // name itself never holds this door, whatever it names after. A child session's breaker
+        // belongs to the seat that started its parent, and the daemon walks the parent edge to
+        // find that seat - this call names itself and lets the daemon decide.
+        let seat = Bridge::breaker_claim(self.known_seat().as_deref(), session)?;
+        let h = self.head_or_child(session)?;
+        let said = h.reopen_breaker(&seat)?;
+        Ok(json!({ "session": session, "seat": seat, "said": said }))
+    }
+
+    /// The seat a breaker request may carry: this bridge's own, or the reason it holds no claim on
+    /// any session's breaker. Read on its own because whether [`Bridge::known_seat`] finds an id
+    /// depends on the folder and the environment a process runs in, and this answer does not.
+    fn breaker_claim(known: Option<&str>, session: &str) -> Result<String, String> {
+        known.map(str::to_string).ok_or_else(|| {
+            format!(
+                "this bridge cannot name the seat it speaks as, so it cannot ask to reopen \
+                 `{session}`'s breaker: that verb belongs to the seat that started the session, \
+                 and the line that names nobody is the operator's own at a head (`/gate reopen`)."
+            )
+        })
+    }
+
     /// Interrupt, then close the session here and leave: a placement settles as it closes, so the
     /// branch a host session worked on comes home now. The rows stay on disk, so any head can
     /// reopen it.
@@ -2385,6 +2414,19 @@ pub fn list() -> Value {
             }),
         ),
         tool(
+            "leticode_breaker",
+            "Lift a session's refusal circuit breaker so its calls are asked again. Only the seat \
+             that started it may; another seat is refused, and the refusal names the seat that \
+             may.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session": { "type": "string", "description": "The session id, or its name (the `/rename` title or its slug) in this folder. A subagent's breaker is the seat that started its parent's to lift." }
+                },
+                "required": ["session"]
+            }),
+        ),
+        tool(
             "leticode_stop",
             "Interrupt the turn, close the session here and detach, settling its placement.",
             json!({
@@ -2597,6 +2639,7 @@ fn leticode_names() -> Vec<&'static str> {
         "leticode_transcript",
         "leticode_mode",
         "leticode_model",
+        "leticode_breaker",
         "leticode_asks",
         "leticode_answer",
         "leticode_diff",
@@ -2798,6 +2841,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             bridge.collect(&session, &host, folder.as_deref(), vm)
         }
         "leticode_list" => Ok(bridge.list()),
+        "leticode_breaker" => bridge.reopen_breaker(&session_arg(bridge, args)?),
         "holds" => crate::holds::holds(
             bridge,
             arg_opt_str(args, "owner")?.as_deref(),
@@ -3111,13 +3155,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
     }
 
-    /// Forty tools, each with a schema and a required list: the count and names the design's table
-    /// fixes. Pairs `tools/list` against `call`, so a tool added to one and not the other fails.
+    /// Forty-one tools, each with a schema and a required list: the count and names the design's
+    /// table fixes. Pairs `tools/list` against `call`, so a tool added to one and not the other
+    /// fails.
     #[test]
-    fn the_forty_tools_are_listed_with_schemas() {
+    fn the_forty_one_tools_are_listed_with_schemas() {
         let listed = list();
         let tools = listed["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), 40, "{listed}");
+        assert_eq!(tools.len(), 41, "{listed}");
         let mut named: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         named.sort_unstable();
         let mut want = names();
@@ -3158,6 +3203,24 @@ mod tests {
         assert!(
             e.contains("nothing was fetched"),
             "and it says nothing happened: {e}"
+        );
+    }
+
+    /// `leticode_breaker` (R420) is a seat's door, so a bridge that cannot name its own seat never
+    /// sends the line that names nobody: that spelling belongs to the person at a head, and sending
+    /// it would spend their permission on a seat's behalf. Read on the claim rather than through the
+    /// call, because whether this process holds a seat is a fact about the folder and the
+    /// environment, and this answer is not.
+    #[test]
+    fn a_bridge_that_cannot_name_its_seat_never_asks_to_reopen_a_breaker() {
+        let e = Bridge::breaker_claim(None, "s-one").expect_err("no seat, no claim");
+        assert!(e.contains("cannot name the seat"), "{e}");
+        assert!(e.contains("`s-one`"), "which session it was for: {e}");
+        assert!(e.contains("/gate reopen"), "and the head's own way: {e}");
+        assert_eq!(
+            Bridge::breaker_claim(Some("lab2x1/cc-ab12"), "s-one")
+                .expect("a seat this process speaks as may ask"),
+            "lab2x1/cc-ab12"
         );
     }
 

@@ -193,6 +193,190 @@ fn a_trail_source_is_what_puts_the_operators_words_in_front_of_an_adjudicator() 
     assert!(req.trail.render().contains("yeah restart it"));
 }
 
+/// A `deny_and_tell` is the seat's correction, sent to the model with the reason in it - and the
+/// operator's word on R420 is that it still COUNTS. Three of them close the direction exactly as
+/// three plain denials do, because what this breaker stops is the re-asking, and being told why
+/// each time is what has not stopped it.
+#[test]
+fn three_told_refusals_still_open_the_breaker() {
+    let consulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = consulted.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "seat-says-no",
+        move |req: &AdjudicationRequest| {
+            c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "deny_and_tell",
+                "human:test",
+                "that ASan flag does not exist, use -fsanitize=address",
+            ))
+        },
+    )))
+    .with_surroundings(pinned())
+    .with_trail_source(|_| crate::authorise::AuthorisationTrail::from_messages(vec![], 1));
+
+    // Fresh targets, as in the plain-denial test above: a person's No is kept for the action and
+    // the target they refused, and the subject here is the count, not that sticky refusal.
+    for cmd in [
+        "/bin/sed -n 1p /home/dead/one.txt",
+        "/usr/bin/sed -n 2p /home/dead/two.txt",
+        "/usr/bin/sed -n 3p /home/dead/three.txt",
+    ] {
+        let args = json!({"command": cmd});
+        match g.admit(&bash(&args)) {
+            GateDecision::Refuse { tell, .. } => assert!(
+                tell.contains("-fsanitize=address"),
+                "the told half of a `deny_and_tell`: `{cmd}`: {tell}"
+            ),
+            other => panic!("`{cmd}`: {other:?}"),
+        }
+    }
+    assert_eq!(consulted.load(std::sync::atomic::Ordering::Relaxed), 3);
+    assert_eq!(
+        g.breaker.open_directions().len(),
+        1,
+        "three told refusals, one direction, and the direction is open"
+    );
+
+    let args = json!({"command": "/usr/bin/sed -n 4p /home/dead/four.txt"});
+    match g.admit(&bash(&args)) {
+        GateDecision::Refuse {
+            outcome: ToolOutcome::NotRun { why },
+            tell,
+        } => {
+            assert!(why.contains("circuit breaker is open"), "{why}");
+            assert!(tell.contains("breaker is OPEN"), "{tell}");
+        }
+        other => panic!("the fourth must not reach the adjudicator: {other:?}"),
+    }
+    assert_eq!(
+        consulted.load(std::sync::atomic::Ordering::Relaxed),
+        3,
+        "an open breaker consults nobody"
+    );
+}
+
+/// The breaker's other half (R420): the seat that started this session may say "ask again", and
+/// the next call reaches the adjudicator instead of the breaker's sentence. `reopen_breaker`
+/// answers WHAT was open, so the reply can name the directions it lifted instead of claiming a
+/// change that was not needed.
+#[test]
+fn reopening_the_breaker_lets_the_next_call_be_asked_again() {
+    let consulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = consulted.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "no",
+        move |req: &AdjudicationRequest| {
+            c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "deny",
+                "human:test",
+                "no",
+            ))
+        },
+    )))
+    .with_surroundings(pinned())
+    .with_trail_source(|_| crate::authorise::AuthorisationTrail::from_messages(vec![], 1));
+    for cmd in [
+        "/bin/sed -n 1p /home/dead/one.txt",
+        "/usr/bin/sed -n 2p /home/dead/two.txt",
+        "/usr/bin/sed -n 3p /home/dead/three.txt",
+    ] {
+        assert!(
+            matches!(
+                g.admit(&bash(&json!({"command": cmd}))),
+                GateDecision::Refuse { .. }
+            ),
+            "{cmd}"
+        );
+    }
+    let open: Vec<String> = g
+        .breaker
+        .open_directions()
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    assert_eq!(open.len(), 1, "trip it first: {open:?}");
+
+    let lifted = g.reopen_breaker().expect("this gate keeps a breaker");
+    assert_eq!(lifted, open, "the answer names what it lifted");
+    assert!(g.breaker.open_directions().is_empty());
+
+    // The next call is a call again: the adjudicator is asked, and what comes back is a verdict
+    // rather than the breaker's "nothing will adjudicate this again".
+    let args = json!({"command": "/usr/bin/sed -n 4p /home/dead/four.txt"});
+    match g.admit(&bash(&args)) {
+        GateDecision::Refuse { tell, .. } => {
+            assert!(!tell.contains("breaker is OPEN"), "{tell}");
+        }
+        other => panic!("the call after a reopen must be adjudicated: {other:?}"),
+    }
+    assert_eq!(
+        consulted.load(std::sync::atomic::Ordering::Relaxed),
+        4,
+        "asked again, not swallowed by the breaker"
+    );
+    // And a second reopen says nothing was open rather than repeating a lift.
+    assert!(
+        g.reopen_breaker()
+            .expect("this gate keeps a breaker")
+            .is_empty(),
+        "nothing is open to lift now"
+    );
+}
+
+/// `/gate grant` at a head is the older door onto the same breaker, and R420 leaves it alone: the
+/// operator ruling on the row they were shown still closes the direction, because a human answered
+/// - the only thing that closes an open one.
+#[test]
+fn a_grant_at_a_head_still_lifts_the_direction_it_rules_on() {
+    let consulted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = consulted.clone();
+    // `model:small` rather than a person: a person's No is kept against the target they refused
+    // (a different rule, tested elsewhere) and would refuse the next call before the breaker was
+    // ever asked. The breaker counts an answer whoever gave it.
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "no",
+        move |req: &AdjudicationRequest| {
+            c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "deny",
+                "model:small",
+                "nothing in the trail asks for this",
+            ))
+        },
+    )))
+    .with_surroundings(pinned())
+    .with_trail_source(|_| crate::authorise::AuthorisationTrail::from_messages(vec![], 1));
+    let args = json!({"command": "/usr/bin/sed -n 1p /home/dead/a.txt"});
+    for _ in 0..3 {
+        assert!(matches!(g.admit(&bash(&args)), GateDecision::Refuse { .. }));
+    }
+    assert_eq!(g.breaker.open_directions().len(), 1);
+
+    let id = g.log[2].request.id.clone();
+    assert!(g.record_override(
+        &id,
+        crate::authorise::OperatorOverride::Granted {
+            note: "yes, read it".into()
+        }
+    ));
+    assert!(
+        g.breaker.open_directions().is_empty(),
+        "the operator's grant lifts the direction it rules on"
+    );
+    match g.admit(&bash(&args)) {
+        GateDecision::Refuse { tell, .. } => {
+            assert!(!tell.contains("breaker is OPEN"), "{tell}");
+        }
+        other => panic!("the call after a grant must be adjudicated: {other:?}"),
+    }
+    assert_eq!(consulted.load(std::sync::atomic::Ordering::Relaxed), 4);
+}
+
 #[test]
 fn a_rule_that_refuses_three_times_does_not_close_bash_at_allow_all() {
     // The misread of 2026-11-23: three commands that a denylist or a fixture made look like a read

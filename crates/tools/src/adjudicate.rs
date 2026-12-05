@@ -4089,6 +4089,13 @@ impl Gate for AdjudicatedGate {
         Ok(dropped)
     }
 
+    /// Every direction the breaker had open, cleared at once. The grants stay: a reopened
+    /// breaker says "ask again", not "this was never refused", and a standing grant was an
+    /// answer to a different question.
+    fn reopen_breaker(&mut self) -> Option<Vec<String>> {
+        Some(self.breaker.reopen_all())
+    }
+
     fn observes_shell_env(&self) -> bool {
         // The seed is what makes this true: a session whose environment was seeded is one whose
         // spawns this daemon composes, so a report from its shell is a fact about this box. Empty -

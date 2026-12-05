@@ -984,6 +984,14 @@ pub trait Gate: Send + Sync {
         Err("this gate has no mode to move".into())
     }
 
+    /// Reopen the consecutive-refusal circuit breaker for every direction at once, and answer
+    /// with the keys that were open. A gate that keeps no breaker answers `None` - which is not
+    /// "nothing was open", because the difference decides whether the caller's sentence may say
+    /// the session can ask again.
+    fn reopen_breaker(&mut self) -> Option<Vec<String>> {
+        None
+    }
+
     /// Attach a guard model to a session that opened without one, so turning supervision on
     /// never means restarting anything. Replaces whatever was there; the default refuses.
     fn attach_advisor(

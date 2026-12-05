@@ -317,6 +317,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A provider's refusal or limit, its status, code and message kept with keys redacted: the
     // daemon log holds it past a restart, so the next diagnosis reads it instead of inferring it.
     ("provider_refusal_body", Class::Routine, Action::Developer),
+    // A breaker lifted, by whom and which directions stopped being refused: a verb typed and
+    // answered, in the same family as `mode_set`. The session can ask again, which is the news.
+    ("breaker_reopened", Class::Routine, Action::Nothing),
     // A command the operator typed, answered: `mode_set` where the point moved, and
     // `mode_set_next_session_only` where it moved for *later* sessions because this one cannot
     // carry it.
@@ -1056,6 +1059,14 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         "slash_refused",
         Class::Refused,
         Action::Do("`/` lists the verbs"),
+    ),
+    // `/gate reopen` naming a seat that is not the one that started the session: the reader's own
+    // line, well formed, and the refusal sentence names the seat that may - so the fix is a
+    // different seat, or a head, rather than a guess at which of theirs holds it.
+    (
+        "breaker_reopen_refused",
+        Class::Refused,
+        Action::Do("the seat that started it, or a head with no seat named"),
     ),
     // A key on the room's pane that the room would not take: the person's own act, answered
     // with the room's sentence. A key that said nothing would be indistinguishable from a key
@@ -1962,6 +1973,9 @@ mod the_register_census {
         // question, and the turn's sentence says what to do (send again, or set the
         // variable). The same shape as `slash_refused`: the act was theirs, not a fault.
         "provider_key_refused",
+        // `/gate reopen` from a seat other than the one that started the session: the act was
+        // theirs, the permission was not, and the sentence says whose it is.
+        "breaker_reopen_refused",
         "reseat_refused",
         "slash_refused",
         // A `/todo` move naming a row that is not on the board - the model rewrote its plan
@@ -1974,19 +1988,17 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_120_routine_16_refused_and_127_failures() {
+    fn the_table_is_121_routine_17_refused_and_127_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 263, "the table's size");
-        // 120: housekeeping, a command's own answer, and a hiccup already being handled - the
-        // newest are `endpoint_wait`, a wait before a round is taken again on a failing server,
-        // and `mode_restored`, an allow-all put back on its earlier confirm.
-        assert_eq!(count(Class::Routine), 120, "the limits are routine");
-        assert_eq!(count(Class::Refused), 16, "the sixteen in READER_INPUT");
-        // 127, and 120 + 16 + 127 is the 263 above: every row sits in exactly one register.
-        // The `reseat_cache_*` three are the newest failures: a restart's re-seat held back by a
-        // warm prefix cache is a decision the operator is asked about, and all three endings are
-        // housekeeping.
+        assert_eq!(TABLE.len(), 265, "the table's size");
+        // 121: housekeeping, a command's own answer, and a hiccup already being handled. The
+        // newest are `endpoint_wait`, `mode_restored` and `breaker_reopened`.
+        assert_eq!(count(Class::Routine), 121, "the limits are routine");
+        assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
+        // 127, and 121 + 17 + 127 is the 265 above: every row sits in exactly one register.
+        // `breaker_reopen_refused` is the newest refusal: a reopen from a seat that did not start
+        // the session. The `reseat_cache_*` three are the newest failures.
         assert_eq!(count(Class::Failure), 127);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);

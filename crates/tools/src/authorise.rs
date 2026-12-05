@@ -1285,6 +1285,17 @@ impl Breaker {
         self.open.remove(key);
     }
 
+    /// Reopen EVERY direction at once, for the one actor who is not part of the loop being
+    /// counted: the seat that started this session (R420). It answers what was open, so the
+    /// answer says what was lifted rather than claiming a change that was not needed.
+    pub fn reopen_all(&mut self) -> Vec<String> {
+        let mut opened: Vec<String> = self.open.iter().cloned().collect();
+        self.counts.clear();
+        self.open.clear();
+        opened.sort();
+        opened
+    }
+
     pub fn open_directions(&self) -> Vec<&str> {
         self.open.iter().map(String::as_str).collect()
     }

@@ -3852,17 +3852,15 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 ## R420 - Three refusals trip the bash circuit breaker, and only a head can reopen it
 
-**Status:** filed, 2026-12-05 (cc@dead #4047, session s-1796400942346339296).
+**Status:** decided (2026-12-05, starting seat only).
 
 **What happened.** The session fixing darwin@0's segfault had three bash calls refused: one by its seat with `deny_and_tell` (a wrong ASan flag, with the reason sent to the model), and one or more from a subagent asking to read the venv's python. The bash circuit breaker tripped after the third refusal. `/gate grant`, which reopens it, works only at a head, so the session was dead to the seat that started it. The seat replaced it with s-1796427121631244866.
 
 **Asked for.**
-- A `deny_and_tell` refusal is a correction the model is told about, not a sign the session is going wrong, so it does not count toward the breaker.
-- The seat that started a session may reopen its breaker.
+- A `deny_and_tell` refusal is a correction the model is told about, not a sign the session is going wrong, so it does not count toward the breaker. **Rejected by the operator**: a told refusal is still a refusal. The model was told *no* and told why - it was not allowed - and a breaker that counted only the rungs nobody explained would trip three times as often on exactly the calls a person took the trouble to correct.
+- The seat that started a session may reopen its breaker. **Done**: `leticode_breaker {session}` is the seat's call, and it carries `/gate reopen <seat>`. The daemon admits the seat its `started_by` row names - or, when that write has not landed yet, the seat whose local half the parent edge names - and walks the parent edge up to 8 steps, so a subagent's breaker is the seat that started its parent's. Any other seat is refused with a sentence naming who may. A line naming no seat is the person at a head and needs no name, and their `/gate grant` still works. Both outcomes go on the session's log (`breaker_reopened`, `breaker_reopen_refused`) and the answer says who lifted it and how many directions were lifted.
 
-**Decision.** Operator's: both change what the breaker protects against.
-
-**Test.** Three `deny_and_tell` refusals leave the breaker closed; three plain denies still trip it. The starting seat's reopen works; another seat's is refused.
+**Test.** Three `deny_and_tell` refusals still open the breaker, the starting seat's reopen has the next call asked again, and a head's grant still lifts the direction it rules on (`crates/tools/src/adjudicate/tests/breaker.rs`). The door's own rule - either trace, a child through its parent, another seat refused by name, a head naming nobody, a session with no starter, a cycle in the parent edge - is in `crates/harnessd/src/slash.rs`.
 
 ## R419 - A session memory grant does not cover the same ask two minutes later
 
