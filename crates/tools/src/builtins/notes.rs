@@ -731,10 +731,11 @@ impl Tool for NotesTool {
              `replace` (rewrite one that exists, reporting what it replaced). Writes go to \
              this project's notes only, by bare `name`. `AGENTS.md` and the \
              box-wide notes are the operator's. A write that would land as a near-copy of a \
-             note that already exists is refused and names it: grow that note instead, or say \
-             what distinguishes this one. Write down what is worth keeping: something \
-             interesting, remarkable or surprising you would not want to rediscover — not a \
-             summary of what happened.",
+             note that already exists is refused and names it: grow that note instead, or, when \
+             this really is a different thing — another run, another question — write it with \
+             `distinct_from` (the note it is near) and `distinct` (one line on what makes it \
+             different). Write down what is worth keeping: something interesting, remarkable or \
+             surprising you would not want to rediscover — not a summary of what happened.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -743,7 +744,9 @@ impl Tool for NotesTool {
                     "path": {"type": "string", "description": "For `read`: a note's path exactly as `list` reported it, when what you have is a path rather than a name."},
                     "query": {"type": "string", "description": "For `search`: what to look for, matched case-insensitively against every line of every note."},
                     "abstract": {"type": "string", "description": "For `add`/`append`/`replace`: one line saying what the note is about, shown first in the index the harness builds for a note that is too long to inject whole. Written into the note above its text; newlines are flattened to spaces. Without it the harness derives the note's first sentence."},
-                    "text": {"type": "string", "description": "For `add`/`append`/`replace`: the note's text — for `replace`, the whole new text."}
+                    "text": {"type": "string", "description": "For `add`/`append`/`replace`: the note's text — for `replace`, the whole new text."},
+                    "distinct_from": {"type": "string", "description": "For a write the near-copy gate refused: the name of the note it says this one copies. With `distinct`, it is the claim that lets the note be written anyway."},
+                    "distinct": {"type": "string", "description": "For a write the near-copy gate refused: one line on what makes this note a different thing from the one in `distinct_from` — another run, another question, a decision that changed. Both halves are needed, and the claim is recorded in the notes commit beside the pair, so write the real reason."}
                 },
                 "required": ["action"]
             }),
@@ -814,6 +817,31 @@ impl NotesTool {
             .nearest_with(&candidate, Some(target), self.tier.as_ref())
             .filter(|(_, score)| *score >= DUPLICATE_FLOOR)
             .map(|(path, score)| (path.to_path_buf(), score)))
+    }
+
+    /// Which note a `distinct_from` names, when this scope reads one by that name: by file stem,
+    /// or by a path ending in it — the two shapes a reader has for a note. Resolving it is not a
+    /// precondition of writing: the claim's value is the author's reason, and a name that misses
+    /// is said so in the answer rather than dropped or refused.
+    fn named_note(&self, fs: &NoteFs<'_>, which: &str) -> Option<PathBuf> {
+        let want = which.trim().trim_end_matches(".md").to_ascii_lowercase();
+        if want.is_empty() {
+            return None;
+        }
+        sources(fs, &self.scope.global_dir(), &self.scope.project_dir())
+            .iter()
+            .filter_map(|src| src.notes(fs).ok())
+            .flatten()
+            .find(|n| {
+                n.path
+                    .file_stem()
+                    .is_some_and(|s| s.to_string_lossy().to_ascii_lowercase() == want)
+                    || n.path
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with(&format!("/{want}.md"))
+            })
+            .map(|n| n.path.clone())
     }
 
     /// Every note the harness reads, in the order the injected block carries
@@ -1325,23 +1353,79 @@ impl NotesTool {
                 );
             }
         };
+        // What the author said about the gate when they overruled it below. Empty for every
+        // write the gate does not fire on, which is the ordinary case.
+        let mut claim = String::new();
+        let mut aside = String::new();
         if let Some((other, _score)) = near {
-            return Invocation::failed(
-                format!("`{stem}` would be a near-copy of `{}`", other.display()),
-                format!(
-                    "Nothing was written. The corpus is curated: a note in it is one somebody \
-                     decided was worth keeping, so a near-copy makes the index worse for every \
-                     reader of it. Grow the note that exists instead (`action` = \"append\", \
-                     `name` = {:?}), rewrite it deliberately (`action` = \"replace\"), or, if this \
-                     really is a different thing, say what distinguishes it in the abstract and \
-                     the headings — those are the fields the score reads. The nearest note is the \
-                     one named above; `notes` action=\"read\" opens it.",
-                    other
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_default()
-                ),
+            let other_stem = other
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            // The way out, and the only one that works from here. The score reads a note's
+            // SHAPE — stem, abstract, headings (`similarity::index_text`) — and never its body,
+            // so a log filed per run under one template (`glm-rebase-1130`, `glm-rebase-1205`)
+            // reads as a copy of the run before whatever the two runs did differently, and the
+            // author is left repeating a refusal they cannot satisfy by rewording.
+            //
+            // Scoring bodies as well is not the fix. Two notes that hold one fact tend to hold
+            // it in the same words, so a body in the score lifts the true copies the gate exists
+            // for while per-run logs still collide on their template; the floor would have to be
+            // re-measured for both, and neither direction is measured here.
+            //
+            // So the judgement is the author's to overrule, and the claim is the price: name the
+            // note it is near and say in one line what this one is a different thing OF. It goes
+            // into the notes commit beside the pair, so the next reader of the two sees that it
+            // was decided and on what words. The same call without the claim is refused again.
+            let which = args
+                .get("distinct_from")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let why = args
+                .get("distinct")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(one_line);
+            let Some((which, why)) = which.zip(why) else {
+                return Invocation::failed(
+                    format!("`{stem}` would be a near-copy of `{}`", other.display()),
+                    format!(
+                        "Nothing was written. The corpus is curated: a note in it is one somebody \
+                         decided was worth keeping, so a near-copy makes the index worse for every \
+                         reader of it. Grow the note that exists instead (`action` = \"append\", \
+                         `name` = {other_stem:?}), or rewrite it deliberately (`action` = \
+                         \"replace\").\n\n\
+                         The score reads a note's shape — its name, its abstract, its headings — \
+                         and not what its body says, so a log filed per run under the same \
+                         template as the run before reads as a copy of it whatever the two runs \
+                         did differently. If this is a different thing, say so and it is written: \
+                         `distinct_from` = {other_stem:?} and `distinct` = one line on what makes \
+                         this one different — another run, another question, a decision that \
+                         changed. The claim goes into the notes commit beside the pair; the same \
+                         call without it is refused again, and a claim that only says \"different\" \
+                         is the copy this refused. Or say what distinguishes it in the abstract \
+                         and the headings — those are the fields the score reads, though a reworded \
+                         copy is still a copy. The nearest note is the one named above; `notes` \
+                         action=\"read\" opens it."
+                    ),
+                );
+            };
+            let named = self.named_note(fs, which);
+            claim = format!(
+                "distinct from {}: {why}",
+                named
+                    .as_ref()
+                    .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
+                    .unwrap_or_else(|| which.to_string())
             );
+            if named.is_none() {
+                aside = format!(
+                    " (`distinct_from` named {which:?}, which is not one of the notes this scope \
+                     reads, so the claim names it as written.)"
+                );
+            }
         }
         if let Err(e) = fs.write(&target, after.as_bytes()) {
             return Invocation::failed(
@@ -1354,15 +1438,35 @@ impl NotesTool {
         // written, and the next write's `add -A` picks it up.
         let committed = match self.scope.repo() {
             Some(repo) if fs.on_backend(&target).is_none() => {
-                match crate::notes_repo::commit(&repo, &format!("{action} {stem}")) {
+                // The claim travels with the commit it belongs to: the note's bytes stay the
+                // note's (the index, `read` and the preview all share them), and the reason the
+                // pair is two notes is where the next reader of the history looks for it.
+                match crate::notes_repo::commit(
+                    &repo,
+                    &format!(
+                        "{action} {stem}{}",
+                        if claim.is_empty() {
+                            String::new()
+                        } else {
+                            format!("\n\n{claim}")
+                        }
+                    ),
+                ) {
                     Ok(()) => String::new(),
                     Err(why) => format!("\nNot committed to the notes repository: {why}"),
                 }
             }
             _ => String::new(),
         };
+        let claim_line = if claim.is_empty() {
+            String::new()
+        } else {
+            // Said back to the author, because it is the part of the write they will be asked
+            // about later and can still correct now.
+            format!(" Recorded with it: {claim}.{aside}")
+        };
         let mut inv = Invocation::ok(format!(
-            "{said}: {}.{committed}\n{}\n\n{WHEN_READ}\n",
+            "{said}: {}.{committed}{claim_line}\n{}\n\n{WHEN_READ}\n",
             super::human(after.len() as u64),
             // What the index will lead with, said while the author can still change it: their
             // line, the first sentence, or the fact that there is no prose. It uses the reader's

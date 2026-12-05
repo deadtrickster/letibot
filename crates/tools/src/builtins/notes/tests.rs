@@ -350,6 +350,182 @@ fn a_paraphrase_with_no_shared_word_is_refused_by_the_second_tier() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
+/// The shape R422 was filed for: a log filed per run under one template. The same stem shape,
+/// the same abstract, the same headings - and a body that says what *that* run did, which is the
+/// one thing the score cannot see.
+const RUN_LOG_1130: &str = "<!-- abstract: a llama.cpp rebase run, logged per run: what was \
+                            rebased, what broke in the build, and what the models got wrong -->\n\n\
+                            ## The rebase\n\nThe tree was rebased onto upstream master.\n\n\
+                            ## What broke\n\nThe build broke in the quantise path.\n\n\
+                            ## What the models got wrong\n\nOne model rewrote the whole file for \
+                            a one-line fix.\n\n\
+                            ## The outcome\n\nRun 1130 was kept, and this log is its record.\n";
+
+/// The next run's log: the template again, three of its sections rewritten by what actually
+/// happened. Nothing about the shape differs from [`RUN_LOG_1130`], and the runs are not the
+/// same event.
+const RUN_LOG_1205: &str = "<!-- abstract: a llama.cpp rebase run, logged per run: what was \
+                            rebased, what broke in the build, and what the models got wrong -->\n\n\
+                            ## The rebase\n\nThe tree was rebased onto upstream master.\n\n\
+                            ## What broke\n\nThe build broke in the sampler, not the quantiser.\n\n\
+                            ## What the models got wrong\n\nTwo models failed the same patch \
+                            twice; the third left the test alone.\n\n\
+                            ## The outcome\n\nRun 1205 is the one that landed, and this log is \
+                            its record.\n";
+
+/// A second run's log under the first run's template is refused by the gate, and rewording cannot
+/// move it: the score reads shape, not body. The claim is the way out that works - and a plain
+/// retry of the refused call is refused again, which is the half that keeps this a gate.
+#[test]
+fn a_per_run_log_under_one_template_is_admitted_by_its_claim() {
+    let mut h = writable_harness();
+    let notes = h.notes_project_dir();
+    // A third note, so `idf` means something: with one note in the corpus every term is in every
+    // note and nothing scores.
+    h.call(
+        "notes",
+        r###"{"action":"add","name":"tui-scrollbar-width","abstract":"the pane scrollbar is one column wide and the border colour is not the theme's","text":"## The width\n\nOne column.\n\n## The colour\n\nIt comes from the theme.\n"}"###,
+    );
+    let r = h.call(
+        "notes",
+        &format!(r#"{{"action":"add","name":"glm-rebase-1130","text":{RUN_LOG_1130:?}}}"#),
+    );
+    assert!(r.is_grounded(), "the first run's log lands: {}", r.render());
+
+    let r = h.call(
+        "notes",
+        &format!(r#"{{"action":"add","name":"glm-rebase-1205","text":{RUN_LOG_1205:?}}}"#),
+    );
+    assert!(
+        !r.is_grounded(),
+        "the second run's log is refused for its shape: {}",
+        r.render()
+    );
+    let said = r.render();
+    assert!(
+        said.contains("glm-rebase-1130.md"),
+        "the refusal names the note it is near: {said}"
+    );
+    assert!(
+        said.contains("`distinct_from`") && said.contains("`distinct`"),
+        "and names the way out that works, not a rewording of the abstract: {said}"
+    );
+    assert!(
+        said.contains("shape") && said.contains("body"),
+        "and says why repeating the call changes nothing: {said}"
+    );
+    assert!(
+        !notes.join("glm-rebase-1205.md").exists(),
+        "the refused log is not on disk"
+    );
+
+    // The same call again: refused again. This is what the stall check fired on five times, and
+    // the answer is that a retry is not a route through the gate.
+    let again = h.call(
+        "notes",
+        &format!(r#"{{"action":"add","name":"glm-rebase-1205","text":{RUN_LOG_1205:?}}}"#),
+    );
+    assert!(
+        !again.is_grounded(),
+        "a retry that carries nothing new is refused again: {}",
+        again.render()
+    );
+
+    // With the claim it is written - and the note's own bytes are the plain note. The claim is
+    // not a marker in the file, because `read`, the index and the permission card's preview all
+    // share those bytes.
+    let r = h.call(
+        "notes",
+        &format!(r#"{{"action":"add","name":"glm-rebase-1205","text":{RUN_LOG_1205:?},"distinct_from":"glm-rebase-1130","distinct":"the 1205 run broke in the sampler and lost the same patch twice, neither of which the 1130 log holds"}}"#),
+    );
+    assert!(r.is_grounded(), "the claimed note lands: {}", r.render());
+    let said = r.render();
+    assert!(
+        said.contains("distinct from glm-rebase-1130:"),
+        "the answer says back the claim it recorded: {said}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(notes.join("glm-rebase-1205.md"))
+            .expect("the claimed note is on disk"),
+        RUN_LOG_1205,
+        "the claim is not written into the note's bytes"
+    );
+    let out = crate::testing::git(&h.notes_repo())
+        .args(["log", "-1", "--format=%B"])
+        .output()
+        .expect("git log in the notes checkout");
+    let msg = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        msg.starts_with("add glm-rebase-1205")
+            && msg.contains("distinct from glm-rebase-1130: the 1205 run broke in the sampler"),
+        "the notes commit carries the claim, so the next reader of the pair sees it was decided: {msg}"
+    );
+}
+
+/// A claim is two halves and both have to say something: either alone, or an empty one, is not a
+/// claim. A name that resolves to no note is still written, with the answer saying so rather than
+/// passing the name off as a reference to something.
+#[test]
+fn a_claim_needs_both_halves_and_a_name_that_misses_is_said_so() {
+    let mut h = writable_harness();
+    let notes = h.notes_project_dir();
+    h.call(
+        "notes",
+        r###"{"action":"add","name":"tui-scrollbar-width","abstract":"the pane scrollbar is one column wide and the border colour is not the theme's","text":"## The width\n\nOne column.\n\n## The colour\n\nIt comes from the theme.\n"}"###,
+    );
+    h.call(
+        "notes",
+        &format!(r#"{{"action":"add","name":"glm-rebase-1130","text":{RUN_LOG_1130:?}}}"#),
+    );
+
+    for (half, args) in [
+        (
+            "only `distinct`",
+            format!(
+                r#"{{"action":"add","name":"glm-rebase-1205","text":{RUN_LOG_1205:?},"distinct":"a different run entirely"}}"#
+            ),
+        ),
+        (
+            "only `distinct_from`",
+            format!(
+                r#"{{"action":"add","name":"glm-rebase-1205","text":{RUN_LOG_1205:?},"distinct_from":"glm-rebase-1130"}}"#
+            ),
+        ),
+        (
+            "an empty `distinct`",
+            format!(
+                r#"{{"action":"add","name":"glm-rebase-1205","text":{RUN_LOG_1205:?},"distinct_from":"glm-rebase-1130","distinct":"   "}}"#
+            ),
+        ),
+    ] {
+        let r = h.call("notes", &args);
+        assert!(
+            !r.is_grounded(),
+            "a claim with {half} is not a claim: {}",
+            r.render()
+        );
+        assert!(
+            !notes.join("glm-rebase-1205.md").exists(),
+            "and nothing is written for {half}"
+        );
+    }
+
+    let r = h.call(
+        "notes",
+        &format!(r#"{{"action":"add","name":"glm-rebase-1205","text":{RUN_LOG_1205:?},"distinct_from":"glm-rebase-9999","distinct":"the 1205 run: the sampler broke and the same patch failed twice"}}"#),
+    );
+    assert!(r.is_grounded(), "the note is written: {}", r.render());
+    let said = r.render();
+    assert!(
+        said.contains("distinct from glm-rebase-9999:"),
+        "the claim is recorded with the name it was given: {said}"
+    );
+    assert!(
+        said.contains("not one of the notes this scope reads"),
+        "and the answer says the name resolves to nothing: {said}"
+    );
+}
+
 /// The floor's two sides as numbers, so a change to the arithmetic cannot move the gate
 /// quietly: the fixtures are built to the measured shapes, and the numbers they hold are
 /// the ones `crate::similarity` records.

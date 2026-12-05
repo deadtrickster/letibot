@@ -235,6 +235,12 @@ thresholds:
 | the done offer | says a brief looks like work a commit made since the session started already did | 0.35 |
 | compaction relevance | keeps an old exchange whole because it is about a row on the board | 0.35 |
 
+The note gate scores a note's index entry — its name, its abstract, its headings — and never its
+body, so two logs filed per run under one template collide however differently the two runs went.
+Its way out is a claim rather than a rewording: `distinct_from` names the note the write is near
+and `distinct` says in one line what makes this one a different thing, and the claim is recorded in
+the notes commit beside the pair. The same write without it is refused again.
+
 A caller that cannot answer with meaning falls back to its own words, and the tier is emptied rather
 than left holding the last corpus's vectors: a stale vector would score a text that has since been
 edited.
