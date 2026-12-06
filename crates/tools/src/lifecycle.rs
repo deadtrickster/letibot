@@ -214,7 +214,7 @@ impl Places {
         let tmp = self.owner_root(owner).join("tmp");
         let _ = std::fs::create_dir_all(&target);
         let _ = std::fs::create_dir_all(&tmp);
-        (target, tmp)
+        (made(&target), made(&tmp))
     }
 
     /// Whether an owner root may be made at all. A root under a `LETIBOT_GC_ROOT` a test named is
@@ -296,7 +296,21 @@ pub fn session_dirs(places: &Places, owner: &str) -> std::io::Result<(PathBuf, P
             .recursive(true)
             .create(d)?;
     }
-    Ok((spill, session))
+    // The canonical spelling of what was just made, so the session is handed one place rather than
+    // two that a reader has to resolve: see [`made`].
+    Ok((made(&spill), made(&session)))
+}
+
+/// The canonical spelling of a directory that was just made.
+///
+/// [`box_id`] reads `/etc/hostname`, which on a renamed box is the OLD name: lab2x1 keeps
+/// `lab2x1.h.khaprov.com` as a link to `lab2x1.home.khaprov.com`, so every owner root under it was
+/// spelled through the link. Handed to a session, that is the scratch the prompt names, the `TMPDIR`
+/// its commands see and the root the gate compares - three spellings of one directory, and the one
+/// a card prints is the one an operator cannot `cd` to after the link is retired. Where the link
+/// cannot be resolved the path made stands, which is what every caller has today.
+fn made(d: &Path) -> PathBuf {
+    std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf())
 }
 
 /// Where [`session_dirs`] puts a session's spill, relative to its owner root.

@@ -755,6 +755,52 @@ fn a_sessions_tmp_is_not_under_the_runtime_directory() {
     assert!(spill.is_dir() && session.is_dir());
 }
 
+/// A gc root reached through a link is answered in the canonical spelling. `box_id` reads
+/// `/etc/hostname`, which on a renamed box is the OLD name and is kept only as a link to the new
+/// one, so a session handed the alias is handed a directory that exists only through that link.
+#[test]
+fn a_session_is_handed_the_canonical_spelling_of_its_scratch() {
+    let f = Fixture::new("scratch-canonical");
+    let real = f.at("gc");
+    let alias = f.0.join("gc-through-a-link");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let mut places = f.places();
+    places.gc_root = alias;
+    let (spill, session) = session_dirs(&places, "s-8").expect("the session's temp directories");
+    let real = std::fs::canonicalize(&real).unwrap();
+    for p in [&spill, &session] {
+        assert!(
+            p.starts_with(&real),
+            "{} is still spelled through the link",
+            p.display()
+        );
+    }
+    assert!(spill.is_dir() && session.is_dir());
+}
+
+/// The same for the two directories a build writes in: `CARGO_TARGET_DIR` and the build's `TMPDIR`
+/// are printed on a card and read by an operator, and the alias spelling is the one a retired link
+/// takes with it.
+#[test]
+fn a_build_is_handed_the_canonical_spelling_of_its_directories() {
+    let f = Fixture::new("build-canonical");
+    let real = f.at("gc");
+    let alias = f.0.join("gc-through-a-link");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let mut places = f.places();
+    places.gc_root = alias;
+    let (target, tmp) = places.build_dirs("s-9");
+    let real = std::fs::canonicalize(&real).unwrap();
+    for p in [&target, &tmp] {
+        assert!(
+            p.starts_with(&real),
+            "{} is still through the link",
+            p.display()
+        );
+    }
+    assert!(target.is_dir() && tmp.is_dir());
+}
+
 /// The home box's lease renewal, over a fixture host: the stamp's lease moves, and a second renewal
 /// inside the same minute costs nothing - a supervisor ticks every second.
 #[test]

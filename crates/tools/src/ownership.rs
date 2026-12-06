@@ -12,7 +12,7 @@
 //! owns), and a call it cannot place is not owned.
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use letibot_code::shell::{Construct, Decides, Normalised, Stage};
 
@@ -151,22 +151,23 @@ impl Owned {
             .join(", ")
     }
 
-    /// Where `path` sits, when this session owns it. The lexical path and its canonical key are
-    /// both tried: a symlink into the worktree is still the worktree's.
+    /// Where `path` sits, when this session owns it. Both sides are read after resolving links:
+    /// an owned root reached under a link to it is the same directory (R423 - a box that was
+    /// renamed keeps its old hostname as a link, and a session told that spelling writes its own
+    /// scratch), and a link inside an owned root that points out is not the session's.
     pub fn covers(&self, path: &Path) -> Option<Where> {
-        let lexical = lexical(path);
-        let key = crate::view::key(&lexical);
+        // [`crate::view::key`] is the lexical path with its deepest existing ancestor canonicalised,
+        // so a path not created yet is keyed under the place it would land.
+        let here = crate::view::key(path);
         // A path a command created is checked first: it is narrower than the temp directory it
         // usually sits in, and the row should say what actually made it the session's.
-        if self.created.iter().any(|p| key.starts_with(p)) {
+        if self.created.iter().any(|p| here.starts_with(p)) {
             return Some(Where::Created);
         }
-        for at in [&lexical, &key] {
-            if let Some((w, _)) = self.roots.iter().find(|(_, r)| at.starts_with(r)) {
-                return Some(*w);
-            }
-        }
-        None
+        self.roots
+            .iter()
+            .find(|(_, r)| here.starts_with(r))
+            .map(|(w, _)| *w)
     }
 
     /// Whether `name` is a branch this session's work: the worktree's own, or one of the
@@ -667,21 +668,6 @@ fn all_box_facts(reading: &Baseline) -> bool {
             Some(p) => crate::intent::is_box_fact(p),
             None => false,
         })
-}
-
-/// The lexical spelling of `p`: `..` folded, `.` dropped.
-fn lexical(p: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

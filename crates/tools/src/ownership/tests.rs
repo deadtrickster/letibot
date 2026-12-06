@@ -225,6 +225,49 @@ fn the_roots_are_named_for_the_card() {
     assert!(said.contains("temp /tmp"), "{said}");
 }
 
+/// A tree on the real filesystem, because the rule under test is a link: `real/` holds a session's
+/// scratch, `alias` links to `real`, and `real/…/session/out` links OUT to `outside`.
+struct Tree {
+    root: PathBuf,
+}
+
+fn tree(tag: &str) -> Tree {
+    let root = std::env::temp_dir().join(format!("r423-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("real/s-1/tmp/session")).expect("a scratch");
+    std::fs::create_dir_all(root.join("outside")).expect("a directory");
+    std::os::unix::fs::symlink(root.join("real"), root.join("alias")).expect("a link");
+    std::os::unix::fs::symlink(root.join("outside"), root.join("real/s-1/tmp/session/out"))
+        .expect("an escaping link");
+    Tree { root }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        // `remove_dir_all` unlinks a symlink rather than following it, so `outside` survives.
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// R423: the session's scratch reached under a link to it is the same directory.
+#[test]
+fn an_alias_of_the_owned_scratch_is_the_same_place() {
+    let t = tree("alias");
+    let own = Owned::default().with_scratch(&t.root.join("real/s-1/tmp/session"));
+    assert_eq!(
+        own.covers(&t.root.join("alias/s-1/tmp/session/msg.txt")),
+        Some(Where::SessionTemp)
+    );
+}
+
+/// A link that leaves the owned roots is not owned, however it sits inside them.
+#[test]
+fn a_link_out_of_the_owned_roots_is_not_owned() {
+    let t = tree("escape");
+    let own = Owned::default().with_scratch(&t.root.join("real/s-1/tmp/session"));
+    assert_eq!(own.covers(&t.root.join("real/s-1/tmp/session/out/x")), None);
+}
+
 /// A `Blocked` tier is nobody's to admit, whatever the paths say.
 #[test]
 fn a_blocked_call_is_never_owned() {
