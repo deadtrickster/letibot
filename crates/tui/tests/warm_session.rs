@@ -176,10 +176,14 @@ fn start_with(
 /// history.
 #[test]
 fn a_session_another_daemon_holds_is_refused_at_the_door_and_the_head_does_not_restore() {
+    // The seated session's store count says nothing the head lacks: its hub has never published a
+    // row, so the store holds none for it either. A count above zero there is a store claiming rows
+    // of its own hub, and the head spends the status row on that restore count first - the notice
+    // is the transient given up first - so the refusal is cut to its title at 100 columns.
     let (registry, _seated, server) = start_with(
         "held",
         Arc::new(Held(Disk(Mutex::new(vec![
-            brief(SEATED, "the session the daemon is in", 3),
+            brief(SEATED, "the session the daemon is in", 0),
             brief(STORED, "the pptx conversation", 166),
         ])))),
     );
@@ -239,7 +243,7 @@ fn a_session_another_daemon_holds_is_refused_at_the_door_and_the_head_does_not_r
     let row = narrow
         .lines()
         .find(|l| l.contains("held by another daemon"))
-        .expect("said at 100 columns too");
+        .unwrap_or_else(|| panic!("said at 100 columns too:\n{narrow}"));
     assert!(
         row.contains("held by another daemon — /home/dead/Projects/rano"),
         "what was picked, and whose it is, before the cut:\n{row}"
@@ -277,12 +281,24 @@ fn a_session_of_another_folder_that_nobody_holds_is_said_to_be_opened_by_this_da
         |a| (a.session_id() == STORED).then_some(()),
     );
     let flat = a.screen(200, 30).join("\n");
+    // The whole sentence, on a row with room for it: the restore count leads the status row and the
+    // notice is the transient given up first, so no ordinary terminal holds both - and this sentence
+    // is said exactly when a restore is in flight, the resume of a session of another folder.
+    let wide = a.screen(260, 30).join("\n");
     assert!(
-        flat.contains(
+        wide.contains(
             "switched to the rano conversation — a session of /home/dead/Projects/rano, held by \
              nobody when picked: this daemon (pid 4242) opens it, and its tools run in that tree"
         ),
-        "who opens it and where it runs, named in the same breath as the switch:\n{flat}"
+        "who opens it and where it runs, named in the same breath as the switch:\n{wide}"
+    );
+    assert!(
+        flat.contains("switched to the rano conversation — a session of /home/dead/Projects/rano"),
+        "and on 200 columns whose session it is is ahead of the cut:\n{flat}"
+    );
+    assert!(
+        flat.contains("click for details"),
+        "with the click holding the rest of the sentence:\n{flat}"
     );
     assert!(
         flat.contains("are in the store and have not"),
