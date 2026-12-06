@@ -205,7 +205,9 @@ impl SwitchAsk {
 /// `models NAME [when-word]` resolved: the choice and its switch name, through the one rule, and
 /// which SCOPE the line is about. A fleet model is refused the way a running turn refuses it - in the
 /// conversation's scope; for the subagents' it is a legitimate target and the last member is the name.
-fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String, bool), String> {
+/// `pub(crate)` for `HubSteering::switch_asked`'s reason: a stalled round answers a plain line at
+/// pickup, so the rule is read there too rather than left for the round that may never return.
+pub(crate) fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String, bool), String> {
     let crate::slash::Slash::ModelsSet {
         provider,
         model,

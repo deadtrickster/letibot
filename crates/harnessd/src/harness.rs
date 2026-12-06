@@ -410,6 +410,11 @@ pub struct Harness {
     /// Whether the turn in flight was stopped by an interrupt, shared with every `HubSteering` for
     /// `handed_back`'s reason and read once, when the turn ends: a stopped turn rings no wake.
     stopped: Arc<AtomicBool>,
+    /// Whether the round in flight is STALLED: its model server has said nothing past the
+    /// slow-notice threshold, set by the round's silence watch and cleared per attempt. Shared
+    /// with every `HubSteering`, which takes a plain `/models` line up mid-round only while it
+    /// is set, cutting the stalled round as `now` would (R421).
+    stalled: Arc<AtomicBool>,
     /// The unsaved buffers the prompt in flight carried, shared with every `HubSteering`. A mark
     /// this turn's reply makes is anchored to this text, not the file on disk, and it is cleared
     /// when the turn ends.

@@ -1253,6 +1253,8 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
         held: Default::default(),
         claims: Default::default(),
         stopped: Default::default(),
+        stalled: Default::default(),
+        on_foreign_weights: false,
         unsaved: Default::default(),
         todos: None,
         // No parent: these fixtures are about the message's scoping, and the sentence
@@ -1278,6 +1280,8 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
         held: Default::default(),
         claims: Default::default(),
         stopped: Default::default(),
+        stalled: Default::default(),
+        on_foreign_weights: false,
         unsaved: Default::default(),
         todos: None,
         // No parent: these fixtures are about the message's scoping, and the sentence
@@ -1594,6 +1598,8 @@ fn a_parents_message_is_the_childs_steering_and_not_the_operators_words() {
         held: Default::default(),
         claims: Default::default(),
         stopped: Default::default(),
+        stalled: Default::default(),
+        on_foreign_weights: false,
         unsaved: Default::default(),
         todos: None,
         // No parent: these fixtures are about the message's scoping, and the sentence
@@ -1663,6 +1669,8 @@ fn a_handed_back_message_comes_out_of_the_next_poll_still_the_operators() {
         held: Default::default(),
         claims: Default::default(),
         stopped: Default::default(),
+        stalled: Default::default(),
+        on_foreign_weights: false,
         unsaved: Default::default(),
         todos: None,
         // No parent: these fixtures are about the message's scoping, and the sentence

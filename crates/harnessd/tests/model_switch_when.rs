@@ -4,7 +4,9 @@
 //! `model_switch_at_turn_end.rs`'s, whose scenario A is the default that must not move. E: `next-round`
 //! typed, the next round is the new model's first request. F: `now` typed, one re-ask, nothing kept.
 //! G: the card's three choices and the head's answer. H: the two shortcuts promoting a pending
-//! default, the promotion said once. One test: `XDG_CONFIG_HOME` is process-global.
+//! default, the promotion said once. I (R421): a PLAIN line while the round is stalled on a server
+//! that says nothing cuts the round and lands, answered to the asker; while the turn is progressing
+//! the plain line keeps today's wait (H1). One test: `XDG_CONFIG_HOME` is process-global.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -194,6 +196,45 @@ fn model(script: &'static [Act]) -> Model {
     }
 }
 
+/// A loopback model that answers NOTHING: every request is read and its stream is then held open,
+/// silent, for the life of the process - the stalled server R421 is about. Requests are still
+/// counted, so `count` says the round arrived.
+fn silent_model() -> Model {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().unwrap().port();
+    let bodies: Arc<Mutex<Vec<String>>> = Default::default();
+    let recorder = bodies.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let body = read_request(&mut s);
+            // A request with no body is not a round: the usage poll's GET, answered and dropped
+            // as `model` answers it, so the poll does not hang on a stub meant to stall rounds.
+            if body.is_empty() {
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = s.flush();
+                continue;
+            }
+            recorder
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(body);
+            // The stream is held open and silent: no byte ever comes back. Dropping `s` would
+            // close it and turn the stall into a failure; it is leaked on purpose, and the
+            // process ending the test ends it with the process.
+            std::mem::forget(s);
+        }
+    });
+    Model {
+        port,
+        bodies,
+        seen: Arc::new(AtomicU64::new(0)),
+    }
+}
+
 /// Drain one request - headers plus the body `Content-Length` names - and answer its body.
 fn read_request(s: &mut TcpStream) -> String {
     let mut acc: Vec<u8> = Vec::new();
@@ -294,6 +335,8 @@ struct Rec {
     failures: Vec<String>,
     /// The turn was interrupted by the daemon's own cancel, and nothing of it kept.
     interrupted: Vec<(String, bool)>,
+    /// The stall reading (`ProviderTrouble` kind `stall`), which the plain line's cut rides on.
+    stalled: usize,
     card: Option<Card>,
 }
 
@@ -315,6 +358,7 @@ enum Seen {
     Cancelled(String),
     TurnFailed(String),
     Interrupted(String, bool),
+    Stalled,
     Slash(String),
     Card(Card),
     Rejected(String),
@@ -334,6 +378,7 @@ fn classify(frame: ServerFrame) -> Seen {
                 "slash" | "slash_listing" => Seen::Slash(detail.clone()),
                 _ => Seen::Other,
             },
+            SessionEvent::ProviderTrouble { kind, .. } if kind == "stall" => Seen::Stalled,
             SessionEvent::TurnFailed { error, .. } => Seen::TurnFailed(error.clone()),
             SessionEvent::TurnInterrupted {
                 reason,
@@ -373,6 +418,7 @@ fn fold(rec: &mut Rec, inb: Inbound) {
             rec.failures.push(e);
         }
         Seen::Interrupted(r, k) => rec.interrupted.push((r, k)),
+        Seen::Stalled => rec.stalled += 1,
         Seen::Slash(d) => rec.slashes.push(d),
         Seen::Card(c) => rec.card = Some(c),
         Seen::Rejected(reason) => {
@@ -567,6 +613,10 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
     let here = model(&[Act::TicksThenTool]);
     let next = model(&[Act::Answer]);
     let later = model(&[Act::ToolCall, Act::TicksThenTool, Act::TicksThenTool]);
+    // I (R421) starts on a door that says NOTHING, so its own name keeps the other scenarios'
+    // `deepseek` door answering where they expect it. The name must be one the box's registry
+    // knows - `grok` is, and no other scenario spends it.
+    let silent = silent_model();
     let providers = format!(
         "# Written by model_switch_when.rs. Nothing here is the operator's file.\n\
          [deepseek]\nkey = \"sk-test\"\n\
@@ -574,8 +624,10 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
          [glm]\nkey = \"sk-test\"\n\
          url = \"http://127.0.0.1:{}/v1/chat/completions\"\n\n\
          [glm-coding]\nkey = \"sk-test\"\n\
+         url = \"http://127.0.0.1:{}/v1/chat/completions\"\n\n\
+         [grok]\nkey = \"sk-test\"\n\
          url = \"http://127.0.0.1:{}/v1/chat/completions\"\n",
-        here.port, next.port, later.port
+        here.port, next.port, later.port, silent.port
     );
     std::fs::write(scratch.join("letibot/providers.toml"), providers).expect("the config file");
 
@@ -957,6 +1009,97 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
             .iter()
             .all(|t| !t.contains(" tick 2-")),
         "the cancelled round's half answer stayed dropped, and round 1's own text stayed: {:?}",
+        assistant_texts(&hub)
+    );
+
+    // I (R421). A PLAIN `/models NAME` typed while the round is STALLED on a server that says
+    // nothing: the line is taken up where the round listens - the steering poll, on the silence
+    // watch's reading - and cuts the round as `now` would: answered to the asker within seconds,
+    // re-asked once on the new model, and the turn completes there. The progress case is H1's:
+    // with the flag down, the plain line keeps its wait for the attempt boundary.
+    silent.forget();
+    next.forget();
+    let (s, n) = (silent.clone(), next.clone());
+    let s_in = s.clone();
+    let mut stalled_cfg = config(&scratch, &gguf, "stalled-switch", "grok");
+    // The stall reading the cut rides on fires at `slow_notice_seconds`; a second rather than the
+    // built-in 15, so the scenario waits a second and not a quarter of a minute.
+    let deadline_file = scratch.join("letibot/leticode-stalled.toml");
+    std::fs::write(&deadline_file, "[provider.grok]\nslow_notice_seconds = 1\n")
+        .expect("the deadline file");
+    stalled_cfg.leticode = letibot_harnessd::leticode_config::LeticodeConfig::load(&deadline_file)
+        .expect("the deadline file parses");
+    let (rec, hub) = drive(&parts, stalled_cfg, move |client, rx, hub, rec| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        until("the stalled round to arrive", || s_in.count() >= 1);
+        // The stall reading first, before any line is typed: it is the flag's own news, and
+        // the watch sets the flag before it says the word.
+        watch(rx, rec, |rec| rec.stalled >= 1);
+        client
+            .slash(0, &format!("models {THERE}"))
+            .expect("the plain switch is accepted");
+        // Answered to the asker - the `slash` code `leticode_model` waits on - and the wait
+        // is the point: the bug was a switch that never came back for two minutes.
+        let asked = Instant::now();
+        watch(rx, rec, |rec| !rec.slashes.is_empty());
+        let answer_wait = asked.elapsed();
+        assert!(
+            !rec.slashes.is_empty() && answer_wait < Duration::from_secs(20),
+            "the stalled round took {answer_wait:?} to answer the plain line"
+        );
+        until("the new model's answer", || answered(hub));
+        watch(rx, rec, |rec| !rec.applied.is_empty());
+    });
+    assert!(
+        rec.stalled >= 1,
+        "the stall reading never arrived: {:?}",
+        rec.failures
+    );
+    assert_eq!(
+        s.count(),
+        1,
+        "the stalled round arrived once and was never answered: {:?}",
+        s.sent()
+    );
+    assert_eq!(
+        n.count(),
+        1,
+        "exactly one re-ask went out on the new model: {:?}",
+        n.sent()
+    );
+    let again = sent(&n.sent()[0]);
+    assert_eq!(again.model, "glm-4.6");
+    assert!(
+        again.roles.last().map(String::as_str) == Some("user"),
+        "nothing of the stalled round was committed, so the re-ask ends where the prompt did: {:?}",
+        again.roles
+    );
+    assert_eq!(rec.failed, 0, "the turn went on: {:?}", rec.failures);
+    assert!(rec.refused.is_empty(), "{:?}", rec.refused);
+    assert!(
+        rec.pending.is_empty(),
+        "the plain line is answered as the switch it is, not parked as pending: {:?}",
+        rec.pending
+    );
+    let answer = rec.slashes.first().expect("the plain line was answered");
+    assert!(
+        answer.starts_with(&format!("/models {THERE}\n")),
+        "the answer leads with the line that asked it: {answer}"
+    );
+    assert!(
+        answer.contains("cancelled and asked again"),
+        "and says in the pending line's own words what the cut will do: {answer}"
+    );
+    assert!(
+        rec.applied_one()
+            .contains("cancelled for the switch to glm/glm-4.6"),
+        "the cancel is said once, with what it cost: {:?}",
+        rec.applied
+    );
+    assert_eq!(rec.applied.len(), 1, "{:?}", rec.applied);
+    assert!(
+        assistant_texts(&hub).iter().any(|t| t.contains(ANSWER)),
+        "the turn completed on the new model: {:?}",
         assistant_texts(&hub)
     );
 

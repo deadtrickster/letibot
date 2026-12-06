@@ -4333,6 +4333,7 @@ impl Harness {
             handed_back: Default::default(),
             intents: Default::default(),
             stopped: Default::default(),
+            stalled: Default::default(),
             unsaved: Default::default(),
             monitors,
             monitor_cursor,

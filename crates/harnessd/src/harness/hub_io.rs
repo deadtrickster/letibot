@@ -135,6 +135,14 @@ pub struct HubSteering {
     /// An interrupt this turn took, shared with the harness the way `held` is: what the turn's
     /// ending is told, so a stop does not ring a wake of its own a moment after the operator's.
     pub(crate) stopped: Arc<AtomicBool>,
+    /// Whether this round is STALLED: its model server has said nothing past the slow-notice
+    /// threshold, set by the round's silence watch. A plain `/models NAME` line taken up while
+    /// this is set cuts the round as `now` would (R421); while the turn is progressing it is
+    /// left for `apply_queued_model` at the attempt boundary, as it always was.
+    pub(crate) stalled: Arc<AtomicBool>,
+    /// Whether the session is on another model's weights - the one fact `mid_turn_switch_ok`
+    /// reads, so the stalled round's pickup refuses exactly what the attempt boundary would.
+    pub(crate) on_foreign_weights: bool,
     /// The unsaved buffers a prompt carried, shared with the harness for `held`'s reason: a prompt
     /// typed into a running turn carries them, and a mark its reply makes is anchored to that text.
     pub(crate) unsaved: Arc<Mutex<Vec<crate::citations::Buffer>>>,
@@ -179,6 +187,8 @@ impl HubSteering {
             held: Default::default(),
             claims: Default::default(),
             stopped: Default::default(),
+            stalled: Default::default(),
+            on_foreign_weights: false,
             unsaved: Default::default(),
             todos: None,
             parent: None,
@@ -190,9 +200,30 @@ impl HubSteering {
 }
 
 impl HubSteering {
+    /// Whether a queued line is a PLAIN `/models NAME` - a conversation switch with no when-word
+    /// that an attempt boundary would take up (`mid_turn_switch_ok`). The when-word lines are
+    /// [`Self::asks_when`]'s, and a `--subagents` line moves the children rather than this round,
+    /// so neither is the stalled round's to cut (R421).
+    fn plain_switch(kind: &CommandKind, foreign: bool) -> bool {
+        match kind {
+            CommandKind::Slash { line } => {
+                matches!(
+                    crate::slash::Slash::parse(line),
+                    crate::slash::Slash::ModelsSet {
+                        when: crate::slash::ModelsWhen::Unasked,
+                        subagents: false,
+                        ..
+                    }
+                ) && crate::slash::mid_turn_switch_ok_in(line, foreign, None)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a queued line is `/models NAME` with a when-word the running turn acts on itself:
     /// the question, or a shortcut's moment. The plain line is left for the turn's own
-    /// `apply_queued_model`, at the next attempt, as it always was.
+    /// `apply_queued_model`, at the next attempt, as it always was - unless the round is stalled,
+    /// which [`Self::switch_asked`] takes up here.
     fn asks_when(kind: &CommandKind) -> bool {
         match kind {
             CommandKind::Slash { line } => matches!(
@@ -208,8 +239,9 @@ impl HubSteering {
         }
     }
 
-    /// The cancel a `now` raised, and the when-lines queued behind this call: taken at the poll,
-    /// which is the one place a running round listens while its call is in flight.
+    /// The cancel a `now` raised, the when-lines queued behind this call, and - while the round is
+    /// stalled - a plain `/models` line cut for as `now` would (R421): taken at the poll, which is
+    /// the one place a running round listens while its call is in flight.
     fn switch_asked(&mut self) -> Option<SteeringMessage> {
         let ask = self.switch_ask.as_ref()?;
         if ask.take_abort() {
@@ -252,6 +284,53 @@ impl HubSteering {
                         "model_switch_pending",
                         super::models::pending_said(&now, &target, moment),
                     );
+                }
+            }
+        }
+        // R421: a PLAIN `/models NAME` while the round is STALLED - the model server has said
+        // nothing past the slow-notice threshold, the reading the status's `stall` carries - is
+        // taken up here and cut for, as `now` would: a round that never answers waits for an
+        // attempt boundary that never comes. While the turn is progressing the flag is down and
+        // the plain line waits for `apply_queued_model`, as it always has.
+        if self.stalled.load(Ordering::SeqCst) {
+            let foreign = self.on_foreign_weights;
+            while let Some(cmd) = self
+                .hub
+                .try_command_for_running_turn(|kind| Self::plain_switch(kind, foreign))
+            {
+                let letibot_sessionlog::hub::CommandKind::Slash { line } = &cmd.kind else {
+                    unreachable!("`plain_switch` only hands over a slash line");
+                };
+                let line = line.clone();
+                // Resolved at pickup, not left for the round: a line this turn would refuse has
+                // to be ANSWERED here, because the stalled round is not coming back to answer it.
+                match super::switch_ask::resolve_line(&line) {
+                    Err(why) => {
+                        self.hub.warn(
+                            "slash_refused",
+                            format!("/{}\n{why}", crate::slash::echo(&line)),
+                        );
+                    }
+                    Ok((_choice, target, _subagents)) => {
+                        ask.stash_line(line.clone(), SwitchWhen::Now);
+                        let now = ask
+                            .facts
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()
+                            .map(|f| f.now.clone())
+                            .unwrap_or_default();
+                        // Answered to the asker now, in the code `leticode_model` waits on: the
+                        // stash's `now` is what will make the sentence true a poll later.
+                        self.hub.warn(
+                            "slash",
+                            format!(
+                                "/{}\n{}",
+                                crate::slash::echo(&line),
+                                super::models::pending_said(&now, &target, SwitchWhen::Now)
+                            ),
+                        );
+                    }
                 }
             }
         }

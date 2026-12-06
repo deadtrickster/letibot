@@ -115,6 +115,8 @@ fn steering(hub: &Arc<Hub>, d: Deliveries) -> HubSteering {
         held: Default::default(),
         claims: Default::default(),
         stopped: Default::default(),
+        stalled: Default::default(),
+        on_foreign_weights: false,
         unsaved: Default::default(),
         todos: None,
         // These fixtures are about deliveries, not about the tree: a session with no parent

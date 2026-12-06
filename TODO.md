@@ -3911,13 +3911,15 @@ Body scoring was considered and not taken. `similarity::index_text` scores the s
 
 ## R421 - A model switch cannot land while a turn hangs on a stalled provider
 
-**Status:** filed, 2026-12-05 (cc@dead #4052, session s-1796427121631244866). The operator kept darwin as the glm-limit fallback until 2026-12-10, so only this half is filed.
+**Status:** fixed, 2026-12-06. The operator kept darwin as the glm-limit fallback until 2026-12-10, so only this half is filed.
 
 **What happened.** `leticode_model deepseek` on a session whose turn was stalled on darwin timed out twice after 120 s ("worker still opening"). The switch waits for the running turn to end, and a turn stalled on a provider does not end, so the seat cannot move it off the stalled provider.
 
-**Fix wanted.** A model switch asked while the turn is stalled on its provider (the stall reading already on the status) interrupts the stalled round and re-runs it on the new model, instead of waiting for a turn end that is not coming. A switch while the turn is making progress keeps today's behaviour (lands at the next turn).
+**What 402e0172c left open.** It made a silent round steerable - the provider emits an idle beat every 250 ms while the server says nothing, and the engine checks steering on each - but the steering poll took up only the WHEN-WORDED `/models` lines (`when`, `next-round`, `now`). The plain `/models NAME` that `leticode_model` sends was left for `apply_queued_model` at the attempt boundary, and a stalled round never reaches one; its answer is published as `model_switch_applied` rather than a slash verdict even on the paths that do cut.
 
-**Test.** A turn stalled on a provider that never answers, then `leticode_model <other>`: the switch answers within a few seconds, the round re-runs on the new model and the turn completes.
+**What was done.** The round's silence watch now shares its stall reading with the steering poll (`HubSteering::stalled`, cleared per attempt, set when the watch announces the stall): while it is up, a plain `/models NAME` is taken up where the round listens and stashed as `now` - the abort machinery cuts the stalled round and the turn re-runs on the new model - and answered to the asker in the code `leticode_model` waits on (`slash`, the echoed line first, the pending line's own words). A line the turn would refuse is answered `slash_refused` at pickup rather than left for the round. While the turn is making progress the flag is down and the plain line keeps today's wait for the attempt boundary, as it always was.
+
+**Test.** `crates/harnessd/tests/model_switch_when.rs` scenario I: a session on a door whose stub accepts the request and says nothing (`slow_notice_seconds = 1`), the stall reading on the log, then a plain `/models glm/glm-4.6` - answered within seconds, exactly one re-ask on the new model, the turn completes there. The progressing case is scenario H1's: the plain line keeps its wait.
 
 ## R420 - Three refusals trip the bash circuit breaker, and only a head can reopen it
 

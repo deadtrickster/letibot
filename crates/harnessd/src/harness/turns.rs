@@ -3329,6 +3329,11 @@ impl Harness {
                     .deadlines_for(self.cfg.provider.as_ref())
                     .prefill_poll,
             );
+            // The stall reading is this attempt's own: cleared here so a stall a PREVIOUS
+            // attempt measured cannot let a plain `/models` line cut a healthy call (R421),
+            // and set by this attempt's watch when its silence passes the threshold.
+            self.stalled
+                .store(false, std::sync::atomic::Ordering::SeqCst);
             let watch = SilenceWatch::start(
                 self.hub.clone(),
                 cloud_host,
@@ -3338,6 +3343,7 @@ impl Harness {
                 self.model_name(),
                 stalls,
                 spoke,
+                self.stalled.clone(),
             );
             let attempted = match &self.provider {
                 None => self.engine.run_turn_steered_with_tail(
@@ -4208,6 +4214,12 @@ impl Harness {
             // And the same for a stop: the turn's ending reads it, and a `HubSteering` built per
             // round would report a round's stop as nothing at all.
             stopped: self.stopped.clone(),
+            // And the stall reading, for `switch_asked`'s reason: a plain `/models` line is taken
+            // up mid-round only while the round is stalled, as it cuts the call like `now` (R421).
+            stalled: self.stalled.clone(),
+            // The one fact `mid_turn_switch_ok` reads, so the stalled round's pickup refuses
+            // exactly the lines the attempt boundary would.
+            on_foreign_weights: self.on_foreign_weights(),
             // And the unsaved buffers this prompt carried, for `held`'s reason: a mark the reply
             // makes is anchored to them, and the round that reads them is not the one that took them.
             unsaved: self.unsaved.clone(),
@@ -5601,6 +5613,8 @@ impl SilenceWatch {
     /// Start watching, or return an inert watcher when there is nothing to say.
     /// `host` is `Some` only for a metered route. `model` and `streak` go into the typed event.
     /// `spoke` is the round's own word that it has started answering, set by the sink it streams through.
+    /// `stalled` is the session's own flag, set here when the notice fires: the steering poll reads
+    /// it to decide whether a plain `/models` line cuts THIS call rather than waits (R421).
     fn start(
         hub: std::sync::Arc<letibot_sessionlog::hub::Hub>,
         host: Option<String>,
@@ -5608,10 +5622,10 @@ impl SilenceWatch {
         model: String,
         streak: u32,
         spoke: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        stalled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         use std::sync::atomic::Ordering;
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let Some(host) = host else {
             // Inert: the flag is already set, so `finish` is a no-op and no thread
             // exists to join.
@@ -6270,6 +6284,7 @@ mod endpoint_retry {
             0,
             // Never set: this round says nothing at all.
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         // Long enough for several 100 ms slices - so a version that published per
         // slice would be caught here rather than in production.
@@ -6326,6 +6341,7 @@ mod endpoint_retry {
             threshold,
             "glm".into(),
             0,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         let said = || {
@@ -6464,6 +6480,7 @@ mod endpoint_retry {
             "deepseek/deepseek-flash".into(),
             0,
             spoke,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         sink.emit(TurnEvent::Delta {
             turn_id: "t#1".into(),
@@ -6509,6 +6526,7 @@ mod endpoint_retry {
             "darwin/qwen3.8-flash-next".into(),
             0,
             spoke,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         sink.emit(TurnEvent::PromptProgress {
             turn_id: "t#1".into(),
@@ -6619,6 +6637,7 @@ mod endpoint_retry {
             std::time::Duration::from_millis(50),
             "deepseek/deepseek-flash".into(),
             0,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         std::thread::sleep(std::time::Duration::from_millis(300));
