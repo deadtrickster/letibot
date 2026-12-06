@@ -2405,3 +2405,396 @@ fn an_urgent_steer_is_heard_while_the_server_says_nothing() {
         other => panic!("the stop was not heard as one: {other:?}"),
     }
 }
+
+// --------------------------------------------------------------------------
+// Two answers that are not answers: R431's reply cut at the door's cap, and
+// R432's reply that says nothing.
+// --------------------------------------------------------------------------
+
+/// What a call was asked, for the two claims that are about the SECOND request rather than the
+/// first: whether the cut answer rode in it (the model continues where it stopped), and whether
+/// the empty round wrote a row the retry then had to carry (it must not).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Asking {
+    /// The reply cap named on the request, if the caller named one.
+    max_output_tokens: Option<u32>,
+    /// How many transcript rows the request carried.
+    items: usize,
+}
+
+/// A `messages` door that answers a scripted list, one answer per call, and remembers what each
+/// call was asked. A canned HTTP server answers every connection with the same bytes, which is
+/// precisely the wrong shape for a test about what the NEXT request looks like; and a door that
+/// runs out of answers panics, so a retry with no bound cannot pass unnoticed here.
+struct Door {
+    answers: Vec<letibot_backend::Completion>,
+    calls: std::sync::atomic::AtomicUsize,
+    asking: std::sync::Mutex<Vec<Asking>>,
+}
+
+impl Door {
+    fn new(answers: Vec<letibot_backend::Completion>) -> Door {
+        Door {
+            answers,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            asking: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn asking(&self) -> Vec<Asking> {
+        self.asking.lock().unwrap().clone()
+    }
+}
+
+impl letibot_backend::MessagesBackend for Door {
+    fn caps(&self) -> BackendCaps {
+        // A door the operator runs, which is what `darwin/darwin-180b` is.
+        BackendCaps::OWN_SERVER
+    }
+    fn name(&self) -> &str {
+        "darwin"
+    }
+    fn model(&self) -> &str {
+        "darwin-180b"
+    }
+    fn authority(&self) -> String {
+        "127.0.0.1:8080".into()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.asking.lock().unwrap().push(Asking {
+            max_output_tokens: req.max_output_tokens,
+            items: req.items.len(),
+        });
+        let Some(done) = self.answers.get(n) else {
+            panic!(
+                "the turn asked the door {} time(s) and it was scripted with {} answer(s) — an \
+                 unbounded retry is the defect this fixture is here to catch",
+                n + 1,
+                self.answers.len()
+            );
+        };
+        // Streamed as a real door streams it, so a head's deltas are exercised too.
+        if !done.reasoning.is_empty() {
+            let _ = on_delta(&letibot_backend::Delta::Reasoning(done.reasoning.clone()));
+        }
+        if !done.text.is_empty() {
+            let _ = on_delta(&letibot_backend::Delta::Text(done.text.clone()));
+        }
+        Ok(done.clone())
+    }
+}
+
+/// One scripted answer, at the finish reason the case is about.
+fn answered(
+    text: &str,
+    reasoning: &str,
+    finish: letibot_backend::Finish,
+) -> letibot_backend::Completion {
+    letibot_backend::Completion {
+        text: text.into(),
+        reasoning: reasoning.into(),
+        tool_calls: Vec::new(),
+        finish,
+        cost: letibot_backend::TurnCost {
+            meter: letibot_backend::Meter::WallClock,
+            prompt_tokens: 40,
+            cached_tokens: 0,
+            generated_tokens: 2000,
+            wall_ms: 5,
+            micros_usd: None,
+        },
+        raw_usage: None,
+        thoughts: Vec::new(),
+    }
+}
+
+/// The assistant rows the transcript holds, in order — the shape a head draws and the next prompt
+/// carries, which is what "the turn ended with an empty message" was about.
+fn assistant_rows(session: &Session) -> Vec<String> {
+    session
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            TranscriptItem::Assistant { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One turn over a scripted door, as a main turn is run: told it owes an answer.
+fn an_answer_is_owed(
+    tag: &str,
+    answers: Vec<letibot_backend::Completion>,
+) -> (
+    Result<letibot_turn::TurnOk, TurnFailure>,
+    RecordingSink,
+    Door,
+    Vec<String>,
+) {
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    engine.expect_an_answer = true;
+    let mut session = session(&engine, tag);
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("write the new pane module")], &mut sink)
+        .unwrap();
+    let door = Door::new(answers);
+    let out = engine.run_turn_messages(
+        &mut session,
+        &mut sink,
+        &mut NoSteering,
+        &door,
+        "be terse",
+        &[],
+        None,
+    );
+    (out, sink, door, assistant_rows(&session))
+}
+
+/// R431, measured on `darwin/darwin-180b`: a round that stopped at the door's own 2000-token
+/// default with `finish_reason=length` and the sentence "Now writing the new module:" was recorded
+/// as a SUCCESS and the turn ended there, mid-sentence. A cut answer is not a completed one: the
+/// partial is kept AND the round is asked again, so the model finishes what it started.
+#[test]
+fn a_reply_cut_at_the_doors_cap_is_asked_for_the_rest_of_itself() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
+        return;
+    };
+    let (out, sink, door, rows) = an_answer_is_owed(
+        "cut-then-rest",
+        vec![
+            answered(
+                "Now writing the new module:",
+                "",
+                letibot_backend::Finish::Length,
+            ),
+            answered(
+                "```rust\nfn main() {}\n```",
+                "",
+                letibot_backend::Finish::Stop,
+            ),
+        ],
+    );
+    let ok = out.expect("the round ends when the door stops cutting the answer short");
+    assert_eq!(
+        door.calls(),
+        2,
+        "the cut answer ended the turn: {} call(s), rows {rows:?}",
+        door.calls()
+    );
+    // The rest came after the cut, not instead of it: both halves are rows, in order.
+    assert_eq!(
+        rows,
+        vec!["Now writing the new module:", "```rust\nfn main() {}\n```"],
+        "a cut answer was replaced rather than continued"
+    );
+    // And the second request CARRIED the first answer — that is what makes it a continuation
+    // rather than a repeated question.
+    let asked = door.asking();
+    assert_eq!(
+        asked[0].items, 1,
+        "the first round sent the user's line alone"
+    );
+    assert_eq!(
+        asked[1].items, 2,
+        "the cut answer did not ride into the second request, so the model was asked the same \
+         question twice: {asked:?}"
+    );
+    // A turn that stopped on its own is not reported as a cut one.
+    assert!(!ok.truncated, "the final round stopped; nothing was cut");
+    assert!(
+        sink.warnings()
+            .iter()
+            .all(|(code, _)| *code != "length_cut_unfinished"),
+        "a finished answer was announced as incomplete: {:?}",
+        sink.warnings()
+    );
+}
+
+/// R431's bound: a door that cuts EVERY time must not be asked forever, and the turn it ends must
+/// SAY it is incomplete. The measured failure was silent — the turn stopped mid-sentence and
+/// nothing told the operator a word was missing.
+#[test]
+fn a_door_that_cuts_every_time_ends_the_turn_saying_it_is_incomplete() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
+        return;
+    };
+    let cut = || {
+        answered(
+            "part of the answer, cut off",
+            "",
+            letibot_backend::Finish::Length,
+        )
+    };
+    let (out, sink, door, rows) = an_answer_is_owed(
+        "cut-forever",
+        // One more answer than the bound, so running OUT of answers is what proves the bound held.
+        vec![cut(); TurnEngine::MAX_LENGTH_CONTINUATIONS as usize + 1],
+    );
+    let ok = out.expect("a cut answer is kept, not thrown away");
+    assert_eq!(
+        door.calls(),
+        TurnEngine::MAX_LENGTH_CONTINUATIONS as usize + 1,
+        "the continuations were not bounded at {}",
+        TurnEngine::MAX_LENGTH_CONTINUATIONS
+    );
+    assert_eq!(
+        rows.len(),
+        TurnEngine::MAX_LENGTH_CONTINUATIONS as usize + 1,
+        "every part was kept as its own row"
+    );
+    assert!(ok.truncated, "a turn that ran out of door is a cut turn");
+    assert!(
+        sink.warnings()
+            .iter()
+            .any(|(code, _)| *code == "length_cut_unfinished"),
+        "the turn ended mid-sentence and said nothing about it: {:?}",
+        sink.warnings()
+    );
+}
+
+/// R432, measured on the same door: a `finish_reason=stop` carrying `reasoning_content` and an
+/// empty `content`, arriving right after a tool result, ended the turn with an empty message. It
+/// is asked for again ONCE, and the retry is the SAME request — nothing was written down by the
+/// round that said nothing, not even its thinking.
+#[test]
+fn a_reply_that_says_nothing_is_asked_for_again() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
+        return;
+    };
+    let (out, sink, door, rows) = an_answer_is_owed(
+        "silent-then-answer",
+        vec![
+            answered("", "It has the tool result now; let me consider.", {
+                letibot_backend::Finish::Stop
+            }),
+            answered("The pane renders.", "", letibot_backend::Finish::Stop),
+        ],
+    );
+    let ok = out.expect("the second answer arrived");
+    assert_eq!(
+        door.calls(),
+        2,
+        "an empty reply ended the turn: {} call(s), rows {rows:?}",
+        door.calls()
+    );
+    let asked = door.asking();
+    assert_eq!(
+        asked[0], asked[1],
+        "the round that said nothing wrote something down, so the retry was not the same request"
+    );
+    assert_eq!(
+        rows,
+        vec!["The pane renders."],
+        "the empty reply was made a row of the conversation"
+    );
+    assert!(!ok.truncated);
+    assert!(
+        sink.warnings()
+            .iter()
+            .all(|(code, _)| *code != "empty_reply_kept"),
+        "the retry answered; nothing to warn about: {:?}",
+        sink.warnings()
+    );
+}
+
+/// R432's other half: asked twice and empty twice, the turn ENDS on the empty reply — as it did
+/// before — and says so, naming it. The ending is not the fix; the silence about it was.
+#[test]
+fn a_reply_that_says_nothing_twice_ends_the_turn_and_names_it() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
+        return;
+    };
+    let empty = || answered("", "Still nothing to say.", letibot_backend::Finish::Stop);
+    let (out, sink, door, rows) = an_answer_is_owed("silent-twice", vec![empty(), empty()]);
+    let ok = out.expect("two empty replies are still a turn that ended");
+    assert_eq!(door.calls(), 2, "asked once and then once more, no further");
+    assert_eq!(
+        rows,
+        vec![""],
+        "the second empty reply is what the turn ends on, as it always was"
+    );
+    assert!(!ok.items.is_empty(), "the round's rows are reported");
+    assert!(
+        sink.warnings()
+            .iter()
+            .any(|(code, _)| *code == "empty_reply_kept"),
+        "the turn ended on an empty reply and never said so: {:?}",
+        sink.warnings()
+    );
+}
+
+/// The gates, both of them. A turn NOT told it owes an answer is a compaction summary's or a
+/// cheap wake's, where an empty or cut answer is the designed ending; and a `quiet_end` turn was
+/// opened by a sentence that ALLOWS an empty reply. Neither is asked twice.
+#[test]
+fn a_turn_not_told_it_owes_an_answer_is_asked_exactly_once() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
+        return;
+    };
+    for quiet in [false, true] {
+        let idle = Canned::serve(Vec::new(), 0);
+        let mut engine = engine(idle.endpoint.clone());
+        engine.quiet_end = quiet;
+        // `expect_an_answer` left at its default: this is a summary round, or a wake's.
+        let mut session = session(&engine, &format!("ungated-{quiet}"));
+        let mut sink = RecordingSink::new();
+        session
+            .append_items(&engine, &[user("hello")], &mut sink)
+            .unwrap();
+        let door = Door::new(vec![answered(
+            "",
+            "Nothing to add.",
+            letibot_backend::Finish::Stop,
+        )]);
+        let ok = engine
+            .run_turn_messages(
+                &mut session,
+                &mut sink,
+                &mut NoSteering,
+                &door,
+                "be terse",
+                &[],
+                None,
+            )
+            .expect("an empty answer is this turn's answer");
+        assert_eq!(
+            door.calls(),
+            1,
+            "a turn nobody told owes an answer was asked again (quiet_end {quiet})"
+        );
+        assert!(
+            sink.warnings()
+                .iter()
+                .all(|(code, _)| *code != "empty_reply_kept"),
+            "an ending by design was warned about: {:?}",
+            sink.warnings()
+        );
+        assert_eq!(
+            assistant_rows(&session),
+            if quiet { Vec::new() } else { vec![""] },
+            "a quiet end must leave no row, and a plain one must keep it"
+        );
+        assert!(!ok.truncated);
+    }
+}

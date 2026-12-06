@@ -934,6 +934,22 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("send the turn again"),
     ),
+    // A reply the door cut at its cap, asked for the rest of, and the rest never came. What was
+    // written is kept, so the answer is INCOMPLETE rather than absent - and this line is the part
+    // that must never be silent: the turn that stopped mid-sentence at the door's 2000-token
+    // default (R431) ended with no word that anything was missing.
+    (
+        "length_cut_unfinished",
+        Class::Failure,
+        Action::Do("ask again, saying what it was writing"),
+    ),
+    // A door answered twice with nothing in the answer and no call in it, and the turn ended on
+    // that reply. Drawn, because a blank screen reads as an answer.
+    (
+        "empty_reply_kept",
+        Class::Failure,
+        Action::Do("send the turn again"),
+    ),
     (
         "length_batch_refused",
         Class::Failure,
@@ -1996,19 +2012,19 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_121_routine_17_refused_and_128_failures() {
+    fn the_table_is_121_routine_17_refused_and_130_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 266, "the table's size");
+        assert_eq!(TABLE.len(), 268, "the table's size");
         // 121: housekeeping, a command's own answer, and a hiccup already being handled. The
         // newest are `endpoint_wait`, `mode_restored` and `breaker_reopened`.
         assert_eq!(count(Class::Routine), 121, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 128, and 121 + 17 + 128 is the 266 above: every row sits in exactly one register.
-        // `breaker_reopen_refused` is the newest refusal: a reopen from a seat that did not start
-        // the session. `dialect_family_fallback` is the newest failure: a switch that had to guess
-        // a family because the template the server serves matched none.
-        assert_eq!(count(Class::Failure), 128);
+        // 130, and 121 + 17 + 130 is the 268 above: every row sits in exactly one register.
+        // The two newest failures are the two a turn ends on without an answer: `length_cut_unfinished`
+        // (the door cut the reply and the rest never came) and `empty_reply_kept` (asked twice, empty
+        // twice) - both R431/R432, and both were SILENT before, which is the part that is red.
+        assert_eq!(count(Class::Failure), 130);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

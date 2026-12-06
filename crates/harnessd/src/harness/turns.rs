@@ -3371,16 +3371,35 @@ impl Harness {
                 ),
                 // A cloud turn: the transcript as messages, the ledger as the
                 // record. Same events, same verdicts, same TurnOk.
-                Some(p) => self.engine.run_turn_messages_with_tail(
-                    &mut self.session,
-                    sink,
-                    &mut steering,
-                    p.as_ref(),
-                    &self.prefix.system,
-                    &self.prefix.tools_json,
-                    tail,
-                    self.cheap_turn.then_some(CHEAP_WAKE_TOKENS),
-                ),
+                Some(p) => {
+                    // This round owes an answer: a reply the door cut at its cap is asked for the
+                    // rest of, and a reply that says nothing is asked for again once (R431, R432 -
+                    // both measured on `darwin/darwin-180b`). Cleared the moment the round is back,
+                    // so it cannot reach a compaction summary running on this same engine: that
+                    // round's cap IS its budget, and a record longer than its room is a worse
+                    // answer than a short one. A cheap wake's round is capped by design and its
+                    // silence is the answer, so it is never asked twice.
+                    self.engine.expect_an_answer = !self.cheap_turn;
+                    let attempted = self.engine.run_turn_messages_with_tail(
+                        &mut self.session,
+                        sink,
+                        &mut steering,
+                        p.as_ref(),
+                        &self.prefix.system,
+                        &self.prefix.tools_json,
+                        tail,
+                        // A cheap wake names its small cap. A main turn names this door's own round
+                        // reserve, so the door's DEFAULT cannot answer it: a request that asks for
+                        // nothing was being cut at 2000 tokens mid-sentence, on a server whose `-n`
+                        // was 32768, and the turn ended as if that were the whole answer.
+                        match self.cheap_turn {
+                            true => Some(CHEAP_WAKE_TOKENS),
+                            false => self.cfg.round_output_cap(),
+                        },
+                    );
+                    self.engine.expect_an_answer = false;
+                    attempted
+                }
             };
             // The round has produced something or failed, either way the silence
             // is over and the watchdog has nothing left to say.

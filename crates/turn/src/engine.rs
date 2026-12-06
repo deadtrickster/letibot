@@ -224,6 +224,33 @@ impl TurnOk {
     }
 }
 
+/// One provider round's outcome, from the round itself: an answer, or the round said NOTHING and
+/// committed nothing, so the caller may ask the very same request again.
+///
+/// A cut reply needs no third case: it IS an answer - the partial, kept as a row with
+/// `truncated: true`, as it has always been kept - and [`TurnOk::verdict`] is what says it was cut.
+/// [`TurnEngine::run_turn_messages_with_tail`] is the one that decides whether to ask for the rest.
+pub enum RoundOutcome {
+    /// Boxed, as `TurnEvent` boxes its own big payloads: the other arm is a word, and an
+    /// unboxed one makes every `Result<RoundOutcome, _>` the size of a `TurnOk`.
+    Answer(Box<TurnOk>),
+    /// A `finish_reason=stop` whose `content` was empty and which proposed no call: not an answer,
+    /// and NOTHING was appended, so the request asked again is byte-identical to the one just sent.
+    SaidNothing,
+}
+
+/// Whether a round's rows carry something a reader could read: text that says something, or a
+/// call. The empty-reply warning asks THIS rather than the finish reason, because the round that
+/// ends the turn is the one whose rows are here - and a `stop` is what an empty answer arrives on.
+fn round_said_something(ok: &TurnOk) -> bool {
+    ok.items.iter().any(|item| match item {
+        TranscriptItem::Assistant {
+            text, tool_calls, ..
+        } => !letibot_transcript::says_nothing(text) || !tool_calls.is_empty(),
+        _ => false,
+    })
+}
+
 /// Everything about the model that does not change between turns.
 ///
 /// It owns its model facts by `Arc`, so a session can switch vocabulary and renderer.
@@ -261,6 +288,19 @@ pub struct TurnEngine {
     /// that says nothing IS that reply and is not made a row: a row nobody would read is still a
     /// row the model meets in its next prompt and the head draws as a "no reply" line.
     pub quiet_end: bool,
+    /// This round is WORK, so an answer that never arrived is a defect and not an ending: on the
+    /// provider path a reply cut short by `finish_reason=length` is asked for AGAIN until it stops
+    /// on its own (a few times, then the turn says it is incomplete), and a reply that says nothing
+    /// and asks for nothing is asked for again ONCE.
+    ///
+    /// Off by default, because an empty answer is the right answer more than once: a [`Self::quiet_end`]
+    /// turn was opened by a sentence that allows it, a cheap wake's round is capped by design, and a
+    /// compaction summary's cap IS its budget - continuing it would write a record larger than the
+    /// room it was sized for. Whoever runs the rounds sets it for the turns where the answer is owed,
+    /// and clears it again. The two shapes it covers were both measured on `darwin/darwin-180b`:
+    /// a turn that stopped mid-sentence at the door's 2000-token default (R431), and a round of 24
+    /// tokens carrying `reasoning_content` with `content` empty, right after a tool result (R432).
+    pub expect_an_answer: bool,
     /// The session these turns belong to, as its id - carried on every `/completion` request as
     /// `X-Session-Id` and as the body's `prompt_cache_key`, for a router balancing a fleet of the
     /// same weights. Empty for an engine no session owns (a fit probe), which sends neither. Set by
@@ -300,6 +340,16 @@ impl TurnEngine {
         self.session = session.into();
         self
     }
+
+    /// How many times a reply cut by `finish_reason=length` is asked for the rest of ITSELF, before
+    /// the turn keeps what it has and says the answer is incomplete.
+    ///
+    /// Three, which is the bound [`SalvageBudget`] puts on a length-retry streak: a model cut once
+    /// is usually cut again, and an unbounded continuation on a door that answers at its cap every
+    /// time is a turn that never ends. Each asking is a round of its own, so this is also the
+    /// multiplier on the round's cap - which is why the cap is an eighth of the window and not a
+    /// quarter (see `Config::round_output_cap`, the harness's side of the same number).
+    pub const MAX_LENGTH_CONTINUATIONS: u32 = 3;
 }
 
 /// Whether diagnostic-only verdicts are wanted this run: `LETIBOT_DEBUG=1`.
@@ -362,6 +412,7 @@ impl TurnEngine {
             turn_began_ms: None,
             // A talkative turn unless the door that opens it says otherwise; see the field.
             quiet_end: false,
+            expect_an_answer: false,
             // Nobody's session yet: see `with_session`, which every opener calls.
             session: String::new(),
         })
@@ -1189,6 +1240,22 @@ impl TurnEngine {
     /// The same round on a provider, with items the request carries and the log
     /// does not - see [`TurnEngine::run_turn_steered_with_tail`], which is the
     /// same argument on the local path and the place it is written down.
+    ///
+    /// Two answers that are not answers are asked for again here rather than ended on, when the
+    /// turn was told it owes one ([`TurnEngine::expect_an_answer`]):
+    ///
+    /// * `finish_reason=length` with real text in it is a CUT, not a completed answer. The partial
+    ///   is kept as the assistant's own row (marked truncated, as it always was) and the round is
+    ///   sent again, so the model picks up where it stopped instead of the turn ending mid-sentence.
+    ///   Bounded at [`TurnEngine::MAX_LENGTH_CONTINUATIONS`]; past that the turn keeps what it has
+    ///   and says it is incomplete, which is the part that must never happen silently.
+    /// * `finish_reason=stop` with empty `content` and no call is retried ONCE, with nothing
+    ///   appended - the request is literally the one just sent. Retried and empty again, the turn
+    ///   ends on it and says so, naming the reply.
+    ///
+    /// Each asking is a round of its own: its `TurnStarted`, its stream, its `TurnFinished`. That
+    /// is what a head already sees for the second round of a tool loop, and a delta stream left
+    /// with nothing to answer it is the bug `end_a_failed_attempt` exists for.
     #[allow(clippy::too_many_arguments)]
     pub fn run_turn_messages_with_tail(
         &mut self,
@@ -1201,6 +1268,82 @@ impl TurnEngine {
         tail: &[TranscriptItem],
         max_output_tokens: Option<u32>,
     ) -> Result<TurnOk, TurnFailure> {
+        let mut cuts = 0u32;
+        let mut empty_asked_again = false;
+        loop {
+            let outcome = self.provider_round(
+                session,
+                sink,
+                steering,
+                backend,
+                system,
+                tools_json,
+                tail,
+                max_output_tokens,
+                self.expect_an_answer && !empty_asked_again,
+            )?;
+            let ok = match outcome {
+                RoundOutcome::SaidNothing => {
+                    empty_asked_again = true;
+                    continue;
+                }
+                RoundOutcome::Answer(ok) => *ok,
+            };
+            if !self.expect_an_answer {
+                return Ok(ok);
+            }
+            if matches!(ok.verdict, LengthVerdict::TruncatedText) {
+                if cuts < Self::MAX_LENGTH_CONTINUATIONS {
+                    cuts += 1;
+                    continue;
+                }
+                sink.emit(TurnEvent::Warning {
+                    code: "length_cut_unfinished",
+                    detail: format!(
+                        "the reply was cut at the door's cap {} times and the rest never came; \
+                         what was written is kept and the answer is INCOMPLETE{}",
+                        cuts,
+                        match max_output_tokens {
+                            Some(n) => format!(" (the request asked for {n} tokens)"),
+                            None => String::new(),
+                        }
+                    ),
+                });
+            }
+            if empty_asked_again && !round_said_something(&ok) {
+                sink.emit(TurnEvent::Warning {
+                    code: "empty_reply_kept",
+                    detail: "the door answered a second time with nothing in it (no content, no \
+                             tool call); the turn ends on that empty reply"
+                        .into(),
+                });
+            }
+            return Ok(ok);
+        }
+    }
+
+    /// One round against a `messages` backend: the request, the stream, the verdict, the rows.
+    /// This is the whole of what [`TurnEngine::run_turn_messages_with_tail`] used to be, and that
+    /// function is now the loop over it.
+    ///
+    /// `retry_empty` is the round's own instruction about one answer: a `finish_reason=stop` whose
+    /// `content` says nothing and which proposes no call is NOT written down - the round reports
+    /// [`RoundOutcome::SaidNothing`] instead, having appended nothing, so the request the caller
+    /// sends again is byte-identical to the one just sent. The turn is still ended, because the
+    /// deltas already streamed to heads have to be answered by something.
+    #[allow(clippy::too_many_arguments)]
+    fn provider_round(
+        &mut self,
+        session: &mut Session,
+        sink: &mut dyn EventSink,
+        steering: &mut dyn SteeringSource,
+        backend: &dyn letibot_backend::MessagesBackend,
+        system: &str,
+        tools_json: &[String],
+        tail: &[TranscriptItem],
+        max_output_tokens: Option<u32>,
+        retry_empty: bool,
+    ) -> Result<RoundOutcome, TurnFailure> {
         use letibot_backend::{BackendError, Delta, Finish, StreamFlow, TurnRequest};
 
         session.turn_seq += 1;
@@ -1564,6 +1707,42 @@ impl TurnEngine {
         }
         self.salvage.cleared();
 
+        // A `finish_reason=stop` whose content says nothing and which proposes no call is not an
+        // answer (R432, measured on `darwin/darwin-180b`: 24 tokens, `reasoning_content` only, an
+        // empty `content` arriving right after a tool result, and the turn ended with nothing in
+        // it). Asked for again. THIS round commits nothing - not the reasoning either, so the
+        // request the caller sends is the one just answered, byte for byte - and the turn is ended
+        // here, because the deltas that already reached a head have to be answered by something.
+        //
+        // `retry_empty` is the caller's yes, and `quiet_end` is a turn whose empty answer IS the
+        // reply; a round opened by such a sentence is never asked twice.
+        if retry_empty
+            && !self.quiet_end
+            && done.tool_calls.is_empty()
+            && letibot_transcript::says_nothing(&done.text)
+        {
+            let mut metrics = self.messages_metrics(
+                &turn_id,
+                &model,
+                session,
+                Some(&done),
+                wall_ms,
+                finish_reason,
+                backend,
+            );
+            metrics.first_byte_ms = first_byte_ms;
+            sink.emit(TurnEvent::TurnFinished {
+                turn_id: turn_id.clone(),
+                finish_reason,
+                proposed_calls: false,
+                metrics: Box::new(metrics),
+            });
+            // Nothing was committed, so the operator's words go back to the source rather than
+            // being appended behind an answer that was never written.
+            pending.give_back(steering);
+            return Ok(RoundOutcome::SaidNothing);
+        }
+
         // Thinking first, then the answer with its calls, as the local dialects produce them. A
         // signing provider's blocks each get a row for replay; a plain-text provider gets one row.
         let mut produced = Vec::new();
@@ -1645,7 +1824,7 @@ impl TurnEngine {
         // `pending` does not outlive the return. Back to the source it goes, where the next
         // round's greedy poll finds it.
         pending.give_back(steering);
-        Ok(TurnOk::new(
+        Ok(RoundOutcome::Answer(Box::new(TurnOk::new(
             turn_id,
             produced,
             metrics,
@@ -1653,7 +1832,7 @@ impl TurnEngine {
             false,
             steering_items,
             steering_before,
-        ))
+        ))))
     }
 
     /// End the attempt that failed. Without this the deltas it streamed hang off a `TurnStarted`

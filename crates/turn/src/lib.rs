@@ -36,7 +36,7 @@ pub use compaction::{
     tail_budget, tail_budget_with_share, tail_split_of, undo_refused_summary, whole_calls_from,
 };
 pub use completion::{Chunk, CompletionRequest, FinalChunk, FinishReason, PromptProgress, Timings};
-pub use engine::{EngineError, Session, TurnEngine, TurnFailure, TurnOk};
+pub use engine::{EngineError, RoundOutcome, Session, TurnEngine, TurnFailure, TurnOk};
 pub use events::{DeltaTarget, EventSink, NullSink, PromptSize, RecordingSink, TurnEvent};
 pub use fidelity::{Facts, Fidelity, Level};
 pub use guards::{GuardSet, Trip};

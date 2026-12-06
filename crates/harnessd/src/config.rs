@@ -1623,6 +1623,28 @@ impl Config {
         output_room_of(self.planning_window().unwrap_or(0), self.own_server())
     }
 
+    /// The reply cap to name on a MAIN-TURN request, on the few doors where naming one is safe.
+    ///
+    /// `crates/turn/src/completion.rs` has no `n_predict`, and `crates/provider/src/openai.rs`'s
+    /// `body_for` writes `max_tokens` only from the operator's `[model."<id>"]` sampling or from
+    /// `TurnRequest::max_output_tokens` - which a main turn leaves `None`. So a main-turn request
+    /// names NO cap, and the door's own default answers it. Measured on the `darwin/darwin-180b`
+    /// chat-completions door (R431): a turn ended with `finish_reason=length` at EXACTLY 2000
+    /// generated tokens, mid-sentence, while that server's `-n` was 32768 - 2000 is the router's
+    /// default for a request that asks for nothing, and it is what the round was silently given.
+    ///
+    /// Naming the cap is only safe where the OPERATOR runs the door: there, the number is our own
+    /// round reserve - `output_room_of`, in the door's units - so the request asks for exactly what
+    /// [`Config::round_reserve`] already leaves free for it, and the two cannot disagree. A metered
+    /// door is sent nothing, as before: its default is the model's documented maximum, and a cap
+    /// above that is a refusal (`WallWhy::Refused`), which is worse than the cut it would fix.
+    pub fn round_output_cap(&self) -> Option<u32> {
+        if !self.own_server() {
+            return None;
+        }
+        u32::try_from(output_room_of(self.context_window?, true)).ok()
+    }
+
     /// The reserve a round ABOUT TO RUN is decided by: what this door may generate, plus `pending` -
     /// the tool results already in hand and to be sent, measured off the last round's own growth -
     /// and never less than the turn's headroom, so a round is never reserved for less than a turn.
@@ -4249,6 +4271,45 @@ mod compaction_trigger_tests {
             !cfg.at_the_wall_for_a_round(235_000, 0),
             "a metered turn's own rule is unchanged"
         );
+    }
+
+    /// The cap a main-turn request names, on the doors where naming one is safe. The failure this
+    /// is written for: a `darwin/darwin-180b` round that asked for nothing was answered at exactly
+    /// 2000 tokens with `finish_reason=length`, on a server whose `-n` was 32768 - the DOOR'S
+    /// default, binding because we never named ours.
+    #[test]
+    fn a_main_turn_names_the_doors_reserve_and_a_metered_door_names_nothing() {
+        let mut cfg = Config::for_this_box(std::env::temp_dir());
+        // The window the measured turn ran on. An eighth of it is 4096: above the 2000 that cut
+        // the answer off, and exactly what `round_reserve` already leaves free for the round.
+        cfg.context_window = Some(32_768);
+        assert!(cfg.own_server());
+        assert_eq!(cfg.round_output_cap(), Some(4096));
+        assert_eq!(
+            cfg.round_output_cap().map(u64::from),
+            Some(cfg.output_room()),
+            "the body asks for what the wall reserves, so the two cannot disagree"
+        );
+        // The floor travels with it: a small window still gets a round that can write a paragraph.
+        // (The quarter clamp cannot bind on this arm - an eighth is never more than a quarter.)
+        cfg.context_window = Some(8_192);
+        assert_eq!(cfg.round_output_cap(), Some(2048));
+        cfg.context_window = Some(1_000_000);
+        assert_eq!(cfg.round_output_cap(), Some(125_000));
+        // No window known is no cap named: inventing a number for a door nobody measured is the
+        // worse answer.
+        cfg.context_window = None;
+        assert_eq!(cfg.round_output_cap(), None);
+        // A metered door is sent NOTHING, as before - its default is the model's documented
+        // maximum, and a cap above that is a refusal rather than a cut.
+        cfg.providers_file = Some(std::path::PathBuf::from("/nonexistent/providers.toml"));
+        cfg.provider = Some(ProviderConfig {
+            name: "deepseek".into(),
+            ..Default::default()
+        });
+        cfg.context_window = Some(32_768);
+        assert!(!cfg.own_server());
+        assert_eq!(cfg.round_output_cap(), None);
     }
 
     /// The tail's share, and the three answers it can come from: a `hosting = "self"` door's own
