@@ -2974,3 +2974,35 @@ fn a_muted_warning_kind_is_never_drawn() {
         "a second copy of a muted kind is live"
     );
 }
+
+/// A turn that was running on a daemon which then went is not drawn as running on its replacement:
+/// a resume with no snapshot says nothing about turns, and the old one left standing drew
+/// `Responding` over a daemon doing nothing.
+#[test]
+fn a_replaced_daemons_turn_does_not_outlive_it() {
+    let hub = Hub::new("s");
+    let mut a = app();
+    a.set_daemon_pid(Some(4242));
+    a.apply(hello("s", a_family(), hub.snapshot()));
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    assert!(a.turn_busy(), "the premise: a turn runs");
+
+    a.link_down("the daemon closed the connection");
+    a.reconnect_sent();
+    a.set_daemon_pid(Some(5151));
+    a.apply(ServerFrame::Hello {
+        protocol_version: letibot_sessionlog::protocol::PROTOCOL_VERSION,
+        session_id: "s".into(),
+        head_id: "h1".into(),
+        dropped: 0,
+        snapshot: None,
+        resumed_from: Some(1),
+        scrubbed: Default::default(),
+        wiring: wiring(),
+        sessions: a_family(),
+    });
+    assert!(
+        !a.turn_busy(),
+        "the old daemon's turn is still drawn as running"
+    );
+}

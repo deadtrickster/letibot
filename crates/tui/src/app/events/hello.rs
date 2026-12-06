@@ -149,6 +149,14 @@ impl App {
                     // The run in flight was the old daemon's thread, and went with it: no rows
                     // are coming for the line it was drawn on.
                     self.operator_run = None;
+                    // So was the model's turn and any fold it was in. A snapshot from the new
+                    // daemon says what runs now; a resume without one says nothing, and the old
+                    // turn left standing drew `Responding` over a daemon doing nothing.
+                    if !had_snapshot {
+                        self.turn = None;
+                        self.compacting = None;
+                        self.compaction_pending = None;
+                    }
                     self.say(&said);
                     self.note_beside(Note::Warned(Warned {
                         code: "daemon_replaced".into(),
