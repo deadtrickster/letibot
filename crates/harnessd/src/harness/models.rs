@@ -266,7 +266,11 @@ impl Harness {
         // One `/props` probe decides the whole switch, before anything moves, so a refusal leaves
         // the session exactly as it was. The daemon's own vocabulary is optional, and without one
         // nothing can be the SAME weights as a vocabulary that does not exist.
-        let switch = local_switch_decision(&want, m, self.cfg.vocab_gguf.as_deref())
+        // The vocabulary's family travels with the probe: it is what decides when the template the
+        // server reports answers no dialect. A daemon with no vocabulary has none to offer, so such
+        // a target is refused for it rather than guessed at.
+        let family = self.cfg.vocab_gguf.is_some().then_some(self.cfg.dialect);
+        let switch = local_switch_decision(&want, m, self.cfg.vocab_gguf.as_deref(), family)
             .map_err(HarnessError::Setup)?;
 
         // Off any metered provider first, and by its own door, so the ledger scale and the restored window are handled
@@ -284,9 +288,10 @@ impl Harness {
                 props,
                 dialect,
                 gguf,
+                unmatched_template_sha,
             } => {
                 self.set_own_server(false)?;
-                self.set_local_model_weights(&want, m, props, dialect, gguf)
+                self.set_local_model_weights(&want, m, props, dialect, unmatched_template_sha, gguf)
             }
         }
     }
@@ -352,6 +357,9 @@ impl Harness {
         m: &letibot_provider::keys::LocalModel,
         props: letibot_turn::serving::ServedProps,
         dialect: crate::dialect::Dialect,
+        // Set when the served template matched no dialect and `dialect` came from the vocabulary's
+        // family instead: its sha, for the warning. `None` when the template or the block settled it.
+        unmatched_template_sha: Option<String>,
         gguf: std::path::PathBuf,
     ) -> Result<String, HarnessError> {
         if self.store.is_none() {
@@ -513,11 +521,29 @@ impl Harness {
         // ratio measured on the old one is not evidence about this one, and the
         // conversation just changed size under it anyway.
         let moved = self.retune_window_local(want, &m.name, m.profile.window);
+        // R425, said twice: a red warning in the log for whoever watches the session, and a
+        // sentence in the line for whoever ran the picker. A fallback that passes in silence is how
+        // a wrong dialect becomes normal.
+        let mut note = String::new();
+        if let Some(sha) = unmatched_template_sha.as_deref() {
+            let why = format!(
+                "{} serves a chat template that matches no dialect this tree drives (sha {sha}): \
+                 took the {} dialect from the vocabulary this session tokenizes for \
+                 (`{old_gguf}`), whose control tokens it resolved, and they resolve in the weights \
+                 now loaded. Pin it with `dialect = \"{}\"` in [model.\"{}\"], or fix the template.",
+                want.authority(),
+                dialect.family(),
+                dialect.family(),
+                m.name
+            );
+            self.hub.warn("dialect_family_fallback", why.clone());
+            note = format!(" — {why}");
+        }
         let line = format!(
             "turns go to `{}` at {} from the next one on (fleet, no meter). Weights \
              changed — `{}` → `{}`, dialect {} → {} — so this conversation's {} \
              item(s) were re-rendered for them: {} → {} tokens, fork {}, one cold \
-             prefill on the next turn{}{}",
+             prefill on the next turn{}{}{}",
             m.model,
             want.authority(),
             old_gguf,
@@ -533,7 +559,8 @@ impl Harness {
             } else {
                 format!(", sampling {}", render_sampling(&m.profile.sampling))
             },
-            moved
+            moved,
+            note
         );
         self.publish_settings();
         Ok(line)
@@ -1897,6 +1924,9 @@ pub enum LocalSwitch {
         dialect: crate::dialect::Dialect,
         /// The GGUF `/props` named, as a path THIS box must be able to read.
         gguf: std::path::PathBuf,
+        /// Set when the served template matched no dialect and the vocabulary's family settled it
+        /// instead: the hex sha-256 of those bytes. The switch warns with it (R425).
+        unmatched_template_sha: Option<String>,
     },
 }
 
@@ -1907,6 +1937,9 @@ pub fn local_switch_decision(
     want: &letibot_turn::http::Endpoint,
     m: &letibot_provider::keys::LocalModel,
     vocab: Option<&std::path::Path>,
+    // The dialect of the vocabulary this session tokenizes with, or None when there is none to be
+    // a family's: a cloud-only daemon and a byte vocabulary have no basis to name a family.
+    family: Option<crate::dialect::Dialect>,
 ) -> Result<LocalSwitch, String> {
     // `same_vocab` is not sampling, so the profile reader files it under `unknown`, where a key it does not interpret
     // belongs. But only where there is a vocabulary to be the same as: a cloud-only daemon has none, so the probe
@@ -1966,7 +1999,7 @@ pub fn local_switch_decision(
         // to re-derive and the switch is the address move it always was. Unreachable with no vocabulary of our own.
         return Ok(LocalSwitch::SameWeights);
     }
-    let dialect = dialect_for_target(&props, m, want).map_err(|why| {
+    let choice = dialect_for_target(&props, m, want, family).map_err(|why| {
         format!(
             "{}, so the switch to `{}` at {}{} \
              was refused and nothing changed",
@@ -1988,20 +2021,24 @@ pub fn local_switch_decision(
     })?;
     Ok(LocalSwitch::OtherWeights {
         props,
-        dialect,
+        dialect: choice.dialect,
+        unmatched_template_sha: choice.unmatched_template_sha,
         gguf: std::path::PathBuf::from(theirs),
     })
 }
 
-/// Which dialect does this target render? From its own template when it says, from the block's assertion when it
-/// cannot, refused when neither speaks: a served template settles it, since it cannot drift from what is rendered, and
-/// guessing a dialect is valid ids meaning other words.
+/// Which dialect does this target render? From its own template when it says, from the block's
+/// assertion when it cannot, and from the vocabulary's family when the template answers nothing
+/// this tree drives: a served template settles it, since it cannot drift from what is rendered,
+/// and guessing a dialect is valid ids meaning other words.
 fn dialect_for_target(
     props: &letibot_turn::serving::ServedProps,
     m: &letibot_provider::keys::LocalModel,
     want: &letibot_turn::http::Endpoint,
-) -> Result<crate::dialect::Dialect, String> {
-    use crate::dialect::Dialect;
+    // The dialect of the vocabulary this session tokenizes with, or None when there is none.
+    family: Option<crate::dialect::Dialect>,
+) -> Result<crate::dialect::DialectChoice, String> {
+    use crate::dialect::{Dialect, DialectChoice, template_sha_hex};
     let all = [Dialect::Glm, Dialect::Qwen];
     // An asserted value that names no dialect is refused rather than dropped: honouring an
     // assertion nobody can read is the regression the profile reader's own test names, one layer
@@ -2025,7 +2062,7 @@ fn dialect_for_target(
         .map(|served| {
             all.iter()
                 .copied()
-                .filter(|d| letibot_turn::serving::template_matches(d.wiring(None).spec(), served))
+                .filter(|d| d.drives_template(served))
                 .collect()
         })
         .unwrap_or_default();
@@ -2041,22 +2078,40 @@ fn dialect_for_target(
             want.authority(),
             m.name
         )),
-        ([], None) => Err(format!(
-            "{} reports a chat template {} bytes long that matches no dialect \
-             this tree drives ({}), so driving it with either renderer would be a \
-             guess about weights it was not written for. Put `dialect = \"glm\"` \
-             (or `\"qwen\"`) in [model.\"{}\"] to assert one by hand",
-            want.authority(),
-            props.chat_template.as_deref().map(str::len).unwrap_or(0),
-            all.iter()
-                .map(|d| d.family())
-                .collect::<Vec<_>>()
-                .join(" and "),
-            m.name
-        )),
-        ([], Some(Ok(d))) => Ok(d),
-        ([only], None) => Ok(*only),
-        ([only], Some(Ok(d))) if *only == d => Ok(d),
+        ([], None) => match family {
+            // The server reported a template and no dialect drives it. The vocabulary this session
+            // tokenizes with is a basis the server cannot mislead: its control tokens resolved as
+            // one family, and the fit check in `set_local_model_weights` still refuses if that
+            // family's control and stop literals do not resolve in the weights being loaded. So a
+            // template edited in its text (R425) cannot refuse every start, and cannot be driven
+            // with a foreign renderer either. The sha rides so the warning can name the bytes.
+            Some(basis) => Ok(DialectChoice {
+                dialect: basis,
+                unmatched_template_sha: props.chat_template.as_deref().map(template_sha_hex),
+            }),
+            None => Err(format!(
+                "{} reports a chat template {} bytes long (sha {}) that matches no dialect \
+                 this tree drives ({}), and this session has no vocabulary whose family could be \
+                 the basis. Driving it with either renderer would be a guess about weights it was \
+                 not written for. Put `dialect = \"glm\"` (or `\"qwen\"`) in [model.\"{}\"] to \
+                 assert one by hand",
+                want.authority(),
+                props.chat_template.as_deref().map(str::len).unwrap_or(0),
+                props
+                    .chat_template
+                    .as_deref()
+                    .map(template_sha_hex)
+                    .unwrap_or_default(),
+                all.iter()
+                    .map(|d| d.family())
+                    .collect::<Vec<_>>()
+                    .join(" and "),
+                m.name
+            )),
+        },
+        ([], Some(Ok(d))) => Ok(DialectChoice::settled(d)),
+        ([only], None) => Ok(DialectChoice::settled(*only)),
+        ([only], Some(Ok(d))) if *only == d => Ok(DialectChoice::settled(d)),
         ([only], Some(Ok(d))) => Err(format!(
             "{} reports the {} dialect's own chat template, while [model.\"{}\"] \
              asserts `dialect = \"{}\"`. These disagree, and the server's template \
@@ -2135,6 +2190,7 @@ pub(crate) fn seat_local_model(
         props,
         dialect,
         gguf,
+        unmatched_template_sha: _,
     } = switch
     {
         cfg.dialect = *dialect;

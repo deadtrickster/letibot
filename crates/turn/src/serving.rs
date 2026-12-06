@@ -204,12 +204,11 @@ pub fn served_props(endpoint: &Endpoint) -> Result<ServedProps, String> {
     })
 }
 
-/// Does this served chat template match this dialect's shipped one? On the bytes, with trailing
-/// whitespace trimmed on both sides - the one divergence measured between `/props` and the
-/// GGUF. Anything beyond that trim is a different template, not a match.
-pub fn template_matches(spec: &letibot_dialect::DialectSpec, served: &str) -> bool {
-    spec.template.trim_end() == served.trim_end()
-}
+// R425 removed `template_matches`, which compared a served template to a dialect's shipped bytes
+// with only trailing whitespace trimmed. That asked the wrong question: a server template edited
+// anywhere at all stopped matching, so one edit to one model's file refused every switch to it.
+// `Dialect::drives_template` in the harness asks what matters instead - whether every boundary
+// literal the dialect's renderer writes is present in what the server reports.
 
 fn field(body: &str, key: &str) -> Option<String> {
     let at = body.find(key)? + key.len();

@@ -1118,6 +1118,14 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("`/models` again after a restart"),
     ),
+    // A server's chat template matched no dialect this tree drives, so the switch took the family
+    // of the vocabulary this session tokenizes for (R425). It is red rather than routine because a
+    // guess that works is still a guess: the template needs fixing or the dialect pinned.
+    (
+        "dialect_family_fallback",
+        Class::Failure,
+        Action::Do("pin it with `dialect`, or fix the template"),
+    ),
     // This session was closed so it could move to another machine (`letibot --migrate`): the
     // operator asked for it, nothing is deleted, and the row says where the live copy is now  -
     // news about where the session lives, not something that went wrong.
@@ -1988,18 +1996,19 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_121_routine_17_refused_and_127_failures() {
+    fn the_table_is_121_routine_17_refused_and_128_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 265, "the table's size");
+        assert_eq!(TABLE.len(), 266, "the table's size");
         // 121: housekeeping, a command's own answer, and a hiccup already being handled. The
         // newest are `endpoint_wait`, `mode_restored` and `breaker_reopened`.
         assert_eq!(count(Class::Routine), 121, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 127, and 121 + 17 + 127 is the 265 above: every row sits in exactly one register.
+        // 128, and 121 + 17 + 128 is the 266 above: every row sits in exactly one register.
         // `breaker_reopen_refused` is the newest refusal: a reopen from a seat that did not start
-        // the session. The `reseat_cache_*` three are the newest failures.
-        assert_eq!(count(Class::Failure), 127);
+        // the session. `dialect_family_fallback` is the newest failure: a switch that had to guess
+        // a family because the template the server serves matched none.
+        assert_eq!(count(Class::Failure), 128);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

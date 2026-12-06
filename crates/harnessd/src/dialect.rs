@@ -2,7 +2,7 @@
 //! renderer is 139/139 against the training runtime, and Qwen3.8, whose renderer is 56/56
 //! on its own corpus and covers both Qwen targets.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use letibot_dialect::{DialectSpec, Parser, RenderSpan, RenderState, StablePrefix};
 use letibot_provider::effort::Effort;
@@ -45,6 +45,43 @@ impl Dialect {
             Dialect::Glm => "glm",
             Dialect::Qwen => "qwen",
         }
+    }
+
+    /// The literals this dialect's OWN template writes, in declaration order and once: the
+    /// boundaries it renders turns with. Measured off the shipped bytes, so a token the template
+    /// never emits is not demanded of a server's - qwen declares its tool-call and tool-result
+    /// pairs, and writes those words as text inside its tools block instead.
+    fn template_literals(self) -> &'static [&'static str] {
+        static QWEN: OnceLock<Vec<&'static str>> = OnceLock::new();
+        static GLM: OnceLock<Vec<&'static str>> = OnceLock::new();
+        let (tokens, template, once) = match self {
+            Dialect::Qwen => (
+                letibot_dialect_qwen::QWEN_TOKENS,
+                letibot_dialect_qwen::TEMPLATE,
+                &QWEN,
+            ),
+            Dialect::Glm => (
+                letibot_dialect_glm::GLM_TOKENS,
+                letibot_dialect_glm::TEMPLATE,
+                &GLM,
+            ),
+        };
+        once.get_or_init(|| {
+            tokens
+                .iter()
+                .filter(|t| template.contains(t.literal.as_ref()))
+                .map(|t| t.literal.as_ref())
+                .collect()
+        })
+    }
+
+    /// Does this dialect drive the template a server reports? Every boundary literal this
+    /// dialect's own template writes must appear in it - what a renderer needs, not the prose
+    /// around it. A template edited in its text still matches (R425: darwin moved the effort line
+    /// after the last message, and every boundary stayed), while another family's template is
+    /// missing the boundaries this renderer writes turns with.
+    pub fn drives_template(self, served: &str) -> bool {
+        self.template_literals().iter().all(|l| served.contains(l))
     }
 
     /// Everything the engine needs, boxed so the daemon can hold it by value.
@@ -136,6 +173,32 @@ impl Wiring {
                 origin: letibot_transcript::SystemOrigin::Update,
             },
             Dialect::Qwen => letibot_dialect_qwen::system_update_item(seq, text),
+        }
+    }
+}
+
+/// Hex sha-256 of a served template's bytes: the fact a refusal and a warning name when they
+/// matched no dialect, so the operator can find the file the server is actually running from.
+pub fn template_sha_hex(served: &str) -> String {
+    use sha2::{Digest, Sha256};
+    letibot_tokencore::ledger::hex(&Sha256::digest(served.as_bytes()).into())
+}
+
+/// The dialect a switch target's evidence settled, and how it got there.
+pub(crate) struct DialectChoice {
+    pub dialect: Dialect,
+    /// `Some` when the template the server reported matched no dialect and the vocabulary's
+    /// family decided instead: the hex sha-256 of the bytes that matched nothing. The switch
+    /// files a warning with it, because a guess that works is still a guess.
+    pub unmatched_template_sha: Option<String>,
+}
+
+impl DialectChoice {
+    /// A dialect the evidence settled outright - nothing to warn about.
+    pub(crate) fn settled(dialect: Dialect) -> Self {
+        Self {
+            dialect,
+            unmatched_template_sha: None,
         }
     }
 }
@@ -495,5 +558,68 @@ mod tests {
             1,
             "the two results must not open a turn each: {added}"
         );
+    }
+
+    /// R425, measured rather than assumed. What a dialect needs from a served template is the
+    /// boundaries its OWN renderer writes: the set must be non-empty (a filter that matched nothing
+    /// would let every template match every dialect), each dialect must drive its own shipped
+    /// template, and neither may claim the other's. That exclusivity is what lets a template edited
+    /// in its text still be recognised instead of refused.
+    #[test]
+    fn each_dialect_is_claimed_by_what_its_own_template_writes() {
+        for d in [Dialect::Glm, Dialect::Qwen] {
+            let other = match d {
+                Dialect::Glm => Dialect::Qwen,
+                Dialect::Qwen => Dialect::Glm,
+            };
+            let lits = d.template_literals();
+            // Byte lengths only: these literals are control tokens, and a literal written into a
+            // log line or a prompt is tokenised as one by the server rather than read as text.
+            let lens: Vec<usize> = lits.iter().map(|l| l.len()).collect();
+            assert!(
+                !lits.is_empty(),
+                "{:?}: nothing was measured, so ANY template would match it",
+                d
+            );
+            assert!(
+                d.drives_template(d.wiring(None).spec().template.as_ref()),
+                "{:?}: its own shipped template does not drive it, so the set is wrong: {lens:?}",
+                d
+            );
+            assert!(
+                !d.drives_template(other.wiring(None).spec().template.as_ref()),
+                "{:?} claims the {:?} template as well; its boundary set is {} literals of {:?} bytes",
+                d,
+                other,
+                lits.len(),
+                lens
+            );
+        }
+    }
+
+    /// The fix's whole claim, measured on the server's own bytes: both versions of the live darwin
+    /// template are qwen, and neither is GLM. v2 is the edit that refused every `local.darwin`
+    /// start when detection compared the shipped bytes instead.
+    #[test]
+    fn the_live_darwin_template_is_qwen_in_both_versions() {
+        for (body, tag) in [
+            (
+                include_str!("../tests/fixtures/darwin-template-v1.jinja"),
+                "v1",
+            ),
+            (
+                include_str!("../tests/fixtures/darwin-template-v2.jinja"),
+                "v2",
+            ),
+        ] {
+            assert!(
+                Dialect::Qwen.drives_template(body),
+                "{tag}: every qwen boundary is present, so qwen drives it"
+            );
+            assert!(
+                !Dialect::Glm.drives_template(body),
+                "{tag}: the darwin template is not GLM's, and must not be claimed by it"
+            );
+        }
     }
 }

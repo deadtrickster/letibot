@@ -123,6 +123,9 @@ fn the_dialect_comes_from_what_the_target_says_it_renders() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.glm", port, None),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect("other weights with a matching template switch");
     match got {
@@ -149,6 +152,9 @@ fn same_weights_by_basename_switch_the_address_only() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("dense78", port, None),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect("same weights switch");
     assert_eq!(got, LocalSwitch::SameWeights);
@@ -164,27 +170,94 @@ fn same_vocab_asserts_the_weights_and_skips_the_probe() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", 9),
         &m,
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect("the operator's assertion is an answer");
     assert_eq!(got, LocalSwitch::SameWeights);
 }
 
-/// A template nobody drives is refused by name, with the block key that asserts a dialect by
-/// hand - not guessed, because a guessed dialect is valid ids meaning other words.
+/// R425: a template no dialect matches, on a daemon that HAS a vocabulary, is no longer a refusal.
+/// The vocabulary's family decides — its control tokens resolved as one family, and the switch's
+/// own fit check still refuses if that family's tokens do not resolve in the weights being loaded
+/// — and the sha of the bytes that matched nothing rides along so the switch can say out loud that
+/// it guessed. Before this, one edited template refused every start on that model.
 #[test]
-fn a_template_no_dialect_drives_is_refused_by_name() {
+fn a_template_no_dialect_drives_falls_back_to_the_vocabularys_family() {
     let alien = "{# a template this tree ships no dialect for #}\n";
     let port = props_stub(Some("/m/other.gguf"), Some(alien));
-    let why = local_switch_decision(
+    let got = local_switch_decision(
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.other", port, None),
         Some(std::path::Path::new(OWN_GGUF)),
+        Some(Dialect::Qwen),
     )
-    .expect_err("an alien template cannot be driven");
-    assert!(
-        why.contains("matches no dialect this tree drives") && why.contains("dialect ="),
-        "the refusal names what it looked at and the key that answers it: {why}"
-    );
+    .expect("the vocabulary's family is a basis, so the switch goes ahead");
+    match got {
+        LocalSwitch::OtherWeights {
+            dialect,
+            unmatched_template_sha,
+            ..
+        } => {
+            assert_eq!(
+                dialect,
+                Dialect::Qwen,
+                "the family of the vocabulary in hand"
+            );
+            assert_eq!(
+                unmatched_template_sha.as_deref(),
+                Some(letibot_harnessd::dialect::template_sha_hex(alien).as_str()),
+                "the sha names the bytes that matched nothing, for the warning"
+            );
+        }
+        other => panic!("other weights with a fallback are still a switch, not {other:?}"),
+    }
+}
+
+/// The live darwin template in both its versions (fixtures copied from the server's own file). The
+/// edit that took every `local.darwin` start down moved the effort instruction out of the head
+/// system turn; the shipped-bytes comparison called that another template and refused. Both
+/// versions write every boundary qwen renders turns with, so both ARE qwen — and neither is a
+/// fallback, so no sha rides and nothing is warned about.
+#[test]
+fn an_edited_qwen_template_is_still_qwen_and_not_a_guess() {
+    for (fixture, tag) in [
+        (include_str!("fixtures/darwin-template-v1.jinja"), "v1"),
+        (include_str!("fixtures/darwin-template-v2.jinja"), "v2"),
+    ] {
+        let port = props_stub(
+            Some("/m/darwin/POCKET-Darwin-180B-UD-Q4_K_XL-00001-of-00004.gguf"),
+            Some(fixture),
+        );
+        let got = local_switch_decision(
+            &letibot_turn::http::Endpoint::new("127.0.0.1", port),
+            &model("local.darwin", port, None),
+            Some(std::path::Path::new(OWN_GGUF)),
+            Some(Dialect::Qwen),
+        )
+        .unwrap_or_else(|why| {
+            panic!("{tag}: the edited template drives a switch, it does not refuse: {why}")
+        });
+        match got {
+            LocalSwitch::OtherWeights {
+                dialect,
+                unmatched_template_sha,
+                ..
+            } => {
+                assert_eq!(
+                    dialect,
+                    Dialect::Qwen,
+                    "{tag}: every qwen boundary is in it"
+                );
+                assert_eq!(
+                    unmatched_template_sha, None,
+                    "{tag}: a template that matched is not a guess, so there is nothing to warn"
+                );
+            }
+            other => panic!("{tag}: other weights are a switch, not {other:?}"),
+        }
+    }
 }
 
 /// A template nobody matches with an assertion switches - the escape the `dialect =` key
@@ -197,6 +270,9 @@ fn an_asserted_dialect_answers_a_template_nobody_matches() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.glm", port, Some("glm")),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect("the assertion is the operator's answer");
     assert!(
@@ -221,6 +297,9 @@ fn an_assertion_that_contradicts_the_served_template_is_refused() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.glm", port, Some("qwen")),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect_err("a contradiction is not a switch");
     assert!(
@@ -239,6 +318,9 @@ fn an_unreadable_dialect_assertion_is_refused_with_its_value() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.glm", port, Some("gpt")),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect_err("an unknown dialect name is a refusal");
     assert!(
@@ -256,6 +338,9 @@ fn a_target_without_a_template_needs_the_asserted_dialect() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.glm", port, None),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect_err("no template and no assertion is not a switch");
     assert!(
@@ -272,6 +357,9 @@ fn a_silent_endpoint_is_refused_by_name() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", 9),
         &model("dead.port", 9, None),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect_err("nothing answering is not a switch");
     assert!(
@@ -281,6 +369,10 @@ fn a_silent_endpoint_is_refused_by_name() {
 }
 
 // --- the byte-vocabulary daemon: `None` ------------------------------------
+//
+// The family is `None` beside the vocabulary everywhere in this section: a daemon with no
+// vocabulary has no family to offer, which is exactly why an alien template is still refused here
+// (R425 moved the fallback onto the vocabulary, not onto a guess).
 
 /// A daemon with no vocabulary of its own still switches - to the weights the target itself
 /// reports. Nothing can be `SameWeights` there, so the decision is the ordinary cross-weights
@@ -294,6 +386,7 @@ fn no_vocabulary_of_its_own_switches_to_the_targets_reported_weights() {
     let got = local_switch_decision(
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.glm", port, None),
+        None,
         None,
     )
     .expect("a byte-vocabulary daemon can still take the switch");
@@ -327,6 +420,7 @@ fn same_vocab_cannot_assert_weights_a_byte_daemon_does_not_have() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &m,
         None,
+        None,
     )
     .expect("the probe decides, and it has an answer");
     assert!(
@@ -346,6 +440,7 @@ fn no_vocabulary_refusals_name_the_targets_reported_gguf() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("local.other", port, None),
         None,
+        None,
     )
     .expect_err("an alien template cannot be driven from any daemon");
     assert!(
@@ -363,6 +458,7 @@ fn no_vocabulary_and_no_model_path_names_both_absences() {
     let why = local_switch_decision(
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("proxy", port, None),
+        None,
         None,
     )
     .expect_err("neither side can name the weights");
@@ -650,6 +746,9 @@ fn a_qwen_template_on_other_weights_derives_the_qwen_dialect() {
         &letibot_turn::http::Endpoint::new("127.0.0.1", port),
         &model("dense78b", port, None),
         Some(std::path::Path::new(OWN_GGUF)),
+        // A qwen vocabulary: the family a fallback would take. Irrelevant where the served
+        // template or the block's assertion settles the dialect outright.
+        Some(Dialect::Qwen),
     )
     .expect("a qwen template is as derivable as a glm one");
     assert!(

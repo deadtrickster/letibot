@@ -252,8 +252,12 @@ pub fn apply_default_choice(
         crate::slash::ModelChoice::Local(m) => {
             let want = crate::harness::parse_local_url(&m.url)
                 .map_err(|e| vec![format!("[model.\"{}\"] {e}", m.name)])?;
+            // The family is the daemon's own dialect, and only where it has a vocabulary to be
+            // that dialect's: a start with no GGUF has no basis, so a template that matches nothing
+            // is refused here rather than guessed, as it is in a session.
+            let family = cfg.vocab_gguf.is_some().then_some(cfg.dialect);
             let switch =
-                crate::harness::local_switch_decision(&want, &m, cfg.vocab_gguf.as_deref())
+                crate::harness::local_switch_decision(&want, &m, cfg.vocab_gguf.as_deref(), family)
                     .map_err(|why| vec![why])?;
             cfg.provider = None;
             crate::harness::seat_local_model(cfg, &want, &m, &switch);

@@ -4874,7 +4874,11 @@ impl HarnessTaskRunner {
                     parse_local_url(&m.url).map_err(|e| format!("[model.\"{}\"] {e}", m.name))?;
                 // The switch's own decision, on the parent's vocabulary, which is optional as everywhere else: a
                 // byte-vocabulary parent cannot give a child SAME weights, so the child gets the target's own.
-                let switch = local_switch_decision(&want_at, m, self.base.vocab_gguf.as_deref())?;
+                // Its dialect is the family basis for the same reason: with no vocabulary the parent has
+                // nothing to say about what family the target's edited template belongs to.
+                let family = self.base.vocab_gguf.is_some().then_some(self.base.dialect);
+                let switch =
+                    local_switch_decision(&want_at, m, self.base.vocab_gguf.as_deref(), family)?;
                 if let LocalSwitch::OtherWeights { dialect, gguf, .. } = &switch {
                     sub_foreign = Some(self.foreign_weights(gguf, *dialect, &want_at)?);
                 }
