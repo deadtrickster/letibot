@@ -257,3 +257,47 @@ fn a_resolved_edge_closes_its_row_in_the_same_write() {
     assert_eq!(row.status, TodoStatus::Completed, "{row:?}");
     assert_eq!(closed, vec!["queue m-9 closed `push once it lands`"]);
 }
+
+/// A large board is not printed back on every call: the rows a call left out are counted and a few
+/// named, and a quote that matches nothing names the nearest rows rather than all of them. A board
+/// of 188 rows cost 30 000 characters per call when every row was repeated.
+#[test]
+fn a_large_board_is_counted_not_repeated() {
+    let rows: Vec<TodoItem> = (0..60)
+        .map(|i| {
+            item(
+                &format!("row {i}: a long description of work that was done long ago, kept"),
+                TodoStatus::Completed,
+            )
+        })
+        .chain(std::iter::once(item(
+            "benchmark the rig",
+            TodoStatus::Pending,
+        )))
+        .collect();
+    let board = Arc::new(TodoBoard::new(rows));
+    let tool = TodoWriteTool::new(board.clone());
+
+    let r = tool.write(
+        &json!({"todos": [{"content": "benchmark the rig", "status": "in_progress"}]}),
+        None,
+    );
+    assert!(ok(&r), "{}", said(&r));
+    let p = said(&r);
+    assert!(p.contains("60 of your rows were left out"), "{p}");
+    assert!(p.contains("and 57 more on the board"), "{p}");
+    assert!(p.len() < 4_000, "the board was repeated: {} chars", p.len());
+
+    let r = tool.write(
+        &json!({"update": [{"content": "benchmark the rigs", "status": "completed"}]}),
+        None,
+    );
+    assert!(!ok(&r));
+    let p = said(&r);
+    assert!(
+        p.contains("`benchmark the rig`"),
+        "the nearest row is named: {p}"
+    );
+    assert!(p.contains("more on the board"), "{p}");
+    assert!(p.len() < 4_000, "every row was listed: {} chars", p.len());
+}

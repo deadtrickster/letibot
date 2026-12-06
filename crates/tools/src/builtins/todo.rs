@@ -403,20 +403,23 @@ impl TodoBoard {
                         "`{want}` is the merge queue's row, written from the store on every pass — nothing on this board can make it wait."
                     ));
                 }
-                let have: Vec<String> = model
-                    .iter()
-                    .chain(operator.iter())
-                    .map(|t| format!("`{}`", t.content.trim()))
-                    .collect();
+                let have = some_rows(
+                    model.iter().chain(operator.iter()).map(|t| {
+                        (
+                            String::new(),
+                            t.content.as_str(),
+                            t.status != TodoStatus::Completed,
+                        )
+                    }),
+                    want,
+                    8,
+                );
                 Err(if have.is_empty() {
                     format!(
                         "no row says `{want}` — the board has no rows of yours or the operator's at all."
                     )
                 } else {
-                    format!(
-                        "no row of yours or the operator's says `{want}`. The rows are: {}",
-                        have.join(", ")
-                    )
+                    format!("no row of yours or the operator's says `{want}`. The rows are: {have}")
                 })
             }
             _ => Err(format!(
@@ -1304,14 +1307,19 @@ fn resolve(half: &[TodoItem], asked: &str, whose: &str) -> Result<usize, String>
              move. `todos` adds rows; `update` and `operator` move the ones already on the board."
         )),
         [] => {
-            let have: Vec<String> = half
-                .iter()
-                .enumerate()
-                .map(|(i, t)| format!("{}. `{}`", i + 1, t.content.trim()))
-                .collect();
+            let have = some_rows(
+                half.iter().enumerate().map(|(i, t)| {
+                    (
+                        format!("{}. ", i + 1),
+                        t.content.as_str(),
+                        t.status != TodoStatus::Completed,
+                    )
+                }),
+                want,
+                8,
+            );
             Err(format!(
-                "no row of {whose} says `{want}`. {whose} rows are: {}",
-                have.join(", ")
+                "no row of {whose} says `{want}`. {whose} rows are: {have}"
             ))
         }
         many => {
@@ -3828,11 +3836,11 @@ impl TodoWriteTool {
                  Nothing this tool sends removes a row — mark one `completed` when it is done, and \
                  say in your reply when you are dropping a line of work.\n",
                 omitted.len(),
-                omitted
-                    .iter()
-                    .map(|c| format!("`{c}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                some_rows(
+                    omitted.iter().map(|c| (String::new(), c.as_str(), true)),
+                    "",
+                    3
+                )
             ));
         }
         // The waits this same call attached, in the words `wait_on` alone would have used - and the
@@ -4849,6 +4857,57 @@ fn parse_moves(v: Option<&Value>, field: &str) -> Result<Vec<(String, TodoStatus
         out.push((content.to_string(), status));
     }
     Ok(out)
+}
+
+/// Rows named in a reply, for a board too big to repeat: every one while there are few, else the
+/// `cap` nearest to `want` (shared words, open rows first), each cut, and how many were not named.
+/// A reply that printed every row cost a large board tens of thousands of tokens per call.
+fn some_rows<'a>(
+    rows: impl Iterator<Item = (String, &'a str, bool)>,
+    want: &str,
+    cap: usize,
+) -> String {
+    const CUT: usize = 100;
+    let rows: Vec<(String, &str, bool)> = rows.collect();
+    let cut = |c: &str| -> String {
+        let c = c.trim();
+        if c.chars().count() <= CUT {
+            c.to_string()
+        } else {
+            format!("{}…", c.chars().take(CUT).collect::<String>())
+        }
+    };
+    if rows.len() <= cap {
+        return rows
+            .iter()
+            .map(|(label, c, _)| format!("{label}`{}`", cut(c)))
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    let words: std::collections::HashSet<String> =
+        want.split_whitespace().map(|w| w.to_lowercase()).collect();
+    let mut ranked: Vec<(usize, bool, usize)> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (_, c, open))| {
+            let shared = c
+                .split_whitespace()
+                .filter(|w| words.contains(&w.to_lowercase()))
+                .count();
+            (shared, *open, i)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    let named: Vec<String> = ranked
+        .iter()
+        .take(cap)
+        .map(|&(_, _, i)| format!("{}`{}`", rows[i].0, cut(rows[i].1)))
+        .collect();
+    format!(
+        "{} … and {} more on the board",
+        named.join(", "),
+        rows.len() - cap
+    )
 }
 
 /// What a wait asked on a job that had already ended says instead of being written.
