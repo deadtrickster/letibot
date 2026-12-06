@@ -28,6 +28,13 @@ impl Drop for Scratch {
 }
 
 /// A harness over a fresh store, or `None` when this box has no vocabulary GGUF.
+///
+/// Nothing is seated as a model here, so every round this file's doors run fails on the endpoint
+/// `Config::for_this_box` names. That failure is the premise several of these tests lean on - and
+/// the production ladder does not answer with it, it WAITS it out: `http_retries` doubling from a
+/// second, then one `endpoint_waits` rung per spent ladder (1, 2, 5, 10, 30, 30, 30 minutes), so a
+/// dead endpoint is an 80-minute turn rather than an error. A fixture whose premise is "the round
+/// fails" says so; the waits are the product's, not the test's to inherit.
 fn harness_on_a_store(dir: &Scratch, id: &str) -> Option<(Harness, std::path::PathBuf)> {
     let gguf = crate::vocab_gguf()?;
     let path = dir.0.join("sessions.db");
@@ -36,6 +43,9 @@ fn harness_on_a_store(dir: &Scratch, id: &str) -> Option<(Harness, std::path::Pa
     cfg.store = Some(path.clone());
     cfg.session_id = id.into();
     cfg.vocab_gguf = Some(gguf);
+    cfg.http_retries = 0;
+    cfg.endpoint_waits = Vec::new();
+    cfg.limit_retry_rounds = 0;
     let parts = Parts::load(&cfg).expect("the vocabulary loads");
     let h = Harness::open(&parts, cfg, Hub::new(id)).expect("the session opens");
     Some((h, path))
@@ -169,7 +179,8 @@ fn a_rows_status_and_its_wait_reach_the_store_in_one_write() {
 /// ended handle would re-arm the same ending for a second note and a second turn.
 ///
 /// So the measurement is across a restatement: the ending resolves once, the restatement that
-/// re-sends the edge is refused by name, and the sweep after it has nothing left to say.
+/// re-sends the edge is answered by name with the edge LEFT OFF it, and the sweep after it has
+/// nothing left to say.
 #[test]
 fn an_ended_jobs_edge_wakes_once_because_a_restatement_cannot_re_arm_it() {
     use letibot_tokencore::store::{JobRecord, Store};
@@ -246,16 +257,20 @@ fn an_ended_jobs_edge_wakes_once_because_a_restatement_cannot_re_arm_it() {
                        "needs": [{"kind": "job", "handle": "j7"}]}]}),
         Some(&ended),
     );
-    assert_ne!(
+    // The rule since `22ba19072` ("a wait on a job that has already ended is SAID, not a refusal
+    // of the call"): the restatement lands, the ended edge is dropped from it, and the reply says
+    // so in `wait_on`'s words. Refusing the call was the older arm and it made a model's plan
+    // unwritable; the arm that keeps one ending to one wake is that the edge never goes back on
+    // the row, which is what the two assertions below measure.
+    assert_eq!(
         restated.outcome,
         letibot_transcript::ToolOutcome::Ok,
-        "an ended job's edge was armed a second time: {}",
+        "a restatement of the plan was refused: {}",
         restated.payload
     );
     assert!(
-        format!("{:?}", restated.outcome).contains("already ended"),
-        "the refusal names the ending: {:?} {}",
-        restated.outcome,
+        restated.payload.contains("already ended"),
+        "the reply names the ending: {}",
         restated.payload
     );
     assert!(
