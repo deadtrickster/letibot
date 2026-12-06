@@ -3863,6 +3863,22 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 **What happened.** Measured on the way to R426, and untouched by it: `cd "$(cat /home/dead/dir)" && rm -rf crates/tools` is admitted as `worktree`, and so is `cd "$(git rev-parse --show-toplevel)" && rm -rf crates/tools`, while the literal spelling of the same line - `cd /home/dead && rm -rf crates/tools` - is refused as always-ask destruction outside the project. `effects` (`crates/tools/src/ownership.rs`) places every write by its own literal and reaches the region check only when no write was placed, so a `cd` it cannot read never gets to move the delete's target out of the workspace.
 **Wanted.** A `cd` whose target the grammar could not read should keep the delete's placement honest: either the region check runs before the write placements, or a write whose cwd is unresolved is asked about.
 
+## R428 - An unknown `letibot` word starts a session instead of failing
+**Status:** filed, 2026-12-06 (lab2x1 seat).
+**What happened.** `letibot whereis` printed the daemon's start-up lines and opened session s-1796547402813105591 on darwin in the live checkout; the seat had to kill it. `whereis` is not a subcommand, so the word was taken as the start of a prompt.
+**Wanted.** A first word that looks like a subcommand (a bare lowercase word, no spaces, not quoted) and matches none is refused with the list of subcommands and a nearest match. A prompt is still one quoted argument or text after `--`.
+
+## R429 - A command file's one-turn model cannot be put back on a byte-vocabulary daemon's local session
+**Status:** filed, 2026-12-06 (found by the tests session s-1796522429430737244 while fixing `command_turn`, ba75b5fe4).
+**What happened.** After a command file's one-turn model, `end_turn_model` switches the session back with `set_provider_now(None)`. On a daemon built without `local` that is refused with `NO_VOCAB_FOR_LOCAL` (`crates/harnessd/src/harness/models.rs:949`), the refusal is only warned on the `command_file` row, and the session stays on the command's model.
+**Measured.** Not reachable on the fleet today: a cloud daemon's sessions carry `provider: Some`, whose put-back takes the unguarded arm. It needs a session whose own model is the daemon's local server on a build that cannot run one.
+**Wanted.** Either refuse the command's model switch up front when the put-back would be refused, or put the session back to the daemon's default model and say so on the row.
+
+## R430 - The guard refuses a cleanup the brief itself asked for, again
+**Status:** filed, 2026-12-06 (lab2x1 seat, session s-1796549511104995344).
+**What happened.** The brief said `Delete /build/target-pkg-localreds when you are done`. The session's `rm -rf /build/target-pkg-localreds` was refused with "nothing in the trail asks for this", and it had to ask the seat. Same shape as the 12-03 refusal on s-1796288118817513022 (row adj-…-0155), which was filed and closed.
+**Wanted.** The brief is part of the trail: a delete of a path the brief names, by that exact path, is admitted. A test drives a brief naming a target dir and the `rm -rf` of it.
+
 ## R425 - A server template edit made every local.darwin client refuse to start
 **Status:** built on `pk/93215334/dialect-survives-template-edit`, 2026-12-06. Filed 2026-12-06 (operator; cc@dead #4079). Urgent: it took every `local.darwin` client down.
 **What happened.** darwin's template v2 (2026-12-05, `chat_template.lab2x1.jinja`, the effort line moved after the last message) no longer matches any dialect letibot recognises. `[model."local.darwin"]` carried no `dialect` key because detection had always matched qwen, so after the template change every `leticode_start model=local.darwin` and every switch was refused: "template matches no dialect". The `darwin/darwin-180b` provider door kept working because it detects nothing. Worked around by adding `dialect = "qwen"` to the block on lab2x1 and lab1x3.
