@@ -288,6 +288,60 @@ fn compat_keys_change_a_door_and_bad_values_are_refused() {
     }
 }
 
+/// A door whose template prints the effort level in its own system block spends effort as a
+/// per-request budget instead (R424): the keys say so, the defaults are this build's table, no
+/// template switch is installed, and a value that makes no sense is refused naming the key.
+#[test]
+fn effort_can_be_declared_as_a_budget_and_bad_budgets_are_refused() {
+    let own = "protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\n";
+    let f = file(
+        "budget",
+        &format!(
+            "[provider.q4]\n{own}hosting = \"self\"\neffort = \"budget\"\n\n\
+             [provider.q4pinned]\n{own}effort_budget = [\"low=256\", \"medium=2048\", \"high=none\", \"off=0\"]\n\
+             effort_pinned = \"high\"\n\n\
+             [provider.badcarrier]\n{own}effort = \"kwarg\"\n\n\
+             [provider.badword]\n{own}effort_budget = [\"low\"]\n\n\
+             [provider.badtokens]\n{own}effort_budget = [\"low=lots\"]\n\n\
+             [provider.badlevel]\n{own}effort_budget = [\"heroic=1024\"]\n\n\
+             [provider.badpin]\n{own}effort_pinned = \"off\"\n\n\
+             [provider.contradiction]\n{own}effort = \"level\"\neffort_budget = [\"low=1024\"]\n"
+        ),
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    let q4 = r.find("q4").unwrap();
+    let b = q4.compat.effort_budget.expect("a budget door");
+    assert_eq!(b.tokens, [Some(0), Some(1024), Some(4096), None, None]);
+    assert_eq!(b.pinned, None);
+    assert_eq!(
+        q4.compat.thinking_off,
+        ThinkingOff::Nothing,
+        "a budget door is not sent the kwarg its template prints"
+    );
+    assert_eq!(
+        q4.effort.map(|e| e.levels),
+        Some(&Effort::ALL[..]),
+        "every level is a number on such a door"
+    );
+    // Naming a budget or a pin means a budget door, and the table is the defaults with the named
+    // rungs moved: `high=none` sends no field, `max` was never named so it stays the door's head.
+    let pinned = r.find("q4pinned").unwrap();
+    let b = pinned.compat.effort_budget.expect("a budget door");
+    assert_eq!(b.tokens, [Some(0), Some(256), Some(2048), None, None]);
+    assert_eq!(b.pinned, Some(Effort::High));
+    for (name, key) in [
+        ("badcarrier", "effort"),
+        ("badword", "effort_budget"),
+        ("badtokens", "effort_budget"),
+        ("badlevel", "effort_budget"),
+        ("badpin", "effort_pinned"),
+        ("contradiction", "effort"),
+    ] {
+        let why = r.find(name).unwrap_err();
+        assert!(why.contains(&format!("[provider.{name}] {key}")), "{why}");
+    }
+}
+
 /// Kimi's gate and its K3.1 guard are keys too: a built-in's own entry can clear them, and a bad
 /// flag is refused naming the key.
 #[test]

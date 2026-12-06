@@ -332,6 +332,142 @@ fn a_kimi_door_from_config_alone_names_itself_explains_a_403_and_keeps_k3_1_thin
     assert!(!body.contains("User-Agent"), "{body}");
 }
 
+/// A door whose template prints the effort level in its own system block (R424): the level is a
+/// per-request budget the server applies after rendering, so the prompt-relevant body is identical
+/// at every level, no level word and no template kwarg go out, and thinking off is a budget of 0.
+#[test]
+fn effort_on_a_budget_door_is_a_number_and_leaves_the_prompt_alone() {
+    let f = providers_toml(
+        "budget",
+        "[provider.q4]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"qwen4-35b-a3b\"\n\
+         key = \"none\"\nhosting = \"self\"\neffort = \"budget\"\n",
+    );
+    let items = vec![TranscriptItem::User {
+        speaker: Default::default(),
+        parts: vec![UserPart::Text {
+            text: "what is 2 + 2".into(),
+        }],
+    }];
+    let door = letibot_provider::registry::lookup("q4", Some(&f)).unwrap();
+    let creds = letibot_provider::keys::resolve(door, None, Some(&f)).unwrap();
+    let body = |level: Option<&str>, thinking: Option<bool>| {
+        OpenAiProvider::new(door, None, creds.clone())
+            .with_self_hosted(true)
+            .with_effort(level)
+            .body(&TurnRequest {
+                thinking,
+                ..req(&[], &items)
+            })
+            .unwrap()
+    };
+    assert_eq!(body(Some("off"), None)["reasoning_budget_tokens"], 0);
+    assert_eq!(body(Some("low"), None)["reasoning_budget_tokens"], 1024);
+    assert_eq!(
+        body(Some("medium"), None)["reasoning_budget_tokens"],
+        4096,
+        "{}",
+        body(Some("medium"), None)
+    );
+    for level in ["high", "max"] {
+        assert!(
+            body(Some(level), None)
+                .get("reasoning_budget_tokens")
+                .is_none(),
+            "{level} takes the door's own uncapped head: {}",
+            body(Some(level), None)
+        );
+    }
+    // The budget is the only thing that moves, and it is a number the template never sees: strip it
+    // and every level's body is the same bytes, which is the whole point - `/effort` is free.
+    let mut one: Option<Value> = None;
+    for level in ["off", "low", "medium", "high", "max"] {
+        let mut b = body(Some(level), None);
+        assert!(b.get("chat_template_kwargs").is_none(), "{level}: {b}");
+        assert!(b.get("reasoning_effort").is_none(), "{level}: {b}");
+        assert!(b.get("thinking").is_none(), "{level}: {b}");
+        b.as_object_mut().unwrap().remove("reasoning_budget_tokens");
+        match &one {
+            None => one = Some(b),
+            Some(same) => assert_eq!(same, &b, "{level} changed the prompt"),
+        }
+    }
+    // A turn asked not to think spends 0 at any level, and nothing template-visible changes: the
+    // cheap wake of 9936c03cb stays allowed here, and a fold keeps the conversation's prefix.
+    let off = body(Some("high"), Some(false));
+    assert_eq!(off["reasoning_budget_tokens"], 0, "{off}");
+    assert!(off.get("chat_template_kwargs").is_none(), "{off}");
+    use letibot_backend::MessagesBackend;
+    assert!(
+        !OpenAiProvider::new(door, None, creds.clone()).thinking_off_reshapes_the_prompt(),
+        "a budget door's word for not thinking is a number, not a kwarg"
+    );
+
+    // The table is the operator's: named rungs move, the rest keep the defaults, `none` sends
+    // nothing, and a pinned level goes out with every request - constant, so it never re-prefills.
+    let pinned = providers_toml(
+        "budget-pinned",
+        "[provider.q4]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"qwen4-35b-a3b\"\n\
+         key = \"none\"\nhosting = \"self\"\neffort_field = \"reasoning_effort\"\n\
+         effort_budget = [\"low=256\", \"medium=2048\", \"high=65536\"]\n\
+         effort_pinned = \"high\"\n",
+    );
+    let door = letibot_provider::registry::lookup("q4", Some(&pinned)).unwrap();
+    let creds = letibot_provider::keys::resolve(door, None, Some(&pinned)).unwrap();
+    let body = |level: &str| {
+        OpenAiProvider::new(door, None, creds.clone())
+            .with_effort(Some(level))
+            .body(&req(&[], &items))
+            .unwrap()
+    };
+    assert_eq!(body("off")["reasoning_budget_tokens"], 0);
+    assert_eq!(body("low")["reasoning_budget_tokens"], 256);
+    assert_eq!(body("high")["reasoning_budget_tokens"], 65536);
+    assert!(
+        body("max").get("reasoning_budget_tokens").is_none(),
+        "{}",
+        body("max")
+    );
+    for level in ["off", "low", "medium", "high", "max"] {
+        assert_eq!(
+            body(level)["reasoning_effort"],
+            "high",
+            "the pin, never the session's level"
+        );
+    }
+
+    // And a door that never said `effort = "budget"` is byte-for-byte what it was: the level word,
+    // the template kwarg for a fold, and no budget field anywhere.
+    let word = providers_toml(
+        "budget-untouched",
+        "[provider.q4]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\nmodel = \"qwen4-35b-a3b\"\n\
+         key = \"none\"\nhosting = \"self\"\neffort_field = \"reasoning_effort\"\n",
+    );
+    let door = letibot_provider::registry::lookup("q4", Some(&word)).unwrap();
+    let creds = letibot_provider::keys::resolve(door, None, Some(&word)).unwrap();
+    let on = OpenAiProvider::new(door, None, creds.clone())
+        .with_effort(Some("low"))
+        .body(&req(&[], &items))
+        .unwrap();
+    assert_eq!(on["reasoning_effort"], "low", "{on}");
+    assert!(on.get("reasoning_budget_tokens").is_none(), "{on}");
+    let fold = OpenAiProvider::new(door, None, creds)
+        .with_self_hosted(true)
+        .body(&TurnRequest {
+            thinking: Some(false),
+            ..req(&[], &items)
+        })
+        .unwrap();
+    assert_eq!(
+        fold["chat_template_kwargs"],
+        serde_json::json!({"enable_thinking": false}),
+        "{fold}"
+    );
+    assert!(fold.get("reasoning_budget_tokens").is_none(), "{fold}");
+}
+
 /// The summary turn is the one turn that must not think, and every door reads its own word for that.
 /// One word for every door is how a fold kept thinking on a server that ignores the vendor's
 /// object: this is the body a summary turn sends on each door kind.

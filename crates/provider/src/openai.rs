@@ -429,8 +429,18 @@ impl OpenAiProvider {
         if req.json && self.preset.json_object() {
             body["response_format"] = json!({"type": "json_object"});
         }
-        // A turn that switched thinking off has no effort to spend.
-        if thinking
+        // On a budget door the level is a number the server applies after rendering, so the prompt
+        // is the same at every level and `/effort` costs no re-prefill (R424). No level word goes
+        // out unless the door pins one, and a pinned one never changes.
+        if let Some(b) = self.preset.compat.effort_budget {
+            if let (Some(l), Some(field)) = (b.pinned, self.preset.effort.and_then(|e| e.field)) {
+                body[field] = json!(l.word());
+            }
+            if let Some(n) = self.preset.compat.effort_budget_tokens(asked, level) {
+                body[crate::presets::REASONING_BUDGET_FIELD] = json!(n);
+            }
+        } else if thinking
+            // A turn that switched thinking off has no effort to spend.
             && let Some(l) = level.filter(|l| *l != off)
             && let Some(field) = self.preset.effort.and_then(|e| e.field)
         {
@@ -605,6 +615,8 @@ impl MessagesBackend for OpenAiProvider {
 
     /// A template kwarg is rendered by the server's chat template, and the darwin template prints
     /// its reasoning instructions at the top of the system block only while thinking is on.
+    /// A budget door says false: its word for "do not think" is `reasoning_budget_tokens: 0`, which
+    /// the server applies after rendering, so the prompt is unchanged and the cheap wake stays on.
     fn thinking_off_reshapes_the_prompt(&self) -> bool {
         matches!(
             self.preset.compat.thinking_off,

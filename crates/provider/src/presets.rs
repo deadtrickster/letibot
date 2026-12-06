@@ -128,6 +128,43 @@ pub enum ThinkingOff {
 /// declares no switch of its own: llama.cpp and the Qwen-family templates it renders read it.
 pub const DEFAULT_THINKING_OFF_KWARG: &str = "enable_thinking";
 
+/// The body field a budget door spends its effort in: llama.cpp's per-request reasoning cap, applied
+/// after the template is rendered, so it is not part of the prompt (R424).
+pub const REASONING_BUDGET_FIELD: &str = "reasoning_budget_tokens";
+
+/// Effort spent as a per-request token budget instead of a word the template reads (R424).
+///
+/// Some self-hosted doors print the level in their own system block ("Reasoning effort is set to
+/// X"), which makes the level part of the prompt: every `/effort` re-prefills the conversation and
+/// the cache is cold on each switch. On such a door the level goes as
+/// [`REASONING_BUDGET_FIELD`], which the server applies after rendering, so the prompt bytes are
+/// identical at every level and switching effort costs nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffortBudget {
+    /// Tokens per level, indexed by `Effort as usize` ([`Effort::ALL`]). `None` sends no field at
+    /// all, which is the door's own uncapped head.
+    pub tokens: [Option<u32>; 5],
+    /// The one level word sent on every request (on [`Preset::effort`]'s field), for a door that
+    /// must always see a level. Constant, so it never re-prefills.
+    pub pinned: Option<Effort>,
+}
+
+impl EffortBudget {
+    /// `off` is 0 — measured: the door reasons not at all and still answers correctly — and `low`
+    /// and `medium` are a short scratch pad. `high` and `max` send nothing: a cap invented below
+    /// the door's own head would silently degrade the level the operator asked for, and the field
+    /// being absent is exactly what those levels already render as.
+    pub const DEFAULT: EffortBudget = EffortBudget {
+        tokens: [Some(0), Some(1024), Some(4096), None, None],
+        pinned: None,
+    };
+
+    /// The tokens this budget spends for one level.
+    pub fn tokens_for(&self, level: Effort) -> Option<u32> {
+        self.tokens[level as usize]
+    }
+}
+
 /// How tool schemas are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSchema {
@@ -157,6 +194,10 @@ pub struct Compat {
     pub thinking_locked: &'static [&'static str],
     /// How this door is told not to think, when it can be. See [`ThinkingOff`].
     pub thinking_off: ThinkingOff,
+    /// Effort as a per-request token budget rather than a level word the template reads, on a door
+    /// whose template prints the level in its own head. `None` is every other door: the word, as
+    /// it has always been. See [`EffortBudget`].
+    pub effort_budget: Option<EffortBudget>,
     /// This door carries a document and a picture in one request. Z.ai documents the opposite for
     /// GLM - file parts are not mixed with image/video parts - so a GLM door sets this false and a
     /// request holding a picture sends its PDF as text.
@@ -174,12 +215,24 @@ impl Compat {
         client_gate: false,
         thinking_locked: &[],
         thinking_off: ThinkingOff::Nothing,
+        effort_budget: None,
         pdf_beside_images: true,
     };
 
     /// Whether `model` may be sent `thinking: disabled` on this door.
     pub fn may_switch_thinking_off(&self, model: &str) -> bool {
         !self.thinking_locked.iter().any(|m| model.contains(m))
+    }
+
+    /// What one request sends in [`REASONING_BUDGET_FIELD`], or `None` when it sends no field: the
+    /// level's budget, and 0 for a turn asked not to think, which on this door is the switch —
+    /// nothing template-visible changes, so the cheap wake stays cheap (R424).
+    pub fn effort_budget_tokens(&self, asked: Option<bool>, level: Option<Effort>) -> Option<u32> {
+        let b = self.effort_budget?;
+        if asked == Some(false) {
+            return Some(0);
+        }
+        level.and_then(|l| b.tokens_for(l))
     }
 }
 

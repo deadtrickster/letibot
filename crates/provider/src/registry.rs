@@ -11,6 +11,9 @@
 //! fixed = ["temperature"]         # sampling keys the endpoint refuses
 //! aliases = ["proxy"]
 //! effort_field = "reasoning_effort"   # with effort_levels = ["off", "low", "high", "max"]
+//! effort = "budget"               # level | budget: the level is a number, not a template word
+//! effort_budget = ["low=1024", "medium=4096", "high=none"]
+//! effort_pinned = "high"          # the one level word always sent, with a budget
 //! max_tokens_field = "max_completion_tokens"
 //! reasoning_echo = "always"       # tools | always | never
 //! reasoning_required = true       # tool-call messages carry reasoning_content, empty if none
@@ -31,8 +34,8 @@ use std::sync::Mutex;
 
 use crate::effort::Effort;
 use crate::presets::{
-    ALL, Compat, DEFAULT_THINKING_OFF_KWARG, EffortField, Origin, Preset, Protocol, ReasoningEcho,
-    ThinkingOff, ToolSchema,
+    ALL, Compat, DEFAULT_THINKING_OFF_KWARG, EffortBudget, EffortField, Origin, Preset, Protocol,
+    ReasoningEcho, ThinkingOff, ToolSchema,
 };
 
 /// Every key a `[provider.<name>]` entry may set.
@@ -52,6 +55,9 @@ const KEYS: &[&str] = &[
     "usage",
     "effort_field",
     "effort_levels",
+    "effort",
+    "effort_budget",
+    "effort_pinned",
     "max_tokens_field",
     "reasoning_echo",
     "reasoning_required",
@@ -614,6 +620,70 @@ fn quirks(
         levels.dedup();
         s.effort = Some((field.unwrap_or(old_field), levels));
     }
+    // R424: on a door whose template prints the level in its own system block, the level is spent
+    // as a per-request token budget instead of a word the template reads, so `/effort` never
+    // re-prefills. Naming a budget or a pinned level means a budget door whether or not `effort`
+    // said so; `effort = "level"` saying otherwise is a contradiction, refused not half-honoured.
+    let mut budget = s.compat.effort_budget;
+    let mut level_word = false;
+    match kv.get("effort").map(|v| v.trim().trim_matches('"')) {
+        None => {}
+        Some("level") => {
+            budget = None;
+            level_word = true;
+        }
+        Some("budget") => budget = Some(EffortBudget::DEFAULT),
+        Some(v) => return Err(at("effort", format!("`{v}` is not `level` or `budget`"))),
+    }
+    if let Some(words) = kv.get("effort_budget") {
+        let mut b = budget.unwrap_or(EffortBudget::DEFAULT);
+        for w in crate::keys::word_list(words) {
+            let (level, tokens) = w
+                .split_once('=')
+                .ok_or_else(|| at("effort_budget", format!("`{w}` is not `level=tokens`")))?;
+            let level = Effort::parse(level).map_err(|why| at("effort_budget", why))?;
+            let n = match tokens.trim().trim_matches('"') {
+                "none" => None,
+                v => Some(v.parse::<u32>().map_err(|_| {
+                    at(
+                        "effort_budget",
+                        format!("`{v}` is not a token count or `none`"),
+                    )
+                })?),
+            };
+            b.tokens[level as usize] = n;
+        }
+        budget = Some(b);
+    }
+    if let Some(p) = kv
+        .get("effort_pinned")
+        .map(|v| v.trim().trim_matches('"'))
+        .filter(|v| !v.is_empty())
+    {
+        let level = Effort::parse(p).map_err(|why| at("effort_pinned", why))?;
+        if level == Effort::Off {
+            return Err(at(
+                "effort_pinned",
+                "`off` pins the door to not thinking; on a budget door the budget is that switch"
+                    .into(),
+            ));
+        }
+        budget.get_or_insert(EffortBudget::DEFAULT).pinned = Some(level);
+    }
+    if level_word && budget.is_some() {
+        return Err(at(
+            "effort",
+            "`level` and a budget cannot both be said: drop `effort = \"level\"` or the budget keys"
+                .into(),
+        ));
+    }
+    s.compat.effort_budget = budget;
+    // Every level is a number on such a door, so it takes the whole scale - and `Preset::effort` is
+    // what clamps a level to a door's scale, so leaving it `None` would answer `/effort` with "this
+    // door has no effort switch" and no budget would ever go out.
+    if budget.is_some() && s.effort.is_none() {
+        s.effort = Some((None, Effort::ALL.to_vec()));
+    }
     if let Some(f) = kv.get("max_tokens_field") {
         match f.trim() {
             "" => return Err(at("max_tokens_field", "empty".into())),
@@ -673,8 +743,13 @@ fn quirks(
         // A door the operator hosts, with no vendor field, is a server rendering the model's own
         // template: the switch it reads is the template's kwarg, and `enable_thinking` is the one a
         // Qwen-family template acts on. A door that says `thinking_off = "none"`, or is metered,
-        // keeps saying nothing.
-        None if hosting_self(kv) && s.thinking_field.is_none() && s.thinking_off == "none" => {
+        // keeps saying nothing - and so does a budget door, whose word for not thinking is a budget
+        // of 0: installing the kwarg there is what made the switch cost a re-prefill (R424).
+        None if hosting_self(kv)
+            && s.thinking_field.is_none()
+            && s.compat.effort_budget.is_none()
+            && s.thinking_off == "none" =>
+        {
             s.thinking_off = format!("chat_template_kwargs.{DEFAULT_THINKING_OFF_KWARG}");
         }
         None => {}
