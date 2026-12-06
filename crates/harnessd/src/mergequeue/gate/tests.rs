@@ -68,6 +68,14 @@ fn a_running_steps_tail_grows_between_two_reads() {
             first.log_bytes,
             second.log_bytes
         );
+        // The count is never older than the tail it comes with (R411): a read whose stat landed
+        // before the step's write must not report a smaller count than the bytes it drew.
+        assert!(
+            second.log_bytes >= second.tail.len() as u64,
+            "the count matches the tail: {} bytes, a {}-byte tail",
+            second.log_bytes,
+            second.tail.len()
+        );
         assert!(
             second.tail.contains("two") && !first.tail.contains("three"),
             "each read is the file as it was: {:?} then {:?}",

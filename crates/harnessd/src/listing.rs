@@ -1229,10 +1229,15 @@ mod tests {
             Mark::Attached,
             "a head attached is drawn"
         );
+        // The probe's disconnect lands on the daemon's own schedule, so the count is waited for
+        // rather than read once: a probe head still counted is the old race, not a head left.
+        let found =
+            crate::testing::wait_until(crate::testing::PATIENCE, || hub.attached_heads() == 1);
         assert_eq!(
             hub.attached_heads(),
             1,
             "and the probe's own head is gone again: one head, the test's"
         );
+        assert!(found, "the probe's head never left");
     }
 }

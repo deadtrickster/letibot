@@ -235,6 +235,10 @@ fn a_parent_folder_and_its_repository_share_one_notes_key() {
 /// vacuously on a box that declares nothing, and fails loudly on every box the feature is for.
 #[test]
 fn the_model_row_offers_every_declared_local_model() {
+    // This test reads config paths derived from HOME/XDG_CONFIG_HOME, and sibling tests swap
+    // those under the testenv lock - without taking it too, a swap landing between the two
+    // reads makes the row and the declaration disagree (a parallel-run-only red).
+    let _held = letibot_testenv::EnvGuard::lock();
     let cfg = Config::for_this_box("/tmp");
     let rows = cfg.settings("", false, &[]);
     let model = rows.iter().find(|r| r.key == "model").expect("a model row");

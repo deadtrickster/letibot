@@ -448,9 +448,15 @@ mod tests {
 
     /// Feed a whole session in and hand back the lines it answered.
     fn run(lines: &[&str]) -> Vec<Value> {
+        run_with(lines, &Bridge::new())
+    }
+
+    /// The same over a bridge of the test's own - one that names its own store, so a listing test
+    /// never reads the box's live sessions (R417).
+    fn run_with(lines: &[&str], bridge: &Bridge) -> Vec<Value> {
         let input = lines.join("\n") + "\n";
         let mut out: Vec<u8> = Vec::new();
-        serve(Cursor::new(input.into_bytes()), &mut out, &Bridge::new()).expect("serve");
+        serve(Cursor::new(input.into_bytes()), &mut out, bridge).expect("serve");
         String::from_utf8(out)
             .expect("utf-8")
             .lines()
@@ -856,8 +862,12 @@ mod tests {
     /// `leticode_list` on a bridge holding nothing is `isError: false` with an empty list -     /// a listing is a question, and "none" is an answer.
     #[test]
     fn a_listing_of_nothing_is_not_an_error() {
+        // R417: the bridge names a store of its own, or `reclaim` re-derives the box's live
+        // sessions and the empty listing comes back with them in it.
+        let dir = std::env::temp_dir().join(format!("letibot-mcp-list-{}", std::process::id()));
+        let bridge = Bridge::new().with_names(dir.join("sessions.db"), &dir);
         let req = call_request(5, "leticode_list", json!({}));
-        let answers = run(&[&req]);
+        let answers = run_with(&[&req], &bridge);
         let r = &answers[0];
         assert_eq!(r["result"]["isError"], false, "{r}");
         let body: Value =

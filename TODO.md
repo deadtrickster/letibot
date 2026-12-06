@@ -3836,9 +3836,13 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 
 ## R411 - The gate's "a running step's tail grows" test is flaky under load
 
-**Status:** filed, 2026-12-04 (lab2x1 Claude seat, seen in the R409 session's full harnessd lib run).
+**Status:** fixed on `pk/30737244/tests-off-the-box-q4`, 2026-12-06. Filed 2026-12-04 (lab2x1 Claude seat, seen in the R409 session's full harnessd lib run).
 
 `mergequeue::gate::tests::a_running_steps_tail_grows_between_two_reads` (`crates/harnessd/src/mergequeue/gate/tests.rs:65`) asserts `second.log_bytes > first.log_bytes` and failed once with "4 then 4" in the whole harnessd lib run at 8 threads. It passes alone. The second read's tail already held `three` while its byte count still said 4. That reads as `running()` taking the log's size before it reads the tail, so a write between the two shows in the tail and not in the count. A reading, not a proof. Fix: take the byte count from the bytes read, or stat after the read. Test: hold a write between the stat and the read with a hook, and assert the count matches the tail.
+
+**Fixed.** The reading was right: `tail_of` stat'ed the log before the seek+read, so a write between the two left the tail newer than the count. `crates/harnessd/src/mergequeue/gate.rs`: the reported count is stat'ed AFTER the read, so it is never older than the tail it comes with. The test already synchronises on the write (the step waits for a `go` file, and each read waits for its word in the tail), so no timing was added; it now also asserts the count matches the tail (`second.log_bytes >= second.tail.len()`), which is the invariant the fix establishes and the one the old race broke. The hook-and-hold test the row asked for needs a seam in production code that does not exist; the post-read stat makes the inconsistency structurally impossible and the assertion pins it.
+
+**Also from the same filing** (the two harnessd lib tests that fail only under the full parallel run): `config::tests::the_model_row_offers_every_declared_local_model` reads config paths derived from HOME/XDG_CONFIG_HOME, and `plugins::tests::an_empty_xdg_config_home_…` plus `mergequeue::git::tests::home_adopts_no_child_repository` swap those under the testenv lock while the model-row test takes no lock - a swap landing between its two reads made the picker row and the declaration disagree. The test now takes `letibot_testenv::EnvGuard::lock()` too. `listing::tests::the_probe_reads_the_daemon_and_leaves_no_head` is NOT the same class: the probe's socket close is not synchronised with `hub.attached_heads()`, so the count can still read 2 for a moment (a standing-note red, 1 run in 5). The final count is now waited for with `crate::testing::wait_until` instead of read once; the assertion is unchanged.
 
 ## R426 - Automode asks for read-only commands behind `cd "$(git rev-parse --show-toplevel)"`
 **Status:** fixed - a `cd` into the session's own worktree is no longer a widening, and the `sed`/arithmetic shape from the same session is too. left: a write behind the prefix is admitted whether or not the `cd` can be read, which is R427.
@@ -3957,11 +3961,13 @@ Body scoring was considered and not taken. `similarity::index_text` scores the s
 
 ## R417 - Two bridge tests read the box's live sessions
 
-**Status:** filed, 2026-12-04 (lab2x1 seat, landing check of `a71964611`).
+**Status:** fixed on `pk/30737244/tests-off-the-box-q4`, 2026-12-06. Filed 2026-12-04 (lab2x1 seat, landing check of `a71964611`).
 
 `bridge::mcp::tests::a_listing_of_nothing_is_not_an_error` (`mcp.rs:865`) and `bridge::tools::tests::an_unknown_session_is_refused_with_what_is_held` (`tools.rs:3409`) expect an empty listing and get one session on lab2x1, with `TMPDIR=/tmp` and with the seat's `TMPDIR`. They passed (235/0) earlier the same day, so the extra entry is a live session on the box that the test bridge can see. The test bridge must not read the real data dir or runtime sockets.
 
 **Test.** Both pass on a box with live sessions in the same folder.
+
+**Fixed.** Both bridges now name a store of their own with `with_names(<temp>/sessions.db, <temp>)`, so `list`→`reclaim`→`started` and `status`→`head`→`ours` read the temp path (which does not exist, so `started` answers empty) instead of resolving the folder's live daemon store. `mcp.rs` grew a `run_with(lines, &bridge)` helper - `run` is it over a default `Bridge::new()` - because the listing test needs to hand `serve` a bridge it built. No runtime socket is reached: with no rows from the store, `reclaim` re-derives nothing and never calls `reattach`.
 
 ## R416 - An allow-all session still asks, per call, to run the project's code
 

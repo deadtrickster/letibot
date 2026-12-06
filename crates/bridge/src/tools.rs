@@ -3466,7 +3466,10 @@ mod tests {
     /// does hold - the caller's next move is one call, not a listing.
     #[test]
     fn an_unknown_session_is_refused_with_what_is_held() {
-        let b = Bridge::new();
+        // R417: a store of the test's own, or `reclaim`/`ours` read the box's live one and the
+        // "holds none" answer comes back with the box's sessions in it.
+        let dir = std::env::temp_dir().join(format!("letibot-bridge-holds-{}", std::process::id()));
+        let b = Bridge::new().with_names(dir.join("sessions.db"), &dir);
         let e = b.status("s-nope").expect_err("not held");
         assert!(e.contains("s-nope"), "{e}");
         assert!(e.contains("leticode_start"), "{e}");

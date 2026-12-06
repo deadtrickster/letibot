@@ -460,7 +460,9 @@ fn tail_of(log: &Path) -> (String, u64) {
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let from = len.saturating_sub(TAIL_BYTES);
     let mut buf = Vec::with_capacity(TAIL_BYTES as usize);
-    if f.seek(SeekFrom::Start(from)).is_err() || f.take(TAIL_BYTES).read_to_end(&mut buf).is_err() {
+    if f.seek(SeekFrom::Start(from)).is_err()
+        || f.by_ref().take(TAIL_BYTES).read_to_end(&mut buf).is_err()
+    {
         return (String::new(), len);
     }
     let text = String::from_utf8_lossy(&buf);
@@ -484,6 +486,10 @@ fn tail_of(log: &Path) -> (String, u64) {
             ),
         );
     }
+    // The reported count is stat'ed AFTER the read, so it is never older than the tail: a write
+    // between the two must not leave the count saying 4 while the tail already shows `three`
+    // (R411) - "the tail grew" is then told by the count, not contradicted by it.
+    let len = f.metadata().map(|m| m.len()).unwrap_or(len);
     (tail, len)
 }
 
