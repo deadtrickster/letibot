@@ -3261,6 +3261,11 @@ impl Harness {
             });
         }
         let mut tried_fallbacks: Vec<String> = Vec::new();
+        // A limit's move taken up HERE rather than at the turn's end: the limit's own sentence,
+        // which names the model it moved off and the reset. The round that hit the limit is asked
+        // again on the new model ONCE - a second move, or a failure there, ends the turn naming
+        // both halves rather than the last call's alone.
+        let mut limit_rerun: Option<String> = None;
         // One steering per round, outside the retry loop. A failed attempt
         // hands what it took back to this value, and the retried attempt's greedy poll
         // must find it there; one built per pass dropped it on the floor.
@@ -3549,6 +3554,7 @@ impl Harness {
                         // A move the limit rule earned, or today's path: a failure that is not a
                         // limit, or a limit with no rounds left, where a quota or a 5xx may still
                         // earn one. The sentence and the row are the same either way.
+                        let moved_by_a_limit = matches!(other, limit::AfterTheLadder::Moved { .. });
                         let (next, why) = match other {
                             limit::AfterTheLadder::Moved { next, why } => (Some(next), Some(why)),
                             _ => (self.fall_back_from(&e, &mut tried_fallbacks), None),
@@ -3608,10 +3614,18 @@ impl Harness {
                         self.publish_trouble(&e, next.clone());
                         if let Some(next) = next {
                             let was = here;
+                            // A limit's move, and this round has not been re-issued for one yet:
+                            // the switch is made NOW rather than kept for the turn's end, because
+                            // the round that hit the limit produced nothing and is asked again
+                            // here. `false` - a switch that cannot be made - leaves the ending
+                            // the base has always made, on the model that refused.
+                            let reruns_here = moved_by_a_limit
+                                && limit_rerun.is_none()
+                                && self.take_the_fallbacks_move_now(&next);
                             // Whether a turn was armed decides what may be promised: this turn is the continuation a
                             // fallback earns when one is already running, and then no second turn is opened, so the
-                            // sentence must not say one is.
-                            let opens_a_turn = self.fallback_continuation.is_some();
+                            // sentence must not say one is. A round re-run here opens no turn either.
+                            let opens_a_turn = !reruns_here && self.fallback_continuation.is_some();
                             // The outage is this notice's to tell: one row per outage, and this is it, since the session
                             // is moving and the count belongs in that sentence. Taken, so `settle_outage` finds nothing.
                             let outage = self.outage.take();
@@ -3621,13 +3635,67 @@ impl Harness {
                             if let Some(o) = outage.as_ref() {
                                 self.end_outage(o, false);
                             }
-                            let notice = match why {
-                                Some(why) => limit_fallback_notice(&why, opens_a_turn),
+                            let notice = match why.as_ref() {
+                                Some(why) => limit_fallback_notice(
+                                    why,
+                                    if reruns_here {
+                                        WorkGoes::ThisRound
+                                    } else if opens_a_turn {
+                                        WorkGoes::NextTurn
+                                    } else {
+                                        WorkGoes::NextSend
+                                    },
+                                ),
                                 None => {
                                     fallback_notice(&was, &next, &e, opens_a_turn, outage.as_ref())
                                 }
                             };
                             self.hub.warn("model_fallback", notice);
+                            if reruns_here {
+                                // The turn a fallback would be owed is THIS one: the notice armed
+                                // for it opens a second turn that asks the same work again, and
+                                // the round is being asked now. Taken, so it cannot open later.
+                                self.take_fallback_continuation();
+                                limit_rerun = Some(why.unwrap_or_default());
+                                // The new window's wall, before the re-send: a fallback narrower
+                                // than the model it replaces compacts first rather than refusing
+                                // the same prompt for length. The same door a boundary switch uses.
+                                self.stop_the_turn_at_the_wall(round)?;
+                                ladder = letibot_http::retry::Ladder::new(
+                                    letibot_http::retry::Policy::new(self.cfg.http_retries)
+                                        .offline_for(self.cfg.http_offline_budget),
+                                );
+                                continue;
+                            }
+                        }
+                        // The round already WAS the re-run a limit earned: the ending is both
+                        // halves. The limit's words alone read as though the fallback never got
+                        // the call; this failure's alone, as though there had been no limit.
+                        if let Some(limit_said) = limit_rerun.take() {
+                            // A length refusal is the wall's own sentence and the wall's own
+                            // recovery, so it goes on being said by `judge_the_round` whole.
+                            let at_the_wall = matches!(
+                                &e,
+                                letibot_turn::HttpError::Status { body, .. }
+                                    if context_length_refusal(body).is_some()
+                            );
+                            if !at_the_wall {
+                                // The trouble of this failure was published above, as every
+                                // failure's is; what is left is the outage's live line, which an
+                                // early return would otherwise leave saying `retrying`.
+                                if let Some(o) = self.outage.take() {
+                                    self.end_outage(&o, false);
+                                }
+                                self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
+                                return Err(HarnessError::Endpoint {
+                                    said: format!(
+                                        "{limit_said}; the round that hit it was asked again \
+                                         there once, and {} Nothing was recorded by either call.",
+                                        ladder.ending(&e),
+                                    ),
+                                    cause: e,
+                                });
+                            }
                         }
                         break Err(TurnFailure::Http(e));
                     }
@@ -4054,8 +4122,13 @@ impl Harness {
         }
     }
 
-    /// The model is out and a `[fallback] models` entry exists, tried once each. Records the move without making it: a re-issued round carries the old turn's rest, which a thinking-mode provider refuses.
-    /// Triggers: provider refusal, spent account, 5xx, or a long timeout run. Metered names only.
+    /// The model is out and a `[fallback] models` entry exists, tried once each. Records the move
+    /// without making it: a re-issued round carries the old turn's rest, which a thinking-mode
+    /// provider refuses. One move makes it at once rather than at the turn's end - the LIMIT's, in
+    /// `take_the_round`, where the round that hit the limit recorded nothing and is asked again on
+    /// the model that answers (R403); a dead endpoint's move keeps the turn-end shape, because its
+    /// notice says so and the turn a refusal ends is owed a continuation. Triggers: provider
+    /// refusal, spent account, 5xx, or a long timeout run. Metered names only.
     pub(crate) fn fall_back_from(
         &mut self,
         e: &letibot_turn::HttpError,
@@ -5332,13 +5405,26 @@ fn fallback_notice(
 
 /// The `[fallback]` notice for a move a limit earned: the limit's own sentence, which already
 /// names both models and the reset, and what happens to the work.
-fn limit_fallback_notice(why: &str, opens_a_turn: bool) -> String {
-    let on = if opens_a_turn {
-        "The daemon opens the next turn there by itself."
-    } else {
-        "The next thing you send goes there."
+fn limit_fallback_notice(why: &str, goes: WorkGoes) -> String {
+    let on = match goes {
+        WorkGoes::NextTurn => "The daemon opens the next turn there by itself.",
+        WorkGoes::NextSend => "The next thing you send goes there.",
+        WorkGoes::ThisRound => {
+            "The round that hit the limit is asked again there now, in this same turn."
+        }
     };
     format!("[fallback] {why}. {on}")
+}
+
+/// Where a `[fallback]` notice says the work goes. Three claims, not a bool: a row that
+/// promises a turn the daemon never opens is worse than one that says nothing about it.
+enum WorkGoes {
+    /// A second turn the daemon opens on the new model after the refused one ends.
+    NextTurn,
+    /// Nothing is opened: the next thing the person sends lands on the new model.
+    NextSend,
+    /// This round, asked again on the new model inside the turn that hit the limit.
+    ThisRound,
 }
 
 /// What the harness's own detectors saw at a turn's end, gathered for the `steer_` layer that may

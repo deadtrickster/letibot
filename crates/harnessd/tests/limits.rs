@@ -525,6 +525,159 @@ fn a_switch_moves_the_turn_to_the_fallback_and_back_after_the_reset() {
     );
 }
 
+/// R403: the turn that hits a limit whose reset is past `wait_if_within` is not the turn that
+/// ends. The round that met the `429` is asked again on the fallback INSIDE that turn, so an
+/// unwatched package carries on by itself: nothing is published as a failed turn, and the
+/// fallback is sent the operator's own ask rather than a notice opening a second turn.
+#[test]
+fn a_limits_move_re_runs_the_round_on_the_fallback_in_the_same_turn() {
+    let _alone = alone();
+    let Some(gguf) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let scratch = scratch_home("rerun");
+    let glm = model(&[Act::Refuse(300)]);
+    let deepseek = model(&[Act::Answer]);
+    providers(&scratch, glm.port, deepseek.port);
+    let mut cfg = config(
+        &scratch,
+        &gguf,
+        "rerun",
+        ("glm", "glm-5.3"),
+        vec!["deepseek/deepseek-flash".into()],
+    );
+    let (clock, _handle) = letibot_harnessd::config::LimitClock::fixed(T0);
+    cfg.limit_clock = clock;
+    cfg.on_limit = leticode_on_limit_switch();
+    // A five-minute reset is past a one-minute threshold: the move, not the wait.
+    cfg.wait_if_within = Duration::from_secs(60);
+    let parts = Parts::load(&cfg).expect("the vocabulary loads");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    let (mut sessions, hub, id) = open(&parts, cfg);
+
+    let out = sessions
+        .submit_operator(&id, PROMPT)
+        .expect("the round was asked again on the fallback");
+    assert!(
+        out.text.contains(ANSWER),
+        "the fallback answered: {}",
+        out.text
+    );
+    assert!(answered(&hub));
+    assert_eq!(
+        glm.count(),
+        1,
+        "the limited model was asked once, not again"
+    );
+    assert_eq!(
+        deepseek.count(),
+        1,
+        "the fallback took the re-issued round exactly once: {:?}",
+        deepseek.seen.lock().unwrap()
+    );
+    // The whole of R403: on the way to that answer, nothing was reported as a failed turn.
+    assert!(
+        said(&hub, "turn_failed").is_empty(),
+        "the turn that hit the limit is not the turn that ended: {:?}",
+        said(&hub, "turn_failed")
+    );
+    // One move, said once, and it says the work goes on HERE - not in a turn opened after.
+    let moved = said(&hub, "model_fallback");
+    assert_eq!(moved.len(), 1, "one switch row: {moved:?}");
+    assert!(moved[0].contains("[fallback]"), "{moved:?}");
+    assert!(
+        moved[0].contains("same turn"),
+        "the row says where the work goes: {moved:?}"
+    );
+    assert_eq!(
+        said(&hub, "model_switch_applied").len(),
+        1,
+        "the switch is made once, on the way: {:?}",
+        said(&hub, "model_switch_applied")
+    );
+    assert_eq!(
+        sessions
+            .harness_of(&id)
+            .expect("open")
+            .model_name()
+            .to_string(),
+        "deepseek/deepseek-flash",
+        "the session moved, and the row says where"
+    );
+    // And what the fallback was sent is the operator's ask: a re-issued round, not a second
+    // turn opened with the fallback's notice as its user item.
+    let sent = deepseek.seen.lock().unwrap().join("\n");
+    assert!(sent.contains(PROMPT), "the re-run carries the ask: {sent}");
+    assert!(
+        !sent.contains("continuing this task"),
+        "no continuation turn was needed to carry the work: {sent}"
+    );
+}
+
+/// The other half of R403: the re-run is ONCE. A fallback that refuses too ends the turn, and
+/// the ending names both refusals - the limit that moved the session and what the model it moved
+/// to answered. Either one alone reads as a whole story, and neither is.
+#[test]
+fn a_fallback_that_refuses_too_ends_the_turn_naming_both_refusals() {
+    let _alone = alone();
+    let Some(gguf) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let scratch = scratch_home("rerun-fails");
+    let glm = model(&[Act::Refuse(300)]);
+    // A `400` the ladder does not retry and that is not a limit: nothing parks, nothing moves on.
+    let deepseek = model(&[Act::BadRequest]);
+    providers(&scratch, glm.port, deepseek.port);
+    let mut cfg = config(
+        &scratch,
+        &gguf,
+        "rerun-fails",
+        ("glm", "glm-5.3"),
+        vec!["deepseek/deepseek-flash".into()],
+    );
+    let (clock, _handle) = letibot_harnessd::config::LimitClock::fixed(T0);
+    cfg.limit_clock = clock;
+    cfg.on_limit = leticode_on_limit_switch();
+    cfg.wait_if_within = Duration::from_secs(60);
+    let parts = Parts::load(&cfg).expect("the vocabulary loads");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    let (mut sessions, hub, id) = open(&parts, cfg);
+
+    let out = sessions
+        .submit_operator(&id, PROMPT)
+        .expect_err("the fallback refused as well");
+    let text = out.to_string();
+    assert!(
+        text.contains("glm/glm-5.3") && text.contains("reset"),
+        "the ending names the limit that moved the session: {text}"
+    );
+    assert!(
+        text.contains("400") && text.contains("Invalid API parameter"),
+        "and the refusal the fallback answered with: {text}"
+    );
+    assert_eq!(glm.count(), 1, "the limited model was never asked again");
+    assert_eq!(
+        deepseek.count(),
+        1,
+        "the round was re-run once and not retried on the fallback: {:?}",
+        deepseek.seen.lock().unwrap()
+    );
+    assert_eq!(
+        said(&hub, "model_fallback").len(),
+        1,
+        "one move, said once: {:?}",
+        said(&hub, "model_fallback")
+    );
+    assert!(
+        sessions
+            .harness_of(&id)
+            .expect("open")
+            .limit_park()
+            .is_none(),
+        "a session whose fallback refused is not parked on the limit"
+    );
+}
+
 /// A `429` that named no instant is the long beat, not a park: the round is taken again after it,
 /// and a run of them still ends as it always did.
 #[test]

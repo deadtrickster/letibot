@@ -1837,6 +1837,29 @@ impl Harness {
         self.publish_settings_quietly();
     }
 
+    /// A limit's move, made HERE rather than at the turn's end. `switch_on_a_refusal` records the
+    /// switch for the span to close, and the round that met the limit is asked again inside this
+    /// turn - which means it must go to the model the session is ON, not the one that refused.
+    /// `false` when nothing is waiting under `target` (an operator's line took its place) or the
+    /// switch cannot be made: the caller then ends the turn as the base always did, on the model
+    /// that refused, rather than re-sending to it and meeting the same `429`.
+    pub(crate) fn take_the_fallbacks_move_now(&mut self, target: &str) -> bool {
+        let Some(pending) = self.pending_switch.take() else {
+            return false;
+        };
+        if pending.model != target {
+            self.pending_switch = Some(pending);
+            return false;
+        }
+        let before = self.model_name();
+        self.apply_a_pending_switch(
+            pending,
+            "the usage limit moved this session, and the round that hit it is asked again here",
+            "for this round to be re-sent",
+        );
+        self.model_name() != before
+    }
+
     /// The switch, on the session row, so a restart brings the session back on what it was switched to. Called where
     /// `publish_settings` is, since the two are one act's halves. `local` is stored BY NAME rather than left NULL,
     /// because a daemon whose default is a provider would otherwise hand a switched-back session straight back.
