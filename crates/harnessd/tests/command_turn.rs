@@ -4,13 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use letibot_harnessd::config::{Config, Seat};
+use letibot_harnessd::config::{Config, ProviderConfig, Seat};
 use letibot_harnessd::{Dialect, Parts, Sessions};
 use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::{CommandKind, Hub, QueuedCommand};
 use letibot_sessionlog::registry::Registry;
 use letibot_tokencore::store::{SessionRecord, Store};
-use letibot_turn::Endpoint;
 
 mod support;
 
@@ -30,7 +29,8 @@ fn a_command_turn_runs_on_its_model_with_its_tools_and_the_next_turn_does_not() 
     std::fs::write(
         &providers,
         format!(
-            "[provider.probe]\nprotocol = \"chat-completions\"\nurl = \"{}\"\nkey = \"sk-not-used\"\nmodel = \"m1\"\n",
+            "[provider.probe]\nprotocol = \"chat-completions\"\nurl = \"{}\"\nkey = \"sk-not-used\"\nmodel = \"m1\"\n\
+             [provider.dead]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:1/v1/chat-completions\"\nkey = \"sk-not-used\"\nmodel = \"m\"\n",
             fake.url
         ),
     )
@@ -69,17 +69,28 @@ fn a_command_turn_runs_on_its_model_with_its_tools_and_the_next_turn_does_not() 
     cfg.session_id = id.clone();
     cfg.web_search = None;
     cfg.permission = Vec::new();
-    // The session's own model answers nothing, so a round that reaches the fake went to the
-    // command's model.
-    cfg.endpoint = Endpoint::new("127.0.0.1", 1);
+    // The session's own model is a provider on a dead port, so it answers nothing and a round that
+    // reaches the fake went to the command's model. A provider, not the daemon's own server: a
+    // byte-vocabulary daemon (the default build) refuses to switch back to local, and the put-back
+    // is what this test ends on.
+    cfg.provider = Some(ProviderConfig {
+        name: "dead".into(),
+        model: Some("m".into()),
+        api_key: None,
+        thinking: false,
+    });
     cfg.http_retries = 0;
     cfg.vocab_gguf = support::vocab::gguf();
     cfg.providers_file = Some(providers);
 
-    let parts = Parts::load(&cfg).expect("the vocabulary must load");
+    // Leaked, as `thread_per_session.rs` leaks it: the plain turn below runs on a thread, and a
+    // thread's borrow must be `'static`. One test, one process, and the dir goes at the end.
+    let parts: &'static Parts = Box::leak(Box::new(
+        Parts::load(&cfg).expect("the vocabulary must load"),
+    ));
     let registry = Registry::new();
     registry.create(&id, "", Sessions::wiring(&cfg)).unwrap();
-    let mut sessions = Sessions::open_first(&parts, cfg.clone(), registry.clone()).unwrap();
+    let mut sessions = Sessions::open_first(parts, cfg.clone(), registry.clone()).unwrap();
     let hub = registry.get(&id).expect("the hub");
 
     sessions.dispatch(&id, &command("ops/tidy src"));
@@ -113,13 +124,47 @@ fn a_command_turn_runs_on_its_model_with_its_tools_and_the_next_turn_does_not() 
         "{said:?}"
     );
 
-    sessions.dispatch(&id, &command("plain"));
-    assert_eq!(
-        fake.bodies().len(),
-        2,
-        "the next turn went to the session's own model, not the command's"
-    );
+    // The plain turn runs on a thread whose turn is ended by the registry's close when the
+    // assertion below passes: the session's own model is dead, so the turn would otherwise still
+    // be inside the provider call when this test's process exits.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let id_for_thread = id.clone();
+    std::thread::spawn(move || {
+        sessions.dispatch(&id_for_thread, &command("plain"));
+        let _ = tx.send(());
+    });
+    // The turn is on the session's own model, which answers nothing: the fact that decides it is
+    // the turn's own start naming it, on the session's log - waiting for the fake would only
+    // re-prove that a request never reached it. The LAST start is the plain turn's: a `TurnStarted`
+    // goes out once per round, and the command turn's rounds came first.
+    wait_until("the plain turn to start on the session's own model", || {
+        hub.retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                SessionEvent::TurnStarted { model, .. } => Some(model.as_str()),
+                _ => None,
+            })
+            .next_back()
+            == Some("dead/m")
+    });
+    // The stop ends the turn that is still inside the dead provider's call, so nothing is left
+    // inside one when this process exits.
+    registry.close();
+    rx.recv()
+        .expect("the plain turn's dispatch returns once the stop ends it");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Wait for `what`, or fail saying what never happened.
+fn wait_until(what: &str, cond: impl Fn() -> bool) {
+    let began = std::time::Instant::now();
+    while began.elapsed() < support::wait::PATIENCE {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("waited {:?} for {what}", support::wait::PATIENCE);
 }
 
 fn command(line: &str) -> QueuedCommand {

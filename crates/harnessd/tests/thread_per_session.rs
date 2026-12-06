@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use letibot_harnessd::config::{Config, ProviderConfig, Seat};
 use letibot_harnessd::{Daemon, Dialect, Parts, Sessions};
+use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::{Attached, CommandKind, Owner};
 use letibot_sessionlog::protocol::Caps;
 use letibot_sessionlog::registry::Registry;
@@ -222,13 +223,31 @@ fn a_held_turn_in_one_session_does_not_delay_another() {
         waited <= STOP_BOUND + Duration::from_secs(2),
         "the stop took {waited:?} against a bound of {STOP_BOUND:?}"
     );
-    // And what it could not wait for is NAMED - both sessions are inside a model call, so the
-    // honest answer is that it gave up rather than that it waited.
-    let sentence = said.expect("a stop that could not wait for two busy sessions says so");
+    // The stop ends the turns it holds itself - `Registry::close` interrupts every session with a
+    // turn in flight - so by the drain's turn nothing is left inside a model call, and the
+    // sentence is the silence of "nothing to wait for", not a giving-up.
     assert!(
-        sentence.contains("gave up") && sentence.contains(SLOW) && sentence.contains(QUICK),
-        "the stop's sentence names what it could not wait for: {sentence}"
+        said.is_none(),
+        "the stop interrupts the turns it holds, so the drain has nothing to give up on: {said:?}"
     );
+    // And the two turns are named as the stop ended them, on the session's own log: the interrupt's
+    // reason is the stop's own words, carried by the turn's failure.
+    for (hub, turn) in [(&slow, BUSY_SLOW), (&quick, BUSY_QUICK)] {
+        let errors: Vec<String> = hub
+            .retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                SessionEvent::TurnFailed { error, .. } => Some(error.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("steering_urgent") && e.contains("the daemon is stopping")),
+            "the stop did not end {turn}'s turn as a named interrupt: {errors:?}"
+        );
+    }
     // Let the two held turns finish so nothing is left inside a model call when this process exits.
     fake.release();
 }
