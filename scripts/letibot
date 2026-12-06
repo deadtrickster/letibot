@@ -3588,6 +3588,12 @@ if ! live; then
   # This head attaches by being the head of this daemon, with no `--resume` and no
   # `--new-session`: the start already opened the session. Asking again would leave the daemon
   # holding two, and the next plain attach would land on the empty one.
+  # A restart asked from inside a head (`/restart`): that head reattaches by itself, so none is
+  # started here.
+  if [ "${LETIBOT_NO_HEAD:-0}" = 1 ]; then
+    [ "$RESTART_STEPS" = 1 ] && step_line "restart: up, no head started"
+    exit 0
+  fi
   [ "$RESTART_STEPS" = 1 ] && step_line "restart: attaching"
   exec "$HEAD" --socket "$SOCKET"
 fi

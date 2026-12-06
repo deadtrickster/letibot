@@ -93,6 +93,7 @@ pub const HOST_VERBS: &[&str] = &[
     "rename",
     "repo",
     "reseat",
+    "restart",
     "resume",
     "resync",
     "rooms",

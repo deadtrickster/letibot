@@ -282,6 +282,11 @@ pub enum Action {
     /// Compact the session this head is in: one summary turn, then the history
     /// is replaced by that summary through a transcript fork.
     Compact,
+    /// Restart this folder's daemon keeping its host jobs, as `letibot --restart` does: run from
+    /// `workspace`, with no head of its own, since this one reattaches by itself.
+    RestartDaemon {
+        workspace: String,
+    },
     /// Rebuild this conversation's prompt from the tools seated now, forking onto
     /// it. The only thing that changes a live session's tool list.
     Reseat {

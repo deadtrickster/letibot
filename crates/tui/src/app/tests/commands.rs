@@ -738,3 +738,23 @@ fn the_theme_verb_lists_sets_and_refuses() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `/restart` asks the driver to restart this folder's daemon, named by the folder the daemon serves,
+/// and refuses before a daemon has said which folder that is.
+#[test]
+fn restart_names_the_folder_whose_daemon_restarts() {
+    let mut a = app();
+    a.wiring.workspace = String::new();
+    assert_eq!(
+        a.command("restart"),
+        None,
+        "no daemon has said its folder yet"
+    );
+    a.wiring.workspace = "/work/arangodb".into();
+    assert_eq!(
+        a.command("restart"),
+        Some(Action::RestartDaemon {
+            workspace: "/work/arangodb".into()
+        })
+    );
+}

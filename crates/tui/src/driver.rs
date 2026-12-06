@@ -867,6 +867,7 @@ impl Link {
                     Action::Compact => {
                         self.client.compact(app.seq)?;
                     }
+                    Action::RestartDaemon { workspace } => restart_daemon(&workspace),
                     Action::Reseat { summarise } => {
                         self.client.reseat(app.seq, summarise)?;
                     }
@@ -1119,6 +1120,42 @@ fn open_url(url: &str) -> Result<(), String> {
         Err(e) => Err(format!(
             "no `{program}` on this box, so `{url}` was not opened: {e}"
         )),
+    }
+}
+
+/// `letibot --restart` from the session's folder, detached: the launcher stops the daemon so that
+/// its host jobs survive and starts the new one, and this head's reconnect attaches to it. No head
+/// is started by the launcher (`LETIBOT_NO_HEAD`), and what it prints goes to a file beside the
+/// daemon's logs, since this head's screen is not its terminal.
+fn restart_daemon(workspace: &str) {
+    use std::os::unix::process::CommandExt;
+    let launcher = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("letibot")))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("letibot"));
+    let log = std::env::temp_dir().join("letibot-restart.log");
+    let out = std::fs::File::create(&log).ok();
+    let mut cmd = std::process::Command::new(launcher);
+    cmd.arg("--restart")
+        .current_dir(workspace)
+        .env("LETIBOT_NO_HEAD", "1")
+        .stdin(std::process::Stdio::null())
+        .process_group(0);
+    match out.and_then(|f| f.try_clone().ok().map(|g| (f, g))) {
+        Some((o, e)) => {
+            cmd.stdout(o).stderr(e);
+        }
+        None => {
+            cmd.stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+        }
+    }
+    if let Ok(mut child) = cmd.spawn() {
+        // Reaped on a thread of its own, so the launcher leaves no zombie behind this head.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
     }
 }
 

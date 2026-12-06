@@ -876,6 +876,20 @@ impl App {
                 Some(Action::ResumeSession(id))
             }
             "interrupt" | "i" => Some(Action::Interrupt("operator typed /interrupt".into())),
+            // The daemon, restarted onto the build on disk with its host jobs kept: `letibot --restart`.
+            "restart" => {
+                let workspace = self.wiring.workspace.clone();
+                if workspace.is_empty() {
+                    self.say("not attached to a daemon yet");
+                    return None;
+                }
+                self.say(&format!(
+                    "restarting the daemon for {workspace}, keeping its host jobs; this head \
+                     reattaches when the new one is up (the launcher's output is in \
+                     $TMPDIR/letibot-restart.log)"
+                ));
+                Some(Action::RestartDaemon { workspace })
+            }
             "compact" => {
                 // The session this head is in, for the reason `/rename` refuses an arbitrary id: a compaction that
                 // could reach a row you were only looking at is one typo from summarising the wrong conversation.
@@ -1587,6 +1601,7 @@ pub(crate) const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("reseat", "verb.reseat"),
     ("reseat summarise", "verb.reseat-summarise"),
     ("interrupt", "verb.interrupt"),
+    ("restart", "verb.restart"),
     ("quit", "verb.quit"),
     // The three this table was missing, and the test below is why they cannot be missed again: `/dismiss` and
     // `/notes` are one action under two words, and two aliases the dispatcher already answered.
