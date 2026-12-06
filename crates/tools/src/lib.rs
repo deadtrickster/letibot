@@ -20,6 +20,9 @@ pub mod args;
 pub mod attach;
 pub mod authorise;
 pub mod backend;
+/// R430: the session's brief as authority for exactly the paths it names, and the mechanical
+/// match that keeps it to that. See the module's own header for why the oracle cannot do this.
+pub mod briefed;
 pub mod builtins;
 /// Which bash an operator's own `!` line is handed to: `exec::console`'s flags, with the
 /// program chosen from what this box has, because a stock Mac's `/bin/bash` is 3.2 and

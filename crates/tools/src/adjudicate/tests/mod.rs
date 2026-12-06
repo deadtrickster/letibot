@@ -181,6 +181,7 @@ mod allow_all;
 mod automode_in_scope;
 mod boundary;
 mod breaker;
+mod briefed;
 mod card;
 mod config;
 mod floor;

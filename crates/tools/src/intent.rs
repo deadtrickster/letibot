@@ -3160,6 +3160,14 @@ impl Baseline {
                 .all(|r| matches!(r, Region::Workspace | Region::Scratch))
     }
 
+    /// Where the stage being placed actually runs — the session's workspace until a literal `cd`
+    /// moves it, the same directory the tier's scope rules place a relative target against. Read
+    /// outside this module by [`crate::briefed`], so a brief naming `/build/x` covers
+    /// `cd /build && rm -rf x` and nothing the command did not itself spell out.
+    pub fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
     /// The deterministic reading of a shell command.
     pub fn of_command(command: &str, env: &Surroundings) -> Baseline {
         Self::of_command_with(command, env, &[])

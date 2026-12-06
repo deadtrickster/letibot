@@ -1558,6 +1558,11 @@ pub struct AdjudicatedGate {
     /// Where the authorisation trail comes from. See
     /// [`crate::authorise::AuthorisationTrail`] for what must install it.
     trail_source: Option<Box<TrailSource>>,
+    /// Where the sentence this session opened with comes from — its brief. Installed by the
+    /// harness, which is the only layer that knows which utterance that was, and `None` by
+    /// default: a gate nobody wired has no brief and admits nothing on this ground. Read by
+    /// [`crate::briefed`] for one purpose, the paths it names; see the rung at *4c*.
+    brief: Option<std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>>,
     /// Where denials go so the operator sees them when they happen.
     denials: Option<Box<dyn crate::authorise::DenialSink>>,
     /// The consecutive-denial circuit breaker.
@@ -1777,6 +1782,7 @@ impl AdjudicatedGate {
             seq: 0,
             surroundings: crate::intent::Surroundings::default(),
             trail_source: None,
+            brief: None,
             denials: None,
             breaker: crate::authorise::Breaker::default(),
             shown: None,
@@ -2258,6 +2264,18 @@ impl AdjudicatedGate {
         f: impl Fn(&GateCall<'_>) -> crate::authorise::AuthorisationTrail + Send + Sync + 'static,
     ) -> Self {
         self.trail_source = Some(Box::new(f));
+        self
+    }
+
+    /// Where the sentence this session opened with comes from. Installed by the harness, which is
+    /// the layer that saw it arrive, and `None` by default: a gate nobody wired admits nothing on
+    /// this ground. A closure rather than a value because a resumed session learns its brief
+    /// after the gate is built, when the trail is seeded from the log.
+    pub fn with_brief_source(
+        mut self,
+        f: impl Fn() -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.brief = Some(std::sync::Arc::new(f));
         self
     }
 
@@ -4502,6 +4520,54 @@ impl Gate for AdjudicatedGate {
             let d = AdjudicationDecision::selected(&req, "allow_once", "gate:owned", &basis);
             self.owned = Some(landed.label());
             self.breaker.admitted(&direction);
+            self.record(req, d, "admit", direction.key());
+            return GateDecision::Admit;
+        }
+
+        // 4c. Automode, and the delete is of a path the session's own brief named. R430: the guard
+        //     refused `rm -rf /build/target-pkg-localreds` with *nothing in the trail asks for
+        //     this*, although the sentence that opened the session asked for that directory by
+        //     name. The trail an adjudicator is shown is the last few utterances (R399's other
+        //     half: `TRAIL_UTTERANCES` of `TRAIL_SCAN`), so a turn-1 brief has left it long before
+        //     the delete that follows it — and the brief arrives as a peer prompt besides, which
+        //     the oracle's own rule cannot cite as an operator's word. So the brief is matched
+        //     here, by the one thing it can be matched for without anybody interpreting it: the
+        //     path. [`crate::briefed`] is exact to the character — a delete of the brief's path,
+        //     never of its parent, its child or a path it never spelled out absolute — and it
+        //     speaks only for the one always-ask entry it is the exception to, so a call raised by
+        //     any other entry, by a plugin floor's raise, or as `Blocked` is untouched by this
+        //     rung. The operator's No to this very call still holds, as it does above.
+        let briefed = if self.mode.decider == crate::mode::Decider::Model
+            && self.refusal_for(&req).is_none()
+        {
+            self.brief
+                .as_ref()
+                .and_then(|f| f())
+                .and_then(|brief| crate::briefed::admits(&baseline, &brief))
+        } else {
+            None
+        };
+        if let Some(basis) = briefed {
+            let d = AdjudicationDecision::selected(&req, "allow_once", "gate:brief", &basis);
+            self.breaker.admitted(&direction);
+            // Told, not only recorded, as at the boundary rung: an out-of-project delete that
+            // asked nobody is the thing a person most needs to see happening while it happens,
+            // and the audit row alone does not scroll where they are looking.
+            if let Some(sink) = &self.admissions {
+                sink.admitted(&AdmissionNotice {
+                    request_id: req.id.clone(),
+                    turn_id: req.turn_id.clone(),
+                    tool: req.tool.clone(),
+                    summary: req.summary.clone(),
+                    basis: d.basis.clone(),
+                    mode: self.mode.name.to_string(),
+                    boundary: self
+                        .boundary
+                        .as_ref()
+                        .map(|b| b.mechanism.clone())
+                        .unwrap_or_else(|| "no measured boundary".into()),
+                });
+            }
             self.record(req, d, "admit", direction.key());
             return GateDecision::Admit;
         }

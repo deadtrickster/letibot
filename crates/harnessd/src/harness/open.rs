@@ -3597,6 +3597,17 @@ impl Harness {
                     // Without this the trail is `NotCollected`, which is not the same fact as an
                     // empty trail.
                     .with_trail_source(move |_call: &GateCall<'_>| trail_for_gate.trail())
+                    // The sentence this session opened with, unclipped. R430: `rm -rf` of a path
+                    // the brief named by name was refused with *nothing in the trail asks for
+                    // this* — the trail a model is shown is the last few utterances, and the brief
+                    // left it (and arrived as a peer's line besides, which the oracle's rule cannot
+                    // cite). So the gate is given the brief and matches the PATH, exactly, at its
+                    // 4c; see `letibot_tools::briefed`. Nothing else about a call is read out of
+                    // this sentence, and a gate nobody wires admits nothing on this ground.
+                    .with_brief_source({
+                        let t = trail.clone();
+                        move || t.brief()
+                    })
                     // Where the tools actually run: a card tells the truth about the boundary, and
                     // a host with none asks about the project's own code. Read off the backend
                     // above, never probed here - the gate takes the fact it is handed.

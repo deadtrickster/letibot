@@ -448,6 +448,18 @@ impl Harness {
             });
         }
         self.trail.say(speaker, text, Some(Instant::now()));
+        // The first of these is the session's brief, and the mirror keeps that one row outside the
+        // window it drops everything else from (R399, R430). The test is on the ROW, not on the
+        // trail's speaker: a peer's brief is recorded as context and its row still names its
+        // sender, while every row the harness composes — a queued batch, a board notice, an MCP
+        // turn-start line, a skill body — is an Agent row. A composed line naming a path must not
+        // become authority for deleting it. See [`TrailMirror::set_brief`].
+        if matches!(
+            row,
+            letibot_transcript::Speaker::Operator | letibot_transcript::Speaker::Peer { .. }
+        ) {
+            self.trail.set_brief(speaker, text, Some(Instant::now()));
+        }
         items.push(TranscriptItem::User {
             speaker: row,
             // The words first and whole, the chips after - a head retires its `queued`

@@ -185,6 +185,129 @@ fn an_injected_notice_is_never_read_back_as_the_operator() {
     );
 }
 
+/// R430, the trail half. What an adjudicator is shown is the last `TRAIL_UTTERANCES` utterances, so
+/// the sentence that opened a session is gone by the turn that finally does what it asked — which is
+/// how `rm -rf` of a path named in that sentence came to be refused with *nothing in the trail asks
+/// for this*. The mirror keeps that one row: shown once, at the end of the list, inside the cap
+/// rather than added to it (the window gives up one of its own).
+#[test]
+fn the_brief_is_still_in_the_trail_after_every_utterance_the_window_keeps() {
+    let m = TrailMirror::default();
+    m.begin_turn();
+    m.set_brief(
+        Speaker::Operator,
+        "delete /build/target-pkg-r430 once the tests pass",
+        None,
+    );
+    for i in 0..(TRAIL_UTTERANCES * 2) {
+        m.say(Speaker::Agent, &format!("round {i}"), None);
+        m.begin_turn();
+    }
+
+    let t = m.trail();
+    let named: Vec<_> = t
+        .utterances
+        .iter()
+        .filter(|u| u.text.contains("/build/target-pkg-r430"))
+        .collect();
+    assert_eq!(named.len(), 1, "the brief is carried exactly once");
+    assert_eq!(named[0].speaker, Speaker::Operator);
+    assert_eq!(
+        t.utterances.len(),
+        TRAIL_UTTERANCES,
+        "the brief is shown within the cap, not added to it"
+    );
+    // Newest first, so the sentence said before all the rest is the last one out.
+    assert_eq!(
+        t.utterances.last().map(|u| u.text.as_str()),
+        Some("delete /build/target-pkg-r430 once the tests pass")
+    );
+    assert!(
+        named[0].turns_ago as usize > TRAIL_UTTERANCES,
+        "and it says how far back it is: {:?}",
+        named[0].turns_ago
+    );
+    // The gate's path match reads the whole sentence, not the shown clip.
+    assert!(m.brief().unwrap().contains("/build/target-pkg-r430"));
+}
+
+/// Shown is not citable. A brief spoken by a peer — how an automode head's brief arrives — is
+/// context, not an operator's word, which is exactly why the gate matches the PATH itself instead of
+/// asking a model to cite a sentence it may not attribute to the person.
+#[test]
+fn a_peers_brief_is_context_in_the_trail_and_never_an_operators_word() {
+    let m = TrailMirror::default();
+    m.begin_turn();
+    m.set_brief(
+        Speaker::Agent,
+        "[from launcher] rm -rf /build/target-pkg-r430",
+        None,
+    );
+    for i in 0..(TRAIL_UTTERANCES + 2) {
+        m.say(Speaker::Agent, &format!("round {i}"), None);
+    }
+    let t = m.trail();
+    assert!(
+        t.utterances
+            .iter()
+            .any(|u| u.text.contains("/build/target-pkg-r430")),
+        "the brief is still readable"
+    );
+    assert!(
+        t.operator_words().is_empty(),
+        "a peer's sentence cites nothing"
+    );
+    match t.provenance {
+        TrailProvenance::Scanned {
+            operator_messages, ..
+        } => assert_eq!(operator_messages, 0, "and it is not counted as one"),
+        TrailProvenance::NotCollected { .. } => panic!("something looked"),
+    }
+}
+
+/// While the brief is still inside the window it is one row and not two: the same sentence quoted
+/// twice is the same citation counted twice. The slot holds the whole text and the window holds the
+/// clip, so the two are compared as shown rather than as stored.
+#[test]
+fn a_brief_still_inside_the_window_is_not_shown_twice() {
+    let m = TrailMirror::default();
+    m.begin_turn();
+    m.set_brief(Speaker::Operator, "delete /build/x when done", None);
+    // The door both says the words and keeps them, in the same turn.
+    m.say(Speaker::Operator, "delete /build/x when done", None);
+    let t = m.trail();
+    assert_eq!(
+        t.utterances
+            .iter()
+            .filter(|u| u.text == "delete /build/x when done")
+            .count(),
+        1,
+        "{:?}",
+        t.utterances.iter().map(|u| &u.text).collect::<Vec<_>>()
+    );
+    assert_eq!(t.utterances.len(), 1);
+}
+
+/// A brief longer than the clip is shown clipped, like every other utterance, and matched whole: a
+/// path past the six-hundredth character is still a path the brief named.
+#[test]
+fn a_long_brief_is_shown_clipped_and_matched_whole() {
+    let m = TrailMirror::default();
+    m.begin_turn();
+    let mut brief = String::from("clean up: ");
+    brief.push_str(&"x".repeat(UTTERANCE_CHARS));
+    brief.push_str(" /build/target-pkg-r430");
+    m.set_brief(Speaker::Operator, &brief, None);
+    for i in 0..(TRAIL_UTTERANCES + 1) {
+        m.say(Speaker::Agent, &format!("round {i}"), None);
+    }
+    let t = m.trail();
+    let shown = t.utterances.last().expect("the brief is the oldest row");
+    assert_eq!(shown.text.chars().count(), UTTERANCE_CHARS);
+    assert!(shown.clipped, "and the row says so");
+    assert!(m.brief().unwrap().ends_with("/build/target-pkg-r430"));
+}
+
 /// The denominator is what was LOOKED AT, and it is not derived from what came back: an adjudicator told the operator
 /// said nothing when nobody looked would deny the thing that was asked for. `0 of 41` is a measurement and `0` is not.
 #[test]
