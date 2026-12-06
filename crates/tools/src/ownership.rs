@@ -448,6 +448,10 @@ pub fn bound_within(reading: &Baseline, owned: &Owned, workspace: &Path) -> Resu
             // The command inside is a stage of this reading, read and placed like any other, so all
             // this word adds is bytes the session's own command produced.
             Construct::CommandSubstitutionValue | Construct::ProcessSubstitutionPath => {}
+            // `$((l+10))`: the shell computes it from numbers and names in this same line, and what
+            // comes out is an integer, not a place. A `$( )` nested inside is reported as a stage of
+            // its own and judged there, which is where such a word gets outside.
+            Construct::ArithmeticExpansion => {}
             Construct::ParameterExpansion { name } => {
                 if !bound.contains(name.as_str()) {
                     return Err(format!(
@@ -456,7 +460,7 @@ pub fn bound_within(reading: &Baseline, owned: &Owned, workspace: &Path) -> Resu
                     ));
                 }
             }
-            // A brace expansion, a heredoc the shell expands, arithmetic, `$'...'`, a compound in an
+            // A brace expansion, a heredoc the shell expands, `$'...'`, a compound in an
             // argument, a parse error: nothing in this reading says what the word becomes.
             other => {
                 return Err(format!(
@@ -627,6 +631,25 @@ fn unknown_is_data(stage: &Stage, owned: &Owned, workspace: &Path) -> bool {
         // Nobody can name the program, so nothing here says what the word becomes.
         return false;
     };
+    // R426: `cd` moves the session and opens nothing, so its word is not a destination and not code.
+    // Where it lands is judged by the substitution's own operands, which layer A places like any
+    // other stage - `cd "$(cat /home/dead/dir)"` still asks, on the `cat`, not on the `cd`.
+    if matches!(prog, "cd" | "pushd") {
+        return true;
+    }
+    // `sed` with an unreadable word: only where nothing here can rewrite a file. `-i` and `--in-place`
+    // are the write, and `-f` reads a script from a file the word does not name.
+    if prog == "sed"
+        && !stage.argv.iter().any(|w| {
+            w.literal().is_some_and(|t| {
+                t == "--in-place"
+                    || t == "--file"
+                    || (t.starts_with('-') && !t.starts_with("--") && t.contains('i'))
+            })
+        })
+    {
+        return true;
+    }
     if crate::intent::runs_its_arguments(prog) || RUNS_CODE.contains(&prog) {
         let mut script: Option<&str> = None;
         for w in &stage.argv {

@@ -211,3 +211,62 @@ fn another_mode_is_unchanged() {
         assert!(!automode(command).unwrap().is_empty(), "{command}");
     }
 }
+
+/// R426: a package that prefixes every call with `cd "$(git rev-parse --show-toplevel)" &&` is
+/// working in its own worktree, and the prefix is not a widening. `2>&1` and a pipe into a read-only
+/// filter are not either, before or after it - the row's second half, measured as already true and
+/// pinned here so the fix below cannot quietly break it.
+#[test]
+fn a_cd_into_the_sessions_own_worktree_does_not_widen_the_call() {
+    for command in [
+        "cd \"$(git rev-parse --show-toplevel)\" && wc -l crates/tools/src/lib.rs",
+        "cd \"$(git rev-parse --show-toplevel)\" && grep -n fn crates/tools/src/lib.rs | head -3",
+        "cd \"$(git rev-parse --show-toplevel)\" && sh scripts/check-test-attrs.sh 2>&1 | tail -5",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "in_scope_unresolved", "{command}");
+    }
+    // The same three the operator's session ran, unprefixed: the redirect and the pipe answer the
+    // same as the bare call.
+    for command in [
+        "wc -l crates/tools/src/lib.rs",
+        "sh scripts/check-test-attrs.sh 2>&1",
+        "sh scripts/check-test-attrs.sh | tail -5",
+        "sh scripts/check-test-attrs.sh 2>&1 | head -20",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "worktree", "{command}");
+    }
+    // Where the `cd` goes is still judged, on the substitution's own operands: one that reads the
+    // operator's home asks whatever the rest of the line is.
+    assert!(automode("cd \"$(cat /home/dead/dir)\" && wc -l crates/tools/src/lib.rs").is_err());
+}
+
+/// The other shape from the same session: a `for` over line numbers whose body takes a range out of
+/// shell arithmetic. `$((l+10))` is the shell computing from numbers in this line, and the program
+/// taking it only prints - `sed -i` is the write, and keeps the widening.
+#[test]
+fn a_range_computed_in_the_command_is_the_sessions() {
+    for command in [
+        "for l in 6272 6330 6467; do sed -n \"${l},$((l+10))p\" crates/harnessd/src/harness/turns.rs; done",
+        "for l in 6272; do sed -n \"$((l+10))p\" crates/harnessd/src/harness/turns.rs; done",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "in_scope_unresolved", "{command}");
+    }
+    // The same word into a `sed` that rewrites the file named.
+    for command in [
+        "while read -r t; do sed -i \"s/x/y/\" \"$t\"; done < /tmp/a.txt",
+        "while read -r t; do sed --in-place \"s/x/y/\" \"$t\"; done < /tmp/a.txt",
+        // And the file the range names is still placed: the operator's home is not the session's.
+        "for l in 1 2; do sed -n \"${l},$((l+10))p\" /home/dead/notes.md; done",
+        // A command substitution nested inside the arithmetic is a stage of its own, and it is what
+        // asks: the word widens on nothing, the read of the host does.
+        "echo $(( $(cat /home/dead/n) ))",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command} is not the session's own work"
+        );
+    }
+}

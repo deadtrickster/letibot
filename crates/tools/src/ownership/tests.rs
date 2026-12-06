@@ -330,6 +330,12 @@ fn a_value_the_command_makes_for_itself_is_bounded() {
         "while read -r t; do cargo test -p x -- \"$t\"; done < /tmp/tests.txt",
         "while read -r t; do out=$(cargo test -p x -- \"$t\"); echo \"$out\"; done < /tmp/tests.txt",
         "sh scripts/check-test-attrs.sh $(git diff --name-only origin/main)",
+        // R426: the shell's own arithmetic, which is a number computed from this line, and a `cd`
+        // into the session's own worktree, which is neither a destination nor code. What an
+        // arithmetic word READS is judged where it lands, by `admits`, and not here.
+        "echo $((1 + 1))",
+        "for l in 1 2; do sed -n \"${l},$((l+10))p\" crates/tools/src/lib.rs; done",
+        "cd \"$(git rev-parse --show-toplevel)\" && wc -l crates/tools/src/lib.rs",
     ] {
         let r = request(command);
         let b = r.reading.as_ref().expect("a reading travels");
@@ -358,7 +364,6 @@ fn a_value_that_could_aim_anywhere_is_not_bounded() {
         // grammar resolves `{a,b}.txt` into two literals, so it is not an unknown word at all;
         // split by a space it is, and nothing in the line says what it becomes.)
         "echo {a b,c}",
-        "echo $((1 + 1))",
     ] {
         let r = request(command);
         let b = r.reading.as_ref().expect("a reading travels");
