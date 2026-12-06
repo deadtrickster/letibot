@@ -64,6 +64,43 @@ fn a_delete_of_the_path_the_brief_named_is_admitted_without_asking_anybody() {
     );
 }
 
+/// The spellings briefs actually use. The one that filed this rule named its build directory as
+/// `CARGO_TARGET_DIR=/build/target-pkg-r430` — a token that does not start with `/` — and closed the
+/// instruction with a full stop. Both are the same path, so the delete of it is the delete the
+/// brief asked for.
+#[test]
+fn a_path_a_brief_assigned_to_a_variable_is_the_path_the_brief_named() {
+    let brief = "Build with CARGO_TARGET_DIR=/build/target-pkg-r430. \
+                 Delete /build/target-pkg-r430 when done.";
+    let (mut g, asks) = gate(crate::mode::Mode::AUTO, Some(brief));
+    let args = json!({"command": "rm -rf /build/target-pkg-r430"});
+    assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
+    assert_eq!(asks.load(Ordering::Relaxed), 0, "nobody was asked");
+    assert_eq!(g.log[0].decision.by, "gate:brief");
+}
+
+/// An assignment is read on its own, and only as a name-and-a-path: a relative value names nothing
+/// absolute, and so admits nothing.
+#[test]
+fn an_assignment_is_read_on_its_own_and_a_relative_value_names_no_path() {
+    let (mut g, asks) = gate(
+        crate::mode::Mode::AUTO,
+        Some("CARGO_TARGET_DIR=/build/target-pkg-r430"),
+    );
+    let args = json!({"command": "rm -rf /build/target-pkg-r430"});
+    assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
+    assert_eq!(asks.load(Ordering::Relaxed), 0, "nobody was asked");
+
+    let (mut bare, asks2) = gate(crate::mode::Mode::AUTO, Some("DIR=build/target-pkg-r430"));
+    let args = json!({"command": "rm -rf /build/target-pkg-r430"});
+    assert_eq!(bare.admit(&bash(&args)), GateDecision::Admit);
+    assert_eq!(
+        asks2.load(Ordering::Relaxed),
+        1,
+        "a relative value named no path, so the card is raised"
+    );
+}
+
 /// The parent of the brief's path is not the brief's path. A prefix match would turn "clean the
 /// build directory" into "clean `/build`", which is the whole reason this rule is an equality.
 #[test]

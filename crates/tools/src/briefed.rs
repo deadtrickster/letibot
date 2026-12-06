@@ -14,6 +14,9 @@
 //!
 //! * only a path the brief spells out absolute, and to at least two components below the root,
 //!   counts. `rm -rf /` and `rm -rf /build` are never admitted from a brief;
+//! * how the sentence spells it does not decide: a full stop after it, a backtick or parenthesis
+//!   around it, or a `CARGO_TARGET_DIR=` in front of it are all that path. What decides is whether
+//!   the sentence *chose* a directory — a `$`, a `*` or a relative value means it did not;
 //! * every destroy and write this call makes has to land on one of those paths, exactly. A delete
 //!   of the *parent* of a brief-named directory asks: the brief said that directory, not the one
 //!   above it, and a prefix match would turn "clean the build dir" into "clean `/build`";
@@ -35,35 +38,85 @@ pub const RULE: &str = "destruction_outside_the_project";
 
 /// Every absolute path the prose names, in the order it names them, without repeats.
 ///
-/// Punctuation a sentence puts around a path is trimmed, and a token that is not a path — a glob,
-/// a variable, a redirect, anything with a shell metacharacter in it — is not one: a brief that
-/// says `rm -rf /build/target-*` names a *pattern*, and a pattern is not the operator choosing a
-/// directory.
+/// Punctuation a sentence puts around a path is trimmed, a `KEY=` is read as the pointer it is, and
+/// a token that is not a path — a glob, a variable, a redirect, anything with a shell
+/// metacharacter in it — is not one: a brief that says `rm -rf /build/target-*` names a *pattern*,
+/// and a pattern is not the operator choosing a directory.
 pub fn paths_named(prose: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     for token in prose.split_whitespace() {
-        let t = token
-            .trim_matches(['`', '"', '\'', '(', '[', '{', '<'])
-            .trim_end_matches([
-                '`', '"', '\'', ')', ']', '}', '>', ',', '.', ';', ':', '!', '?',
-            ]);
-        if t.len() < 2 || !t.starts_with('/') {
-            continue;
-        }
-        if t.contains(['*', '?', '$', '{', '}', '|', '&', '<', '>', '\\', '~']) {
-            continue;
-        }
-        let Some(p) = clean(t) else { continue };
-        // One component off the root (`/build`, `/home`) is a whole tree the sentence did not
-        // choose by name, and the root has none. A path a person meant is named to at least two.
-        if components(&p) < 2 {
-            continue;
-        }
-        if !out.contains(&p) {
-            out.push(p);
+        for t in spellings(token) {
+            if t.len() < 2 || !t.starts_with('/') {
+                continue;
+            }
+            if t.contains(['*', '?', '$', '{', '}', '|', '&', '<', '>', '\\', '~']) {
+                continue;
+            }
+            let Some(p) = clean(t) else { continue };
+            // One component off the root (`/build`, `/home`) is a whole tree the sentence did not
+            // choose by name, and the root has none. A path a person meant is named to at least two.
+            if components(&p) < 2 {
+                continue;
+            }
+            if !out.contains(&p) {
+                out.push(p);
+            }
         }
     }
     out
+}
+
+/// A token as the sentences of a brief spell a path, however it is spelled: the token with the
+/// punctuation around it taken off, and — when the token is an assignment — the value it assigns.
+///
+/// Both halves are about the *same* path being written differently. A brief ends a sentence with a
+/// path and a full stop, wraps it in a backtick, or sets it in a variable to hand it to a command
+/// (`CARGO_TARGET_DIR=/build/target-pkg-x`, `--target-dir=/build/target-pkg-x`); in every one of
+/// those the path is the path, and a rule that read only the bare token would refuse the delete it
+/// was written for. What is *not* taken off is anything that changes what is being named: a
+/// variable's `$` and a pattern's `*` stay disqualifying, because they mean the sentence has not
+/// chosen a directory.
+fn spellings(token: &str) -> Vec<&str> {
+    let t = trimmed(token);
+    match t.split_once('=') {
+        // The value is trimmed too: a brief that ends the sentence on the assignment has put the
+        // full stop after the path, inside the value it assigned.
+        Some((key, value)) if is_key(key) => {
+            let v = trimmed(value);
+            if v.starts_with('/') {
+                vec![t, v]
+            } else {
+                vec![t]
+            }
+        }
+        _ => vec![t],
+    }
+}
+
+/// The punctuation a sentence puts around a token, off. Both ends, because a path in backticks or
+/// in parentheses is written the same way at the front as at the back.
+fn trimmed(token: &str) -> &str {
+    token
+        .trim_matches(['`', '"', '\'', '(', '[', '{', '<'])
+        .trim_end_matches([
+            '`', '"', '\'', ')', ']', '}', '>', ',', '.', ';', ':', '!', '?',
+        ])
+}
+
+/// A name before an `=`: an environment variable, or a long flag. `a/b=`, `1=` and `-=x` are not
+/// names, so a token of that shape is left whole — which means it does not start with `/`, and is
+/// not a path this file reads.
+fn is_key(key: &str) -> bool {
+    let name = key.strip_prefix("--").unwrap_or(key);
+    let mut c = name.chars();
+    let Some(first) = c.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphabetic() && first != '_' {
+        return false;
+    }
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
 }
 
 /// Why this call is exactly the delete the brief asked for, or `None` when it is not — in which
@@ -227,6 +280,78 @@ mod tests {
             vec![
                 PathBuf::from("/build/target-pkg-localreds"),
                 PathBuf::from("/tmp/x"),
+            ]
+        );
+    }
+
+    /// The punctuation a sentence puts *around* a path is the sentence's, not the path's: a brief
+    /// that ends on the path, wraps it in a backtick, or puts it in a parenthesis names exactly the
+    /// same directory as the bare token.
+    #[test]
+    fn a_path_at_the_end_of_a_sentence_in_quotes_or_in_parentheses_is_the_same_path() {
+        for brief in [
+            "Delete /build/target-pkg-r430.",
+            "Delete /build/target-pkg-r430, then commit.",
+            "Delete /build/target-pkg-r430; nothing else.",
+            "Delete (/build/target-pkg-r430) when done.",
+            "Delete `/build/target-pkg-r430` when done.",
+            "Delete \"/build/target-pkg-r430\" when done.",
+            "rm -rf /build/target-pkg-r430 (the build cache).",
+        ] {
+            assert_eq!(
+                paths_named(brief),
+                vec![PathBuf::from("/build/target-pkg-r430")],
+                "{brief}"
+            );
+        }
+    }
+
+    /// `KEY=/abs/path` is how a brief hands a path to the command it is talking about, and the path
+    /// is the same path. The value is read; the key is not part of it.
+    #[test]
+    fn an_assignment_names_the_value_it_assigns() {
+        assert_eq!(
+            paths_named("CARGO_TARGET_DIR=/build/target-pkg-r430 cargo test"),
+            vec![PathBuf::from("/build/target-pkg-r430")]
+        );
+        assert_eq!(
+            paths_named("--target-dir=/build/target-pkg-r430"),
+            vec![PathBuf::from("/build/target-pkg-r430")]
+        );
+        // Punctuation still comes off the value, and the assignment is deduped against a bare
+        // mention of the same path in the same sentence.
+        assert_eq!(
+            paths_named("TARGET=/build/target-pkg-r430, delete /build/target-pkg-r430."),
+            vec![PathBuf::from("/build/target-pkg-r430")]
+        );
+    }
+
+    /// What is not an assignment of a path. `a/b=` and `1=` are not names, `$DIR=` is a variable
+    /// rather than a spelling, and a relative value names nothing this file may match.
+    #[test]
+    fn a_token_that_is_not_a_name_and_a_path_is_left_whole() {
+        assert!(paths_named("a/b=/build/target-pkg-r430").is_empty());
+        assert!(paths_named("1=/build/target-pkg-r430").is_empty());
+        assert!(paths_named("-=/build/target-pkg-r430").is_empty());
+        assert!(paths_named("$DIR=/build/target-pkg-r430").is_empty());
+        assert!(paths_named("DIR=build/target-pkg-r430").is_empty());
+        assert!(paths_named("DIR==/build/../build/x").is_empty());
+    }
+
+    /// The brief that asked for this fix, as it was sent. It names the path twice — once as a
+    /// sentence and once as the value of the variable the build was run with — and both spellings
+    /// are the one path.
+    #[test]
+    fn the_brief_that_asked_for_this_fix_names_the_path_it_asks_to_delete() {
+        let brief = "Fix TODO.md R430: `rm -rf /build/target-pkg-localreds` was refused although \
+                     the session's brief named that path. Build with \
+                     CARGO_TARGET_DIR=/build/target-pkg-r430. Delete \
+                     /build/target-pkg-r430 when done.";
+        assert_eq!(
+            paths_named(brief),
+            vec![
+                PathBuf::from("/build/target-pkg-localreds"),
+                PathBuf::from("/build/target-pkg-r430"),
             ]
         );
     }
