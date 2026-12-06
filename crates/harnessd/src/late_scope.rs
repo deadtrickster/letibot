@@ -47,31 +47,42 @@ pub fn spawn(registry: Arc<Registry>) {
     };
     let _ = std::thread::Builder::new()
         .name("late-scope".into())
-        .spawn(move || watch(&registry, &path, Duration::from_secs(1)));
+        .spawn(move || {
+            // The LATCH belongs to this path and not to `watch`. It is one answer for the whole
+            // process, kept so that every session's next wake says what systemd said
+            // (`Harness::wake` asks [`answer`]). Latched inside `watch`, a unit test that drives
+            // `watch` authored that sentence for every other session in the binary - and a wake
+            // that finds a notice it did not earn opens a real turn to say it.
+            if let Some(said) = watch(&registry, &path, Duration::from_secs(1)) {
+                let _ = ANSWER.set(said);
+            }
+        });
 }
 
-fn watch(registry: &Registry, path: &Path, every: Duration) {
+/// Read the probe's answer when it arrives, tell every live session what systemd said, and hand
+/// the sentence back to whoever owns the latch.
+fn watch(registry: &Registry, path: &Path, every: Duration) -> Option<String> {
     loop {
         if let Ok(text) = std::fs::read_to_string(path) {
-            if let Some(s) = sentence(&text) {
+            let said = sentence(&text);
+            if let Some(s) = said.as_ref() {
                 tell(registry, s);
             }
             // The probe's directory is the launcher's; its answer has been read.
             if let Some(dir) = path.parent() {
                 let _ = std::fs::remove_dir_all(dir);
             }
-            return;
+            return said;
         }
         std::thread::sleep(every);
     }
 }
 
-fn tell(registry: &Registry, said: String) {
+fn tell(registry: &Registry, said: &str) {
     eprintln!("harnessd: {said}");
-    let _ = ANSWER.set(said.clone());
     for id in registry.ids() {
         if let Some(hub) = registry.get(&id) {
-            hub.warn(CODE, said.clone());
+            hub.warn(CODE, said.to_string());
         }
         registry.bell().ring_wake(&id);
     }
@@ -95,10 +106,13 @@ mod tests {
 
     #[test]
     fn a_late_answer_is_warned_on_every_live_session() {
-        let dir = letibot_sessionlog::testing::scratch_root()
-            .join(format!("late-scope-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        // `testing::scratch` rather than `late-scope-<pid>`: the pid repeats from run to run (each
+        // test binary is in a pid namespace of its own) and `/tmp` is shared, and `watch` removes
+        // this directory once it has read the probe - so two runs on one name read and clear each
+        // other's probe file.
+        let dir = letibot_sessionlog::testing::scratch("late-scope");
         let path = dir.join("answer");
+        std::fs::create_dir_all(&dir).unwrap();
         let registry = Registry::new();
         let wiring = letibot_sessionlog::registry::SessionWiring {
             model: "m".into(),
@@ -112,12 +126,23 @@ mod tests {
         let t = std::thread::spawn(move || watch(&r, &p, Duration::from_millis(20)));
         std::thread::sleep(Duration::from_millis(100));
         std::fs::write(&path, "0\t3\t\n").unwrap();
-        t.join().unwrap();
+        let said = t.join().unwrap();
         let warned = hub.retained().iter().any(|e| {
             matches!(&e.event, letibot_sessionlog::SessionEvent::Warning { code, .. } if code == CODE)
         });
         assert!(warned, "the live session got the warning");
-        assert!(answer().is_some_and(|a| a.contains("accepted")));
+        assert!(
+            said.as_deref().is_some_and(|s| s.contains("accepted")),
+            "{said:?}"
+        );
+        // The rake, and the reason the latch moved out of `watch`: this test runs in the same
+        // binary as every harness test that wakes, and a latched answer reads as news to each of
+        // them. On a box with no model seated that turn goes to a dead endpoint and is waited out
+        // on the production ladder, which is how one test's probe made another test run forever.
+        assert!(
+            answer().is_none(),
+            "a driven probe does not latch the answer"
+        );
         assert!(!dir.exists(), "the probe's directory is removed once read");
     }
 }
