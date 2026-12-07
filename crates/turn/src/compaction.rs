@@ -826,10 +826,6 @@ fn empty_length_notice(_reason: EmptyReason) -> &'static str {
     "Your reply was all reasoning and nothing was kept. Write the summary now."
 }
 
-/// What is appended when the summary turn answered with tool calls and no text.
-const EMPTY_WITH_CALLS_NOTICE: &str =
-    "A summary turn calls no tools. Write the summary now, as text.";
-
 /// What a compaction turn leaves behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactionOutcome {
@@ -1092,15 +1088,20 @@ fn compact_turn(
                 match run {
                     Ok(ok) => {
                         let record = harvest(&ok.items);
-                        if record.summary.trim().is_empty() && !empty_asked {
+                        // Tool calls are the caller's refusal, with its own witness: only a reply
+                        // that was thinking alone is asked again.
+                        if record.summary.trim().is_empty()
+                            && record.tool_calls == 0
+                            && !empty_asked
+                        {
                             empty_asked = true;
                             undo_failed_fold(session, from);
-                            let notice = if record.tool_calls > 0 {
-                                EMPTY_WITH_CALLS_NOTICE
-                            } else {
-                                empty_length_notice(EmptyReason::ReasoningOnly)
-                            };
-                            append_salvage_notice(session, engine, sink, notice)?;
+                            append_salvage_notice(
+                                session,
+                                engine,
+                                sink,
+                                empty_length_notice(EmptyReason::ReasoningOnly),
+                            )?;
                             continue;
                         }
                         let fidelity = match (ask, facts.as_ref()) {
