@@ -95,11 +95,14 @@ fn stage_runs_project_code(stage: &letibot_code::shell::Stage) -> Option<Found> 
     None
 }
 
-/// The script a session grant could be pinned to: ONE interpreter stage, handed ONE script file
-/// whose bytes the gate actually read. `None` for `bash -c` and every other argument runner, for a
-/// compound line, for a word nobody could read, and for a script the gate could not read - each of
-/// those is a call whose contents no grant could promise anything about, and `None` is the answer
-/// that keeps asking.
+/// The script a session grant could be pinned to: the interpreter stage handed ONE script file
+/// whose bytes the gate actually read - on a line by itself, or on a compound line whose every
+/// OTHER stage only moves or reads the shell (`cd …`, `| tail`), so the script is the one stage
+/// that does anything. `None` for `bash -c` and every other argument runner, for a line where a
+/// second stage does work (`bash a.sh && rm -rf /w/build` - the grant would cover the second half,
+/// which nothing was asked about), for two script runs, for a word nobody could read, and for a
+/// script the gate could not read - each of those is a call whose contents no grant could promise
+/// anything about, and `None` is the answer that keeps asking.
 ///
 /// The pin is the whole reason a script run can be granted at all. Without it the grant would be on
 /// the PATH, and this session writes through the gate too: rewrite the script between the grant and
@@ -115,26 +118,48 @@ pub fn pinned_script(
         return None;
     }
     let n = baseline.command.as_ref()?;
-    // One stage. `bash a.sh && rm -rf /` is not a script run: the second half is not the script, and
-    // a grant keyed on the first would settle the second.
-    if n.stages.len() != 1 {
-        return None;
+    // The stage that is a script run: an interpreter handed a script file, read the way
+    // `scripts_for` and the classifier read it - `timeout 900 bash a.sh` is `bash a.sh`, not
+    // `timeout`. TWO script runs are no pin's business: there is no one file the grant could be
+    // about, and refusing keeps both asking.
+    let mut script_stage: Option<(usize, String)> = None;
+    for (index, stage) in n.stages.iter().enumerate() {
+        let spelled = stage.program.literal()?;
+        let argv: Vec<String> = stage
+            .argv
+            .iter()
+            .map(|w| w.literal().map(str::to_string))
+            .collect::<Option<Vec<_>>>()?;
+        // The same unwrapping `scripts_for` and the classifier do, so the file read here is the
+        // file `script_argument` names.
+        let (program, skip) = match crate::intent::unwrap_wrapper(spelled, &stage.argv) {
+            Some((inner, at)) => (inner, at + 1),
+            None => (spelled.to_string(), 0),
+        };
+        let argv = argv.get(skip.min(argv.len())..).unwrap_or(&[]);
+        if let Some(path) = crate::intent::script_argument(&program, argv) {
+            if script_stage.is_some() {
+                return None;
+            }
+            script_stage = Some((index, path));
+        }
     }
-    let stage = &n.stages[0];
-    let spelled = stage.program.literal()?;
-    let argv: Vec<String> = stage
-        .argv
-        .iter()
-        .map(|w| w.literal().map(str::to_string))
-        .collect::<Option<Vec<_>>>()?;
-    // The same unwrapping `scripts_for` and the classifier do, so the file read here is the file
-    // `script_argument` names: `timeout 900 bash a.sh` reads a.sh, not `timeout`.
-    let (program, skip) = match crate::intent::unwrap_wrapper(spelled, &stage.argv) {
-        Some((inner, at)) => (inner, at + 1),
-        None => (spelled.to_string(), 0),
-    };
-    let argv = argv.get(skip.min(argv.len())..).unwrap_or(&[]);
-    let path = crate::intent::script_argument(&program, argv)?;
+    let (index, path) = script_stage?;
+    // Every other stage must MOVE or READ, not do: a `cd` places the run and a `tail` rewrites a
+    // stream, and neither is work a grant could be taken over instead of the script. Anything
+    // else doing anything - `&& rm -rf /w/build`, a second build - is a second act the pin was
+    // never asked about, and the line keeps asking.
+    for (i, stage) in n.stages.iter().enumerate() {
+        if i == index {
+            continue;
+        }
+        let name = stage.program_name()?;
+        if !crate::permission::sets_shell_state(name)
+            && !crate::grant::READ_ONLY_HELPER.contains(&name)
+        {
+            return None;
+        }
+    }
     // The grant's own key, so the pin and the coverage entry can never disagree about the name.
     let named = baseline.grant_program.clone()?;
     // The bytes, as read. A `None` digest is a script the gate never got to hash - missing, a
@@ -511,6 +536,52 @@ mod tests {
             pinned_script(&unread, &[]),
             None,
             "an unread script was pinned"
+        );
+    }
+
+    /// R436 tail, the operator's live shape: a compound line whose every OTHER stage only moves or
+    /// reads the shell carries the pin for its one script run. `cd` places the run, `| tail`
+    /// rewrites a stream, `timeout` is unwrapped into the interpreter - and the `exec` in the
+    /// script's own last line is the body's, folded in, not a stage of this line. Two script runs
+    /// are still no pin's business, and a second stage that DOES work still keeps the ask (the
+    /// test above, `&& rm -rf`).
+    #[test]
+    fn a_pin_is_made_for_the_one_script_stage_of_a_line_that_only_moves_or_reads() {
+        let one = script(
+            "scripts/clippy-gate.sh",
+            "#!/bin/sh\nset -eu\nexec cargo clippy \"$@\"\n",
+        );
+        let line = Baseline::of_command_with(
+            "cd /w && CARGO_TARGET_DIR=/w/target timeout 900 sh scripts/clippy-gate.sh -p x \
+             -- -D warnings 2>&1 | tail -30",
+            &surroundings(),
+            std::slice::from_ref(&one),
+        );
+        assert_eq!(
+            pinned_script(&line, std::slice::from_ref(&one)),
+            Some(crate::grant::ScriptPin {
+                // The grant's own key, whatever the line spelled: the pin and the coverage entry
+                // name the same programs.
+                program: line
+                    .grant_program
+                    .clone()
+                    .expect("a command has a grant key"),
+                path: "scripts/clippy-gate.sh".into(),
+                digest: "a1".into(),
+            }),
+            "the live shape was still refused the pin"
+        );
+
+        // Two script runs: there is no one file the grant could be about.
+        let two = Baseline::of_command_with(
+            "bash /w/deploy.sh && bash /w/other.sh",
+            &surroundings(),
+            std::slice::from_ref(&one),
+        );
+        assert_eq!(
+            pinned_script(&two, std::slice::from_ref(&one)),
+            None,
+            "two script runs were pinned to one"
         );
     }
 }

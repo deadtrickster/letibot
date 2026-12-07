@@ -3205,6 +3205,15 @@ pub struct Baseline {
     /// Every program the action runs, in the order the line names them and without repeats, so a
     /// grant taken over a compound line can name all of them and no other.
     pub programs: Vec<String>,
+    /// R436 tail: the keys a grant over this call may be taken on — the same unwrapping
+    /// [`Baseline::grant_program`] does, over *every* stage rather than the one named one. A
+    /// reach-neutral wrapper's stage (`timeout 900 cargo test`) contributes its inner program
+    /// (`cargo`), never the wrapper word; anything else contributes the word it ran. The offer
+    /// side and the lookup side of the session rung both ask [`crate::grant::Grant::covers`]
+    /// through these, because the word the operator approved — `cargo test`, off the card's own
+    /// program name — is the word the next call's grant is taken on, and a key list that still
+    /// carried `timeout` refused the session grant the rung had just offered.
+    pub grant_keys: Vec<String>,
     /// The weight of [`Baseline::grant_program`]'s stage, so a later stage can win only
     /// by doing more. Not read outside this module.
     grant_program_weight: Option<u8>,
@@ -3313,6 +3322,7 @@ impl Baseline {
             resolved: !n.partial && resolved.len() == n.unresolved.len(),
             grant_program: None,
             programs: Vec::new(),
+            grant_keys: Vec::new(),
             grant_program_weight: None,
             intents: BTreeSet::new(),
             regions: BTreeSet::new(),
@@ -3735,6 +3745,7 @@ impl Baseline {
             // command produces.
             grant_program: None,
             programs: Vec::new(),
+            grant_keys: Vec::new(),
             grant_program_weight: None,
             // Not a shell command, so there is no grammar to have resolved or not: the
             // paths came from the caller as literals. `true` is the honest answer:
@@ -3963,6 +3974,15 @@ impl Baseline {
             Some(_) if REACH_NEUTRAL.contains(&program.as_str()) => effective.as_str(),
             _ => named,
         };
+        // R436 tail: the grant keys, that unwrapping carried over every stage. Same order and same
+        // dedup as `programs` above, so the offer and the lookup key a grant on what the call RAN —
+        // `cargo` for `timeout 900 cargo test` — while `programs` keeps the word the operator saw.
+        if stage.program_name().is_some()
+            && !crate::permission::sets_shell_state(&program)
+            && !self.grant_keys.iter().any(|p| p == key)
+        {
+            self.grant_keys.push(key.to_string());
+        }
         name_stage(
             &mut self.grant_program,
             &mut self.grant_program_weight,
@@ -4526,6 +4546,13 @@ impl Baseline {
         for p in &inner.programs {
             if !self.programs.iter().any(|mine| mine == p) {
                 self.programs.push(p.clone());
+            }
+        }
+        // The same merge for the grant keys: a folded body's stages are stages of this call, and
+        // their unwrapped programs are what a grant over it may be taken on.
+        for p in &inner.grant_keys {
+            if !self.grant_keys.iter().any(|mine| mine == p) {
+                self.grant_keys.push(p.clone());
             }
         }
         // Two ways a folded action can be partially unreadable: `NotRun` means the body was refused,

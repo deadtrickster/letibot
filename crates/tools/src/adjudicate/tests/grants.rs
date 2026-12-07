@@ -465,6 +465,169 @@ fn a_session_grant_over_a_script_is_pinned_to_its_bytes() {
     );
 }
 
+/// R436's tail, end to end. The first half unwrapped the single named stage, but the offer and the
+/// lookup of the session rung both keyed the grant on [`crate::intent::Baseline::programs`], which
+/// still held the wrapper word - so `timeout 900 cargo test -p x` was refused for the session rung
+/// (`runs_its_arguments` rejects `timeout`) and a session asked about the same bounded build every
+/// time. The offer, the grant and the next call all go through the unwrapped keys now.
+#[test]
+fn a_session_grant_is_offered_over_a_bounded_call_and_covers_its_next_run() {
+    // The ticket's own line: a bounded build is offered the session rung, and the rung names the
+    // build rather than the deadline. A measured boundary, because `cargo test` is a runner and a
+    // host with no boundary offers neither standing rung.
+    let mut g = AdjudicatedGate::closed()
+        .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+        .with_boundary(Some(measured_boundary()), None)
+        .with_surroundings(pinned());
+    let req = g.request_for(&bash_at(
+        &json!({"command": "timeout 900 cargo test -p x"}),
+        "s#1",
+    ));
+    let session = req
+        .options
+        .iter()
+        .find(|o| o.id == "allow_session")
+        .expect("a bounded call was still refused the session rung");
+    assert!(
+        session.label.contains("cargo"),
+        "the rung does not name the build: {:?}",
+        session.label
+    );
+
+    // And the flow the ticket describes: asked about a bounded call, the operator says yes, and the
+    // next identical call comes back unasked. No boundary here, and `cargo fmt` rather than `cargo
+    // test`, because on a host with no boundary a runner offers no standing rung at all - the ask
+    // this test is about is the one a wrapper used to cause on every call of a build.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    let call = json!({"command": "timeout 900 cargo fmt --all"});
+
+    // The operator says yes to the bounded call, and the grant is taken on the build.
+    assert!(matches!(
+        g.admit(&bash_at(&call, "s#1")),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        g.grants()
+            .first()
+            .map(|grant| grant.coverage[0].program.clone()),
+        Some("cargo".to_string()),
+        "the grant was keyed on the wrapper, not on the build"
+    );
+
+    // The same bounded build runs unasked, on the strength of that grant.
+    assert!(matches!(
+        g.admit(&bash_at(&call, "s#2")),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "the same bounded build asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+}
+
+/// R436 tail, the operator's live shape: `cd` + env assignments + `timeout` + `sh <in-project
+/// script>` piped to `tail`, refused for the session rung with a note naming `timeout` AND
+/// `exec`. Two causes, one fix path: `timeout` was the wrapper word in the key (the keys fix),
+/// and `exec` is the SCRIPT's own last line - `exec cargo clippy "$@"` - folded in with the body,
+/// so it is a program the call runs like any other and not anything to do with the `-- -D
+/// warnings` arguments, which are cargo's. The pin, now made for a compound line whose other
+/// stages only move or read, is what lets the whole line be granted.
+#[test]
+fn a_bounded_script_run_with_a_piped_tail_is_offered_and_covered() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    // The gate's own clippy gate, at the bytes that matter: the `exec` line is where `exec`
+    // comes from.
+    let script = one_script(
+        "scripts/clippy-gate.sh",
+        "#!/bin/sh\nset -eu\nexec cargo clippy \"$@\"\n",
+    );
+    let call = json!({"command": "cd /w && CARGO_TARGET_DIR=/w/target RUSTC_WRAPPER=/w/bin/sccache TMPDIR=/tmp timeout 900 sh scripts/clippy-gate.sh -p letibot-tools --all-targets -- -D warnings 2>&1 | tail -30"});
+    let pinned_call = bash_script_at(&call, "s#1", std::slice::from_ref(&script));
+
+    // The rung is on the ladder - on a host with no boundary, which is the harder half: the line
+    // runs code the agent wrote, and only the pin brings the session rung back.
+    let req = g.request_for(&pinned_call);
+    assert!(
+        req.options.iter().any(|o| o.id == "allow_session"),
+        "the live shape was still refused the session rung: {:?}",
+        req.options_note
+    );
+
+    // The operator says yes, and the grant carries the whole line - including `exec`, the body's
+    // own last word, and NOT the `timeout` wrapper word.
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#1", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    let taken = g.grants().first().expect("a grant was taken").clone();
+    assert!(
+        taken.coverage[0].program.contains("exec"),
+        "the body's `exec` did not ride the grant: {}",
+        taken.coverage[0].program
+    );
+    assert!(
+        !taken.coverage[0].program.contains("timeout"),
+        "the grant was keyed on the wrapper: {}",
+        taken.coverage[0].program
+    );
+
+    // The same line again runs unasked, on the strength of that grant and its pin.
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#2", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "the same bounded script run asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+}
+
 /// The class is the half of the pair that says what was approved, so equality on it is what stops
 /// a read's approval admitting a write.
 #[test]

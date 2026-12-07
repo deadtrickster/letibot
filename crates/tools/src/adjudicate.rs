@@ -1462,12 +1462,24 @@ fn turn_seq(turn_id: &str) -> Option<u64> {
 /// into an option would put a placeholder where a noun belongs.
 pub const NO_PROGRAM: &str = "<tool>";
 
-/// What a grant is keyed on: every program the call runs, as the shell will run them, in the order
-/// the line names them. One program is its own name, and a compound line is the list, because a
-/// grant taken while `cat`, `ip` and `nmcli` were on the card covered those and not `cat` alone.
-/// [`NO_PROGRAM`] with no command.
+/// What a grant is keyed on: every program the call runs, in the order the line names them, with
+/// the reach-neutral unwrapping [`crate::intent::Baseline::grant_program`] does carried over every
+/// stage - `timeout 900 cargo test` is keyed on `cargo`, because `timeout` is a deadline and not a
+/// thing the operator approved, and a key that still held the wrapper word refused (via
+/// [`crate::grant::Grant::covers`]) the session grant the rung had just offered. R436's tail: this
+/// list is the offer and the lookup side of that same question, so it reads
+/// [`crate::intent::Baseline::grant_keys`] and not `programs`, which keeps the word the operator
+/// saw. One program is its own name, and a compound line is the list, because a grant taken while
+/// `cat`, `ip` and `nmcli` were on the card covered those and not `cat` alone. [`NO_PROGRAM`] with
+/// no command; the empty keys falling back to `programs` is a defence against a call built without
+/// the stage walk, not a shape the reading produces.
 fn grant_program(baseline: &crate::intent::Baseline) -> String {
-    match baseline.programs.as_slice() {
+    let keys = if baseline.grant_keys.is_empty() {
+        &baseline.programs
+    } else {
+        &baseline.grant_keys
+    };
+    match keys.as_slice() {
         [] => NO_PROGRAM.to_string(),
         [one] => one.clone(),
         many => many.join(PROGRAM_SEP),
@@ -4753,7 +4765,11 @@ impl Gate for AdjudicatedGate {
             return GateDecision::Admit;
         }
 
-        if unconfined_code.is_none()
+        // A pin answers the unconfined half for the session rung, as `offer_for` reads it: the
+        // next run is these bytes or it is not covered. A lookup that refused every unconfined
+        // call would never consult a grant the card offered over a script on a host with no
+        // boundary, and the operator's answer would buy nothing.
+        if (unconfined_code.is_none() || script_pin.is_some())
             && !self.unasked
             && let Some(g) = self.grants.iter().find(|g| {
                 g.covers(
@@ -5051,7 +5067,13 @@ impl Gate for AdjudicatedGate {
                             // from an older head records nothing and settles nothing.
                             && self.mode.grants == crate::mode::GrantScope::Session
                             && !matches!(req.tier, Tier::AlwaysAsk { .. })
-                            && unconfined_code.is_none()
+                            // And the pin stands in for the unconfined fact here too, because
+                            // the card offered the rung over it (`offer_for`): an answer to a
+                            // rung that was offered must record the grant, or the session is
+                            // asked about the same script again the next call. The durable rule
+                            // above stays withheld — it outlives the session and nothing checks
+                            // the bytes when it fires.
+                            && (unconfined_code.is_none() || script_pin.is_some())
                         {
                             // The grant is scoped, not blanket: keyed on the program and the
                             // class with the intents a subset of what the call was shown to carry,
