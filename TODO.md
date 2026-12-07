@@ -3935,6 +3935,17 @@ Both reach it through `crates/tools/src/exec/mod.rs`, which now re-exports `rais
 - **A cap that fires could not be measured here, only a score that binds.** The kill test that exists — `a_job_past_its_cap_is_killed_whole_while_its_neighbour_survives` — re-runs itself under `systemd-run --user --scope -p Delegate=yes` and skips loudly where the user manager delegates nothing; this seat's daemon was started from tmux, sits in `0::/`, and caps nothing. So this change is verified as the value the spawn sets, and the kill that follows it is verified only on a box with a delegated subtree.
 - **The box is still set this way.** `/proc/1/oom_score_adj` = `-1000` on lab2x1 makes every unprivileged process on it unkillable by default, and the same is true of anything else started from that tmux server. The row hardens what harnessd starts; it does not change the host, which is the operator's call.
 
+## R434 - A brief-named cleanup still asks when a `chmod -R` comes before the `rm`
+**Status:** filed, 2026-12-07 (lab2x1 seat, session s-1796619323284843214).
+**What happened.** The brief said `Delete /build/target-pkg-r433 and /build/tmp/r433 when done` and named `TMPDIR=/build/tmp/r433`. The session ran `chmod -R u+rwX /build/tmp/r433 && rm -rf /build/tmp/r433` and was asked (row adj-…-0099). The daemon was built after R430 (3801ddb11), so the brief rung was live.
+**Likely cause.** R430's rung 4c admits a call only when every destroy or write target is a path the brief spelled. A `chmod -R` of the same path is a write the rung may not count as the brief's, or the always-ask list catches `chmod -R` before the rung runs.
+**Wanted.** A `chmod -R` of a brief-named path followed by an `rm -rf` of the same path is admitted like the bare `rm -rf`. Test with this exact line.
+
+## R435 - Two tests assume the temp directory is under /tmp
+**Status:** filed, 2026-12-07 (lab2x1 seat).
+**What happened.** With `TMPDIR=/build/tmp/cc`, set because the root disk was full, two tests fail on main b7427d638 and pass with `TMPDIR=/tmp/claude-1000`: `letibot-tools` `adjudicate::tests::read_grant::an_answer_naming_a_rung_the_card_did_not_offer_keeps_no_grant` and `letibot-harnessd` `shadow::tests::a_symlink_out_of_temp_space_is_judged_where_it_points`.
+**Wanted.** Each test builds its own temp root and its own notion of "temp space" from it, so it does not depend on where the box's `TMPDIR` points.
+
 ## R425 - A server template edit made every local.darwin client refuse to start
 **Status:** built on `pk/93215334/dialect-survives-template-edit`, 2026-12-06. Filed 2026-12-06 (operator; cc@dead #4079). Urgent: it took every `local.darwin` client down.
 **What happened.** darwin's template v2 (2026-12-05, `chat_template.lab2x1.jinja`, the effort line moved after the last message) no longer matches any dialect letibot recognises. `[model."local.darwin"]` carried no `dialect` key because detection had always matched qwen, so after the template change every `leticode_start model=local.darwin` and every switch was refused: "template matches no dialect". The `darwin/darwin-180b` provider door kept working because it detects nothing. Worked around by adding `dialect = "qwen"` to the block on lab2x1 and lab1x3.
