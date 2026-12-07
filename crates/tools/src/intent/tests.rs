@@ -2161,6 +2161,134 @@ fn the_grant_is_named_by_the_stage_that_does_the_work() {
     );
 }
 
+/// R436, the second half: a wrapper that only bounds or schedules the command does not decide what a
+/// grant is keyed on. `timeout 900 cargo test` read as `timeout`, and `runs_its_arguments` refuses a
+/// grant over one, so the rung was never offered and the session was asked about the same build every
+/// time it ran - the card said "it runs a program its arguments name" about a word that adds a
+/// deadline.
+#[test]
+fn a_bounding_wrapper_does_not_decide_what_a_grant_is_keyed_on() {
+    for cmd in [
+        "timeout 900 cargo test --offline -p letibot-tools",
+        "timeout -k 30 900 cargo build",
+        "nice -n 5 cargo build",
+        "ionice -c 3 cargo build",
+        "stdbuf -o L cargo build",
+        "time cargo build",
+        "flock /tmp/card.lock cargo test --offline",
+    ] {
+        let read = b(cmd);
+        assert_eq!(
+            read.grant_program.as_deref(),
+            Some("cargo"),
+            "{cmd}: the key is still the wrapper, so no grant can be taken on it ({:?})",
+            read.findings
+        );
+        // The wrapper's own effect still travels with the call: the deadline and the lock do not
+        // erase what the command under them does.
+        assert!(
+            read.intents.contains(&Intent::ExecuteCode),
+            "{cmd} no longer reads as running code"
+        );
+    }
+    // And the wrappers that are NOT reach-neutral keep the name the card showed, because the call and
+    // the bare one are not the same permission whoever answered.
+    for (cmd, named) in [
+        ("sudo git status", "sudo"),
+        ("doas git status", "doas"),
+        ("env -u GH_TOKEN cargo build", "env"),
+        ("nohup cargo build", "nohup"),
+        ("setsid cargo build", "setsid"),
+        ("xargs rm", "xargs"),
+        ("sh -c 'cargo build'", "sh"),
+        // Not because `flock` adds reach - it does not - but because the `-c` form has NO inner
+        // program: its argument is shell text (`deferred_command_arg`), and a grant cannot be keyed
+        // on text any more than on `bash -c`. The argv form two lines up is the one that unwraps.
+        ("flock -w 5 /tmp/card.lock -c 'cargo build'", "flock"),
+    ] {
+        assert_eq!(
+            b(cmd).grant_program.as_deref(),
+            Some(named),
+            "{cmd}: keying this on the inner program would settle the bare call too"
+        );
+    }
+}
+
+/// The claim the naming is for, at the matcher rather than the reading: a grant taken over a bounded
+/// call covers the next one AND the bare one, and nothing wider.
+#[test]
+fn a_grant_taken_over_a_bounded_call_covers_the_next_and_not_a_wider_one() {
+    let class = crate::ActionClass::host(crate::Access::Exec, true, false);
+    let grant_for = |cmd: &str| {
+        let read = b(cmd);
+        let grant = crate::grant::Grant {
+            written: crate::grant::Written::Enumerated {
+                patterns: vec![format!(
+                    "{} ({})",
+                    read.grant_program.clone().unwrap_or_default(),
+                    class
+                )],
+            },
+            coverage: vec![crate::grant::Coverage {
+                program: read.grant_program.clone().expect("a program"),
+                class,
+                intents: read.intents.clone(),
+            }],
+            why: "test: the operator answered this once".into(),
+        };
+        (read, grant)
+    };
+    let covers = |grant: &crate::grant::Grant, read: &Baseline| {
+        grant.covers(
+            &read.tier,
+            read.resolved,
+            read.grant_program.as_deref().unwrap_or_default(),
+            class,
+            &read.intents,
+        )
+    };
+
+    let (taken, grant) = grant_for("timeout 900 cargo test --offline -p letibot-tools");
+    // The rung is OFFERED. This is the refusal the operator hit live, and the one that made every
+    // repetition of the same line a card.
+    let same_call = covers(&grant, &taken);
+    assert!(
+        same_call.is_ok(),
+        "a grant taken over the call it was taken from covers nothing: {same_call:?}"
+    );
+    // The next run of the same line, and the same line without the wrapper: one permission.
+    let again = b("timeout 900 cargo test --offline -p letibot-tools");
+    let next = covers(&grant, &again);
+    assert!(
+        next.is_ok(),
+        "the same build asked again: {next:?} ({again:?})"
+    );
+    let bare = b("cargo test --offline -p letibot-tools");
+    let unwrapped = covers(&grant, &bare);
+    assert!(
+        unwrapped.is_ok(),
+        "the unwrapped form of a call the operator just allowed: {unwrapped:?}"
+    );
+
+    // And nothing wider.
+    for wider in [
+        "timeout 900 cargo publish",
+        "timeout 900 rm -rf /home/dead/out",
+        // The escalation under a deadline is still the escalation: `sudo` is not reach-neutral, so
+        // its key never became `git` and the grant above has nothing to match.
+        "sudo git status",
+        // A command the grant never saw, under a deadline that changes nothing about it.
+        "timeout 900 curl -s https://example.invalid",
+    ] {
+        let read = b(wider);
+        let why = covers(&grant, &read);
+        assert!(
+            why.is_err(),
+            "{wider} was settled by a grant taken over `cargo test`: {why:?}"
+        );
+    }
+}
+
 /// The read-only git plumbing reads the repository and changes nothing.
 #[test]
 fn git_cherry_is_inspect() {

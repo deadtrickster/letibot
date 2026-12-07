@@ -1799,6 +1799,31 @@ const WRAPPERS: &[(&str, &[&str])] = &[
 /// that takes a value somewhere in the group.
 const GENERIC_FLAGS: &[&str] = &["-n", "-P", "-I", "-d", "-a", "-s"];
 
+/// The wrappers that add a deadline, a scheduling priority, a buffering mode or a lock, and cannot
+/// widen what the command under them may do. They are the ones whose grant key is the INNER program
+/// ([`Baseline::grant_program`]): `timeout 900 cargo test` is `cargo test` with a deadline, and a
+/// grant keyed on `timeout` is a grant that covers nothing, because `runs_its_arguments` refuses one.
+///
+///   So a session that ran the same build a hundred times was asked about it a hundred times, each
+///   card reading "it runs a program its arguments name" about a word that adds only `-k 30`.
+///
+/// The criterion is reach, and every wrapper NOT here fails it for a reason worth reading before
+/// adding one:
+/// - `sudo`, `doas`, `su`, `pkexec`, `runuser` ADD a privilege the child did not have, so their call
+///   and the bare one are not the same permission whoever answered (R436's test says it: a grant
+///   over `sudo git status` must not cover plain `git status`).
+/// - `env` CHANGES the child's environment, which is how a credential gets in or out
+///   (`env -u GH_TOKEN cargo test`) and how a vehicle rides along (`env PAGER='sh -c …'`). Its own
+///   argv is what [`execution_vehicle`] and the operand loop read, so it stays the name.
+/// - `nohup` writes `nohup.out` and detaches a tty; `setsid` makes a new session and takes the tty
+///   away, which is the difference between `less` with a shell escape and without one. Both change
+///   what the child can do, one of them by removing a check.
+/// - `command`, `xargs`, `watch` are here in [`WRAPPERS`] but pass a command through in a shape the
+///   unwrap does not fully read (`xargs` builds one from a stream), so the name that survives is the
+///   one the card showed.
+/// - [`ARGUMENT_RUNNERS`] take command TEXT: there is no inner program to key on at all.
+const REACH_NEUTRAL: [&str; 6] = ["timeout", "nice", "ionice", "stdbuf", "time", "flock"];
+
 /// Programs that take a command TEXT rather than a program word, so [`WRAPPERS`] cannot hold them:
 /// `sh -c`, `eval`, `source`, a script path, `ssh host cmd`, `firecode <subcommand>`.
 pub const ARGUMENT_RUNNERS: [&str; 16] = [
@@ -3881,11 +3906,21 @@ impl Baseline {
         {
             self.programs.push(named.to_string());
         }
+        // The key a grant is TAKEN on is not always the word the card shows. A wrapper in
+        // [`REACH_NEUTRAL`] cannot widen what the command under it may do, so the call's class and
+        // intents are the inner command's and so is its name: `timeout 900 cargo test` IS `cargo
+        // test` with a deadline, and keying the grant on `timeout` made every one of them ungrantable
+        // (`runs_its_arguments`), which is a session asked about the same build a hundred times. The
+        // wrappers that are NOT here keep their own name, and the reason each is out is written there.
+        let key = match &wrapped {
+            Some(_) if REACH_NEUTRAL.contains(&program.as_str()) => effective.as_str(),
+            _ => named,
+        };
         name_stage(
             &mut self.grant_program,
             &mut self.grant_program_weight,
             &program,
-            named,
+            key,
             stage,
         );
 
