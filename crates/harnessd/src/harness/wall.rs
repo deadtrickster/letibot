@@ -1950,7 +1950,14 @@ impl Harness {
         let plan = if fold == Fold::Sliced {
             plan_cut(&per_item, prefix_tokens, window)
         } else {
-            plan_overrun(&per_item, prefix_tokens, window)
+            // The thought the summary turn may spend before its record, in ledger units like the rest.
+            let thinking = match self.cfg.scale() {
+                Some((ledger, door)) if ledger > 0 && door > 0 => {
+                    letibot_turn::SUMMARY_REASONING_TOKENS * ledger / door
+                }
+                _ => letibot_turn::SUMMARY_REASONING_TOKENS,
+            };
+            letibot_turn::plan_overrun_beside(&per_item, prefix_tokens, window, thinking)
         };
         match plan {
             // The ordinary path, and the one that runs almost always.

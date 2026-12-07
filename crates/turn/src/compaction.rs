@@ -1662,8 +1662,20 @@ pub fn tail_because(
 }
 
 pub fn plan_overrun(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> OverrunPlan {
+    plan_overrun_beside(item_tokens, prefix_tokens, window, 0)
+}
+
+/// [`plan_overrun`] for a summary turn that also thinks: `thinking` is the room its thought takes
+/// beside the record, in the same unit as the window. A fold in place that leaves the thought no
+/// room is cut off before it writes a word.
+pub fn plan_overrun_beside(
+    item_tokens: &[u64],
+    prefix_tokens: u64,
+    window: u64,
+    thinking: u64,
+) -> OverrunPlan {
     let resident = prefix_tokens + item_tokens.iter().sum::<u64>();
-    if resident + MIN_SUMMARY_ROOM <= window {
+    if resident + MIN_SUMMARY_ROOM + thinking <= window {
         return OverrunPlan::NotOverrun;
     }
     plan_cut(item_tokens, prefix_tokens, window)
@@ -2169,6 +2181,19 @@ mod overrun_planning {
     fn a_conversation_with_room_uses_the_ordinary_path() {
         let items: Vec<u64> = std::iter::repeat_n(1_000, 100).collect();
         assert_eq!(plan_overrun(&items, P, W), OverrunPlan::NotOverrun);
+    }
+
+    /// A history that leaves the record its room but not the thought beside it is cut: in place,
+    /// the thought took the little room there was and the record was never written.
+    #[test]
+    fn room_for_the_record_but_not_the_thought_is_an_overrun() {
+        const W: u64 = 100_000;
+        let items = vec![W - 10 - MIN_SUMMARY_ROOM - 1_000];
+        assert_eq!(plan_overrun(&items, 10, W), OverrunPlan::NotOverrun);
+        assert!(matches!(
+            plan_overrun_beside(&items, 10, W, SUMMARY_REASONING_TOKENS),
+            OverrunPlan::Cut { .. } | OverrunPlan::Hopeless { .. }
+        ));
     }
 
     /// Past the trigger line with room to spare is the ordinary case: the trigger fires
