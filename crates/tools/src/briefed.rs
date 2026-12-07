@@ -20,6 +20,9 @@
 //! * every destroy and write this call makes has to land on one of those paths, exactly. A delete
 //!   of the *parent* of a brief-named directory asks: the brief said that directory, not the one
 //!   above it, and a prefix match would turn "clean the build dir" into "clean `/build`";
+//! * a permission change (R434's `chmod -R` before the `rm -rf`) rides along only as the way to
+//!   the delete: every path operand of the stage has to be one of those paths AND one this same
+//!   line destroys, and a `chmod` of anything else keeps asking;
 //! * every other path the call touches is inside the session or is one of those paths, so the
 //!   brief's authority is never spent on a read it was never about;
 //! * the rule only applies to the one always-ask entry it is the exception to —
@@ -136,8 +139,9 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
         Tier::AlwaysAsk { rule, .. } if *rule == RULE => {}
         _ => return None,
     }
-    // A delete, and nothing else this file can speak for. The four intents left standing are the
-    // ones a path carries by itself: looking at it, reading it, writing it, removing it. Anything
+    // A delete, and nothing else this file can speak for. The intents left standing are the ones a
+    // path carries by itself: looking at it, reading it, writing it, removing it, and - R434, and
+    // only with the stage check below - loosening the modes on the way to removing it. Anything
     // else — the network, a privilege, a credential, a service, the machine, code whose text is
     // not in this command — is a different ask, and the brief was not about it.
     if !reading.intents.contains(&Intent::Destroy) {
@@ -146,7 +150,11 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
     for intent in &reading.intents {
         if !matches!(
             intent,
-            Intent::Inspect | Intent::ReadFile | Intent::WriteFile | Intent::Destroy
+            Intent::Inspect
+                | Intent::ReadFile
+                | Intent::WriteFile
+                | Intent::Destroy
+                | Intent::ChangePermissions
         ) {
             return None;
         }
@@ -190,14 +198,59 @@ pub fn admits(reading: &Baseline, brief: &str) -> Option<String> {
         return None;
     }
 
+    // R434: a permission change is admitted only as the way to the delete. Every stage that runs a
+    // member of the permission family must act on places this very line also destroys: each of its
+    // path operands has to be one of the brief's paths AND one of `destroyed`, and a stage with no
+    // path operand at all keeps the ask. `chmod -R u+rwX /build/tmp/x && rm -rf /build/tmp/x` is
+    // the delete with its modes loosened first; a `chmod` of anything else is a different act than
+    // the one the brief spoke for. A word that is not a literal — a glob, an array, anything the
+    // grammar did not resolve to bytes — fails closed here too.
+    if reading.intents.contains(&Intent::ChangePermissions) {
+        let Some(cmd) = &reading.command else {
+            return None;
+        };
+        for stage in &cmd.stages {
+            if !crate::intent::PERMISSION_PROGRAMS.contains(&stage.program_name().unwrap_or("")) {
+                continue;
+            }
+            let mut acted_on = 0;
+            for word in stage.argv.iter().skip(1).flat_map(|w| w.flatten()) {
+                let Some(text) = word.literal() else {
+                    // A glob or a pattern names a file SET, and the brief chose a directory.
+                    return None;
+                };
+                // The program's own switches are not places, and neither is a mode (`u+rwX`)
+                // or an owner spec (`me:grp`): a token with a `/` in it is read as a path.
+                if text.is_empty() || text.starts_with('-') || !text.contains('/') {
+                    continue;
+                }
+                let p = placed(text.trim(), reading.cwd())?;
+                if !named.contains(&p) || !destroyed.contains(&p) {
+                    return None;
+                }
+                acted_on += 1;
+            }
+            if acted_on == 0 {
+                // A permission change with no place this rule can see is a change whose landing
+                // this file cannot vouch for.
+                return None;
+            }
+        }
+    }
+
     let list = destroyed
         .iter()
         .map(|p| format!("`{}`", p.display()))
         .collect::<Vec<_>>()
         .join(", ");
+    let perms = if reading.intents.contains(&Intent::ChangePermissions) {
+        ", and the only permissions it changes on the way are those same paths'"
+    } else {
+        ""
+    };
     Some(format!(
         "admitted: the brief this session opened with names {list} and this call destroys {list} \
-         and nothing else — every other effect it has lands inside the session or on that same \
+         and nothing else{perms} — every other effect it has lands inside the session or on that same \
          path, it reaches neither network nor privilege nor a credential, and the only reason it \
          asks at all is `{RULE}`. The brief is the operator's own words, and the trail window the \
          adjudicator reads is the last few utterances, which no longer contains them (R430): so \

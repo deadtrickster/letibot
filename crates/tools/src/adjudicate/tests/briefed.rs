@@ -79,6 +79,36 @@ fn a_path_a_brief_assigned_to_a_variable_is_the_path_the_brief_named() {
     assert_eq!(g.log[0].decision.by, "gate:brief");
 }
 
+/// R434: the line the ticket was filed for — `chmod -R u+rwX` over a build directory the `rm -rf`
+/// then removes, against a brief naming that directory. The chmod is the way to the delete, so it
+/// is admitted as the delete, unasked, and the row says so.
+#[test]
+fn a_chmod_on_the_brief_path_is_admitted_with_the_delete_it_clears_the_way_for() {
+    let brief = "Fix R434, then rm -rf /build/tmp/r433 once the tests are green.";
+    let (mut g, asks) = gate(crate::mode::Mode::AUTO, Some(brief));
+    let args = json!({"command": "chmod -R u+rwX /build/tmp/r433 && rm -rf /build/tmp/r433"});
+    assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
+    assert_eq!(asks.load(Ordering::Relaxed), 0, "nobody was asked");
+    assert_eq!(g.log[0].decision.by, "gate:brief");
+    assert!(
+        g.log[0].decision.basis.contains("permissions"),
+        "the row does not mention the permission change: {}",
+        g.log[0].decision.basis
+    );
+}
+
+/// A `chmod` of anything the brief did not name keeps asking even when the delete is the brief's
+/// own path: the brief's authority was about that directory, not about the modes of anything else
+/// on the box.
+#[test]
+fn a_chmod_of_a_path_the_brief_did_not_name_still_asks() {
+    let (mut g, asks) = gate(crate::mode::Mode::AUTO, Some(BRIEF));
+    let args = json!({"command": "chmod -R u+rwX /etc/foo && rm -rf /build/target-pkg-r430"});
+    assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
+    assert_eq!(asks.load(Ordering::Relaxed), 1, "the chmod was asked about");
+    assert_ne!(g.log[0].decision.by, "gate:brief");
+}
+
 /// An assignment is read on its own, and only as a name-and-a-path: a relative value names nothing
 /// absolute, and so admits nothing.
 #[test]

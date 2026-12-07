@@ -1096,6 +1096,14 @@ fn program_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
     v
 }
 
+/// The programs whose NAME alone means a permission change - [`Intent::ChangePermissions`] - the
+/// table's own list, spelled once so the one reader outside this module ([`crate::briefed`], which
+/// admits a `chmod` only on a path the session's brief named AND destroys on the same line) walks
+/// the same family the classifier does. KEEP IN STEP with the arm in [`name_intents`]: a new member
+/// added to that arm belongs here too, and a member dropped from here stops the brief rung seeing a
+/// stage that changes permissions.
+pub const PERMISSION_PROGRAMS: &[&str] = &["chmod", "chown", "chgrp", "setfacl", "setcap"];
+
 /// What the program's NAME implies, before any flag is read.
 fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
     use Intent::*;
@@ -1191,6 +1199,7 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
             vec![DeviceWrite]
         }
         "mount" | "umount" => vec![DeviceWrite, EnvironmentMutation],
+        // The family [`PERMISSION_PROGRAMS`] lists - keep the two in step.
         "chmod" | "chown" | "chgrp" | "setfacl" | "setcap" => vec![ChangePermissions],
         "kill" | "pkill" | "killall" | "nohup" | "disown" | "wait" | "jobs" | "fg" | "bg"
         | "trap" => vec![ProcessControl],
