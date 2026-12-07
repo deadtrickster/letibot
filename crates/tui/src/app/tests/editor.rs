@@ -2520,3 +2520,17 @@ fn result(call: &str, name: &str, payload: &str) -> TranscriptItem {
         decision: None,
     }
 }
+
+/// A key the pane takes reaches the driver as no key and no bytes, so the pane's own change is what
+/// asks for the frame; without it a character appeared only when the daemon next sent something.
+#[test]
+fn a_key_the_pane_takes_asks_for_a_frame() {
+    let (_ws, mut a) = idle_pane("dirty-frame");
+    assert!(a.editor_focused());
+    assert!(!a.editor_dirty(), "a drawn pane is clean");
+    let (keys, took) = a.route(vec![key(KeyCode::Char('q'), Mods::NONE)]);
+    assert!(keys.is_empty() && took, "rano took the key");
+    assert!(a.editor_dirty(), "the key left the pane to be drawn");
+    a.screen(100, 30);
+    assert!(!a.editor_dirty(), "drawing it settles it");
+}

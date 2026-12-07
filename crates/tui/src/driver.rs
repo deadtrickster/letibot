@@ -584,7 +584,11 @@ impl Link {
         //    a tick that moved something on its own all mean the screen has to be built again;
         //    anything else re-sends the frame already on the glass, for which the terminal writes
         //    nothing. Whether a frame reaches the terminal is still `Terminal::draw`'s business.
-        let arrived = touched || !keys.is_empty() || !raw.is_empty() || !actions.is_empty();
+        let arrived = touched
+            || !keys.is_empty()
+            || !raw.is_empty()
+            || !actions.is_empty()
+            || app.editor_dirty();
         if arrived || animated || self.frame_size != size || self.frame.is_empty() {
             self.frame = app.screen(size.0, size.1);
             self.frame_size = size;

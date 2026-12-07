@@ -657,6 +657,14 @@ impl App {
         }
     }
 
+    /// The pane has changed since it was last drawn. A key rano took reaches the driver as no key
+    /// and no bytes, so this is the only sign the frame is stale.
+    pub fn editor_dirty(&self) -> bool {
+        self.edit_pane
+            .as_ref()
+            .is_some_and(|p| !p.hidden && p.dirty)
+    }
+
     /// How long the head's loop may wait for input before rano wants another tick - `None`
     /// with no pane on the screen, when the head's own pace is the only one.
     pub fn editor_wait(&self) -> Option<Duration> {
