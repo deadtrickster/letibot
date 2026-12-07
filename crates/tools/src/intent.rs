@@ -1338,6 +1338,10 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         | "coproc" => {
             vec![ExecuteCode]
         }
+        // `flock FILE CMD...` holds an advisory lock on the file, and it CREATES it, so the operand
+        // is a write like any other - and then it runs the command, whose own words are judged on
+        // their own (`WRAPPERS`, where `flock` unwraps past its file operand).
+        "flock" => vec![WriteFile, ExecuteCode],
         _ if BUILD_RUNNERS.contains(&program) => {
             // A build runs arbitrary code from the tree and writes into it, so reading
             // it as `Inspect` alone would under-declare what the call does. The names live in
@@ -1687,6 +1691,9 @@ fn deferred_command_arg(program: &str, argv: &[Word]) -> Option<usize> {
         "eval" => Some(0),
         "bash" | "sh" | "zsh" | "dash" | "ksh" | "csh" | "tcsh" => pos("-c"),
         "su" | "sudo" | "doas" => pos("-c"),
+        // `flock FILE -c 'CMD'`: the text runs under the lock, and what is to be judged is the
+        // text. The argv form (`flock FILE cmd`) is `WRAPPERS`' unwrap instead.
+        "flock" => pos("-c").or_else(|| pos("--command")),
         // `sg render -c 'CMD'`: the command runs under another group, and the command
         // is what there is to judge.
         "sg" | "newgrp" => pos("-c"),
@@ -1763,6 +1770,20 @@ const WRAPPERS: &[(&str, &[&str])] = &[
     ("doas", &["-u", "-g", "-U", "-p", "-C", "-h", "-r", "-t"]),
     ("env", &["-u", "--unset", "-C", "--chdir", "-S"]),
     ("timeout", &["-s", "--signal", "-k", "--kill-after"]),
+    // `flock -w 5 FILE -c CMD`: the timeout is flock's, and `-c`'s value is command TEXT rather
+    // than a program word, so the `-c` form has no unwrap and is read as deferred text instead
+    // (`deferred_command_arg`).
+    (
+        "flock",
+        &[
+            "-w",
+            "--timeout",
+            "-E",
+            "--conflict-exit-code",
+            "-c",
+            "--command",
+        ],
+    ),
     ("nice", &["-n", "-c", "-p"]),
     ("ionice", &["-n", "-c", "-p"]),
     ("stdbuf", &["-i", "-o", "-e"]),
@@ -1830,8 +1851,13 @@ pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
         .find(|(p, _)| *p == program)
         .map(|(_, f)| *f)?;
     let mut i = 0;
-    // `timeout DURATION cmd`: the first operand is a duration, not the program.
-    let mut skip_operands = if program == "timeout" { 1 } else { 0 };
+    // `timeout DURATION cmd`: the first operand is a duration, not the program. `flock FILE cmd`:
+    // the first operand is the lock file, and the lock it holds is the write the classifier read.
+    let mut skip_operands = if matches!(program, "timeout" | "flock") {
+        1
+    } else {
+        0
+    };
     while i < argv.len() {
         let Some(t) = argv[i].text() else {
             // An unresolved word in the wrapper's argument list: the real program
@@ -7624,6 +7650,106 @@ open(p,'w').write(s.replace('x','y'))
             "the secret path in the argv left no region: {:?}",
             b.regions
         );
+    }
+
+    /// R436: `flock` is a wrapper and not a mystery. The lock file is the write it holds, and the
+    /// command after it is judged on its own words - a delete the lock wraps is a delete.
+    #[test]
+    fn a_flock_wrapped_command_is_judged_on_its_own_words() {
+        for command in [
+            "flock /tmp/card.lock rm -rf /opt/things",
+            "flock -n /tmp/card.lock rm -rf /opt/things",
+            "flock -w 5 /tmp/card.lock rm -rf /opt/things",
+        ] {
+            let b = Baseline::of_command(command, &env());
+            assert!(
+                !b.intents.contains(&Intent::Unknown),
+                "{command} is unclassified: {:?}",
+                b.intents
+            );
+            assert!(
+                b.scoped
+                    .iter()
+                    .any(|s| s.intent == Intent::WriteFile && s.target == "/tmp/card.lock"),
+                "{command} left no write for the lock file: {:?}",
+                b.scoped
+            );
+            assert!(
+                b.scoped
+                    .iter()
+                    .any(|s| s.intent == Intent::Destroy && s.target == "/opt/things"),
+                "{command}'s wrapped command was not judged: {:?}",
+                b.scoped
+            );
+        }
+    }
+
+    /// The `-c` form: the text runs under the lock, so it is read the way `sh -c`'s is, and the
+    /// lock file is still the write.
+    #[test]
+    fn a_flock_c_command_is_read_as_shell_text() {
+        let b = Baseline::of_command("flock /tmp/card.lock -c 'rm -rf /opt/things'", &env());
+        assert!(
+            b.scoped
+                .iter()
+                .any(|s| s.intent == Intent::WriteFile && s.target == "/tmp/card.lock"),
+            "the lock file is not a write: {:?}",
+            b.scoped
+        );
+        assert!(
+            b.scoped
+                .iter()
+                .any(|s| s.intent == Intent::Destroy && s.target == "/opt/things"),
+            "the `-c` text was not read as a command: {:?}",
+            b.scoped
+        );
+    }
+
+    /// And a flock that wraps nothing destructive is not a write beyond its own lock: the wrapped
+    /// command's verbs stay its own.
+    #[test]
+    fn a_flock_around_a_read_only_command_writes_only_its_lock() {
+        let b = Baseline::of_command("flock -n /tmp/card.lock head -1 /tmp/a.txt", &env());
+        assert!(
+            !b.scoped
+                .iter()
+                .any(|s| s.intent == Intent::Destroy || s.target == "/tmp/a.txt"),
+            "the wrapped command left a write of its own: {:?}",
+            b.scoped
+        );
+        assert!(
+            b.scoped
+                .iter()
+                .any(|s| s.intent == Intent::WriteFile && s.target == "/tmp/card.lock"),
+            "{:?}",
+            b.scoped
+        );
+    }
+
+    /// Every form of the flag list, because the file is the first OPERAND and not the first word:
+    /// `flock -w 5 FILE cmd` and `flock -n FILE cmd` name `cmd` and not `5` or `FILE`.
+    #[test]
+    fn a_flock_unwraps_past_its_lock_file() {
+        let wrapped = |command: &str| {
+            let n = shell::normalise(command);
+            let stage = &n.stages[0];
+            let letibot_code::shell::Word::Literal(program) = &stage.program else {
+                panic!("literal program");
+            };
+            unwrap_wrapper(program, &stage.argv).map(|(inner, _)| inner)
+        };
+        for command in [
+            "flock /tmp/card.lock cargo test",
+            "flock -n /tmp/card.lock cargo test",
+            "flock -w 5 /tmp/card.lock cargo test",
+            "flock -x /tmp/card.lock cargo test",
+        ] {
+            assert_eq!(wrapped(command).as_deref(), Some("cargo"), "{command}");
+        }
+        // The `-c` form names no program word: its value is text, and `deferred_command_arg` reads it.
+        assert_eq!(wrapped("flock /tmp/card.lock -c 'cargo test'"), None);
+        // And a lock with no command holds one and exits.
+        assert_eq!(wrapped("flock /tmp/card.lock"), None);
     }
 
     /// The reader is one implementation and it reads what the CLASSIFIER reads: a

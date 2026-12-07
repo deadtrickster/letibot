@@ -270,3 +270,43 @@ fn a_range_computed_in_the_command_is_the_sessions() {
         );
     }
 }
+
+/// R436: a package that serialises its own calls with `flock` was asked about every one of them,
+/// because `flock` was a program the table had never heard of - so no `allow_session` could cover
+/// it and the card said "a program in it is not classified". `flock` is a wrapper: the lock file is
+/// the write it holds, and the command under the lock is judged on its own words. A read-only one
+/// is the session's own work exactly as the same command without the lock is.
+#[test]
+fn a_flock_around_the_packages_own_read_is_the_sessions() {
+    for command in [
+        "flock /tmp/card.lock head -1 /tmp/a.txt",
+        "flock -n /tmp/card.lock head -1 /tmp/a.txt",
+        "flock -w 5 /tmp/card.lock -c 'head -1 /tmp/a.txt'",
+        "flock /tmp/card.lock cargo test -p letibot-tools --lib",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert!(!landed.is_empty(), "{command} admitted by nothing");
+    }
+    // The pair that makes it a claim: the same command without the lock lands the same way.
+    assert_eq!(
+        automode("flock /tmp/card.lock head -1 /tmp/a.txt").unwrap(),
+        automode("head -1 /tmp/a.txt").unwrap()
+    );
+}
+
+/// And the lock is not a licence: a delete under it is a delete, aimed wherever the command aims it.
+#[test]
+fn a_destructive_command_under_a_lock_still_asks() {
+    for command in [
+        "flock /tmp/card.lock rm -rf /home/dead/out",
+        "flock -n /tmp/card.lock rm -rf /home/dead/out",
+        "flock /tmp/card.lock -c 'rm -rf /home/dead/out'",
+        // The lock file itself outside what the session owns is a write outside its scope.
+        "flock /home/dead/card.lock head -1 /tmp/a.txt",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command} is not the session's own work"
+        );
+    }
+}
