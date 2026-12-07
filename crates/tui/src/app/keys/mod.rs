@@ -332,12 +332,19 @@ impl App {
         // alt-↑ with an empty composer takes the queued line back for editing: the echo is the
         // operator's own words, and withdrawing them is a separate act from browsing history.
         if matches!(k, Key::AltUp) {
-            if self.editor.text().is_empty() && self.scroll == 0 {
+            if !self.editor.text().is_empty() {
+                self.say("alt-↑ takes a queued prompt back into an empty prompt - clear it first");
+            } else if self.scroll != 0 {
+                self.say("alt-↑ works at the bottom of the conversation - esc to follow first");
+            } else {
                 let words = self.take_prompts_off_the_lane();
                 if !words.is_empty() {
                     self.set_composer(&words.join("\n"));
                     return Some(Action::WithdrawPrompts);
                 }
+                self.say(
+                    "nothing queued to take back - a prompt that is a row already went to the session",
+                );
             }
             return None;
         }

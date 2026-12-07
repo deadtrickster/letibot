@@ -2174,3 +2174,22 @@ fn an_unknown_verb_is_sent_to_the_daemon() {
         }
     }
 }
+
+/// A compaction folds old rows away, and their prompts keep their place in the list Up walks: the
+/// newest row is still the first Up, not a prompt from before the fold.
+#[test]
+fn up_walks_the_rows_before_what_a_compaction_folded_away() {
+    let mut a = app();
+    shell_row(&mut a, 1, "u0", "user", operator_row("yesterday's prompt"));
+    shell_row(&mut a, 3, "u1", "user", operator_row("this morning"));
+    a.refresh_prompt_history();
+    a.items.retain(|r| r.item_id != "u0");
+    shell_row(&mut a, 5, "u2", "user", operator_row("just now"));
+    a.refresh_prompt_history();
+    a.refresh_prompt_history();
+    assert_eq!(
+        a.editor.history(),
+        ["yesterday's prompt", "this morning", "just now"],
+        "oldest first, as the editor walks it from the end"
+    );
+}

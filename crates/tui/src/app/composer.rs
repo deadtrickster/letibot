@@ -656,32 +656,46 @@ impl App {
     /// The whole `!` lines this session has run, newest first and deduped: the person's own rows verbatim, and the
     /// model's `bash` calls as `! ` plus the command. Newest first because that is what a person re-running one wants.
     pub(crate) fn refresh_prompt_history(&mut self) {
-        let mut merged: Vec<String> = Vec::new();
+        let mut on_screen: Vec<String> = Vec::new();
         for r in &self.items {
-            let Some(TranscriptItem::User {
-                speaker: letibot_transcript::Speaker::Operator,
-                parts,
-                ..
-            }) = r.item.as_ref()
-            else {
-                continue;
+            let text = match r.item.as_ref() {
+                Some(TranscriptItem::User {
+                    speaker: letibot_transcript::Speaker::Operator,
+                    parts,
+                    ..
+                }) => parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        UserPart::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                // A row whose body is late still holds its place, through the words it was echoed as.
+                None => match self.bound_prompts.get(&r.item_id) {
+                    Some(words) => words.clone(),
+                    None => continue,
+                },
+                _ => continue,
             };
-            let text = parts
-                .iter()
-                .filter_map(|p| match p {
-                    UserPart::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
             let text = text.trim();
-            if !text.is_empty() && merged.last().map(String::as_str) != Some(text) {
-                merged.push(text.to_string());
+            if !text.is_empty() && on_screen.last().map(String::as_str) != Some(text) {
+                on_screen.push(text.to_string());
             }
         }
-        for own in self.editor.history().to_vec() {
-            if !merged.contains(&own) {
-                merged.push(own);
+        // The list already held is in the order things were said, so it is kept as it stands: a
+        // compaction that folds rows away must not move what they said, and a line that never became
+        // a row (a slash command, a queued prompt) keeps its place. A row's prompt the list lacks
+        // goes in after the row before it.
+        let mut merged = self.editor.history().to_vec();
+        let mut at = 0usize;
+        for text in on_screen {
+            match merged.iter().position(|m| *m == text) {
+                Some(i) => at = at.max(i + 1),
+                None => {
+                    merged.insert(at, text);
+                    at += 1;
+                }
             }
         }
         self.editor.set_history(merged);
