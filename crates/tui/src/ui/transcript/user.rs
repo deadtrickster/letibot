@@ -215,6 +215,8 @@ pub(crate) fn user_pictures(
             continue;
         };
         let inset = "  ";
+        // A blank row above each picture, so it reads as attached rather than glued to the words.
+        out.push(String::new());
         out.extend(
             rano::term::graphics::image_rows(id, cols, rows)
                 .into_iter()
