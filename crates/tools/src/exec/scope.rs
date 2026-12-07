@@ -1403,6 +1403,69 @@ pub fn keep_no_core(cmd: &mut std::process::Command) {
 #[cfg(not(unix))]
 pub fn keep_no_core(_cmd: &mut std::process::Command) {}
 
+/// The `oom_score_adj` a job or a command gives itself before it execs, in place of whatever the
+/// daemon inherited. See [`raise_oom_score`].
+pub const JOB_OOM_SCORE_ADJ: i32 = 500;
+
+/// Give this child a deliberate `oom_score_adj` before it execs, leaving this process alone.
+///
+/// The score is INHERITED, which is the bug: it comes from wherever the daemon was started, so a box
+/// whose launcher, tmux server or PID 1 sits at `-1000` hands `-1000` to every shell, every
+/// `letibot-tui`, every `harnessd` and every job under it. A memory-capped job at `-1000` cannot be
+/// killed: the memcg OOM killer looks for the worst process it is ALLOWED to kill, finds none,
+/// reclaims to the wall and retries. Measured on lab2x1 (R433): one 2 GiB job whose `grep` ran at
+/// `-1000` accumulated 380,782,063 `memory.events:oom` against `oom_kill 0` in seven hours, and the
+/// ~347 GB each that wrote to `kern.log` and `syslog` filled the root disk to 0 bytes.
+///
+/// 500 is above the `0` a plain process inherits and above what the daemon and the operator's shell
+/// carry on such a box, so the job that needs memory its cap did not give it is the process that
+/// dies — which is what `memory.max` and `memory.oom.group=1` are for. The daemon keeps its own
+/// value: it holds every session, and it is not this row's to make killable.
+///
+/// The write is to `/proc/self`, which after the fork is the CHILD, and the score survives `exec`
+/// and passes to every fork — so this one write covers the join wrapper, its `exec "$@"`, a bwrap
+/// and everything the command forks after it. It is a raise, never a lowering: an unprivileged
+/// process may raise its own score and is refused (`EACCES`) when it lowers one, so a box that
+/// already chose a higher number keeps it. A host with no `/proc`, or a policy that pinned the
+/// score, leaves the command running exactly as it does today rather than failing the spawn: the
+/// score is a hardening, and a command refused over it is a worse failure than one unhardened.
+///
+/// Nothing between the fork and the exec allocates: a NUL-terminated literal for `open(2)` and bytes
+/// from static memory, because a `malloc` in a forked child of a multithreaded process can deadlock
+/// on a lock another thread held at the fork.
+#[cfg(unix)]
+pub fn raise_oom_score(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    /// NUL-terminated for `open(2)`, so the closure allocates nothing.
+    const PROC: &[u8] = b"/proc/self/oom_score_adj\0";
+    /// The same number as bytes: a `pre_exec` cannot format one, and a literal that drifted from
+    /// [`JOB_OOM_SCORE_ADJ`] would be invisible. The assert below is what keeps them one fact.
+    const VALUE: &[u8] = b"500\n";
+    const _: () = assert!(JOB_OOM_SCORE_ADJ == 500);
+    // SAFETY: `open`/`write`/`close` between fork and exec, on this child's own descriptors and a
+    // literal path, allocating nothing. A failure is ignored on purpose — see above — rather than
+    // reported as the spawn's error.
+    unsafe {
+        cmd.pre_exec(|| {
+            let fd = libc::open(
+                PROC.as_ptr().cast::<libc::c_char>(),
+                libc::O_WRONLY | libc::O_CLOEXEC,
+            );
+            if fd < 0 {
+                return Ok(());
+            }
+            // A short write here is the kernel refusing the value, not a partial one: the file takes
+            // the whole number or an error. Either way the command runs.
+            let _ = libc::write(fd, VALUE.as_ptr().cast::<libc::c_void>(), VALUE.len());
+            libc::close(fd);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+pub fn raise_oom_score(_cmd: &mut std::process::Command) {}
+
 /// Say `why` once per `tag` in this process. A bound the kernel refused is said once and then
 /// lived with: repeating it on every spawn would bury the one line the operator acts on.
 pub fn said_once(tag: &str, why: &str) {

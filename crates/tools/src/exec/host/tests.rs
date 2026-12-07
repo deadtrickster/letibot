@@ -2358,6 +2358,87 @@ fn a_job_and_everything_under_it_keep_no_core_dump() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A job gives itself a deliberate `oom_score_adj` rather than the inherited one, and a process
+/// under it keeps it. The score is INHERITED, so a box whose launcher, tmux server or PID 1 sits at
+/// `-1000` hands `-1000` to every job under it — and a job at `-1000` cannot be killed at its memory
+/// cap: the memcg OOM killer finds no process it is allowed to kill, reclaims to the wall and
+/// retries, and the kernel log it writes on each pass is what filled the root disk (R433).
+///
+/// What this test can honestly compare is its own score beside the job's, since it IS the job's
+/// parent: the work must be strictly more killable than the process that started it. Where a box
+/// already runs everything at the chosen value or above, the value is still asserted and the
+/// strictness is not this box's to claim.
+#[test]
+fn a_job_gives_itself_a_deliberate_oom_score_and_its_children_keep_it() {
+    let Some(_) = letibot_tokencore::apparatus::applies(
+        "`/proc/<pid>/oom_score_adj`, the kernel's only record of the score",
+        cfg!(target_os = "linux"),
+    ) else {
+        return;
+    };
+    // This process is the job's parent: its score is the one the job would have inherited.
+    let ours = own_oom_score();
+    let Some(ours) = ours else {
+        return letibot_tokencore::apparatus::absent(
+            "`/proc/self/oom_score_adj` readable, where both halves of this are read",
+        );
+    };
+    let root = std::env::temp_dir().join(format!("letibot-oom-adj-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
+    // The job's own process and a grandchild: the score survives `exec` and passes down `fork`, so
+    // the one write in the spawn is what both of them report.
+    let id = h
+        .spawn(&SpawnRequest {
+            command: "cat /proc/self/oom_score_adj; sh -c 'cat /proc/self/oom_score_adj'".into(),
+            slug: None,
+            cwd: "/".into(),
+            scope: ScopeKind::Turn,
+            scope_name: None,
+            background: false,
+            env: vec![],
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .expect("a job runs");
+    let waited = h
+        .wait_job(&id, std::time::Duration::from_secs(30))
+        .expect("the job answers");
+    assert!(
+        matches!(waited, Waited::Happened { .. }),
+        "the job did not finish: {waited:?}"
+    );
+    let text = h.output(&id, 0, 4096).expect("the row stays").text();
+    let got: Vec<i32> = text
+        .lines()
+        .filter_map(|l| l.trim().parse::<i32>().ok())
+        .collect();
+    assert_eq!(
+        got,
+        vec![crate::exec::scope::JOB_OOM_SCORE_ADJ; 2],
+        "the job and the process under it must each report the value the spawn asked for, not the \
+         box's {ours}: {text:?}"
+    );
+    if ours < crate::exec::scope::JOB_OOM_SCORE_ADJ {
+        assert!(
+            got[0] > ours,
+            "a job must be MORE killable than the daemon that started it ({ours}), or a cap has \
+             nothing to kill: {text:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// This process's `oom_score_adj`, or `None` where the kernel keeps no such file.
+fn own_oom_score() -> Option<i32> {
+    std::fs::read_to_string("/proc/self/oom_score_adj")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// A job that allocates past its cap is killed WHOLE, and the job beside it survives: the cap is the
 /// cgroup's, and `memory.oom.group` takes every process in it - the difference between one runaway
 /// test and half a test run left behind (G5, `docs/lifecycle.md` d.7). The line the session gets is

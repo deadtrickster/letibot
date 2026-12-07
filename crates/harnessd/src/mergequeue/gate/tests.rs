@@ -996,6 +996,69 @@ fn a_step_and_everything_it_forks_keep_no_core() {
     let _ = std::fs::remove_dir_all(&wt);
 }
 
+/// A step gives itself a deliberate `oom_score_adj` rather than inheriting the daemon's. A step in a
+/// capped scope at `-1000` cannot be killed at that cap: the memcg OOM killer finds nothing it is
+/// allowed to kill, reclaims to the wall and retries, and the kernel log of each pass is what filled
+/// a box's root disk (R433). Read as each step's own first line, with this process's score beside it
+/// — this process is the step's parent, so its score is the one the step would have inherited.
+/// Whether the step got its own cgroup or was left in the daemon's, the number is the same: the
+/// raise is in the spawn, not in the scope.
+#[test]
+fn a_step_gives_itself_a_deliberate_oom_score() {
+    let Some(_) = letibot_tokencore::apparatus::applies(
+        "`/proc/<pid>/oom_score_adj`, the kernel's only record of the score",
+        cfg!(target_os = "linux"),
+    ) else {
+        return;
+    };
+    let ours: Option<i32> = std::fs::read_to_string("/proc/self/oom_score_adj")
+        .ok()
+        .and_then(|s| s.trim().parse().ok());
+    let Some(ours) = ours else {
+        return letibot_tokencore::apparatus::absent(
+            "`/proc/self/oom_score_adj` readable, where both halves of this are read",
+        );
+    };
+    let wt = std::env::temp_dir().join(format!("letibot-gate-oom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&wt);
+    std::fs::create_dir_all(&wt).unwrap();
+    let stop = AtomicBool::new(false);
+    let alive = || true;
+    let ctl = GateControl {
+        deadline: Instant::now() + Duration::from_secs(60),
+        budget: Duration::from_secs(60),
+        stop: &stop,
+        alive: &alive,
+    };
+    // The step's own process and a grandchild of it: the score survives `exec` and passes down
+    // `fork`, so the one write in the spawn is what both of them report.
+    let steps = vec![
+        "cat /proc/self/oom_score_adj".to_string(),
+        "sh -c 'cat /proc/self/oom_score_adj'".to_string(),
+    ];
+    let run = run_with_memory(&wt, &steps, &ctl, Ask::Amount(Amount::Bytes(256 << 20)));
+    let said: Vec<String> = run.steps.iter().map(|s| s.output.clone()).collect();
+    assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
+    let got: Vec<i32> = run
+        .steps
+        .iter()
+        .filter_map(|s| s.output.lines().next()?.trim().parse().ok())
+        .collect();
+    assert_eq!(
+        got,
+        vec![letibot_tools::exec::JOB_OOM_SCORE_ADJ; 2],
+        "every step must report the value the gate asked for, not the box's {ours}: {said:?}"
+    );
+    if ours < letibot_tools::exec::JOB_OOM_SCORE_ADJ {
+        assert!(
+            got[0] > ours,
+            "a step must be MORE killable than the daemon that ran the gate ({ours}), or its cap \
+             has nothing to kill: {said:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&wt);
+}
+
 /// A failing workspace run, as `cargo test --workspace --no-fail-fast` writes one: the failing
 /// target's block, then sixty other targets each reporting `running 0 tests`. The end of the stream
 /// is the other targets and cargo's one-line summary.

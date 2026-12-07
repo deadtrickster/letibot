@@ -11,7 +11,7 @@ use letibot_tokencore::store::{MergeGateOutcome, MergeGateStep};
 use std::sync::Arc;
 
 use letibot_tools::exec::memory::{Amount, Ask, Meminfo};
-use letibot_tools::exec::{MemoryUse, SiblingScope, join_script};
+use letibot_tools::exec::{MemoryUse, SiblingScope, join_script, raise_oom_score};
 use letibot_tools::gatekeeper::Tier;
 use letibot_transcript::text::bytes_head;
 
@@ -1659,6 +1659,11 @@ fn run_step(
     env.apply(&mut cmd);
     cmd.env(letibot_tokencore::apparatus::REFUSALS_ENV, refusals);
     no_core_dumps(&mut cmd);
+    // A deliberate `oom_score_adj`, in both arms: a step in a capped scope that inherited `-1000`
+    // cannot be killed at that cap, so the cap turns into an OOM loop that writes the box's kernel
+    // log until its disk is full (R433). A step left in the daemon's own cgroup gets the same
+    // number: the work dies before the daemon, whatever the scope did.
+    raise_oom_score(&mut cmd);
     let child = cmd
         .current_dir(worktree)
         .stdin(Stdio::null())

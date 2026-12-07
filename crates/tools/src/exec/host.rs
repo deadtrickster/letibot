@@ -2571,6 +2571,11 @@ impl ProcessHost for HostProcesses {
         // No core dump from this command or anything under it: a run the harness ends for size is
         // an expected ending, and its dump is what filled the unit table (R191, G5).
         super::scope::keep_no_core(&mut cmd);
+        // And a deliberate `oom_score_adj` rather than the inherited one, scoped or not: a job at
+        // `-1000` cannot be killed at its cap, so the cap becomes an OOM loop and the kernel log is
+        // what pays (R433). Here, before the join and the boundary, because the score is inherited
+        // by everything the command forks.
+        super::scope::raise_oom_score(&mut cmd);
         cmd.arg("-c")
             .arg(join_script())
             .arg("letibot-scope")
