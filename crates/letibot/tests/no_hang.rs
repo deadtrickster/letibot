@@ -263,6 +263,15 @@ time.sleep(30)
     // A room that is up, so the launcher has nothing to start for it.
     let room = dir.join("room.sock");
     let _room = std::os::unix::net::UnixListener::bind(&room).expect("bind the room");
+    // The "room" is this test process, so the launcher's room-stale line compares its start
+    // against the harnessd stub's mtime - and the stub was written after the process started,
+    // which would read as a newer build and add a fourth line. Backdate the stub.
+    std::fs::File::options()
+        .write(true)
+        .open(bin.join("harnessd"))
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+        .unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scripts/letibot")
         .canonicalize()
