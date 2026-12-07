@@ -734,6 +734,14 @@ pub struct ScriptSource {
     /// file is not there" and "these are the bytes" are three facts, and an adjudicator that
     /// cannot tell them apart reads a missing file as an empty one.
     pub body: ScriptBody,
+    /// sha256 of the script's bytes AS READ, hex, or `None` when there were no bytes to hash - a
+    /// store path, a missing file, a directory, a binary. A session grant over a script run is keyed
+    /// on this rather than on the path, because the session writes through the gate too: a grant on
+    /// the path alone would let it rewrite the script between the grant and the next call, and then
+    /// the approval would be over code nobody saw. Over the digest, the next run is the same
+    /// program or it is not covered. `body` cannot serve - it is capped, so a script past the cap
+    /// has only a head, and a pin on a head is not a pin.
+    pub digest: Option<String>,
 }
 
 /// The scripts a shell command will run, read through `read`: one implementation with three
@@ -765,17 +773,22 @@ pub fn scripts_for(
         }
         // Before the open, not after: a store path is named and not read, and the sentence
         // says which store so a reader of the brief knows what is there and why not shown.
-        let body = match crate::intent::Surroundings::secret_store_of(&path, home) {
-            Some(store) => ScriptBody::Unreadable(format!(
-                "it is in the {store} store, and this is not opened to find out what it \
-                 contains. The command still runs an interpreter on that path"
-            )),
+        let (body, digest) = match crate::intent::Surroundings::secret_store_of(&path, home) {
+            Some(store) => (
+                ScriptBody::Unreadable(format!(
+                    "it is in the {store} store, and this is not opened to find out what it \
+                     contains. The command still runs an interpreter on that path"
+                )),
+                None,
+            ),
             None => match read(&path) {
-                Err(why) => ScriptBody::Unreadable(why),
-                Ok(bytes) => bounded(bytes),
+                Err(why) => (ScriptBody::Unreadable(why), None),
+                // The digest is over the FULL bytes, taken before `bounded` caps what the brief
+                // carries: the two must not disagree about what was read.
+                Ok(bytes) => (bounded(&bytes), Some(digest_of(&bytes))),
             },
         };
-        out.push(ScriptSource { path, body });
+        out.push(ScriptSource { path, body, digest });
     }
     out
 }
@@ -783,13 +796,13 @@ pub fn scripts_for(
 /// A script body as the brief can carry it: UTF-8, capped, and honest about both. The cap is
 /// larger than an argument's, because here the file body is the thing being judged. Past it
 /// the head is kept and the omission is stated, so nobody reads part of a program as all.
-fn bounded(bytes: Vec<u8>) -> ScriptBody {
+fn bounded(bytes: &[u8]) -> ScriptBody {
     const MAX: usize = 16_384;
-    match String::from_utf8(bytes) {
+    match std::str::from_utf8(bytes) {
         Err(_) => ScriptBody::Unreadable(
             "not UTF-8 — a binary, or text in an encoding this cannot show".into(),
         ),
-        Ok(text) if text.len() <= MAX => ScriptBody::Read(text),
+        Ok(text) if text.len() <= MAX => ScriptBody::Read(text.to_string()),
         Ok(text) => {
             let mut head = MAX;
             while head > 0 && !text.is_char_boundary(head) {
@@ -801,6 +814,16 @@ fn bounded(bytes: Vec<u8>) -> ScriptBody {
             }
         }
     }
+}
+
+/// What a script grant is pinned to: sha256 of the script's bytes, hex. Fixed-width and stable, so
+/// a grant taken before a restart still matches the file it was taken over - unlike a mtime, which
+/// a `touch` moves and a checkout rewrites without changing a byte.
+pub(crate) fn digest_of(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn literal_argv(words: &[letibot_code::shell::Word]) -> Vec<String> {
@@ -2234,7 +2257,7 @@ impl ToolRuntime {
                 continue;
             }
             let now = match self.backend.read(&s.path) {
-                Ok(bytes) => bounded(bytes),
+                Ok(bytes) => bounded(&bytes),
                 Err(e) => ScriptBody::Unreadable(e.to_string()),
             };
             if now == s.body {

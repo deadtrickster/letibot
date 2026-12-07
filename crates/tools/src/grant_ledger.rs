@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::adjudicate::ActionClass;
-use crate::grant::{Coverage, Grant, Written};
+use crate::grant::{Coverage, Grant, ScriptPin, Written};
 use crate::intent::Intent;
 
 /// What a card says when its session grant lands on the queue rather than the asker.
@@ -119,7 +119,16 @@ impl Kept {
                 .iter()
                 .map(|c| {
                     let intents: Vec<&str> = c.intents.iter().map(|i| i.as_str()).collect();
-                    format!("{} {} [{}]", c.program, c.class, intents.join(","))
+                    // The pin is part of the key, and without it two script grants would be the same
+                    // row: `bash a.sh` and `bash b.sh` share a program, a class and an intent set,
+                    // so the second write would have REPLACED the first and the first script would
+                    // have stopped being allowed. Same for the bytes - a re-approved edit of one
+                    // script is a new grant over that row.
+                    let pin = match &c.script {
+                        Some(p) => format!(" @{}#{}", p.path, p.digest),
+                        None => String::new(),
+                    };
+                    format!("{} {} [{}]{}", c.program, c.class, intents.join(","), pin)
                 })
                 .collect::<Vec<_>>()
                 .join("; "),
@@ -145,6 +154,14 @@ impl Kept {
                     "program": c.program,
                     "class": c.class.to_string(),
                     "intents": c.intents.iter().map(|i| i.as_str()).collect::<Vec<_>>(),
+                    // The pin goes with the grant: a script grant that lost it on the way to the
+                    // store would cover nothing after a restart, which is fail-closed but wrong -
+                    // the operator allowed that script, and the session would ask again for it.
+                    "script": c.script.as_ref().map(|p| serde_json::json!({
+                        "program": p.program,
+                        "path": p.path,
+                        "digest": p.digest,
+                    })),
                 })).collect::<Vec<_>>(),
                 "why": g.why,
             }),
@@ -203,6 +220,18 @@ impl Kept {
                                 .iter()
                                 .map(|i| Intent::parse(i.as_str()?))
                                 .collect::<Option<BTreeSet<_>>>()?,
+                            // Read back when it is there and absent when it is not, so a grant kept
+                            // by an older daemon still parses. A pin that failed to read whole would
+                            // be a grant over a script nobody pinned, and `parse` answers `None` for
+                            // a row it cannot read whole rather than guessing.
+                            script: match c.get("script") {
+                                None | Some(serde_json::Value::Null) => None,
+                                Some(s) => Some(ScriptPin {
+                                    program: s.get("program")?.as_str()?.to_string(),
+                                    path: s.get("path")?.as_str()?.to_string(),
+                                    digest: s.get("digest")?.as_str()?.to_string(),
+                                }),
+                            },
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
@@ -313,6 +342,7 @@ mod tests {
                     cost: Cost::Free,
                 },
                 intents: [Intent::Inspect].into_iter().collect(),
+                script: None,
             }],
             why: "answered".into(),
         };
@@ -328,5 +358,150 @@ mod tests {
             assert_eq!(Kept::parse(kept.kind(), &kept.body()).as_ref(), Some(&kept));
         }
         assert_eq!(Kept::parse("view", "{\"path\":\"/x\"}"), None);
+    }
+
+    /// A grant is kept as JSON on disk and read back at decision time, sometimes after a restart,
+    /// so the pin has to survive the round trip whole. A pin that read back as `None` would be
+    /// worse than no pin at all: it would look like a grant with nothing to check.
+    #[test]
+    fn a_script_pin_reads_back_as_the_bytes_it_was_taken_at() {
+        let pin = ScriptPin {
+            program: "bash".into(),
+            path: "/w/deploy.sh".into(),
+            digest: "a1".into(),
+        };
+        let grant = Grant {
+            written: Written::Enumerated {
+                patterns: vec!["bash /w/deploy.sh".into()],
+            },
+            coverage: vec![Coverage {
+                program: "bash".into(),
+                class: ActionClass {
+                    access: Access::Exec,
+                    scope: EffectScope::HostProject,
+                    reversibility: Reversibility::Reversible,
+                    cost: Cost::Free,
+                },
+                intents: [Intent::ExecuteCode].into_iter().collect(),
+                script: Some(pin.clone()),
+            }],
+            why: "answered".into(),
+        };
+        let kept = Kept::Allow(grant);
+        assert_eq!(Kept::parse(kept.kind(), &kept.body()).as_ref(), Some(&kept));
+        // And the pin is on what came back, which is the half that would be silently lost.
+        let back = Kept::parse(kept.kind(), &kept.body()).expect("a kept grant");
+        match back {
+            Kept::Allow(g) => assert_eq!(
+                g.coverage[0].script.as_ref(),
+                Some(&pin),
+                "the pin did not survive the ledger"
+            ),
+            other => panic!("not a grant: {other:?}"),
+        }
+        // A row written before the pin existed has no `script` key at all, and reads back as it
+        // always did rather than failing. Taken from a real body and had the key removed, because a
+        // hand-written one would only be testing a guess at the wire format.
+        let legacy = {
+            let mut v: serde_json::Value = serde_json::from_str(&kept.body()).unwrap();
+            v["coverage"][0].as_object_mut().unwrap().remove("script");
+            v.to_string()
+        };
+        let pre_pin = Grant {
+            written: Written::Enumerated {
+                patterns: vec!["bash /w/deploy.sh".into()],
+            },
+            coverage: vec![Coverage {
+                program: "bash".into(),
+                class: ActionClass {
+                    access: Access::Exec,
+                    scope: EffectScope::HostProject,
+                    reversibility: Reversibility::Reversible,
+                    cost: Cost::Free,
+                },
+                intents: [Intent::ExecuteCode].into_iter().collect(),
+                script: None,
+            }],
+            why: "answered".into(),
+        };
+        assert_eq!(
+            Kept::parse("allow", &legacy),
+            Some(Kept::Allow(pre_pin)),
+            "a pre-pin row no longer reads"
+        );
+    }
+
+    /// Two scripts, two rows. Without the pin in the key the second would REPLACE the first's row -
+    /// same program, same class, same intents - and silently take the first script's grant away
+    /// while the operator watched nothing happen.
+    #[test]
+    fn a_pin_makes_two_script_grants_two_rows_and_not_one() {
+        let grant = |path: &str, digest: &str| {
+            Kept::Allow(Grant {
+                written: Written::Enumerated {
+                    patterns: vec![format!("bash {path}")],
+                },
+                coverage: vec![Coverage {
+                    program: "bash".into(),
+                    class: ActionClass {
+                        access: Access::Exec,
+                        scope: EffectScope::HostProject,
+                        reversibility: Reversibility::Reversible,
+                        cost: Cost::Free,
+                    },
+                    intents: [Intent::ExecuteCode].into_iter().collect(),
+                    script: Some(ScriptPin {
+                        program: "bash".into(),
+                        path: path.into(),
+                        digest: digest.into(),
+                    }),
+                }],
+                why: "answered".into(),
+            })
+        };
+        // Two scripts: two keys, so both grants stand.
+        assert_ne!(
+            grant("/w/a.sh", "a1").key(),
+            grant("/w/b.sh", "b1").key(),
+            "the second script's grant has the first's key"
+        );
+        // The same script at the same bytes: one key, so re-answering refreshes the row rather than
+        // piling up a second one for it.
+        assert_eq!(grant("/w/a.sh", "a1").key(), grant("/w/a.sh", "a1").key());
+        // The same script rewritten: a new key, because the answer was about other bytes.
+        assert_ne!(
+            grant("/w/a.sh", "a1").key(),
+            grant("/w/a.sh", "a2").key(),
+            "a rewritten script reuses the old row"
+        );
+        // And a grant with no pin keeps the key it always had, so no row already on disk changes
+        // its name under a restart: the pin's markers are what the key carries, and an unpinned
+        // grant carries neither.
+        let unpinned = Kept::Allow(Grant {
+            written: Written::Enumerated {
+                patterns: vec!["git status".into()],
+            },
+            coverage: vec![Coverage {
+                program: "git".into(),
+                class: ActionClass {
+                    access: Access::Read,
+                    scope: EffectScope::HostProject,
+                    reversibility: Reversibility::Reversible,
+                    cost: Cost::Free,
+                },
+                intents: [Intent::Inspect].into_iter().collect(),
+                script: None,
+            }],
+            why: "answered".into(),
+        });
+        let key = unpinned.key();
+        assert!(
+            !key.contains('@') && !key.contains('#'),
+            "an unpinned grant's key grew a pin marker: {key}"
+        );
+        assert!(
+            key.starts_with("git ") && key.ends_with("[inspect]"),
+            "an unpinned grant's key changed shape: {key}"
+        );
     }
 }

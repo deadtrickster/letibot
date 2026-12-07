@@ -2233,6 +2233,7 @@ fn a_grant_taken_over_a_bounded_call_covers_the_next_and_not_a_wider_one() {
                 program: read.grant_program.clone().expect("a program"),
                 class,
                 intents: read.intents.clone(),
+                script: None,
             }],
             why: "test: the operator answered this once".into(),
         };
@@ -2245,6 +2246,7 @@ fn a_grant_taken_over_a_bounded_call_covers_the_next_and_not_a_wider_one() {
             read.grant_program.as_deref().unwrap_or_default(),
             class,
             &read.intents,
+            None,
         )
     };
 

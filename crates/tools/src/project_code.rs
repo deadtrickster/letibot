@@ -95,6 +95,58 @@ fn stage_runs_project_code(stage: &letibot_code::shell::Stage) -> Option<Found> 
     None
 }
 
+/// The script a session grant could be pinned to: ONE interpreter stage, handed ONE script file
+/// whose bytes the gate actually read. `None` for `bash -c` and every other argument runner, for a
+/// compound line, for a word nobody could read, and for a script the gate could not read - each of
+/// those is a call whose contents no grant could promise anything about, and `None` is the answer
+/// that keeps asking.
+///
+/// The pin is the whole reason a script run can be granted at all. Without it the grant would be on
+/// the PATH, and this session writes through the gate too: rewrite the script between the grant and
+/// the next call and the approval is over code nobody saw. With it, the next run is the same program
+/// or it is not covered.
+pub fn pinned_script(
+    baseline: &Baseline,
+    scripts: &[crate::runtime::ScriptSource],
+) -> Option<crate::grant::ScriptPin> {
+    use crate::grant::ScriptPin;
+    // A command nobody could read whole is not a script run; neither is one with no parse.
+    if !baseline.resolved {
+        return None;
+    }
+    let n = baseline.command.as_ref()?;
+    // One stage. `bash a.sh && rm -rf /` is not a script run: the second half is not the script, and
+    // a grant keyed on the first would settle the second.
+    if n.stages.len() != 1 {
+        return None;
+    }
+    let stage = &n.stages[0];
+    let spelled = stage.program.literal()?;
+    let argv: Vec<String> = stage
+        .argv
+        .iter()
+        .map(|w| w.literal().map(str::to_string))
+        .collect::<Option<Vec<_>>>()?;
+    // The same unwrapping `scripts_for` and the classifier do, so the file read here is the file
+    // `script_argument` names: `timeout 900 bash a.sh` reads a.sh, not `timeout`.
+    let (program, skip) = match crate::intent::unwrap_wrapper(spelled, &stage.argv) {
+        Some((inner, at)) => (inner, at + 1),
+        None => (spelled.to_string(), 0),
+    };
+    let argv = argv.get(skip.min(argv.len())..).unwrap_or(&[]);
+    let path = crate::intent::script_argument(&program, argv)?;
+    // The grant's own key, so the pin and the coverage entry can never disagree about the name.
+    let named = baseline.grant_program.clone()?;
+    // The bytes, as read. A `None` digest is a script the gate never got to hash - missing, a
+    // directory, a store path, a binary - and there is nothing to pin to one.
+    let digest = scripts.iter().find(|s| s.path == path)?.digest.clone()?;
+    Some(ScriptPin {
+        program: named,
+        path,
+        digest,
+    })
+}
+
 /// The sub-verb that makes this program run the project's code, when one does. A build script runs on
 /// `cargo check` and `cargo clippy` exactly as on `cargo build`, so excluding them would leave the
 /// argument open one flag over.
@@ -376,5 +428,89 @@ mod tests {
     fn a_non_command_call_is_not_a_runner() {
         let b = Baseline::of_paths(["a/b.txt"], true, false, &surroundings());
         assert_eq!(runs_project_code(&b), None);
+    }
+
+    fn script(path: &str, text: &str) -> crate::runtime::ScriptSource {
+        crate::runtime::ScriptSource {
+            path: path.into(),
+            body: crate::runtime::ScriptBody::Read(text.into()),
+            digest: Some("a1".into()),
+        }
+    }
+
+    /// What the pin is made of, and the shapes it refuses. The pin stands in for an answer about the
+    /// whole call, so it may only be made where the call is exactly `bash THIS FILE` and the bytes
+    /// were measured: anything else and the grant would cover more than was answered for.
+    #[test]
+    fn a_pin_is_made_only_for_one_script_run_at_measured_bytes() {
+        let one = script("/w/deploy.sh", "echo one\n");
+        let b = Baseline::of_command_with(
+            "bash /w/deploy.sh",
+            &surroundings(),
+            std::slice::from_ref(&one),
+        );
+        assert_eq!(
+            pinned_script(&b, std::slice::from_ref(&one)),
+            Some(crate::grant::ScriptPin {
+                program: "bash".into(),
+                path: "/w/deploy.sh".into(),
+                digest: "a1".into(),
+            })
+        );
+
+        // `bash -c` runs text that is not a file, so there are no bytes to pin and the grant would
+        // cover whatever the next `-c` said.
+        let inline = Baseline::of_command_with(
+            "bash -c 'echo one'",
+            &surroundings(),
+            &[crate::runtime::ScriptSource {
+                path: String::new(),
+                body: crate::runtime::ScriptBody::Read("echo one\n".into()),
+                digest: Some("a1".into()),
+            }],
+        );
+        assert_eq!(
+            pinned_script(&inline, &[]),
+            None,
+            "`bash -c` was pinned as if it were a file"
+        );
+
+        // Two stages: the grant would cover the second line, which nothing was asked about.
+        let two = Baseline::of_command_with(
+            "bash /w/deploy.sh && rm -rf /w/build",
+            &surroundings(),
+            std::slice::from_ref(&one),
+        );
+        assert_eq!(
+            pinned_script(&two, std::slice::from_ref(&one)),
+            None,
+            "a compound line was pinned"
+        );
+
+        // An unresolved word may be anything at all, so there is no path to pin.
+        let hole =
+            Baseline::of_command_with("bash $SCRIPT", &surroundings(), std::slice::from_ref(&one));
+        assert_eq!(
+            pinned_script(&hole, std::slice::from_ref(&one)),
+            None,
+            "an unresolved argument was pinned"
+        );
+
+        // And a script whose bytes were not read has nothing to pin it to: a pin over an unknown
+        // digest would match nothing at all, which is a grant that never fires.
+        let unread = Baseline::of_command_with(
+            "bash /w/deploy.sh",
+            &surroundings(),
+            &[crate::runtime::ScriptSource {
+                path: "/w/deploy.sh".into(),
+                body: crate::runtime::ScriptBody::Unreadable("NotFound(/w/deploy.sh)".into()),
+                digest: None,
+            }],
+        );
+        assert_eq!(
+            pinned_script(&unread, &[]),
+            None,
+            "an unread script was pinned"
+        );
     }
 }

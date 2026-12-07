@@ -323,6 +323,9 @@ fn as_grant(r: &Reading) -> Grant {
             program: r.program.clone(),
             class: r.class,
             intents: r.baseline.intents.clone(),
+            // A replayed row carries a baseline, not the script's bytes, so there is nothing to pin
+            // it to - and a runner-shaped row then reads exactly as it did before the pin existed.
+            script: None,
         }],
         why: "replayed: a person answered this".into(),
     }
@@ -668,6 +671,7 @@ pub fn sweep(path: &Path, env: &Surroundings) -> Result<Report, String> {
                         &now.program,
                         now.class,
                         &now.baseline.intents,
+                        None,
                     )
                     .is_ok()
                 });

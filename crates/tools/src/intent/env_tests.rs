@@ -266,6 +266,7 @@ fn a_grant_for_the_bare_name_does_not_cover_a_stage_that_runs_another_binary() {
             program: ordinary.grant_program.clone().expect("a program"),
             class,
             intents: ordinary.intents.clone(),
+            script: None,
         }],
         why: "test: the operator answered this once".into(),
     };
@@ -276,6 +277,7 @@ fn a_grant_for_the_bare_name_does_not_cover_a_stage_that_runs_another_binary() {
             b.grant_program.as_deref().unwrap_or_default(),
             class,
             &b.intents,
+            None,
         )
     };
     // It covers the bare command...

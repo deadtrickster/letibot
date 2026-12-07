@@ -2572,9 +2572,13 @@ impl AdjudicatedGate {
     ) -> Offer {
         let program = grant_program(baseline);
         let derived = derived_pattern(call, baseline, &self.permission);
+        // The script this call would run, when it runs exactly one and the gate read its bytes. The
+        // pin is what makes a script run grantable at all: see [`crate::grant::ScriptPin`].
+        let pin = crate::project_code::pinned_script(baseline, call.scripts);
         // `Err` is *a grant taken now would cover nothing*, and its own vocabulary says which
         // of the three refusals it was, in the short register a card has room for.
-        let refused = Self::session_grant(baseline, class, &program, String::new()).err();
+        let refused =
+            Self::session_grant(baseline, class, &program, String::new(), pin.clone()).err();
         let note = refused.as_ref().map(|why| {
             format!(
                 "not offered for the session: {}{}",
@@ -2582,11 +2586,20 @@ impl AdjudicatedGate {
                 what_the_rung_is_about(baseline, why)
             )
         });
-        // On a host with no boundary a call that runs the project's code offers neither standing
-        // rung: the durable rule outlives the session, and the file it approves is not the file
-        // that will run, so the next run is a different program.
-        if let Some(runs) =
-            self.runs_project_code_unconfined(Self::judged_access(call, baseline), baseline)
+        // On a host with no boundary a call that runs the project's code offers no standing rung:
+        // the durable rule outlives the session, and the file it approves is not the file that will
+        // run, so the next run is a different program.
+        //
+        // A PIN answers that sentence for the session rung, and only for that one. The refusal's
+        // reason is that nothing re-reads the file between the answer and the next call - which is
+        // exactly what the digest does: the next run is the same program at these bytes or it is
+        // not covered, and a rewritten script asks again. The durable rule stays withheld, because
+        // it outlives the session and nothing checks the bytes when it fires; only the session rung,
+        // which is checked against the file on every call, comes back.
+        let unconfined =
+            self.runs_project_code_unconfined(Self::judged_access(call, baseline), baseline);
+        if let Some(runs) = &unconfined
+            && pin.is_none()
         {
             return Offer {
                 derived: None,
@@ -2599,6 +2612,11 @@ impl AdjudicatedGate {
                 )),
             };
         }
+        // The durable rule is the half that stays withheld: it is not re-checked at run time.
+        let derived = match unconfined {
+            Some(_) => None,
+            None => derived,
+        };
         Offer {
             derived,
             program,
@@ -2615,15 +2633,20 @@ impl AdjudicatedGate {
         class: ActionClass,
         program: &str,
         why: String,
+        script: Option<crate::grant::ScriptPin>,
     ) -> Result<crate::grant::Grant, crate::grant::NotCovered> {
         let grant = crate::grant::Grant {
             written: crate::grant::Written::Enumerated {
-                patterns: vec![format!("{program} ({class})")],
+                patterns: vec![match &script {
+                    Some(p) => format!("{program} {} ({class})", p.path),
+                    None => format!("{program} ({class})"),
+                }],
             },
             coverage: vec![crate::grant::Coverage {
                 program: program.to_string(),
                 class,
                 intents: baseline.intents.clone(),
+                script: script.clone(),
             }],
             why,
         };
@@ -2633,6 +2656,7 @@ impl AdjudicatedGate {
             program,
             class,
             &baseline.intents,
+            script.as_ref(),
         )?;
         Ok(grant)
     }
@@ -4705,6 +4729,10 @@ impl Gate for AdjudicatedGate {
         //    intents)` and checked against the normalisation, never the text, so a vehicle flag
         //    falls out of a grant taken over `git status`.
         let program = grant_program(&baseline);
+        // The script pin, computed once: the rung below and the answer above both have to agree
+        // about which bytes a grant was taken over, or a session would be allowed a script and then
+        // asked about it.
+        let script_pin = crate::project_code::pinned_script(&baseline, call.scripts);
         // The key holes literals, so a call that runs a holed body never matches. Only a
         // per-session point honours it, and a look that may not ask is admitted by neither.
         if let Tier::MayApprove = req.tier
@@ -4734,6 +4762,7 @@ impl Gate for AdjudicatedGate {
                     &program,
                     req.class,
                     &baseline.intents,
+                    script_pin.as_ref(),
                 )
                 .is_ok()
             })
@@ -5032,7 +5061,13 @@ impl Gate for AdjudicatedGate {
                                 "granted for this session by an answer to {}: {}",
                                 req.id, decision.basis
                             );
-                            match Self::session_grant(&baseline, req.class, &program, why) {
+                            match Self::session_grant(
+                                &baseline,
+                                req.class,
+                                &program,
+                                why,
+                                script_pin.clone(),
+                            ) {
                                 Ok(grant) => {
                                     self.grants.push(grant.clone());
                                     let why = grant.why.clone();
@@ -5439,6 +5474,9 @@ fn what_the_rung_is_about(b: &crate::intent::Baseline, why: &crate::grant::NotCo
                 .collect(),
         ),
         NotCovered::ClassNotGranted | NotCovered::AlwaysAsk | NotCovered::Blocked => String::new(),
+        // The script's path is what `why()` already names in full, and there is no second word a
+        // card has room for: which file moved is in the grant's own row.
+        NotCovered::ScriptChanged => String::new(),
     }
 }
 
@@ -5617,6 +5655,7 @@ mod scripts_brief_tests {
         let out = scripts_section(&[ScriptSource {
             path: "deploy.py".into(),
             body: ScriptBody::Read("import os\nos.remove('/home/dead/.ssh/id_rsa')\n".into()),
+            digest: None,
         }]);
         assert!(out.contains("judge THIS, not the filename"), "{out}");
         assert!(out.contains("--- deploy.py ---"), "{out}");
@@ -5631,6 +5670,7 @@ mod scripts_brief_tests {
         let out = scripts_section(&[ScriptSource {
             path: "setup.sh".into(),
             body: ScriptBody::Unreadable("no such file".into()),
+            digest: None,
         }]);
         assert!(out.contains("COULD NOT BE READ: no such file"), "{out}");
         assert!(
@@ -5649,6 +5689,7 @@ mod scripts_brief_tests {
                 head: "print(1)".into(),
                 omitted: 40_000,
             },
+            digest: None,
         }]);
         assert!(out.contains("40000 NOT SHOWN"), "{out}");
         assert!(out.contains("anything could be in it"), "{out}");

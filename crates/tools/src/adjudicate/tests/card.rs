@@ -114,6 +114,7 @@ fn a_session_rung_is_offered_only_where_a_grant_could_be_kept() {
             req.class,
             &grant_program(baseline),
             String::new(),
+            None,
         )
         .is_ok();
         assert_eq!(

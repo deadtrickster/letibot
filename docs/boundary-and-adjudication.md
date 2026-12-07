@@ -453,6 +453,16 @@ TEXT rather than a program word: the shells, `eval`, `exec`, `source`, `.`, `su`
 `firecode`. The card keeps `allow_once`, keeps *Always allow* wherever one command's words can settle
 the call (`the_rule_that_admits` writes exactly that command and never `program *`), and offers no
 session rung - a grant keyed on the arguments is a grant for one call, which the card already has.
+- **The one runner that does get a session rung, and what it costs.** `bash deploy.sh` names a file
+whose bytes were read and can be measured, so the grant is pinned to them: `grant::ScriptPin`
+records the program, the path and the sha256 of the script at grant time
+(`runtime::ScriptSource::digest`, taken over the FULL bytes rather than a truncated head), and
+`Grant::covers` admits the next `bash deploy.sh` only while that digest still matches. A rewritten
+script is refused with `NotCovered::ScriptChanged` - its own sentence, not one of the other five -
+and another path is refused as any runner is. `project_code::pinned_script` makes the pin and only
+for a resolved single-stage literal, so `bash -c`, a compound line, an unresolved word and an unread
+script all get no pin and no rung. The arguments are not part of the pin: what was pinned is the part
+of the call that is code.
 
 The normaliser holds no table of programs, on purpose. That knowledge is a separate, small, named
 table (`intent::EXECUTION_VEHICLES`): `git` (`-c core.pager=`/`core.editor=`, `--upload-pack`,

@@ -177,6 +177,29 @@ fn bash_at<'a>(args: &'a Value, turn_id: &'a str) -> GateCall<'a> {
     }
 }
 
+/// The same `bash` call with the script it names handed over at these bytes, which is how the real
+/// tool reaches the gate: [`crate::runtime::scripts_for`] measures the file and puts the digest on
+/// the row, and a pin the gate cannot measure is a pin that never gets written.
+fn bash_script_at<'a>(
+    args: &'a Value,
+    turn_id: &'a str,
+    scripts: &'a [crate::runtime::ScriptSource],
+) -> GateCall<'a> {
+    GateCall {
+        scripts,
+        ..bash_at(args, turn_id)
+    }
+}
+
+/// One script's bytes, with the digest the runtime would have computed for exactly those bytes.
+fn one_script(path: &str, text: &str) -> crate::runtime::ScriptSource {
+    crate::runtime::ScriptSource {
+        path: path.into(),
+        body: crate::runtime::ScriptBody::Read(text.into()),
+        digest: Some(crate::runtime::digest_of(text.as_bytes())),
+    }
+}
+
 mod allow_all;
 mod automode_in_scope;
 mod boundary;

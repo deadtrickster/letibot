@@ -30,6 +30,32 @@ pub struct Coverage {
     /// operator agreed to rather than as four enum names, and checked so a program
     /// whose intents grew - a vehicle flag appearing - falls out.
     pub intents: BTreeSet<Intent>,
+    /// What a script run is pinned to, and only for one that is: `None` on every grant that is not
+    /// about a script file, which is every grant except the ones [`ScriptPin`] describes.
+    pub script: Option<ScriptPin>,
+}
+
+/// A session grant over a script run, pinned to the script's BYTES rather than to its path.
+///
+/// Why a pin and not the path: the session writes through the gate too, so between the grant and
+/// the next call it can rewrite the script. A grant keyed on the path alone is then a grant over
+/// any code the agent can write to that path, which is `ExecuteCode` by another route and exactly
+/// what [`Grant::covers`]' runner refusal exists to stop. The same reasoning is on the card for a
+/// host with no boundary: "a grant cannot stand in for the file that will exist by the next run".
+/// The digest is what makes that sentence false - the next run is the same program or it is not
+/// covered, and a rewritten script asks again.
+///
+/// The arguments are deliberately NOT part of the pin. A class grant is not keyed on arguments
+/// anywhere else in this module - the operands of a call are not its key - and what was pinned is
+/// the part of the call that is code.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScriptPin {
+    /// The interpreter's name as the grant names it (`bash`, `python3`).
+    pub program: String,
+    /// The script path as the command spelled it.
+    pub path: String,
+    /// sha256 of the script's bytes at grant time, hex.
+    pub digest: String,
 }
 
 /// The programs a grant key names: one, or a compound call's list (see
@@ -65,10 +91,20 @@ impl Coverage {
                 .join(", ")
         };
         format!(
-            "`{}` — {what}; effect lands {}, {}",
+            "`{}` — {what}; effect lands {}, {}{}",
             self.program,
             self.class.scope.as_str(),
-            self.class.reversibility.as_str()
+            self.class.reversibility.as_str(),
+            // The pin is the whole of what such a grant means, so a listing that dropped it would
+            // read as a permission over the interpreter rather than over one file's contents.
+            match &self.script {
+                Some(p) => format!(
+                    "; ONLY this script at these bytes — `{}` at sha256 {}…",
+                    p.path,
+                    p.digest.chars().take(12).collect::<String>()
+                ),
+                None => String::new(),
+            }
         )
     }
 }
@@ -126,6 +162,10 @@ pub enum NotCovered {
     /// Its effect IS its arguments - `firecode`, `sudo`, `env`, `xargs`, `nohup`, `timeout`,
     /// `sh -c` - so the class is about the next command's words. See [`crate::intent::runs_its_arguments`].
     RunsItsArguments,
+    /// A script this session already allowed has changed since the grant was taken. The grant is
+    /// keyed on the script's bytes as well as its path, so this is the one refusal that says the
+    /// answer would have been yes once: allow the new bytes and the run after it is covered.
+    ScriptChanged,
 }
 
 impl NotCovered {
@@ -137,6 +177,7 @@ impl NotCovered {
             NotCovered::Blocked => "blocked",
             NotCovered::Unknown => "unknown",
             NotCovered::RunsItsArguments => "runs_its_arguments",
+            NotCovered::ScriptChanged => "script_changed",
         }
     }
 
@@ -181,6 +222,14 @@ impl NotCovered {
                  different program, so a standing permission over one of these is a \
                  permission for anything it could be told to run."
             }
+            NotCovered::ScriptChanged => {
+                "this session's grant covers a script, and that script has been rewritten since \
+                 the grant was taken. The grant is keyed on the file's CONTENTS as well as its \
+                 path, because this session writes through this gate too: a grant on the path \
+                 alone would be a grant over whatever code could be put there next. The bytes \
+                 differ, so this is a different program - allow the new one and the run after it \
+                 is covered."
+            }
         }
     }
 
@@ -198,8 +247,20 @@ impl NotCovered {
             NotCovered::Blocked => "nothing a session grants reaches a blocked action",
             NotCovered::Unknown => "a program in it is not classified",
             NotCovered::RunsItsArguments => "it runs a program its arguments name",
+            NotCovered::ScriptChanged => "the script it allowed has been rewritten since",
         }
     }
+}
+
+/// What a grant's pins say about a script run, from [`Grant::script_verdict`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScriptVerdict {
+    /// A coverage entry holds this exact pin.
+    Pinned,
+    /// This grant says nothing about that file, so the call is an ordinary runner.
+    NoPin,
+    /// This grant pinned that path, and the bytes are not the ones it pinned.
+    Rewritten,
 }
 
 impl Grant {
@@ -213,6 +274,7 @@ impl Grant {
         program: &str,
         class: ActionClass,
         intents: &BTreeSet<Intent>,
+        script: Option<&ScriptPin>,
     ) -> Result<(), NotCovered> {
         if !resolved {
             return Err(NotCovered::Unresolved);
@@ -238,8 +300,17 @@ impl Grant {
         // A program whose effect is the arguments it is handed is not a program a class describes:
         // `firecode --help` and `firecode run make` share a name and a class, and only the second
         // runs anything.
+        //
+        // The one exception is a script run whose bytes the grant pinned. That is still a runner -
+        // `bash other.sh` is a different call - but the grant is not over the interpreter's name,
+        // it is over THESE bytes at THIS path, which is the one thing about a runner a class can
+        // hold still. A rewritten script therefore asks again, and says why.
         if runs.iter().any(|p| crate::intent::runs_its_arguments(p)) {
-            return Err(NotCovered::RunsItsArguments);
+            match self.script_verdict(script) {
+                ScriptVerdict::Pinned => {}
+                ScriptVerdict::NoPin => return Err(NotCovered::RunsItsArguments),
+                ScriptVerdict::Rewritten => return Err(NotCovered::ScriptChanged),
+            }
         }
         let mut its: Vec<&str> = runs
             .iter()
@@ -270,6 +341,37 @@ impl Grant {
         }
     }
 
+    /// Whether a runner-shaped call is one this grant pinned. Asked apart from `covers` so the
+    /// refusal can name WHICH of the two it is: "nothing here covers a runner" and "the script you
+    /// allowed has moved" are different sentences to the person, and the second one says the answer
+    /// would have been yes once.
+    fn script_verdict(&self, script: Option<&ScriptPin>) -> ScriptVerdict {
+        let Some(call) = script else {
+            // No script on this call, so nothing was pinned and nothing can be.
+            return ScriptVerdict::NoPin;
+        };
+        if self
+            .coverage
+            .iter()
+            .any(|c| c.script.as_ref() == Some(call))
+        {
+            return ScriptVerdict::Pinned;
+        }
+        // Same file, different bytes: the grant did speak about this script, and it has moved.
+        let same_file = self.coverage.iter().any(|c| {
+            c.script
+                .as_ref()
+                .is_some_and(|p| p.program == call.program && p.path == call.path)
+        });
+        if same_file {
+            ScriptVerdict::Rewritten
+        } else {
+            ScriptVerdict::NoPin
+        }
+    }
+}
+
+impl Grant {
     /// What this grant includes, said out loud before anybody accepts it. `vehicles` is passed in
     /// because this module holds no table; a caller with none passes an empty slice and the sentence
     /// says how many it could not classify, since absence is not permission.
@@ -371,6 +473,7 @@ mod tests {
                 program: "git".into(),
                 class: inspect_class(),
                 intents: intents(&[Intent::Inspect]),
+                script: None,
             }],
             why: "the model listed the read-only git subcommands and I approved them".into(),
         }
@@ -386,7 +489,8 @@ mod tests {
                 true,
                 "git",
                 inspect_class(),
-                &intents(&[Intent::Inspect])
+                &intents(&[Intent::Inspect]),
+                None,
             ),
             Ok(())
         );
@@ -404,7 +508,8 @@ mod tests {
                 true,
                 "git",
                 inspect_class(),
-                &intents(&[Intent::Inspect, Intent::ExecuteCode])
+                &intents(&[Intent::Inspect, Intent::ExecuteCode]),
+                None,
             ),
             Err(NotCovered::ClassNotGranted)
         );
@@ -421,7 +526,8 @@ mod tests {
                 true,
                 "git",
                 write,
-                &intents(&[Intent::WriteFile])
+                &intents(&[Intent::WriteFile]),
+                None,
             ),
             Err(NotCovered::ClassNotGranted)
         );
@@ -450,6 +556,7 @@ mod tests {
                     Intent::Disclose,
                     Intent::Unknown,
                 ]),
+                script: None,
             }],
             why: "I know what I am doing".into(),
         };
@@ -457,7 +564,7 @@ mod tests {
 
         // Unresolvable: `NotRun` stands.
         assert_eq!(
-            g.covers(&Tier::MayApprove, false, "git", inspect_class(), &all),
+            g.covers(&Tier::MayApprove, false, "git", inspect_class(), &all, None),
             Err(NotCovered::Unresolved)
         );
         // Always-ask: the operator decides these every time.
@@ -470,7 +577,8 @@ mod tests {
                 true,
                 "git",
                 inspect_class(),
-                &all
+                &all,
+                None,
             ),
             Err(NotCovered::AlwaysAsk)
         );
@@ -484,7 +592,8 @@ mod tests {
                 true,
                 "git",
                 inspect_class(),
-                &all
+                &all,
+                None,
             ),
             Err(NotCovered::Blocked)
         );
@@ -527,6 +636,7 @@ mod tests {
                 program: "ls, which, firecode, head".into(),
                 class: inspect_class(),
                 intents: intents(&[Intent::Inspect, Intent::ReadFile, Intent::Unknown]),
+                script: None,
             }],
             why: "granted for this session by an answer to the card".into(),
         };
@@ -537,7 +647,8 @@ mod tests {
                 true,
                 "ls, which, firecode, head",
                 inspect_class(),
-                &intents(&[Intent::Inspect, Intent::ReadFile, Intent::Unknown])
+                &intents(&[Intent::Inspect, Intent::ReadFile, Intent::Unknown]),
+                None,
             ),
             Err(NotCovered::Unknown)
         );
@@ -549,7 +660,8 @@ mod tests {
                 true,
                 "firecode",
                 inspect_class(),
-                &intents(&[Intent::Unknown])
+                &intents(&[Intent::Unknown]),
+                None,
             ),
             Err(NotCovered::Unknown)
         );
@@ -568,6 +680,7 @@ mod tests {
                 program: "env".into(),
                 class: inspect_class(),
                 intents: intents(&[Intent::ExecuteCode, Intent::Inspect]),
+                script: None,
             }],
             why: "the operator answered `env FOO=1 ls`".into(),
         };
@@ -578,7 +691,8 @@ mod tests {
                     true,
                     line,
                     inspect_class(),
-                    &intents(&[Intent::ExecuteCode, Intent::Inspect])
+                    &intents(&[Intent::ExecuteCode, Intent::Inspect]),
+                    None,
                 ),
                 Err(NotCovered::RunsItsArguments),
                 "{line}"
@@ -592,9 +706,133 @@ mod tests {
                 true,
                 "ls",
                 inspect_class(),
-                &intents(&[Intent::ExecuteCode, Intent::Inspect])
+                &intents(&[Intent::ExecuteCode, Intent::Inspect]),
+                None,
             ),
             Err(NotCovered::ClassNotGranted)
+        );
+    }
+
+    /// A script grant, pinned to the bytes it was answered for. The path is what the operator was
+    /// shown and the digest is what makes "the same script" a checkable claim rather than a hope.
+    fn pinned_script() -> ScriptPin {
+        ScriptPin {
+            program: "bash".into(),
+            path: "/w/deploy.sh".into(),
+            digest: "aaa".into(),
+        }
+    }
+
+    fn deploy_grant() -> Grant {
+        Grant {
+            written: Written::Enumerated {
+                patterns: vec!["bash /w/deploy.sh".into()],
+            },
+            coverage: vec![Coverage {
+                program: "bash".into(),
+                class: inspect_class(),
+                intents: intents(&[Intent::ExecuteCode, Intent::WriteFile]),
+                script: Some(pinned_script()),
+            }],
+            why: "this session, bash /w/deploy.sh at these bytes".into(),
+        }
+    }
+
+    /// The operator's ruling on R436 item 2, the case the whole thing is for: `bash deploy.sh`,
+    /// answered once, and then `bash deploy.sh` again with the file untouched.
+    #[test]
+    fn a_script_grant_covers_the_same_script_at_the_same_bytes() {
+        let g = deploy_grant();
+        assert_eq!(
+            g.covers(
+                &Tier::MayApprove,
+                true,
+                "bash",
+                inspect_class(),
+                &intents(&[Intent::ExecuteCode, Intent::WriteFile]),
+                Some(&pinned_script()),
+            ),
+            Ok(())
+        );
+        // The arguments are not part of the pin, on purpose: what was pinned is the script, and
+        // `bash deploy.sh --staging` runs the same bytes.
+        assert_eq!(
+            g.script_verdict(Some(&pinned_script())),
+            ScriptVerdict::Pinned
+        );
+    }
+
+    /// A rewritten script asks again, and says so. This is the case a path-only grant gets wrong:
+    /// `bash deploy.sh` on the second call would run whatever the first call's answer left behind
+    /// after an edit, with nothing in the record that the file had changed.
+    #[test]
+    fn a_rewritten_script_asks_again_and_says_why() {
+        let g = deploy_grant();
+        let rewritten = ScriptPin {
+            digest: "bbb".into(),
+            ..pinned_script()
+        };
+        assert_eq!(
+            g.covers(
+                &Tier::MayApprove,
+                true,
+                "bash",
+                inspect_class(),
+                &intents(&[Intent::ExecuteCode, Intent::WriteFile]),
+                Some(&rewritten),
+            ),
+            Err(NotCovered::ScriptChanged)
+        );
+        assert_eq!(g.script_verdict(Some(&rewritten)), ScriptVerdict::Rewritten);
+        // And the refusal is its own sentence, not one of the five already spent: a card that
+        // read "not covered" here would send the operator looking for a different program.
+        assert!(
+            ![
+                NotCovered::ClassNotGranted,
+                NotCovered::Unresolved,
+                NotCovered::AlwaysAsk,
+                NotCovered::Blocked,
+                NotCovered::Unknown,
+                NotCovered::RunsItsArguments,
+            ]
+            .iter()
+            .any(|n| n.short() == NotCovered::ScriptChanged.short())
+        );
+    }
+
+    /// Another path is another script. A pin keyed only on the program would admit `bash other.sh`
+    /// on the strength of an answer about `deploy.sh`, which is the same hole as keying a grant on
+    /// `sudo` instead of `git`.
+    #[test]
+    fn a_script_grant_does_not_reach_another_path() {
+        let g = deploy_grant();
+        let other = ScriptPin {
+            path: "/w/other.sh".into(),
+            ..pinned_script()
+        };
+        assert_eq!(
+            g.covers(
+                &Tier::MayApprove,
+                true,
+                "bash",
+                inspect_class(),
+                &intents(&[Intent::ExecuteCode, Intent::WriteFile]),
+                Some(&other),
+            ),
+            Err(NotCovered::RunsItsArguments)
+        );
+        // A call with no script in hand at all is the shape this module has always refused, and it
+        // is the reason the pin is only ever read where the bytes could be measured.
+        assert_eq!(
+            g.covers(
+                &Tier::MayApprove,
+                true,
+                "bash",
+                inspect_class(),
+                &intents(&[Intent::ExecuteCode, Intent::WriteFile]),
+                None,
+            ),
+            Err(NotCovered::RunsItsArguments)
         );
     }
 
@@ -625,7 +863,8 @@ mod tests {
                     true,
                     line,
                     inspect_class(),
-                    &intents(&[Intent::Inspect])
+                    &intents(&[Intent::Inspect]),
+                    None,
                 ),
                 Ok(()),
                 "{line}"
@@ -646,7 +885,8 @@ mod tests {
                     true,
                     line,
                     inspect_class(),
-                    &intents(&[Intent::Inspect])
+                    &intents(&[Intent::Inspect]),
+                    None,
                 ),
                 Err(NotCovered::ClassNotGranted),
                 "{line}"
@@ -661,6 +901,7 @@ mod tests {
                 program: "sort".into(),
                 class: inspect_class(),
                 intents: intents(&[Intent::Inspect]),
+                script: None,
             }],
             why: "reading a file through sort".into(),
         };
@@ -670,7 +911,8 @@ mod tests {
                 true,
                 "sort",
                 inspect_class(),
-                &intents(&[Intent::Inspect])
+                &intents(&[Intent::Inspect]),
+                None,
             ),
             Ok(())
         );
@@ -687,6 +929,7 @@ mod tests {
                 program: "git".into(),
                 class: inspect_class(),
                 intents: intents(&[Intent::Inspect]),
+                script: None,
             }],
             why: "stop asking me about git".into(),
         };
@@ -727,6 +970,7 @@ mod tests {
                 program: "frobnicate".into(),
                 class: inspect_class(),
                 intents: intents(&[Intent::Unknown]),
+                script: None,
             }],
             why: "our build tool".into(),
         };

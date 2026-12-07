@@ -7176,6 +7176,7 @@ open(p,'w').write('x')
         let script = ScriptSource {
             path: "edit.py".into(),
             body: crate::runtime::ScriptBody::Read(body.into()),
+            digest: None,
         };
         // The script is handed IN, which is how a heredoc body reaches the classifier.
         let b = Baseline::of_command_with("python3 edit.py", &env, std::slice::from_ref(&script));
@@ -7199,6 +7200,7 @@ open(out, 'w').write('x')
         let s2 = ScriptSource {
             path: "edit2.py".into(),
             body: crate::runtime::ScriptBody::Read(unresolved.into()),
+            digest: None,
         };
         let b2 = Baseline::of_command_with("python3 edit2.py", &env, std::slice::from_ref(&s2));
         assert!(
@@ -7218,6 +7220,7 @@ open(out, 'w').write('x')
         let quiet = ScriptSource {
             path: "read.py".into(),
             body: crate::runtime::ScriptBody::Read("print(1)\n".into()),
+            digest: None,
         };
         let b3 = Baseline::of_command_with("python3 read.py", &env, std::slice::from_ref(&quiet));
         assert!(b3.write_targets.is_empty(), "{:?}", b3.write_targets);
@@ -7489,6 +7492,7 @@ mod a_script_named_as_a_path {
         vec![ScriptSource {
             path: path.into(),
             body: ScriptBody::Read(text.into()),
+            digest: None,
         }]
     }
 
@@ -7555,6 +7559,7 @@ open(p,'w').write(s.replace('x','y'))
             &[ScriptSource {
                 path: "deploy.py".into(),
                 body: ScriptBody::Unreadable("NotFound(deploy.py)".into()),
+                digest: None,
             }],
         );
         let got = findings(&b);
@@ -7581,6 +7586,7 @@ open(p,'w').write(s.replace('x','y'))
             &[ScriptSource {
                 path: "/tmp/letibot-scratch-1234/gen.py".into(),
                 body: ScriptBody::Unreadable("NotFound(gen.py)".into()),
+                digest: None,
             }],
         );
         let got = findings(&b);
@@ -7618,6 +7624,7 @@ open(p,'w').write(s.replace('x','y'))
                     head: "open('a.txt','w').write('x')\n".into(),
                     omitted: 90_000,
                 },
+                digest: None,
             }],
         );
         assert!(b.intents.contains(&Intent::WriteFile), "{:?}", b.intents);
@@ -7669,6 +7676,7 @@ open(p,'w').write(s.replace('x','y'))
                 body: ScriptBody::Unreadable(
                     "it is in the .ssh store, and this is not opened".into(),
                 ),
+                digest: None,
             }],
         );
         let got = findings(&b);
@@ -7960,6 +7968,7 @@ mod a_store_is_a_place {
         vec![ScriptSource {
             path: path.into(),
             body: ScriptBody::Read(body.into()),
+            digest: None,
         }]
     }
 

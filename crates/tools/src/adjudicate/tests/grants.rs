@@ -323,6 +323,148 @@ fn a_session_grant_over_a_read_does_not_cover_its_write_flag() {
     );
 }
 
+/// The unconfined host, which is where this would otherwise have gone no further. A script INSIDE
+/// the checkout on a host with no boundary used to be refused outright - "a grant cannot stand in
+/// for the file that will exist by the next run" - and that sentence is what the digest answers, so
+/// the session rung comes back for a pinned script. The DURABLE rule does not come back: it
+/// outlives the session and nothing re-reads the bytes when it fires.
+#[test]
+fn a_pinned_script_comes_back_on_an_unconfined_host_and_a_durable_rule_does_not() {
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        |req: &AdjudicationRequest| {
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_boundary(None, None)
+    .with_surroundings(pinned());
+    let ids =
+        |req: &AdjudicationRequest| req.options.iter().map(|o| o.id.clone()).collect::<Vec<_>>();
+
+    // A script in the checkout, on a host with no boundary. Spelled relative, which is what makes
+    // it `runs_project_code` and therefore the call this refusal was written for.
+    let run = json!({"command": "bash scripts/check.sh"});
+    let script = one_script("scripts/check.sh", "cargo test\n");
+    let pinned_call = bash_script_at(&run, "s#1", std::slice::from_ref(&script));
+    let offered = ids(&g.request_for(&pinned_call));
+    assert!(
+        offered.contains(&"allow_session".to_string()),
+        "a pinned script was still refused on an unconfined host: {offered:?}"
+    );
+    assert!(
+        !offered.contains(&"allow_always".to_string()),
+        "a durable rule came back for an unconfined script run: {offered:?}"
+    );
+
+    // And the shape R416 was filed for has no pin at all - `-m` is not a script file - so it keeps
+    // the refusal it has always had, with the sentence that says why.
+    let venv = json!({
+        "command": "/build/tmp/venv/bin/python -m pytest /build/tmp/venv/tests/test_cache.py"
+    });
+    let bare = g.request_for(&bash_at(&venv, "s#2"));
+    let unoffered = ids(&bare);
+    assert!(
+        !unoffered.contains(&"allow_session".to_string()),
+        "an unpinned script run got a session rung on an unconfined host: {unoffered:?}"
+    );
+    assert!(
+        bare.options_note
+            .as_deref()
+            .is_some_and(|n| n.contains("cannot stand in for the file")),
+        "the refusal lost its reason: {:?}",
+        bare.options_note
+    );
+}
+
+/// R436 item 2, end to end. `bash deploy.sh` is not a shape the gate may settle from cache (a
+/// script carries `ExecuteCode`, and `shape_may_stand_in` refuses that), so the session grant is
+/// the only thing that can admit the second call - and the grant is pinned to the file's bytes.
+/// The three cases are the operator's: the same script runs again unasked, an edited one asks, and
+/// another path asks.
+#[test]
+fn a_session_grant_over_a_script_is_pinned_to_its_bytes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    let run = json!({"command": "bash /w/deploy.sh"});
+    let at_these_bytes = one_script("/w/deploy.sh", "echo one\n");
+    assert!(matches!(
+        g.admit(&bash_script_at(
+            &run,
+            "s#1",
+            std::slice::from_ref(&at_these_bytes)
+        )),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+
+    // The same script, untouched. This is the ask the item exists to stop.
+    assert!(matches!(
+        g.admit(&bash_script_at(
+            &run,
+            "s#2",
+            std::slice::from_ref(&at_these_bytes)
+        )),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "an untouched script asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+
+    // The file rewritten under the grant. Same path, same program, different code - which is the
+    // whole reason the pin carries a digest and not only a path.
+    let edited = one_script("/w/deploy.sh", "echo two; rm -rf /w/build\n");
+    let _ = g.admit(&bash_script_at(&run, "s#3", std::slice::from_ref(&edited)));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        2,
+        "a rewritten script ran on the strength of an answer about the old bytes"
+    );
+    assert!(
+        !matches!(
+            g.log.last().map(|r| r.decision.by.as_str()),
+            Some("gate:session-grant")
+        ),
+        "a rewritten script was admitted by the pin on the old bytes"
+    );
+
+    // A different path is a different script: the answer was about `deploy.sh`.
+    let other = one_script("/w/other.sh", "echo one\n");
+    let _ = g.admit(&bash_script_at(&run, "s#4", std::slice::from_ref(&other)));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        3,
+        "another script ran on `deploy.sh`'s grant"
+    );
+}
+
 /// The class is the half of the pair that says what was approved, so equality on it is what stops
 /// a read's approval admitting a write.
 #[test]
