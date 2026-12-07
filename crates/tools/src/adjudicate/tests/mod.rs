@@ -223,3 +223,4 @@ mod refusal;
 mod supervised;
 mod unasked;
 mod view;
+mod worktree_scope;

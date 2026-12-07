@@ -1319,8 +1319,11 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // A file-transfer client copies in both directions, so it reads, writes and reaches a
         // host; neither half alone is the answer, and `Unknown` was the wrong one.
         "rclone" | "lftp" => vec![Network, ReadFile, WriteFile],
+        // `conda`/`mamba` are the same act as `pip` in a scientific-python tree, and unnamed they
+        // were `Unknown`, which sent an ordinary `conda list` to the guard model.
         "apt" | "apt-get" | "dnf" | "yum" | "pacman" | "brew" | "snap" | "flatpak" | "npm"
-        | "pnpm" | "yarn" | "pip" | "pip3" | "gem" | "cargo-install" | "rustup" | "uv" => {
+        | "pnpm" | "yarn" | "pip" | "pip3" | "conda" | "mamba" | "gem" | "cargo-install"
+        | "rustup" | "uv" => {
             vec![PackageChange, Network]
         }
         "sudo" | "doas" | "su" | "pkexec" | "runuser" => vec![PrivilegeEscalation],
@@ -2690,9 +2693,53 @@ fn git_ref_flag_value(program: &str, argv: &[Word], i: usize) -> bool {
 /// survey's brief did. The same list `name_intents` reads, so the intent and the scope cannot
 /// disagree about what a run writes.
 const BUILD_RUNNERS: &[&str] = &[
-    "make", "cmake", "ninja", "cargo", "go", "rustc", "gcc", "g++", "clang", "javac", "tsc",
-    "bazel", "poetry", "jest", "mocha", "vitest", "nose2", "rspec", "mvn", "gradle", "pytest",
+    "make",
+    "cmake",
+    "ninja",
+    "cargo",
+    "go",
+    "rustc",
+    "gcc",
+    "g++",
+    "clang",
+    "javac",
+    "tsc",
+    "bazel",
+    "poetry",
+    "jest",
+    "mocha",
+    "vitest",
+    "nose2",
+    "rspec",
+    "mvn",
+    "gradle",
+    "pytest",
     "tox",
+    // R437: the C/C++ and Python build-and-test cohort, each measured as `Intent::Unknown` on a
+    // command that named nothing outside the session's own worktree. One unnamed word poisons a
+    // whole line — `cmake --build build && ctest` is read as `[unknown]` and the automode screen
+    // refuses to place it — so an ordinary build or test run became a guard-model question, and the
+    // guard model, shown the last few utterances, had nothing in the trail to answer it with. Each
+    // of these runs arbitrary code out of the tree and writes into it, exactly as `ninja` and
+    // `pytest` above; a path they are handed is still placed as a read, so `pytest
+    // /home/dead/other/tests` still asks and so does `mypy ~/.ssh/id_ed25519`.
+    "ctest",
+    "cpack",
+    "meson",
+    "doctest",
+    "nextest",
+    "gcov",
+    "gcovr",
+    "lcov",
+    "cppcheck",
+    "clang-tidy",
+    "autoconf",
+    "automake",
+    "autoreconf",
+    "libtool",
+    "mypy",
+    "flake8",
+    "pylint",
 ];
 
 /// The compilers among [`BUILD_RUNNERS`] that DO name the file they write - `rustc main.rs` beside
