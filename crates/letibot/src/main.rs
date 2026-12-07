@@ -326,6 +326,155 @@ fn print_verbs() {
     }
 }
 
+/// The words the dispatcher answers that `--verbs` does not print: `store` is the operator's
+/// repair, `verbs` and `help` are the lists. They are here so the door below cannot call one of
+/// them a typo — a word the launcher's own arm routes never reaches the door, and an arm that ever
+/// grew a fall-through would otherwise bill a turn for the word it just refused to run.
+const EXTRA_WORDS: &[&str] = &["help", "store", "verbs"];
+
+/// Every word this binary answers as a bare first word: the role words from the table above, the
+/// verb words and the three the lists are. Sorted and unique, because a refusal that lists what a
+/// person can type instead lists it in one order, and a diff must not reorder it silently.
+pub fn answerable_words() -> Vec<&'static str> {
+    let () = REGISTRY_IS_DISJOINT;
+    let mut words: Vec<&'static str> = REGISTRY
+        .iter()
+        .filter(|(_, _, kind)| *kind == Kind::Word)
+        .map(|(name, _, _)| *name)
+        .collect();
+    words.extend_from_slice(VERB_WORDS);
+    words.extend_from_slice(EXTRA_WORDS);
+    words.sort_unstable();
+    words.dedup();
+    words
+}
+
+/// A first argument that could only be meant as a subcommand: a bare word of two characters or
+/// more, all of them lowercase letters, digits or `-`, beginning with a letter. Everything else is
+/// prose, and the shape is what makes the refusal safe: a prompt with a space in it (`"fix the
+/// failing test"`), a word with a capital, an accent or an apostrophe, and a flag are all still
+/// prompts. Two characters is the floor because the shortest word any part of this command answers
+/// is two letters (`fb`, `gc`), so a single letter has read as a prompt and still does. Text after
+/// `--` is never asked: it is a prompt by the person's saying so.
+pub fn looks_like_a_subcommand(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    bytes.len() >= 2
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// The nearest word in `vocabulary` to `word`, by edit distance, or `None` when nothing is near
+/// enough to be a typo of it: two edits for a word of four letters or more, one below that, so `fb`
+/// is never offered for `gc` and a word from another language is offered nothing. Ties go to the
+/// earliest in the list, which is sorted, so the same typo suggests the same word on every box.
+pub fn nearest_word<'v>(word: &str, vocabulary: &[&'v str]) -> Option<&'v str> {
+    let bound = if word.chars().count() >= 4 { 2 } else { 1 };
+    let mut best: Option<(usize, &str)> = None;
+    for candidate in vocabulary {
+        let distance = edit_distance(word, candidate, bound);
+        if distance <= bound && !best.is_some_and(|(seen, _)| distance >= seen) {
+            best = Some((distance, candidate));
+        }
+    }
+    best.map(|(_, word)| word)
+}
+
+/// Levenshtein distance, given up to `bound` edits. A row whose smallest value already exceeds the
+/// bound cannot come back down, so a word that is not close is answered in one row rather than a
+/// table: the refusal asks about one word per mistake, and this is a shell's door, not a spell
+/// checker.
+fn edit_distance(a: &str, b: &str, bound: usize) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > bound {
+        return bound + 1;
+    }
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut row = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let substituted = previous[j] + usize::from(ca != cb);
+            row.push(substituted.min(row[j] + 1).min(previous[j + 1] + 1));
+        }
+        if row.iter().min().copied().unwrap_or(0) > bound {
+            return bound + 1;
+        }
+        previous = row;
+    }
+    previous[b.len()]
+}
+
+/// `letibot-multi --check-word WORD` — the question the launcher asks before it treats a word as a
+/// prompt, so that the rule lives with the words rather than being copied into a shell. One token
+/// on stdout, and the exit code says the same thing:
+///
+/// | line 1    | exit | meaning                                                            |
+/// |-----------|------|--------------------------------------------------------------------|
+/// | `prompt`  | 0    | WORD is prose: run it                                              |
+/// | `verb`    | 0    | WORD is a verb this binary answers; a launcher with no arm says so  |
+/// | `role`    | 0    | WORD is a role this binary runs; a launcher runs no roles           |
+/// | `unknown` | 2    | WORD is command-shaped and matches none                             |
+///
+/// For `unknown` the second line is the nearest verb, or `-` when nothing is near, and the third
+/// the verbs there are, so the launcher refuses in its own words with the list it is able to run.
+/// A binary too old to answer this door prints nothing and exits 2, and the launcher takes the word
+/// as the prompt it always was: the door can sharpen a refusal, never invent one.
+fn check_word(args: &[String]) -> ExitCode {
+    let Some(word) = args.first().map(String::as_str) else {
+        eprintln!("letibot: --check-word takes one word");
+        return ExitCode::from(2);
+    };
+    match word_answer(word) {
+        WordAnswer::Prompt => {
+            println!("prompt");
+            ExitCode::SUCCESS
+        }
+        WordAnswer::Verb => {
+            println!("verb");
+            ExitCode::SUCCESS
+        }
+        WordAnswer::Role => {
+            println!("role");
+            ExitCode::SUCCESS
+        }
+        WordAnswer::Unknown(near) => {
+            println!("unknown");
+            println!("{}", near.unwrap_or("-"));
+            println!("{}", VERB_WORDS.join(" "));
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// What the door answers, as a value, so the rule is testable without a child process and the
+/// printer above is only the spelling of it. `Unknown` carries the nearest verb, `None` when
+/// nothing is near enough to be a typo of it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WordAnswer {
+    /// Not shaped like a command: a prompt, as it has always been.
+    Prompt,
+    /// A verb word, or one of the words the dispatcher answers without printing in `--verbs`.
+    Verb,
+    /// A role word. `letibot-multi` runs it; the launcher has no arm for any role.
+    Role,
+    /// Command-shaped, and nothing answers it.
+    Unknown(Option<&'static str>),
+}
+
+pub fn word_answer(word: &str) -> WordAnswer {
+    if VERB_WORDS.contains(&word) || EXTRA_WORDS.contains(&word) {
+        return WordAnswer::Verb;
+    }
+    if Role::from_subcommand(word).is_some() {
+        return WordAnswer::Role;
+    }
+    if !looks_like_a_subcommand(word) {
+        return WordAnswer::Prompt;
+    }
+    WordAnswer::Unknown(nearest_word(word, VERB_WORDS))
+}
+
 fn main() -> ExitCode {
     // The two const assertions are used here so they cannot be optimised away, and so
     // a reader who greps for `assert` finds the check in the flow rather than only in
@@ -365,6 +514,11 @@ fn main() -> ExitCode {
                     // "what letibot answers", so a verb cannot become a billed turn by omission.
                     print_verbs();
                     ExitCode::SUCCESS
+                } else if word == "--check-word" {
+                    // The launcher's other question: not "what are the words" but "is THIS one of
+                    // them", with the nearest one attached. `docs/` R428: a word shaped like a
+                    // command used to reach the one-shot and bill a turn for a typo.
+                    check_word(&tail())
                 } else if word == "holds" {
                     // What every owner of this box holds, read off the store and the disk: a plan's
                     // input, and the answer to `letibot gc` being all there is yet.
@@ -429,7 +583,18 @@ fn main() -> ExitCode {
                     line.extend(tail());
                     migrate::run(&line)
                 } else {
+                    // The same answer the launcher is given, in the binary's own words: the list, the
+                    // nearest match, and no usage page — a wall of roles is what a person reads none
+                    // of while holding a typo. The first line keeps its old shape, which tests and the
+                    // install docs both read as "this binary is not the launcher".
                     eprintln!("letibot: no such role: {word}");
+                    if let Some(near) = nearest_word(word, &answerable_words()) {
+                        eprintln!("         did you mean `{near}`?");
+                    }
+                    eprintln!(
+                        "         the words this binary answers: {}",
+                        answerable_words().join(" ")
+                    );
                     eprintln!("         run `letibot --help` for the roles and the verbs");
                     ExitCode::from(2)
                 }
@@ -612,5 +777,105 @@ mod tests {
             seen.len(),
             "the registry has fewer entries than names, which means a name was dropped"
         );
+    }
+
+    /// The shape that makes R428's refusal safe: only a bare lowercase word reads as a command, so
+    /// every prompt anyone has ever passed — a phrase, a capitalised word, an accented one, a
+    /// possessive — is still a prompt, and a flag was never a candidate.
+    #[test]
+    fn only_a_bare_lowercase_word_looks_like_a_subcommand() {
+        for word in ["whereis", "statss", "hods", "fb", "gc", "render-qwen", "a1"] {
+            assert!(looks_like_a_subcommand(word), "{word} is command-shaped");
+        }
+        for prose in [
+            "",
+            "a",
+            "Fix",
+            "FIX",
+            "fix the failing test",
+            "one question",
+            "don't",
+            "é",
+            "fix_the_bug",
+            "-x",
+            "--json",
+            "1fix",
+            "fix.",
+            "fix/",
+        ] {
+            assert!(
+                !looks_like_a_subcommand(prose),
+                "{prose:?} is prose and must stay a prompt"
+            );
+        }
+    }
+
+    /// A suggestion is offered only for a word that is plausibly a typo of one. `whereis` is the
+    /// operator's mistake from R428; `hello` and a word from another language are offered nothing,
+    /// because a refusal that guesses is worse than one that says it knows none.
+    #[test]
+    fn the_nearest_word_is_a_typo_and_not_a_guess() {
+        assert_eq!(nearest_word("whereis", VERB_WORDS), Some("where"));
+        assert_eq!(nearest_word("hods", VERB_WORDS), Some("holds"));
+        assert_eq!(nearest_word("statss", VERB_WORDS), Some("stats"));
+        assert_eq!(nearest_word("sesion", VERB_WORDS), Some("session"));
+        assert_eq!(
+            nearest_word("gc", &["fb"]),
+            None,
+            "two edits is not a typo of a two-letter word"
+        );
+        assert_eq!(nearest_word("gd", VERB_WORDS), Some("gc"), "one edit is");
+        assert_eq!(nearest_word("hello", VERB_WORDS), None);
+        assert_eq!(nearest_word("привет", VERB_WORDS), None);
+        assert_eq!(nearest_word("nonsense", VERB_WORDS), None);
+    }
+
+    /// The door's four answers, one per line, and the exit code agrees with the token: the launcher
+    /// reads the token and never has to parse a sentence.
+    #[test]
+    fn the_door_answers_prompt_verb_role_and_unknown() {
+        assert_eq!(word_answer("fix the failing test"), WordAnswer::Prompt);
+        assert_eq!(word_answer("one question"), WordAnswer::Prompt);
+        assert_eq!(word_answer("where"), WordAnswer::Verb);
+        assert_eq!(
+            word_answer("store"),
+            WordAnswer::Verb,
+            "a dispatcher word, not a typo"
+        );
+        assert_eq!(word_answer("help"), WordAnswer::Verb);
+        assert_eq!(word_answer("verbs"), WordAnswer::Verb);
+        assert_eq!(
+            word_answer("tui"),
+            WordAnswer::Role,
+            "a role, not a launcher verb"
+        );
+        assert_eq!(word_answer("render-qwen"), WordAnswer::Role);
+        assert_eq!(
+            word_answer("whereis"),
+            WordAnswer::Unknown(Some("where")),
+            "the refusal must carry the nearest verb"
+        );
+        assert_eq!(word_answer("hello"), WordAnswer::Unknown(None));
+    }
+
+    /// Nothing the command answers can be called a typo by its own door: that is the drift a new
+    /// verb invites, and this is the test that says so before the launcher bills a turn for it.
+    #[test]
+    fn every_answerable_word_is_known_to_the_door() {
+        let words = answerable_words();
+        assert!(
+            words.windows(2).all(|w| w[0] < w[1]),
+            "not sorted and unique: {words:?}"
+        );
+        for word in &words {
+            assert!(
+                matches!(word_answer(word), WordAnswer::Verb | WordAnswer::Role),
+                "`{word}` is answered by the command and refused by the door"
+            );
+        }
+        // And every verb a person is pointed at is in the list the refusal prints.
+        for word in VERB_WORDS {
+            assert!(words.contains(word), "{word} is missing from the list");
+        }
     }
 }

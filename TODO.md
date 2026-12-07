@@ -3864,7 +3864,8 @@ The record. A daemon's first act is its start record, `<logs root>/<session>/dae
 **Wanted.** A `cd` whose target the grammar could not read should keep the delete's placement honest: either the region check runs before the write placements, or a write whose cwd is unresolved is asked about.
 
 ## R428 - An unknown `letibot` word starts a session instead of failing
-**Status:** filed, 2026-12-06 (lab2x1 seat).
+**Status:** fixed - `scripts/letibot` asks `letibot-multi`'s `launcher_word_guard` about a bare first word and refuses one that is no subcommand, naming the nearest; `--` ends the flags, so a prompt may start with any word.
+**Filed:** 2026-12-06 (lab2x1 seat).
 **What happened.** `letibot whereis` printed the daemon's start-up lines and opened session s-1796547402813105591 on darwin in the live checkout; the seat had to kill it. `whereis` is not a subcommand, so the word was taken as the start of a prompt.
 **Wanted.** A first word that looks like a subcommand (a bare lowercase word, no spaces, not quoted) and matches none is refused with the list of subcommands and a nearest match. A prompt is still one quoted argument or text after `--`.
 

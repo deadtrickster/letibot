@@ -31,8 +31,11 @@ fn the_real_list() -> Vec<String> {
         .collect()
 }
 
-/// A launcher fixture: a `letibot-multi` that answers `--verbs` from `list`, a `harnessd` that
-/// records its argv, and the directories the launcher insists on.
+/// A launcher fixture: a `letibot-multi` that answers `--verbs` from `list` and `--check-word` from
+/// the real binary, a `harnessd` that records its argv, and the directories the launcher insists on.
+/// The list is the fixture's because the drift this file exists for is a verb the multicall grew and
+/// the launcher has no arm for; the door is the real one because the rule it answers is the rule
+/// that ships, and a stub would test the stub.
 struct Fixture {
     dir: PathBuf,
     calls: PathBuf,
@@ -52,12 +55,14 @@ impl Fixture {
             format!(
                 "#!/bin/sh\n\
                  if [ \"${{1:-}}\" = --verbs ]; then exec cat '{}'; fi\n\
+                 if [ \"${{1:-}}\" = --check-word ]; then exec '{}' --check-word \"${{2:-}}\"; fi\n\
                  if [ \"${{1:-}}\" = where ] && [ \"${{3:-}}\" = --json ]; then\n\
                  \x20 printf '%s\\n' '{{\"folder\":\"/x\",\"live\":false,\"project\":\"x\",\"protocol\":null,\"socket\":\"/x/x.sock\",\"this_build\":1}}'\n\
                  \x20 exit 0\n\
                  fi\n\
                  printf 'letibot-multi'; printf ' %s' \"$@\"; printf '\\n'\n",
-                dir.join("verbs").display()
+                dir.join("verbs").display(),
+                env!("CARGO_BIN_EXE_letibot-multi"),
             ),
         )
         .expect("the multicall stub");
@@ -79,6 +84,12 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> String {
+        self.run_status(args).1
+    }
+
+    /// The launcher's exit code with its output: a mistake has to exit non-zero, and a prompt has to
+    /// not. `run` alone cannot tell the two apart.
+    fn run_status(&self, args: &[&str]) -> (Option<i32>, String) {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../scripts/letibot")
             .canonicalize()
@@ -95,10 +106,13 @@ impl Fixture {
             .env("LETIBOT_ENDPOINT", "")
             .env("LETIBOT_ROOM_SOCKET", self.dir.join("room/room.sock"));
         let out = cmd.output().expect("the launcher runs");
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+        (
+            out.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
         )
     }
 
@@ -168,6 +182,116 @@ fn a_word_that_is_not_a_verb_is_still_a_prompt() {
     assert!(
         f.daemon_calls().contains("--prompt"),
         "the one-shot is not a prompt any more: {}",
+        f.daemon_calls()
+    );
+}
+
+/// R428, as the operator met it: `letibot whereis` is not a command, and it printed the daemon's
+/// start-up lines and opened a session on the word. A first argument shaped like a command and
+/// answered by nothing is a typo, and a typo is refused with the list and the nearest verb — with
+/// nothing started, because a started session is a billed turn the model is asked to make sense of.
+#[test]
+fn an_unknown_word_is_refused_and_nothing_starts() {
+    let f = Fixture::new("unknown-word", &the_real_list());
+    let (code, out) = f.run_status(&["whereis"]);
+    assert_ne!(code, Some(0), "an unknown word was not a mistake: {out}");
+    assert!(
+        out.contains("`whereis` is not a command"),
+        "the refusal does not name the word: {out}"
+    );
+    assert!(
+        out.contains("did you mean `where`?"),
+        "the refusal does not name the nearest verb: {out}"
+    );
+    assert!(
+        out.contains("the commands are:") && out.contains("session"),
+        "the refusal does not list what there is to run: {out}"
+    );
+    assert!(
+        !out.contains("--prompt"),
+        "it was billed as a prompt anyway: {out}"
+    );
+    assert_eq!(
+        f.daemon_calls(),
+        "",
+        "an unknown word started something: {out}"
+    );
+}
+
+/// A role word is the same mistake with a different answer: `letibot-multi` runs it, this launcher
+/// runs none, and today `letibot tui` reached a head as a prompt for the word `tui`.
+#[test]
+fn a_role_word_is_refused_rather_than_billed() {
+    let f = Fixture::new("role-word", &the_real_list());
+    let (code, out) = f.run_status(&["tui"]);
+    assert_ne!(code, Some(0), "a role word was billed as a turn: {out}");
+    assert!(
+        out.contains("`tui` is a role"),
+        "the refusal does not say what `tui` is: {out}"
+    );
+    assert!(!out.contains("--prompt"), "{out}");
+    assert_eq!(f.daemon_calls(), "", "nothing was run: {out}");
+}
+
+/// A prompt is still a prompt: one argument with spaces in it, quoted by the shell, is prose and is
+/// run. This is the form the usage names, and the one every caller of the launcher uses.
+#[test]
+fn a_quoted_multi_word_prompt_still_starts() {
+    let f = Fixture::new("quoted-prompt", &the_real_list());
+    let (code, out) = f.run_status(&["fix the failing test"]);
+    assert_eq!(code, Some(0), "a prompt was refused: {out}");
+    assert!(
+        f.daemon_calls().contains("--prompt fix the failing test"),
+        "the prompt did not reach the daemon: {}",
+        f.daemon_calls()
+    );
+}
+
+/// `--` is the way to mean the word anyway: after it the flags and the verbs are over, so a prompt
+/// may begin with a word that looks exactly like a command — one word or several.
+#[test]
+fn text_after_double_dash_is_the_prompt_whatever_it_looks_like() {
+    let f = Fixture::new("dashdash", &the_real_list());
+    let (code, out) = f.run_status(&["--", "whereis", "the", "daemon"]);
+    assert_eq!(code, Some(0), "text after `--` was refused: {out}");
+    assert!(
+        !out.contains("is not a command"),
+        "a word after `--` was read as a command: {out}"
+    );
+    assert!(
+        f.daemon_calls().contains("--prompt whereis the daemon"),
+        "the words after `--` did not reach the daemon: {}",
+        f.daemon_calls()
+    );
+
+    // One word, shaped exactly like the command it is not, and still a prompt.
+    let (code, out) = f.run_status(&["--", "whereis"]);
+    assert_eq!(code, Some(0), "one word after `--` was refused: {out}");
+    assert!(
+        f.daemon_calls().contains("--prompt whereis"),
+        "it did not reach the daemon: {}",
+        f.daemon_calls()
+    );
+
+    // And `--` with nothing after it asks for a prompt and starts nothing.
+    let (code, out) = f.run_status(&["--"]);
+    assert_ne!(code, Some(0), "an empty prompt was taken as a start: {out}");
+    assert!(
+        out.contains("asks for a prompt"),
+        "the refusal does not say what was missing: {out}"
+    );
+}
+
+/// A flag before the prompt is still parsed and the words after it are still the prompt — the rule
+/// is about the first word of the prompt, not of the command line.
+#[test]
+fn a_flag_before_the_prompt_leaves_the_prompt_alone() {
+    let f = Fixture::new("flag-then-prompt", &the_real_list());
+    let (code, out) = f.run_status(&["-v", "whereis the daemon"]);
+    assert_eq!(code, Some(0), "a prompt after a flag was refused: {out}");
+    assert!(
+        f.daemon_calls().contains("--prompt whereis the daemon"),
+        "the prompt did not reach the daemon: {}",
         f.daemon_calls()
     );
 }

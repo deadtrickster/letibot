@@ -366,21 +366,25 @@ fn the_dispatcher_answers_for_itself_and_refuses_a_typo() {
     );
 }
 
-/// A typo is two lines: the mistake, and what to type next. The sentence does not end
+/// A typo is a few lines, not a paragraph: the mistake, the nearest word when one is near,
+/// the words there are, and what to type next. The sentence does not end
 /// "or see <the path this binary was run from>", which is not a command a person can use.
 #[test]
-fn a_typo_is_refused_in_two_lines_and_never_echoes_the_binary_path() {
+fn a_typo_is_refused_in_a_few_lines_and_never_echoes_the_binary_path() {
     let (code, _, stderr) = run(&["nonsense"]);
     assert_eq!(code, Some(2), "a typo is not a run: {stderr}");
     let lines: Vec<&str> = stderr.lines().collect();
-    assert_eq!(lines.len(), 2, "two lines, not a paragraph: {stderr:?}");
+    assert!(
+        (2..=4).contains(&lines.len()),
+        "a few lines, not a paragraph: {stderr:?}"
+    );
     assert!(
         lines[0].contains("no such role: nonsense"),
         "the first line names the mistake: {stderr:?}"
     );
     assert!(
-        lines[1].contains("letibot --help"),
-        "the second names the next step: {stderr:?}"
+        lines.last().unwrap().contains("letibot --help"),
+        "the last line names the next step: {stderr:?}"
     );
     assert!(
         !stderr.contains(env!("CARGO_BIN_EXE_letibot-multi")),

@@ -27,6 +27,10 @@
 #                               with `--to local` (docs/remote-hosts.md RH4). The session's
 #                               socket is forwarded back here, so --session attaches to it
 #   letibot "some prompt"       one-shot: run it, print, exit (no TUI); 0 = nothing left running
+#   letibot -- WORDS            the same, and `--` is what makes it safe: the flags and the verbs
+#                               end there, so a prompt may begin with any word at all. A first word
+#                               that looks like a command and is none (`whereis`) is refused rather
+#                               than billed as a turn — see `launcher_word_guard`.
 #   letibot --glm               GLM's dialect+vocab; providers.toml names the address
 #   letibot --listen WORDS      mute or unmute a folder project's repositories before the start:
 #                               -REPO, +REPO, only REPO|this, all (then the usual command runs)
@@ -1010,6 +1014,8 @@ already up, then attaches the TUI head to it.
   letibot                     attach to this folder's daemon, starting one on a NEW session
                               if none is up; it never resumes by itself
   letibot "some prompt"       one-shot: run it, print, exit (no TUI); 0 = nothing left running
+  letibot -- WORDS            the same, whatever the words look like: `--` ends the flags and the
+                              verbs, so a prompt may start with anything (`-- whereis the daemon`)
   letibot -c                  reopen the newest session in THIS workspace
   letibot --stop [N|DIR]      stop this folder's daemon (`--force`, `--all`)
   letibot --restart           restart it on a new build, keeping its background jobs
@@ -1104,6 +1110,7 @@ case "${1:-}" in
     show_help "${2:-}"
     exit 0
     ;;
+  --) : ;; # the end of the flags: what follows is the prompt and asks for no page
   --* | -c | -s | -n | attach)
     if [ $# -ge 2 ]; then
       for a in "${@:2}"; do
@@ -1112,6 +1119,7 @@ case "${1:-}" in
             verb_help "$1"
             exit 0
             ;;
+          --) break ;; # the prompt was named: a word of it is not a flag and asks for no page
           --*) : ;;
           *) break ;; # the verb's own argument has started; nothing after it asks for help
         esac
@@ -1126,6 +1134,7 @@ for a in "$@"; do
       show_help
       exit 0
       ;;
+    --) break ;; # the prompt starts here, and a word of the prompt is never a flag
     --*) : ;;
     *) break ;; # the prompt starts here; nothing after it is a flag
   esac
@@ -1139,6 +1148,7 @@ for a in "$@"; do
     continue
   fi
   case "$a" in
+    --) break ;; # the prompt starts here, and a word of it is never an unknown flag
     --*) ;;
     *) break ;; # the prompt starts here; nothing after it is a flag
   esac
@@ -1459,6 +1469,7 @@ if [ "${1:-}" != "--where" ] && [ "${1:-}" != where ]; then
   for a in "$@"; do
     case "$a" in
       --ensure | --json) die "$a only means something with --where" ;;
+      --) break ;; # the prompt starts here, and a word of it is not this flag
       --*) : ;;
       *) break ;; # the prompt starts here; nothing after it is a flag
     esac
@@ -1471,6 +1482,9 @@ EXTRA_ARGS=()
 MODEL_OVERRIDE=""
 PROVIDER_SET=""
 PROVIDER_NAME=""
+# Set when the line carries `--`: everything after it is the prompt, whatever it looks like, and
+# nothing below is allowed to read a word of it as a command. See `launcher_word_guard`.
+PROMPT_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -v | --verbose)
@@ -1603,6 +1617,13 @@ while [ $# -gt 0 ]; do
       MODEL_FLAG="--dense"
       MODEL_FROM="--dense"
       shift
+      ;;
+    --)
+      # The end of the flags. It is noted and LEFT WHERE IT STANDS: a word after `--` must not meet
+      # a verb's arm on its way to being a prompt, so it comes off below, at `launcher_word_guard`,
+      # immediately before what is left becomes the prompt.
+      PROMPT_ONLY=1
+      break
       ;;
     *) break ;;
   esac
@@ -3391,6 +3412,63 @@ $1
   esac
 }
 launcher_verb_guard "$@"
+
+# `--` was noted by the flag loop and left in place, so no verb's arm could take a word after it.
+# It comes off here: everything that follows is the prompt, whatever it looks like, because the
+# person said so.
+if [ "$PROMPT_ONLY" = 1 ] && [ "${1:-}" = -- ]; then
+  shift
+  [ $# -gt 0 ] || die "\`--\` asks for a prompt and none was given: $ME -- \"what to do\""
+fi
+
+# A first argument shaped like a command, and answered by nothing, is a typo — and a typo is not a
+# turn to bill. `letibot whereis` printed the daemon's start-up lines and opened a session on the
+# word (TODO R428), because a word with no arm was, until here, a prompt whatever it looked like.
+# The multicall owns the answer (the words are its words, and the nearest match is computed where
+# the list lives); this is the launcher's sentence about it. A prompt is still one quoted argument,
+# and `--` is still the way to mean any word at all.
+launcher_word_guard() {
+  if [ "$PROMPT_ONLY" = 1 ]; then
+    return 0
+  fi
+  [ $# -gt 0 ] || return 0
+  case "$1" in -*) return 0 ;; esac
+  [ -x "$BIN/letibot-multi" ] || return 0
+  local answer rc=0 token near="" words="" hint=""
+  answer="$("$BIN/letibot-multi" --check-word "$1" 2>/dev/null)" || rc=$?
+  token="${answer%%$'\n'*}"
+  case "$token" in
+    unknown)
+      # The door's own refusal only: a binary that failed for another reason knows nothing about
+      # this word, and a prompt it knows nothing about is a prompt.
+      if [ "$rc" -ne 2 ]; then
+        return 0
+      fi
+      near="$(printf '%s\n' "$answer" | sed -n '2p')"
+      words="$(printf '%s\n' "$answer" | sed -n '3p')"
+      if [ -n "$near" ] && [ "$near" != "-" ]; then
+        hint="
+         did you mean \`$near\`?"
+      fi
+      die "\`$1\` is not a command of $ME, so it would have been run as a prompt. Nothing was run.$hint
+         the commands are: $words
+         to run a prompt that starts with such a word: $ME -- $1"
+      ;;
+    role)
+      # A role of the binary — `tui`, `daemon`, `secret`. The launcher runs no role by word, so
+      # today the word reaches a head as a prompt and the model is asked to do something with it.
+      die "\`$1\` is a role of $BIN/letibot-multi and this launcher runs no roles, so it would have been sent as a prompt. Nothing was run.
+         run it there: $BIN/letibot-multi $1; to run a prompt that starts with the word: $ME -- $1"
+      ;;
+    verb)
+      die "\`$1\` is a verb of $BIN/letibot-multi and this launcher has no arm for it, so it would have been sent as a prompt. Nothing was run; \`letibot --verbs\` lists the verbs"
+      ;;
+    # `prompt`, and any answer this version of the door does not have: the word is a prompt, as it
+    # was before the door existed. The guard can refuse what the binary refuses, and nothing else.
+    *) return 0 ;;
+  esac
+}
+launcher_word_guard "$@"
 
 mkdir -p "$STORE_DIR" "$(dirname "$LOG")" "$(dirname "$SHARED_LOG")"
 
