@@ -425,16 +425,26 @@ pub fn repos_in(ws: &str) -> Vec<std::path::PathBuf> {
 /// The repository of `path` among a workspace's - `path` relative to the workspace or
 /// absolute: the repository that holds it, when it is one of [`repos_in`]'s.
 pub fn repo_holding(ws: &str, path: &str) -> Option<std::path::PathBuf> {
+    repo_holding_in(&repos_in(ws), ws, path)
+}
+
+/// [`repo_holding`] among repositories already read.
+pub fn repo_holding_in(
+    repos: &[std::path::PathBuf],
+    ws: &str,
+    path: &str,
+) -> Option<std::path::PathBuf> {
     let p = std::path::Path::new(path);
     let full = if p.is_absolute() {
         p.to_path_buf()
     } else {
         std::path::Path::new(ws).join(p)
     };
-    repos_in(ws)
-        .into_iter()
+    repos
+        .iter()
         .filter(|r| full.starts_with(r))
         .max_by_key(|r| r.as_os_str().len())
+        .cloned()
 }
 
 /// One reading of the repository at `dir`, or `None` - see [`read_state`].

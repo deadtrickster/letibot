@@ -1092,6 +1092,9 @@ pub struct App {
     /// Which workspace that reading was of, and when. A switch to another session carries another
     /// path, and a field left over from the previous tree would be drawn as this one's branch.
     pub(crate) git_read: (String, u64),
+    /// The workspace's disk facts the field is keyed on - home or not, and its repositories - read
+    /// once a `GIT_REFRESH_MS` rather than on every pass of the loop: workspace, when, home, repos.
+    pub(crate) git_disk: Option<(String, u64, bool, Vec<std::path::PathBuf>)>,
     /// The git reading in flight: the workspace it is of and the channel its answer arrives on.
     /// `git status` is a process and can take seconds, so the loop starts it and collects it and
     /// never waits. One at a time: a reading that outlives the interval is not joined by a second.
@@ -1824,6 +1827,7 @@ impl App {
             git_state: None,
             git_format: None,
             git_read: (String::new(), 0),
+            git_disk: None,
             git_job: None,
             git_reader: std::sync::Arc::new(crate::gitfield::read_state),
             fleet: Vec::new(),

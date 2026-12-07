@@ -149,3 +149,29 @@ fn tab_completes_listen_words() {
     assert_eq!(tab(&mut a, "/listen al"), "/listen all");
     assert_eq!(tab(&mut a, "/listen -zzz"), "/listen -zzz");
 }
+
+/// The field's repositories are a folder listing and a config parse, and the loop asks on every
+/// pass: they are read once an interval, and a repository made in between is seen after it.
+#[test]
+fn the_workspace_repositories_are_read_once_an_interval() {
+    let d = std::env::temp_dir().join(format!("tg-disk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    for r in ["a", "b"] {
+        std::fs::create_dir_all(d.join(r).join(".git")).unwrap();
+    }
+    let mut a = app();
+    a.wiring.workspace = d.to_string_lossy().to_string();
+    a.refresh_git();
+    assert_eq!(a.git_repos.len(), 2);
+    std::fs::create_dir_all(d.join("c").join(".git")).unwrap();
+    a.refresh_git();
+    assert_eq!(
+        a.git_repos.len(),
+        2,
+        "inside the interval the disk is not read"
+    );
+    a.now_ms += crate::gitfield::GIT_REFRESH_MS;
+    a.refresh_git();
+    assert_eq!(a.git_repos.len(), 3, "past it the new repository is seen");
+    let _ = std::fs::remove_dir_all(&d);
+}

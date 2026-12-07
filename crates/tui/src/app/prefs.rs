@@ -62,7 +62,8 @@ impl App {
             self.git_job = None;
             return;
         }
-        if crate::gitfield::plain_home(&ws) {
+        let (home, repos) = self.git_disk(&ws);
+        if home {
             self.git_job = None;
             self.git_state = None;
             self.apply_git_format();
@@ -71,12 +72,11 @@ impl App {
         // Which repository, in a workspace of several: the pinned one, else the one the work is
         // in (see `followed_repo`). The reading's key carries it, so following another repository
         // reads at once, and a reading of the one the field has left is dropped.
-        let repos = crate::gitfield::repos_in(&ws);
         let dir = if repos.len() > 1 {
             self.git_pinned
                 .clone()
                 .filter(|p| repos.contains(p))
-                .or_else(|| self.followed_repo(&ws))
+                .or_else(|| self.followed_repo_in(&ws, &repos))
         } else {
             None
         };
@@ -165,13 +165,42 @@ impl App {
         }
     }
 
+    /// Whether `ws` is a plain home folder, and its repositories: read from disk at most once a
+    /// `GIT_REFRESH_MS`, since the loop asks on every pass and the answer is a listing and a parse.
+    fn git_disk(&mut self, ws: &str) -> (bool, Vec<std::path::PathBuf>) {
+        if let Some((of, at, home, repos)) = &self.git_disk
+            && of == ws
+            && self.now_ms.saturating_sub(*at) < crate::gitfield::GIT_REFRESH_MS
+        {
+            return (*home, repos.clone());
+        }
+        let home = crate::gitfield::plain_home(ws);
+        let repos = if home {
+            Vec::new()
+        } else {
+            crate::gitfield::repos_in(ws)
+        };
+        self.git_disk = Some((ws.to_string(), self.now_ms, home, repos.clone()));
+        (home, repos)
+    }
+
     /// The repository the session's newest work is in, among the workspace's: the newest edit's
     /// path, else the newest tool call's path or working directory, read off the rows this head
     /// holds and the live turn's calls. Derived each reading, not kept.
     pub(crate) fn followed_repo(&self, ws: &str) -> Option<std::path::PathBuf> {
+        self.followed_repo_in(ws, &crate::gitfield::repos_in(ws))
+    }
+
+    /// [`Self::followed_repo`] against repositories already read, so a walk of 400 rows is path
+    /// prefixes and not a directory listing a path.
+    fn followed_repo_in(
+        &self,
+        ws: &str,
+        repos: &[std::path::PathBuf],
+    ) -> Option<std::path::PathBuf> {
         use letibot_sessionlog::view::CallState;
         use letibot_transcript::TranscriptItem as T;
-        let holding = |p: &str| crate::gitfield::repo_holding(ws, p);
+        let holding = |p: &str| crate::gitfield::repo_holding_in(repos, ws, p);
         if let Some(t) = &self.turn {
             for c in t.calls.iter().rev() {
                 if let CallState::Finished { edits, .. } = &c.state
