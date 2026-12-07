@@ -826,6 +826,10 @@ fn empty_length_notice(_reason: EmptyReason) -> &'static str {
     "Your reply was all reasoning and nothing was kept. Write the summary now."
 }
 
+/// What is appended when the summary turn answered with tool calls and no text.
+const EMPTY_WITH_CALLS_NOTICE: &str =
+    "A summary turn calls no tools. Write the summary now, as text.";
+
 /// What a compaction turn leaves behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompactionOutcome {
@@ -1026,6 +1030,8 @@ fn compact_turn(
     // A user item, not a system update: this is the harness talking to the model
     // mid-compaction, and a system message at the end of a request is the shape a provider
     let mut reasked = false;
+    // A reply that ended normally with no text is asked once more, as a cut one is.
+    let mut empty_asked = false;
     // The summary turn's own ladder. A record the length limit cut is retried ONCE, with a cap that
     // also pays for the thinking the first attempt spent, and then refused with the numbers: looping
     // to the session's salvage cap spent four attempts on one record and failed the fold anyway
@@ -1086,6 +1092,17 @@ fn compact_turn(
                 match run {
                     Ok(ok) => {
                         let record = harvest(&ok.items);
+                        if record.summary.trim().is_empty() && !empty_asked {
+                            empty_asked = true;
+                            undo_failed_fold(session, from);
+                            let notice = if record.tool_calls > 0 {
+                                EMPTY_WITH_CALLS_NOTICE
+                            } else {
+                                empty_length_notice(EmptyReason::ReasoningOnly)
+                            };
+                            append_salvage_notice(session, engine, sink, notice)?;
+                            continue;
+                        }
                         let fidelity = match (ask, facts.as_ref()) {
                             (Some(a), Some(f)) => {
                                 Some(f.measure(&format!("{}\n{}", record.summary, a.carried)))

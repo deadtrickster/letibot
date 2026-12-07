@@ -2585,9 +2585,11 @@ impl Harness {
         {
             self.recall_map.clear();
             let why = format!(
-                "the summary turn answered with no text, so the {dropped} older row(s) it was to \
+                "the summary turn answered with no text ({} token(s) generated, {} tool call(s)), \
+                 so the {dropped} older row(s) it was to \
                  stand in for would have been dropped. The compaction is refused and the \
-                 conversation is whole; `/compact` tries again."
+                 conversation is whole; `/compact` tries again.",
+                outcome.generated_tokens, outcome.tool_calls
             );
             self.hub.warn("compaction_empty_summary", why.clone());
             return Err(HarnessError::Setup(why));

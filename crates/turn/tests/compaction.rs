@@ -635,6 +635,46 @@ fn an_unfinished_reasoning_summary_turn_is_salvaged_and_the_compaction_completes
     );
 }
 
+/// A summary turn that ends normally with nothing but thinking is asked once more, as a cut one is:
+/// refusing on the first empty answer stopped a session at its context wall.
+#[test]
+fn a_summary_turn_that_only_thinks_is_asked_again_and_the_compaction_completes() {
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let _lock = serial();
+
+    let summary_text = "decided: answer is forty-two; no files changed; open: none";
+    let thought_only = a_summary_turn(&ids_of("the record would say this"), &[], 30, 0);
+    let answered = a_summary_turn(&ids_of("now in words"), &ids_of(summary_text), 40, 0);
+    let canned = Canned::serve_each(vec![thought_only, answered], 2);
+    let mut engine = engine(canned.endpoint.clone());
+    let mut session = session(&engine, "compact-empty");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("summarise")], &mut sink)
+        .unwrap();
+
+    let outcome = letibot_turn::run_compaction(
+        &mut engine,
+        &mut session,
+        &mut sink,
+        &letibot_turn::compaction::Answerer::Local,
+        &mut no_retries(),
+        None,
+    )
+    .expect("the empty answer is asked again, and the second answers");
+
+    assert_eq!(outcome.summary, summary_text, "{:?}", outcome.summary);
+    let asked = session.items.iter().any(|i| match i {
+        TranscriptItem::User { parts, .. } => parts.iter().any(|p| {
+            matches!(p, letibot_transcript::UserPart::Text { text } if text.contains("Write the summary now"))
+        }),
+        _ => false,
+    });
+    assert!(asked, "the re-ask is in the ledger: {:?}", session.items);
+}
+
 /// A metered session's summary goes to the provider, not to the daemon's own model: an
 /// unconditional `run_turn` sent a deepseek conversation's summaries to the local qwen with the
 /// whole history in front of them, which the provider's own 400 named.
