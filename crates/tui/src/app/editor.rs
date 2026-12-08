@@ -618,43 +618,80 @@ impl App {
 
     /// Open what a call the turn is still drawing has behind it: deliberately the same act the
     /// call's own row performs once it lands, because a click that answers nothing reads as a head
-    /// that stopped listening. A call that has not returned has no body, so the running case says so.
-    pub(crate) fn open_call(&mut self, call_id: &str) {
+    /// that stopped listening. A call that has not returned has no body, so the running case says
+    /// so - except a running `digest`, whose part readers are children of this session: the click
+    /// opens the one reading now (R450), the door the hand over its card already promises.
+    pub(crate) fn open_call(&mut self, call_id: &str) -> Option<Action> {
         // The call, copied out - the frame's record names it by id, and everything below
         // writes to the head.
-        let (name, state) = match self
-            .turn
-            .as_ref()
-            .and_then(|t| t.calls.iter().find(|c| c.call_id == call_id))
-        {
-            Some(c) => (c.name.clone(), c.state.clone()),
-            // The call this frame drew is not in the turn any more - a new turn started between
-            // the frame and the click. Nothing to open and nothing to explain.
-            None => return,
+        // The call this frame drew is not in the turn any more - a new turn started between
+        // the frame and the click. Nothing to open and nothing to explain.
+        let (name, state) = {
+            let c = self
+                .turn
+                .as_ref()
+                .and_then(|t| t.calls.iter().find(|c| c.call_id == call_id))?;
+            (c.name.clone(), c.state.clone())
         };
         let edit = match &state {
             CallState::Finished { edits, .. } => edits.first().cloned(),
             _ => None,
         };
         // The verb the card was DRAWN as, so this asks the same question the drawing did.
-        let name = crate::ui::drawn_as(&name, edit.as_ref()).to_string();
+        let drawn = crate::ui::drawn_as(&name, edit.as_ref()).to_string();
         // The change is on the card already, and the popup is the whole file with it - the same
         // place a click on the landed row opens, so the two cannot disagree about a change's door.
         // The gate is `change_of_row`'s: an edit verb, and an excerpt to show.
-        if let Some(e) = edit.as_ref().filter(|_| card::Verb::of(&name).is_an_edit()) {
+        if let Some(e) = edit
+            .as_ref()
+            .filter(|_| card::Verb::of(&drawn).is_an_edit())
+        {
             let f = FileRef::of(e);
             self.open_diff_popup(&f);
-            return;
+            return None;
         }
         match state {
-            CallState::Proposed | CallState::Running => self.say(&format!(
-                "nothing to open yet — `{name}` is still running, and a call's body arrives when \
-                 it returns"
-            )),
+            CallState::Proposed | CallState::Running => {
+                // A running digest is not a wall: its part readers are this session's children,
+                // and the click goes to the one reading now (R450). Between parts - the previous
+                // reader settled and the next has not started - the click says so, which is the
+                // same one line the hover's hand promises an act for.
+                if name == "digest"
+                    && let Some(child) = self.running_part_reader()
+                {
+                    return self.switch_to(child);
+                }
+                if name == "digest" {
+                    self.say(
+                        "the digest's part readers are between parts right now — the next one \
+                         opens as soon as it starts",
+                    );
+                } else {
+                    self.say(&format!(
+                        "nothing to open yet — `{drawn}` is still running, and a call's body \
+                         arrives when it returns"
+                    ));
+                }
+                None
+            }
             CallState::Finished { .. } => {
-                self.say(&format!("nothing to open — `{name}` changed no file"))
+                self.say(&format!("nothing to open — `{drawn}` changed no file"));
+                None
             }
         }
+    }
+
+    /// The child a running `digest` is reading with now: the part reader started under the
+    /// `read-part-` slug `digest` gives every helper (its `SubagentDigest` fold), still opening
+    /// or running. The newest such row, since a later part is the one being read.
+    fn running_part_reader(&self) -> Option<String> {
+        self.subagents
+            .iter()
+            .rev()
+            .find(|s| {
+                s.slug.starts_with("read-part-") && (s.state == "running" || s.state == "opening")
+            })
+            .map(|s| s.session_id.clone())
     }
 
     /// The pane has changed since it was last drawn. A key rano took reaches the driver as no key

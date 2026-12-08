@@ -219,13 +219,12 @@ impl App {
                 return ControlFlow::Break(None);
             }
             // A call the turn is still drawing opens what its own row will - the diff popup for a
-            // card with a change behind it, a sentence for one without. The record is keyed by the
-            // CALL, so a card whose words changed since the frame still answers about the call.
+            // card with a change behind it, a sentence for one without, and a running digest's
+            // part reader for its card (R450). The record is keyed by the CALL, so a card whose
+            // words changed since the frame still answers about the call.
             (Target::LiveCall, Some(k)) => {
-                if let Some((_, call)) = self.call_rows.get(k).cloned() {
-                    self.open_call(&call);
-                }
-                return ControlFlow::Break(None);
+                let call = self.call_rows.get(k).map(|(_, id)| id.clone());
+                return ControlFlow::Break(call.and_then(|id| self.open_call(&id)));
             }
             // A finished child's line goes to the child: the popup only restated the notice the
             // model already had, and its conclusions are in its own conversation. The act is

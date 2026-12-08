@@ -255,6 +255,45 @@ fn a_running_calls_card_is_a_target_and_says_there_is_nothing_yet() {
     );
 }
 
+/// A running digest's card is a door, not a wall (R450): the hand already shows over every row
+/// of the card, so the click has to act - the part reader reading now opens, the same act a
+/// click on the child's own row gives. Before the fix the click said "nothing to open yet".
+#[test]
+fn a_click_on_a_running_digests_card_opens_its_part_reader() {
+    let mut a = a_call_in_flight("digest");
+    // A part reader is up and reading, as the daemon publishes it: the child `digest` starts per
+    // part, under the slug its task spec gives every helper.
+    a.apply(ServerFrame::Event(env(
+        8,
+        SessionEvent::Subagent {
+            subagent_id: "s-part".into(),
+            state: "running".into(),
+            prompt: "read part 2 of 3 of the digest".into(),
+            role: "researcher".into(),
+            task: "read part 2 of 3 of the digest".into(),
+            model: String::new(),
+            answer: None,
+            slug: "read-part-2-of-3".into(),
+        },
+    )));
+    a.visibility = Visibility::of(Profile::NORMAL);
+    a.invalidate_history();
+    let screen = a.screen(120, 30);
+    let (x, y) = find(&screen, "digest");
+    assert!(
+        a.call_rows
+            .iter()
+            .any(|(r, id)| *r == y as usize && id == "c0"),
+        "the row found is the digest's card, not something else: {:?}",
+        a.call_rows
+    );
+    assert_eq!(
+        a.key(Key::Click { x: x + 1, y }),
+        Some(Action::Switch("s-part".into())),
+        "the click on a running digest opens the reader reading now, not a sentence"
+    );
+}
+
 /// A card carrying a change opens exactly what the same call's row opens: the popup a click on
 /// the card leaves is the popup a click on the landed row leaves.
 #[test]
