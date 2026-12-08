@@ -28,6 +28,18 @@ const CTRL_C_BUDGET: Duration = Duration::from_secs(15);
 /// whose command is *running*, and nothing the provider can see says that
 const MARKER: &str = "the-command-started";
 
+/// The stop thread's first line: the daemon has heard the signal, is in its grace, and is saying
+/// that the second one will cut it short. It is the moment the second Ctrl-C is aimed at.
+const STOP_LINE: &str = "interrupting the turn and stopping";
+
+/// How long the SECOND Ctrl-C may take to end the daemon. Below the grace's five seconds on
+/// purpose: cutting that wait short is the whole claim, so the budget has to sit under it.
+const SECOND_CTRL_C_BUDGET: Duration = Duration::from_secs(3);
+
+/// What the second Ctrl-C's exit is: `130`, the signal's own number. The same run's orderly end
+/// exits `1`, so the two are never mistaken for one another.
+const EXITED_BY_SIGNAL: i32 = 130;
+
 struct TempDir {
     path: PathBuf,
 }
@@ -274,6 +286,33 @@ impl OneShot {
         None
     }
 
+    /// Wait until the daemon has said it heard the first signal - [`STOP_LINE`], which the stop
+    /// thread writes as it enters its grace loop. That is the readiness signal for the second
+    /// Ctrl-C: the window it must land in opens here and closes when the process goes, and the
+    /// signal pipe has held every signal the grace loop has not read yet, so any delivery inside
+    /// the window is collected.
+    fn wait_for_the_stop(&mut self) -> Duration {
+        let started = Instant::now();
+        while started.elapsed() < CTRL_C_BUDGET {
+            if self.log().contains(STOP_LINE) {
+                return started.elapsed();
+            }
+            if let Ok(Some(status)) = self.child.try_wait() {
+                panic!(
+                    "the one-shot went ({status}) on the first Ctrl-C without ever saying it heard \
+                     it, so there was no grace left for the second one to cut short. Its log:\n{}",
+                    self.log()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!(
+            "the first Ctrl-C was never acknowledged in {}s; its log:\n{}",
+            CTRL_C_BUDGET.as_secs(),
+            self.log()
+        );
+    }
+
     /// Wait until a round is being generated - the request has reached the provider.
     fn wait_for_a_request(&mut self, fake: &Fake) -> bool {
         let deadline = Instant::now() + PATIENCE;
@@ -304,12 +343,17 @@ impl OneShot {
         );
     }
 
-    /// Wait for the process to go, up to `budget`. `Err(elapsed)` if it did not.
-    fn wait_gone(&mut self, budget: Duration) -> Result<Duration, Duration> {
+    /// Wait for the process to go, up to `budget`, and say what it went as - which way a one-shot
+    /// ended is a fact about its exit code, and both tests here need it. `Err(elapsed)` if it did
+    /// not go.
+    fn wait_gone(
+        &mut self,
+        budget: Duration,
+    ) -> Result<(Duration, std::process::ExitStatus), Duration> {
         let started = Instant::now();
         while started.elapsed() < budget {
             match self.child.try_wait() {
-                Ok(Some(_)) => return Ok(started.elapsed()),
+                Ok(Some(status)) => return Ok((started.elapsed(), status)),
                 Ok(None) => std::thread::sleep(Duration::from_millis(25)),
                 Err(e) => panic!("waiting for the daemon: {e}"),
             }
@@ -378,8 +422,8 @@ fn the_first_ctrl_c_interrupts_the_turn_and_the_one_shot_goes_in_seconds() {
     );
 
     shot.ctrl_c();
-    let took = match shot.wait_gone(CTRL_C_BUDGET) {
-        Ok(took) => took,
+    let (took, _) = match shot.wait_gone(CTRL_C_BUDGET) {
+        Ok(gone) => gone,
         Err(elapsed) => panic!(
             "the one-shot did not go within {CTRL_C_BUDGET:?} of the first Ctrl-C ({elapsed:?} and \
              still running). Its log:\n{}",
@@ -444,33 +488,43 @@ fn a_turn_that_never_comes_back_is_bounded_and_a_second_ctrl_c_exits_at_once() {
     );
 
     shot.ctrl_c();
-    // A second Ctrl-C, a moment later - what a person does, and what must not have to wait for
-    // the grace.
-    std::thread::sleep(Duration::from_millis(300));
+    // The second Ctrl-C goes in on the daemon's own word, not on a stopwatch. Measured on lab2x1:
+    // the stop thread's line is in the log 0.4-48 ms after the first signal, and the one-shot is
+    // gone 318-371 ms after it - the stop hands back the reply lane, the step ends as a refusal and
+    // the orderly tail runs, without waiting for the provider at all. The pause this used to sleep
+    // was 300 ms *of* that window, so the second signal reached a live daemon about half the time
+    // and a zombie the rest; a zombie takes the signal, says nothing about it, and leaves the test
+    // to report a missing line as a missing behaviour.
+    let heard = shot.wait_for_the_stop();
+    println!("  the first signal to the stop thread's line: {heard:?}");
     shot.ctrl_c();
-    let took = match shot.wait_gone(CTRL_C_BUDGET) {
-        Ok(took) => took,
+    let (took, status) = match shot.wait_gone(SECOND_CTRL_C_BUDGET) {
+        Ok(gone) => gone,
         Err(elapsed) => panic!(
-            "the one-shot did not go within {CTRL_C_BUDGET:?} of the first Ctrl-C ({elapsed:?} and \
-             still running). Its log:\n{}",
+            "the second Ctrl-C left the one-shot running for {elapsed:?} - it waited out its {}s \
+             grace instead of exiting at once. Its log:\n{}",
+            letibot_harnessd::daemon::ONE_SHOT_EXIT_GRACE.as_secs(),
             shot.log()
         ),
     };
+    println!("  the second signal to gone: {took:?}, exit {status}");
     let log = shot.log();
+    // The exit code first: `130` is the second signal's own doing, and the orderly end of this same
+    // fixture is `1`. So a run that got away before the second signal cannot pass for one that was
+    // cut short by it.
+    assert!(
+        status.code() == Some(EXITED_BY_SIGNAL),
+        "the one-shot went by {status}, not by the second Ctrl-C's {EXITED_BY_SIGNAL} - so it was \
+         its own orderly end, not this test's second signal ({took:?} to the exit):\n{log}"
+    );
     assert!(
         log.contains("a second Ctrl-C — exiting now"),
-        "the second Ctrl-C was not said, or did not end it ({took:?}):\n{log}"
+        "the second Ctrl-C was not said, though the process went by it ({took:?}):\n{log}"
     );
     // And the grace did not fire - which is what *exited at once* means, said by the daemon
     // itself instead of by a stopwatch on a busy box.
     assert!(
         !log.contains("the turn did not come back within"),
         "the second Ctrl-C waited out the grace instead of exiting at once ({took:?}):\n{log}"
-    );
-    assert!(
-        took < CTRL_C_BUDGET,
-        "the second Ctrl-C took {took:?}, which is not *at once* by any reading: {CTRL_C_BUDGET:?} \
-         is this test's hang detector and it is far above the grace's own {}\n{log}",
-        letibot_harnessd::daemon::ONE_SHOT_EXIT_GRACE.as_secs()
     );
 }
