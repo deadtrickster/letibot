@@ -2691,7 +2691,10 @@ impl Harness {
             Some(at) => Arc::new(crate::mergequeue::desk::SessionQueue::new(
                 // The queue's tables are the shared file's, and a desk reads nothing else. The
                 // connection is opened by this session's first queue verb and held to its last:
-                // it is the desk's, not the verb's (`desk::SessionQueue::held`, TODO R440).
+                // it is the desk's, not the verb's. That is a CPU saving, not a write cut: this
+                // daemon has held the same file through its supervisor since start, so a verb
+                // dropping a freshly opened handle was never closing the last one
+                // (`desk::SessionQueue::held`, TODO R440).
                 at.path("merge_queue"),
                 cfg.session_id.clone(),
                 cfg.workspace.clone(),
