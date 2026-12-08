@@ -466,9 +466,16 @@ records the program, the path and the sha256 of the script at grant time
 (`runtime::ScriptSource::digest`, taken over the FULL bytes rather than a truncated head), and
 `Grant::covers` admits the next `bash deploy.sh` only while that digest still matches. A rewritten
 script is refused with `NotCovered::ScriptChanged` - its own sentence, not one of the other five -
-and another path is refused as any runner is. `project_code::pinned_script` makes the pin and only
-for a resolved single-stage literal, so `bash -c`, a compound line, an unresolved word and an unread
-script all get no pin and no rung. The arguments are not part of the pin: what was pinned is the part
+and another path is refused as any runner is. `project_code::pinned_script` makes the pin for a
+resolved literal script stage with nothing else on the line DOING anything: `bash -c`, an unresolved
+word and an unread script get no pin, and every other stage must only move the shell (`cd`,
+`export`), rewrite a stream (`tail`, `grep`) or print the machine's own state (`nproc`, `uname`) —
+the three families `grant::only_reads_or_moves` names, which `Grant::covers` filters on for the same
+reason. So `cd /w && timeout 900 sh scripts/gate.sh … | tail -30` and `nproc; sh scripts/gate.sh … |
+tail -4` are one script run with things alongside it (R436; R438, cc@letibot-d5d, for the box fact).
+`date` and `hostname` are NOT bystanders — `date -s` sets the clock and `hostname NAME` sets the
+host's name, and to be excused is to be covered by a grant taken over the work beside them — so a
+line with one of them keeps asking. The arguments are not part of the pin: what was pinned is the part
 of the call that is code.
 
 The normaliser holds no table of programs, on purpose. That knowledge is a separate, small, named

@@ -145,18 +145,18 @@ pub fn pinned_script(
         }
     }
     let (index, path) = script_stage?;
-    // Every other stage must MOVE or READ, not do: a `cd` places the run and a `tail` rewrites a
-    // stream, and neither is work a grant could be taken over instead of the script. Anything
-    // else doing anything - `&& rm -rf /w/build`, a second build - is a second act the pin was
-    // never asked about, and the line keeps asking.
+    // Every other stage must MOVE or READ, not do: a `cd` places the run, a `tail` rewrites a
+    // stream and an `nproc` prints a kernel counter, and none of them is work a grant could be taken
+    // over instead of the script. Anything else doing anything - `&& rm -rf /w/build`, a second
+    // build - is a second act the pin was never asked about, and the line keeps asking. The three
+    // families are one answer, in [`crate::grant::only_reads_or_moves`], because `Grant::covers`
+    // filters the same bystanders out of what a grant has to name.
     for (i, stage) in n.stages.iter().enumerate() {
         if i == index {
             continue;
         }
         let name = stage.program_name()?;
-        if !crate::permission::sets_shell_state(name)
-            && !crate::grant::READ_ONLY_HELPER.contains(&name)
-        {
+        if !crate::grant::only_reads_or_moves(name) {
             return None;
         }
     }

@@ -73,9 +73,33 @@ fn programs(key: &str) -> impl Iterator<Item = &str> {
 /// They are never enough on their own - a call whose every program is here names nothing granted -
 /// and the class still has to match, so a program that became a vehicle (`less` with a shell escape
 /// on a tty) lands in a different class and falls out with the program that carried it.
-pub const READ_ONLY_HELPER: [&str; 10] = [
-    "head", "tail", "grep", "wc", "sort", "cat", "cut", "uniq", "tr", "less",
+///
+/// `pwd` and the shell's own no-ops joined for the same reason `cd` and `export` are excused in
+/// [`crate::permission::sets_shell_state`]: they are the residue a script wrapper leaves on a line
+/// (`cd "$(dirname "$0")" && pwd && ./gate.sh`), and a call made of nothing but these still names
+/// nothing granted.
+pub const READ_ONLY_HELPER: [&str; 13] = [
+    "head", "tail", "grep", "wc", "sort", "cat", "cut", "uniq", "tr", "less", "pwd", "true",
+    "false",
 ];
+
+/// Whether a stage that is NOT the one doing the work is a bystander: it rewrites a stream
+/// ([`READ_ONLY_HELPER`]), prints the machine's own state ([`crate::intent::BOX_FACTS`]), or only
+/// moves the shell ([`crate::permission::sets_shell_state`]). Two places ask this question -
+/// [`Grant::covers`] filters these names out of what a grant must name, and
+/// [`crate::project_code::pinned_script`] allows them beside the script whose bytes it pins - and it
+/// is one question, so it has one answer: `nproc; sh scripts/clippy-gate.sh … | tail -4` is one
+/// script run with three things alongside it, and each family was already excused by one reader or
+/// the other - neither reader excused all three (R438, cc@letibot-d5d).
+///
+/// `date` and `hostname` are NOT here, for the reason [`crate::intent::BOX_FACTS`] gives for itself:
+/// `date -s` sets the clock and `hostname NAME` sets the host's name, and to be on this list is to
+/// be covered by a grant taken over the work beside them.
+pub fn only_reads_or_moves(name: &str) -> bool {
+    READ_ONLY_HELPER.contains(&name)
+        || crate::intent::is_box_fact(name)
+        || crate::permission::sets_shell_state(name)
+}
 
 impl Coverage {
     /// How it reads to a person: *"git - reads and writes inside the project, NOT code
@@ -292,7 +316,7 @@ impl Grant {
         }
         // Every program the call runs must be one the grant names: a grant taken while `cat`,
         // `ip` and `nmcli` were on the card covered those three, and a bare `cat` is not a hole
-        // in it. Read-only helpers are the exception (see [`READ_ONLY_HELPER`]): what `head` does
+        // in it. Bystanders are the exception (see [`only_reads_or_moves`]): what `head` does
         // to a stream is not the command's effect, so `git log | head` and `git status && git diff`
         // are one permission - the operator allowed `git` four times for want of this. A call that
         // names no program matches nothing, as it always did.
@@ -315,7 +339,7 @@ impl Grant {
         let mut its: Vec<&str> = runs
             .iter()
             .copied()
-            .filter(|p| !READ_ONLY_HELPER.contains(p))
+            .filter(|p| !only_reads_or_moves(p))
             .collect();
         // A line of NOTHING but helpers is its own permission - `sort -u /etc/hosts` is `sort`'s,
         // and an operator allowing it means it - so it falls back to the old rule, every program

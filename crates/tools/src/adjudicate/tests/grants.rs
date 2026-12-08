@@ -698,6 +698,128 @@ fn a_bounded_script_run_with_a_piped_tail_is_offered_and_covered() {
     );
 }
 
+/// R438's fourth report (cc@letibot-d5d): `nproc; ENV=… sh scripts/clippy-gate.sh … | tail -4` lost
+/// the script pin and came back "runs a program its arguments name - `sh`, `exec`", while the same
+/// script run without the leading `nproc` was offered `allow_session`. A stage that prints a kernel
+/// counter is not a second act: the pin is about the script's bytes, and `nproc` adds no reach, no
+/// path and no code. The bystander test is the same one that already lets `cd` place the run and
+/// `tail` rewrite the stream.
+#[test]
+fn a_script_pin_survives_a_box_fact_beside_the_run() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    let script = one_script(
+        "scripts/clippy-gate.sh",
+        "#!/bin/sh\nset -eu\nexec cargo clippy \"$@\"\n",
+    );
+    for call in [
+        // The reported line, and the same shape with the `cd`, the env assignments and the deadline
+        // back on it: the bystanders are several, of three different families, at once.
+        json!({"command": "nproc; sh scripts/clippy-gate.sh -p letibot-tools --all-targets -- -D warnings 2>&1 | tail -4"}),
+        json!({"command": "nproc; cd /w && CARGO_TARGET_DIR=/w/target timeout 900 sh scripts/clippy-gate.sh -p letibot-tools --all-targets -- -D warnings 2>&1 | tail -30"}),
+    ] {
+        let pinned_call = bash_script_at(&call, "s#1", std::slice::from_ref(&script));
+        let req = g.request_for(&pinned_call);
+        assert!(
+            req.options.iter().any(|o| o.id == "allow_session"),
+            "{} was still refused the session rung: {:?}",
+            call["command"].as_str().unwrap_or("?"),
+            req.options_note
+        );
+    }
+
+    // And the flow the report is about: asked once, the operator says yes, and the same line the
+    // child runs on every commit comes back unasked.
+    let call = json!({"command": "nproc; sh scripts/clippy-gate.sh -p letibot-tools --all-targets -- -D warnings 2>&1 | tail -4"});
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#1", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    let taken = g.grants().first().expect("a grant was taken").clone();
+    assert!(
+        taken.coverage[0].program.contains("exec"),
+        "the body's `exec` did not ride the grant: {}",
+        taken.coverage[0].program
+    );
+    // What the grant is actually keyed on: not the runner's name alone, and not the bystander at
+    // all, but this file at these bytes. That is the whole of what the operator agreed to.
+    let pin = taken.coverage[0]
+        .script
+        .clone()
+        .expect("the grant carries the script pin, not a permission over `sh`");
+    assert!(
+        pin.path.ends_with("scripts/clippy-gate.sh"),
+        "pinned to the wrong file: {}",
+        pin.path
+    );
+    assert_eq!(
+        pin.digest.len(),
+        64,
+        "the pin is not a sha256: {}",
+        pin.digest
+    );
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#2", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "the same script run behind `nproc` asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+}
+
+/// Two names the report listed that this row did NOT take, for the reason `intent::BOX_FACTS` already
+/// gives in its own doc: `date -s` sets the clock and `hostname NAME` sets the host's name.
+/// [`crate::grant::READ_ONLY_HELPER`] is not only the pin's test of a bystander - `Grant::covers`
+/// filters these names out of what a grant has to name - so a `date` in that list would let
+/// `cargo build && date -s 2030-01-01` ride a grant taken over the build. A line with one of them in
+/// it keeps asking, and this is the test that says it is on purpose.
+#[test]
+fn a_bystander_with_a_mutating_spelling_keeps_the_script_asking() {
+    let mut g = AdjudicatedGate::closed()
+        .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+        .with_surroundings(pinned());
+    let script = one_script(
+        "scripts/clippy-gate.sh",
+        "#!/bin/sh\nset -eu\nexec cargo clippy \"$@\"\n",
+    );
+    for command in [
+        "date; sh scripts/clippy-gate.sh -p letibot-tools 2>&1 | tail -4",
+        "hostname; sh scripts/clippy-gate.sh -p letibot-tools 2>&1 | tail -4",
+        // And a bystander that really does work is no bystander at all.
+        "rm -rf /w/build; sh scripts/clippy-gate.sh -p letibot-tools 2>&1 | tail -4",
+    ] {
+        let call = json!({"command": command});
+        let req = g.request_for(&bash_script_at(&call, "s#1", std::slice::from_ref(&script)));
+        assert!(
+            !req.options.iter().any(|o| o.id == "allow_session"),
+            "{command} was offered the session rung over a stage that can set something"
+        );
+    }
+}
+
 /// The class is the half of the pair that says what was approved, so equality on it is what stops
 /// a read's approval admitting a write.
 #[test]
