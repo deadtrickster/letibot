@@ -698,6 +698,140 @@ fn a_bounded_script_run_with_a_piped_tail_is_offered_and_covered() {
     );
 }
 
+/// R455's live shape (the R453 session, `sh …/gates.sh`, asked again on every rerun): the wrapper
+/// chain is not on the line, it is in a shell FUNCTION inside the script —
+/// `n() { nice -n 19 taskset -c 24-31 "$@"; }` and then `n cargo test …`. The call's program word is
+/// `n`, which no table has ever heard of, so the reading carried `Intent::Unknown` and the gate said
+/// "a program in it is not classified" and withdrew the session rung. The SAME build spelled inline
+/// (`nice -n 19 taskset -c 24-31 cargo test …`) has always been offered it: the body is nothing but
+/// reach-neutral wrappers handing the line to `"$@"`, so the call runs exactly that command, and the
+/// pin over the script's bytes is what makes the whole line grantable.
+#[test]
+fn a_wrapper_function_in_a_script_is_offered_and_covered_by_its_chain() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    let script = one_script(
+        "scripts/gates.sh",
+        "#!/bin/sh\nset -eu\nn() { nice -n 19 taskset -c 24-31 \"$@\"; }\nn cargo test -p letibot-tools --lib todo 2>&1 | grep -E \"test result|^error\" | head -20\n",
+    );
+    let call = json!({"command": "sh scripts/gates.sh"});
+
+    // The reading first: no program in it is unclassified any more, so the rung is on the ladder.
+    let req = g.request_for(&bash_script_at(&call, "s#1", std::slice::from_ref(&script)));
+    let baseline = req.reading.as_ref().expect("layer A read the script");
+    assert!(
+        !baseline.intents.contains(&crate::intent::Intent::Unknown),
+        "the wrapper function was still read as a program nobody classifies: {:?}",
+        baseline.intents
+    );
+    assert!(
+        req.options.iter().any(|o| o.id == "allow_session"),
+        "the live shape was still refused the session rung: {:?}",
+        req.options_note
+    );
+
+    // The operator says yes, and the grant is keyed on the program the chain runs.
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#1", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    let taken = g.grants().first().expect("a grant was taken").clone();
+    assert!(
+        taken.coverage[0].program.contains("cargo"),
+        "the grant was not keyed on what the chain runs: {}",
+        taken.coverage[0].program
+    );
+
+    // The same script again runs unasked, on the strength of that grant and its pin.
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#2", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "the same wrapper-function gate script asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+}
+
+/// The same rule's refusal side at the rung, which is the half that keeps it honest: a function whose
+/// body runs anything besides the wrappers must not become grantable by hiding behind a name. A body
+/// that runs `rm -rf`, that `eval`s the call's words, that writes to a file of its own, or that moves
+/// the `PATH` the program is found on, leaves the call unclassified — and the rung is still withdrawn,
+/// with the reason said. (`rm -rf` gets the always-ask sentence rather than the unclassified one:
+/// that list outranks it, and no standing permission reaches either.)
+#[test]
+fn a_function_running_more_than_wrappers_is_still_refused_the_session_rung() {
+    for (body, why, note_says) in [
+        ("rm -rf \"$@\"", "a program of its own", "always-ask"),
+        ("eval \"$@\"", "the call's words as code", "not classified"),
+        (
+            "nice -n 19 \"$@\" > /tmp/build.log",
+            "a redirect the call never named",
+            "not classified",
+        ),
+        (
+            "env PATH=/tmp:$PATH nice \"$@\"",
+            "a moved PATH chooses which program runs",
+            "not classified",
+        ),
+    ] {
+        let mut g = AdjudicatedGate::closed()
+            .with_surroundings(pinned())
+            .with_mode(crate::mode::Mode::WRITES_ALLOWED);
+        let script = one_script(
+            "scripts/gates.sh",
+            &format!("#!/bin/sh\nset -eu\nn() {{ {body}; }}\nn target/debug\n"),
+        );
+        let call = json!({"command": "sh scripts/gates.sh"});
+        let req = g.request_for(&bash_script_at(&call, "s#1", std::slice::from_ref(&script)));
+        let baseline = req.reading.as_ref().expect("layer A read the script");
+        assert!(
+            baseline.intents.contains(&crate::intent::Intent::Unknown),
+            "the premise, `{body}` ({why}): no unclassified program was left to refuse: {:?}",
+            baseline.intents
+        );
+        assert!(
+            !req.options.iter().any(|o| o.id == "allow_session"),
+            "the ladder offered a grant over a reading it could not make: {body}: {:?}",
+            req.options
+        );
+        let note = req
+            .options_note
+            .as_deref()
+            .expect("a rung was left off with nothing said about it");
+        assert!(
+            note.starts_with("not offered for the session: "),
+            "the note has to say which rung it is about: {note}"
+        );
+        assert!(
+            note.contains(note_says),
+            "and the reason for `{body}` ({why}): {note}"
+        );
+    }
+}
+
 /// R438's fourth report (cc@letibot-d5d): `nproc; ENV=… sh scripts/clippy-gate.sh … | tail -4` lost
 /// the script pin and came back "runs a program its arguments name - `sh`, `exec`", while the same
 /// script run without the leading `nproc` was offered `allow_session`. A stage that prints a kernel

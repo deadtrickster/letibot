@@ -2,7 +2,7 @@
 //! It emits a [`ScopedIntent`] list, never a verdict or a score: danger is the mismatch
 //! between an action and what was authorised, not a property of the string.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use letibot_code::shell::{self, Decides, Normalised, RedirectTarget, Stage, Word};
 use letibot_transcript::text::clip_chars;
@@ -2186,6 +2186,197 @@ pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
     None
 }
 
+/// `env` in the one shape a shell function may hand it to the gate: the operands before the program
+/// are plain `VAR=value` assignments and nothing else. An option would change what the program IS
+/// (`env -i` empties the environment, `env -S` re-splits a string into words the shell never saw),
+/// and `PATH`, `LD_PRELOAD` and `LD_LIBRARY_PATH` decide which program a name finds — a wrapper that
+/// moves one moves what the operator approved. [`crate::grant`] refuses a stored grant over a moved
+/// `PATH` for the same reason, so this keeps a script from being read as something no grant could
+/// ever hold.
+fn env_sets_only_plain_variables(operands_before_program: &[Word]) -> bool {
+    operands_before_program.iter().all(|w| {
+        let Some(t) = w.text() else { return false };
+        let Some((name, _)) = t.split_once('=') else {
+            return false;
+        };
+        !name.is_empty()
+            && !name.starts_with('-')
+            && !name.contains('/')
+            && name != "PATH"
+            && name != "LD_PRELOAD"
+            && name != "LD_LIBRARY_PATH"
+    })
+}
+
+/// The word is exactly `"$@"` — the call's own arguments. This is what makes a function body a
+/// wrapper rather than a program with an argument in it.
+fn is_positional_expansion(word: &Word, n: &Normalised) -> bool {
+    let Word::Unresolved(i) = word else {
+        return false;
+    };
+    match n.unresolved.get(*i) {
+        Some(u) => matches!(&u.construct, shell::Construct::ParameterExpansion { name }
+            if matches!(name.as_str(), "@" | "$@")),
+        None => false,
+    }
+}
+
+/// The words of a function body that is nothing but a chain of reach-neutral wrappers handing the
+/// line to `"$@"` — the chain WITHOUT the `"$@"`, so a call's own arguments take its place. `None`
+/// for a body that does anything else.
+///
+/// The test is exact rather than approximate because a wrapper is the one shape where the call and
+/// the inline spelling are the same action: with `n() { nice -n 19 taskset -c 24-31 "$@"; }`, the
+/// call `n cargo test` runs `nice -n 19 taskset -c 24-31 cargo test`, word for word. A body that
+/// runs a program of its own, sets the environment the program runs with, or redirects its output
+/// does work the call's own line never mentions, and stays unclassified.
+fn wrapper_body_words(body: &Stage, n: &Normalised) -> Option<Vec<Word>> {
+    // The body stage is the WHOLE body. A stage the walk marks `Conditional` or `Always` sits inside
+    // an `if`, a loop or an `&&`, and the function does something besides hand the line over: the
+    // guard's own stages are read like any other, so nothing is hidden either way, but this rule is
+    // about a body that IS the chain.
+    if body.certainty != shell::Certainty::OnlyIfCalled {
+        return None;
+    }
+    // A redirect, a `VAR=v` prefix, or a pipe in or out is the body working around the call:
+    // `n() { nice "$@" > /tmp/out; }` writes a file no line the operator read names.
+    if !body.redirects.is_empty() || !body.assignments.is_empty() || body.pipe_in || body.pipe_out {
+        return None;
+    }
+    // The last word must be exactly `"$@"`, so everything the body names comes BEFORE what the call
+    // hands it — which is what a wrapper does. A `"$@"` in the middle would splice the call's
+    // arguments into the body's own words, and reading that is a guess about the order.
+    let at = body.argv.len().checked_sub(1)?;
+    if !is_positional_expansion(&body.argv[at], n) {
+        return None;
+    }
+    // Every other word has to be one the shell hands to `execve` as written. A `$var`, a `$(…)` or a
+    // glob decides what the chain IS, and that is a question about the run rather than the text.
+    if body.program.literal().is_none() || body.argv[..at].iter().any(|w| w.literal().is_none()) {
+        return None;
+    }
+    let mut words: Vec<Word> = Vec::with_capacity(body.argv.len());
+    words.push(body.program.clone());
+    words.extend(body.argv[..at].iter().cloned());
+    // And every program word the gate walks through has to be reach-neutral. `n() { rm -rf "$@"; }`
+    // stops here, on the first word: `rm` is a program, not a wrapper, and the call must stay
+    // unclassified. That refusal is the whole test of this rule.
+    let mut index = 0usize;
+    loop {
+        let base = words.get(index)?.text()?.rsplit('/').next()?;
+        if !(REACH_NEUTRAL.contains(&base) || base == "env") {
+            return None;
+        }
+        let rest = &words[index + 1..];
+        match unwrap_wrapper(base, rest) {
+            Some((_, next)) => {
+                // `env` is neutral only in the assignment shape, and only the words BEFORE the
+                // program are its assignments — what follows is the chain's own business.
+                if base == "env" && !env_sets_only_plain_variables(&rest[..next]) {
+                    return None;
+                }
+                index += 1 + next;
+            }
+            // `env` with no program after it runs nothing this rule can name.
+            None if base == "env" => return None,
+            // The chain ends here. A word the gate does not walk through at all leaves whatever
+            // follows it as something the body runs BESIDE the wrapper, which is not the plain
+            // hand-off: `time` is in [`WRAPPERS`] and is unwrapped, so its own words are checked
+            // above; a `taskset -p` repins a process the caller does not run and has no inner
+            // program to read.
+            None if !WRAPPERS.iter().any(|(p, _)| *p == base) && index + 1 < words.len() => {
+                return None;
+            }
+            None => break,
+        }
+    }
+    Some(words)
+}
+
+/// Every function in the script whose body is a wrapper chain (see [`wrapper_body_words`]), by name,
+/// with the words to splice and the stage the definition sits at.
+fn wrapper_functions(n: &Normalised) -> BTreeMap<String, (Vec<Word>, usize)> {
+    // Which stages are the body of which function, and where they sit. A name with more than one
+    // body stage either does something besides wrap or is defined twice, and both answers are "keep
+    // reading the call as unclassified": a two-statement body runs its own work, and a name defined
+    // twice makes which body this call reaches a question about the script's flow rather than about
+    // its text.
+    let mut bodies: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (position, stage) in n.stages.iter().enumerate() {
+        // The INNERMOST function this stage is the body of: a stage's `context` is the whole stack
+        // the walk carried, so a function defined inside another one belongs to the inner.
+        let Some(name) = stage.context.iter().rev().find_map(|c| match c {
+            shell::Context::FunctionBody(name) => Some(name.as_str()),
+            _ => None,
+        }) else {
+            continue;
+        };
+        bodies.entry(name).or_default().push(position);
+    }
+    let mut out = BTreeMap::new();
+    for (name, stages) in bodies {
+        // A name already claimed as a wrapper word or a runner of its arguments is not a wrapper
+        // function: the gate reads that word its own way wherever it appears.
+        if REACH_NEUTRAL.contains(&name) || runs_its_arguments(name) {
+            continue;
+        }
+        let [only] = stages.as_slice() else { continue };
+        let Some(body) = n.stages.get(*only) else {
+            continue;
+        };
+        if let Some(words) = wrapper_body_words(body, n) {
+            out.insert(name.to_string(), (words, *only));
+        }
+    }
+    out
+}
+
+/// Read every call to a wrapper function as the chain the body runs, in place. Returns one sentence
+/// per call rewritten, for the audit row.
+///
+/// The stage keeps its position in `stages` and its own `index`, so every position-derived fact in
+/// this module — the operand loop that reads a line by absolute position, the `ProgramRenamed` list
+/// the card shows — still lines up. The splice runs BEFORE the `PATH` lookup, so the program the
+/// chain names gets exactly the treatment the same program spelled in the line gets, shadowability
+/// included. Nothing the definition said is lost either: its stage is still there and still folded,
+/// and the reading only gets tighter — a call that runs `nice … cargo test` is no longer read as
+/// running a program nobody can name, which is the dead end R455 measured.
+fn expand_wrapper_functions(n: &mut Normalised) -> Vec<String> {
+    let fns = wrapper_functions(n);
+    if fns.is_empty() {
+        return Vec::new();
+    }
+    let mut notes = Vec::new();
+    for (position, stage) in n.stages.iter_mut().enumerate() {
+        // Only a plain call: the name spelled as a literal word in the command-name position.
+        let Some(name) = stage.program.literal().map(str::to_string) else {
+            continue;
+        };
+        let Some((words, defined_at)) = fns.get(&name) else {
+            continue;
+        };
+        // A call BEFORE the definition is not this function. Bash defines a function when it reads
+        // the definition, so the earlier name is a `PATH` lookup of some other program entirely.
+        if position <= *defined_at {
+            continue;
+        }
+        let chain = words
+            .iter()
+            .filter_map(|w| w.text())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut spliced = words.clone();
+        spliced.append(&mut stage.argv);
+        stage.program = spliced.remove(0);
+        stage.argv = spliced;
+        notes.push(format!(
+            "`{name}` is a shell function whose body is only `{chain}` before `\"$@\"`, so the call \
+             runs that chain and is judged on what the chain runs, not on a program nobody classifies"
+        ));
+    }
+    notes
+}
+
 // Regions and secrets
 
 /// Where a path lands. Coarse on purpose: it is the key the circuit breaker uses,
@@ -3566,6 +3757,11 @@ impl Baseline {
         // card every standing offer it has.
         let mut fixed = parameters::resolve(command, env);
         let mut n = shell::normalise(&fixed.text);
+        // R455: a shell function whose body is only reach-neutral wrappers and `"$@"` runs exactly
+        // the chain the inline spelling runs, so its calls are read as that chain — BEFORE the
+        // `PATH` lookup below, so the program the chain names gets the same treatment, shadowability
+        // included, that the same program spelled in the line gets.
+        let mut wrapper_calls = expand_wrapper_functions(&mut n);
         // A `PATH` in force is followed for every stage under it, and when a `PATH` the session
         // supplied cannot be followed the command stays unread: a grant for `cargo` must not settle a
         // stage that runs another file.
@@ -3582,6 +3778,9 @@ impl Baseline {
             Programs::Unknowable(why) => {
                 fixed = parameters::resolve_without(command, env, &["PATH"]);
                 n = shell::normalise(&fixed.text);
+                // Re-read on the re-normalised line, so the two spellings still agree whichever way
+                // the `PATH` went.
+                wrapper_calls = expand_wrapper_functions(&mut n);
                 fixed.notes.push(why);
             }
         }
@@ -3720,6 +3919,11 @@ impl Baseline {
                 substituted.join(", ")
             ));
         }
+        // R455: the same kind of fact about a call whose program word is a shell function. One
+        // sentence per call rewritten, so an audit row says which name was read as which chain. A
+        // script body folded into an interpreter's reading has its own findings dropped by `fold`,
+        // as every inner construct's are — the sentence is there for the line that spells the call.
+        b.findings.extend(wrapper_calls);
         let egresses = n
             .stages
             .iter()
@@ -4280,10 +4484,19 @@ impl Baseline {
         // because this pass has the stage's own intents, and a second reader of the program table would
         // be a second answer to what a stage does.
         let named = identity.as_deref().unwrap_or(&program);
+        // A function DEFINITION is not an action, and the program inside it is not the program the
+        // call runs. Its stage is folded as `OnlyIfCalled` and contributes no intent for exactly that
+        // reason; naming the action after it is the same error in the other half of the reading, and
+        // R455 made it visible: with `n() { nice -n 19 taskset -c 24-31 "$@"; }` the definition's own
+        // words (which stop at the unresolved `"$@"`) named the grant `taskset` while the line the
+        // operator was looking at ran `cargo test`. The stage that runs the body is the CALL, and it
+        // is in this same reading — for a wrapper body, with the words R455 splices into it.
+        let names_the_action = stage.certainty != shell::Certainty::OnlyIfCalled;
         // Every program the call runs, but not the ones that only change the shell: a grant keyed
         // on the `cd` that moved it or the `export` that set a variable is one nobody can read.
         // `permission::sets_shell_state` is the same answer `naming_weight` below ranks by.
-        if stage.program_name().is_some()
+        if names_the_action
+            && stage.program_name().is_some()
             && !crate::permission::sets_shell_state(&program)
             && !self.programs.iter().any(|p| p == named)
         {
@@ -4303,19 +4516,22 @@ impl Baseline {
         // R436 tail: the grant keys, that unwrapping carried over every stage. Same order and same
         // dedup as `programs` above, so the offer and the lookup key a grant on what the call RAN —
         // `cargo` for `timeout 900 cargo test` — while `programs` keeps the word the operator saw.
-        if stage.program_name().is_some()
+        if names_the_action
+            && stage.program_name().is_some()
             && !crate::permission::sets_shell_state(&program)
             && !self.grant_keys.iter().any(|p| p == key)
         {
             self.grant_keys.push(key.to_string());
         }
-        name_stage(
-            &mut self.grant_program,
-            &mut self.grant_program_weight,
-            &program,
-            key,
-            stage,
-        );
+        if names_the_action {
+            name_stage(
+                &mut self.grant_program,
+                &mut self.grant_program_weight,
+                &program,
+                key,
+                stage,
+            );
+        }
 
         // The vehicle finding is a sentence, not just an intent: `ExecuteCode` says code
         // runs, and the person deciding about `git -c core.pager=... log` needs to be told

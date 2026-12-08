@@ -2679,3 +2679,106 @@ fn a_cd_to_the_tree_asked_of_git_resolves_to_the_workspace() {
     let literal = b("cd /home/dead && cd sub && rm -rf docs");
     assert_eq!(literal.cwd(), Some("/home/dead/sub"));
 }
+
+/// R455, the shape a gate script reaches for when it wants its build low-priority and pinned to some
+/// cores: the wrapper chain is not in the call, it is in a shell FUNCTION above the call —
+/// `n() { nice -n 19 taskset -c 24-31 "$@"; }` and then `n cargo test …`. The call's program word is
+/// then `n`, which no table has ever heard of, so the reading carried [`Intent::Unknown`] and the
+/// session rung was withdrawn (a grant covers nothing an entry never named) — every rerun of the
+/// same build asked again. The body is nothing but reach-neutral wrappers handing the line to
+/// `"$@"`, so the call runs exactly the inline spelling, word for word, and is read as it.
+#[test]
+fn a_wrapper_function_reads_as_the_chain_it_hands_the_line_to() {
+    for chain in [
+        "nice -n 19 taskset -c 24-31",
+        "timeout 900 nice -n 19",
+        // `env` in the assignment shape only: what it sets is named, and none of these chooses a
+        // program. See [`super::env_sets_only_plain_variables`].
+        "env CARGO_BUILD_JOBS=4 nice -n 19",
+        // `time` is a wrapper the gate walks, so the words under it are checked too.
+        "time nice -n 19",
+        "ionice -c 3 stdbuf -oL",
+    ] {
+        let inline = b(&format!("{chain} cargo test -p letibot-tools"));
+        let wrapped = b(&format!(
+            "g() {{ {chain} \"$@\"; }}; g cargo test -p letibot-tools"
+        ));
+        assert!(
+            !wrapped.intents.contains(&Intent::Unknown),
+            "the wrapper `{chain}` was still read as a program nobody classifies: {:?}",
+            wrapped.intents
+        );
+        assert_eq!(wrapped.intents, inline.intents, "the chain: {chain}");
+        // The same key the inline spelling is granted on. This is the whole point of the splice: a
+        // grant the card offered for one spelling settles the other.
+        assert_eq!(
+            wrapped.grant_program, inline.grant_program,
+            "{chain}: the two spellings were keyed on different words"
+        );
+        assert_eq!(wrapped.grant_keys, inline.grant_keys, "{chain}");
+        // The definition's own `"$@"` is still a word the grammar cannot resolve, so the wrapped
+        // reading declares one thing the inline one does not: a value that could be anywhere. That
+        // asks more, never less.
+        assert!(
+            inline.regions.iter().all(|r| wrapped.regions.contains(r)),
+            "{chain}: the wrapped reading lost a region the inline one found: {:?} vs {:?}",
+            wrapped.regions,
+            inline.regions
+        );
+    }
+}
+
+/// The other half, which is the half that keeps the rule above honest. Every one of these bodies is
+/// a function that runs something besides the wrappers — a program of its own, the call's words as
+/// code, a redirect, a moved `PATH`, a second statement — and in every one the call must stay
+/// unclassified, because a name that runs `rm -rf` cannot be read as a name that runs `cargo`.
+#[test]
+fn a_function_body_that_is_not_only_wrappers_stays_unclassified() {
+    for (body, why) in [
+        ("rm -rf \"$@\"", "a program of its own"),
+        ("eval \"$@\"", "the call's words as code"),
+        ("cargo \"$@\"", "a classified program, still not a wrapper"),
+        ("sh -c \"$@\"", "an interpreter under a wrapper-shaped name"),
+        (
+            "nice -n 19 \"$@\" > /tmp/out",
+            "a redirect no line the operator read names",
+        ),
+        (
+            "PATH=/tmp nice \"$@\"",
+            "a prefix assignment that moves the PATH",
+        ),
+        (
+            "env PATH=/tmp nice \"$@\"",
+            "env moving the PATH chooses the program",
+        ),
+        (
+            "env -i nice \"$@\"",
+            "env with an option, which is not an assignment",
+        ),
+        ("env \"$@\"", "env with nothing but the call's words"),
+        ("sudo nice \"$@\"", "a privilege the bare call did not have"),
+        (
+            "nice -n 19 \"$@\"; echo done",
+            "a second statement: two bodies for one name",
+        ),
+        (
+            "nice -n 19 \"${1}\" cargo",
+            "not `\"$@\"`, and not in the last place",
+        ),
+        (
+            "if true; then nice \"$@\"; fi",
+            "the chain is guarded, so the body is not only the chain",
+        ),
+        (
+            "nice -n 19 \"$@\" | tee /tmp/log",
+            "piped onward, which is the body's own work",
+        ),
+    ] {
+        let x = b(&format!("g() {{ {body}; }}; g cargo test -p letibot-tools"));
+        assert!(
+            x.intents.contains(&Intent::Unknown),
+            "the body `{body}` ({why}) was read as a wrapper chain: {:?}",
+            x.intents
+        );
+    }
+}
