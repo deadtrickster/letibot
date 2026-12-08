@@ -480,7 +480,13 @@ paths are compared as spelled, so `sh x.sh && sh ./x.sh` asks again rather than 
 name the card did not show.
 `date` and `hostname` are NOT bystanders — `date -s` sets the clock and `hostname NAME` sets the
 host's name, and to be excused is to be covered by a grant taken over the work beside them — so a
-line with one of them keeps asking. The arguments are not part of the pin: what was pinned is the part
+line with one of them keeps asking. A trailing STATUS line is: `…; echo "exit=$?"` and
+`…; printf 'exit=%s\n' "$?" "${PIPESTATUS[0]}"` are the bystander's shape, partly because they are how
+a verdict survives a pipe at all (a pipeline's exit is its LAST stage) and partly because the gate
+writes the shell's own numbers out as `0` before it reads, so the echo's words are literal. The same
+verb with a redirection to a file is a write and asks again — `echo x > ~/.bashrc` is classified
+`write_file` in the home region — so the name excuses the verb and the SHAPE decides (R438,
+cc@letibot-d5d). The arguments are not part of the pin: what was pinned is the part
 of the call that is code.
 
 The normaliser holds no table of programs, on purpose. That knowledge is a separate, small, named

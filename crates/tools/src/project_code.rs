@@ -166,7 +166,21 @@ pub fn pinned_script(
             continue;
         }
         let name = stage.program_name()?;
-        if !crate::grant::only_reads_or_moves(name) {
+        // The status line is a bystander in the shape that REPORTS: `echo "exit=$?"`, where the
+        // gate has already written the shell's numbers out as `0`, so the words are literal. The
+        // same verb with a redirection to a file is a write or a read (`echo x > ~/.bashrc` is a
+        // write the classifier puts in the home region), and a word nobody could read is not plain
+        // text. The name excuses the verb; the shape decides whether this one is inert.
+        let bystander =
+            match name {
+                "echo" | "printf" => {
+                    stage.redirects.iter().all(|r| {
+                        matches!(r.target, letibot_code::shell::RedirectTarget::Descriptor(_))
+                    }) && stage.argv.iter().all(|w| w.literal().is_some())
+                }
+                _ => crate::grant::only_reads_or_moves(name),
+            };
+        if !bystander {
             return None;
         }
     }

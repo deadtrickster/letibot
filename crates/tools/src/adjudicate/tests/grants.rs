@@ -942,6 +942,109 @@ fn two_different_scripts_on_one_line_keep_asking() {
     );
 }
 
+/// R438's seventh report (cc@letibot-d5d): `sh scripts/clippy-gate.sh … > /tmp/…/x.log 2>&1; echo
+/// "exit=$?"` lost the pin, although the same line without the status echo was granted. The trailing
+/// `echo` was a stage the bystander test did not know, so the line lost its pin and came back as a
+/// runner. It is not a second act: the gate writes the shell's own numbers out as `0` before it reads
+/// (`intent::parameters`), so what the echo holds is plain text - and this is the documented way to
+/// run a verdict through a pipe at all, since a pipeline's exit is its LAST stage.
+#[test]
+fn the_pin_survives_a_status_echo_after_the_run() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    let script = one_script(
+        "scripts/clippy-gate.sh",
+        "#!/bin/sh\nset -eu\nexec cargo clippy \"$@\"\n",
+    );
+    for command in [
+        // The reported line; the same run with no file; and `printf` of both status values.
+        "sh scripts/clippy-gate.sh -p letibot-tools --all-targets -- -D warnings > /tmp/claude-1000/x.log 2>&1; echo \"exit=$?\"",
+        "sh scripts/clippy-gate.sh -p letibot-tools --all-targets 2>&1 | tail -4; echo \"exit=$?\"",
+        "sh scripts/clippy-gate.sh -p letibot-tools 2>&1 | tail -4; printf \"exit=%s pipe=%s\\n\" \"$?\" \"${PIPESTATUS[0]}\"",
+    ] {
+        let call = json!({"command": command});
+        let req = g.request_for(&bash_script_at(&call, "s#1", std::slice::from_ref(&script)));
+        assert!(
+            req.options.iter().any(|o| o.id == "allow_session"),
+            "{command} was refused the session rung: {:?}",
+            req.options_note
+        );
+    }
+
+    let call = json!({"command": "sh scripts/clippy-gate.sh -p letibot-tools --all-targets -- -D warnings > /tmp/claude-1000/x.log 2>&1; echo \"exit=$?\""});
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#1", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    let taken = g.grants().first().expect("a grant was taken").clone();
+    let pin = taken.coverage[0]
+        .script
+        .clone()
+        .expect("the grant carries the script pin");
+    assert!(
+        pin.path.ends_with("scripts/clippy-gate.sh"),
+        "pinned to the wrong file: {}",
+        pin.path
+    );
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#2", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "the same line with its status echo asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+}
+
+/// The two spellings of the same verb that are NOT bystanders, and they are why the name alone is not
+/// the answer: an `echo` with a file redirection is a WRITE (the classifier sees it - a `> ~/.bashrc`
+/// comes back `write_file` in the home region), and an `echo` holding a word nobody could read is not
+/// plain text. Neither is excused behind the script's back.
+#[test]
+fn an_echo_that_writes_a_file_or_holds_an_unread_word_is_not_a_bystander() {
+    let mut g = AdjudicatedGate::closed()
+        .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+        .with_surroundings(pinned());
+    let script = one_script(
+        "scripts/clippy-gate.sh",
+        "#!/bin/sh\nset -eu\nexec cargo clippy \"$@\"\n",
+    );
+    for command in [
+        "sh scripts/clippy-gate.sh -p letibot-tools 2>&1 | tail -4; echo pwned > /tmp/claude-1000/status.txt",
+        "sh scripts/clippy-gate.sh -p letibot-tools 2>&1 | tail -4; printf '%s\\n' pwned >> /home/dead/.bashrc",
+        "sh scripts/clippy-gate.sh -p letibot-tools 2>&1 | tail -4; echo \"$SECRET\"",
+    ] {
+        let call = json!({"command": command});
+        let req = g.request_for(&bash_script_at(&call, "s#1", std::slice::from_ref(&script)));
+        assert!(
+            !req.options.iter().any(|o| o.id == "allow_session"),
+            "{command} was offered the session rung over an echo that is not a status line"
+        );
+    }
+}
+
 /// The class is the half of the pair that says what was approved, so equality on it is what stops
 /// a read's approval admitting a write.
 #[test]

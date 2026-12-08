@@ -78,9 +78,18 @@ fn programs(key: &str) -> impl Iterator<Item = &str> {
 /// [`crate::permission::sets_shell_state`]: they are the residue a script wrapper leaves on a line
 /// (`cd "$(dirname "$0")" && pwd && ./gate.sh`), and a call made of nothing but these still names
 /// nothing granted.
-pub const READ_ONLY_HELPER: [&str; 13] = [
+///
+/// `echo` and `printf` joined for R438's status line (`… | tail -4; echo "exit=$?"`), which is how a
+/// verdict is run through a pipe at all: a pipeline's exit is its LAST stage, so the child that pipes
+/// its gate to `tail` says the status itself. Their operands are declared words and never places
+/// (`intent::NON_PATH_OPERANDS`), and the shell's own numbers are written out as `0` before the
+/// reading (`intent::parameters`), so the status line is literal text. What the NAME cannot say is
+/// whether this echo writes a file, and a `> path` is a write that the CLASS carries (the classifier
+/// puts `echo x > ~/.bashrc` in the home region with `write_file`) - which is why
+/// [`crate::project_code::pinned_script`] tests the shape and not just the name.
+pub const READ_ONLY_HELPER: [&str; 15] = [
     "head", "tail", "grep", "wc", "sort", "cat", "cut", "uniq", "tr", "less", "pwd", "true",
-    "false",
+    "false", "echo", "printf",
 ];
 
 /// Whether a stage that is NOT the one doing the work is a bystander: it rewrites a stream
