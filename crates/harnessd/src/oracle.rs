@@ -32,6 +32,9 @@ pub struct HttpOracle {
     max_tokens: usize,
     scope: OracleScope,
     question: Question,
+    /// What this guard's calls carry to a router as their session key, and nothing else. `None` for
+    /// a guard built without one (a calibration run, a test). See [`HttpOracle::with_cache_key`].
+    cache_key: Option<String>,
     /// The bytes that came back on the last call, verbatim, for the corpus row. The exchange
     /// exists for one HTTP call and is otherwise gone
     last_reply: Mutex<Option<String>>,
@@ -78,6 +81,7 @@ impl HttpOracle {
             budget,
             max_tokens: DEFAULT_MAX_TOKENS,
             question: Question::Verdict,
+            cache_key: None,
             last_reply: Mutex::new(None),
             // Narrowest until a corpus says otherwise, or until the operator says
             // otherwise in their own file - see `with_scope`.
@@ -98,6 +102,17 @@ impl HttpOracle {
 
     pub fn with_question(mut self, q: Question) -> Self {
         self.question = q;
+        self
+    }
+
+    /// Name the router key this guard's calls carry. A guard is asked about a session, not inside
+    /// one, so the name is [`guard_key`]'s - never the session's own id, which would let a verdict
+    /// claim the conversation's place on a replica. With no key at all the router answers by
+    /// round-robin, and every brief arrived as a NEW conversation on whichever replica was free:
+    /// on the reported box, 1065 of the 2673 requests placed that way were guard calls, up to
+    /// 29.7k tokens each, each taking a seat of the four a replica has.
+    pub fn with_cache_key(mut self, key: Option<String>) -> Self {
+        self.cache_key = key;
         self
     }
 
@@ -122,7 +137,7 @@ impl HttpOracle {
         // The chat endpoint, and `enable_thinking: false`. `/completion` applies no chat template
         // so the flag is inert there and the model spends tens of seconds in a `<think>` block on
         // exactly the calls worth judging
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "model": "guard",
             "messages": [{ "role": "user", "content": prompt }],
             "max_tokens": self.max_tokens.max(24),
@@ -131,15 +146,27 @@ impl HttpOracle {
             // and sending the wrong one alone is how this was inert before.
             "reasoning_effort": "none",
             "chat_template_kwargs": { "enable_thinking": false },
-        })
-        .to_string();
+        });
+
+        // The brief is one message and it changes on every call, so there is nothing for a replica
+        // to reuse - but "no key at all" is NOT the same as "nothing to reuse": a router places an
+        // unkeyed request by round-robin, so every brief took a seat on whichever replica was free,
+        // out of the four that replica has, and displaced somebody's conversation. Named, all of one
+        // session's briefs go to the same replica and stay out of a conversation's way.
+        // `x-request-class` is what the router journals, so a guard's row is never read as a turn.
+        let mut headers: Vec<(&str, &str)> = vec![("x-request-class", "guard")];
+        if let Some(key) = self.cache_key.as_deref() {
+            body["prompt_cache_key"] = serde_json::json!(key);
+            headers.push(("X-Session-Id", key));
+        }
+        let body = body.to_string();
 
         // The budget, made real: a budget the caller merely promises to respect is not one, and
         // it bounds the request, not only `describe`, in place of the endpoint's own 180-second read
         // timeout.
         let mut endpoint = self.endpoint.clone();
         endpoint.read_timeout = self.budget;
-        let res = http::post_json(&endpoint, "/v1/chat/completions", &body).ok()?;
+        let res = http::post_json_with(&endpoint, "/v1/chat/completions", &body, &headers).ok()?;
         let text = res.read_to_string().ok()?;
         let v: serde_json::Value = serde_json::from_str(&text).ok()?;
 
@@ -597,6 +624,20 @@ impl HttpOracle {
     }
 }
 
+/// The router key a session's one-shot side call goes out under: the session's name with the caller
+/// on the end, so every brief from one session lands on the same replica as its siblings instead of
+/// scattering over the fleet - and so it is NEVER the bare session id, which would put a one-shot
+/// conversation in the same place as the conversation it is talking about. `None` for no session,
+/// which is a caller with nothing to be about (a calibration run, a fixture).
+pub fn side_key(session: &str, side: &str) -> Option<String> {
+    (!session.is_empty() && !side.is_empty()).then(|| format!("{session}-{side}"))
+}
+
+/// The router key a session's guard calls carry - see [`side_key`].
+pub fn guard_key(session: &str) -> Option<String> {
+    side_key(session, "guard")
+}
+
 /// The guard the box configured for this session, built the one way the gate builds it: the
 /// endpoint, its own model or else the session's (right only on this box's server, which is why
 /// `[gatekeeper] model` exists), its budget, question, ceiling and scope. `None`: no guard, no fault.
@@ -608,7 +649,10 @@ pub(crate) fn the_configured_guard(cfg: &crate::config::Config) -> Option<HttpOr
             .unwrap_or_else(|| cfg.model.clone()),
         cfg.oracle_budget,
     )
-    .with_question(cfg.oracle_question);
+    .with_question(cfg.oracle_question)
+    // The session this guard judges, named so a fleet keeps its briefs together. Not the session's
+    // own id: see `guard_key`.
+    .with_cache_key(guard_key(&cfg.session_id));
     if let Some(n) = cfg.oracle_max_tokens {
         oracle = oracle.with_max_tokens(n);
     }
@@ -1055,5 +1099,35 @@ mod tests {
                 "input {junk:?} gave {said}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::{guard_key, side_key};
+
+    /// R446. A router pins a conversation on a key, and a keyless request is placed by round-robin -
+    /// where it takes one of the replica's sequence slots and becomes the thing that spills a
+    /// conversation. So a side call's key names the caller as well as the session, and is never the
+    /// bare id, which would claim the conversation's own pin from whichever replica answered first.
+    #[test]
+    fn a_side_call_is_keyed_apart_from_the_conversation_it_talks_about() {
+        assert_eq!(
+            guard_key("s-1796718519415309998").as_deref(),
+            Some("s-1796718519415309998-guard")
+        );
+        assert_eq!(side_key("s-1", "suggest").as_deref(), Some("s-1-suggest"));
+        assert_ne!(
+            guard_key("s-1").as_deref(),
+            Some("s-1"),
+            "never the bare id"
+        );
+        assert_ne!(
+            guard_key("s-1"),
+            side_key("s-1", "suggest"),
+            "two callers, two seats"
+        );
+        assert_eq!(guard_key(""), None, "no session, no key");
+        assert_eq!(side_key("s-1", ""), None, "no caller, no key");
     }
 }

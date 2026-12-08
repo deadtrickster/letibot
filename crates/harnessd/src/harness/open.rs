@@ -4194,6 +4194,9 @@ impl Harness {
                 // The session this harness IS: a self-hosted door's cache key, and a child's own
                 // id here rather than the parent's, because this config is the child's.
                 Some(cfg.session_id.as_str()),
+                // This door carries the session's own turn - the conversation, not a call made
+                // about it. The router journals the word; nothing is placed by it.
+                Some("agent"),
             ) {
                 Ok(p) => Some(scoped_provider(
                     p,
@@ -5089,6 +5092,7 @@ pub fn build_provider(
     refusals: Option<letibot_provider::refusals::RefusalLog>,
     budget: letibot_provider::budget::Budget,
     session: Option<&str>,
+    class: Option<&str>,
 ) -> Result<Box<dyn letibot_backend::MessagesBackend>, String> {
     let preset = letibot_provider::registry::lookup(&pc.name, profiles)?;
     let creds = letibot_provider::keys::resolve(preset, pc.api_key.as_deref(), profiles)
@@ -5110,6 +5114,9 @@ pub fn build_provider(
                 // so a router in front of the fleet keeps this conversation on the instance that
                 // holds its prefix.
                 .with_session_if_named(session)
+                // `agent`, `guard`, `judge`: what the router journals, so a fleet's request log can
+                // tell a session's own turn from a call made about it. See `OpenAiProvider::with_class`.
+                .with_class(class.unwrap_or(""))
                 .with_first_byte(deadlines.first_byte)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);

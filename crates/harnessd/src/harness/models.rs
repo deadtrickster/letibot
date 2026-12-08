@@ -991,6 +991,7 @@ impl Harness {
                     // A switch is not a new conversation: the key stays this session's id, so a
                     // door we host keeps the same cache across the switch.
                     Some(self.cfg.session_id.as_str()),
+                    Some("agent"),
                 )
                 .map_err(HarnessError::Setup)?;
                 // Not "METERED": a remote door's caps are a cache fact (the prefix check is
@@ -1414,6 +1415,7 @@ impl Harness {
             Some(crate::harness::open::provider_refusals(&self.cfg)),
             self.cfg.image_budget_for(Some(&pc)),
             Some(self.cfg.session_id.as_str()),
+            Some("agent"),
         ) {
             Ok(p) => p,
             Err(why) => return refuse(why),

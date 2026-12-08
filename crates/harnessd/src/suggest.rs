@@ -23,6 +23,14 @@ pub const SUGGEST_MAX_TOKENS: usize = 128;
 pub struct LocalSuggester {
     endpoint: Endpoint,
     model: String,
+    /// The router key to ask under: this session's id with `-suggest` on it, by
+    /// [`crate::oracle::side_key`]. `None` sends no key.
+    ///
+    /// Not decoration. The suggestion prompt is built from the session's own recent rows, so its
+    /// prefix is the conversation's prefix; sent unkeyed the router placed it by round-robin, it
+    /// took one of a replica's four sequence slots for the seconds it ran, and a conversation that
+    /// was waiting for a seat was the thing refused - R446.
+    cache_key: Option<String>,
 }
 
 impl LocalSuggester {
@@ -30,14 +38,25 @@ impl LocalSuggester {
     /// name that server serves. Both come from the daemon's own config, so a suggester
     /// and the guard never disagree about which model is local.
     pub fn new(endpoint: Endpoint, model: String) -> Self {
-        LocalSuggester { endpoint, model }
+        LocalSuggester {
+            endpoint,
+            model,
+            cache_key: None,
+        }
+    }
+
+    /// Ask under this router key. See the field.
+    #[must_use]
+    pub fn with_cache_key(mut self, key: Option<String>) -> Self {
+        self.cache_key = key.filter(|k| !k.is_empty());
+        self
     }
 
     /// One round trip to the local model, or `None` when it did not answer in time or
     /// at all. `None` is the whole of the failure mode: a suggestion that does not
     /// arrive is nothing, and the caller answers with an empty list.
     fn ask(&self, prompt: &str) -> Option<String> {
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "model": self.model,
             "messages": [{ "role": "user", "content": prompt }],
             "max_tokens": SUGGEST_MAX_TOKENS,
@@ -47,14 +66,24 @@ impl LocalSuggester {
             // its budget in a thinking block is a suggestion that never arrives.
             "reasoning_effort": "none",
             "chat_template_kwargs": { "enable_thinking": false },
-        })
-        .to_string();
+        });
+        let mut headers: Vec<(&str, &str)> = vec![("x-request-class", "suggest")];
+        if let Some(key) = self.cache_key.as_deref() {
+            body["prompt_cache_key"] = serde_json::json!(key);
+            headers.push(("X-Session-Id", key));
+        }
 
         // The timeout, made real: the read timeout is the bound that exists on this
         // transport, and a deadline the caller merely promises is not a deadline.
         let mut endpoint = self.endpoint.clone();
         endpoint.read_timeout = SUGGEST_TIMEOUT;
-        let res = http::post_json(&endpoint, "/v1/chat/completions", &body).ok()?;
+        let res = http::post_json_with(
+            &endpoint,
+            "/v1/chat/completions",
+            &body.to_string(),
+            &headers,
+        )
+        .ok()?;
         let text = res.read_to_string().ok()?;
         let v: serde_json::Value = serde_json::from_str(&text).ok()?;
         // The chat shape nests it. `?` on each step: a reply we cannot read becomes

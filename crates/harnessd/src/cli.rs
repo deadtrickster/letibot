@@ -1475,9 +1475,12 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             .clone()
             .filter(|m| !m.trim().is_empty())
             .unwrap_or_else(|| "local".to_string());
-        registry.set_suggester(std::sync::Arc::new(crate::suggest::LocalSuggester::new(
-            ep, model,
-        )));
+        // Named with the session's id, on the guard's rule and never the bare id: an unkeyed call is
+        // placed by round-robin and takes a sequence slot on whichever replica it reached, which is
+        // how a suggestion that fills a composer came to displace a conversation's KV (R446).
+        let suggester = crate::suggest::LocalSuggester::new(ep, model)
+            .with_cache_key(crate::oracle::side_key(&cfg.session_id, "suggest"));
+        registry.set_suggester(std::sync::Arc::new(suggester));
     }
     // The pane's pty, owned by this daemon. (`!term`.) Installed unconditionally, and
     // deliberately not behind a capability check. A pane is capped by the same policy a `bash`

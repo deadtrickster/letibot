@@ -10,6 +10,18 @@ use super::Job;
 /// Most a verdict may spend. The schema is one short object.
 pub const MAX_TOKENS: u32 = 800;
 
+/// The key a judge's calls carry to a router, when the judge has no conversation of its own: not a
+/// session's id - a judge must never claim one - and not nothing either.
+///
+/// "Nothing" was the old answer, and it is not neutral. A request that reaches a fleet with no key
+/// at all is placed by round-robin (the router's `choose` falls through to `least-busy` when it has
+/// neither a key nor a prefix match), so every verdict arrived as a NEW conversation on whichever
+/// replica happened to be free, and took a seat and its cells there - on a box whose server runs
+/// four seats per replica, that is the churn that spills the real conversations and makes their own
+/// next turn re-prefill. One stable key gathers all of them onto one replica instead, where they
+/// share with each other and displace nobody's conversation.
+pub const SIDE_KEY: &str = "letibot-judge";
+
 /// What a call cost, when the model said: the prompt and how much of it was served from cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
@@ -170,6 +182,8 @@ impl Judge for LocalJudge {
             "model": self.model,
             "messages": msgs,
             "cache_prompt": true,
+            // The judge's own key, not a session's: see SIDE_KEY.
+            "prompt_cache_key": SIDE_KEY,
             "max_tokens": MAX_TOKENS,
             "temperature": 0.0,
             "reasoning_effort": "none",
@@ -177,8 +191,17 @@ impl Judge for LocalJudge {
             "response_format": { "type": "json_object" },
         })
         .to_string();
-        let res = letibot_turn::http::post_json(&self.endpoint, "/v1/chat/completions", &body)
-            .map_err(|e| e.to_string())?;
+        let res = letibot_turn::http::post_json_with(
+            &self.endpoint,
+            "/v1/chat/completions",
+            &body,
+            &[
+                ("X-Session-Id", SIDE_KEY),
+                // What the router journals as `class`, so a verdict is never mistaken for a turn.
+                ("x-request-class", "judge"),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
         let text = res.read_to_string().map_err(|e| e.to_string())?;
         let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         let field = |f: &str| {
@@ -236,9 +259,9 @@ pub fn build_timed(
             ),
         };
         // A judge's refusal is the judge's answer, not the session's log: it is said where the
-        // judge's verdict is read. And a judge is asked out of band, with no session behind it: there
-        // is no conversation to key a cache on, so `None` sends no `prompt_cache_key` rather than an
-        // id invented for the question.
+        // judge's verdict is read. It is still asked out of band, with no conversation behind it -
+        // but `None` here meant NO KEY AT ALL, which a router answers by round-robin: see SIDE_KEY.
+        // So the door is seated under the judge's own name, never a session's.
         let backend = crate::harness::build_provider(
             &pc,
             providers_file,
@@ -247,7 +270,8 @@ pub fn build_timed(
             None,
             None,
             letibot_provider::budget::Budget::NONE,
-            None,
+            Some(SIDE_KEY),
+            Some("judge"),
         )?;
         return Ok(Arc::new(ProviderJudge {
             label: m.label,

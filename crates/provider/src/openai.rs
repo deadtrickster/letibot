@@ -69,6 +69,9 @@ pub struct OpenAiProvider {
     /// that is not the first may go as a `system` turn. `None` reads the default from the
     /// protocol, and from this door's own `/props` chat template when it is one we host.
     mid_system: Option<crate::mid_system::MidSystem>,
+    /// What kind of request this door carries, said to a router as `x-request-class`. `None` says
+    /// nothing, which is what a bare door (and every fixture) did before this existed.
+    class: Option<String>,
 }
 
 /// What a provider learned that a person has to read. The KIND is here rather than in the
@@ -124,6 +127,10 @@ impl OpenAiProvider {
             budget: preset.budget,
             self_hosted: false,
             mid_system: None,
+            // Until a caller says what kind of request this is, the request says nothing: the
+            // router's journal keeps `class` absent rather than guessing `agent` for a door a
+            // guard is being asked through.
+            class: None,
         }
     }
 
@@ -132,6 +139,18 @@ impl OpenAiProvider {
     /// and its `prompt_cache_key` is the SESSION's - see [`Self::with_session`].
     pub fn with_self_hosted(mut self, self_hosted: bool) -> Self {
         self.self_hosted = self_hosted;
+        self
+    }
+
+    /// What kind of request this door carries, said to a router as `x-request-class`: `agent` for a
+    /// session's own turn, `guard` / `judge` / `suggest` for the calls made about a session rather
+    /// than in it. The router journals it (`llama-router/src/proxy.rs`, and `reqlog` writes it as
+    /// `class`) and places nothing by it, so this is attribution only - but it is the ONE fact that
+    /// lets an operator tell, from the journal, which of a session's rows are the conversation and
+    /// which are the side calls that landed beside it.
+    pub fn with_class(mut self, class: impl Into<String>) -> Self {
+        let c = class.into();
+        self.class = (!c.is_empty()).then_some(c);
         self
     }
 
@@ -166,10 +185,22 @@ impl OpenAiProvider {
     pub fn prompt_cache_key_value(&self) -> Option<&str> {
         match (self.self_hosted, self.preset.compat.cache_key) {
             (_, Some(false)) => None,
-            (true, _) => self.session.as_deref(),
+            // An empty id is not a key. The router that balances the fleet drops an empty one
+            // (`llama-router/src/prefix.rs`, `session_key`: `.filter(|k| !k.is_empty())`), so a body
+            // carrying `""` is placed by round-robin while still claiming to be keyed - which is the
+            // worst of both, because nothing on the wire says the turn went unidentified. `None` is
+            // the honest answer, and the header below then says the same thing.
+            (true, _) => self.session.as_deref().filter(|s| !s.is_empty()),
             (false, Some(true)) => self.instance_key.as_deref(),
             (false, None) => None,
         }
+    }
+
+    /// Whether this door's requests name their session to a router - in the body's
+    /// `prompt_cache_key` and in the `X-Session-Id` header. True only for a door the operator hosts
+    /// with a non-empty key, which is the condition the router can actually place a conversation on.
+    pub fn session_keyed(&self) -> bool {
+        self.self_hosted && self.prompt_cache_key_value().is_some()
     }
 
     /// What `[provider.<name>] mid_system` said, when it said anything - see
@@ -878,6 +909,14 @@ impl OpenAiProvider {
         // nothing for minutes must not leave the round deaf to a stop or a `/models now`.
         let (agent, url, key) = (self.agent.clone(), self.url.clone(), self.creds.key.clone());
         let client_gate = self.preset.compat.client_gate;
+        // A router in front of a fleet of the same weights reads the session from EITHER half of the
+        // wire - its `session_key` takes the `x-session-id` header first and the body's
+        // `prompt_cache_key` second - and a body a proxy rewrites keeps its headers. So a door we
+        // host names itself in both places, with one value. Without the header a conversation whose
+        // body key was lost is placed by round-robin, and the turn lands on a replica that holds none
+        // of its prefix: a full re-prefill of a prompt the other replica already had warm.
+        let session_id = self.prompt_cache_key_value().map(str::to_string);
+        let cls = self.class.clone();
         let sent = payload.clone();
         let resp = off_thread(on_delta, move || {
             let mut retried = 0u32;
@@ -891,6 +930,16 @@ impl OpenAiProvider {
                 // agent's: Moonshot documents a rewritten User-Agent as a violation.
                 if client_gate {
                     posted = posted.header("User-Agent", crate::kimi::USER_AGENT);
+                }
+                if let Some(id) = &session_id {
+                    posted = posted.header("X-Session-Id", id.as_str());
+                }
+                // `x-request-class` is the journal's `class` field on the far side
+                // (`llama-router/src/proxy.rs`): the only way an operator can tell a session's own
+                // turn from a guard or a suggestion after the fact, and until now nothing in this
+                // tree ever sent it, so every row of that journal was anonymous.
+                if let Some(c) = &cls {
+                    posted = posted.header("x-request-class", c.as_str());
                 }
                 match posted.send(sent.as_bytes()) {
                     Ok(resp) => break Ok(resp),
@@ -2297,5 +2346,47 @@ mod tests {
 
         let (_, note) = body(&crate::presets::DEEPSEEK, "deepseek-flash", "heroic");
         assert!(note.unwrap().contains("off, low, medium, high, max"));
+    }
+
+    /// R446. A session with no name sent `prompt_cache_key: ""`, a router filters an empty key out,
+    /// and an unkeyed request is placed by round-robin - so a 130k-token turn landed on the replica
+    /// that did not hold its prefix and re-prefilled from token zero, every turn. An unnamed session
+    /// asks for no key at all now, and a named one is keyed on the body and the header alike.
+    #[test]
+    fn a_nameless_session_asks_unkeyed_and_a_named_one_asks_keyed() {
+        let creds = Credentials {
+            key: "k".into(),
+            from: "test".into(),
+            prices: Default::default(),
+            url: None,
+        };
+        let door = OpenAiProvider::new(
+            &crate::presets::DEEPSEEK,
+            Some("deepseek-flash"),
+            creds.clone(),
+        )
+        .with_self_hosted(true);
+        assert_eq!(
+            door.prompt_cache_key_value(),
+            None,
+            "no name means no key, not an empty one"
+        );
+        assert!(!door.session_keyed(), "nothing for a router to pin on");
+
+        let named = door.with_session("s-1796718519415309998");
+        assert_eq!(
+            named.prompt_cache_key_value(),
+            Some("s-1796718519415309998")
+        );
+        assert!(named.session_keyed());
+
+        // A metered door keeps its own instance key, and a session's name never reaches it: Kimi's
+        // implicit cache is the account's bucket, not a router seat.
+        let kimi = OpenAiProvider::new(&crate::presets::KIMI_CODE, Some("k3"), creds)
+            .with_session("s-anything");
+        let metered = kimi.prompt_cache_key_value().expect("a metered door keys");
+        assert!(metered.starts_with("letibot"), "{metered}");
+        assert_ne!(metered, "s-anything", "no session id on a metered door");
+        assert!(!kimi.session_keyed(), "a metered door is not a router seat");
     }
 }
