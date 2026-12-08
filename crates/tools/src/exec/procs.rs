@@ -383,6 +383,7 @@ pub fn rss_bytes(pid: u32) -> Option<u64> {
 }
 
 /// A page, in bytes: the same 4 KiB assumption `read` makes when it turns `stat`'s rss into kB.
+#[cfg(not(target_os = "macos"))]
 const PAGE_BYTES: u64 = 4096;
 
 /// The same, summed over a set. `None` when the set is not empty and nothing in it could be read:
