@@ -401,15 +401,34 @@ fn narrowing_a_running_subagent_applies_with_nobody_asked_and_writes_one_row() {
 
     // A head that COULD answer a confirmation, attached to the child before the seat's call: the
     // narrowing must not put one in front of it, and this is what says none was raised.
-    let (_person, _hello, reader) = HeadClient::attach(
-        &world.socket,
-        &child,
-        0,
-        "tui",
-        "dead@lab2x1",
-        Caps::default(),
-    )
-    .expect("a person's head attaches to the child");
+    //
+    // The child's store row lands while its harness is still OPENING, and the daemon adopts the
+    // child into its registry only once the open has succeeded (harness/children.rs: open, then
+    // adopt) - so a head that attaches the moment the store names the child is refused "no such
+    // session" for that window. Attach until the child is really attachable: the claim this test
+    // makes is that a head CAN be attached before the narrowing, not that the first frame is the
+    // one that gets in.
+    let deadline = Instant::now() + PATIENCE;
+    let attached = loop {
+        match HeadClient::attach(
+            &world.socket,
+            &child,
+            0,
+            "tui",
+            "dead@lab2x1",
+            Caps::default(),
+        ) {
+            Ok(pair) => break pair,
+            Err(e) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "a person's head attaches to the child: {e}"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+    let (_person, _hello, reader) = attached;
     let (tx, frames) = mpsc::channel();
     std::thread::spawn(move || pump(reader, tx));
 
