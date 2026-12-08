@@ -10,7 +10,7 @@ use letibot_sessionlog::event::{
 };
 use letibot_sessionlog::hub::{AnswerSink, Hub, Reply};
 use letibot_sessionlog::pending_asks::RelayedCall;
-use letibot_sessionlog::protocol::REJECT_EXPIRED_DECISION;
+use letibot_sessionlog::protocol::{REJECT_EXPIRED_DECISION, REJECT_UNKNOWN_DECISION};
 use letibot_tools::adjudicate::{
     AdjudicationDecision, AdjudicationRequest, Adjudicator, DecisionOutcome, ModelAdvice,
     OnTimeout, OptionKind as ToolOptionKind, RequestKind,
@@ -1187,6 +1187,15 @@ fn expired_saying(req_id: &str, at_ms: u64, told: &str) -> String {
     )
 }
 
+#[cfg(test)]
+impl Answers {
+    /// Puts a slot in `Waiting` without going through [`Answers::ask`], which blocks on the
+    /// answer. Lets a test drive [`AnswerSink::answer`] and [`AnswerSink::expired`] directly.
+    pub fn pose_slot_for_test(&self, req_id: &str) {
+        self.lock().insert(req_id.to_string(), Slot::Waiting);
+    }
+}
+
 impl AnswerSink for Answers {
     fn answer(&self, req_id: &str, identity: &str, reply: &Reply) -> bool {
         let mut g = self.lock();
@@ -1194,9 +1203,11 @@ impl AnswerSink for Answers {
             // Nothing is waiting, and nothing here let a deadline pass on it: input from nowhere.
             return false;
         };
-        if matches!(slot, Slot::Expired { .. }) {
-            // The deadline passed and the close is still on its way to the hub: the same refusal as
-            // after it lands, never an answer applied to a call already reported not run.
+        if !matches!(slot, Slot::Waiting) {
+            // The ask is already settled - another head answered it, an interrupt cancelled it, or
+            // its deadline passed - and the close is still on its way to this hub. Refuse, exactly
+            // as after the close lands: never an answer laid over the one that settled the ask,
+            // which would grant twice from a card the asker has already acted on.
             return false;
         }
         *slot = Slot::Answered {
@@ -1212,6 +1223,13 @@ impl AnswerSink for Answers {
         let g = self.lock();
         match g.get(req_id) {
             Some(Slot::Expired { at_ms, told }) => Some(expired_saying(req_id, *at_ms, told)),
+            // R439: settled by another head before this answer landed. Begins with
+            // REJECT_UNKNOWN_DECISION so the TUI reads it as "decision gone" and does not put the
+            // card back.
+            Some(Slot::Answered { by, .. }) => Some(format!(
+                "{REJECT_UNKNOWN_DECISION}: already answered by {by}; this answer settled \
+                 nothing and granted nothing"
+            )),
             _ => None,
         }
     }

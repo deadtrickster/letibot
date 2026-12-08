@@ -1722,3 +1722,244 @@ fn a_card_waiting_with_no_head_reaches_one_that_attaches_to_a_sibling_later() {
         "and it comes off that screen when the ask is over"
     );
 }
+
+/// R439: the card is shown on EVERY head the daemon has, so it must come down on every one of
+/// them once the ask is settled - not only on the head the answer was given through.
+#[test]
+fn an_answer_on_one_head_takes_the_card_off_every_head() {
+    let hubs: Arc<std::sync::Mutex<Vec<std::sync::Weak<Hub>>>> = Default::default();
+    // The asking session: no head.
+    let asker = Hub::new("s-main");
+    asker.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&asker));
+    // Two sessions whose heads are looking at the card.
+    let one = Hub::new("s-one");
+    one.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&one));
+    let two = Hub::new("s-two");
+    two.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&two));
+    let head_one = one.attach("tui", "operator", Caps::default(), 0).head_id;
+    two.attach("tui", "other", Caps::default(), 0);
+    let answers = Arc::new(Answers::new());
+    asker.set_answer_sink(answers.clone());
+    one.set_answer_sink(answers.clone());
+    two.set_answer_sink(answers.clone());
+
+    let adj =
+        HeadAdjudicator::new(asker.clone(), answers.clone()).with_budget(Duration::from_secs(10));
+    let req = request();
+
+    // The answerer waits until the card is on BOTH screens, then answers from one of them.
+    let shown = one.clone();
+    let also = two.clone();
+    let head_id = head_one.clone();
+    let answerer = std::thread::spawn(move || {
+        for _ in 0..2000 {
+            if !shown.snapshot().open_decisions.is_empty()
+                && !also.snapshot().open_decisions.is_empty()
+            {
+                let req_id = shown.snapshot().open_decisions[0].req_id.clone();
+                shown.submit(
+                    &head_id,
+                    "c1",
+                    0,
+                    letibot_sessionlog::hub::CommandKind::Answer {
+                        req_id,
+                        reply: Reply::Permission {
+                            option_id: "allow_once".into(),
+                            pattern: None,
+                            note: None,
+                        },
+                    },
+                );
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    });
+
+    let d = adj.decide(&req);
+    assert!(
+        answerer.join().unwrap(),
+        "the card never reached both screens: {d:?}"
+    );
+    assert_eq!(
+        d.outcome,
+        DecisionOutcome::Selected {
+            option_id: "allow_once".into()
+        },
+        "{d:?}"
+    );
+    // Give the settle a moment to reach the head that did NOT answer: the close is published
+    // after the answer is taken, and the other screen must not keep a settled card.
+    assert!(
+        crate::testing::wait_until(crate::testing::PATIENCE, || two
+            .snapshot()
+            .open_decisions
+            .is_empty()),
+        "the head that did not answer still shows the settled card: {:?}",
+        two.snapshot().open_decisions
+    );
+    assert!(one.snapshot().open_decisions.is_empty());
+    assert!(asker.snapshot().open_decisions.is_empty());
+}
+
+/// The same, through the seat's door: an escalation to the main session (the route a
+/// `leticode_answer` takes) with two heads on main - one answers, both come down.
+#[test]
+fn an_escalated_answer_on_one_head_takes_the_card_off_every_head() {
+    let main = Hub::new("s-main");
+    let head_one = main
+        .attach(
+            "tui",
+            "operator",
+            Caps {
+                can_decide: true,
+                ..Caps::default()
+            },
+            0,
+        )
+        .head_id;
+    main.attach(
+        "tui",
+        "other",
+        Caps {
+            can_decide: true,
+            ..Caps::default()
+        },
+        0,
+    );
+    let asker = Hub::new("s-gatekeeper");
+    let answers = Arc::new(Answers::new());
+    asker.set_answer_sink(answers.clone());
+    let set = letibot_sessionlog::pending_asks::PendingAsks::new();
+    set.set_main(&main);
+    asker.set_escalation(set.clone());
+
+    let adj =
+        HeadAdjudicator::new(asker.clone(), answers.clone()).with_budget(Duration::from_secs(10));
+    let req = request();
+
+    let shown = main.clone();
+    let head_id = head_one.clone();
+    let answerer = std::thread::spawn(move || {
+        for _ in 0..2000 {
+            if let Some(d) = shown.snapshot().open_decisions.first() {
+                shown.submit(
+                    &head_id,
+                    "c1",
+                    0,
+                    letibot_sessionlog::hub::CommandKind::Answer {
+                        req_id: d.req_id.clone(),
+                        reply: Reply::Permission {
+                            option_id: "allow_once".into(),
+                            pattern: None,
+                            note: None,
+                        },
+                    },
+                );
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    });
+
+    let d = adj.decide(&req);
+    assert!(
+        answerer.join().unwrap(),
+        "the card never reached main: {d:?}"
+    );
+    assert_eq!(
+        d.outcome,
+        DecisionOutcome::Selected {
+            option_id: "allow_once".into()
+        },
+        "{d:?}"
+    );
+    assert!(
+        crate::testing::wait_until(crate::testing::PATIENCE, || main
+            .snapshot()
+            .open_decisions
+            .is_empty()),
+        "a settled card is still on main's screens: {:?}",
+        main.snapshot().open_decisions
+    );
+    assert!(asker.snapshot().open_decisions.is_empty());
+}
+
+/// Expiry comes down everywhere too: nobody answered, the budget passed, and the card is off
+/// every screen it was shown on.
+#[test]
+fn an_expired_ask_comes_down_on_every_head() {
+    let hubs: Arc<std::sync::Mutex<Vec<std::sync::Weak<Hub>>>> = Default::default();
+    let asker = Hub::new("s-main");
+    asker.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&asker));
+    let one = Hub::new("s-one");
+    one.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&one));
+    let two = Hub::new("s-two");
+    two.share_peers(hubs.clone());
+    hubs.lock().unwrap().push(Arc::downgrade(&two));
+    one.attach("tui", "operator", Caps::default(), 0);
+    two.attach("tui", "other", Caps::default(), 0);
+    let answers = Arc::new(Answers::new());
+    asker.set_answer_sink(answers.clone());
+    one.set_answer_sink(answers.clone());
+    two.set_answer_sink(answers.clone());
+
+    let adj = HeadAdjudicator::new(asker.clone(), answers.clone())
+        .with_budget(Duration::from_millis(120));
+    let d = adj.decide(&request());
+    assert!(matches!(d.outcome, DecisionOutcome::Timeout), "{d:?}");
+    for (name, hub) in [("asker", &asker), ("one", &one), ("two", &two)] {
+        assert!(
+            crate::testing::wait_until(crate::testing::PATIENCE, || hub
+                .snapshot()
+                .open_decisions
+                .is_empty()),
+            "the expired card is still on {name}'s screen: {:?}",
+            hub.snapshot().open_decisions
+        );
+    }
+}
+
+/// The settle that reaches an ask already settled: the card must not come back and the late answer
+/// must be refused, not laid over the one that settled the ask.
+#[test]
+fn a_late_answer_to_an_already_answered_ask_is_refused() {
+    let answers = Answers::new();
+    answers.pose_slot_for_test("adj-late-1");
+
+    let first = Reply::Permission {
+        option_id: "allow_once".into(),
+        pattern: None,
+        note: None,
+    };
+    assert!(answers.answer("adj-late-1", "alice", &first));
+
+    // A second answer - the one still in flight on the head that had not seen the close yet - is
+    // refused. Accepting it would overwrite the first answer and grant twice.
+    let second = Reply::Permission {
+        option_id: "allow_always".into(),
+        pattern: None,
+        note: None,
+    };
+    assert!(
+        !answers.answer("adj-late-1", "bob", &second),
+        "a late answer was accepted over the one that settled the ask"
+    );
+
+    // The refusal an `expired` lookup hands that head says the ask is settled, prefixed so the TUI
+    // reads it as "decision gone" and does not put the card back.
+    let saying = answers
+        .expired("adj-late-1")
+        .expect("a settled slot must still carry its saying");
+    assert!(
+        saying.contains("already answered"),
+        "the refusal does not say the ask was answered: {saying:?}"
+    );
+}
