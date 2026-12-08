@@ -3310,8 +3310,13 @@ impl Harness {
                 // The whole account of the failure, not just the last call of it: the ladder knows how many times
                 // it tried and for how long, so the ending is its sentence rather than one call's error under
                 // `FAILED` with no count. The typed cause rides along, since `switch_back_notice` asks which 4xx.
+                // A round whose door never sent a first byte is the bound's account and not the ladder's,
+                // because the ladder counted none of those sends (R451); that sentence names the setting.
                 return Err(HarnessError::Endpoint {
-                    said: ladder.ending(&e),
+                    said: self
+                        .first_byte_ending
+                        .take()
+                        .unwrap_or_else(|| ladder.ending(&e)),
                     cause: e,
                 });
             }
@@ -3369,6 +3374,12 @@ impl Harness {
         let mut limit_retries = 0u32;
         // How many of the long waits after a spent ladder on a failing server this round has taken.
         let mut endpoint_waits = 0usize;
+        // R451: how many times this round has been sent because the door never sent a first byte.
+        // Its own count, and not the ladder's: see the arm under the failure.
+        let mut first_byte_misses = 0u32;
+        // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
+        // which counted none of these attempts. Cleared here so it cannot outlive this round.
+        self.first_byte_ending = None;
         let outcome = loop {
             // The operator's own line, answered before the attempt rather than after
             // it - the window they type in. What comes back says when the switch
@@ -3434,7 +3445,10 @@ impl Harness {
                     .slow_notice,
                 self.model_name(),
                 stalls,
-                spoke,
+                // Cloned, because the round's own failure reads it afterwards: whether anything
+                // arrived at all is what makes a timeout a first byte's rather than the answer
+                // budget's (R451), and the watch moves nothing.
+                spoke.clone(),
                 self.stalled.clone(),
             );
             let attempted = match &self.provider {
@@ -3568,7 +3582,83 @@ impl Harness {
             // here and is published nowhere, because the row is written once when the outage ends. After the
             // key arm, since a refused key is that card's news and not the endpoint's weather.
             self.outage_failed(&e);
-            let Some(wait) = ladder.failed(&e) else {
+            // R451: the door said NOTHING at all, and this is not the ladder's failure to run. The
+            // ladder counts CALLS, and every endpoint wait below starts a fresh one, so one
+            // 212k-token prompt went out 48 times over nearly an hour on a session whose cold
+            // prefill takes 93 s: each send fell inside the same 60 s of silence that had killed
+            // the last, and each one closed the connection while the server was still working
+            // through the prompt, so the server started that work again from nothing. A first-byte
+            // miss gets its own bound, said once per retry, and a deadline that WIDENS rather than
+            // repeating itself: a server mid-prefill answers LATER, not inside the same silence.
+            // (A door that opened its stream and then sent nothing for the whole answer budget is
+            // the same fact from here - the round produced nothing - and is bound the same way.)
+            let first_byte_miss = !spoke.load(Ordering::SeqCst)
+                && matches!(
+                    &e,
+                    letibot_turn::HttpError::Io(io)
+                        if io.kind() == std::io::ErrorKind::TimedOut
+                );
+            if first_byte_miss {
+                first_byte_misses += 1;
+            }
+            // Zero when the session retries nothing at all: a daemon that retries nothing means it,
+            // the same reading `Policy::offline_for` gives a zero `retries`. The bound is then not
+            // this failure's rule, and the ladder runs on it exactly as it always did.
+            let first_byte_budget = if self.cfg.http_retries == 0 {
+                0
+            } else {
+                FIRST_BYTE_ATTEMPTS
+            };
+            let d = self.cfg.deadlines_for(self.cfg.provider.as_ref());
+            let wait = if !first_byte_miss || first_byte_budget == 0 {
+                ladder.failed(&e)
+            } else if first_byte_misses >= first_byte_budget {
+                // The bound is spent. The ladder gets no say either: a rung here is the fourth
+                // send of the very prompt this rule exists to stop, and the long waits below are
+                // gated off by the same sentence. What is left is the limit rule's, the fallback's,
+                // and then the turn's ending - which names the setting that would have let it be.
+                self.first_byte_ending = Some(first_byte_ending(
+                    &self.model_name(),
+                    self.cfg.provider.as_ref().map(|p| p.name.as_str()),
+                    d.first_byte,
+                    self.provider
+                        .as_ref()
+                        .and_then(|p| p.first_byte_deadline())
+                        .unwrap_or(d.first_byte),
+                    first_byte_misses,
+                ));
+                None
+            } else {
+                // Said once, and the next attempt's deadline widened BEFORE it goes out: the
+                // server may be half way through the prompt, and the same deadline again is a
+                // retry written to expire.
+                let was = self
+                    .provider
+                    .as_ref()
+                    .and_then(|p| p.first_byte_deadline())
+                    .unwrap_or(d.first_byte);
+                let next = self
+                    .provider
+                    .as_mut()
+                    .and_then(|p| p.widen_first_byte(d.answer))
+                    .unwrap_or(was);
+                self.hub.warn(
+                    "first_byte_retry",
+                    format!(
+                        "no first byte from {} in {}, retry {} of {}: the next attempt is given {} \
+                         for it, since a server still working through a long prompt answers later \
+                         and not inside the same silence again. Nothing was recorded by the round \
+                         that failed.",
+                        self.model_name(),
+                        crate::restart::span(was),
+                        first_byte_misses + 1,
+                        first_byte_budget,
+                        crate::restart::span(next),
+                    ),
+                );
+                Some(first_byte_backoff(first_byte_misses))
+            };
+            let Some(wait) = wait else {
                 // The ladder is spent, and what comes next is the limit rule's to say: the rule is
                 // that a provider which named its reset never costs a session its turn.
                 self.record_refusal(&e);
@@ -3668,7 +3758,14 @@ impl Harness {
                         // No model to move to and a server that may come back: wait and take the
                         // round again, on a growing step, so a turn is not lost to an outage that
                         // passes while nobody watches.
+                        //
+                        // R451: not when a first byte was never sent and that bound is spent - the
+                        // sentence above is what decides this round. Each of these waits starts a
+                        // fresh ladder, which is how one prompt reached 48 sends; re-sending a
+                        // request the door cannot answer inside its deadline buys nothing but a
+                        // prefill the server throws away.
                         if next.is_none()
+                            && self.first_byte_ending.is_none()
                             && letibot_http::retry::Policy::standard()
                                 .class(&e)
                                 .retryable()
@@ -5357,6 +5454,60 @@ impl Harness {
 /// and only that, since the RULE is `letibot_http::retry::Policy`. Five, doubling from a second, which is the
 /// measured cold reload the ladder exists for. A caller that knows the port is dead sets it to 0.
 pub const MAX_HTTP_RETRIES: u32 = letibot_http::retry::STANDARD_RETRIES;
+
+/// R451: how many times ONE round is sent to a door that never returned a first byte. Three, then
+/// the turn ends and says so: a server still working its way through a long prompt answers on the
+/// widened second or third attempt, and a door that is down does not answer at all, so past three
+/// the only honest thing left is the sentence. This is NOT the ladder's count — the ladder counts
+/// CALLS, and the long endpoint waits started it again under this same failure, which is how one
+/// 212k-token prompt reached 48 sends inside one turn. Zero when `http_retries` is zero: a daemon
+/// that retries nothing means it, the reading [`letibot_http::retry::Policy::offline_for`] gives.
+pub const FIRST_BYTE_ATTEMPTS: u32 = 3;
+
+/// The wait before the next send of a round whose door said nothing: doubling from a second, the
+/// ladder's shape, and deliberately short — the thing that has to grow for a doomed retry to stop
+/// being doomed is the deadline, not the gap between sends.
+fn first_byte_backoff(misses: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(1u64 << misses.saturating_sub(1).min(5))
+}
+
+/// R451: the turn's ending once a door has failed to send a first byte `attempts` times: why it
+/// stopped, and the one number that would have let the prompt through. `Ladder::ending` cannot say
+/// this, because the ladder counted none of those sends; its words about a failure it never saw
+/// would read as "1 call, no waiting" over a turn that made three of them.
+fn first_byte_ending(
+    model: &str,
+    preset: Option<&str>,
+    configured: std::time::Duration,
+    last: std::time::Duration,
+    attempts: u32,
+) -> String {
+    use crate::restart::span;
+    let widened = if last == configured {
+        format!(
+            "{attempts} attempts in a row, each given {} of silence",
+            span(configured)
+        )
+    } else {
+        format!(
+            "{attempts} attempts in a row, each given longer than the last ({} up to {})",
+            span(configured),
+            span(last)
+        )
+    };
+    let setting = match preset {
+        Some(p) => format!("`first_byte_seconds` for `{p}` in leticode.toml"),
+        None => "`first_byte_seconds` in leticode.toml".to_string(),
+    };
+    format!(
+        "{model} sent no first byte at all — {widened} — and the turn ends here rather than send \
+         the same prompt again. Each attempt fell inside a deadline this door cannot answer inside, \
+         and each one closed the connection while the server was still working through the prompt, \
+         so the server started that prompt over from nothing. Raise {setting} (it is \
+         {} now), or send a shorter prompt.",
+        span(configured)
+    )
+}
 
 /// Did the MODEL refuse, rather than the wire failing? A 429 or a 5xx and nothing else: a 408 is the server
 /// waiting too long for US, which is the route, and a transport failure says nothing about the model. The argument

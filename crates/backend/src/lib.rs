@@ -3,6 +3,7 @@
 //! Depends on `letibot-transcript` alone, so a provider backend does not link the rendering stack.
 
 use letibot_transcript::TranscriptItem;
+use std::time::Duration;
 
 /// What a backend can actually promise. Every field is a fact about the backend,
 /// not a preference, and every one of them changes what a test may assert.
@@ -274,6 +275,28 @@ pub trait MessagesBackend: Send + Sync {
     /// request we do not shape, or one whose cache is not ours to query — and the caller then says
     /// "nobody can say" instead of guessing from a body it invented.
     fn probe_body(&self, _req: &TurnRequest<'_>) -> Option<String> {
+        None
+    }
+
+    /// How long this door is given for its first byte, as the deadline in force right now. `None`
+    /// for a backend with no first-byte knob of its own — every door that makes the tokens here,
+    /// where there is no silence to outwait. The daemon reads it to say, in the sentence about a
+    /// round that never answered, how long it actually waited: a deadline that was widened three
+    /// rounds ago is not the one the configuration names.
+    fn first_byte_deadline(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Give this door a longer first-byte deadline, in place, and answer with the one now in
+    /// force, or `None` when there is no knob. `at_most` is the ceiling the caller sets — the
+    /// answer budget, the deadline a round that HAS started answering is given — and a backend
+    /// clamps itself to it, as it already clamps the first-byte deadline to the answer deadline.
+    ///
+    /// The caller is sending the SAME request again because the door said NOTHING, and a server
+    /// still working through a long prompt answers LATER, not inside the same silence again: the
+    /// work is already half done on its side. A retry held at the deadline that just expired is a
+    /// retry designed to expire, so the widening is the part of the retry that can succeed.
+    fn widen_first_byte(&mut self, _at_most: Duration) -> Option<Duration> {
         None
     }
 

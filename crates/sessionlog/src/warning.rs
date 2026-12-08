@@ -426,6 +426,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // failed, the request is open and the round is still running. Filing it as a failure would
     // mark a session as having gone wrong for the crime of waiting.
     ("model_slow_first_byte", Class::Routine, Action::Nothing),
+    // The same silence, at the moment it cost the round: the prompt is being sent AGAIN, with a
+    // longer first-byte deadline than the attempt that just expired (R451). Said once per retry,
+    // and bounded - an unbounded version of this sentence is exactly the bug it reports.
+    ("first_byte_retry", Class::Routine, Action::Nothing),
     // The daemon could not fetch models.dev. Nothing the reader did, and nothing they can do:
     // the cache that is there is what every session goes on planning against, and the task tries
     // again within the hour. Said once a day rather than once an hour - see `catalogue_refresh`.
@@ -2021,16 +2025,17 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_122_routine_17_refused_and_131_failures() {
+    fn the_table_is_123_routine_17_refused_and_131_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 270, "the table's size");
-        // 122: housekeeping, a command's own answer, and a hiccup already being handled. The
-        // newest are `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`,
-        // `mode_restored` and `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 122, "the limits are routine");
+        assert_eq!(TABLE.len(), 271, "the table's size");
+        // 123: housekeeping, a command's own answer, and a hiccup already being handled. The
+        // newest is R451's `first_byte_retry` (the door never answered and the prompt is going out
+        // again with a longer deadline), before it `reseat_prompts_kept` (R442: the prompt came
+        // back), `endpoint_wait`, `mode_restored` and `breaker_reopened`.
+        assert_eq!(count(Class::Routine), 123, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 131, and 122 + 17 + 131 is the 270 above: every row sits in exactly one register.
+        // 131, and 123 + 17 + 131 is the 271 above: every row sits in exactly one register.
         // The newest failure is R442's `reseat_prompts_nowhere` - a prompt typed during a re-seat
         // that failed, on a session whose log is closed, with nowhere to go back to.
         assert_eq!(count(Class::Failure), 131);

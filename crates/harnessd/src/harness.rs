@@ -495,6 +495,11 @@ pub struct Harness {
     /// the local server through the engine's own `/completion` path - unless
     /// [`Harness::key_wanted`] is set, which is a provider with no key yet.
     provider: Option<Box<dyn letibot_backend::MessagesBackend>>,
+    /// R451: the ending this round's failure has decided on, for a door that never sent a first
+    /// byte and has spent its own bound. `judge_the_round` says it in place of the ladder's, which
+    /// counted none of those sends. Round state: `take_the_round` clears it on the way in, so a
+    /// sentence decided for one round cannot be attached to a later one.
+    first_byte_ending: Option<String>,
     /// What this session's provider has learned about pictures: the bytes it refused, and the
     /// models that take text only. The session's own, so a refusal here never re-renders another
     /// session's history, and on its row so a restart keeps it.

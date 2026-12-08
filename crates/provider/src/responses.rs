@@ -1171,6 +1171,21 @@ impl MessagesBackend for ResponsesProvider {
             .to_string()
     }
 
+    /// The number [`Self::agent`] puts on the wire, clamp included.
+    fn first_byte_deadline(&self) -> Option<Duration> {
+        Some(self.first_byte.min(self.answer))
+    }
+
+    /// Double it and rebuild the agent, so the next post waits twice as long for a first byte:
+    /// never shorter than the deadline that just expired, never past the answer budget or the
+    /// ceiling the caller names.
+    fn widen_first_byte(&mut self, at_most: Duration) -> Option<Duration> {
+        let now = self.first_byte.min(self.answer);
+        self.first_byte = now.saturating_mul(2).min(self.answer).min(at_most).max(now);
+        self.agent = Self::agent(self.first_byte, self.answer);
+        Some(self.first_byte)
+    }
+
     fn complete(
         &self,
         req: &TurnRequest<'_>,

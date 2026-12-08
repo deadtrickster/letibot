@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// What a backend calls with the marks after it learned one, to keep them.
 pub type Learned = Arc<dyn Fn(&Marks) + Send + Sync>;
@@ -263,6 +264,17 @@ impl MessagesBackend for Scoped {
     /// about a door that CAN answer into one that cannot.
     fn probe_body(&self, req: &TurnRequest<'_>) -> Option<String> {
         self.inner.probe_body(req)
+    }
+
+    /// Forwarded, and they must be: both default to `None`, so a wrapper that did not pass them on
+    /// would make every door look like one with no first-byte deadline at all, and a round that
+    /// never answered would be retried on the deadline it had just expired on.
+    fn first_byte_deadline(&self) -> Option<Duration> {
+        self.inner.first_byte_deadline()
+    }
+
+    fn widen_first_byte(&mut self, at_most: Duration) -> Option<Duration> {
+        self.inner.widen_first_byte(at_most)
     }
 
     fn complete(
