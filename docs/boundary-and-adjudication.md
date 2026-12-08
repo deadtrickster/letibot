@@ -448,7 +448,9 @@ this one could not, so there is no session rung, and the card names the word.
 command the next call happens to name: `firecode --help` and `firecode run make` share a name and a
 class and only the second runs anything. The table is `intent::WRAPPERS` (the same table
 `unwrap_wrapper` reads - `sudo`, `doas`, `env`, `timeout`, `flock`, `nice`, `ionice`, `stdbuf`, `nohup`,
-`setsid`, `time`, `command`, `xargs`, `watch`) plus `intent::ARGUMENT_RUNNERS`, which take a command
+`setsid`, `time`, `command`, `xargs`, `watch`, and `sccache`, whose own verbs name no program at
+all and are classified as the cache's own reads and writes while the compiler under it is judged on
+its own words) plus `intent::ARGUMENT_RUNNERS`, which take a command
 TEXT rather than a program word: the shells, `eval`, `exec`, `source`, `.`, `su`, `ssh`, `sftp`,
 `firecode`. The card keeps `allow_once`, keeps *Always allow* wherever one command's words can settle
 the call (`the_rule_that_admits` writes exactly that command and never `program *`), and offers no

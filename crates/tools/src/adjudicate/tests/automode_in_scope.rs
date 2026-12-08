@@ -310,3 +310,96 @@ fn a_destructive_command_under_a_lock_still_asks() {
         );
     }
 }
+
+/// R438: `command -v X` is the shell answering where a name resolves, and `git --version` prints a
+/// version. Neither reaches anything, so neither is a reason to ask - and neither was a reason a
+/// grant could be taken on, which is what the report hit: the card for
+/// `command -v filterdiff awk python3; git --version` read `[execute_code unknown]` and named
+/// `filterdiff` and `git` as programs that are not classified, because `Unknown` is the one intent no
+/// grant can be taken on and the one intent this screen refuses to place. `type`, `which` and `hash`
+/// already read as reads; they are in this list so the family cannot drift apart again.
+#[test]
+fn a_name_lookup_and_a_version_print_are_reads_of_the_shell() {
+    for command in [
+        // The operator's line, and each half of it on its own.
+        "command -v filterdiff awk python3; git --version",
+        "command -v filterdiff awk python3",
+        "command -v git",
+        "command -V git",
+        "command -pv filterdiff",
+        "command -v command",
+        // A lookup of a destructive name is still a lookup: nothing was run.
+        "command -v rm",
+        "type git",
+        "which filterdiff",
+        "hash git",
+        "git --version",
+        "git version",
+        "git help",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "worktree", "{command}");
+    }
+}
+
+/// The other half of the same words, which the lookup must not swallow: `command` without `-v` runs
+/// its operand, and a read joined to something that reaches is judged on the half that reaches.
+#[test]
+fn a_lookup_does_not_cover_the_run_beside_it() {
+    for command in [
+        "command rm -rf /",
+        "command rm -rf /tmp/x",
+        "git --version && git push origin main",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command}: {:?}",
+            automode(command)
+        );
+    }
+}
+
+/// R438's second half (cc@dead #4141: "every `sccache --show-stats` from a child asks"). A compiler
+/// cache has two acts. Its OWN verbs talk to the cache and name no program: the stats are a read,
+/// `--zero-stats` writes the cache's own counters the way a build runner writes `target/`, and
+/// `--start-server`/`--stop-server` are this session's own daemon - `remote.rs` gives each session a
+/// server on a port of its own and stops it at close with this very verb. In front of a compiler it
+/// is that compiler, judged on its own words, so an ordinary compile in the worktree is the session's
+/// work too.
+#[test]
+fn the_compilers_cache_is_the_sessions_own_work() {
+    for command in [
+        "sccache --show-stats",
+        "sccache -s",
+        "sccache --show-adv-stats",
+        "sccache --zero-stats",
+        "sccache -z",
+        "sccache --start-server",
+        "sccache --stop-server",
+        "sccache gcc -c main.c",
+        "sccache rustc --edition 2024 src/main.rs",
+        "sccache --show-stats && sccache --zero-stats",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, "worktree", "{command}");
+    }
+}
+
+/// The guard the brief asked for, and the reason `sccache` went into `WRAPPERS` and not
+/// `BUILD_RUNNERS`: a runner entry would have read the first line as a runner writing its own tree
+/// and ADMITTED it. The third is the R437 rule unchanged - a path handed to a named runner is still
+/// placed, and a cache in front of it changes nothing about where the compiler writes.
+#[test]
+fn a_destructive_or_outside_command_under_sccache_still_asks() {
+    for command in [
+        "sccache rm -rf /x",
+        "sccache rm -rf /home/dead/other",
+        "sccache gcc -o /home/dead/other/out main.c",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command}: {:?}",
+            automode(command)
+        );
+    }
+}

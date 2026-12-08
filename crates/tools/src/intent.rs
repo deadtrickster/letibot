@@ -1344,6 +1344,12 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // it changes nothing that outlives it - unlike `export`, `alias` or `source`.
         // The directory it names is classified like any other path.
         "cd" | "pushd" | "popd" | "dirs" => vec![Inspect],
+        // `command -v NAME` and `command -V NAME` are the shell answering where a name resolves -
+        // the same lookup `which` and `type` do, wearing a wrapper's clothes (R438). Nothing runs,
+        // so the operand is a WORD BEING LOOKED UP and not a program to classify: unwrapped, a
+        // `command -v filterdiff` carried `filterdiff`'s intents and the whole call read as
+        // `Unknown`. The flagless form below is the one that runs its operand.
+        "command" if command_looks_up(argv) => vec![Inspect],
         "eval" | "bash" | "sh" | "zsh" | "dash" | "ksh" | "csh" | "tcsh" | "python" | "python3"
         | "perl" | "ruby" | "node" | "deno" | "bun" | "php" | "lua" | "Rscript" | "xargs" | "watch"
         | "env" | "timeout" | "nice" | "ionice" | "stdbuf" | "setsid" | "time" | "command"
@@ -1354,6 +1360,22 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // is a write like any other - and then it runs the command, whose own words are judged on
         // their own (`WRAPPERS`, where `flock` unwraps past its file operand).
         "flock" => vec![WriteFile, ExecuteCode],
+        // `sccache` called with one of its OWN verbs is a call to the cache and not a compile, and it
+        // names no program to unwrap to (R438, cc@dead #4141: "every `sccache --show-stats` from a
+        // child asks" - `sccache` was in no table, and `Unknown` is a whole-call verdict). The stats
+        // are counters printed: a read. `--zero-stats` resets the cache's own counters, which is a
+        // write of nothing this call named and stands the way a build runner's write to `target/`
+        // does. `--start-server`/`--stop-server` are the cache's own daemon, and it is THIS session's
+        // own: `remote.rs` gives every session a server on a port of its own and the close stops it
+        // with `sccache --stop-server`, so the harness runs this command on the session's behalf.
+        // Anything else is the run form: the compiler under the cache carries the effects, which is
+        // why `sccache rm -rf /x` is still a delete.
+        "sccache" if sccache_own_act(argv) == Some(SccacheAct::StatsRead) => vec![Inspect],
+        "sccache" if sccache_own_act(argv) == Some(SccacheAct::StatsWrite) => {
+            vec![ExecuteCode, WriteFile]
+        }
+        "sccache" if sccache_own_act(argv) == Some(SccacheAct::ServerControl) => vec![ExecuteCode],
+        "sccache" => vec![ExecuteCode],
         _ if BUILD_RUNNERS.contains(&program) => {
             // A build runs arbitrary code from the tree and writes into it, so reading
             // it as `Inspect` alone would under-declare what the call does. The names live in
@@ -1475,6 +1497,11 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
 /// A toolchain asked about itself: a version, a `--print` query, the dependency graph. These
 /// run no build script and no code from the tree, so they read as `Inspect` before the build
 /// arm reads `cargo` and `rustc` as executing code. Any word this does not know falls through.
+///
+/// `git` is here for the same reason: `git --version` is the tool printing its own version, and
+/// `git_subcommand` - which skips every leading flag to find the verb - finds none, so without
+/// this arm the version print landed on `Unknown` (R438). `git version` and `git help` were
+/// already reads by their subcommand; this is the flag spelling of the same question.
 fn is_toolchain_probe(program: &str, argv: &[Word]) -> bool {
     // A word the parser could not fix (a substitution, a glob) is not a probe.
     let Some(words) = argv.iter().map(|w| w.text()).collect::<Option<Vec<_>>>() else {
@@ -1494,6 +1521,9 @@ fn is_toolchain_probe(program: &str, argv: &[Word]) -> bool {
     };
     match program {
         "rustc" | "rustdoc" => version_only(words) || rustc_print_only(words),
+        // `git --version` prints a version and opens no repository; `git -v` is git's own short
+        // form and `version_only` does not accept a bare `-v`, so that spelling still asks.
+        "git" => version_only(words),
         "clippy-driver" | "rustfmt" | "cargo-clippy" | "cargo-fmt" | "rust-analyzer"
         | "rust-gdb" | "rust-lldb" => version_only(words),
         "cargo" => match words.split_first() {
@@ -1796,6 +1826,16 @@ const WRAPPERS: &[(&str, &[&str])] = &[
             "--command",
         ],
     ),
+    // `sccache gcc -c main.c` is `gcc -c main.c` with a cache in front of it, so the compiler IS the
+    // program and is judged on its own words. That is the only reason this row is not a
+    // [`BUILD_RUNNERS`] entry: a runner entry alone would read `sccache rm -rf /` as a runner writing
+    // its own tree and ADMIT it (R437's reason for leaving `ccache`/`sccache` out, and R438's first
+    // requirement). The flag list is empty because no option of sccache's own takes a value in front
+    // of the compiler, so the first operand is the program; a flag that DOES take one has its value
+    // read as the program, which lands `Unknown` and asks - the fail-closed direction, and the reason
+    // not to guess at a list. sccache's own verbs, which name no program to unwrap to, are
+    // [`sccache_own_act`].
+    ("sccache", &[]),
     ("nice", &["-n", "-c", "-p"]),
     ("ionice", &["-n", "-c", "-p"]),
     ("stdbuf", &["-i", "-o", "-e"]),
@@ -1881,12 +1921,100 @@ pub fn unclassified(b: &Baseline) -> Vec<String> {
     out
 }
 
+/// Whether this `command` call is the shell's NAME LOOKUP rather than a run: `command -v NAME`,
+/// `command -V NAME`, and the clusters of them (`command -pv` is the same lookup against the
+/// default `PATH`). `-p` alone is NOT a lookup - it runs the name with a different `PATH` - so a
+/// cluster counts only when every letter is one of these three and at least one is a `v`.
+///
+/// Anything else falls through to the run: no flag at all (`command rm -rf /`), an option this
+/// build does not know, a long option, or a word nobody could read before the flag was settled -
+/// the flag that says "do not run" cannot be established, and a lookup that is guessed at is a
+/// run that was not classified.
+fn command_looks_up(argv: &[Word]) -> bool {
+    let mut looked_up = false;
+    for w in argv {
+        let Some(t) = w.text() else {
+            return looked_up;
+        };
+        // The first operand is the NAME of a lookup, or the command of a run. Either way the flag
+        // part is over and what was seen before it decides.
+        if !t.starts_with('-') || t == "-" {
+            return looked_up;
+        }
+        if t.starts_with("--") {
+            return false;
+        }
+        if !t[1..].chars().all(|c| matches!(c, 'v' | 'V' | 'p')) {
+            return false;
+        }
+        looked_up |= t[1..].contains(['v', 'V']);
+    }
+    looked_up
+}
+
+/// Which of sccache's OWN acts a call is - the shapes that talk to the cache and name no program.
+/// `None` is the run form: a compiler and its arguments follow, and [`WRAPPERS`] unwraps to it.
+#[derive(PartialEq, Eq, Debug)]
+enum SccacheAct {
+    /// `--show-stats`, `-s`, `--show-adv-stats`, `--version`, `--help`: counters printed, nothing
+    /// written, no compiler run.
+    StatsRead,
+    /// `--zero-stats`, `-z`: the cache's own counters reset. A write, and of no file this call
+    /// named - the same standing `cargo test`'s write to `target/` has at the ownership screen.
+    StatsWrite,
+    /// `--start-server`, `--stop-server`, `--shutdown-server`, `--restart-server`: the cache's own
+    /// daemon. Not the machine's - `remote.rs::sccache_port` gives each session a server of its own
+    /// on a pinned port, and the session's close stops it with this verb, so a card here is a card
+    /// about the harness's own bookkeeping.
+    ServerControl,
+}
+
+/// The widest act the words add up to. An operand (the compiler), a word nobody could read, or a
+/// flag this list does not know ENDS the reading and the call is judged as the run form: a shape
+/// this build cannot read is never handed an `Inspect` it did not earn, and the run form unwraps to
+/// the compiler, which asks whenever anything under it is unplaceable. Only [`SccacheAct::StatsWrite`]
+/// carries an intent beyond `ExecuteCode`, so the ranking is that fact and nothing subtler.
+fn sccache_own_act(argv: &[Word]) -> Option<SccacheAct> {
+    let rank = |a: &SccacheAct| match a {
+        SccacheAct::StatsRead => 0,
+        SccacheAct::ServerControl => 1,
+        SccacheAct::StatsWrite => 2,
+    };
+    let mut act: Option<SccacheAct> = None;
+    for w in argv {
+        // A word nobody could read before the act was settled ENDS the reading: the call is the
+        // run form, judged on what runs, and never earns an `Inspect` this build did not measure.
+        let t = w.text()?;
+        let seen = match t {
+            "-s" | "--show-stats" | "--show-adv-stats" | "--version" | "-V" | "--help" | "-h" => {
+                SccacheAct::StatsRead
+            }
+            "-z" | "--zero-stats" => SccacheAct::StatsWrite,
+            "--start-server" | "--stop-server" | "--shutdown-server" | "--restart-server" => {
+                SccacheAct::ServerControl
+            }
+            // The compiler, its arguments, or an option this list has not got: the run form.
+            _ => return None,
+        };
+        if act.as_ref().is_none_or(|cur| rank(&seen) > rank(cur)) {
+            act = Some(seen);
+        }
+    }
+    act
+}
+
 /// The word that is the program a stage really runs, and where it sits in the argv.
 pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
     let takes_value: &[&str] = WRAPPERS
         .iter()
         .find(|(p, _)| *p == program)
         .map(|(_, f)| *f)?;
+    // `command -v NAME` runs nothing, so there is no inner program to judge: the operand is the
+    // word the shell is being ASKED ABOUT. Unwrapping it made a lookup carry the intents of a
+    // program nobody ran (R438), and an unclassified one read the whole call as ungrantable.
+    if program == "command" && command_looks_up(argv) {
+        return None;
+    }
     let mut i = 0;
     // `timeout DURATION cmd`: the first operand is a duration, not the program. `flock FILE cmd`:
     // the first operand is the lock file, and the lock it holds is the write the classifier read.
@@ -7935,6 +8063,187 @@ open(p,'w').write(s.replace('x','y'))
             !findings(&b).contains("read from disk as the program"),
             "the inline case was also treated as a path: {}",
             findings(&b)
+        );
+    }
+}
+
+#[cfg(test)]
+mod a_compiler_cache {
+    //! R438's second half (cc@dead #4141: "every `sccache --show-stats` from a child asks"). A
+    //! compiler cache is two acts and not one: called with one of its OWN verbs it talks to the cache
+    //! and names no program at all, and in front of a compiler it IS that compiler. Before this
+    //! `sccache` was in no table, so every shape of it read `[unknown]` - a whole-call verdict at the
+    //! ownership screen, and the one intent no grant can be taken on.
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn env() -> Surroundings {
+        Surroundings {
+            home: Some("/home/dead".into()),
+            workspace: Some("/home/dead/Projects/letibot".into()),
+            scratch: Some("/tmp/letibot-scratch-1234".into()),
+            shell: ShellTrust::Pinned { how: "test".into() },
+            seen_hosts: BTreeSet::new(),
+            session: Default::default(),
+            programs: Default::default(),
+            shell_path: None,
+            granted: Vec::new(),
+            guest: false,
+        }
+    }
+
+    fn b(cmd: &str) -> Baseline {
+        Baseline::of_command(cmd, &env())
+    }
+
+    /// The program a `sccache` call really runs. Its own verbs have none, and that is the whole
+    /// distinction between the two acts.
+    fn wrapped(command: &str) -> Option<String> {
+        let n = shell::normalise(command);
+        let stage = &n.stages[0];
+        let letibot_code::shell::Word::Literal(program) = &stage.program else {
+            panic!("literal program");
+        };
+        unwrap_wrapper(program, &stage.argv).map(|(inner, _)| inner)
+    }
+
+    #[test]
+    fn the_caches_own_stats_are_a_read() {
+        for command in [
+            "sccache --show-stats",
+            "sccache -s",
+            "sccache --show-adv-stats",
+            "sccache --version",
+        ] {
+            let b = b(command);
+            assert!(
+                b.intents.contains(&Intent::Inspect),
+                "{command}: {:?}",
+                b.intents
+            );
+            assert!(
+                !b.intents.contains(&Intent::Unknown),
+                "{command} is unclassified: {:?}",
+                b.intents
+            );
+            assert!(
+                !b.intents.contains(&Intent::WriteFile)
+                    && !b.intents.contains(&Intent::ExecuteCode),
+                "{command} claims more than a read: {:?}",
+                b.intents
+            );
+            assert!(
+                unclassified(&b).is_empty(),
+                "{command}: {:?}",
+                unclassified(&b)
+            );
+        }
+    }
+
+    #[test]
+    fn resetting_the_caches_stats_writes_the_cache_and_names_no_place() {
+        for command in ["sccache --zero-stats", "sccache -z"] {
+            let b = b(command);
+            assert!(
+                b.intents.contains(&Intent::WriteFile),
+                "{command}: {:?}",
+                b.intents
+            );
+            // The cache's own counters, not a file this call named: nothing is placed, which is how
+            // a build runner's write to `target/` stands at the ownership screen - the write is real
+            // and its place is the tool's own tree, not a word of the command line.
+            assert!(
+                !b.scoped.iter().any(|s| s.intent == Intent::WriteFile),
+                "{command} placed a write on a word of its own: {:?}",
+                b.scoped
+            );
+            assert!(
+                unclassified(&b).is_empty(),
+                "{command}: {:?}",
+                unclassified(&b)
+            );
+        }
+    }
+
+    #[test]
+    fn the_caches_own_server_is_not_process_control() {
+        for command in [
+            "sccache --start-server",
+            "sccache --stop-server",
+            "sccache --shutdown-server",
+        ] {
+            let b = b(command);
+            assert!(
+                b.intents.contains(&Intent::ExecuteCode),
+                "{command}: {:?}",
+                b.intents
+            );
+            // Not a signal sent to something the session does not own: `remote.rs` gives every
+            // session a cache server of its own on a port of its own, and stops it with this verb at
+            // close.
+            assert!(
+                !b.intents.contains(&Intent::ProcessControl),
+                "{command} is the cache's own daemon, not process control: {:?}",
+                b.intents
+            );
+            assert!(
+                unclassified(&b).is_empty(),
+                "{command}: {:?}",
+                unclassified(&b)
+            );
+        }
+    }
+
+    /// The run form, and the shapes that are not one. This is why the row is in [`WRAPPERS`] and not
+    /// [`BUILD_RUNNERS`]: the compiler is reached, so its own words are judged.
+    #[test]
+    fn sccache_unwraps_to_the_compiler_under_it() {
+        assert_eq!(wrapped("sccache gcc -c main.c").as_deref(), Some("gcc"));
+        assert_eq!(
+            wrapped("sccache /usr/lib/ccache/rustc --edition 2024 src/main.rs").as_deref(),
+            Some("rustc"),
+            "the basename, and past an absolute path"
+        );
+        assert_eq!(wrapped("sccache rm -rf /x").as_deref(), Some("rm"));
+        let b = b("sccache gcc -c main.c");
+        assert!(b.intents.contains(&Intent::ExecuteCode), "{:?}", b.intents);
+        assert!(unclassified(&b).is_empty(), "{:?}", unclassified(&b));
+        // Its own verbs name no program: there is nothing under them to judge.
+        for command in [
+            "sccache --show-stats",
+            "sccache -z",
+            "sccache --stop-server",
+        ] {
+            assert_eq!(wrapped(command), None, "{command}");
+        }
+    }
+
+    /// The guard, with BOTH halves asserted on purpose. Before this change the line asked too - as
+    /// `[unknown]`, with no delete anywhere in the reading - so a test that only asked "does it ask?"
+    /// would have passed with the bug in place and told nobody that the wrapper had stopped being a
+    /// mystery. It asks, and it asks because `/x` is being deleted.
+    #[test]
+    fn a_delete_under_the_cache_is_a_delete_and_not_a_mystery() {
+        let b = b("sccache rm -rf /x");
+        assert!(
+            b.scoped
+                .iter()
+                .any(|s| s.intent == Intent::Destroy && s.target == "/x"),
+            "the delete under the cache is not in the reading: {:?}",
+            b.scoped
+        );
+        assert!(
+            unclassified(&b).is_empty(),
+            "the ask should be the delete, not an unknown program: {:?}",
+            unclassified(&b)
+        );
+        assert!(
+            matches!(
+                &b.tier,
+                Tier::AlwaysAsk { rule, .. } if *rule == "destruction_outside_the_project"
+            ),
+            "{:?}",
+            b.tier
         );
     }
 }
