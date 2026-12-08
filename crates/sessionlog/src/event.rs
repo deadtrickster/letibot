@@ -193,8 +193,8 @@ pub struct SeatBoard {
 /// crate has its own copy of the store's constants.
 pub const TODO_ROW_MAX_BYTES: usize = 4 * 1024;
 
-/// How many rows one write may add to a board: the wire's copy of the store's bound, kept beside
-/// [`TODO_ROW_MAX_BYTES`] for the same reason.
+/// How many OPEN rows - pending and in_progress - a board may hold: the wire's copy of the
+/// store's bound, kept beside [`TODO_ROW_MAX_BYTES`] for the same reason.
 pub const TODO_ROWS_MAX: usize = 256;
 
 /// The separator between a row's title and its detail - an em dash between the two, which is what

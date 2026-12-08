@@ -11,7 +11,7 @@ fn the_tools_description_names_the_bounds_it_enforces() {
     let schema = super::TodoWriteTool::new(board).schema();
     assert!(
         schema.description.contains(&format!(
-            "a row over {TODO_ROW_MAX_BYTES} bytes, or a write past {TODO_ROWS_MAX} rows"
+            "a row over {TODO_ROW_MAX_BYTES} bytes, or a write past {TODO_ROWS_MAX} open rows"
         )),
         "the description does not name the bounds: {}",
         schema.description
@@ -122,8 +122,8 @@ fn a_row_over_the_byte_bound_is_refused_and_nothing_is_written() {
     assert!(board.snapshot().is_empty(), "nothing was written: {said}");
 }
 
-/// The other half of the pair: a write that would take the board past the row bound is refused
-/// naming the count, and nothing is written - not even the rows under it.
+/// The other half of the pair: a write that would take the board past the OPEN-row bound is
+/// refused naming the count, and nothing is written - not even the rows under it.
 #[test]
 fn a_write_past_the_row_bound_is_refused_whole() {
     let (rt, board) = runtime();
@@ -143,11 +143,11 @@ fn a_write_past_the_row_bound_is_refused_whole() {
     );
     let said = format!("{} {:?}", r.payload, r.outcome);
     assert!(
-        said.contains(&format!("at most {TODO_ROWS_MAX} rows")),
+        said.contains(&format!("at most {TODO_ROWS_MAX} open rows")),
         "the refusal names the bound: {said}"
     );
     assert!(
-        said.contains(&format!("would make it {}", TODO_ROWS_MAX + 1)),
+        said.contains(&format!("would make it {} open", TODO_ROWS_MAX + 1)),
         "and the count it measured: {said}"
     );
     assert!(board.snapshot().is_empty(), "nothing was written: {said}");
@@ -243,5 +243,110 @@ fn a_parents_target_write_follows_the_same_bounds() {
     assert!(
         own.snapshot().is_empty(),
         "and this session's own board stayed empty"
+    );
+}
+
+// -- the cap counts OPEN rows (R456) --------------------------------------
+
+/// The case that made the rule: completed rows never leave the board, so a cap over EVERY row
+/// wedges a busy session out, and the refusal's own hint ("mark finished work completed") is no
+/// help - the board was 254 completed + 2 open = 256 rows and refused a new row anyway. The cap
+/// counts pending and in_progress rows only; the completed rows stay on the board.
+#[test]
+fn a_board_holding_completed_rows_accepts_a_new_row_past_the_cap() {
+    let mut rows: Vec<TodoItem> = (0..300)
+        .map(|i| TodoItem {
+            content: format!("done step {i}"),
+            status: TodoStatus::Completed,
+            by: TodoBy::Model,
+            when: None,
+            needs: Vec::new(),
+        })
+        .collect();
+    for content in ["open one", "open two"] {
+        rows.push(TodoItem {
+            content: content.to_string(),
+            status: TodoStatus::Pending,
+            by: TodoBy::Model,
+            when: None,
+            needs: Vec::new(),
+        });
+    }
+    let (rt, board) = runtime_with(rows);
+    let mut sink = RecordingToolSink::new();
+    let r = rt.invoke(
+        "t1",
+        &call(
+            &serde_json::json!({"todos": [
+                {"content": "open one", "status": "in_progress"},
+                {"content": "open two", "status": "pending"},
+                {"content": "a new row", "status": "pending"}
+            ]})
+            .to_string(),
+        ),
+        &mut sink,
+    );
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{} {:?}", r.payload, r.outcome);
+    let all = board.snapshot();
+    assert_eq!(
+        all.len(),
+        303,
+        "the 300 completed rows stay on the board and the new row landed"
+    );
+    let open = all
+        .iter()
+        .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress))
+        .count();
+    assert_eq!(
+        open, 3,
+        "three open rows, the write moved one and added one"
+    );
+}
+
+/// The cap still bites on what it counts: 256 open rows already on the board refuse a 257th,
+/// whichever way the board reached that count, and the refusal names the count and what clears
+/// it - marking finished work `completed`.
+#[test]
+fn the_open_row_cap_is_still_enforced() {
+    let rows: Vec<TodoItem> = (0..TODO_ROWS_MAX)
+        .map(|i| TodoItem {
+            content: format!("step {i}"),
+            status: TodoStatus::Pending,
+            by: TodoBy::Model,
+            when: None,
+            needs: Vec::new(),
+        })
+        .collect();
+    let (rt, board) = runtime_with(rows);
+    let mut sink = RecordingToolSink::new();
+    let r = rt.invoke(
+        "t1",
+        &call(
+            &serde_json::json!({"todos": [
+                {"content": "step 0", "status": "pending"},
+                {"content": "one row too many", "status": "pending"}
+            ]})
+            .to_string(),
+        ),
+        &mut sink,
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "{:?}",
+        r.outcome
+    );
+    let said = format!("{} {:?}", r.payload, r.outcome);
+    assert!(
+        said.contains(&format!("would make it {} open", TODO_ROWS_MAX + 1)),
+        "the refusal names the count: {said}"
+    );
+    assert!(
+        said.contains("marking finished work `completed` clears a row"),
+        "and what clears it: {said}"
+    );
+    assert_eq!(
+        board.snapshot().len(),
+        TODO_ROWS_MAX,
+        "nothing was written: {said}"
     );
 }

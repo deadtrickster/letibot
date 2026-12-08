@@ -3307,12 +3307,12 @@ impl Tool for TodoWriteTool {
             "Write the session's todo list: one row per step, in order, the step being worked \
              on marked `in_progress` and finished ones `completed`. Send the WHOLE list every \
              time — a row you leave out STAYS on the board, and only the operator can remove \
-             one, so retire a row by marking it `completed`. A matching trimmed text moves that \
+             one: retire a row by marking it `completed`. A matching trimmed text moves that \
              row and its edges; a new one adds a row. To \
              move ONE row without re-sending the list, name it in `update`.\n\n\
              A row the OPERATOR postponed comes back `[p]`: it is theirs, not work you are asked \
              for, and `postponed` is not a status you may send.\n\n\
-             Length is never refused; a row over 4096 bytes, or a write past 256 rows, is refused.\n\n\
+             Length is never refused; a row over 4096 bytes, or a write past 256 open rows, is refused.\n\n\
              A row may WAIT — on another row, a child, a job, a monitor, another board's row \
              (`todo`) or the operator's answer (`needs`), and `wait_on` attaches a wait to a row \
              already on the board. An operator \
@@ -4747,17 +4747,21 @@ fn waits_said(
 
 /// The board's resource bounds, in one place: the check every write of a new row passes. It bounds
 /// what a call writes and never what a row already is, so an older row can still be restated and
-/// moved; the whole list is checked before any of it is written.
+/// moved; the whole list is checked before any of it is written. The row cap counts OPEN rows -
+/// pending and in_progress - because completed rows never leave the board, so a cap over every
+/// row would wedge a busy session out with no move that clears it (R456).
 fn check_rows(
     existing: &[TodoItem],
     rows: &[(String, TodoStatus, Vec<TodoNeed>)],
 ) -> Result<(), String> {
-    let mut fresh = 0usize;
-    for (content, _, _) in rows {
+    let mut fresh_open = 0usize;
+    for (content, status, _) in rows {
         if existing.iter().any(|t| t.content.trim() == content.trim()) {
             continue;
         }
-        fresh += 1;
+        if matches!(status, TodoStatus::Pending | TodoStatus::InProgress) {
+            fresh_open += 1;
+        }
         let n = content.len();
         if n > TODO_ROW_MAX_BYTES {
             return Err(format!(
@@ -4765,10 +4769,16 @@ fn check_rows(
             ));
         }
     }
-    let would = existing.len() + fresh;
-    if would > TODO_ROWS_MAX {
+    let open = existing
+        .iter()
+        .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress))
+        .count()
+        + fresh_open;
+    if open > TODO_ROWS_MAX {
         return Err(format!(
-            "a board holds at most {TODO_ROWS_MAX} rows, and this write would make it {would}"
+            "a board holds at most {TODO_ROWS_MAX} open rows, and this write would make it \
+             {open} open; the cap counts pending and in_progress rows only, so marking finished \
+             work `completed` clears a row from the count"
         ));
     }
     Ok(())
@@ -4779,9 +4789,9 @@ fn check_rows(
 fn rows_why() -> String {
     format!(
         "a row is at most {TODO_ROW_MAX_BYTES} bytes and a board holds at most {TODO_ROWS_MAX} \
-         rows; both bound what every write stores and renders back to you. Shorten the row, or \
-         split it into two, and mark finished work `completed` rather than leaving it on the \
-         list."
+         open rows; the cap counts pending and in_progress rows only - completed, cancelled and \
+         postponed rows stay on the board but do not count. Shorten the row, or split it into \
+         two, and mark finished work `completed` rather than leaving it open."
     )
 }
 

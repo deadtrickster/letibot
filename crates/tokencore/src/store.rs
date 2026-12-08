@@ -1188,7 +1188,9 @@ pub enum MergeGateOutcome {
 pub const TODO_ROW_MAX_BYTES: usize = 4 * 1024;
 
 /// The other half of the pair above: a board is a plan, and more rows than this is a runaway
-/// write rather than a plan anybody reads. Bounds the rows one write adds to a board.
+/// write rather than a plan anybody reads. Bounds the OPEN rows - pending and in_progress - a
+/// board holds; completed rows never leave the board, so a cap over every row would wedge a
+/// busy session out with no move that clears it.
 pub const TODO_ROWS_MAX: usize = 256;
 
 /// The separator between a row's title and its detail. The board has no second field and needs
