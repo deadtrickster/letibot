@@ -1360,6 +1360,13 @@ fn name_intents(program: &str, argv: &[Word]) -> Vec<Intent> {
         // is a write like any other - and then it runs the command, whose own words are judged on
         // their own (`WRAPPERS`, where `flock` unwraps past its file operand).
         "flock" => vec![WriteFile, ExecuteCode],
+        // `taskset -c 24-31 cargo test` runs the program under it on the cores it names: a scheduling
+        // preference, no reach, and the program carries the effects (R438, cc@dead #4143 - children
+        // ran `nice -n 19 taskset -c 24-31 cargo test …` and every run asked, because `taskset` was
+        // in no table and `Unknown` is a whole-call verdict). `-p` is a different call: it repins a
+        // process this one does not run, which is `kill`'s reach, so it keeps its own intent.
+        "taskset" if taskset_targets_pid(argv) => vec![ProcessControl],
+        "taskset" => vec![ExecuteCode],
         // `sccache` called with one of its OWN verbs is a call to the cache and not a compile, and it
         // names no program to unwrap to (R438, cc@dead #4141: "every `sccache --show-stats` from a
         // child asks" - `sccache` was in no table, and `Unknown` is a whole-call verdict). The stats
@@ -1838,6 +1845,11 @@ const WRAPPERS: &[(&str, &[&str])] = &[
     ("sccache", &[]),
     ("nice", &["-n", "-c", "-p"]),
     ("ionice", &["-n", "-c", "-p"]),
+    // `taskset` picks the cores a program runs on. None of its flags takes a value - the mask, the
+    // cpu list and the pid are all OPERANDS - so the row is empty and [`unwrap_wrapper`] skips the
+    // one operand that is not the program; the `-p` form names a process instead of a program to
+    // run and has no unwrap at all.
+    ("taskset", &[]),
     ("stdbuf", &["-i", "-o", "-e"]),
     ("nohup", GENERIC_FLAGS),
     ("setsid", GENERIC_FLAGS),
@@ -1873,8 +1885,79 @@ const GENERIC_FLAGS: &[&str] = &["-n", "-P", "-I", "-d", "-a", "-s"];
 /// - `command`, `xargs`, `watch` are here in [`WRAPPERS`] but pass a command through in a shape the
 ///   unwrap does not fully read (`xargs` builds one from a stream), so the name that survives is the
 ///   one the card showed.
+/// - `taskset` says which cores the child runs on, which is a scheduling preference and adds no
+///   reach. `taskset -p` is not this call at all: it repins a process the caller does not run, so it
+///   reads as [`Intent::ProcessControl`] and has no inner program to key anything on.
 /// - [`ARGUMENT_RUNNERS`] take command TEXT: there is no inner program to key on at all.
-const REACH_NEUTRAL: [&str; 6] = ["timeout", "nice", "ionice", "stdbuf", "time", "flock"];
+const REACH_NEUTRAL: [&str; 7] = [
+    "timeout", "nice", "ionice", "stdbuf", "time", "flock", "taskset",
+];
+
+/// Every program a wrapper chain runs through, in the order the line names them, each with the
+/// argument list it actually receives and its position in `argv`. A program that is not a wrapper
+/// has no hop; `timeout 900 cargo test` has one, and `nice -n 19 taskset -c 24-31 cargo test` has
+/// two (R438, cc@dead #4143: children ran a build under BOTH a priority and a cpu mask, and one hop
+/// stopped at `taskset` - the build's own `WriteFile` never entered the reading). Each hop carries
+/// its own verbs, so a chain that runs through `sudo` keeps the escalation one link down.
+fn wrapper_chain<'a>(program: &str, argv: &'a [Word]) -> Vec<(String, &'a [Word], usize)> {
+    let mut hops = Vec::new();
+    let mut cur = program.to_string();
+    let mut rest = argv;
+    let mut base = 0usize;
+    while let Some((inner, at)) = unwrap_wrapper(&cur, rest) {
+        // The inner program's own words start after its name; `at` is relative to `rest`, and the
+        // operand loop below reads the line by absolute position.
+        let next = (at + 1).min(rest.len());
+        hops.push((inner.clone(), &rest[next..], base + at));
+        rest = &rest[next..];
+        base += next;
+        cur = inner;
+    }
+    hops
+}
+
+/// The program a reach-neutral wrapper's grant is keyed on, walking the wrapper chain to its end.
+/// One hop reads the program inside ONE wrapper, and `nice -n 19 taskset -c 24-31 cargo test` is
+/// `cargo test` twice-wrapped: a key that stopped at the first hop read `taskset`, which is no noun
+/// an operator would approve, and the grant the card offered then refused the next run of the same
+/// build (R438, cc@dead #4143). The walk stops at the first program that is not itself a neutral
+/// wrapper - `sudo` adds a privilege and keeps its own name one hop down or ten.
+fn neutral_grant_key(program: &str, argv: &[Word]) -> String {
+    let mut cur = program.to_string();
+    let mut rest = argv;
+    while REACH_NEUTRAL.contains(&cur.as_str()) {
+        let Some((inner, at)) = unwrap_wrapper(&cur, rest) else {
+            break;
+        };
+        cur = inner;
+        rest = &rest[(at + 1).min(rest.len())..];
+    }
+    cur
+}
+
+/// `taskset -p` (`--pid`) names an EXISTING process to repin rather than a program to run, so the
+/// call reaches a process outside itself - `kill`'s reach - and there is no inner program to judge
+/// or to key a grant on. The bare query form (`taskset -p PID`) reaches one the same way.
+fn taskset_targets_pid(argv: &[Word]) -> bool {
+    for w in argv {
+        let Some(t) = w.text() else {
+            // Unreadable: read it as the pid form. Over-declaring reach asks again, and the other
+            // reading would let `taskset -p $PID` through as merely running `taskset`.
+            return true;
+        };
+        // Only taskset's OWN leading options decide it. Once an operand appears - the mask, the cpu
+        // list or the pid - everything after it belongs to the program being run, so the `-p` in
+        // `taskset -c 24-31 cargo test -p letibot-tools` is cargo naming a package, not taskset
+        // repinning a process.
+        if !t.starts_with('-') || t == "--" {
+            break;
+        }
+        if t == "-p" || t == "--pid" {
+            return true;
+        }
+    }
+    false
+}
 
 /// Programs that take a command TEXT rather than a program word, so [`WRAPPERS`] cannot hold them:
 /// `sh -c`, `eval`, `source`, a script path, `ssh host cmd`, `firecode <subcommand>`.
@@ -1903,12 +1986,14 @@ pub fn unclassified(b: &Baseline) -> Vec<String> {
         let Some(name) = stage.program_name() else {
             continue;
         };
-        // The wrapper and the program it wraps are read on their own words, so `env A=1 frob`
-        // names `frob` and not `env`, whose entry in the table is a real one.
-        let wrapped = unwrap_wrapper(name, &stage.argv);
+        // The whole wrapper chain, each program read on its own words: `env A=1 frob` names `frob`
+        // and not `env`, whose entry in the table is a real one - and `nice -n 19 taskset -c 3 frob`
+        // hides the unknown program TWO links down, where a card that named nothing for a call it
+        // refused as unclassified was a card nobody could act on (R438).
+        let chain = wrapper_chain(name, &stage.argv);
         let mut words: Vec<(&str, &[Word])> = vec![(name, &stage.argv[..])];
-        if let Some((ref inner, at)) = wrapped {
-            words.push((inner, &stage.argv[(at + 1).min(stage.argv.len())..]));
+        for (inner, argv, _) in &chain {
+            words.push((inner.as_str(), argv));
         }
         for (program, argv) in words {
             if intents_of(program, argv).contains(&Intent::Unknown)
@@ -2018,7 +2103,12 @@ pub fn unwrap_wrapper(program: &str, argv: &[Word]) -> Option<(String, usize)> {
     let mut i = 0;
     // `timeout DURATION cmd`: the first operand is a duration, not the program. `flock FILE cmd`:
     // the first operand is the lock file, and the lock it holds is the write the classifier read.
-    let mut skip_operands = if matches!(program, "timeout" | "flock") {
+    // `taskset MASK cmd` and `taskset -c LIST cmd`: the first operand is the mask or the list, and
+    // taskset's flags take no value of their own, so exactly one operand is skipped either way.
+    if program == "taskset" && taskset_targets_pid(argv) {
+        return None;
+    }
+    let mut skip_operands = if matches!(program, "timeout" | "flock" | "taskset") {
         1
     } else {
         0
@@ -4054,21 +4144,34 @@ impl Baseline {
         // log` hands `git` everything after `git`, and a vehicle test run over the
         // whole thing would be reading `sudo`'s own flags as `git`'s.
         let mut effective_argv: &[Word] = &stage.argv;
-        // The wrapper, kept because the operand loop below has to know whose words it is reading.
-        let wrapped = unwrap_wrapper(&program, &stage.argv);
-        // The verbs the wrapper's own argument list can carry, and the ones its child's can.
+        // The wrapper chain, kept because the operand loop below has to know whose words it is
+        // reading: the words after the INNERMOST program are that program's, and everything the
+        // wrappers themselves take is read against the stage's own verbs (which place nothing).
+        let chain = wrapper_chain(&program, &stage.argv);
+        let wrapped = chain.last().map(|(inner, _, at)| (inner.clone(), *at));
+        // The verbs the wrapper's own argument list can carry, and the ones the programs under it
+        // carry - every link, not just the first: a build wrapped twice was read as `ExecuteCode`
+        // alone, with no `WriteFile` for the tree it compiles into.
         let own_verbs = intents_of(&program, &stage.argv);
-        let child_verbs = match &wrapped {
-            Some((inner, at)) => {
-                self.findings.push(format!(
-                    "`{program}` wraps `{inner}`; the effective program is the inner one"
-                ));
-                effective_argv = &stage.argv[(at + 1).min(stage.argv.len())..];
-                effective = inner.clone();
-                intents_of(inner, effective_argv)
+        let mut child_verbs: Vec<Intent> = Vec::new();
+        if !chain.is_empty() {
+            let names: Vec<&str> = chain.iter().map(|(n, _, _)| n.as_str()).collect();
+            self.findings.push(format!(
+                "`{program}` wraps `{}`; the effective program is the inner one",
+                names.join("` -> `")
+            ));
+            for (name, argv, _) in &chain {
+                for i in intents_of(name, argv) {
+                    if !child_verbs.contains(&i) {
+                        child_verbs.push(i);
+                    }
+                }
             }
-            None => Vec::new(),
-        };
+            if let Some((inner, argv, _)) = chain.last() {
+                effective = inner.clone();
+                effective_argv = argv;
+            }
+        }
         for i in own_verbs.iter().chain(child_verbs.iter()) {
             self.intents.insert(*i);
         }
@@ -4107,8 +4210,9 @@ impl Baseline {
         // test` with a deadline, and keying the grant on `timeout` made every one of them ungrantable
         // (`runs_its_arguments`), which is a session asked about the same build a hundred times. The
         // wrappers that are NOT here keep their own name, and the reason each is out is written there.
+        let aged = neutral_grant_key(effective.as_str(), effective_argv);
         let key = match &wrapped {
-            Some(_) if REACH_NEUTRAL.contains(&program.as_str()) => effective.as_str(),
+            Some(_) if REACH_NEUTRAL.contains(&program.as_str()) => aged.as_str(),
             _ => named,
         };
         // R436 tail: the grant keys, that unwrapping carried over every stage. Same order and same

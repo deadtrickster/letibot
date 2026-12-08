@@ -447,12 +447,17 @@ this one could not, so there is no session rung, and the card names the word.
 - **A runner.** Its effect is the arguments it is handed, so a class over it is a class over the
 command the next call happens to name: `firecode --help` and `firecode run make` share a name and a
 class and only the second runs anything. The table is `intent::WRAPPERS` (the same table
-`unwrap_wrapper` reads - `sudo`, `doas`, `env`, `timeout`, `flock`, `nice`, `ionice`, `stdbuf`, `nohup`,
-`setsid`, `time`, `command`, `xargs`, `watch`, and `sccache`, whose own verbs name no program at
-all and are classified as the cache's own reads and writes while the compiler under it is judged on
-its own words) plus `intent::ARGUMENT_RUNNERS`, which take a command
+`unwrap_wrapper` reads - `sudo`, `doas`, `env`, `timeout`, `flock`, `nice`, `ionice`, `taskset`,
+`stdbuf`, `nohup`, `setsid`, `time`, `command`, `xargs`, `watch`, and `sccache`, whose own verbs name
+no program at all and are classified as the cache's own reads and writes while the compiler under it
+is judged on its own words) plus `intent::ARGUMENT_RUNNERS`, which take a command
 TEXT rather than a program word: the shells, `eval`, `exec`, `source`, `.`, `su`, `ssh`, `sftp`,
-`firecode`. The card keeps `allow_once`, keeps *Always allow* wherever one command's words can settle
+`firecode`. The unwrap walks the WHOLE chain and not one layer: `nice -n 19 taskset -c 24-31 cargo
+test` is `cargo test` twice-wrapped, every link is read on its own words, and a reach-neutral grant
+is keyed on the program at the end (R438, cc@dead #4143 - a child's build asked every time because
+`taskset` was in no table, and one hop keyed it on the wrapper). `taskset -p` is the exception: it
+repins a process the call does not run, so it has no chain, no inner program and no neutral key.
+The card keeps `allow_once`, keeps *Always allow* wherever one command's words can settle
 the call (`the_rule_that_admits` writes exactly that command and never `program *`), and offers no
 session rung - a grant keyed on the arguments is a grant for one call, which the card already has.
 - **The one runner that does get a session rung, and what it costs.** `bash deploy.sh` names a file

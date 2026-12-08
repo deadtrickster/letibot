@@ -2176,6 +2176,13 @@ fn a_bounding_wrapper_does_not_decide_what_a_grant_is_keyed_on() {
         "stdbuf -o L cargo build",
         "time cargo build",
         "flock /tmp/card.lock cargo test --offline",
+        // R438, the tail (cc@dead #4143): which cores a program runs on is a scheduling preference,
+        // in both of `taskset`'s operand shapes - the list behind `-c` and the bare hex mask - and
+        // `nice`'s old `nice -19` spelling of the same priority.
+        "taskset -c 24-31 cargo test --offline",
+        "taskset 0f cargo build",
+        "taskset --cpu-list 2-5 cargo build",
+        "nice -19 cargo build",
     ] {
         let read = b(cmd);
         assert_eq!(
@@ -2205,6 +2212,9 @@ fn a_bounding_wrapper_does_not_decide_what_a_grant_is_keyed_on() {
         // program: its argument is shell text (`deferred_command_arg`), and a grant cannot be keyed
         // on text any more than on `bash -c`. The argv form two lines up is the one that unwraps.
         ("flock -w 5 /tmp/card.lock -c 'cargo build'", "flock"),
+        // Not a wrapper at all: `taskset -p` repins a process this call does not run. There is no
+        // inner program to key on, and the reach is `kill`'s rather than the child's.
+        ("taskset -p 0f 1234", "taskset"),
     ] {
         assert_eq!(
             b(cmd).grant_program.as_deref(),
@@ -2212,6 +2222,71 @@ fn a_bounding_wrapper_does_not_decide_what_a_grant_is_keyed_on() {
             "{cmd}: keying this on the inner program would settle the bare call too"
         );
     }
+}
+
+/// R438, the tail (cc@dead #4143: children run `nice -n 19 taskset -c 24-31 cargo test …` and every
+/// run asked). Each wrapper ALONE was already keyed on the command under it; two deep, the reading
+/// stopped at the first hop - the call carried no `WriteFile` for the tree it compiles into, and the
+/// grant the card offered was keyed on a word nobody would approve as a noun. A wrapper chain is one
+/// call to the program at its end: same intents, same class, same grant key as the bare build.
+#[test]
+fn a_wrapper_chain_is_judged_and_keyed_on_the_program_at_its_end() {
+    let bare = b("cargo test --offline -p letibot-tools");
+    for cmd in [
+        "nice -n 19 taskset -c 24-31 cargo test --offline -p letibot-tools",
+        "nice -19 taskset 0f cargo test --offline -p letibot-tools",
+        "taskset -c 24-31 nice -n 19 cargo test --offline -p letibot-tools",
+        "timeout 900 nice -n 19 taskset --cpu-list 24-31 cargo test --offline -p letibot-tools",
+    ] {
+        let read = b(cmd);
+        // First, because it is the claim that matters: the build's OWN write to its target tree has
+        // to be in the reading, or a wrapped compile is classified as less than it is.
+        assert_eq!(read.intents, bare.intents, "{cmd}: {:?}", read.intents);
+        assert_eq!(read.grant_program, bare.grant_program, "{cmd}");
+        assert_eq!(read.grant_keys, bare.grant_keys, "{cmd}");
+        assert_eq!(read.tier, bare.tier, "{cmd}");
+        assert_eq!(
+            crate::intent::unclassified(&read),
+            Vec::<String>::new(),
+            "{cmd}"
+        );
+    }
+    // What the card NAMES is still the word the operator saw; what a grant is TAKEN on is the build.
+    let wrapped = b("nice -n 19 taskset -c 24-31 cargo test --offline -p letibot-tools");
+    assert_eq!(wrapped.programs, vec!["nice".to_string()]);
+    assert_eq!(wrapped.grant_keys, vec!["cargo".to_string()]);
+}
+
+/// The exception cc@dead #4143 named in the same breath: `taskset -p` does not schedule the child,
+/// it repins - or queries - a process this call does not run. That is `kill`'s reach, so it carries
+/// its own intent and its own name, with nothing under it to key a grant on. The mask form is still
+/// a wrapper, so a delete handed to it is still the delete it names.
+#[test]
+fn taskset_on_another_process_is_process_control() {
+    for cmd in [
+        "taskset -p 0f 1234",
+        "taskset --pid 0x1f 1234",
+        "taskset -p 1234",
+    ] {
+        let read = b(cmd);
+        assert!(
+            read.intents.contains(&Intent::ProcessControl),
+            "{cmd}: {:?}",
+            read.intents
+        );
+        assert!(
+            !read.intents.contains(&Intent::Unknown),
+            "{cmd} reads as an unknown program rather than as process control: {:?}",
+            read.intents
+        );
+        assert_eq!(read.grant_program.as_deref(), Some("taskset"), "{cmd}");
+    }
+    let read = b("taskset -c 3 rm -rf /home/dead/out");
+    assert!(
+        read.intents.contains(&Intent::Destroy),
+        "{:?}",
+        read.intents
+    );
 }
 
 /// The claim the naming is for, at the matcher rather than the reading: a grant taken over a bounded

@@ -548,6 +548,76 @@ fn a_session_grant_is_offered_over_a_bounded_call_and_covers_its_next_run() {
     );
 }
 
+/// R438's third report (cc@dead #4143), end to end. A child ran its build under a priority AND a cpu
+/// mask - `nice -n 19 taskset -c 24-31 cargo …` - and was asked about it every time: `taskset` was in
+/// no table, so the whole line read as unclassified, and a key that unwrapped only one layer would
+/// still have named the wrapper. The rung names the build, the grant is taken on the build, and the
+/// next run of the same line comes back unasked.
+#[test]
+fn a_session_grant_covers_a_build_wrapped_in_a_priority_and_a_cpu_mask() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    let call = json!({"command": "nice -n 19 taskset -c 24-31 cargo fmt --all"});
+
+    // The rung the card offers names the build, not the two wrappers in front of it.
+    let req = g.request_for(&bash_at(&call, "s#1"));
+    let session = req
+        .options
+        .iter()
+        .find(|o| o.id == "allow_session")
+        .expect("a build wrapped twice was refused the session rung");
+    assert!(
+        session.label.contains("cargo"),
+        "the rung does not name the build: {:?}",
+        session.label
+    );
+
+    assert!(matches!(
+        g.admit(&bash_at(&call, "s#1")),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        g.grants()
+            .first()
+            .map(|grant| grant.coverage[0].program.clone()),
+        Some("cargo".to_string()),
+        "the grant was keyed on a wrapper, not on the build"
+    );
+
+    // The same wrapped build runs unasked on the strength of that grant. This is the complaint: a
+    // child that ran this line two hundred times a day was asked about it two hundred times.
+    assert!(matches!(
+        g.admit(&bash_at(&call, "s#2")),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "the same wrapped build asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+}
+
 /// R436 tail, the operator's live shape: `cd` + env assignments + `timeout` + `sh <in-project
 /// script>` piped to `tail`, refused for the session rung with a note naming `timeout` AND
 /// `exec`. Two causes, one fix path: `timeout` was the wrapper word in the key (the keys fix),

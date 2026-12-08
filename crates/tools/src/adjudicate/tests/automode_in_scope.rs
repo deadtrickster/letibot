@@ -403,3 +403,43 @@ fn a_destructive_or_outside_command_under_sccache_still_asks() {
         );
     }
 }
+
+/// R438's third report (cc@dead #4143): children run their builds under a priority AND a cpu mask,
+/// `nice -n 19 taskset -c 24-31 cargo test …`, and every run asked - `taskset` was in no table, so
+/// one word made the whole line unread. Which cores a build runs on adds no reach, so the wrapped
+/// build lands exactly where the bare one lands, in every spelling of the two wrappers and of the
+/// chain three deep with a deadline on top.
+#[test]
+fn a_build_wrapped_in_a_priority_and_a_cpu_mask_is_the_sessions() {
+    let bare = automode("cargo test -p letibot-tools --lib")
+        .unwrap_or_else(|why| panic!("the bare build, which is the whole point: {why}"));
+    for command in [
+        "nice -n 19 taskset -c 24-31 cargo test -p letibot-tools --lib",
+        "nice -19 taskset f cargo test -p letibot-tools --lib",
+        "taskset -c 24-31 nice -n 19 cargo test -p letibot-tools --lib",
+        "timeout 900 nice -n 19 taskset --cpu-list 24-31 cargo test -p letibot-tools --lib",
+    ] {
+        let landed = automode(command).unwrap_or_else(|why| panic!("{command}: {why}"));
+        assert_eq!(landed, bare, "{command}");
+    }
+}
+
+/// The exception cc@dead #4143 named, and the half of it this change does NOT close. Layer A reads
+/// `taskset -p` as `kill`'s reach - a process outside the call, no inner program, its own name - so
+/// no grant over a build reaches it and the wrapper pass does not apply. What is still open is the
+/// automode screen: it asks about effects that LAND somewhere, and a signal lands nowhere, so this
+/// line is admitted there, on the same ground `kill 1234` has stood on all along. Refusing
+/// `Intent::ProcessControl` in the screen is not the answer - the same intent carries the shell's own
+/// job control (`wait`, `jobs`, `fg`, `nohup`), which a session's script runs constantly - so the
+/// residual is pinned here, as the pair, until someone decides what the screen should do with a
+/// signal.
+#[test]
+fn a_signal_to_a_process_outside_the_call_is_admitted_by_the_screen_too() {
+    for command in ["taskset -p 0f 1234", "taskset --pid 0x1f 1234", "kill 1234"] {
+        assert!(
+            automode(command).is_ok(),
+            "{command}: this is the residual; if the screen has learned to ask about a signal, \
+             change this test and the comment above it together"
+        );
+    }
+}
