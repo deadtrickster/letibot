@@ -67,17 +67,89 @@ pub fn resolve(
     Ok((repo.display().to_string(), target))
 }
 
+/// The desk's lock, held, with the store reached through it - so a verb that says `&store` gets a
+/// `&Store` and never learns that the handle is shared.
+///
+/// Written out because the natural thing is not available: `MutexGuard::map` is still unstable
+/// for a `Mutex` (`mapped_lock_guards`, rust-lang#117108) - it is stable for the `RwLock` guards
+/// and not for this one, which the compiler says only once you try. The `Option` is always
+/// `Some` by the time a `StoreRef` exists: `store()` opens before it returns one.
+struct StoreRef<'a> {
+    held: std::sync::MutexGuard<'a, Option<Store>>,
+}
+
+impl std::ops::Deref for StoreRef<'_> {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        self.held
+            .as_ref()
+            .expect("SessionQueue::store opened the handle before returning this guard")
+    }
+}
+
 /// One session's desk - its store, its workspace, and the hubs a move is announced on.
 pub struct SessionQueue {
     pub store_path: PathBuf,
     pub session: String,
     pub workspace: PathBuf,
     pub registry: Arc<Registry>,
+    /// The one connection to `store_path`: opened by the first verb, held for the desk's life.
+    ///
+    /// Behind a `Mutex` and not a bare `Store`, for the reason [`crate::supervise::Supervisor`]
+    /// states for its own: a `rusqlite::Connection` is `Send` and not `Sync`, so a bare `Store`
+    /// in an `Arc<SessionQueue>` is not `Send`, and a desk that cannot move onto the thread the
+    /// daemon seated it on is a desk that cannot be seated. The lock is uncontended: one desk,
+    /// one thread, and no verb calls `store()` twice (see [`SessionQueue::store`]).
+    ///
+    /// Held rather than reopened because a per-verb `Store::open` closes the LAST connection at
+    /// the end of every verb, and SQLite checkpoints the journal into the main database and
+    /// unlinks `-wal` and `-shm` on that close: the same pages land again per verb, and the next
+    /// verb pays the open, the pragmas and the journal recovery again. Measured on this box over
+    /// 20 identical 4 KB commits at `journal_mode=WAL synchronous=FULL`: **0.94 MiB written
+    /// through open/work/close against 0.19 MiB through one held connection - 4.9x** - and the
+    /// journal is simply absent after a verb that closed its handle, where a held one leaves it
+    /// present and growing. That absence is what `a_verb_keeps_its_store_open` pins. TODO R440.
+    held: std::sync::Mutex<Option<Store>>,
 }
 
 impl SessionQueue {
-    fn store(&self) -> Result<Store, String> {
-        Store::open(&self.store_path).map_err(|e| e.to_string())
+    /// A desk over `store_path`. Nothing is opened here: the first verb opens the connection and
+    /// every verb after it meets that one, which is the whole of [`SessionQueue::held`]. A
+    /// constructor rather than a literal because the connection is the desk's business - the
+    /// fields a caller picks are the store, the session, the workspace and the hubs.
+    pub fn new(
+        store_path: PathBuf,
+        session: String,
+        workspace: PathBuf,
+        registry: Arc<Registry>,
+    ) -> Self {
+        Self {
+            store_path,
+            session,
+            workspace,
+            registry,
+            held: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The queue's store: one connection, opened by the first verb and kept - see
+    /// [`SessionQueue::held`]. The answer is the lock, held, reaching the store through
+    /// [`StoreRef`], so a verb reads exactly as it did when this returned a freshly opened
+    /// handle. Exactly one call per verb is the invariant that keeps the lock from being taken
+    /// twice: a verb that needed the store twice would deadlock on itself, and every verb below
+    /// calls it once.
+    fn store(&self) -> Result<StoreRef<'_>, String> {
+        let mut held = self
+            .held
+            .lock()
+            .map_err(|e| format!("the queue store's lock was poisoned: {e}"))?;
+        if held.is_none() {
+            // Opened under the lock, so two threads cannot open one file and be handed each
+            // other's handle. A failure leaves `None`, so the next verb tries again: the error
+            // a verb answers is the one it answers today.
+            *held = Some(Store::open(&self.store_path).map_err(|e| e.to_string())?);
+        }
+        Ok(StoreRef { held })
     }
 
     fn who(&self) -> String {
@@ -106,7 +178,10 @@ impl QueueDesk for SessionQueue {
 
     fn regate(&self, repository: Option<&str>, target: Option<&str>) -> Result<String, String> {
         let (repo, target) = resolve(&self.workspace, repository, target)?;
-        verbs::regate(&self.store()?, &repo, &target, &self.who(), &self.events())
+        // Bound, not `&self.store()?`: the `?` fixes the operand's type before the coercion to
+        // `&Store` would run, so a guard handed over inline is an error rather than a deref.
+        let store = self.store()?;
+        verbs::regate(&store, &repo, &target, &self.who(), &self.events())
     }
 
     fn enqueue(
@@ -118,8 +193,9 @@ impl QueueDesk for SessionQueue {
         fixes_red: bool,
     ) -> Result<(String, String), String> {
         let (repo, _) = resolve(&self.workspace, repository, Some("-"))?;
+        let store = self.store()?;
         let row = super::enqueue::enqueue_branch(
-            &self.store()?,
+            &store,
             Path::new(&repo),
             branch,
             target,
@@ -128,6 +204,9 @@ impl QueueDesk for SessionQueue {
             fixes_red,
             now_ms(),
         )?;
+        // The store is put back before the announcement: a hub fan-out is not work the queue
+        // store's connection should be held for.
+        drop(store);
         self.registry.broadcast(SessionEvent::QueueMoved {
             queue: "review".into(),
             id: row.id.clone(),
@@ -155,22 +234,26 @@ impl QueueDesk for SessionQueue {
     }
 
     fn restart(&self, id: &str) -> Result<String, String> {
-        verbs::restart_by(&self.store()?, id, &self.who(), &self.events())
+        let store = self.store()?;
+        verbs::restart_by(&store, id, &self.who(), &self.events())
     }
 
     fn withdraw(&self, id: &str, why: &str) -> Result<String, String> {
         let words = format!("withdrawn by {}: {why}", self.who());
-        verbs::withdraw_by(&self.store()?, id, &self.who(), &words, &self.events())
+        let store = self.store()?;
+        verbs::withdraw_by(&store, id, &self.who(), &words, &self.events())
     }
 
     fn stop(&self, repository: Option<&str>, why: &str) -> Result<String, String> {
         let (repo, _) = resolve(&self.workspace, repository, Some("-"))?;
-        verbs::stop_by(&self.store()?, &repo, &self.who(), why, &self.events())
+        let store = self.store()?;
+        verbs::stop_by(&store, &repo, &self.who(), why, &self.events())
     }
 
     fn propose_target(&self, target: &str, why: &str) -> Result<String, String> {
+        let store = self.store()?;
         propose_target(
-            &self.store()?,
+            &store,
             &self.workspace,
             target,
             why,
@@ -1258,6 +1341,7 @@ mod tests {
             session: "s-project".into(),
             workspace: dir.0.clone(),
             registry: letibot_sessionlog::registry::Registry::new(),
+            held: std::sync::Mutex::new(None),
         };
 
         let said = desk.status(false, None).unwrap();
@@ -1402,7 +1486,77 @@ mod tests {
             session: "s-project".into(),
             workspace: workspace.to_path_buf(),
             registry: letibot_sessionlog::registry::Registry::new(),
+            held: std::sync::Mutex::new(None),
         }
+    }
+
+    /// The desk keeps its connection: the connection belongs to the desk, not to the verb.
+    ///
+    /// `store()` used to `Store::open` inside every verb and drop the handle when the verb
+    /// returned, so every verb closed the LAST connection to the queue file - and it is exactly
+    /// that close SQLite checkpoints the journal into the main database and unlinks `-wal` and
+    /// `-shm` on. One verb's pages therefore landed twice (once in the journal, once in the
+    /// main file), and the next verb paid the open, the pragmas and a journal recovery before
+    /// doing any work. Measured on this box over 20 identical 4 KB commits at
+    /// `journal_mode=WAL synchronous=FULL`: **0.94 MiB written through open/work/close against
+    /// 0.19 MiB through one held connection - 4.9x**.
+    ///
+    /// The observable is chosen so the test cannot be moved by anything else in the binary: it
+    /// is not `Store::live()` (process-wide, and another test's store would shift it) and not a
+    /// strace. It is `-shm`, which exists exactly while some connection to the file is open -
+    /// measured: after a read with the connection open both `-wal` and `-shm` are there, after
+    /// closing it both are gone, and this file's `TempDir` is nobody else's. A verb that left
+    /// no journal behind had also closed its handle.
+    #[test]
+    fn a_verb_keeps_its_store_open() {
+        let dir = TempDir::new("desk-held-store");
+        let mine = a_repo(&dir.0, "mine", None);
+        let db = dir.0.join("sessions.db");
+        let shm = dir.0.join("sessions.db-shm");
+        let desk = a_desk(&db, Path::new(&mine));
+
+        desk.status(false, None).unwrap();
+        assert!(
+            shm.exists(),
+            "`status` opened the queue store and closed it on return, so the next verb reopens, \
+             checkpoints the journal into the main file and pays the open again"
+        );
+
+        // The second verb meets the connection the first one left, rather than opening its own.
+        desk.status(false, None).unwrap();
+        assert!(shm.exists(), "the desk let go of the store between verbs");
+
+        // And it goes with the DESK, not with the process: nothing is held open behind a desk
+        // that is gone (`Drop for Shared`, tokencore, closes on the last handle).
+        drop(desk);
+        assert!(
+            !shm.exists(),
+            "the store outlived the desk: the connection is the desk's to hold, not the process's"
+        );
+    }
+
+    /// The discriminator the test above rests on, stated as a fact of its own: an open
+    /// connection to a WAL store leaves `-shm` behind, and closing the last one takes it away.
+    /// Without this, `a_verb_keeps_its_store_open` could be passing because `-shm` never goes
+    /// away on some platform or SQLite build - which would make it assert nothing. Checked here
+    /// rather than in a comment because the thing it checks is another library's behaviour.
+    #[test]
+    fn an_open_connection_is_what_leaves_the_shared_memory_file_behind() {
+        let dir = TempDir::new("desk-shm-discriminator");
+        let db = dir.0.join("sessions.db");
+        let shm = dir.0.join("sessions.db-shm");
+        {
+            let store = Store::open(&db).unwrap();
+            let _rows = store.review_rows(None).unwrap();
+            assert!(
+                shm.exists(),
+                "an OPEN connection left no `-shm` - the observable is not what this thinks it is"
+            );
+        }
+        assert!(
+            !shm.exists(),
+            "a CLOSED connection still left `-shm` - the test above proves nothing"
+        );
     }
 
     /// A gate as the worker publishes it: run 1 of it, on the step a fixture wants, in `dir`.

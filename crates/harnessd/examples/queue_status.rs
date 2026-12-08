@@ -24,12 +24,14 @@ fn main() {
         eprintln!("usage: queue_status <store.db> <workspace> [name]");
         std::process::exit(2);
     };
-    let desk = SessionQueue {
-        store_path: PathBuf::from(store),
-        session: "s-measure".into(),
-        workspace: PathBuf::from(workspace),
-        registry: Registry::new(),
-    };
+    // Through the constructor: the desk's store connection is a private field of its own now
+    // (`SessionQueue::held`, TODO R440), so the literal no longer names every field.
+    let desk = SessionQueue::new(
+        PathBuf::from(store),
+        "s-measure".into(),
+        PathBuf::from(workspace),
+        Registry::new(),
+    );
     let named = args.get(2).map(String::as_str);
     for (what, all, repo) in [
         ("status", false, None),

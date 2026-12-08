@@ -2688,13 +2688,15 @@ impl Harness {
         // desk is the one seated. Bound to THIS session, so every move is recorded as
         // `agent:<session>`; a daemon with no store gets the tool that says so.
         let queue_desk: Arc<dyn letibot_tools::builtins::queue::QueueDesk> = match cfg.store_at() {
-            Some(at) => Arc::new(crate::mergequeue::desk::SessionQueue {
-                // The queue's tables are the shared file's, and a desk reads nothing else.
-                store_path: at.path("merge_queue"),
-                session: cfg.session_id.clone(),
-                workspace: cfg.workspace.clone(),
-                registry: session_registry.clone(),
-            }),
+            Some(at) => Arc::new(crate::mergequeue::desk::SessionQueue::new(
+                // The queue's tables are the shared file's, and a desk reads nothing else. The
+                // connection is opened by this session's first queue verb and held to its last:
+                // it is the desk's, not the verb's (`desk::SessionQueue::held`, TODO R440).
+                at.path("merge_queue"),
+                cfg.session_id.clone(),
+                cfg.workspace.clone(),
+                session_registry.clone(),
+            )),
             None => Arc::new(letibot_tools::builtins::queue::NoQueue),
         };
         // `queue enqueue`'s `todo`: the row a caller names waits on the queue row the call
