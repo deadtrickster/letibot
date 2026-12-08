@@ -1893,6 +1893,69 @@ impl Harness {
         self.submit_items_then(items, |_| {})
     }
 
+    /// R442: the prompts the operator sent while nothing could hear them, as the rows they become at
+    /// the top of the conversation being prefilled.
+    ///
+    /// A re-ingest's carry is the reprefill: it moves the whole conversation onto a prompt the server
+    /// has to read from the beginning, and it holds this session's worker for its whole length. A
+    /// prompt typed during it used to wait in the queue lane and open a turn of its own after the
+    /// carry - a second prefill, and the operator waiting through an answer to the previous question
+    /// before asking this one. These go in FIRST instead, so the one prefill the carry is paying for
+    /// covers them and generation starts at the end of the last.
+    ///
+    /// Only the `steer` lane rides: `queue` says "as a turn of my own", and a carry has no turn to
+    /// be beside. The row is built the way the submit door builds one - the words first and whole,
+    /// the chips after, because a head retires its `queued` echo by the row's leading lines - and a
+    /// peer's line names its sender, so it is not read as the operator's consent.
+    pub(crate) fn ride_the_carry(
+        &mut self,
+    ) -> Vec<(letibot_sessionlog::hub::QueuedCommand, TranscriptItem)> {
+        let riding = self.hub.take_queued_steers();
+        let mut rows = Vec::with_capacity(riding.len());
+        for cmd in riding {
+            let CommandKind::Prompt {
+                text,
+                attachments,
+                from,
+                ..
+            } = cmd.kind.clone()
+            else {
+                continue;
+            };
+            let (extra, refused) = crate::attachments::parts(&attachments);
+            for said in &refused {
+                self.warn("attachment_refused", said.clone());
+            }
+            let row = match &from {
+                Some(from) => letibot_transcript::Speaker::peer(from.clone()),
+                None => letibot_transcript::Speaker::Operator,
+            };
+            // Spoken, so the trail holds them as it holds any other utterance: a head reading what
+            // was just said must not read a conversation with this prompt missing from it.
+            self.trail.say(
+                if from.is_some() {
+                    Speaker::Agent
+                } else {
+                    Speaker::Operator
+                },
+                &text,
+                Some(Instant::now()),
+            );
+            rows.push((
+                cmd,
+                TranscriptItem::User {
+                    speaker: row,
+                    parts: {
+                        let mut parts = vec![UserPart::Text { text }];
+                        parts.extend(extra);
+                        parts
+                    },
+                },
+            ));
+        }
+        rows
+    }
+
     /// `submit_items`, with `opened` called once the rows are in the transcript AND the store, the point past
     /// which the model reads them whatever the rounds come to. Not called when the turn never got there.
     pub(crate) fn submit_items_then(
@@ -1909,16 +1972,28 @@ impl Harness {
         // two messages to the model and to anyone reading the transcript; the restart's reprefill and
         // the re-ingest's cold prefill were being spent on the same turn-opening bytes.
         let opens_with_restart = items.iter().any(is_restart_notice);
+        // Whether this turn's opening is a reprefill: the re-ingest below carries the conversation
+        // onto a prompt the server reads from the beginning, and a restart turn reprefills the same
+        // bytes. Only these two change where a prompt goes - a prompt sent while a round is GENERATING
+        // still steers or queues exactly as it did.
+        let mut reprefilling = opens_with_restart;
         match self.auto_reseat_before_turn(opens_with_restart) {
             None => {}
             // Not the re-seat: the standing-notes row rides where it always rode.
             Some(super::wall::AutoSeat::Row(row)) => items.insert(0, *row),
             Some(super::wall::AutoSeat::Reseat(text)) => {
+                reprefilling = true;
                 match items.iter_mut().find(|row| is_restart_notice(row)) {
                     Some(row) => append_as_a_paragraph(row, &text),
                     None => items.insert(0, agent_said(&text)),
                 }
             }
+        }
+        // R442: what the operator sent while that was getting ready goes on top of these rows, in the
+        // order they typed it and after the words that opened this turn. Taken here rather than inside
+        // the carry, because the carry does not know that this turn's own prompt comes first.
+        if reprefilling {
+            items.extend(self.ride_the_carry().into_iter().map(|(_, item)| item));
         }
         // What these rows deliver (`intents::Marks`): the words deliver the intents the door
         // named, and what was KEPT while nothing could hear it goes after them, marked as stored.

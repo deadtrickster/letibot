@@ -4586,6 +4586,14 @@ impl<'a> Sessions<'a> {
                 };
                 match out {
                     Ok(r) => {
+                        // R442: a prompt the operator sent while this carry ran is in the carried
+                        // conversation now rather than in the queue lane, and this command runs no
+                        // turn of its own to answer it. The wake rings for that turn: the words are
+                        // already on every head as sent, so the wait reads as the session working on
+                        // them, not as a message stuck behind a re-seat.
+                        if r.riding > 0 {
+                            self.registry.bell().ring_wake(session_id);
+                        }
                         // Composed while the report is whole; said after the head's row.
                         let to_the_model = crate::harness::reseated_for_the_model(summarise, &r);
                         if let Some(hub) = &hub {

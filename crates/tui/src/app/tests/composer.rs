@@ -1765,6 +1765,11 @@ fn a_bang_line_with_no_history_match_leaves_the_text_untouched() {
 /// A prompt queued behind a re-seat says so: the daemon names the carry (`Filling`), so an untaken
 /// prompt says what it waits behind while that runs and goes back to `queued` when it ends, rather
 /// than sitting under a bare `queued` that reads like a daemon that stopped listening.
+///
+/// R442 changed the second half of this scene. A prompt typed WHILE the carry runs is no longer held
+/// in the composer: it leaves at once, rides the carry, and the conversation is prefilled once for
+/// both. The mark is still true to the row - the row lands when the carry lands - but the words are
+/// on their way rather than sitting where they were typed.
 #[test]
 fn a_prompt_queued_behind_a_reseat_says_so() {
     let mut a = app();
@@ -1781,12 +1786,25 @@ fn a_prompt_queued_behind_a_reseat_says_so() {
     assert!(s.contains("queued behind re-seating · pull"), "{s}");
 
     typed(&mut a, "and then push");
-    assert_eq!(a.key(Key::Enter), None, "held while the carry runs");
+    assert!(
+        matches!(a.key(Key::Enter), Some(Action::Prompt(_))),
+        "R442: the line leaves the composer during a re-seat - it rides the carry instead of \
+         waiting for a turn of its own"
+    );
+    assert_eq!(
+        a.input(),
+        "",
+        "nothing is held back for the carry to finish"
+    );
     let s = a.screen(100, 30).join("\n");
     assert!(s.contains("re-seating"), "{s}");
     assert!(
         !s.contains("still being imported"),
         "a re-seat is not an import: {s}"
+    );
+    assert!(
+        s.contains("and then push"),
+        "the line that left is on screen, waiting for the row the carry writes: {s}"
     );
 
     a.apply(ServerFrame::Event(env(2, tick(971))));

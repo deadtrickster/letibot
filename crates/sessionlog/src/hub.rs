@@ -2960,13 +2960,41 @@ impl Hub {
     /// continue this conversation takes them with it: left here they would run on the model that
     /// refused. Not `CommandQueue::taken`, because their rows are never written to this transcript.
     pub fn take_queued_prompts(&self) -> Vec<QueuedCommand> {
+        self.take_queued_prompts_matching(|k| matches!(k, CommandKind::Prompt { .. }))
+    }
+
+    /// R442: the queued prompts on the `steer` lane, in order, leaving the `queue` lane and every
+    /// other kind where they are. These are the operator's own words typed while nothing could hear
+    /// them - a re-ingest's carry, a turn still being got ready - and they belong ON TOP of the
+    /// conversation being prefilled rather than behind it, opening a turn (and a second prefill)
+    /// after. The `queue` lane is not taken: it says "as a turn of my own", and a carry has no turn
+    /// to be beside.
+    pub fn take_queued_steers(&self) -> Vec<QueuedCommand> {
+        self.take_queued_prompts_matching(|k| {
+            matches!(
+                k,
+                CommandKind::Prompt {
+                    delivery: crate::protocol::PromptDelivery::Steer,
+                    ..
+                }
+            )
+        })
+    }
+
+    /// The queued prompts `take` accepts, in order, leaving everything else where it is - the body
+    /// both prompt-taking doors above go through, so they cannot disagree about the lane.
+    pub fn take_queued_prompts_matching(
+        &self,
+        take: impl Fn(&CommandKind) -> bool,
+    ) -> Vec<QueuedCommand> {
         let mut g = self.lock();
         let mut took = Vec::new();
         let mut kept = VecDeque::with_capacity(g.commands.len());
         for c in std::mem::take(&mut g.commands.q) {
-            match c.kind {
-                CommandKind::Prompt { .. } => took.push(c),
-                _ => kept.push_back(c),
+            if take(&c.kind) {
+                took.push(c);
+            } else {
+                kept.push_back(c);
             }
         }
         g.commands.replace(kept);

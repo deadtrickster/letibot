@@ -774,6 +774,15 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // And the third: warm, and nobody could be asked - no head, no answer, or words that chose
     // neither. The prompt is kept (no yes is no) and the question is not put twice.
     ("reseat_cache_unasked", Class::Routine, Action::Nothing),
+    // R442. A re-seat that refused AFTER it had taken the prompts sent during it put them back on
+    // the queue. Routine: nothing is lost, the words are still the operator's to send, and a turn is
+    // coming for them. Said because a prompt that left the composer and is not in the transcript yet
+    // looks like a prompt the daemon dropped.
+    ("reseat_prompts_kept", Class::Routine, Action::Nothing),
+    // The same prompts with nowhere to go back to: this session's log is closed, so the words are
+    // gone and no typing recovers them. Red, because it is the one case in this register where the
+    // operator's message does not survive the failure.
+    ("reseat_prompts_nowhere", Class::Failure, Action::Nothing),
     // A question nobody answered in time, and the model's own default taken: a fact for the
     // operator to review later. Nothing is broken, and the sentence names the choice so it can
     // be undone.
@@ -2012,19 +2021,19 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_121_routine_17_refused_and_130_failures() {
+    fn the_table_is_122_routine_17_refused_and_131_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 268, "the table's size");
-        // 121: housekeeping, a command's own answer, and a hiccup already being handled. The
-        // newest are `endpoint_wait`, `mode_restored` and `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 121, "the limits are routine");
+        assert_eq!(TABLE.len(), 270, "the table's size");
+        // 122: housekeeping, a command's own answer, and a hiccup already being handled. The
+        // newest are `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`,
+        // `mode_restored` and `breaker_reopened`.
+        assert_eq!(count(Class::Routine), 122, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 130, and 121 + 17 + 130 is the 268 above: every row sits in exactly one register.
-        // The two newest failures are the two a turn ends on without an answer: `length_cut_unfinished`
-        // (the door cut the reply and the rest never came) and `empty_reply_kept` (asked twice, empty
-        // twice) - both R431/R432, and both were SILENT before, which is the part that is red.
-        assert_eq!(count(Class::Failure), 130);
+        // 131, and 122 + 17 + 131 is the 270 above: every row sits in exactly one register.
+        // The newest failure is R442's `reseat_prompts_nowhere` - a prompt typed during a re-seat
+        // that failed, on a session whose log is closed, with nowhere to go back to.
+        assert_eq!(count(Class::Failure), 131);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

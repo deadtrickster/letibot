@@ -182,21 +182,23 @@ impl App {
                 }
             }
         }
-        // A line typed while a fill is still running: the daemon answers it against the whole history, since an import
-        // is one worker job, and the head must not show it as though it had been read already.
-        if let Some((what, ..)) = &self.filling {
-            let said = if what.contains("import") {
-                "the conversation is still being imported — your line is held here. It sends \
-                 when the import is done."
-                    .to_string()
-            } else {
-                format!(
-                    "the daemon is busy {what} — your line is held here. Enter sends it when \
-                     that is done."
-                )
-            };
+        // A line typed while a fill is still running. Only an IMPORT holds it: an import is one
+        // worker job and the daemon has no conversation of its own to put the words into yet, so a
+        // head that showed the line as sent would be showing something it has not given the model.
+        //
+        // Every other fill is a carry of a conversation this daemon already holds - R442's
+        // `re-seating:` carry, a compaction's or a prune's fork - and the line goes out at once. It
+        // belongs on top of the conversation being carried, which is the one prompt the cold prefill
+        // will read; held here it waited for a turn of its own after the carry, which cost a second
+        // prefill and left the row drawn `queued` through a re-seat that can run for minutes.
+        if let Some((what, ..)) = &self.filling
+            && what.contains("import")
+        {
             self.set_composer(&text);
-            self.say(&said);
+            self.say(
+                "the conversation is still being imported — your line is held here. It sends \
+                 when the import is done.",
+            );
             return None;
         }
         // A line typed into a head with no daemon must not look sent. Everything else a key does is local, so this is

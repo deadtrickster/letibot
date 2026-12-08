@@ -129,6 +129,7 @@ mod pending_switch;
 mod prefix_on_open;
 mod price_notice;
 mod prompt_lanes;
+mod prompt_rides_reingest;
 mod prune;
 mod questions;
 mod recall;

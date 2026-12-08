@@ -153,6 +153,11 @@ pub struct ReseatReport {
     pub grew_how: Vec<String>,
     /// What the summary turn cost; see [`CompactReport::summary_cost_micros`].
     pub summary_cost_micros: Option<u64>,
+    /// R442: how many prompts the operator sent while this carry ran and were put ON TOP of the
+    /// conversation it carried, rather than left in the queue lane to open a turn (and a second
+    /// prefill) after it. A caller that runs no turn of its own - a `/reseat` - rings for one from
+    /// this number: the words are in the transcript and nobody has answered them yet.
+    pub riding: usize,
 }
 
 /// Each grown tool, named with what changed in it - [`grown_schemas`]'s names, each with
@@ -1230,6 +1235,14 @@ impl Harness {
     /// tool's schema lives in the stable prefix and a schema change needs a fork. It costs a cold prefill of the
     /// whole history, the trade against a summary, and refuses where the carry could not be prefilled.
     pub fn reingest(&mut self) -> Result<ReseatReport, HarnessError> {
+        self.reingest_riding(true)
+    }
+
+    /// `reingest`, with the choice about the operator's prompts made explicit: `ride` puts what they
+    /// sent while this ran on top of the conversation being carried (see [`Harness::ride_the_carry`]).
+    /// A turn that is opening carries with `false`, because it has rows of its own to put FIRST and
+    /// takes the lane itself, after them.
+    pub(crate) fn reingest_riding(&mut self, ride: bool) -> Result<ReseatReport, HarnessError> {
         if self.store.is_none() {
             return Err(HarnessError::Setup(
                 "re-seating forks the conversation onto a new prompt, and a fork needs a \
@@ -1270,6 +1283,18 @@ impl Harness {
             (Some(window), Some(carried)) => verbatim_fit(carried, window, self.cfg.headroom()),
             _ => VerbatimFit::Fits,
         };
+        // R442: taken HERE - once a carry is really going to happen, and before the prompt is recorded -
+        // so that every failure below hands them back. A re-ingest that refused has re-seated nothing, and
+        // a prompt folded into a carry that did not land would be in no transcript at all: the operator's
+        // words would be gone with the failure. The fit is measured against the conversation as it stands,
+        // without them: one prompt more or less does not decide whether a conversation fits, and the turn
+        // that carries it checks its own wall with it in the ledger.
+        let riding = if ride {
+            self.ride_the_carry()
+        } else {
+            Vec::new()
+        };
+        let rode = riding.len();
         if let Some(window) = self.cfg.context_window
             && let Some(carried) = carried
             && fit == VerbatimFit::Over
@@ -1283,6 +1308,7 @@ impl Harness {
                      that decides)"
                 )
             };
+            self.give_the_carry_back(riding);
             return Err(HarnessError::Setup(format!(
                 "carrying this conversation verbatim would put {carried} token(s) in front \
                  of a {window}-token window{note}, which is more than the window holds. \
@@ -1292,7 +1318,13 @@ impl Harness {
             )));
         }
         // The fit is checked: now the prompt is recorded.
-        let (next, next_id) = self.seat_target(next)?;
+        let (next, next_id) = match self.seat_target(next) {
+            Ok(v) => v,
+            Err(e) => {
+                self.give_the_carry_back(riding);
+                return Err(e);
+            }
+        };
         // Unmeasured ratio: carry it, and say that the fit was not checked rather
         // than pretend either way. The first metered turn measures the scale, so
         // this is a window of one turn per daemon and not a standing hole.
@@ -1313,7 +1345,10 @@ impl Harness {
         let after = tool_names(&next.tools_json);
         let grew = grown_schemas(&self.prefix.tools_json, &next.tools_json);
         let grew_how = grown_with_how(&self.prefix.tools_json, &next.tools_json);
-        let items: Vec<TranscriptItem> = self.session.items.clone();
+        let mut items: Vec<TranscriptItem> = self.session.items.clone();
+        // R442: whatever rode goes LAST - after all of the history the carry moves - so it is the next
+        // thing the model reads, which is what putting it on top means.
+        items.extend(riding.iter().map(|(_, item)| item.clone()));
 
         // No summary turn at all - that is the whole point - so the outcome is
         // the empty one, and `fork_to_summary` reads an empty summary as "this
@@ -1351,9 +1386,13 @@ impl Harness {
                 grew: grew.clone(),
                 grew_how: grew_how.clone(),
                 summary_cost_micros: None,
+                riding: rode,
             })
         })();
         self.compacting = false;
+        if out.is_err() {
+            self.give_the_carry_back(riding);
+        }
         let mut out = out?;
         // And the harness now SPEAKS the prompt the fork landed on, as `reseat` does at the same point. Without
         // this a metered turn was still sent the OLD tool schemas after a `/reseat` that reported them rebuilt, and
@@ -1381,6 +1420,46 @@ impl Harness {
             );
         }
         Ok(out)
+    }
+
+    /// R442: a carry that did not land has none of these rows in any transcript, so the prompts go
+    /// back on the lane they came from, in the order they were typed, and the bell rings so the
+    /// session speaks them as soon as it is free - which is what "still pending" has to mean.
+    ///
+    /// Said once, here, and by one code: a prompt that was never swallowed is not news twice, and an
+    /// operator who sent a message during a re-seat that failed needs one sentence saying it is still
+    /// coming, not a silence and not two.
+    fn give_the_carry_back(
+        &self,
+        riding: Vec<(letibot_sessionlog::hub::QueuedCommand, TranscriptItem)>,
+    ) {
+        if riding.is_empty() {
+            return;
+        }
+        let n = riding.len();
+        let commands: Vec<_> = riding.into_iter().map(|(cmd, _)| cmd).collect();
+        if self.hub.adopt_prompts(commands) {
+            self.hub.warn(
+                "reseat_prompts_kept",
+                format!(
+                    "the re-seat did not land, so the {n} prompt(s) sent while it carried are \
+                     still queued and run as soon as this session is free. Nothing of them was \
+                     written, so nothing is said twice."
+                ),
+            );
+            return;
+        }
+        // Nowhere to put them back: this session's log is closed. Said plainly, because the words
+        // are lost and a warning that implied they were kept would be a lie about the one thing the
+        // operator cannot check for themselves.
+        self.hub.warn(
+            "reseat_prompts_nowhere",
+            format!(
+                "the re-seat did not land and this session's log is closed, so the {n} prompt(s) \
+                 sent while it carried have nowhere to go back to. They were not written to any \
+                 transcript."
+            ),
+        );
     }
 
     /// Before a turn of a session no person answers: when the prompt it speaks is stale by the
@@ -1475,7 +1554,10 @@ impl Harness {
             }
         }
         let was = self.prefix.clone();
-        match self.reingest() {
+        // R442: not the riding carry. This turn has rows of its own to put before whatever is in the
+        // lane, and `submit_items_then` takes the lane itself, after them, so the order the operator
+        // typed two prompts in holds.
+        match self.reingest_riding(false) {
             Ok(r) => {
                 let instructions = instructions_of(&was.system) != instructions_of(&next.system);
                 let notes = notes_fingerprint(&was) != notes_fingerprint(&next);
@@ -1758,6 +1840,9 @@ impl Harness {
                 grew: grew.clone(),
                 grew_how: grew_how.clone(),
                 summary_cost_micros,
+                // A summarising re-seat is not a carry the operator's words can ride: it pays a
+                // summary turn, and a prompt sent during it is the next turn's own.
+                riding: 0,
             })
         })();
         self.compacting = false;
