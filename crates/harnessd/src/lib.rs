@@ -19,10 +19,37 @@
 
 /// stderr is the daemon's log. A full disk or a closed reader must not panic the thread that
 /// printed: a dead signal thread leaves a daemon no SIGTERM stops.
+///
+/// This is the WARN class: a line printed with it is a warning or a once-per-life fact, and it
+/// prints at every log level. The lines that repeat - the idle pass's activity, memwatch's
+/// periodic readings - go through [`log_info!`] and [`log_debug!`] instead, so the default
+/// level prints less than it always did. See [`loglevel`] for what each level shows.
 macro_rules! eprintln {
     ($($t:tt)*) => {{
         use std::io::Write as _;
         let _ = writeln!(std::io::stderr(), $($t)*);
+    }};
+}
+
+/// A line at the `info` level: what the daemon DID while nothing was asked - the idle pass's
+/// sweeps, digests and polls. Prints at `info` and `debug`, and not at the default `warn`.
+macro_rules! log_info {
+    ($($t:tt)*) => {{
+        if crate::loglevel::at_least(crate::loglevel::Level::Info) {
+            eprintln!($($t)*);
+        }
+    }};
+}
+
+/// A line at the `debug` level: the periodic readings - memwatch's per-minute line and its
+/// growth, the large-allocation backtraces. Prints at `debug` alone. The gate is one atomic
+/// load, so a call site may check it before the expensive part of the line (a backtrace, a
+/// census walk) rather than formatting it and throwing it away.
+macro_rules! log_debug {
+    ($($t:tt)*) => {{
+        if crate::loglevel::at_least(crate::loglevel::Level::Debug) {
+            eprintln!($($t)*);
+        }
     }};
 }
 
@@ -74,6 +101,9 @@ pub mod leases;
 // The session listing as a person reads it: tree branches, rano's roles, and the marks only a
 // running daemon can answer (`cli.rs`'s `Query::List`).
 pub mod listing;
+/// The daemon's log level: the one filter `/log-level`, `letibot log-level` and the `Slash`
+/// frame all move, per daemon, live. See the module for what each level shows.
+pub mod loglevel;
 // The seat's config layer, re-exported rather than re-implemented: which file a leticode
 // reads is a leticode decision, and it lives in `crates/leticode-config` outside the
 // daemon. This binding keeps every `crate::leticode_config::…` path below compiling.

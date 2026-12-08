@@ -1320,6 +1320,12 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     crate::mergequeue::gate::set_gate_host(cfg.gate_host.clone());
     crate::mergequeue::gate::set_gate_poll(cfg.gate_poll);
 
+    // The standing log level, if a previous `/log-level … --persist` (or `letibot log-level …
+    // --persist`) left one: read here, before the first line this daemon prints, so the file
+    // decides what the start-up banner's neighbours look like. A file that cannot be read is
+    // said by `load_persisted` itself; absent is the default and says nothing.
+    crate::loglevel::load_persisted();
+
     // The box's room coordinator (the room's slice 2). Configured here, after every flag
     // and file has spoken and before anything is loaded or bound
     if cfg.room {

@@ -60,6 +60,13 @@ fn large(size: usize, how: &str) {
         return;
     }
     LARGE.fetch_add(1, Ordering::Relaxed);
+    // The count stands whatever the level says - `heap()` answers with it - but the line and
+    // its backtrace are the `debug` class, and the backtrace is the expensive half: captured
+    // and thrown away at the default level, it is the daemon spending cycles on a log nobody
+    // is reading. One atomic load gates both.
+    if !crate::loglevel::at_least(crate::loglevel::Level::Debug) {
+        return;
+    }
     // `try_with`: during a thread's teardown its locals may be gone, and an allocation then is
     // counted and not logged rather than a panic inside the allocator.
     let _ = LOGGING.try_with(|busy| {
@@ -156,7 +163,11 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
         let (live, peak, large_n) = heap();
         let census = registry.census();
         let threads = thread_names();
-        eprintln!(
+        // The per-minute reading is the `debug` class: every daemon wrote one a minute whatever
+        // it was doing, and on a box with a dozen daemons that is the log - the 20 MB one this
+        // demotion answers was 99.9% these lines. The readings still go to the instruments
+        // (the metrics DB) whatever the level says; the alarms below still print.
+        log_debug!(
             "memwatch: {}",
             summary(rss, live, peak, large_n, threads.values().sum(), &census)
         );
@@ -166,7 +177,7 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
         if let Some(was) = &before {
             let grew = creep(was, &now);
             if !grew.is_empty() {
-                eprintln!("memwatch: grew {grew}");
+                log_debug!("memwatch: grew {grew}");
             }
             creeping =
                 if now.get("rss").copied().unwrap_or(0) > was.get("rss").copied().unwrap_or(0) {

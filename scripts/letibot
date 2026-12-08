@@ -1062,7 +1062,7 @@ VERBS
   session list|show|rename|archive|unarchive|delete   the stored sessions
   store forget-import ID                             clear a dead import's marker
   stats, boundary, notes, browser, rooms, holds, hold, release, gc, where, migrate, fb,
-  attach, doctor
+  attach, doctor, log-level
   `letibot <verb> --help` is that verb's own page; a verb with no page prints this list.
 
 Env overrides: LETIBOT_BIN LETIBOT_SOCKET LETIBOT_WORKSPACE LETIBOT_STORE
@@ -3134,7 +3134,7 @@ SESSIONS_EOF
     ;;
   # The binary's own verbs, which take words after them. Without an arm the first word falls
   # through to a billed one-shot prompt; the verb's parser refuses what it does not know.
-  stats | boundary | fb | holds | gc | hold | release | catalogue)
+  stats | boundary | fb | holds | gc | hold | release | catalogue | log-level)
     [ -x "$BIN/letibot-multi" ] || die "no letibot-multi at $BIN (the metrics, boundary and lifecycle verbs live there)"
     # The store the daemon was handed, folding included, so a hold lands where the daemon reads.
     LETIBOT_STORE="$STORE" exec "$BIN/letibot-multi" "$@"

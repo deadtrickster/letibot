@@ -59,6 +59,7 @@ mod config_ref;
 mod doctor;
 mod gc;
 mod github;
+mod loglevel;
 pub mod migrate;
 mod notes;
 mod roles;
@@ -278,6 +279,7 @@ pub const VERB_WORDS: &[&str] = &[
     "gc",
     "hold",
     "holds",
+    "log-level",
     "migrate",
     "notes",
     "release",
@@ -548,6 +550,10 @@ fn main() -> ExitCode {
                     catalogue::run(&tail())
                 } else if word == "rooms" {
                     rooms::run(&tail())
+                } else if word == "log-level" {
+                    // A running daemon's log level, moved live over its socket: the daemon's own
+                    // `/log-level`, so no restart and no second spelling of what a level is.
+                    loglevel::run(&tail())
                 } else if word == "fb" {
                     stats::run_fb(&tail())
                 } else if word == "migrate" || word == "--migrate" {
@@ -642,6 +648,9 @@ VERBS
                               `refresh` fetches models.dev now and says which models moved
   rooms [VERB]                the box's room coordinator (docs/room.md): bare runs it in the
                               foreground; the same verbs as browser
+  log-level session|room      a running daemon's log level, moved live over its socket: `warn`,
+   [LEVEL] [--persist]         `info`, `debug`; omit LEVEL to read it, `--persist` to keep it
+                              across restarts
   fb --session S [+|-] NOTE   mark a session's last turn from a shell
   migrate SESSION --to HOST   move a session's whole daemon to a host, or back with
                               `--to local` (`letibot --migrate` is the same verb)

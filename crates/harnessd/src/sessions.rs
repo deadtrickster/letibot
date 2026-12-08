@@ -1795,6 +1795,11 @@ impl<'a> Sessions<'a> {
             }
             // The standing choice, and only that: no session changes here.
             Slash::DefaultModel(want) => crate::slash::default_model(want.as_deref(), None),
+            // The daemon's own log level: a fact of the PROCESS, so it moves whether or not a
+            // session is open, and no session is touched by it either way.
+            Slash::LogLevel { filter, persist } => {
+                crate::slash::log_level(filter.as_deref(), persist)
+            }
             Slash::Effort(want) => match self.open.get_mut(session_id) {
                 Some(h) => h.set_effort(want.as_deref()),
                 None => SlashReply {

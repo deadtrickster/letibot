@@ -130,6 +130,7 @@ pub const HOST_VERBS: &[&str] = &[
     "gate",
     "job",
     "listen",
+    "log-level",
     "login",
     "mcp",
     "model",

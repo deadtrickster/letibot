@@ -106,6 +106,7 @@ pub const VERBS: &[&str] = &[
     "gate",
     "job",
     "listen",
+    "log-level",
     "login",
     "mcp",
     "models",
@@ -202,6 +203,14 @@ pub enum Slash {
     },
     /// What a new session starts on, in `providers.toml`. `None` reports it.
     DefaultModel(Option<String>),
+    /// `/log-level [warn|info|debug] [--persist]` - this DAEMON's log level, live: a daemon-wide
+    /// act on the process's own filter ([`crate::loglevel`]), so no session is open for it and
+    /// none changes. `None` reports the level and the standing choice; `--persist` writes the
+    /// level to the file daemons read at start. See [`log_level`].
+    LogLevel {
+        filter: Option<String>,
+        persist: bool,
+    },
     /// `/effort [off|low|medium|high|max]` - this session's effort on the one scale. `None`
     /// reports it.
     Effort(Option<String>),
@@ -494,6 +503,32 @@ impl Slash {
                 },
             },
             Some("listen") => Slash::Listen(words[1..].iter().map(|w| w.to_string()).collect()),
+            // `/log-level [LEVEL] [--persist]`: the level is one word and the persist is one
+            // flag, so the whole line is those two things and nothing else. A second word that
+            // is not the flag is a level that is not a level, and the Help names the words.
+            Some("log-level") | Some("loglevel") => {
+                let persist = words.contains(&"--persist");
+                let rest: Vec<&str> = words[1..]
+                    .iter()
+                    .copied()
+                    .filter(|w| *w != "--persist")
+                    .collect();
+                match rest.as_slice() {
+                    [] => Slash::LogLevel {
+                        filter: None,
+                        persist,
+                    },
+                    [one] => Slash::LogLevel {
+                        filter: Some((*one).to_string()),
+                        persist,
+                    },
+                    many => Slash::Help(format!(
+                        "/log-level [warn|info|debug] [--persist] - `{}` is not a level; the \
+                         levels are `warn` (the default), `info` and `debug`",
+                        many.join(" ")
+                    )),
+                }
+            }
             Some("tools") => Slash::Tools,
             Some("boundary") => Slash::Boundary,
             Some("permissions") | Some("grants") => match (words.get(1).copied(), words.get(2)) {
@@ -1600,6 +1635,97 @@ pub fn default_model(want: Option<&str>, file: Option<&std::path::Path>) -> Slas
             ok: false,
         },
     }
+}
+
+/// `/log-level [LEVEL] [--persist]`: this DAEMON's log level, and nothing else. The level is a
+/// fact of the process ([`crate::loglevel`]), so no session is open for it, none changes, and
+/// the answer names what each level shows rather than a manual. `--persist` writes the level to
+/// the file daemons read at start; without it the change lives until this daemon stops.
+pub fn log_level(filter: Option<&str>, persist: bool) -> SlashReply {
+    use crate::loglevel::Level;
+    let Some(want) = filter else {
+        // The read form: the level now, and the standing choice if there is one.
+        let now = crate::loglevel::current();
+        let standing = match crate::loglevel::read_persisted() {
+            None => "Nothing is persisted: a new daemon on this box starts on `warn`.".to_string(),
+            Some(Ok(level)) => format!(
+                "The standing choice in {} is `{}`, read at start.",
+                crate::loglevel::persist_path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "?".into()),
+                level.word()
+            ),
+            Some(Err(why)) => format!("{why} — a new daemon starts on `warn`."),
+        };
+        return SlashReply {
+            lines: vec![
+                format!(
+                    "this daemon's log level is `{}`. `warn` prints warnings and the once-per-life \
+                     lines; `info` adds the idle pass's activity; `debug` adds memwatch's periodic \
+                     readings and the large-allocation backtraces.",
+                    now.word()
+                ),
+                standing,
+                "`/log-level LEVEL` changes it for this daemon until it stops; `--persist` writes \
+                 the level to the file daemons started after it read."
+                    .into(),
+            ],
+            ok: true,
+        };
+    };
+    let Some(level) = Level::parse(want) else {
+        return SlashReply {
+            lines: vec![format!(
+                "`{want}` is not a level; the levels are `warn` (the default), `info` and `debug`."
+            )],
+            ok: false,
+        };
+    };
+    let old = crate::loglevel::set(level);
+    // The daemon's own log says the move, at the warn class, so a week later the log explains
+    // why it went quiet or loud: the change is the one thing that must not be silent.
+    eprintln!("log-level: {} -> {}", old.word(), level.word());
+    let mut lines = vec![format!(
+        "log level is now `{}` (was `{}`); this daemon prints {} from now on.",
+        level.word(),
+        old.word(),
+        match level {
+            Level::Warn => "warnings and the once-per-life lines".to_string(),
+            Level::Info => "those plus the idle pass's activity".to_string(),
+            Level::Debug => {
+                "those plus memwatch's periodic readings and the large-allocation backtraces"
+                    .to_string()
+            }
+        }
+    )];
+    if persist {
+        match crate::loglevel::persist_path() {
+            None => lines.push(
+                "This box has no config dir, so nothing was persisted; the change lives until \
+                 this daemon stops."
+                    .into(),
+            ),
+            Some(path) => match crate::loglevel::save_to(&path, level) {
+                Ok(()) => lines.push(format!(
+                    "Persisted to {} - daemons started after it read `{}` at start.",
+                    path.display(),
+                    level.word()
+                )),
+                // The change itself took; only the writing of it failed, and that is said.
+                Err(e) => lines.push(format!(
+                    "The level changed, but persisting it failed ({e}); it lives until this \
+                     daemon stops."
+                )),
+            },
+        }
+    } else {
+        lines.push(
+            "This change lives until this daemon stops; `--persist` writes it to the file \
+             daemons started after it read."
+                .into(),
+        );
+    }
+    SlashReply { lines, ok: true }
 }
 
 #[cfg(test)]

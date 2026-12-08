@@ -375,7 +375,7 @@ impl Daemon {
                         let swept = sessions.sweep_abandoned_calls();
                         crate::instruments::worker_pass("sweep", pass, swept);
                         if swept > 0 {
-                            eprintln!("  swept {swept} abandoned tool call(s)");
+                            log_info!("  swept {swept} abandoned tool call(s)");
                         }
                         // And the room's reminders, onto the boards this daemon holds: before the plan check
                         // because that check reads the board and a row for an item this session has just released
@@ -390,13 +390,13 @@ impl Daemon {
                         let asked = sessions.relay_seat_asks();
                         crate::instruments::worker_pass("seat-ask", pass, asked);
                         if asked > 0 {
-                            eprintln!("  seat asks -> {asked} card(s) on the main session");
+                            log_info!("  seat asks -> {asked} card(s) on the main session");
                         }
                         let pass = std::time::Instant::now();
                         let ran = sessions.deliver_due_nags();
                         crate::instruments::worker_pass("todo-check", pass, ran);
                         if ran > 0 {
-                            eprintln!("  todo check -> {ran} session(s)");
+                            log_info!("  todo check -> {ran} session(s)");
                         }
                         // And the room's held lines: a passing note nothing rang for is said as one
                         // digest turn once the quiet window passes, so nothing waits for ever on a
@@ -405,7 +405,7 @@ impl Daemon {
                         let rang = sessions.ring_due_digests();
                         crate::instruments::worker_pass("room-digest", pass, rang);
                         if rang > 0 {
-                            eprintln!("  room digest -> {rang} session(s)");
+                            log_info!("  room digest -> {rang} session(s)");
                         }
                         // And the queue's stuck-row census, on the same idle arm and as a TURN one model call per
                         // interval per project while a row is stuck, because a notice reaches nobody. The clock is
@@ -414,7 +414,7 @@ impl Daemon {
                         let rang = sessions.deliver_due_censuses();
                         crate::instruments::worker_pass("queue-census", pass, rang);
                         if rang > 0 {
-                            eprintln!("  queue census -> {rang} session(s)");
+                            log_info!("  queue census -> {rang} session(s)");
                         }
                         // And a reopened subagent idle past its window goes back to the store
                         // (`Config::child_park_after`), on this pass for the sweep's reason: no
@@ -423,7 +423,7 @@ impl Daemon {
                         let parked = sessions.park_idle_children();
                         crate::instruments::worker_pass("park", pass, parked);
                         if parked > 0 {
-                            eprintln!("  parked {parked} idle subagent(s) in the store");
+                            log_info!("  parked {parked} idle subagent(s) in the store");
                         }
                         // And the rows a stopped turn left in memory, which nothing else drives:
                         // they wait for the next store write, and a restart before it loses them.
@@ -431,7 +431,7 @@ impl Daemon {
                         let owed = sessions.persist_owed();
                         crate::instruments::worker_pass("persist", pass, owed);
                         if owed > 0 {
-                            eprintln!("  stored the rows {owed} session(s) still owed");
+                            log_info!("  stored the rows {owed} session(s) still owed");
                         }
                         // And the plugin tick: the hot-reload poll every two seconds, the panes whose `every_s`
                         // has come round, and the notices a layer owes its session's model. Never inside a turn
@@ -446,7 +446,7 @@ impl Daemon {
                     let asked = sessions.relay_seat_asks();
                     crate::instruments::worker_pass("seat-ask", pass, asked);
                     if asked > 0 {
-                        eprintln!("  seat asks -> {asked} card(s) on the main session");
+                        log_info!("  seat asks -> {asked} card(s) on the main session");
                     }
                     // And the reviews this daemon's sessions host, read from the store: the
                     // durable half of the queue's ring, due on its own clock rather than on this
@@ -465,13 +465,13 @@ impl Daemon {
                         sessions.fill_gatekeeper_board();
                         let relayed = sessions.relay_queue_asks();
                         if relayed > 0 {
-                            eprintln!("  queue asks -> {relayed} card(s) on the main session");
+                            log_info!("  queue asks -> {relayed} card(s) on the main session");
                         }
                         let pass = std::time::Instant::now();
                         let served = sessions.serve_reviews();
                         crate::instruments::worker_pass("review", pass, served);
                         if served > 0 {
-                            eprintln!("  reviews -> {served} gatekeeper(s)");
+                            log_info!("  reviews -> {served} gatekeeper(s)");
                         }
                     }
                     // And the GitHub reviewer seat: a scope somebody attached is polled for
@@ -480,7 +480,7 @@ impl Daemon {
                     if let Some(github) = self.registry().github()
                         && github.poll_due(letibot_metrics::now_ms())
                     {
-                        eprintln!("  github -> a poll pass started");
+                        log_info!("  github -> a poll pass started");
                     }
                     // And the daemon itself goes when nothing has needed it for its window
                     // (`Config::idle_exit_after`), last on the pass so a review or a nag the pass just started
