@@ -153,22 +153,54 @@ fn an_ask_answered_elsewhere_is_retracted_from_every_head() {
         vec![("ask-2".to_string(), "operator".to_string())]
     );
     assert!(set.ids().is_empty());
+    // R439: the answer takes the card off the session's screens by itself - the asker's close is
+    // no longer what brings it down, so a sink that says nothing still leaves no card behind.
     assert!(
-        main.withdraw_relayed_with(
-            "ask-2",
-            SessionEvent::DecisionAnswered {
-                req_id: "ask-2".into(),
-                outcome: DecisionOutcome::Cancelled,
-                by: Decider {
-                    kind: "human".into(),
-                    identity: "operator".into(),
-                },
-                basis: "yes".into(),
-                late: false,
-            },
-        ),
-        "a card answered here, whose sink is gone, is still closed"
+        open_ids(&main).is_empty(),
+        "the settled card is still on the session's screens: {:?}",
+        open_ids(&main)
     );
-    assert!(open_ids(&main).is_empty());
     assert!(!set.withdraw("ask-2", "again"), "nothing left to retract");
+}
+
+/// R439: an ask answered from one head of the main session comes off EVERY head of it, even when
+/// the asker's own sink says nothing that clears the view - the settle withdraws the card itself.
+#[test]
+fn an_answer_on_one_head_takes_the_card_off_every_head_of_the_main_session() {
+    let set = PendingAsks::new();
+    let main = Hub::new(MAIN);
+    set.set_main(&main);
+    let one = main.attach("tui", "operator", deciding(), 0).head_id;
+    let two = main.attach("tui", "operator-2", deciding(), 0).head_id;
+    // An asker that records and accepts but publishes no close of its own.
+    let asker = Arc::new(Asker::default());
+    set.post(card("ask-1"), asker.clone());
+    assert_eq!(open_ids(&main), vec!["ask-1"]);
+
+    let frame = main.submit(
+        &one,
+        "c1",
+        0,
+        CommandKind::Answer {
+            req_id: "ask-1".into(),
+            reply: Reply::Question(QuestionAnswer {
+                option: Some(0),
+                note: None,
+                free: None,
+                abstain: false,
+            }),
+        },
+    );
+    assert!(matches!(frame, ServerFrame::Accepted { .. }), "{frame:?}");
+    assert_eq!(
+        *asker.0.lock().unwrap(),
+        vec![("ask-1".to_string(), "operator".to_string())]
+    );
+    assert!(set.ids().is_empty());
+    assert!(
+        open_ids(&main).is_empty(),
+        "the head that did not answer still shows the settled card: {:?}",
+        open_ids(&main)
+    );
+    let _ = two;
 }

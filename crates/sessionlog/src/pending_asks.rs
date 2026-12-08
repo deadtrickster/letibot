@@ -348,10 +348,37 @@ struct Settling {
 
 impl AnswerSink for Settling {
     fn answer(&self, req_id: &str, identity: &str, reply: &Reply) -> bool {
-        if let Some(set) = self.set.upgrade() {
+        let set = self.set.upgrade();
+        if let Some(set) = &set {
             set.lock().open.remove(&self.req_id);
         }
-        self.inner.answer(req_id, identity, reply)
+        if !self.inner.answer(req_id, identity, reply) {
+            return false;
+        }
+        // R439: the card comes off the head the answer ARRIVED on, whatever the asker's own close
+        // did. The asker's sink carries the hub it was POSTED on, and a main session reopened in
+        // between is answered on a different one: the asker's `DecisionAnswered` then lands on the
+        // old hub while the card still sits in this one's view, and the relay's pass can no longer
+        // take it down - the ask left `open` above, and a pass only withdraws what `open` still
+        // holds. `settle` withdraws from the set's main with a close the view accepts even when the
+        // relay is already gone (`Hub::withdraw_relayed_with`), so the card is off every head of
+        // the session it was shown on; where the asker's close already took it down this is a no-op.
+        if let Some(set) = &set {
+            set.settle(
+                &self.req_id,
+                SessionEvent::DecisionAnswered {
+                    req_id: self.req_id.clone(),
+                    outcome: DecisionOutcome::Cancelled,
+                    by: Decider {
+                        kind: "human".into(),
+                        identity: identity.to_string(),
+                    },
+                    basis: format!("answered from a head: {}", reply.as_str()),
+                    late: false,
+                },
+            );
+        }
+        true
     }
 
     /// An interrupt of the main session's turn is not an answer to another session's ask.

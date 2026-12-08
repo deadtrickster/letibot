@@ -377,3 +377,108 @@ fn the_operators_daemon_shows_the_seats_question_and_the_answer_settles_the_row(
     );
     assert!(open_asks(&store).is_empty());
 }
+
+/// R439's second half: the card is on EVERY head of the main session, and an answer given through
+/// one of them takes it off all of them - the seat's row is settled once and no head keeps a card
+/// whose ask is over.
+#[test]
+fn an_answer_on_one_head_takes_the_seats_card_off_every_head() {
+    let (_dir, at, registry) = world("two-heads");
+    let store = at.open().unwrap();
+    let asks = open_asks(&store);
+    assert_eq!(asks.len(), 1);
+
+    let root = registry.get(MAIN).unwrap();
+    let answered = Answered::default();
+    assert_eq!(
+        relay(&root, &registry, Some(at.clone()), &asks, &answered),
+        1
+    );
+    let caps = Caps {
+        can_decide: true,
+        ..Caps::default()
+    };
+    let one = root.attach("tui", "operator", caps.clone(), 0);
+    let two = root.attach("tui", "other", caps, 0);
+    // Both heads show the card: the view is the session's, and both heads read it.
+    assert!(
+        root.snapshot()
+            .open_decisions
+            .iter()
+            .any(|c| c.req_id == asks[0].req_id()),
+        "the card is on the session for both heads"
+    );
+
+    // The operator answers from the first head.
+    answer(&root, &one.head_id, &asks[0].req_id(), 0);
+
+    // The row is settled...
+    let store = at.open().unwrap();
+    assert!(open_asks(&store).is_empty(), "the row carries the answer");
+    // ...and the card is off the session - for every head, not just the one that answered.
+    assert!(
+        root.snapshot().open_decisions.is_empty(),
+        "a settled seat card is still on the session's screens: {:?}",
+        root.snapshot().open_decisions
+    );
+    assert!(
+        !root.relayed_ids().iter().any(|id| id.starts_with(PREFIX)),
+        "and no relay of it is left to be answered twice: {:?}",
+        root.relayed_ids()
+    );
+    let _ = two;
+}
+
+/// R439's real shape: the main session was REOPENED while the card was up. The reopened session's
+/// hub is handed the card again - the set delivers every open ask to its main - but the relay's
+/// sink still carries the OLD hub, so the asker's own close lands there while the reopened
+/// session's heads keep the card, and the relay's pass can no longer take it down: the ask left
+/// the set's open list when the answer did, and a pass only withdraws what that list still holds.
+/// The settle must take the card off the session the answer ARRIVED on.
+#[test]
+fn an_answer_on_a_reopened_main_takes_the_seats_card_off_every_head() {
+    let (_dir, at, registry) = world("reopened");
+    let store = at.open().unwrap();
+    let asks = open_asks(&store);
+    assert_eq!(asks.len(), 1);
+    let old = registry.get(MAIN).unwrap();
+    let answered = Answered::default();
+    assert_eq!(
+        relay(&old, &registry, Some(at.clone()), &asks, &answered),
+        1
+    );
+
+    // The main session reopened: a new hub for the same session, and the set hands it the card.
+    let reopened = Hub::new(MAIN);
+    registry.pending_asks().set_main(&reopened);
+    let caps = Caps {
+        can_decide: true,
+        ..Caps::default()
+    };
+    let one = reopened.attach("tui", "operator", caps.clone(), 0);
+    let two = reopened.attach("tui", "other", caps, 0);
+    assert!(
+        reopened
+            .snapshot()
+            .open_decisions
+            .iter()
+            .any(|c| c.req_id == asks[0].req_id()),
+        "the reopened session shows the card again: {:?}",
+        reopened.snapshot().open_decisions
+    );
+
+    // The operator answers from the reopened session.
+    answer(&reopened, &one.head_id, &asks[0].req_id(), 0);
+
+    // The row is settled...
+    let store = at.open().unwrap();
+    assert!(open_asks(&store).is_empty(), "the row carries the answer");
+    // ...and the card is off the reopened session - for every head on it, not just the answering
+    // one, and not only on the old hub the sink still carries.
+    assert!(
+        reopened.snapshot().open_decisions.is_empty(),
+        "the reopened session's heads still show the settled card: {:?}",
+        reopened.snapshot().open_decisions
+    );
+    let _ = (old, two);
+}
