@@ -316,6 +316,37 @@ fn wait_compaction(
     }
 }
 
+/// Wait for the daemon to confirm the level move - the `/log-level` warning whose detail echoes the
+/// line - so the readings below are taken at the level the switch set, not before it took effect.
+/// The confirmation is the warning every head attached to the session sees, the same frame a head
+/// draws; everything else on the stream is passed over.
+fn wait_log_level(frames: &Receiver<ServerFrame>, scratch: &Scratch) {
+    let end = Instant::now() + Duration::from_secs(30);
+    let echo = "/log-level debug";
+    loop {
+        assert!(
+            Instant::now() < end,
+            "the daemon never confirmed the log-level switch; its last words:\n{}",
+            log_tail(scratch)
+        );
+        match frames.recv_timeout(Duration::from_millis(100)) {
+            Ok(ServerFrame::Event(env)) => {
+                if let SessionEvent::Warning { code, detail, .. } = &env.event
+                    && code.starts_with("slash")
+                    && detail.starts_with(echo)
+                {
+                    return;
+                }
+            }
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                panic!("the head's socket while waiting for the log-level switch")
+            }
+        }
+    }
+}
+
 /// This head's frames, on a thread of their own: the daemon writes them on the same connection it
 /// reads this head's commands from, so somebody has to be reading whatever the test is waiting for.
 fn pump_frames(
@@ -472,6 +503,13 @@ fn drive(tag: &str, turns: usize, prompt_bytes: usize, window: Option<u64>, cap:
     .expect("attach");
     let (train, frames) = std::sync::mpsc::channel();
     std::thread::spawn(move || pump_frames(reader, train));
+
+    // The daemon's memwatch reading - the census these rows are parsed from - is a `debug` class
+    // line, and this daemon starts at the `warn` default. Move it to `debug` over the switch the
+    // level feature adds, and wait for its word, so every reading below carries the census.
+    head.slash(0, "log-level debug")
+        .expect("the log-level switch reaches the daemon");
+    wait_log_level(&frames, &scratch);
 
     let mut rows: Vec<Row> = Vec::new();
     for turn in 0..turns {
