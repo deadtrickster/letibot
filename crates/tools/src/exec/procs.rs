@@ -225,12 +225,22 @@ pub fn remote_client(cmdline: &str) -> bool {
 /// as a substring - minus this process, its ancestors, pid 1 and `exclude`.
 /// Case-sensitive: a pattern is a name, and `Sleep` is not `sleep`.
 pub fn find(pattern: &str, exclude: &[u32]) -> Vec<ProcInfo> {
+    matching(&all(exclude), pattern)
+}
+
+/// The rows of `all` whose command line or program name carries `pattern` - the substring
+/// [`find`] answers with, over a table read somewhere else (a placed machine's, R452).
+pub fn matching(all: &[ProcInfo], pattern: &str) -> Vec<ProcInfo> {
     let pattern = pattern.trim();
     if pattern.is_empty() {
         return Vec::new();
     }
-    let mut out = all(exclude);
-    out.retain(|p| p.cmdline.contains(pattern) || p.comm.contains(pattern));
+    let mut out: Vec<ProcInfo> = all
+        .iter()
+        .filter(|p| p.cmdline.contains(pattern) || p.comm.contains(pattern))
+        .cloned()
+        .collect();
+    out.sort_by_key(|p| p.pid);
     out
 }
 
@@ -464,7 +474,7 @@ impl Signal {
         }
     }
 
-    fn number(&self) -> i32 {
+    pub(crate) fn number(&self) -> i32 {
         match self {
             Signal::Term => 15,
             Signal::Kill => 9,

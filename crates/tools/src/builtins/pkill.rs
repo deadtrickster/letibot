@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::exec::placed;
 use crate::exec::procs::{self, KillRefused, Signal};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
@@ -28,7 +29,9 @@ impl Tool for Pkill {
              checks each pid still matches the pattern and is not protected, sends \
              the signal, waits two seconds and reports which are gone. The pattern \
              can never match this tool's own process: it is not a shell, and the \
-             process evaluating your call is removed before matching.",
+             process evaluating your call is removed before matching. On a placed \
+             session the pattern matches the machine the session's tools run on, and \
+             the signals go there.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -56,60 +59,79 @@ impl Tool for Pkill {
                 "an empty pattern matches everything; refused.",
             );
         }
-        // The pids this tool can signal are THIS daemon's, and the pattern came from the
-        // session's own machine: on a placement, matching locally would signal processes of
-        // the daemon's box that happen to carry the placed host's process name (R447).
-        if let Some(host) = ctx.backend.host_label() {
-            return Invocation::failed(
-                format!(
-                    "pkill signals the daemon's own machine, and this session's tools run on \
-                     {host}"
-                ),
-                format!(
-                    "the processes matching a pattern here would be of the daemon's box, not of \
-                     {host}, and a signal to them is a signal to the wrong machine. Use `bash` \
-                     with `pkill <pattern>` on {host} itself. Nothing was signalled."
-                ),
-            );
-        }
-        let host = ctx.backend.processes();
-        let protected: Vec<(u32, String)> = host
-            .map(|h| h.protected().into_iter().map(|p| (p.pid, p.why)).collect())
-            .unwrap_or_default();
-        let jobs: Vec<(u32, String)> = host
-            .map(|h| {
-                // The leader and every process in the job's scope: a job's children are the
-                // session's own too.
-                h.jobs()
-                    .into_iter()
-                    .filter(|j| j.state.is_running())
-                    .flat_map(|j| {
-                        let mut v = vec![(j.pid, j.id.0.clone())];
-                        v.extend(
-                            h.job_pids(&j.id)
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|p| (p, j.id.0.clone())),
-                        );
-                        v
+        // This tool answers for the machine the session's tools run on (R452): the local box's
+        // `/proc` is the fast path, and a placement's table is read through the placement's own
+        // backend - the same door `bash` goes through - so the pattern matches the placed
+        // machine's processes and the signals go there. R447 refused a placed session's `pkill`
+        // outright, because matching locally would signal processes of the daemon's box that
+        // happen to carry the placed host's process name; a host the backend cannot reach still
+        // refuses by naming it.
+        let placed = ctx.backend.host_label();
+        // A placed session's rows are the placed machine's, so this daemon's protected set and
+        // this session's job pids - which name processes of the daemon's box - mark nothing
+        // there: a mark against a remote row would be a claim about the wrong machine.
+        let (protected, jobs) = match &placed {
+            None => {
+                let host = ctx.backend.processes();
+                (
+                    host.map(|h| h.protected().into_iter().map(|p| (p.pid, p.why)).collect())
+                        .unwrap_or_default(),
+                    host.map(|h| {
+                        // The leader and every process in the job's scope: a job's children are
+                        // the session's own too.
+                        h.jobs()
+                            .into_iter()
+                            .filter(|j| j.state.is_running())
+                            .flat_map(|j| {
+                                let mut v = vec![(j.pid, j.id.0.clone())];
+                                v.extend(
+                                    h.job_pids(&j.id)
+                                        .unwrap_or_default()
+                                        .into_iter()
+                                        .map(|p| (p, j.id.0.clone())),
+                                );
+                                v
+                            })
+                            .collect()
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let found = procs::find(pattern, &[]);
+                    .unwrap_or_default(),
+                )
+            }
+            Some(_) => (Vec::new(), Vec::new()),
+        };
+        let found = match &placed {
+            None => procs::find(pattern, &[]),
+            Some(host) => match placed::table(ctx.backend) {
+                Ok(all) => procs::matching(&all, pattern),
+                Err(why) => {
+                    return Invocation::failed(
+                        format!("pkill could not read the process table of {host}"),
+                        format!(
+                            "could not read the process table of {host}: {why}. Nothing was signalled."
+                        ),
+                    );
+                }
+            },
+        };
         let action = args
             .get("action")
             .and_then(|v| v.as_str())
             .unwrap_or("list");
         match action {
-            "list" => Invocation::ok(listing(pattern, &found, &protected, &jobs)),
+            "list" => Invocation::ok(listing(
+                pattern,
+                &found,
+                &protected,
+                &jobs,
+                placed.as_deref(),
+            )),
             "kill" => {
                 let Some(pids) = args.get("pids").and_then(|v| v.as_array()) else {
                     return Invocation::failed(
                         "kill needs `pids`",
                         format!(
                             "name the pids from the listing. Nothing was signalled.\n\n{}",
-                            listing(pattern, &found, &protected, &jobs)
+                            listing(pattern, &found, &protected, &jobs, placed.as_deref())
                         ),
                     );
                 };
@@ -125,6 +147,12 @@ impl Tool for Pkill {
                         }
                     },
                 };
+                // The placed machine's kill path (R452): the same report, but the pids are the
+                // placed machine's - re-checked there before any signal, signalled with the
+                // machine's own `kill`, and re-listed there after the grace.
+                if let Some(host) = &placed {
+                    return placed_kill(ctx, host, pattern, &found, pids, signal);
+                }
                 let mut report = format!("signal {} for pattern `{pattern}`:\n", signal.as_str());
                 let mut sent: Vec<procs::ProcInfo> = Vec::new();
                 for v in pids {
@@ -207,17 +235,25 @@ fn listing(
     found: &[procs::ProcInfo],
     protected: &[(u32, String)],
     jobs: &[(u32, String)],
+    placed: Option<&str>,
 ) -> String {
     if found.is_empty() {
-        return format!(
-            "no process of this user matches `{pattern}` — not counting this daemon, its \
-             ancestors and pid 1, which are never listed. Another user's processes are not \
-             listed either."
-        );
+        return match placed {
+            None => format!(
+                "no process of this user matches `{pattern}` — not counting this daemon, its \
+                 ancestors and pid 1, which are never listed. Another user's processes are not \
+                 listed either."
+            ),
+            Some(host) => format!(
+                "no process of this user on {host} matches `{pattern}` — pid 1, zombies and \
+                 another user's processes are not listed there."
+            ),
+        };
     }
     let mut s = format!(
-        "{} process(es) match `{pattern}` (pid, age, command line):\n",
-        found.len()
+        "{} process(es) match `{pattern}`{} (pid, age, command line):\n",
+        found.len(),
+        placed.map(|h| format!(" on {h}")).unwrap_or_default()
     );
     for p in found {
         s.push_str(&p.line());
@@ -230,6 +266,128 @@ fn listing(
     }
     s.push_str("To kill: `pkill` again with `action: \"kill\"` and `pids: [...]` from above.");
     s
+}
+
+/// The placed machine's kill path (R452): the same report as the local loop above, but every
+/// step is a step on that machine - the pids are re-checked there with one `ps -p` before any
+/// signal, the signal goes with the machine's own `kill`, and what is still running after the
+/// grace is re-listed there. A machine that cannot be reached mid-kill says so per pid: a
+/// signal that may have been sent is not "already gone", and a re-check that failed sends
+/// nothing at all rather than signalling blind.
+fn placed_kill(
+    ctx: &InvokeCtx<'_>,
+    host: &str,
+    pattern: &str,
+    found: &[procs::ProcInfo],
+    pids: &[Value],
+    signal: Signal,
+) -> Invocation {
+    let mut report = format!(
+        "signal {} for pattern `{pattern}` on {host}:\n",
+        signal.as_str()
+    );
+    let mut candidates: Vec<procs::ProcInfo> = Vec::new();
+    for v in pids {
+        let Some(pid) = v.as_u64().and_then(|p| u32::try_from(p).ok()) else {
+            report.push_str(&format!("  {v}: not a pid\n"));
+            continue;
+        };
+        let Some(p) = found.iter().find(|p| p.pid == pid) else {
+            report.push_str(&format!(
+                "  {pid}: REFUSED — not among the processes matching `{pattern}` now \
+                 (gone, reused, or never in the listing)\n"
+            ));
+            continue;
+        };
+        if pid <= 1 {
+            report.push_str(&format!(
+                "  {pid}: REFUSED — pid 1 of that machine is not this session's to signal\n"
+            ));
+            continue;
+        }
+        candidates.push(p.clone());
+    }
+    if candidates.is_empty() {
+        report.push_str("no signal was sent.\n");
+        return Invocation::ok(report);
+    }
+    // One re-check over every candidate, where the local loop's `kill_exact` re-checks each pid
+    // against its start time just before signalling.
+    let handles: Vec<(u32, u64)> = candidates.iter().map(|p| (p.pid, p.start)).collect();
+    let alive = match placed::alive_many(ctx.backend, &handles) {
+        Ok(alive) => alive,
+        Err(why) => {
+            report.push_str(&format!(
+                "  the re-check of {host}'s table failed, so no signal was sent: {why}\n"
+            ));
+            return Invocation::ok(report);
+        }
+    };
+    let mut sent: Vec<procs::ProcInfo> = Vec::new();
+    for (p, is_alive) in candidates.iter().zip(alive) {
+        if !is_alive {
+            report.push_str(&format!("  {}: already gone\n", p.pid));
+            continue;
+        }
+        match placed::kill(ctx.backend, p.pid, signal) {
+            Ok(()) => {
+                report.push_str(&format!(
+                    "  {}: {} sent ({})\n",
+                    p.pid,
+                    signal.as_str(),
+                    p.cmdline
+                ));
+                sent.push(p.clone());
+            }
+            Err(KillRefused::Gone) => report.push_str(&format!("  {}: already gone\n", p.pid)),
+            Err(KillRefused::Self_) => report.push_str(&format!(
+                "  {}: REFUSED — pid 1 of that machine is not this session's to signal\n",
+                p.pid
+            )),
+            Err(KillRefused::Os(e)) => report.push_str(&format!("  {}: not sent — {e}\n", p.pid)),
+        }
+    }
+    if !sent.is_empty() && signal != Signal::Kill {
+        std::thread::sleep(GRACE);
+        let handles: Vec<(u32, u64)> = sent.iter().map(|p| (p.pid, p.start)).collect();
+        match placed::alive_many(ctx.backend, &handles) {
+            Ok(alive) => {
+                let still: Vec<&procs::ProcInfo> = sent
+                    .iter()
+                    .zip(alive)
+                    .filter(|(_, a)| *a)
+                    .map(|(p, _)| p)
+                    .collect();
+                if still.is_empty() {
+                    report.push_str(&format!(
+                        "all {} gone within {:.0}s.\n",
+                        sent.len(),
+                        GRACE.as_secs_f32()
+                    ));
+                } else {
+                    report.push_str(&format!(
+                        "still running after {:.0}s: {}. That is a reading, not a failure; \
+                         `signal: \"kill\"` on those pids if it is not shutting down.\n",
+                        GRACE.as_secs_f32(),
+                        still
+                            .iter()
+                            .map(|p| p.pid.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+            }
+            Err(why) => {
+                report.push_str(&format!(
+                    "could not re-read {host}'s table after the grace: {why}. What is still \
+                     running is not known.\n"
+                ));
+            }
+        }
+    } else if !sent.is_empty() {
+        report.push_str(&format!("{} signalled with KILL.\n", sent.len()));
+    }
+    Invocation::ok(report)
 }
 
 #[cfg(test)]
@@ -275,7 +433,7 @@ mod tests {
             "the model server this session talks to, on 127.0.0.1:8080".to_string(),
         )];
         let jobs = vec![(12, "job-7".to_string())];
-        let l = listing("s", &found, &protected, &jobs);
+        let l = listing("s", &found, &protected, &jobs, None);
         assert!(l.contains("3 process(es) match `s`"), "{l}");
         assert!(
             l.contains("PROTECTED — the model server this session talks to"),
@@ -395,5 +553,66 @@ mod tests {
             !payload.contains("7.4471") || !payload.contains("1 process(es) match"),
             "the local process listing was reached: {payload}"
         );
+    }
+
+    /// R452: a placed session's `pkill` signals the placed machine's pid - the machine's own
+    /// `kill` receives it - and the local child with the same marker survives: the signal went
+    /// to the machine, not to the daemon's box.
+    #[test]
+    fn a_placed_session_pkill_signals_the_machines_pid_and_no_local_one() {
+        let mut child = Command::new("sleep")
+            .arg("7.4471")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        struct Admit;
+        impl crate::runtime::Gate for Admit {
+            fn admit(&mut self, _: &crate::runtime::GateCall<'_>) -> crate::runtime::GateDecision {
+                crate::runtime::GateDecision::Admit
+            }
+        }
+        let mut reg = Registry::new();
+        reg.register(Box::new(Pkill)).unwrap();
+        let machine = std::sync::Arc::new(crate::testing::PlacedMachine::new(
+            &["dead 4001 1 S 500 0.0 1000 sleep 7.4471"],
+            &[4001],
+        ));
+        let mut rt = ToolRuntime::new(
+            reg,
+            Box::new(crate::testing::PlacedRemote {
+                host: "lab1x3".into(),
+                machine: machine.clone(),
+                processes: None,
+            }),
+        )
+        .with_gate(Box::new(Admit));
+        let payload = run(
+            &mut rt,
+            r#"{"pattern": "sleep 7.4471", "action": "kill", "pids": [4001]}"#,
+        );
+        assert!(
+            payload.contains("4001: TERM sent"),
+            "the machine's pid was not signalled: {payload}"
+        );
+        assert!(
+            payload.contains("all 1 gone within 2s"),
+            "the placed re-check did not report the process gone: {payload}"
+        );
+        assert_eq!(
+            *machine.kills.lock().expect("kills"),
+            vec![(4001u32, 15)],
+            "the signal went to the machine's pid with TERM, and to nothing else"
+        );
+        // The local child with the same marker is still running: the signal went to the
+        // machine. Checked BEFORE the child is reaped, or it proves nothing.
+        assert!(
+            child.try_wait().ok().flatten().is_none(),
+            "the local process with the same marker was signalled instead of the machine's"
+        );
+        child.kill().ok();
+        child.wait().ok();
     }
 }

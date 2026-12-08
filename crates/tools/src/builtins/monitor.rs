@@ -10,6 +10,7 @@ use crate::exec::monitor::{
     CommandCondition, CustomWatch, DEFAULT_TTL, Fired, MAX_TTL, MonitorError, PortState,
     TimerCondition, Watch,
 };
+use crate::exec::placed;
 use crate::exec::{JobId, ProcessHost, ScopeId, ScopeKind};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
@@ -29,23 +30,31 @@ fn no_process_host(ctx: &InvokeCtx<'_>) -> Invocation {
     )
 }
 
-/// A `pid` or `process` watch resolves against THIS daemon's `/proc`, so on a placement it
-/// would watch the daemon's box while the session works elsewhere (R447). `None` when the
-/// backend is this machine's, which is the ordinary case.
-fn placed_refusal(host: Option<String>, kind: &str) -> Option<Invocation> {
-    let host = host?;
-    Some(Invocation::failed(
+/// A `pid` or `process` watch resolves against the machine the session's tools run on (R452):
+/// this box's `/proc` on the local fast path, and the placed machine's through its backend on a
+/// placement. The refusal R447 owed for a host the backend cannot reach - naming the host, and
+/// "Nothing was declared" - is what an `Err` from [`placed`] still turns into, per arm.
+fn unreachable(host: &str, why: String, kind: &str) -> Invocation {
+    Invocation::failed(
+        format!("monitor could not read the process table of {host}"),
         format!(
-            "a `{kind}` monitor would watch the daemon's own machine, and this session's \
-             tools run on {host}"
+            "could not read the process table of {host}: {why}. Nothing was declared for the `{kind}` watch."
         ),
+    )
+}
+
+/// The placement has no process host to poll the machine with: a watch declared over pids that
+/// nothing could ever re-read would never fire and never end but by TTL, and the refusal says
+/// so rather than declaring it.
+fn unpollable(host: &str, kind: &str) -> Invocation {
+    Invocation::failed(
+        format!("a `{kind}` monitor cannot be routed to {host}"),
         format!(
-            "the process it resolved would be one of the daemon's box, not of {host}. The \
-             `{kind}` condition cannot be routed to another machine from here: watch this \
-             session's own work with `job`, or end the process with `bash` on {host}. Nothing \
-             was declared."
+            "this session's backend placed the session on {host} but has no process host to \
+             poll that machine with, so there is nothing that could watch a process leave. \
+             Nothing was declared."
         ),
-    ))
+    )
 }
 
 impl Tool for Monitor {
@@ -70,7 +79,7 @@ impl Tool for Monitor {
              review). Optionally `owner` to say which scope reaps it (`turn`, \
              `session` — the default — or a named scope that already exists), \
              `ttl_ms`, which is capped, and `repeat`; `action: \"renew\"` extends it \
-             and `action: \"retire\"` ends it. Or `plugin` — a condition a layer answers \
+             and `action: \"retire\"` ends it. On a placed session `pid` and `process` watch that machine's processes, resolved and polled there. Or `plugin` — a condition a layer answers \
              (`{\"plugin\": \"coderabbit\", \"args\": {\"pr\": \"o/r#24\"}}`), whose look, \
              interval and firing are the layer's. `job_list` shows every monitor, who \
              declared it, how long it has left, and for the ones that ended, which of \
@@ -86,8 +95,8 @@ impl Tool for Monitor {
                     "port": {"type": "integer", "description": "Watch this TCP port on the loopback interface. There is no host argument; it is always this machine."},
                     "port_state": {"type": "string", "description": "`listening` (the default) fires when something starts listening; `closed` fires when nothing is."},
                     "timer_ms": {"type": "integer", "description": "Watch a timer: fire after this many milliseconds. With repeat, it fires every interval."},
-                    "pid": {"type": "integer", "description": "Watch one process leave, by pid. Resolved to (pid, start time) now; this daemon and its ancestors are refused."},
-                    "process": {"type": "string", "description": "Watch every process of this user whose command line contains this string leave. Found once, now, never including this daemon or its ancestors; then watched by handle. Fires when all are gone."},
+                    "pid": {"type": "integer", "description": "Watch one process leave, by pid. Resolved to (pid, start time) now; this daemon and its ancestors are refused. On a placed session the pid is that machine's, resolved and polled there."},
+                    "process": {"type": "string", "description": "Watch every process of this user whose command line contains this string leave. Found once, now, never including this daemon or its ancestors; then watched by handle. Fires when all are gone. On a placed session the string matches that machine's processes, and the watch polls that machine."},
                     "command": {"type": "string", "description": "Watch a command: fire when it exits (any exit code). A health check, not a shell you run work in. It runs with THIS session's PATH and environment, so a bare `ssh` is the binary your `bash` would run. A command that could not run at all - one that will not start, or a shell's 126/127 with nothing on stdout - ends the watch saying so; it is never reported as the condition firing."},
                     "github": {"type": "object", "description": "Watch a GitHub pull request or issue through the operator's `gh`: {\"url\": \"https://github.com/OWNER/REPO/pull/N\", \"until\": \"closed\"|\"merged\"|\"checks\"|\"review\"|\"comment\"|\"coderabbit\"} (or `repo` with `pr`/`issue` instead of `url`); `until` may be a list — ONE watch per pull request, one look, for all of them: a second watch on the same one is refused — optionally `every_s` (how often it looks, default 90, at least 30). A review, comment or CodeRabbit pass counts only after the watch is armed; a state already true (merged, checks done) fires at once. Lives a day by default, up to a week; with `repeat` it fires again for the next one (the next push's checks, the next review).", "properties": {"url": {"type": "string"}, "repo": {"type": "string"}, "pr": {"type": "integer"}, "issue": {"type": "integer"}, "until": {"anyOf": [{"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}, {"type": "array", "items": {"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}}]}, "every_s": {"type": "integer"}}},
                     "plugin": {"type": "string", "description": "Watch a condition a plugin layer answers: the name after `condition_` in its export (a layer exporting `condition_coderabbit` is armed with `\"plugin\": \"coderabbit\"`). `args` is handed to its hook, and the layer decides what to look at, how often, and what a firing is — see the `plugin_hooks` tool for the contract."},
@@ -267,33 +276,63 @@ impl Tool for Monitor {
                 std::time::Duration::from_millis(ms),
             )))
         } else if let Some(pid) = args.get("pid").and_then(|v| v.as_u64()) {
-            if let Some(inv) = placed_refusal(ctx.backend.host_label(), "pid") {
-                return inv;
-            }
             let pid = u32::try_from(pid).unwrap_or(u32::MAX);
-            if crate::exec::procs::self_and_ancestors().contains(&pid) {
-                return Invocation::failed(
-                    format!("pid {pid} is this daemon or an ancestor of it"),
-                    "watching the process that evaluates your calls for its own exit is \
-                     not a condition; nothing was declared.",
-                );
+            // R452: the watch is over a process of the machine the session's tools run on.
+            // On a placement the pid is resolved through that machine's backend and polled
+            // through its process host; the local fast path is unchanged. The daemon's
+            // self-and-ancestors check is the local path's: the process that evaluates your
+            // calls is on THIS box, and a watch over a remote pid cannot watch it - a remote
+            // pid is a number on that machine, and only that machine's table says what it is.
+            if let Some(h) = ctx.backend.host_label() {
+                let Some(poller) = ctx.backend.processes_arc() else {
+                    return unpollable(&h, "pid");
+                };
+                let p = match placed::read(ctx.backend, pid) {
+                    Ok(Some(p)) if p.state != 'Z' => p,
+                    Ok(Some(_)) => {
+                        return Invocation::failed(
+                            format!("pid {pid} on {h} is a zombie"),
+                            "it has exited and its parent has not reaped it, so it is not \
+                             running and there is nothing to watch leave. Nothing was declared.",
+                        );
+                    }
+                    Ok(None) => {
+                        return Invocation::failed(
+                            format!("no process {pid} on {h}"),
+                            "it is not running (or not yours to read) on that machine, so \
+                             there is nothing to watch leave. Nothing was declared.",
+                        );
+                    }
+                    Err(why) => return unreachable(&h, why, "pid"),
+                };
+                let what = format!("pid {pid} on {h} ({})", p.cmdline);
+                Watch::Custom(CustomWatch(placed::PlacedProcessCondition::over(
+                    poller,
+                    vec![(pid, p.start)],
+                    what,
+                )))
+            } else {
+                if crate::exec::procs::self_and_ancestors().contains(&pid) {
+                    return Invocation::failed(
+                        format!("pid {pid} is this daemon or an ancestor of it"),
+                        "watching the process that evaluates your calls for its own exit is \
+                         not a condition; nothing was declared.",
+                    );
+                }
+                let Some(p) = crate::exec::procs::read(pid).filter(|p| p.state != 'Z') else {
+                    return Invocation::failed(
+                        format!("no process {pid}"),
+                        "it is not running (or not yours to read), so there is nothing to watch \
+                         leave. Nothing was declared.",
+                    );
+                };
+                let what = format!("pid {pid} ({})", p.cmdline);
+                Watch::Custom(CustomWatch(crate::exec::procs::ProcessCondition::over(
+                    vec![p],
+                    what,
+                )))
             }
-            let Some(p) = crate::exec::procs::read(pid).filter(|p| p.state != 'Z') else {
-                return Invocation::failed(
-                    format!("no process {pid}"),
-                    "it is not running (or not yours to read), so there is nothing to watch \
-                     leave. Nothing was declared.",
-                );
-            };
-            let what = format!("pid {pid} ({})", p.cmdline);
-            Watch::Custom(CustomWatch(crate::exec::procs::ProcessCondition::over(
-                vec![p],
-                what,
-            )))
         } else if let Some(pat) = args.get("process").and_then(|v| v.as_str()) {
-            if let Some(inv) = placed_refusal(ctx.backend.host_label(), "process") {
-                return inv;
-            }
             let pat = pat.trim();
             if pat.is_empty() {
                 return Invocation::failed(
@@ -301,33 +340,74 @@ impl Tool for Monitor {
                     "give a string. Nothing was declared.",
                 );
             }
-            // Resolved ONCE, here. The pattern never reaches the poller.
-            let protected: Vec<u32> = host.protected().into_iter().map(|p| p.pid).collect();
-            let found = crate::exec::procs::find(pat, &protected);
-            if found.is_empty() {
-                return Invocation::failed(
-                    format!("no process of this user matches `{pat}`"),
-                    "not counting this daemon, its ancestors and what it protects, which are \
-                     never matched. A monitor over nothing would fire at once and read as \
-                     news, so nothing was declared. `pkill` with the same pattern lists what \
-                     this would have watched.",
-                );
+            // R452, as the pid arm: on a placement the pattern is matched against the placed
+            // machine's table, through its backend, and the watch polls that machine. The
+            // daemon's protected set is not consulted there - it names processes of the
+            // daemon's box, and a remote match against it would be a claim about the wrong
+            // machine.
+            if let Some(h) = ctx.backend.host_label() {
+                let Some(poller) = ctx.backend.processes_arc() else {
+                    return unpollable(&h, "process");
+                };
+                let found = match placed::table(ctx.backend) {
+                    Ok(all) => crate::exec::procs::matching(&all, pat),
+                    Err(why) => return unreachable(&h, why, "process"),
+                };
+                if found.is_empty() {
+                    return Invocation::failed(
+                        format!("no process of this user on {h} matches `{pat}`"),
+                        "pid 1, zombies and another user's processes are never matched there. \
+                         A monitor over nothing would fire at once and read as news, so \
+                         nothing was declared. `pkill` with the same pattern lists what this \
+                         would have watched.",
+                    );
+                }
+                notes.push(format!(
+                    "watching {} process(es) found now on {h} for `{pat}`, by pid and age: {}. \
+                     A process that starts later and would match is NOT watched — the pattern \
+                     was used once, to find these.",
+                    found.len(),
+                    found
+                        .iter()
+                        .map(|p| p.line())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ));
+                let what = format!("`{pat}` on {h} ({} found)", found.len());
+                Watch::Custom(CustomWatch(placed::PlacedProcessCondition::over(
+                    poller,
+                    found.iter().map(|p| (p.pid, p.start)).collect(),
+                    what,
+                )))
+            } else {
+                // Resolved ONCE, here. The pattern never reaches the poller.
+                let protected: Vec<u32> = host.protected().into_iter().map(|p| p.pid).collect();
+                let found = crate::exec::procs::find(pat, &protected);
+                if found.is_empty() {
+                    return Invocation::failed(
+                        format!("no process of this user matches `{pat}`"),
+                        "not counting this daemon, its ancestors and what it protects, which are \
+                         never matched. A monitor over nothing would fire at once and read as \
+                         news, so nothing was declared. `pkill` with the same pattern lists what \
+                         this would have watched.",
+                    );
+                }
+                notes.push(format!(
+                    "watching {} process(es) found now for `{pat}`, by pid and start time: {}. A \
+                     process that starts later and would match is NOT watched — the pattern \
+                     was used once, to find these.",
+                    found.len(),
+                    found
+                        .iter()
+                        .map(|p| p.line())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ));
+                let what = format!("`{pat}` ({} found)", found.len());
+                Watch::Custom(CustomWatch(crate::exec::procs::ProcessCondition::over(
+                    found, what,
+                )))
             }
-            notes.push(format!(
-                "watching {} process(es) found now for `{pat}`, by pid and start time: {}. A \
-                 process that starts later and would match is NOT watched — the pattern \
-                 was used once, to find these.",
-                found.len(),
-                found
-                    .iter()
-                    .map(|p| p.line())
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            ));
-            let what = format!("`{pat}` ({} found)", found.len());
-            Watch::Custom(CustomWatch(crate::exec::procs::ProcessCondition::over(
-                found, what,
-            )))
         } else if let Some(g) = args.get("github") {
             let w = match github_watch(g) {
                 Ok(w) => w,
@@ -901,11 +981,25 @@ mod tests {
     /// `FirecodeBackend` is exactly this: a local `HostProcesses` and a label saying otherwise.
     struct PlacedProcesses {
         monitors: std::sync::Arc<Monitors>,
+        /// The machine this host's `probe` answers from (R452). `None` is a machine that
+        /// cannot be reached - what the R447 refusal tests hand it.
+        machine: Option<std::sync::Arc<crate::testing::PlacedMachine>>,
+        /// The owner scope a declared watch gets (R452): a directory that exists, so the
+        /// poller's owner check does not end the watch before the test reads it back.
+        scope: ScopeId,
     }
 
     impl ProcessHost for PlacedProcesses {
         fn describe(&self) -> String {
             "a placed host's table".into()
+        }
+        fn probe(&self, argv: &[String]) -> Result<String, crate::exec::ExecError> {
+            match &self.machine {
+                Some(m) => m.probe(argv),
+                None => Err(crate::exec::ExecError::Spawn(
+                    "the machine cannot be reached".into(),
+                )),
+            }
         }
         fn spawn(
             &self,
@@ -995,9 +1089,7 @@ mod tests {
             _kind: ScopeKind,
             _name: Option<&str>,
         ) -> Result<ScopeId, crate::exec::ExecError> {
-            Err(crate::exec::ExecError::NoScopes(
-                "a fixture opens no scope".into(),
-            ))
+            Ok(self.scope.clone())
         }
         fn monitors(&self) -> Option<&std::sync::Arc<Monitors>> {
             Some(&self.monitors)
@@ -1063,6 +1155,12 @@ mod tests {
         reg.register(Box::new(Monitor)).unwrap();
         let processes = std::sync::Arc::new(PlacedProcesses {
             monitors: std::sync::Arc::new(Monitors::new()),
+            machine: None,
+            scope: ScopeId {
+                kind: ScopeKind::Session,
+                name: "s".into(),
+                path: std::env::temp_dir(),
+            },
         });
         let rt = crate::runtime::ToolRuntime::new(reg, Box::new(PlacedVmBackend { processes }))
             .with_gate(Box::new(Admit));
@@ -1101,5 +1199,238 @@ mod tests {
                 r.payload
             );
         }
+    }
+
+    /// R452: on a placed session the `pid` arm resolves the pid through the machine's table
+    /// and declares a watch that polls the machine: the payload names the watched pid and the
+    /// host, and the watch is live in the monitors for `job_list` to show.
+    #[test]
+    fn a_placed_session_pid_watch_is_declared_over_the_machines_pid() {
+        struct Admit;
+        impl crate::runtime::Gate for Admit {
+            fn admit(&mut self, _: &crate::runtime::GateCall<'_>) -> crate::runtime::GateDecision {
+                crate::runtime::GateDecision::Admit
+            }
+        }
+        let mut reg = crate::runtime::Registry::new();
+        reg.register(Box::new(Monitor)).unwrap();
+        let dir = crate::backend::tempdir::TempDir::new();
+        let machine = std::sync::Arc::new(crate::testing::PlacedMachine::new(
+            &["dead 4001 1 S 500 0.0 1000 sleep 7.4471"],
+            &[],
+        ));
+        let processes = std::sync::Arc::new(PlacedProcesses {
+            monitors: std::sync::Arc::new(Monitors::new()),
+            machine: Some(machine.clone()),
+            scope: ScopeId {
+                kind: ScopeKind::Session,
+                name: "s".into(),
+                path: dir.path().to_path_buf(),
+            },
+        });
+        let monitors = processes.monitors.clone();
+        let rt = crate::runtime::ToolRuntime::new(
+            reg,
+            Box::new(crate::testing::PlacedRemote {
+                host: "lab1x3".into(),
+                machine,
+                processes: Some(processes),
+            }),
+        )
+        .with_gate(Box::new(Admit));
+        let r = rt.invoke(
+            "t",
+            &letibot_transcript::ToolCall {
+                id: "c".into(),
+                name: "monitor".into(),
+                arguments: serde_json::json!({"name": "m1", "pid": 4001u64}).to_string(),
+            },
+            &mut crate::NullToolSink,
+        );
+        assert!(
+            !matches!(r.outcome, letibot_transcript::ToolOutcome::Failed { .. }),
+            "the pid watch was not declared: {}",
+            r.payload
+        );
+        assert!(
+            r.payload.contains("4001") && r.payload.contains("lab1x3"),
+            "the payload must name the watched pid and the placed host: {}",
+            r.payload
+        );
+        assert!(
+            monitors.get("m1").is_some(),
+            "the watch must be live in the monitors, for job_list to show"
+        );
+    }
+
+    /// R452: on a placed session the `process` arm matches the machine's table through its
+    /// backend and declares a watch that polls the machine - and a pattern that matches a live
+    /// process of THIS box matches nothing there, because the machine's table is what is read.
+    #[test]
+    fn a_placed_session_process_watch_is_declared_over_the_machines_processes() {
+        struct Admit;
+        impl crate::runtime::Gate for Admit {
+            fn admit(&mut self, _: &crate::runtime::GateCall<'_>) -> crate::runtime::GateDecision {
+                crate::runtime::GateDecision::Admit
+            }
+        }
+        let mut child = std::process::Command::new("sleep")
+            .arg("7.4473")
+            .spawn()
+            .expect("sleep");
+        let mut reg = crate::runtime::Registry::new();
+        reg.register(Box::new(Monitor)).unwrap();
+        let dir = crate::backend::tempdir::TempDir::new();
+        let machine = std::sync::Arc::new(crate::testing::PlacedMachine::new(
+            &[
+                "dead 4001 1 S 500 0.0 1000 sleep 7.4471",
+                "dead 4002 1 S 900 0.0 2000 sleep 7.4472",
+            ],
+            &[],
+        ));
+        let processes = std::sync::Arc::new(PlacedProcesses {
+            monitors: std::sync::Arc::new(Monitors::new()),
+            machine: Some(machine.clone()),
+            scope: ScopeId {
+                kind: ScopeKind::Session,
+                name: "s".into(),
+                path: dir.path().to_path_buf(),
+            },
+        });
+        let monitors = processes.monitors.clone();
+        let mut rt = crate::runtime::ToolRuntime::new(
+            reg,
+            Box::new(crate::testing::PlacedRemote {
+                host: "lab1x3".into(),
+                machine,
+                processes: Some(processes),
+            }),
+        )
+        .with_gate(Box::new(Admit));
+        let invoke = |rt: &mut crate::runtime::ToolRuntime, args: serde_json::Value| {
+            rt.invoke(
+                "t",
+                &letibot_transcript::ToolCall {
+                    id: "c".into(),
+                    name: "monitor".into(),
+                    arguments: args.to_string(),
+                },
+                &mut crate::NullToolSink,
+            )
+        };
+        let r = invoke(
+            &mut rt,
+            serde_json::json!({"name": "m2", "process": "sleep 7.4471"}),
+        );
+        assert!(
+            !matches!(r.outcome, letibot_transcript::ToolOutcome::Failed { .. }),
+            "the process watch was not declared: {}",
+            r.payload
+        );
+        assert!(
+            r.payload.contains("is watching") && r.payload.contains("lab1x3"),
+            "the payload must say what is watched and where: {}",
+            r.payload
+        );
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.contains("watching 1 process(es) found now on lab1x3")),
+            "the notes must say what was found on the placed host: {:?}",
+            r.notes
+        );
+        assert!(
+            monitors.get("m2").is_some(),
+            "the watch must be live in the monitors, for job_list to show"
+        );
+        // The local box runs `sleep 7.4473` right now; the machine does not, and the refusal
+        // names the machine - the local table was not the answer.
+        let r = invoke(
+            &mut rt,
+            serde_json::json!({"name": "m3", "process": "sleep 7.4473"}),
+        );
+        child.kill().ok();
+        child.wait().ok();
+        assert!(
+            matches!(r.outcome, letibot_transcript::ToolOutcome::Failed { .. }),
+            "the local process was watched instead of the machine's table: {}",
+            r.payload
+        );
+        // What was searched and WHERE is the refusal's reason, rendered above the payload -
+        // the shape the local arm's refusal has, and what the model reads.
+        let said = r.render();
+        assert!(
+            said.contains("no process of this user on lab1x3"),
+            "the refusal must say what was searched and where: {said}"
+        );
+    }
+
+    /// R452: the placed condition fires when the machine loses the process - a pid answered by
+    /// a much younger process is reuse and counts as gone - and when the machine cannot be
+    /// reached it keeps watching, because "all gone" on a host that did not answer is a lie.
+    #[test]
+    fn the_placed_condition_fires_when_the_machine_loses_the_process_not_when_it_cannot_be_reached()
+    {
+        use crate::exec::monitor::Condition;
+        let host_of = |machine: Option<std::sync::Arc<crate::testing::PlacedMachine>>| {
+            std::sync::Arc::new(PlacedProcesses {
+                monitors: std::sync::Arc::new(Monitors::new()),
+                machine,
+                scope: ScopeId {
+                    kind: ScopeKind::Session,
+                    name: "s".into(),
+                    path: std::env::temp_dir(),
+                },
+            })
+        };
+        let machine = std::sync::Arc::new(crate::testing::PlacedMachine::new(
+            &["dead 4001 1 S 500 0.0 1000 sleep 7.4471"],
+            &[],
+        ));
+        let cond = placed::PlacedProcessCondition::over(
+            host_of(Some(machine.clone())),
+            vec![(4001u32, 500u64)],
+            "pid 4001 on lab1x3",
+        );
+        // The row stands, at the age the machine counted: the process is there.
+        assert!(
+            cond.met().is_none(),
+            "the process is on the machine's table; the watch must not fire"
+        );
+        // The machine loses the process: met, in the words that say so.
+        machine.table.lock().expect("table").clear();
+        let met = cond
+            .met()
+            .expect("the condition must fire when the machine loses the process");
+        assert!(
+            met.contains("4001") && met.contains("all 1 gone"),
+            "{}",
+            met
+        );
+        // A pid the machine answers with a much younger process: pid reuse - the watched
+        // process is gone even though the pid is there.
+        let young = std::sync::Arc::new(crate::testing::PlacedMachine::new(
+            &["dead 4001 1 S 3 0.0 100 sleep 7.4472"],
+            &[],
+        ));
+        let cond = placed::PlacedProcessCondition::over(
+            host_of(Some(young)),
+            vec![(4001u32, 500u64)],
+            "pid 4001 on lab1x3",
+        );
+        assert!(
+            cond.met().is_some(),
+            "a pid answered by a much younger process is reuse; the watched process is gone"
+        );
+        // A machine that cannot be reached: the poll is unanswered, so it keeps watching.
+        let cond = placed::PlacedProcessCondition::over(
+            host_of(None),
+            vec![(4001u32, 500u64)],
+            "pid 4001 on lab1x3",
+        );
+        assert!(
+            cond.met().is_none(),
+            "an unreachable machine must not read as news; the TTL ends such a watch"
+        );
     }
 }

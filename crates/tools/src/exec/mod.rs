@@ -20,6 +20,7 @@ pub mod jobs;
 pub mod memory;
 pub mod monitor;
 pub mod perimeter;
+pub mod placed;
 pub mod plugin_condition;
 pub mod predicate;
 pub mod procs;
@@ -100,6 +101,10 @@ pub enum ExecError {
     /// A credential could not be made usable inside the boundary without also
     /// making it readable, and the second is not an available outcome.
     NoCredentialMechanism(String),
+    /// This host cannot do the one-off operation at all: a read-only probe rides no
+    /// process-lifetime machinery, and a host that never wired one answers by name rather
+    /// than pretending to have looked (R452).
+    Unsupported(String),
 }
 
 impl std::fmt::Display for ExecError {
@@ -137,6 +142,7 @@ impl std::fmt::Display for ExecError {
                  making it readable, and making it readable is not an available \
                  outcome: {why}"
             ),
+            ExecError::Unsupported(why) => write!(f, "this backend cannot do that: {why}"),
         }
     }
 }

@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use crate::exec::placed;
 use crate::exec::procs::{self, ProcInfo};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
@@ -22,7 +23,8 @@ impl Tool for Ps {
              process, so no `grep -v grep`), `pid` (one process), `children_of` (a \
              pid's children), `top` (`cpu` or `mem`: the busiest, most first). `limit` \
              caps the rows (default 20). Read-only: to signal something use `pkill`, \
-             to watch it leave use `monitor`.",
+             to watch it leave use `monitor`. On a placed session the table is the machine \
+             the session's tools run on, read through that machine's own backend.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -38,39 +40,39 @@ impl Tool for Ps {
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
-        // This tool reads THIS daemon's `/proc`. On a placement the session's processes are on
-        // another machine, so every row would answer about the daemon's box - the report that
-        // opened R447 was exactly that: a lab1x3 session's `ps` listing lab2x1's darwins.
-        if let Some(host) = ctx.backend.host_label() {
-            return Invocation::failed(
-                format!(
-                    "ps reads the daemon's own machine, and this session's tools run on {host}"
-                ),
-                format!(
-                    "every row it could print would be a process of the daemon's box, not of \
-                     {host}. Run `ps -eo pid,ppid,etime,stat,pcpu,rss,args` with `bash` to list \
-                     {host}'s processes, or `fanout` for many hosts at once. Nothing was read."
-                ),
-            );
-        }
+        // This tool answers for the machine the session's tools run on (R452): the local box's
+        // `/proc` is the fast path, and a placement's table is read through the placement's own
+        // backend - the same door `bash` goes through - so a host that cannot be reached refuses
+        // by naming the host rather than answering from here. R447 refused a placed session's
+        // `ps` outright; the report that opened it was a lab1x3 session's `ps` listing lab2x1's
+        // darwins, and the answer is the placed machine's table, or the refusal that names it.
+        let placed = ctx.backend.host_label();
         let limit = args
             .get("limit")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
             .filter(|n| *n > 0)
             .unwrap_or(DEFAULT_LIMIT);
-        let host = ctx.backend.processes();
-        let protected: Vec<(u32, String)> = host
-            .map(|h| h.protected().into_iter().map(|p| (p.pid, p.why)).collect())
-            .unwrap_or_default();
-        let jobs: Vec<(u32, String)> = host
-            .map(|h| {
-                h.jobs()
-                    .into_iter()
-                    .map(|j| (j.pid, j.id.0.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // A placed session's rows are the placed machine's, so this daemon's protected set and
+        // this session's job pids - which name processes of the daemon's box - mark nothing
+        // there: a mark against a remote row would be a claim about the wrong machine.
+        let (protected, jobs) = match &placed {
+            None => {
+                let host = ctx.backend.processes();
+                (
+                    host.map(|h| h.protected().into_iter().map(|p| (p.pid, p.why)).collect())
+                        .unwrap_or_default(),
+                    host.map(|h| {
+                        h.jobs()
+                            .into_iter()
+                            .map(|j| (j.pid, j.id.0.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                )
+            }
+            Some(_) => (Vec::new(), Vec::new()),
+        };
 
         let pattern = args.get("pattern").and_then(|v| v.as_str()).map(str::trim);
         let pid = args
@@ -84,36 +86,54 @@ impl Tool for Ps {
         let top = args.get("top").and_then(|v| v.as_str());
 
         let (title, mut rows): (String, Vec<ProcInfo>) = match (pattern, pid, children_of, top) {
-            (Some(p), _, _, _) if !p.is_empty() => {
-                (format!("processes matching `{p}`"), procs::find(p, &[]))
-            }
+            (Some(p), _, _, _) if !p.is_empty() => match table_of(ctx) {
+                Ok(all) => (
+                    format!("processes matching `{p}`{}", on(&placed)),
+                    procs::matching(&all, p),
+                ),
+                Err(inv) => return inv,
+            },
             (Some(_), _, _, _) => {
                 return Invocation::failed(
                     "ps: an empty pattern matches everything",
                     "give a substring of the command line, or use `top`.",
                 );
             }
-            (None, Some(pid), _, _) => match procs::read(pid) {
-                Some(p) if p.state != 'Z' => (format!("pid {pid}"), vec![p]),
-                Some(_) => {
+            (None, Some(pid), _, _) => match read_one(ctx, pid) {
+                Err(inv) => return inv,
+                Ok(Some(p)) if p.state != 'Z' => (format!("pid {pid}{}", on(&placed)), vec![p]),
+                Ok(Some(_)) => {
                     return Invocation::ok(format!(
                         "pid {pid} is a zombie: it has exited and its parent has not reaped it. \
                          It is not running."
                     ));
                 }
-                None => {
+                Ok(None) => {
                     return Invocation::ok(format!(
-                        "no process with pid {pid}: it is not running."
+                        "no process with pid {pid}{}: it is not running.",
+                        on(&placed)
                     ));
                 }
             },
-            (None, None, Some(parent), _) => (
-                format!("children of pid {parent}"),
-                children(procs::all(&[]), parent),
-            ),
-            (None, None, None, Some(by)) => match busiest(procs::all(&[]), by) {
-                Ok(all) => (format!("this user's processes by {by}, busiest first"), all),
-                Err(e) => return Invocation::failed(e, String::new()),
+            (None, None, Some(parent), _) => match table_of(ctx) {
+                Ok(all) => (
+                    format!("children of pid {parent}{}", on(&placed)),
+                    children(all, parent),
+                ),
+                Err(inv) => return inv,
+            },
+            (None, None, None, Some(by)) => match table_of(ctx) {
+                Ok(all) => match busiest(all, by) {
+                    Ok(all) => (
+                        format!(
+                            "this user's processes by {by}{}, busiest first",
+                            on(&placed)
+                        ),
+                        all,
+                    ),
+                    Err(e) => return Invocation::failed(e, String::new()),
+                },
+                Err(inv) => return inv,
             },
             (None, None, None, None) => {
                 return Invocation::failed(
@@ -125,15 +145,61 @@ impl Tool for Ps {
         };
 
         if rows.is_empty() {
-            return Invocation::ok(format!(
-                "no {title} — not counting this daemon, its ancestors and pid 1, which are \
-                 never listed, nor another user's processes."
-            ));
+            return Invocation::ok(match &placed {
+                None => format!(
+                    "no {title} — not counting this daemon, its ancestors and pid 1, which are \
+                     never listed, nor another user's processes."
+                ),
+                Some(_) => format!(
+                    "no {title} — pid 1, zombies and another user's processes are never \
+                     listed on that machine."
+                ),
+            });
         }
         let total = rows.len();
         rows.truncate(limit);
         Invocation::ok(table(&title, &rows, total, &protected, &jobs))
     }
+}
+
+/// " on <host>" for the placed machine, and nothing on the local box: the titles name the
+/// machine the rows are of, because a placed session's table is the placed machine's and not
+/// this daemon's (R452).
+fn on(placed: &Option<String>) -> String {
+    placed
+        .as_deref()
+        .map(|h| format!(" on {h}"))
+        .unwrap_or_default()
+}
+
+/// The table the question is answered over: this box's `/proc` on the local fast path, and the
+/// placed machine's through its backend on a placement (R452). `Err` is the refusal that names
+/// the host - a table that could not be read is not an empty one.
+#[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+fn table_of(ctx: &InvokeCtx<'_>) -> Result<Vec<ProcInfo>, Invocation> {
+    match ctx.backend.host_label() {
+        None => Ok(procs::all(&[])),
+        Some(host) => placed::table(ctx.backend).map_err(|why| unreachable(&host, why)),
+    }
+}
+
+/// One process, the same seam as [`table_of`]: the local `/proc`, or the placed machine.
+#[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+fn read_one(ctx: &InvokeCtx<'_>, pid: u32) -> Result<Option<ProcInfo>, Invocation> {
+    match ctx.backend.host_label() {
+        None => Ok(procs::read(pid)),
+        Some(host) => placed::read(ctx.backend, pid).map_err(|why| unreachable(&host, why)),
+    }
+}
+
+/// The refusal R447 owes for a host the backend cannot reach: it names the host, and says
+/// nothing was read - the placed machine's table is not this box's, and an unreadable one is
+/// not an empty one.
+fn unreachable(host: &str, why: String) -> Invocation {
+    Invocation::failed(
+        format!("ps could not read the process table of {host}"),
+        format!("could not read the process table of {host}: {why}. Nothing was read."),
+    )
 }
 
 /// The rows of `all` whose parent is `parent`.
@@ -284,6 +350,62 @@ mod tests {
         assert!(
             !r.payload.contains("sleep 7.4471"),
             "the local process table was read: {}",
+            r.payload
+        );
+    }
+
+    /// R452: a placed session's `ps` answers from the placed machine's table. The same marker
+    /// runs on this box and on the machine, and the answer is the machine's row: the pid column
+    /// names the machine's pid and never this box's child.
+    #[test]
+    fn a_placed_session_ps_answers_from_the_machines_table_and_never_from_this_boxes() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("7.4471")
+            .spawn()
+            .expect("sleep");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let mut reg = Registry::new();
+        reg.register(Box::new(Ps)).unwrap();
+        let machine = std::sync::Arc::new(crate::testing::PlacedMachine::new(
+            &["dead 4001 1 S 500 0.0 1000 sleep 7.4471"],
+            &[],
+        ));
+        let rt = ToolRuntime::new(
+            reg,
+            Box::new(crate::testing::PlacedRemote {
+                host: "lab1x3".into(),
+                machine,
+                processes: None,
+            }),
+        );
+        let r = rt.invoke(
+            "t",
+            &ToolCall {
+                id: "c".into(),
+                name: "ps".into(),
+                arguments: serde_json::json!({"pattern": "sleep 7.4471"}).to_string(),
+            },
+            &mut crate::NullToolSink,
+        );
+        child.kill().ok();
+        child.wait().ok();
+        assert!(
+            !matches!(r.outcome, ToolOutcome::Failed { .. }),
+            "the placed machine's table was not read: {}",
+            r.payload
+        );
+        assert!(
+            r.payload.contains("4001") && r.payload.contains("sleep 7.4471"),
+            "the machine's row must be the answer: {}",
+            r.payload
+        );
+        let mine = child.id().to_string();
+        assert!(
+            r.payload
+                .lines()
+                .skip(2)
+                .all(|l| l.split_whitespace().next() != Some(mine.as_str())),
+            "this box's process was listed instead of the machine's: {}",
             r.payload
         );
     }

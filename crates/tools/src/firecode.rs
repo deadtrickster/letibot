@@ -1961,6 +1961,24 @@ impl ExecBackend for FirecodeBackend {
         })
     }
 
+    /// The machine the tools run on, spelled the way [`SshBackend`](crate::remote::SshBackend)
+    /// spells a VM placement (R452): a firecode session is a placement too, and the process
+    /// tools route through the label rather than read this box's table for a session that works
+    /// in a guest. The VM's own name is firecode's: the pooled VM's by name when there is one,
+    /// the run's id otherwise - what `firecode ls` lists it under.
+    fn host_label(&self) -> Option<String> {
+        let name = self
+            .pool
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.run.clone());
+        Some(format!(
+            "{} in a firecode VM",
+            if name.is_empty() { "?" } else { &name }
+        ))
+    }
+
     fn describe(&self) -> String {
         if self.mount_rw {
             return format!(

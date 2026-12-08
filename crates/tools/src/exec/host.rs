@@ -340,6 +340,20 @@ pub trait ProcessHost: Send + Sync {
         None
     }
 
+    /// Run one argv on the machine this host's processes live on, and answer its stdout. The
+    /// door a placed session's process watches go through on every poll (R452): a monitor's
+    /// condition outlives the call that declared it, so it holds an owned handle to the machine
+    /// and asks this, once per poll, for the pids it watches. A non-zero exit is the answer,
+    /// not an error - `ps -p` over a pid that is not there exits 1 and still prints the rest;
+    /// `Err` is a machine that cannot be reached or a command that cannot run, and a poll that
+    /// gets one keeps watching rather than firing.
+    fn probe(&self, argv: &[String]) -> Result<String, ExecError> {
+        let _ = argv;
+        Err(ExecError::Unsupported(
+            "this process host does not answer one-off probes".into(),
+        ))
+    }
+
     /// The pairs that give this session a tmux server of its own ([`super::tmux`]): `TMUX_TMPDIR`
     /// naming a directory of the session's, and never `TMUX`. Empty on a host nobody wired one to.
     ///
@@ -2330,6 +2344,42 @@ impl ProcessHost for HostProcesses {
                 )
                 .collect(),
         )
+    }
+
+    /// One argv on the machine this host's processes live on (R452): through the session's own
+    /// confinement, the way [`Self::spawn`] puts a command - for a firecode VM that is the
+    /// `firecode in` prefix and the guest's shell, for anything else the host's own. The command
+    /// travels as ONE string after the wrapper, as spawn's does: the guest runs it under
+    /// `bash -lc`, and a wrapper like bwrap ends in `--` with a shell after it.
+    fn probe(&self, argv: &[String]) -> Result<String, ExecError> {
+        let Some(program) = argv.first() else {
+            return Err(ExecError::Unsupported("an empty probe".into()));
+        };
+        let cwd = self.root.clone();
+        let confine = self.confine.read().unwrap_or_else(|e| e.into_inner());
+        let wrap = confine.wrap(&ConfinePlan {
+            cwd: &cwd,
+            env: &[],
+        })?;
+        let command: Vec<String> = argv.iter().map(|a| crate::remote::quote(a)).collect();
+        let command = command.join(" ");
+        let mut cmd = if wrap.is_empty() {
+            // Nothing wraps this: the host's own argv, as it stands.
+            let mut c = std::process::Command::new(program);
+            c.args(&argv[1..]);
+            c
+        } else {
+            let mut c = std::process::Command::new(&wrap[0]);
+            c.args(&wrap[1..]).args(&self.shell).arg(&command);
+            c
+        };
+        cmd.current_dir(&cwd).stdin(std::process::Stdio::null());
+        let out = cmd
+            .output()
+            .map_err(|e| ExecError::Spawn(format!("the probe did not start: {e}")))?;
+        // A non-zero exit is the answer, not an error: `ps -p` over a pid that is not there
+        // exits 1 and still prints the rest (the trait's doc).
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     fn scope_for(&self, kind: ScopeKind, name: Option<&str>) -> Result<ScopeId, ExecError> {

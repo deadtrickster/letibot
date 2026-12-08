@@ -7296,6 +7296,28 @@ impl ProcessHost for RemoteProcesses {
         self.launch(req)
     }
 
+    /// One argv on the machine, over the session's own link (R452): the door a placed
+    /// session's process watches go through on every poll, and the same machine the jobs above
+    /// run on. A non-zero exit is the answer, not an error - `ps -p` over a pid that is not
+    /// there exits 1 and still prints the rest - so only a link that cannot be reached is an
+    /// `Err`, and a poll that gets one keeps watching. The probe is a read-only `ps`, and the
+    /// session's boundary is not put in front of it: a boundary bounds the view a command
+    /// works in, and the process table is the machine's, confined or not.
+    fn probe(&self, argv: &[String]) -> Result<String, ExecError> {
+        if argv.is_empty() {
+            return Err(ExecError::Unsupported("an empty probe".into()));
+        }
+        let script: Vec<String> = argv.iter().map(|a| quote(a)).collect();
+        let (out, _stderr, _exit) = self
+            .ssh
+            .sh_step(
+                &format!("probing the process table on {}", self.host),
+                &script.join(" "),
+            )
+            .map_err(|e| ExecError::Unsupported(format!("{}: {e}", self.host)))?;
+        Ok(out)
+    }
+
     /// The deadline is armed on the machine that runs the command, not on this one: a thread here
     /// dies with this daemon and the remote process does not, so a detached `sleep ... kill` is
     /// started over the same connection and [`RemoteProcesses::refresh`] reads its effect.

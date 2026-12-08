@@ -1356,6 +1356,209 @@ impl crate::backend::ExecBackend for PlacedHost {
     }
 }
 
+/// A placed machine that ANSWERS (R452): a canned `ps` table and the pids `kill` succeeds on.
+/// Both doors a placed session's process tools go through - the backend's `run` and the
+/// monitor poller's [`crate::exec::ProcessHost::probe`] - dispatch into the same table, so a
+/// test says once what the machine's processes are and every tool answers from there. A
+/// successful `kill` removes the row, as a real machine's table does once the process is dead.
+pub struct PlacedMachine {
+    /// The machine's process table, in the columns `ps -eo user=,pid=,ppid=,state=,etimes=,pcpu=,rss=,args=`
+    /// prints: `user pid ppid state etimes pcpu rss args…`. The user column is the machine's
+    /// own filter, and every canned row answers to it.
+    pub table: std::sync::Mutex<Vec<String>>,
+    /// The pids `kill` succeeds on. Every other pid is answered "No such process", as a real
+    /// machine answers a pid that is not there.
+    pub killable: std::sync::Mutex<Vec<u32>>,
+    /// Every signal the machine received, (pid, signal number), in order - what a test reads
+    /// back to say the signal went to the machine and not to this box.
+    pub kills: std::sync::Mutex<Vec<(u32, i32)>>,
+}
+
+impl PlacedMachine {
+    pub fn new(rows: &[&str], killable: &[u32]) -> Self {
+        PlacedMachine {
+            table: std::sync::Mutex::new(rows.iter().map(|s| s.to_string()).collect()),
+            killable: std::sync::Mutex::new(killable.to_vec()),
+            kills: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// One command's answer, as the machine would give it: (stdout, exit). The commands are
+    /// the ones [`crate::exec::placed`] sends - `sh -c` for the table, `ps -p … -o …`,
+    /// `kill -N pid` - and a command that is none of those gets a shell's 127, so a test whose
+    /// tool started sending something else fails loudly instead of quietly.
+    pub fn step(&self, argv: &[String]) -> (String, i32) {
+        match argv.first().map(|s| s.as_str()) {
+            Some("kill") => {
+                let sig = argv
+                    .get(1)
+                    .and_then(|s| s.trim_start_matches('-').parse::<i32>().ok())
+                    .unwrap_or(0);
+                let pid = argv.get(2).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+                self.kills.lock().expect("kills").push((pid, sig));
+                if self.killable.lock().expect("killable").contains(&pid) {
+                    // The machine's table loses the row once the process is dead.
+                    self.table.lock().expect("table").retain(|row| {
+                        row.split_whitespace()
+                            .nth(1)
+                            .and_then(|p| p.parse::<u32>().ok())
+                            != Some(pid)
+                    });
+                    (String::new(), 0)
+                } else {
+                    (format!("sh: kill: ({pid}) - No such process\n"), 1)
+                }
+            }
+            Some("ps") => {
+                // The mini `ps`: the `-p` list and the `-o` columns, over the canned table.
+                let mut pids: Vec<u32> = Vec::new();
+                let mut spec: Vec<String> = Vec::new();
+                let mut i = 1;
+                while i < argv.len() {
+                    match argv[i].as_str() {
+                        "-p" => {
+                            if let Some(list) = argv.get(i + 1) {
+                                pids = list.split(',').filter_map(|p| p.parse().ok()).collect();
+                            }
+                            i += 2;
+                        }
+                        "-o" => {
+                            if let Some(s) = argv.get(i + 1) {
+                                spec = s
+                                    .split(',')
+                                    .map(|c| c.trim_end_matches('=').to_string())
+                                    .collect();
+                            }
+                            i += 2;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                let rows: Vec<Vec<String>> = self
+                    .table
+                    .lock()
+                    .expect("table")
+                    .iter()
+                    .map(|l| {
+                        l.split_whitespace()
+                            .map(str::to_string)
+                            .collect::<Vec<String>>()
+                    })
+                    .filter(|f| {
+                        pids.is_empty()
+                            || f.get(1)
+                                .and_then(|p| p.parse::<u32>().ok())
+                                .is_some_and(|p| pids.contains(&p))
+                    })
+                    .collect();
+                let out: Vec<String> = rows
+                    .iter()
+                    .map(|f| {
+                        spec.iter()
+                            .map(|c| match c.as_str() {
+                                "user" => f.first().cloned().unwrap_or_default(),
+                                "pid" => f.get(1).cloned().unwrap_or_default(),
+                                "ppid" => f.get(2).cloned().unwrap_or_default(),
+                                "state" => f.get(3).cloned().unwrap_or_default(),
+                                "etimes" => f.get(4).cloned().unwrap_or_default(),
+                                "pcpu" => f.get(5).cloned().unwrap_or_default(),
+                                "rss" => f.get(6).cloned().unwrap_or_default(),
+                                "args" => f.iter().skip(7).cloned().collect::<Vec<_>>().join(" "),
+                                other => other.to_string(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .collect();
+                // A pid that is not there exits 1 with the rest still printed, as `ps` does.
+                let exit = if rows.is_empty() { 1 } else { 0 };
+                (
+                    out.join("\n") + if out.is_empty() { "" } else { "\n" },
+                    exit,
+                )
+            }
+            Some("sh") => {
+                // The table script: the whole table, the machine's own user filter having
+                // matched every canned row.
+                let rows = self.table.lock().expect("table").clone();
+                (rows.join("\n") + if rows.is_empty() { "" } else { "\n" }, 0)
+            }
+            _ => (String::new(), 127),
+        }
+    }
+
+    /// The poller's door: stdout. This fake answers; a test that wants a machine which cannot
+    /// be reached uses a backend whose `run` refuses, as [`PlacedHost`] does.
+    pub fn probe(&self, argv: &[String]) -> Result<String, crate::exec::ExecError> {
+        Ok(self.step(argv).0)
+    }
+
+    /// The backend's door: an `Output`, as the machine would give it. A non-zero exit is the
+    /// answer, not an error - only a machine that cannot be reached is one, and this fake is
+    /// reachable.
+    pub fn run(
+        &self,
+        argv: &[String],
+    ) -> Result<crate::backend::Output, crate::backend::BackendError> {
+        let (out, exit) = self.step(argv);
+        Ok(crate::backend::Output {
+            stdout: out.into_bytes(),
+            stderr: Vec::new(),
+            exit,
+        })
+    }
+}
+
+/// A placement that ANSWERS (R452): [`ExecBackend::host_label`] names the machine, `run` goes
+/// to a [`PlacedMachine`], and `processes_arc` hands out the process host the monitor polls
+/// through - the shape a placed session's `ps`, `pkill` and `monitor` tests need. `processes`
+/// is `None` for the tools that never reach a process host, and the monitor tests fill it in.
+pub struct PlacedRemote {
+    /// The name [`crate::backend::ExecBackend::host_label`] answers, as `SshBackend` spells one.
+    pub host: String,
+    pub machine: std::sync::Arc<PlacedMachine>,
+    /// The process host the monitor polls through, when the test needs one.
+    pub processes: Option<std::sync::Arc<dyn crate::exec::ProcessHost>>,
+}
+
+impl crate::backend::ExecBackend for PlacedRemote {
+    fn run(
+        &self,
+        cmd: &crate::backend::Command,
+    ) -> Result<crate::backend::Output, crate::backend::BackendError> {
+        self.machine.run(&cmd.argv)
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, crate::backend::BackendError> {
+        Err(crate::backend::BackendError::NotFound(path.to_string()))
+    }
+    fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), crate::backend::BackendError> {
+        Err(crate::backend::BackendError::Unsupported(
+            "a placed-machine fake writes nothing",
+        ))
+    }
+    fn list(
+        &self,
+        _path: &str,
+    ) -> Result<Vec<crate::backend::DirEntry>, crate::backend::BackendError> {
+        Ok(Vec::new())
+    }
+    fn stat(&self, _path: &str) -> Option<crate::backend::DirEntry> {
+        None
+    }
+    fn describe(&self) -> String {
+        format!("{} over ssh", self.host)
+    }
+    fn processes_arc(&self) -> Option<std::sync::Arc<dyn crate::exec::ProcessHost>> {
+        self.processes.clone()
+    }
+    fn processes(&self) -> Option<&dyn crate::exec::ProcessHost> {
+        self.processes.as_deref()
+    }
+    fn host_label(&self) -> Option<String> {
+        Some(self.host.clone())
+    }
+}
+
 /// The red this helper exists for: a box whose global config signs every commit with a key it has
 /// not got. A fixture repository must still commit, and the queue's landing rebases into one with
 /// the daemon's environment, so what the repository says in its own config is the whole remedy.
