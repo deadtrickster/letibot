@@ -72,7 +72,12 @@ fn a_row_whose_only_job_ended_is_ready_and_listed() {
         !waits_on_a_running_job(&snap[0], &no_jobs()),
         "the row is free once its job ended"
     );
-    assert_eq!(render_answer(&snap, &[]).matches("deploy").count(), 1);
+    // R443: the answer lists the rows a call CHANGED; a row freed by its job's end is ready work,
+    // and a call that touched it lists it once.
+    assert_eq!(
+        render_answer(&snap, &[&snap[0]]).matches("deploy").count(),
+        1
+    );
 }
 
 #[test]

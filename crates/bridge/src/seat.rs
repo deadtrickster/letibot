@@ -194,6 +194,24 @@ impl Seat {
         })
     }
 
+    /// The board as the `todos` read answers it by DEFAULT (R443): the rows that are work — open,
+    /// waiting, postponed — with their waits. Finished rows are the board's history, and reading
+    /// the whole board back per call is what made `todo_write` burn context on a long plan;
+    /// `{"all": true}` reaches the history through [`Seat::board_json`].
+    pub fn board_json_open(&self) -> Value {
+        let rows: Vec<TodoItem> = self
+            .board
+            .snapshot()
+            .into_iter()
+            .filter(|r| !matches!(r.status, TodoStatus::Completed | TodoStatus::Cancelled))
+            .collect();
+        json!({
+            "seat": self.id,
+            "rows": rows,
+            "version": self.board.version(),
+        })
+    }
+
     /// The seat called a tool: it is not idle, and a deadline already set moves to the end of the
     /// window from here. What this does NOT do is forget a notice already delivered - a seat that
     /// answers by calling a tool and changing nothing has not changed the plan.
@@ -404,9 +422,10 @@ impl Seat {
         Ok(self.persisted(json!({ "said": invocation.payload })))
     }
 
-    /// The answer to a call that changed the board: what it said, the rows as they now are, and
-    /// whether the store took them - a board that could not be written is said out loud rather than
-    /// silently living in one process's memory.
+    /// The answer to a call that changed the board: what it said and whether the store took them -
+    /// a board that could not be written is said out loud rather than silently living in one
+    /// process's memory. The rows are NOT here (R443): the write's reply names the rows the call
+    /// changed, and `todos` is where the board is read.
     fn persisted(&self, mut answer: Value) -> Value {
         let stored = opened(&self.store)
             .and_then(|s| {
@@ -414,7 +433,6 @@ impl Seat {
                     .map_err(|e| e.to_string())
             })
             .err();
-        answer["rows"] = self.board_json()["rows"].clone();
         answer["version"] = json!(self.board.version());
         answer["stored"] = json!(stored.is_none());
         if let Some(why) = stored {

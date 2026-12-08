@@ -84,14 +84,14 @@ fn a_quote_marks_exactly_one_row() {
     assert_eq!(snap[0].status, TodoStatus::Pending);
     assert_eq!(snap[1].status, TodoStatus::Completed);
     assert_eq!(snap[2].status, TodoStatus::Pending);
+    // R443: the reply lists the row the call moved, with its new state.
     assert!(
-        r.payload
-            .contains("of your own rows you named, 1 changed status"),
-        "{}",
+        r.payload.contains("[x] seat the tool"),
+        "the moved row is listed with its new state: {}",
         r.payload
     );
     assert!(
-        !r.payload.contains("left out of this call"),
+        !r.payload.contains("left out"),
         "no `todos` was sent, so nothing was left out of one: {}",
         r.payload
     );

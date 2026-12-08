@@ -257,4 +257,5 @@ mod r93;
 mod room;
 mod seat_tasks;
 mod seat_waits;
+mod terse;
 mod wait_on;

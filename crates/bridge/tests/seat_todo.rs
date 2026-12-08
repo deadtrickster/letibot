@@ -68,7 +68,9 @@ fn call(bridge: &Bridge, name: &str, args: Value) -> Result<Value, String> {
 }
 
 fn rows(bridge: &Bridge) -> Vec<TodoItem> {
-    let answer = call(bridge, "todos", json!({})).expect("the board reads");
+    // R443: the read lists only the rows that are work by default; these tests read the WHOLE
+    // board, finished rows included.
+    let answer = call(bridge, "todos", json!({"all": true})).expect("the board reads");
     serde_json::from_value(answer["rows"].clone()).expect("rows are the store's own type")
 }
 

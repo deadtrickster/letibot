@@ -3,7 +3,7 @@
 //! nothing removes one. The harness persists the board and watches its version.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,6 +47,13 @@ pub struct TodoBoard {
     /// store's own tables, so anything that counts the queue counts those and not this.
     queue: Mutex<Vec<TodoItem>>,
     version: AtomicU64,
+    /// R443: whether a reply of this session has already carried the wait-semantics paragraph.
+    /// The board lives and dies with the session, so "once" here is once per session; a flag on
+    /// the TOOL would not do, because a bridge rebuilds its tool on every call.
+    waits_prose: AtomicBool,
+    /// R443: whether a reply of this session has already warned about rows a `todos` call left
+    /// out. Same reasoning as [`Self::waits_prose`].
+    left_out_said: AtomicBool,
 }
 
 impl TodoBoard {
@@ -75,7 +82,23 @@ impl TodoBoard {
             operator: Mutex::new(theirs),
             queue: Mutex::new(queued),
             version: AtomicU64::new(0),
+            waits_prose: AtomicBool::new(false),
+            left_out_said: AtomicBool::new(false),
         }
+    }
+
+    /// R443: takes the once-per-session right to say the wait-semantics paragraph. The first call
+    /// that attaches a wait on this board gets `true` and every later one gets `false`, so the
+    /// manual rides a reply once and never repeats.
+    pub fn take_waits_prose(&self) -> bool {
+        !self.waits_prose.swap(true, Ordering::SeqCst)
+    }
+
+    /// R443: takes the once-per-session right to warn about rows a `todos` call left out. Callers
+    /// only take it when there IS an open row left out, so a call that omits nothing (or only
+    /// finished rows) leaves the right unspent.
+    pub fn take_left_out_warning(&self) -> bool {
+        !self.left_out_said.swap(true, Ordering::SeqCst)
     }
 
     /// The operator's half, replaced wholesale: a head sends its whole list on every change, and
@@ -3640,6 +3663,9 @@ impl TodoWriteTool {
         // the edges the row already carries - and a `job` name or a child's slug is resolved to the
         // id readers key on.
         let before = self.board.model_snapshot();
+        // And the WHOLE board as it stands above, so an `operator` move can be told apart from a
+        // row that already said its state (`before` is the model's half only).
+        let before_all = self.board.snapshot();
         if let Err(inv) = resolve_child_needs(&mut rows, self.children.as_deref(), jobs) {
             return inv;
         }
@@ -3753,7 +3779,6 @@ impl TodoWriteTool {
             };
             (ended, resolved)
         });
-        let (moved_mine, moved_theirs) = (moved.mine, moved.theirs);
         // What this call started with, so the reply can say which rows it did not remove - only
         // when `todos` was sent, since a call that names one row never said what the list is.
         let list_sent = args.get("todos").and_then(|v| v.as_array()).is_some();
@@ -3766,18 +3791,56 @@ impl TodoWriteTool {
         } else {
             Vec::new()
         };
-        // The list back to the model, as it now stands - so the next call is written against what
-        // the pane shows, not against what the model believes it wrote.
+        // R443: the rows THIS call changed - the ones `todos` made new or moved to a state or a
+        // wait the board did not have, the ones `update`/`operator` moved, and the ones this call
+        // put a wait on. The ask's row is one of them, and its edge is not on `plan` - the id is
+        // the room's - so it is named here. The rest of the board is counted, not listed: reading
+        // it back made a long plan cost a thousand bytes per update.
         let board = self.board.snapshot();
-        let mut wrote: Vec<&str> = rows.iter().map(|(c, _, _)| c.as_str()).collect();
-        // A row this call put a wait on is LISTED, not counted away as waiting: it is the row the
-        // model has to see, and the `wait_on`-alone reply has always drawn it. The ask's row is one
-        // of them, and its edge is not on `plan` - the id is the room's - so it is named here.
-        if let Some(attached) = &attached {
-            wrote.extend(attached.plan.iter().map(|(c, _)| c.as_str()));
-            wrote.extend(attached.pending.iter().map(|a| a.content.as_str()));
+        let moved_vs = |content: &str, status: &TodoStatus, prev: &[TodoItem]| -> bool {
+            prev.iter()
+                .find(|t| t.content.trim() == content.trim())
+                .is_none_or(|old| old.status != *status)
+        };
+        let mut changed_names: Vec<String> = Vec::new();
+        let mark = |name: &str, changed: &mut Vec<String>| {
+            let name = name.trim().to_string();
+            if !changed.contains(&name) && board.iter().any(|t| t.content.trim() == name) {
+                changed.push(name);
+            }
+        };
+        for (content, status, needs) in &rows {
+            match before.iter().find(|t| t.content.trim() == content.trim()) {
+                None => mark(content, &mut changed_names),
+                Some(old) if old.status != *status || old.needs.as_slice() != needs.as_slice() => {
+                    mark(content, &mut changed_names)
+                }
+                Some(_) => {}
+            }
         }
-        let mut out = render_answer(&board, &wrote);
+        for (content, status) in &updates {
+            if moved_vs(content, status, &before) {
+                mark(content, &mut changed_names);
+            }
+        }
+        for (content, status) in &ops {
+            if moved_vs(content, status, &before_all) {
+                mark(content, &mut changed_names);
+            }
+        }
+        if let Some(attached) = &attached {
+            for (content, _) in &attached.plan {
+                mark(content, &mut changed_names);
+            }
+            for ask in &attached.pending {
+                mark(&ask.content, &mut changed_names);
+            }
+        }
+        let changed: Vec<&TodoItem> = board
+            .iter()
+            .filter(|t| changed_names.iter().any(|c| *c == t.content.trim()))
+            .collect();
+        let mut out = render_answer(&board, &changed);
         if let Some((ended, resolved)) = &tasks_done {
             out.push('\n');
             out.push_str(&resolved_waits_note(resolved));
@@ -3797,56 +3860,40 @@ impl TodoWriteTool {
                 );
             }
         }
-        if !updates.is_empty() {
-            out.push_str(&format!(
-                "\nof your own rows you named, {} changed status{}.\n",
-                moved_mine,
-                if moved_mine == updates.len() {
-                    ""
-                } else {
-                    " (the rest already said that)"
-                }
-            ));
-            // A plan is often closed one row per call, each answered with the board. One call can
-            // name every row already finished.
-            if !list_sent
-                && board.iter().any(|t| {
-                    matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress) && !waits(t)
+        // R443: the left-out warning rides a `todos` call that omitted rows still OPEN, and it is
+        // said ONCE per session - finished rows are the history, not work the caller "meant to
+        // keep", and a warning every call is noise the model learns to skip. The right is taken
+        // only when there is an open row to name, so a call that omits only finished rows leaves
+        // it unspent for a later one.
+        if list_sent {
+            let open: Vec<&String> = omitted
+                .iter()
+                .filter(|content| {
+                    before.iter().any(|t| {
+                        t.content.trim() == content.trim()
+                            && matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress)
+                    })
                 })
-            {
-                out.push_str(
-                    "if any row above is already done, mark them all in one `update` now.\n",
-                );
+                .collect();
+            if !open.is_empty() && self.board.take_left_out_warning() {
+                out.push_str(&format!(
+                    "\n**{} of your open rows were left out of this `todos` call and are still on \
+                     the board**: {}. Nothing here removes a row — mark one `completed` when it is \
+                     done, and say in your reply when you are dropping a line of work.\n",
+                    open.len(),
+                    some_rows(
+                        open.iter().map(|c| (String::new(), c.as_str(), true)),
+                        "",
+                        3
+                    )
+                ));
             }
-        }
-        if !ops.is_empty() {
-            out.push_str(&format!(
-                "\nof the operator's rows you named, {} changed status{}.\n",
-                moved_theirs,
-                if moved_theirs == ops.len() {
-                    ""
-                } else {
-                    " (the rest already said that)"
-                }
-            ));
-        }
-        if !omitted.is_empty() {
-            out.push_str(&format!(
-                "\n**{} of your rows were left out of this call and are still on the board**: {}. \
-                 Nothing this tool sends removes a row — mark one `completed` when it is done, and \
-                 say in your reply when you are dropping a line of work.\n",
-                omitted.len(),
-                some_rows(
-                    omitted.iter().map(|c| (String::new(), c.as_str(), true)),
-                    "",
-                    3
-                )
-            ));
         }
         // The waits this same call attached, in the words `wait_on` alone would have used - and the
         // same sentences, so a model that sent both reads one answer rather than two.
         if let Some(attached) = &attached {
             out.push_str(&waits_said(
+                &self.board,
                 &attached.plan,
                 !attached.pending.is_empty(),
                 moved.waits_mine,
@@ -4549,8 +4596,6 @@ impl TodoWriteTool {
         };
         // A row this call puts a wait on is LISTED, not counted away as waiting: it is the row the
         // model has to see. The asks' rows are named too - their edges are attached below.
-        let mut wrote: Vec<&str> = waits.plan.iter().map(|(c, _)| c.as_str()).collect();
-        wrote.extend(waits.pending.iter().map(|a| a.content.as_str()));
         let mut moved = match self.board.write(&Changes {
             waits: &waits.plan,
             ..Changes::default()
@@ -4575,8 +4620,28 @@ impl TodoWriteTool {
                 Err(inv) => return inv,
             }
         }
-        let mut out = render_answer(&self.board.snapshot(), &wrote);
+        // R443: the rows this call put a wait on, in the form the write answer lists them - not the
+        // whole board, which `todos` is to list.
+        let board = self.board.snapshot();
+        let mut changed_names: Vec<String> = Vec::new();
+        for name in waits
+            .plan
+            .iter()
+            .map(|(c, _)| c.as_str())
+            .chain(waits.pending.iter().map(|a| a.content.as_str()))
+        {
+            let name = name.trim().to_string();
+            if !changed_names.contains(&name) && board.iter().any(|t| t.content.trim() == name) {
+                changed_names.push(name);
+            }
+        }
+        let changed: Vec<&TodoItem> = board
+            .iter()
+            .filter(|t| changed_names.iter().any(|c| *c == t.content.trim()))
+            .collect();
+        let mut out = render_answer(&board, &changed);
         out.push_str(&waits_said(
+            &self.board,
             &waits.plan,
             !waits.pending.is_empty(),
             moved.waits_mine,
@@ -4591,11 +4656,13 @@ impl TodoWriteTool {
     }
 }
 
-/// What a `wait_on` that landed is told: how many rows moved, and the two paragraphs a model needs
-/// to know what its waits now do - one for the `ask` that is also a question in a room, one for the
-/// row on another board. One source of the words, because a call that carries `todos` and `wait_on`
-/// together says them in the same reply.
+/// What a `wait_on` that landed is told: how many rows moved, and — on the FIRST wait this session
+/// attached — the paragraphs a model needs to know what its waits now do. The paragraphs are the
+/// tool's manual, not news about this call (R443): they ride one reply and never repeat, while the
+/// steered and room sentences are this call's own and always ride. One source of the words,
+/// because a call that carries `todos` and `wait_on` together says them in the same reply.
 fn waits_said(
+    board: &TodoBoard,
     plan: &[(String, Wait)],
     asked: bool,
     mine: usize,
@@ -4603,19 +4670,25 @@ fn waits_said(
     steered: &[String],
     room_said: &[String],
 ) -> String {
+    let prose = board.take_waits_prose();
     let mut out = format!(
         "\nwaits changed on {mine} of your rows and {theirs} of the operator's (the rest \
-         already said that). A row waiting on a running job or a subagent is not asked about \
-         until it ends; then it is asked about again. A row waiting on the operator is not \
-         asked about until they answer — their heads show the question loudly, the answer \
-         reaches you the moment they give it, and the rest of the plan keeps going meanwhile. A \
-         row waiting on something OUTSIDE this machine is not asked about for {} from when the \
-         wait was attached; then it is asked about again, since nothing here can see that wait \
-         end. Its words and status are unchanged. \
-         Restating one of YOUR rows in `todos` restates its `needs` too, so a `todos` entry \
-         without the wait takes it off.\n",
-        human_gap(EXTERNAL_QUIET)
+         already said that).\n"
     );
+    if prose {
+        out.push_str(&format!(
+            "A row waiting on a running job or a subagent is not asked about \
+             until it ends; then it is asked about again. A row waiting on the operator is not \
+             asked about until they answer — their heads show the question loudly, the answer \
+             reaches you the moment they give it, and the rest of the plan keeps going meanwhile. A \
+             row waiting on something OUTSIDE this machine is not asked about for {} from when the \
+             wait was attached; then it is asked about again, since nothing here can see that wait \
+             end. Its words and status are unchanged. \
+             Restating one of YOUR rows in `todos` restates its `needs` too, so a `todos` entry \
+             without the wait takes it off.\n",
+            human_gap(EXTERNAL_QUIET)
+        ));
+    }
     for note in steered {
         out.push_str(&format!("{note}\n"));
     }
@@ -4628,12 +4701,14 @@ fn waits_said(
             .iter()
             .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Ask { .. })))
     {
-        out.push_str(
-            "A row waiting on another session's answer is not asked about until it arrives: the \
+        if prose {
+            out.push_str(
+                "A row waiting on another session's answer is not asked about until it arrives: the \
              question is a row on that session's board and is nagged there, and the room is the \
              one that settles it, so nothing here has to wait on it. Restating the row keeps the \
              ask; `detach` takes it off and withdraws the question from the room.\n",
-        );
+            );
+        }
         for note in room_said {
             out.push_str(&format!("{note}\n"));
         }
@@ -4643,6 +4718,7 @@ fn waits_said(
     if plan
         .iter()
         .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Todo { .. })))
+        && prose
     {
         out.push_str(
             "A row waiting on ANOTHER board's row is not asked about until that board finishes \
@@ -4657,6 +4733,7 @@ fn waits_said(
     if plan
         .iter()
         .any(|(_, w)| matches!(w, Wait::On(TodoNeed::Job { handle }) if seat_task_shaped(handle)))
+        && prose
     {
         out.push_str(
             "A row waiting on one of YOUR OWN background tasks (`b…`, `k…`) is not asked about \
@@ -5522,46 +5599,161 @@ fn waits(t: &TodoItem) -> bool {
     })
 }
 
-/// What a `todo_write` answers with: the rows there is work on now. Finished and waiting rows are
-/// counted, not listed, or a long plan closed one row at a time reads the whole board back per row.
-/// A waiting row this call `wrote` is listed, so the model reads back the wait it just set.
-fn render_answer(todos: &[TodoItem], wrote: &[&str]) -> String {
-    let wrote_it = |t: &TodoItem| wrote.iter().any(|w| w.trim() == t.content.trim());
+/// What a `todo_write` answers with (R443): the rows THIS call changed, drawn as the list draws
+/// them, then one count line over the whole board. The old answer read every open row back, which
+/// cost a long plan a thousand bytes per update; the board itself is `todos`' to list.
+fn render_answer(todos: &[TodoItem], changed: &[&TodoItem]) -> String {
+    let mut out = String::new();
+    for (i, t) in changed.iter().enumerate() {
+        out.push_str(&row_line(t, i + 1));
+    }
+    let open = todos
+        .iter()
+        .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress) && !waits(t))
+        .count();
+    let waiting = todos
+        .iter()
+        .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress) && waits(t))
+        .count();
     let done = todos
         .iter()
         .filter(|t| t.status == TodoStatus::Completed)
         .count();
-    let waiting = todos
+    out.push_str(&format!("{open} open, {waiting} waiting, {done} done"));
+    // Rows the operator set aside or struck off are not work, and counting them apart keeps the
+    // count line honest about what the board holds.
+    let aside = todos
         .iter()
-        .filter(|t| {
-            matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress)
-                && waits(t)
-                && !wrote_it(t)
-        })
+        .filter(|t| matches!(t.status, TodoStatus::Postponed | TodoStatus::Cancelled))
         .count();
-    let mut out = render_rows(todos, |t| match t.status {
-        TodoStatus::Completed => false,
-        TodoStatus::Pending | TodoStatus::InProgress => !waits(t) || wrote_it(t),
-        TodoStatus::Postponed | TodoStatus::Cancelled => true,
-    });
-    // A zero is not a row left out, and the wait's explanation only matters beside a wait.
-    let mut gone = Vec::new();
-    if done > 0 {
-        gone.push(format!("{done} done"));
+    if aside > 0 {
+        out.push_str(&format!(" ({aside} set aside or struck off)"));
     }
-    if waiting > 0 {
-        gone.push(format!(
-            "{waiting} waiting on something (each is asked about when its wait ends, or when \
-             the row moves)"
-        ));
-    }
-    if !gone.is_empty() {
-        out.push_str(&format!(
-            "\nnot listed: {}. They are still on the board.\n",
-            gone.join(", ")
-        ));
-    }
+    out.push('\n');
     out
+}
+
+/// One row of the list, as both the read and the write answer draw it: number, mark, the row's own
+/// words, its author, and what it waits for.
+fn row_line(t: &TodoItem, n: usize) -> String {
+    let mark = match t.status {
+        TodoStatus::Pending => "[ ]",
+        TodoStatus::InProgress => "[~]",
+        TodoStatus::Completed => "[x]",
+        // The operator's own marks. See the legend below the list for what each means to the
+        // reader that has to act on it.
+        TodoStatus::Postponed => "[p]",
+        TodoStatus::Cancelled => "[c]",
+    };
+    // And who wrote it, or `operator` is a field the model cannot aim: a row marked with the
+    // operator's name moves with `operator`, one marked yours with `update`, and a parent's with
+    // no field at all. Content is printed verbatim - it is the name to quote back.
+    let author = match &t.by {
+        TodoBy::Operator => "the operator's".to_string(),
+        // The operator's own string, verbatim and in full - `Parent s-…` - because a
+        // child reading its own board has to be able to tell what it decided from what it
+        // was told, and by whom.
+        TodoBy::Parent(who) => who.clone(),
+        // The queue's own word. A row of the merge queue's is one no field of this tool
+        // disposes of: the verdict takes it off, and the daemon replaces the half from the store.
+        TodoBy::Queue => "the merge queue's".to_string(),
+        TodoBy::Model => "yours".to_string(),
+        TodoBy::Peer(handle) => format!("{handle}'s (driving this session)"),
+    };
+    format!(
+        "  {n}. {mark} {content}  — {author}{waits_and_answered}",
+        content = t.content,
+        waits_and_answered = {
+            // And what it waits for: an edge the model cannot see is an edge it cannot maintain, so
+            // the first rewrite of a row's text would silently break every edge into it.
+            let named: Vec<String> = t
+                .needs
+                .iter()
+                // A room edge with nothing coming is not a wait, and the line says `waiting on`:
+                // listing it would tell the model to wait for what it must finish. An `owed`
+                // edge is the same, one door over: it is met, and the asker's row waits.
+                .filter(|need| {
+                    !matches!(
+                        need,
+                        TodoNeed::Answered { .. }
+                            | TodoNeed::Room { working: false, .. }
+                            | TodoNeed::Owed { .. }
+                    )
+                })
+                .map(|need| match need {
+                    TodoNeed::Row { content } => format!("`{}`", content.trim()),
+                    // The child, by its id, because that is what the model has to hand to
+                    // `task_result` - the same rule the nag's own line keeps.
+                    TodoNeed::Child { id } => format!("the child `{id}`"),
+                    // The job, by its handle, because that is what the model has to hand
+                    // `job_output` or `job_kill` - the same rule the child's id keeps, and the
+                    // same rule the nag's own line keeps.
+                    TodoNeed::Job { handle } => format!("the job `{handle}`"),
+                    TodoNeed::Monitor { name } => format!("the monitor `{name}`"),
+                    TodoNeed::Pid { pid, .. } => format!("the process `{pid}`"),
+                    // The room's item, by the number `room`'s own verbs take - the edge
+                    // the daemon's room pass puts on a `you hold …` row while the room is
+                    // working on it, so a model reading its list sees why the row is quiet.
+                    TodoNeed::Room { item, .. } => format!("the room item `#{item}`"),
+                    // The operator, by the question - the words they were asked, so the
+                    // model can see what it is waiting for and try to work it out itself.
+                    TodoNeed::Operator { question, .. } => {
+                        format!("the OPERATOR — asked \"{}\"", question.trim())
+                    }
+                    // The peer, by its handle and its words - *"`serenedb` - asked \"which
+                    // port?\" (ask #4211 in host)"* - so the model reads who holds it and
+                    // which ask the room will settle.
+                    TodoNeed::Ask {
+                        ask,
+                        of,
+                        room,
+                        question,
+                    } => format!(
+                        "the session `{}` - asked \"{}\" (ask #{ask} in {room})",
+                        of.trim(),
+                        question.trim()
+                    ),
+                    TodoNeed::Owed { .. } => unreachable!("filtered above"),
+                    TodoNeed::Answered { .. } => unreachable!("filtered above"),
+                    // In the reader's own words: they are all the edge has, and they say what
+                    // the row is waiting for better than any word this build could add.
+                    TodoNeed::External { what, .. } => what.trim().to_string(),
+                    // Another board's row, by that board's name and the row's own words: the
+                    // reader sees whose work it is, and the sweep frees it when they finish.
+                    TodoNeed::Todo { seat, content } => {
+                        format!("{}'s \"{}\"", seat.trim(), content.trim())
+                    }
+                    // A merge-queue row, by the id `queue` prints: the reader sees which
+                    // branch its row waits on, and the sweep closes the row when it lands.
+                    TodoNeed::Queue { id } => format!("the queue row `{id}`"),
+                    TodoNeed::Unknown => "a kind this build cannot evaluate".to_string(),
+                })
+                .collect();
+            // And what the operator ANSWERED, on the row it unblocked: *"todo becomes
+            // unblocked with reply attached"*. Said after the waits, so a row that was asked
+            // twice reads in order.
+            let answered: Vec<String> = t
+                .needs
+                .iter()
+                .filter_map(|need| match need {
+                    TodoNeed::Answered {
+                        question, reply, ..
+                    } => Some(format!(
+                        "  (answered: you asked \"{}\" — {})",
+                        question.trim(),
+                        reply
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let waiting = if named.is_empty() {
+                String::new()
+            } else {
+                format!("  (waiting on {})", named.join(", "))
+            };
+            format!("{waiting}{}\n", answered.join(""))
+        }
+    )
 }
 
 /// The rows `keep` admits, numbered as shown; the header counts the whole board.
@@ -5581,127 +5773,7 @@ fn render_rows(todos: &[TodoItem], keep: impl Fn(&TodoItem) -> bool) -> String {
     };
     let todos = shown;
     for (i, t) in todos.iter().enumerate() {
-        let mark = match t.status {
-            TodoStatus::Pending => "[ ]",
-            TodoStatus::InProgress => "[~]",
-            TodoStatus::Completed => "[x]",
-            // The operator's own marks. See the legend below the list for what each means to the
-            // reader that has to act on it.
-            TodoStatus::Postponed => "[p]",
-            TodoStatus::Cancelled => "[c]",
-        };
-        // And who wrote it, or `operator` is a field the model cannot aim: a row marked with the
-        // operator's name moves with `operator`, one marked yours with `update`, and a parent's with
-        // no field at all. Content is printed verbatim - it is the name to quote back.
-        let author = match &t.by {
-            TodoBy::Operator => "the operator's".to_string(),
-            // The operator's own string, verbatim and in full - `Parent s-…` - because a
-            // child reading its own board has to be able to tell what it decided from what it
-            // was told, and by whom.
-            TodoBy::Parent(who) => who.clone(),
-            // The queue's own word. A row of the merge queue's is one no field of this tool
-            // disposes of: the verdict takes it off, and the daemon replaces the half from the store.
-            TodoBy::Queue => "the merge queue's".to_string(),
-            TodoBy::Model => "yours".to_string(),
-            TodoBy::Peer(handle) => format!("{handle}'s (driving this session)"),
-        };
-        out.push_str(&format!(
-            "  {}. {} {}  — {}{}\n",
-            i + 1,
-            mark,
-            t.content,
-            author,
-            // And what it waits for: an edge the model cannot see is an edge it cannot maintain, so
-            // the first rewrite of a row's text would silently break every edge into it.
-            {
-                let named: Vec<String> = t
-                    .needs
-                    .iter()
-                    // A room edge with nothing coming is not a wait, and the line says `waiting on`:
-                    // listing it would tell the model to wait for what it must finish. An `owed`
-                    // edge is the same, one door over: it is met, and the asker's row waits.
-                    .filter(|need| {
-                        !matches!(
-                            need,
-                            TodoNeed::Answered { .. }
-                                | TodoNeed::Room { working: false, .. }
-                                | TodoNeed::Owed { .. }
-                        )
-                    })
-                    .map(|need| match need {
-                        TodoNeed::Row { content } => format!("`{}`", content.trim()),
-                        // The child, by its id, because that is what the model has to hand to
-                        // `task_result` - the same rule the nag's own line keeps.
-                        TodoNeed::Child { id } => format!("the child `{id}`"),
-                        // The job, by its handle, because that is what the model has to hand
-                        // `job_output` or `job_kill` - the same rule the child's id keeps, and the
-                        // same rule the nag's own line keeps.
-                        TodoNeed::Job { handle } => format!("the job `{handle}`"),
-                        TodoNeed::Monitor { name } => format!("the monitor `{name}`"),
-                        TodoNeed::Pid { pid, .. } => format!("the process `{pid}`"),
-                        // The room's item, by the number `room`'s own verbs take - the edge
-                        // the daemon's room pass puts on a `you hold …` row while the room is
-                        // working on it, so a model reading its list sees why the row is quiet.
-                        TodoNeed::Room { item, .. } => format!("the room item `#{item}`"),
-                        // The operator, by the question - the words they were asked, so the
-                        // model can see what it is waiting for and try to work it out itself.
-                        TodoNeed::Operator { question, .. } => {
-                            format!("the OPERATOR — asked \"{}\"", question.trim())
-                        }
-                        // The peer, by its handle and its words - *"`serenedb` - asked \"which
-                        // port?\" (ask #4211 in host)"* - so the model reads who holds it and
-                        // which ask the room will settle.
-                        TodoNeed::Ask {
-                            ask,
-                            of,
-                            room,
-                            question,
-                        } => format!(
-                            "the session `{}` - asked \"{}\" (ask #{ask} in {room})",
-                            of.trim(),
-                            question.trim()
-                        ),
-                        TodoNeed::Owed { .. } => unreachable!("filtered above"),
-                        TodoNeed::Answered { .. } => unreachable!("filtered above"),
-                        // In the reader's own words: they are all the edge has, and they say what
-                        // the row is waiting for better than any word this build could add.
-                        TodoNeed::External { what, .. } => what.trim().to_string(),
-                        // Another board's row, by that board's name and the row's own words: the
-                        // reader sees whose work it is, and the sweep frees it when they finish.
-                        TodoNeed::Todo { seat, content } => {
-                            format!("{}'s \"{}\"", seat.trim(), content.trim())
-                        }
-                        // A merge-queue row, by the id `queue` prints: the reader sees which
-                        // branch its row waits on, and the sweep closes the row when it lands.
-                        TodoNeed::Queue { id } => format!("the queue row `{id}`"),
-                        TodoNeed::Unknown => "a kind this build cannot evaluate".to_string(),
-                    })
-                    .collect();
-                // And what the operator ANSWERED, on the row it unblocked: *"todo becomes
-                // unblocked with reply attached"*. Said after the waits, so a row that was asked
-                // twice reads in order.
-                let answered: Vec<String> = t
-                    .needs
-                    .iter()
-                    .filter_map(|need| match need {
-                        TodoNeed::Answered {
-                            question, reply, ..
-                        } => Some(format!(
-                            "  (answered: you asked \"{}\" — {})",
-                            question.trim(),
-                            reply
-                        )),
-                        _ => None,
-                    })
-                    .collect();
-                let waiting = if named.is_empty() {
-                    String::new()
-                } else {
-                    format!("  (waiting on {})", named.join(", "))
-                };
-                format!("{waiting}{}", answered.join(""))
-            }
-        ));
+        out.push_str(&row_line(t, i + 1));
     }
     // And what `[p]` means, because the model has to stop proposing the row without being told
     // twice: a mark with no legend reads as mine to pick up. Said only when such a row exists.

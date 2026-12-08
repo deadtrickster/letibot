@@ -2522,8 +2522,14 @@ fn todo_list() -> Vec<Value> {
         ),
         tool(
             "todos",
-            "This seat's todo board as it stands, with each row's waits.",
-            json!({ "type": "object", "properties": {} }),
+            "This seat's todo board as it stands, with each row's waits: the rows that are work by \
+             default, `{\"all\": true}` for finished rows too.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "all": {"type": "boolean", "description": "Include completed and cancelled rows."}
+                }
+            }),
         ),
         tool(
             "todo_answer",
@@ -2857,7 +2863,17 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
         "queue" => crate::queue_desk::call(bridge, args),
         "leticode_queue_verb" => crate::queue_desk::verb_call(bridge, args),
         "todo_write" => bridge.seat()?.write(args),
-        "todos" => Ok(bridge.seat()?.board_json()),
+        "todos" => {
+            // R443: the read lists the rows that are work by default; `{"all": true}` reaches the
+            // finished ones.
+            let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            let seat = bridge.seat()?;
+            Ok(if all {
+                seat.board_json()
+            } else {
+                seat.board_json_open()
+            })
+        }
         "todo_answer" => bridge.seat()?.answer(args),
         "seat_job_start" => {
             let Some(argv) = args.get("argv").and_then(|a| a.as_array()) else {

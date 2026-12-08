@@ -841,16 +841,14 @@ fn the_whole_list_upserts_and_a_row_left_out_stays_on_the_board() {
         &mut sink,
     );
     assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
-    // The answer lists what is open and counts the done row rather than reading it back.
+    // R443: the answer lists the rows this call WROTE (all three are new here) and counts the
+    // board in one line.
+    assert!(r.payload.contains("[x] read the harness"), "{}", r.payload);
     assert!(
-        r.payload.contains("(3 rows, 2 open shown)"),
+        r.payload.contains("2 open, 0 waiting, 1 done"),
         "{}",
         r.payload
     );
-    assert!(!r.payload.contains("read the harness"), "{}", r.payload);
-    assert!(r.payload.contains("not listed: 1 done"), "{}", r.payload);
-    // No count of nothing: zero rows waiting is not a row left out.
-    assert!(!r.payload.contains("0 waiting"), "{}", r.payload);
     assert!(r.payload.contains("[~] seat the tool"), "{}", r.payload);
     // The board holds what was written, in order.
     let snap = board.snapshot();
@@ -858,7 +856,7 @@ fn the_whole_list_upserts_and_a_row_left_out_stays_on_the_board() {
     assert_eq!(snap[0].status, TodoStatus::Completed);
     assert_eq!(snap[2].content, "render the pane");
     assert!(
-        !r.payload.contains("left out of this call"),
+        !r.payload.contains("left out"),
         "the first write left nothing out: {}",
         r.payload
     );
@@ -890,11 +888,18 @@ fn the_whole_list_upserts_and_a_row_left_out_stays_on_the_board() {
         TodoStatus::InProgress,
         "and the named row moved"
     );
+    // R443: the warning names the OPEN rows it did not remove, said once. The finished row is
+    // history, not work left out, and the row the call moved is listed with its new state.
     assert!(
-        r2.payload.contains("left out of this call")
-            && r2.payload.contains("read the harness")
-            && r2.payload.contains("seat the tool"),
-        "**the reply names the rows it did NOT remove**: {}",
+        r2.payload.contains("left out of this `todos` call")
+            && r2.payload.contains("seat the tool")
+            && !r2.payload.contains("read the harness"),
+        "**the warning names the open rows it did NOT remove**: {}",
+        r2.payload
+    );
+    assert!(
+        r2.payload.contains("[~] render the pane"),
+        "and the row the call moved is listed: {}",
         r2.payload
     );
     // And the version moved twice, which is what the harness flush reads - once per call that
@@ -936,10 +941,10 @@ fn a_missing_list_a_bad_status_and_an_empty_entry_all_refuse_by_name() {
     assert!(board.snapshot().is_empty());
 }
 
-/// Closing a long plan one `update` at a time read the whole board back per row: 75 rows a call,
-/// the done and the waiting among them. The answer lists what is left and says to batch the rest.
+/// Closing a long plan one `update` at a time used to read the whole board back per row. R443:
+/// the answer lists the row the call moved and counts the board in one line.
 #[test]
-fn an_update_answers_with_the_open_rows_and_asks_to_batch_the_finished_ones() {
+fn an_update_answers_with_the_row_it_moved_and_a_count_line() {
     let (rt, _board) = runtime();
     let mut sink = RecordingToolSink::new();
     let r = rt.invoke(
@@ -963,10 +968,15 @@ fn an_update_answers_with_the_open_rows_and_asks_to_batch_the_finished_ones() {
     );
     assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.payload);
     let p = &r.payload;
-    assert!(p.contains("[ ] second"), "the open row is listed: {p}");
-    assert!(!p.contains("long done"), "a done row is listed: {p}");
-    assert!(!p.contains("] first"), "the row just closed is listed: {p}");
-    assert!(!p.contains("after second"), "a waiting row is listed: {p}");
-    assert!(p.contains("not listed: 2 done, 1 waiting"), "{p}");
-    assert!(p.contains("mark them all in one `update`"), "{p}");
+    // The row this call moved, with its new state, and nothing else of the board listed.
+    assert!(p.contains("[x] first"), "the moved row is listed: {p}");
+    assert!(!p.contains("long done"), "an untouched row is listed: {p}");
+    assert!(!p.contains("] second"), "an untouched row is listed: {p}");
+    assert!(
+        !p.contains("after second"),
+        "an untouched row is listed: {p}"
+    );
+    // One count line over the WHOLE board: first and long done are done, second is open, and
+    // "after second" waits on it.
+    assert!(p.contains("1 open, 1 waiting, 2 done"), "{p}");
 }

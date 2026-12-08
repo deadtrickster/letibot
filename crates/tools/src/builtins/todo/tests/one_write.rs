@@ -258,9 +258,9 @@ fn a_resolved_edge_closes_its_row_in_the_same_write() {
     assert_eq!(closed, vec!["queue m-9 closed `push once it lands`"]);
 }
 
-/// A large board is not printed back on every call: the rows a call left out are counted and a few
-/// named, and a quote that matches nothing names the nearest rows rather than all of them. A board
-/// of 188 rows cost 30 000 characters per call when every row was repeated.
+/// A large board is not printed back on every call (R443): the reply names the row the call moved
+/// and counts the board, and a quote that matches nothing names the nearest rows rather than all
+/// of them. A board of 188 rows cost 30 000 characters per call when every row was repeated.
 #[test]
 fn a_large_board_is_counted_not_repeated() {
     let rows: Vec<TodoItem> = (0..60)
@@ -284,9 +284,12 @@ fn a_large_board_is_counted_not_repeated() {
     );
     assert!(ok(&r), "{}", said(&r));
     let p = said(&r);
-    assert!(p.contains("60 of your rows were left out"), "{p}");
-    assert!(p.contains("and 57 more on the board"), "{p}");
-    assert!(p.len() < 4_000, "the board was repeated: {} chars", p.len());
+    assert!(p.contains("[~] benchmark the rig"), "{p}");
+    // The 60 finished rows are the history, not work left out: counted, never listed. The row
+    // just moved is in progress on no wait, so it counts as open.
+    assert!(p.contains("1 open, 0 waiting, 60 done"), "{p}");
+    assert!(!p.contains("long ago"), "a finished row was listed: {p}");
+    assert!(p.len() < 600, "the board was repeated: {} chars", p.len());
 
     let r = tool.write(
         &json!({"update": [{"content": "benchmark the rigs", "status": "completed"}]}),
