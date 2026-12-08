@@ -56,6 +56,22 @@ impl Tool for Pkill {
                 "an empty pattern matches everything; refused.",
             );
         }
+        // The pids this tool can signal are THIS daemon's, and the pattern came from the
+        // session's own machine: on a placement, matching locally would signal processes of
+        // the daemon's box that happen to carry the placed host's process name (R447).
+        if let Some(host) = ctx.backend.host_label() {
+            return Invocation::failed(
+                format!(
+                    "pkill signals the daemon's own machine, and this session's tools run on \
+                     {host}"
+                ),
+                format!(
+                    "the processes matching a pattern here would be of the daemon's box, not of \
+                     {host}, and a signal to them is a signal to the wrong machine. Use `bash` \
+                     with `pkill <pattern>` on {host} itself. Nothing was signalled."
+                ),
+            );
+        }
         let host = ctx.backend.processes();
         let protected: Vec<(u32, String)> = host
             .map(|h| h.protected().into_iter().map(|p| (p.pid, p.why)).collect())
@@ -334,5 +350,50 @@ mod tests {
             r#"{"pattern": "x", "action": "kill", "pids": [2], "signal": "9"}"#,
         );
         assert!(bad.contains("there are four"), "{bad}");
+    }
+
+    /// A placed session's `pkill` refuses by the placed host's name (R447): a pattern that
+    /// matches a live local process must not reach the local listing, or the signal goes to
+    /// the daemon's box instead of the placement.
+    #[test]
+    fn a_placed_session_is_refused_by_the_hosts_name_and_signals_no_local_process() {
+        let mut child = Command::new("sleep")
+            .arg("7.4471")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        struct Admit;
+        impl crate::runtime::Gate for Admit {
+            fn admit(&mut self, _: &crate::runtime::GateCall<'_>) -> crate::runtime::GateDecision {
+                crate::runtime::GateDecision::Admit
+            }
+        }
+        let mut reg = Registry::new();
+        reg.register(Box::new(Pkill)).unwrap();
+        let mut rt = ToolRuntime::new(
+            reg,
+            Box::new(crate::testing::PlacedHost {
+                host: "lab1x3 over ssh".into(),
+            }),
+        )
+        .with_gate(Box::new(Admit));
+        let payload = run(&mut rt, r#"{"pattern": "sleep 7.4471"}"#);
+        child.kill().ok();
+        child.wait().ok();
+        assert!(
+            payload.contains("lab1x3"),
+            "the refusal must name the placed host: {payload}"
+        );
+        assert!(
+            payload.contains("Nothing was signalled"),
+            "the refusal must say nothing was signalled: {payload}"
+        );
+        assert!(
+            !payload.contains("7.4471") || !payload.contains("1 process(es) match"),
+            "the local process listing was reached: {payload}"
+        );
     }
 }

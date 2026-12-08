@@ -29,6 +29,25 @@ fn no_process_host(ctx: &InvokeCtx<'_>) -> Invocation {
     )
 }
 
+/// A `pid` or `process` watch resolves against THIS daemon's `/proc`, so on a placement it
+/// would watch the daemon's box while the session works elsewhere (R447). `None` when the
+/// backend is this machine's, which is the ordinary case.
+fn placed_refusal(host: Option<String>, kind: &str) -> Option<Invocation> {
+    let host = host?;
+    Some(Invocation::failed(
+        format!(
+            "a `{kind}` monitor would watch the daemon's own machine, and this session's \
+             tools run on {host}"
+        ),
+        format!(
+            "the process it resolved would be one of the daemon's box, not of {host}. The \
+             `{kind}` condition cannot be routed to another machine from here: watch this \
+             session's own work with `job`, or end the process with `bash` on {host}. Nothing \
+             was declared."
+        ),
+    ))
+}
+
 impl Tool for Monitor {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
@@ -248,6 +267,9 @@ impl Tool for Monitor {
                 std::time::Duration::from_millis(ms),
             )))
         } else if let Some(pid) = args.get("pid").and_then(|v| v.as_u64()) {
+            if let Some(inv) = placed_refusal(ctx.backend.host_label(), "pid") {
+                return inv;
+            }
             let pid = u32::try_from(pid).unwrap_or(u32::MAX);
             if crate::exec::procs::self_and_ancestors().contains(&pid) {
                 return Invocation::failed(
@@ -269,6 +291,9 @@ impl Tool for Monitor {
                 what,
             )))
         } else if let Some(pat) = args.get("process").and_then(|v| v.as_str()) {
+            if let Some(inv) = placed_refusal(ctx.backend.host_label(), "process") {
+                return inv;
+            }
             let pat = pat.trim();
             if pat.is_empty() {
                 return Invocation::failed(
@@ -703,6 +728,7 @@ pub fn watchable(host: &dyn ProcessHost) -> (Vec<JobId>, Vec<ScopeId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec::Monitors;
 
     /// If this fails, an argument has come back that brings the whole failure mode with it:
     /// a pattern a shell matches against output that includes the shell.
@@ -868,5 +894,212 @@ mod tests {
             already_watched(&ms, &other, "pr227", &serde_json::json!({})).is_none(),
             "another pull request is its own watch"
         );
+    }
+
+    /// The VM-placement shape (R447): a process host WITH a monitor mechanism - the pid and
+    /// `process` arms are reachable - whose backend answers `host_label` with another machine.
+    /// `FirecodeBackend` is exactly this: a local `HostProcesses` and a label saying otherwise.
+    struct PlacedProcesses {
+        monitors: std::sync::Arc<Monitors>,
+    }
+
+    impl ProcessHost for PlacedProcesses {
+        fn describe(&self) -> String {
+            "a placed host's table".into()
+        }
+        fn spawn(
+            &self,
+            _req: &crate::exec::SpawnRequest,
+        ) -> Result<crate::exec::JobId, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::Spawn(
+                "a fixture starts nothing".into(),
+            ))
+        }
+        fn arm_deadline(&self, _job: &crate::exec::JobId, _after: Duration) {}
+        fn wait_job(
+            &self,
+            _job: &crate::exec::JobId,
+            _deadline: Duration,
+        ) -> Result<crate::exec::Waited, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::NoSuchJob(
+                "a fixture waits for nothing".into(),
+            ))
+        }
+        fn wait_scope(
+            &self,
+            _scope: &ScopeId,
+            _deadline: Duration,
+        ) -> Result<crate::exec::Waited, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::NoScopes(
+                "a fixture waits for no scope".into(),
+            ))
+        }
+        fn job(&self, _job: &crate::exec::JobId) -> Option<crate::exec::JobView> {
+            None
+        }
+        fn jobs(&self) -> Vec<crate::exec::JobView> {
+            Vec::new()
+        }
+        fn output(
+            &self,
+            _job: &crate::exec::JobId,
+            _from: u64,
+            _limit: usize,
+        ) -> Result<crate::exec::OutputSlice, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::NoSuchJob(
+                "a fixture has no output".into(),
+            ))
+        }
+        fn kill_job_as(
+            &self,
+            _job: &crate::exec::JobId,
+            _by: &str,
+        ) -> Result<crate::exec::Reaping, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::NoSuchJob(
+                "a fixture ends nothing".into(),
+            ))
+        }
+        fn end_scope(
+            &self,
+            _scope: &ScopeId,
+        ) -> Result<crate::exec::Reaping, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::NoScopes(
+                "a fixture ends no scope".into(),
+            ))
+        }
+        fn promote(
+            &self,
+            _job: &crate::exec::JobId,
+            _to: ScopeKind,
+            _name: Option<&str>,
+            _how: letibot_transcript::Backgrounding,
+        ) -> Result<crate::exec::Promotion, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::NoScopes(
+                "a fixture promotes nothing".into(),
+            ))
+        }
+        fn promotions(&self) -> Vec<crate::exec::Promotion> {
+            Vec::new()
+        }
+        fn scopes(&self) -> Vec<ScopeId> {
+            Vec::new()
+        }
+        fn reap_log(&self) -> Vec<crate::exec::Reaping> {
+            Vec::new()
+        }
+        fn protected(&self) -> Vec<crate::exec::Protected> {
+            Vec::new()
+        }
+        fn scope_for(
+            &self,
+            _kind: ScopeKind,
+            _name: Option<&str>,
+        ) -> Result<ScopeId, crate::exec::ExecError> {
+            Err(crate::exec::ExecError::NoScopes(
+                "a fixture opens no scope".into(),
+            ))
+        }
+        fn monitors(&self) -> Option<&std::sync::Arc<Monitors>> {
+            Some(&self.monitors)
+        }
+    }
+
+    struct PlacedVmBackend {
+        processes: std::sync::Arc<PlacedProcesses>,
+    }
+
+    impl crate::backend::ExecBackend for PlacedVmBackend {
+        fn run(
+            &self,
+            _cmd: &crate::backend::Command,
+        ) -> Result<crate::backend::Output, crate::backend::BackendError> {
+            Err(crate::backend::BackendError::Unsupported(
+                "a fixture runs nothing",
+            ))
+        }
+        fn read(&self, path: &str) -> Result<Vec<u8>, crate::backend::BackendError> {
+            Err(crate::backend::BackendError::NotFound(path.to_string()))
+        }
+        fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), crate::backend::BackendError> {
+            Err(crate::backend::BackendError::Unsupported(
+                "a fixture writes nothing",
+            ))
+        }
+        fn list(
+            &self,
+            _path: &str,
+        ) -> Result<Vec<crate::backend::DirEntry>, crate::backend::BackendError> {
+            Ok(Vec::new())
+        }
+        fn stat(&self, _path: &str) -> Option<crate::backend::DirEntry> {
+            None
+        }
+        fn describe(&self) -> String {
+            "lab1x3 in a firecode VM".into()
+        }
+        fn processes_arc(&self) -> Option<std::sync::Arc<dyn ProcessHost>> {
+            Some(self.processes.clone())
+        }
+        fn processes(&self) -> Option<&dyn ProcessHost> {
+            Some(self.processes.as_ref())
+        }
+        fn host_label(&self) -> Option<String> {
+            Some("lab1x3 in a firecode VM".into())
+        }
+    }
+
+    /// R447: the `pid` and `process` arms resolve against THIS daemon's process table, so a
+    /// placed session's monitor must refuse by the placed host's name - not arm a watcher over
+    /// a pid of the daemon's box while the session works elsewhere.
+    #[test]
+    fn a_placed_session_pid_and_process_watches_refuse_by_the_hosts_name() {
+        struct Admit;
+        impl crate::runtime::Gate for Admit {
+            fn admit(&mut self, _: &crate::runtime::GateCall<'_>) -> crate::runtime::GateDecision {
+                crate::runtime::GateDecision::Admit
+            }
+        }
+        let mut reg = crate::runtime::Registry::new();
+        reg.register(Box::new(Monitor)).unwrap();
+        let processes = std::sync::Arc::new(PlacedProcesses {
+            monitors: std::sync::Arc::new(Monitors::new()),
+        });
+        let rt = crate::runtime::ToolRuntime::new(reg, Box::new(PlacedVmBackend { processes }))
+            .with_gate(Box::new(Admit));
+        for (arm, args) in [
+            (
+                "pid",
+                serde_json::json!({"name": "m1", "pid": 4_000_001u64}),
+            ),
+            (
+                "process",
+                serde_json::json!({"name": "m2", "process": "sleep 7.4471"}),
+            ),
+        ] {
+            let r = rt.invoke(
+                "t",
+                &letibot_transcript::ToolCall {
+                    id: "c".into(),
+                    name: "monitor".into(),
+                    arguments: args.to_string(),
+                },
+                &mut crate::NullToolSink,
+            );
+            assert!(
+                matches!(r.outcome, letibot_transcript::ToolOutcome::Failed { .. }),
+                "the `{arm}` arm was not refused: {}",
+                r.payload
+            );
+            assert!(
+                r.payload.contains("lab1x3"),
+                "the `{arm}` refusal must name the placed host: {}",
+                r.payload
+            );
+            assert!(
+                r.payload.contains("Nothing was declared"),
+                "the `{arm}` refusal must say nothing was declared: {}",
+                r.payload
+            );
+        }
     }
 }

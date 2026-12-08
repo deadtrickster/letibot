@@ -38,6 +38,21 @@ impl Tool for Ps {
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
+        // This tool reads THIS daemon's `/proc`. On a placement the session's processes are on
+        // another machine, so every row would answer about the daemon's box - the report that
+        // opened R447 was exactly that: a lab1x3 session's `ps` listing lab2x1's darwins.
+        if let Some(host) = ctx.backend.host_label() {
+            return Invocation::failed(
+                format!(
+                    "ps reads the daemon's own machine, and this session's tools run on {host}"
+                ),
+                format!(
+                    "every row it could print would be a process of the daemon's box, not of \
+                     {host}. Run `ps -eo pid,ppid,etime,stat,pcpu,rss,args` with `bash` to list \
+                     {host}'s processes, or `fanout` for many hosts at once. Nothing was read."
+                ),
+            );
+        }
         let limit = args
             .get("limit")
             .and_then(|v| v.as_u64())
@@ -209,7 +224,7 @@ fn rss_word(kb: u64) -> String {
 mod tests {
     use super::*;
     use crate::runtime::{Registry, ToolRuntime};
-    use letibot_transcript::ToolCall;
+    use letibot_transcript::{ToolCall, ToolOutcome};
 
     fn run(args: Value) -> crate::ToolResult {
         let mut reg = Registry::new();
@@ -226,6 +241,51 @@ mod tests {
             },
             &mut crate::NullToolSink,
         )
+    }
+
+    /// A placed session's `ps` answers for the placed host or not at all (R447): the local
+    /// table must not be the answer, so a live local process whose name the pattern would
+    /// match is proof the refusal came before any `/proc` read.
+    #[test]
+    fn a_placed_session_is_refused_by_the_hosts_name_and_reads_no_local_table() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("7.4471")
+            .spawn()
+            .expect("sleep");
+        let mut reg = Registry::new();
+        reg.register(Box::new(Ps)).unwrap();
+        let rt = ToolRuntime::new(
+            reg,
+            Box::new(crate::testing::PlacedHost {
+                host: "lab1x3 over ssh".into(),
+            }),
+        );
+        let r = rt.invoke(
+            "t",
+            &ToolCall {
+                id: "c".into(),
+                name: "ps".into(),
+                arguments: serde_json::json!({"pattern": "sleep 7.4471"}).to_string(),
+            },
+            &mut crate::NullToolSink,
+        );
+        child.kill().ok();
+        child.wait().ok();
+        assert!(
+            matches!(r.outcome, ToolOutcome::Failed { .. }),
+            "a placed session's ps answered from the local table: {}",
+            r.payload
+        );
+        assert!(
+            r.payload.contains("lab1x3"),
+            "the refusal must name the placed host: {}",
+            r.payload
+        );
+        assert!(
+            !r.payload.contains("sleep 7.4471"),
+            "the local process table was read: {}",
+            r.payload
+        );
     }
 
     #[test]

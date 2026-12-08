@@ -1310,6 +1310,52 @@ pub fn wait_within(limit: std::time::Duration, cond: impl FnMut() -> bool) -> bo
     cond()
 }
 
+/// A backend that answers [`ExecBackend::host_label`] with a host name: a session placed on
+/// another machine (R447). Nothing runs and no file is read - every operation refuses - so a
+/// tool that reaches for this machine instead of the placement says so by running it, and the
+/// refusal it owes is the only answer it can get.
+pub struct PlacedHost {
+    /// The name [`ExecBackend::host_label`] answers, as `SshBackend` spells one.
+    pub host: String,
+}
+
+impl crate::backend::ExecBackend for PlacedHost {
+    fn run(
+        &self,
+        _cmd: &crate::backend::Command,
+    ) -> Result<crate::backend::Output, crate::backend::BackendError> {
+        Err(crate::backend::BackendError::Unsupported(
+            "a placed-host fake runs nothing",
+        ))
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, crate::backend::BackendError> {
+        Err(crate::backend::BackendError::NotFound(path.to_string()))
+    }
+    fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), crate::backend::BackendError> {
+        Err(crate::backend::BackendError::Unsupported(
+            "a placed-host fake writes nothing",
+        ))
+    }
+    fn list(
+        &self,
+        _path: &str,
+    ) -> Result<Vec<crate::backend::DirEntry>, crate::backend::BackendError> {
+        Ok(Vec::new())
+    }
+    fn stat(&self, _path: &str) -> Option<crate::backend::DirEntry> {
+        None
+    }
+    fn describe(&self) -> String {
+        format!("{} over ssh", self.host)
+    }
+    fn processes_arc(&self) -> Option<std::sync::Arc<dyn crate::exec::ProcessHost>> {
+        None
+    }
+    fn host_label(&self) -> Option<String> {
+        Some(self.host.clone())
+    }
+}
+
 /// The red this helper exists for: a box whose global config signs every commit with a key it has
 /// not got. A fixture repository must still commit, and the queue's landing rebases into one with
 /// the daemon's environment, so what the repository says in its own config is the whole remedy.
