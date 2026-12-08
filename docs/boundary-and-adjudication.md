@@ -472,7 +472,12 @@ word and an unread script get no pin, and every other stage must only move the s
 `export`), rewrite a stream (`tail`, `grep`) or print the machine's own state (`nproc`, `uname`) —
 the three families `grant::only_reads_or_moves` names, which `Grant::covers` filters on for the same
 reason. So `cd /w && timeout 900 sh scripts/gate.sh … | tail -30` and `nproc; sh scripts/gate.sh … |
-tail -4` are one script run with things alongside it (R436; R438, cc@letibot-d5d, for the box fact).
+tail -4` are one script run with things alongside it (R436; R438, cc@letibot-d5d, for the box fact),
+and the SAME script run twice on one line — `sh scripts/gate.sh -p a | tail && sh scripts/gate.sh -p b
+| tail` — is that one act REPEATED: one pin, not two, because the pin is the file's bytes and the
+arguments were never part of it. A second script at a second path is a second act and gets no pin, and
+paths are compared as spelled, so `sh x.sh && sh ./x.sh` asks again rather than pinning a file under a
+name the card did not show.
 `date` and `hostname` are NOT bystanders — `date -s` sets the clock and `hostname NAME` sets the
 host's name, and to be excused is to be covered by a grant taken over the work beside them — so a
 line with one of them keeps asking. The arguments are not part of the pin: what was pinned is the part

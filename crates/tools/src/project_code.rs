@@ -95,14 +95,21 @@ fn stage_runs_project_code(stage: &letibot_code::shell::Stage) -> Option<Found> 
     None
 }
 
-/// The script a session grant could be pinned to: the interpreter stage handed ONE script file
-/// whose bytes the gate actually read - on a line by itself, or on a compound line whose every
-/// OTHER stage only moves or reads the shell (`cd …`, `| tail`), so the script is the one stage
-/// that does anything. `None` for `bash -c` and every other argument runner, for a line where a
-/// second stage does work (`bash a.sh && rm -rf /w/build` - the grant would cover the second half,
-/// which nothing was asked about), for two script runs, for a word nobody could read, and for a
-/// script the gate could not read - each of those is a call whose contents no grant could promise
-/// anything about, and `None` is the answer that keeps asking.
+/// The script a session grant could be pinned to: an interpreter stage handed ONE script file whose
+/// bytes the gate actually read - on a line by itself, or on a compound line whose every OTHER stage
+/// only moves or reads the shell (`cd …`, `| tail`), so the script is the one stage that does
+/// anything. The SAME file run twice on one line (`sh x.sh -p a | tail && sh x.sh -p b | tail`) is
+/// that one act REPEATED and pins as one: the pin is the file's bytes, the arguments are deliberately
+/// not part of it, and the answer the operator gives covers the line. `None` for `bash -c` and every
+/// other argument runner, for a line where a second stage does work (`bash a.sh && rm -rf /w/build`,
+/// where the grant would cover the second half and nothing was asked about it), for two scripts at
+/// two paths, for a word nobody could read, and for a script the gate could not read - each of those
+/// is a call whose contents no grant could promise anything about, and `None` is the answer that keeps
+/// asking.
+///
+/// Paths are compared AS SPELLED, which is how the digest lookup is keyed too: `sh x.sh && sh ./x.sh`
+/// is two names and asks again. Narrower than the truth on purpose - a grant is never taken over a
+/// file the card did not name in those words.
 ///
 /// The pin is the whole reason a script run can be granted at all. Without it the grant would be on
 /// the PATH, and this session writes through the gate too: rewrite the script between the grant and
@@ -118,11 +125,12 @@ pub fn pinned_script(
         return None;
     }
     let n = baseline.command.as_ref()?;
-    // The stage that is a script run: an interpreter handed a script file, read the way
+    // The stages that are script runs: an interpreter handed a script file, read the way
     // `scripts_for` and the classifier read it - `timeout 900 bash a.sh` is `bash a.sh`, not
-    // `timeout`. TWO script runs are no pin's business: there is no one file the grant could be
-    // about, and refusing keeps both asking.
-    let mut script_stage: Option<(usize, String)> = None;
+    // `timeout`. Several runs of the SAME file are one act twice and pin once; a second script at a
+    // second path is a second act, and no single digest can promise anything about it.
+    let mut script_stages: Vec<usize> = Vec::new();
+    let mut script_path: Option<String> = None;
     for (index, stage) in n.stages.iter().enumerate() {
         let spelled = stage.program.literal()?;
         let argv: Vec<String> = stage
@@ -138,13 +146,15 @@ pub fn pinned_script(
         };
         let argv = argv.get(skip.min(argv.len())..).unwrap_or(&[]);
         if let Some(path) = crate::intent::script_argument(&program, argv) {
-            if script_stage.is_some() {
-                return None;
+            match &script_path {
+                Some(first) if *first != path => return None,
+                Some(_) => {}
+                None => script_path = Some(path),
             }
-            script_stage = Some((index, path));
+            script_stages.push(index);
         }
     }
-    let (index, path) = script_stage?;
+    let path = script_path?;
     // Every other stage must MOVE or READ, not do: a `cd` places the run, a `tail` rewrites a
     // stream and an `nproc` prints a kernel counter, and none of them is work a grant could be taken
     // over instead of the script. Anything else doing anything - `&& rm -rf /w/build`, a second
@@ -152,7 +162,7 @@ pub fn pinned_script(
     // families are one answer, in [`crate::grant::only_reads_or_moves`], because `Grant::covers`
     // filters the same bystanders out of what a grant has to name.
     for (i, stage) in n.stages.iter().enumerate() {
-        if i == index {
+        if script_stages.contains(&i) {
             continue;
         }
         let name = stage.program_name()?;

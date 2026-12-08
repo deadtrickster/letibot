@@ -820,6 +820,128 @@ fn a_bystander_with_a_mutating_spelling_keeps_the_script_asking() {
     }
 }
 
+/// R438's sixth report (cc@letibot-d5d): `A=… sh scripts/x.sh -p a … | tail && A=… sh scripts/x.sh
+/// -p b … | tail` - the SAME script run twice with different arguments - was refused the session rung
+/// because `pinned_script` asked for EXACTLY one script stage. That demand was never the safety half:
+/// the pin is the file's BYTES and the arguments are deliberately not part of it, so a second run of
+/// the same file is one act repeated, and the answer the operator gives covers the whole line. Two
+/// DIFFERENT scripts stay a second act nobody was asked about - the test after this one.
+#[test]
+fn the_same_script_run_twice_on_one_line_is_pinned_as_one_run() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let mut g = AdjudicatedGate::new(Box::new(AskAdjudicator::new(
+        "human:test",
+        move |req: &AdjudicationRequest| {
+            a.fetch_add(1, Ordering::Relaxed);
+            Some(AdjudicationDecision::selected(
+                req,
+                "allow_session",
+                "human:test",
+                "yes",
+            ))
+        },
+    )))
+    .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+    .with_surroundings(pinned());
+
+    let script = one_script(
+        "scripts/clippy-gate.sh",
+        "#!/bin/sh\nset -eu\nexec cargo clippy \"$@\"\n",
+    );
+    let call = json!({"command": "CARGO_TARGET_DIR=/w/target sh scripts/clippy-gate.sh -p letibot-tools --all-targets 2>&1 | tail -4 && CARGO_TARGET_DIR=/w/target sh scripts/clippy-gate.sh -p letibot-codegen 2>&1 | tail -4"});
+    let req = g.request_for(&bash_script_at(&call, "s#1", std::slice::from_ref(&script)));
+    assert!(
+        req.options.iter().any(|o| o.id == "allow_session"),
+        "one script run twice was still refused the session rung: {:?}",
+        req.options_note
+    );
+
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#1", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    let taken = g.grants().first().expect("a grant was taken").clone();
+    // ONE pin for the two runs - the same file at the same bytes is one promise, and two coverage
+    // rows would read to an operator as two files agreed to.
+    let pins: Vec<&crate::grant::ScriptPin> = taken
+        .coverage
+        .iter()
+        .filter_map(|c| c.script.as_ref())
+        .collect();
+    assert_eq!(
+        pins.len(),
+        1,
+        "the repeated run made {} pins instead of one",
+        pins.len()
+    );
+    assert!(
+        pins[0].path.ends_with("scripts/clippy-gate.sh"),
+        "pinned to the wrong file: {}",
+        pins[0].path
+    );
+
+    // And the line the child runs on every commit comes back unasked.
+    assert!(matches!(
+        g.admit(&bash_script_at(&call, "s#2", std::slice::from_ref(&script))),
+        GateDecision::Admit
+    ));
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        1,
+        "the same script run twice asked the operator a second time"
+    );
+    assert_eq!(
+        g.log.last().map(|r| r.decision.by.as_str()),
+        Some("gate:session-grant")
+    );
+}
+
+/// The half of the new rule that must NOT move: two DIFFERENT scripts on one line. The pin is one
+/// file at one digest, so a grant taken on that card would speak for a second file the operator was
+/// never shown - and the digest cannot help, because the second script's bytes are not in it. A line
+/// that runs two scripts keeps asking, however quiet the second one looks.
+#[test]
+fn two_different_scripts_on_one_line_keep_asking() {
+    let mut g = AdjudicatedGate::closed()
+        .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+        .with_surroundings(pinned());
+    for command in [
+        "sh scripts/a.sh -p letibot-tools 2>&1 | tail -4 && sh scripts/b.sh -p letibot-codegen 2>&1 | tail -4",
+        "cd /w && sh scripts/a.sh && sh scripts/b.sh",
+        // A box fact and a `tail` on either side change nothing about the count.
+        "nproc; sh scripts/a.sh 2>&1 | tail && sh scripts/b.sh 2>&1 | tail",
+    ] {
+        let call = json!({"command": command});
+        let scripts = [
+            one_script("scripts/a.sh", "#!/bin/sh\nexec cargo clippy \"$@\"\n"),
+            one_script("scripts/b.sh", "#!/bin/sh\nexec cargo test \"$@\"\n"),
+        ];
+        let req = g.request_for(&bash_script_at(&call, "s#1", &scripts));
+        assert!(
+            !req.options.iter().any(|o| o.id == "allow_session"),
+            "{command} was offered the session rung over a second script the card cannot pin"
+        );
+    }
+
+    // The same FILE under two spellings is two names. The pin - and the digest lookup that feeds it -
+    // is keyed on the path as spelled, so this asks again rather than pinning a file under a name the
+    // card did not show. Narrower than the truth on purpose, and this is the line that says so: a
+    // later change to canonicalise paths should have to come and edit this.
+    let call = json!({"command": "sh scripts/a.sh && sh ./scripts/a.sh"});
+    let scripts = [
+        one_script("scripts/a.sh", "#!/bin/sh\nexec cargo clippy \"$@\"\n"),
+        one_script("./scripts/a.sh", "#!/bin/sh\nexec cargo clippy \"$@\"\n"),
+    ];
+    let req = g.request_for(&bash_script_at(&call, "s#2", &scripts));
+    assert!(
+        !req.options.iter().any(|o| o.id == "allow_session"),
+        "the same file under two spellings was offered the session rung"
+    );
+}
+
 /// The class is the half of the pair that says what was approved, so equality on it is what stops
 /// a read's approval admitting a write.
 #[test]
