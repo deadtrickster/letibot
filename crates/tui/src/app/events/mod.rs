@@ -1002,9 +1002,21 @@ impl App {
             }
             Move::None => {}
         }
-        if self.running_call().is_some() {
-            self.say("moving the running command to the background");
-            return Some(Action::Promote);
+        if let Some(call) = self.running_call().map(|c| c.name.clone()) {
+            // Only a call whose tool CONSUMES the promote flag can be moved: a `bash` command's
+            // wait loop, and a `digest` fold, which moves its remaining parts to a job (R449).
+            // Any other call would leave the flag sitting for the next `bash` to take by mistake,
+            // so the move is refused here, in one line, rather than promised and not delivered.
+            const MOVES: [&str; 2] = ["bash", "digest"];
+            if MOVES.contains(&call.as_str()) {
+                self.say("moving the running command to the background");
+                return Some(Action::Promote);
+            }
+            self.say(&format!(
+                "`{call}` cannot be moved to the background — ctrl-o moves a running command \
+                 (`bash`) or a `digest` fold"
+            ));
+            return None;
         }
         // Two different silences, and one sentence for both sent the person looking for a command that had
         // not started. Busy, not generating: a turn waiting on a call is still working.

@@ -1486,6 +1486,63 @@ fn ctrl_o_promotes_a_running_command_even_after_the_turn_went_terminal() {
     );
 }
 
+/// Ctrl+O on a call whose tool does not consume the promote flag (R449): the flag would sit
+/// until the NEXT `bash` call took it by mistake, so the move is refused here, in one line, and
+/// no `Promote` is sent. A running `digest` is the other tool that can be moved.
+#[test]
+fn ctrl_o_on_a_call_that_cannot_be_moved_says_so_and_sends_nothing() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(0, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        1,
+        testing::proposed("t1", "c1", "read"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::ToolStarted {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            name: "read".into(),
+            access: Default::default(),
+            holds: None,
+        },
+    )));
+    assert_eq!(
+        a.key(Key::CtrlO),
+        None,
+        "the promote flag is not sent to a tool that would not take it"
+    );
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("cannot be moved to the background")),
+        "the refusal is one line, and it names the call: {:?}",
+        a.notice
+    );
+    // A running digest CAN be moved: its fold carries the remaining parts to a job.
+    let mut b = app();
+    b.apply(ServerFrame::Event(env(0, testing::turn_started("t1"))));
+    b.apply(ServerFrame::Event(env(
+        1,
+        testing::proposed("t1", "c1", "digest"),
+    )));
+    b.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::ToolStarted {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            name: "digest".into(),
+            access: Default::default(),
+            holds: None,
+        },
+    )));
+    assert_eq!(
+        b.key(Key::CtrlO),
+        Some(Action::Promote),
+        "a running digest's fold is a movable call, as a command is"
+    );
+}
+
 /// A grep that matched nothing: its payload restates the reason the row already prints, and the
 /// fold's count skips that line the way the drawn row does, so a two-line rest is not called three.
 #[test]

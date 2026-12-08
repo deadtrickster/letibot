@@ -13,12 +13,19 @@
 //!
 //! It does not answer from its own knowledge: a subagent that found nothing says so, and this tool
 //! passes that through.
+//!
+//! A ctrl-o mid-fold moves the parts not yet read to a job of the session's own table (R449): the
+//! turn goes on, and the answer arrives as that job's settlement, the way a promoted command's
+//! output does.
 
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::runtime::{Invocation, InvokeCtx, Tool};
+use crate::exec::jobs::Capture;
+use crate::exec::{Aggregate, JobId, JobState, OutputSlice, ProcessHost, Reaped};
+use crate::runtime::{Invocation, InvokeCtx, Tool, WantedNow};
 use crate::schema::{Access, ToolSchema};
 
 use super::task::{TaskRunner, TaskSpec, TaskStatus};
@@ -378,9 +385,22 @@ impl Tool for DigestTool {
         let chunks = chunk_rows(&rows, CHUNK);
         let total = chunks.len().min(MAX_CHUNKS);
         let covered: usize = chunks.iter().take(total).map(|c| c.rows).sum();
+        let facts = Facts {
+            session_id: hits.session_id.clone(),
+            transcripts: hits.chain.len(),
+            scanned: hits.scanned,
+            matched: hits.matched,
+            rows: rows.len(),
+            covered,
+            cut_at_ceiling: chunks.len() > total,
+            forked: rows.iter().any(|r| r.generation > 0),
+        };
 
         let mut so_far = String::new();
         let mut cut_short_at = None;
+        // A ctrl-o the table refused to hold the move with, said in the answer rather than
+        // dropped: the fold ran here because there was nowhere to move it to.
+        let mut move_refused: Option<String> = None;
         for (i, c) in chunks.iter().take(total).enumerate() {
             let n = i + 1;
             // The operator outranks the rest of the fold: a full fold is minutes and this call
@@ -389,6 +409,33 @@ impl Tool for DigestTool {
             if n > 1 && ctx.operator_waiting() {
                 cut_short_at = Some(n - 1);
                 break;
+            }
+            // A ctrl-o mid-fold (R449) is this call's too: the promote flag is taken here and
+            // the parts not yet read move to a job of the session's table, so the turn goes on
+            // and the answer arrives as that job's settlement. Only asked where a host exists,
+            // since a handle with nowhere to live would settle nowhere - and the flag would
+            // then be left for the next `bash` to take by mistake.
+            if let Some(host) = ctx.backend.processes_arc()
+                && let Some(identity) = ctx.backend.promote_requested()
+            {
+                let carry = Carry {
+                    question: question.to_string(),
+                    rest: chunks
+                        .iter()
+                        .take(total)
+                        .skip(i)
+                        .enumerate()
+                        .map(|(j, c)| (n + j, c.clone()))
+                        .collect(),
+                    next: n,
+                    total,
+                    so_far: std::mem::take(&mut so_far),
+                    facts: facts.clone(),
+                };
+                match self.moved_to_background(ctx, host, identity.clone(), carry) {
+                    Ok(inv) => return inv,
+                    Err(why) => move_refused = Some(why),
+                }
             }
             // Liveness: a fold is minutes of work with nothing on the screen,
             // and the operator's rule from the oracle wait is that a pause nobody
@@ -432,45 +479,410 @@ impl Tool for DigestTool {
             ));
         }
 
-        let mut out = format!(
-            "{so_far}\n\n---\nRead by a subagent over {covered} row(s) of session {}, \
-             in {total} part(s), across {} transcript(s){}. {} row(s) were searched.\n",
-            hits.session_id,
-            hits.chain.len(),
-            if rows.iter().any(|r| r.generation > 0) {
-                " — including transcripts this conversation forked away from, which are \
-                 not in your context"
-            } else {
-                ""
-            },
-            hits.scanned,
-        );
-        if chunks.len() > total {
+        let mut out = final_answer(&so_far, total, &facts);
+        if let Some(why) = move_refused {
             out.push_str(&format!(
-                "\nNOT EVERYTHING: {} of {} matched rows were read. The rest are the \
-                 NEWEST ones, cut at the {MAX_CHUNKS}-part ceiling. Narrow with `match` \
-                 or `last` and ask again — this answer is about the older end of the \
-                 conversation.\n",
-                covered,
-                rows.len(),
-            ));
-        }
-        if hits.matched > rows.len() {
-            out.push_str(&format!(
-                "\n{} rows matched but only {} were pulled ({MAX_ROWS} is the ceiling), \
-                 so this is not the whole of what matched.\n",
-                hits.matched,
-                rows.len()
+                "\nThe ctrl-o move to the background was refused: {why}. The fold ran \
+                 here instead, so it held the turn for its whole length.\n"
             ));
         }
         Invocation::ok(out)
     }
 }
 
+/// Bytes of the journal `job_output` reads. One line per part plus the answer, so this bounds
+/// a pathological case (an answer past a megabyte) and not a size an ordinary one reaches.
+const JOURNAL_BYTES: usize = 256 * 1024;
+
+/// What a ctrl-o move carries out of the fold: the question, the parts not yet read, where the
+/// fold stopped, and everything the settlement's answer is built from.
+struct Carry {
+    question: String,
+    rest: Vec<(usize, Chunk)>,
+    next: usize,
+    total: usize,
+    so_far: String,
+    facts: Facts,
+}
+
+impl DigestTool {
+    /// ctrl-o landed mid-fold (R449): the parts not yet read move to a job of this session's
+    /// own table, the call answers `Backgrounded`, and the fold continues on the job's thread.
+    /// The answer is the job's settlement, so it arrives when the work ends - the way a
+    /// promoted command's output does. `Err` is the table refusing the handle, which the
+    /// caller says in the answer and keeps folding with.
+    fn moved_to_background(
+        &self,
+        ctx: &mut InvokeCtx<'_>,
+        local: Arc<dyn ProcessHost>,
+        identity: String,
+        carry: Carry,
+    ) -> Result<Invocation, String> {
+        let Carry {
+            question,
+            rest,
+            next,
+            total,
+            so_far,
+            facts,
+        } = carry;
+        let handle = JobId::next();
+        let job = Arc::new(DigestJob {
+            slug: local.claim_name("digest"),
+            started: Instant::now(),
+            runner: Arc::clone(&self.runner),
+            question,
+            pending: Mutex::new(rest),
+            so_far: Mutex::new(so_far),
+            stopped: Mutex::new(None),
+            total,
+            facts,
+            inner: Mutex::new(Inner::default()),
+            settled: Condvar::new(),
+            capture: Mutex::new(Capture::new(JOURNAL_BYTES)),
+        });
+        job.journal(&format!(
+            "digest: moved to the background with part {next} of {total} still to read"
+        ));
+        if let Err(why) = local.hold(&handle, Arc::clone(&job) as Arc<dyn Aggregate>) {
+            return Err(why.to_string());
+        }
+        // The call was blocked on this fold, so its answer is one the model is waiting for:
+        // delivered the moment the last part settles, never held for a break.
+        ctx.want_completion(&handle.0, WantedNow::Awaited);
+        let name = format!("digest-{}", &handle.0[..handle.0.len().min(20)]);
+        if std::thread::Builder::new()
+            .name(name)
+            .spawn({
+                let me = Arc::clone(&job);
+                move || me.track_loop()
+            })
+            .is_err()
+        {
+            // Nothing reads the remaining parts, and a handle that never settles is the silent
+            // hang this shape exists to refuse: it settles as failed, and the call says why.
+            job.settle(
+                JobState::Exited { code: 1 },
+                "its fold thread could not start, so the remaining parts were not read".into(),
+            );
+            return Err("the digest's fold thread could not start".to_string());
+        }
+        Ok(Invocation::backgrounded(
+            handle.0.clone(),
+            Duration::ZERO,
+            letibot_transcript::Backgrounding::Operator { identity },
+            format!(
+                "`job_output` with job=\"{handle}\" reads the parts answered so far; \
+                 `job_kill` ends the fold after the part being read."
+            ),
+            format!(
+                "started `{}`: the digest moved to the background with part {next} of \
+                 {total} still to read.\n\n{}\n",
+                crate::exec::job_label(Some(&job.slug), &handle.0),
+                super::DELIVERED,
+            ),
+        ))
+    }
+}
+
+/// One backgrounded digest, as the session's job table holds it (R449): the parts not yet read,
+/// the answer so far, and the thread that keeps folding. `state` is the truth once it is not
+/// `Running`, and `output` is an append-only journal, so an offset stays meaningful.
+struct DigestJob {
+    /// The name it answers to - `digest`, `digest-2`, … claimed out of the host's own record.
+    slug: String,
+    started: Instant,
+    runner: Arc<dyn DigestRunner>,
+    question: String,
+    /// The parts not yet folded, each with the part number it carries, in order.
+    pending: Mutex<Vec<(usize, Chunk)>>,
+    so_far: Mutex<String>,
+    /// Who ended it, when somebody did - `None` until a kill.
+    stopped: Mutex<Option<String>>,
+    total: usize,
+    facts: Facts,
+    inner: Mutex<Inner>,
+    /// Rung when the fold ends - what [`Aggregate::wait`] blocks on.
+    settled: Condvar,
+    /// The journal `job_output` reads.
+    capture: Mutex<Capture>,
+}
+
+/// What the fold thread and every reader share.
+#[derive(Default)]
+struct Inner {
+    state: Option<JobState>,
+    took: Option<Duration>,
+    report: String,
+}
+
+impl DigestJob {
+    fn journal(&self, line: &str) {
+        self.capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!("{line}\n").as_bytes());
+    }
+
+    /// The ending, once: the state, the time, and the report the settlement carries.
+    fn settle(&self, state: JobState, report: String) {
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if g.state.is_some() {
+                return;
+            }
+            g.took = Some(self.started.elapsed());
+            g.state = Some(state);
+            g.report = report.clone();
+        }
+        self.journal(&report);
+        self.settled.notify_all();
+    }
+
+    /// The fold on this job's own thread: the remaining parts in order, the journal saying which
+    /// part is being read, and the answer settled when the last one is. A kill ends it at the
+    /// next boundary - a part being read is a read-only child, and [`DigestRunner`] has no door
+    /// to one, so the ending is said and it comes.
+    fn track_loop(&self) {
+        let mut so_far = self
+            .so_far
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut done = 0usize;
+        loop {
+            if let Some(by) = self
+                .stopped
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+            {
+                let known = if so_far.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\n\nWhat the first {done} part(s) had established, which covers \
+                         the OLDEST rows and not the newest:\n\n{so_far}"
+                    )
+                };
+                self.settle(
+                    JobState::Killed { by: by.clone() },
+                    format!(
+                        "the digest was ended by {by} after part {done} of {}.{}",
+                        self.total, known
+                    ),
+                );
+                return;
+            }
+            let next = {
+                let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                if g.is_empty() {
+                    None
+                } else {
+                    Some(g.remove(0))
+                }
+            };
+            let Some((n, chunk)) = next else {
+                self.settle(
+                    JobState::Exited { code: 0 },
+                    final_answer(&so_far, self.total, &self.facts),
+                );
+                return;
+            };
+            self.journal(&format!(
+                "digesting part {n} of {} ({} rows)",
+                self.total, chunk.rows
+            ));
+            match self
+                .runner
+                .fold(&self.question, &so_far, &chunk.text, n, self.total)
+            {
+                Ok(answer) => {
+                    so_far = answer;
+                    done = n;
+                }
+                Err(why) => {
+                    // What was read is still worth having, and saying how far it got is the
+                    // difference between a partial answer and a wrong one - the foreground
+                    // failure's own words, settled instead of returned.
+                    let partial = if so_far.is_empty() {
+                        "Nothing was read before it stopped, so there is no partial answer \
+                         to report."
+                            .to_string()
+                    } else {
+                        format!(
+                            "What the first {done} part(s) had established, which covers \
+                             the OLDEST rows and not the newest:\n\n{so_far}"
+                        )
+                    };
+                    self.settle(
+                        JobState::Exited { code: 1 },
+                        format!(
+                            "the fold stopped at part {n} of {}: {why}\n\n{partial}",
+                            self.total
+                        ),
+                    );
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl Aggregate for DigestJob {
+    fn command(&self) -> String {
+        // There is no single command line here, and the parts are what this job is: the fold
+        // of one session's findings, however many parts it takes.
+        format!(
+            "digest: fold of session {} ({} part(s))",
+            self.facts.session_id, self.total
+        )
+    }
+
+    fn slug(&self) -> Option<String> {
+        Some(self.slug.clone())
+    }
+
+    fn state(&self) -> JobState {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .state
+            .clone()
+            .unwrap_or(JobState::Running)
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn ran_for(&self) -> Option<Duration> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).took
+    }
+
+    fn produced(&self) -> u64 {
+        self.capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .produced()
+    }
+
+    fn since_last_output(&self) -> Option<Duration> {
+        self.capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .since_last()
+    }
+
+    fn output(&self, from: u64, limit: usize) -> OutputSlice {
+        self.capture
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .slice(from, limit)
+    }
+
+    fn wait(&self, within: Duration) -> Option<JobState> {
+        let began = Instant::now();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(state) = &g.state {
+                return Some(state.clone());
+            }
+            let left = within.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                return None;
+            }
+            let (held, _) = self
+                .settled
+                .wait_timeout(g, left)
+                .unwrap_or_else(|e| e.into_inner());
+            g = held;
+        }
+    }
+
+    fn kill(&self, by: &str) -> Vec<Reaped> {
+        {
+            let mut g = self.stopped.lock().unwrap_or_else(|e| e.into_inner());
+            if g.is_none() {
+                *g = Some(by.to_string());
+            }
+        }
+        // No pids to reap: the parts are subagents, not processes of this host, and the fold
+        // thread ends at its next boundary. The row says the ending is coming, not that it has
+        // landed - `state` stays `Running` until it does.
+        self.journal(&format!(
+            "stopped by {by} - the fold ends after the part being read"
+        ));
+        Vec::new()
+    }
+
+    fn report(&self) -> String {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .report
+            .clone()
+    }
+}
+
 /// One chunk of rows, rendered for a prompt.
+#[derive(Clone)]
 struct Chunk {
     text: String,
     rows: usize,
+}
+
+/// What the answer's footer says: what was read, from how many transcripts, and what was cut.
+/// Built once per call and carried by a promoted fold too, so the settlement a job delivers
+/// cannot drift from the shape the foreground answer has.
+#[derive(Clone)]
+struct Facts {
+    session_id: String,
+    transcripts: usize,
+    scanned: usize,
+    matched: usize,
+    rows: usize,
+    covered: usize,
+    /// Some of the matched rows were NOT read: the newest ones, past the part ceiling.
+    cut_at_ceiling: bool,
+    /// The search walked transcripts this conversation forked away from.
+    forked: bool,
+}
+
+/// The answer's body and footer, one function for the call that finished in the foreground and
+/// the one a promote moved to a job, so the two cannot say different things about the same fold.
+fn final_answer(so_far: &str, total: usize, facts: &Facts) -> String {
+    let mut out = format!(
+        "{so_far}\n\n---\nRead by a subagent over {} row(s) of session {}, in {total} part(s), \
+         across {} transcript(s){}. {} row(s) were searched.\n",
+        facts.covered,
+        facts.session_id,
+        facts.transcripts,
+        if facts.forked {
+            " — including transcripts this conversation forked away from, which are \
+             not in your context"
+        } else {
+            ""
+        },
+        facts.scanned,
+    );
+    if facts.cut_at_ceiling {
+        out.push_str(&format!(
+            "\nNOT EVERYTHING: {} of {} matched rows were read. The rest are the \
+             NEWEST ones, cut at the {MAX_CHUNKS}-part ceiling. Narrow with `match` \
+             or `last` and ask again — this answer is about the older end of the \
+             conversation.\n",
+            facts.covered, facts.rows,
+        ));
+    }
+    if facts.matched > facts.rows {
+        out.push_str(&format!(
+            "\n{} rows matched but only {} were pulled ({MAX_ROWS} is the ceiling), \
+             so this is not the whole of what matched.\n",
+            facts.matched, facts.rows
+        ));
+    }
+    out
 }
 
 /// Pack rows into chunks at a byte budget, never splitting a row across two: a row cut in half
@@ -582,6 +994,25 @@ mod tests {
         }
     }
 
+    /// A runner that presses ctrl-o while part 1 is being read: the flag lands after the first
+    /// fold, so the move carries part 2 on and not part 1 - the mid-fold shape R449 is about.
+    struct PromoteMidFold {
+        promote: Arc<Mutex<Option<String>>>,
+        folds: Mutex<usize>,
+    }
+
+    impl DigestRunner for PromoteMidFold {
+        fn fold(&self, _: &str, _: &str, _: &str, n: usize, _: usize) -> Result<String, String> {
+            let mut g = self.folds.lock().unwrap_or_else(|e| e.into_inner());
+            *g += 1;
+            if *g == 1 {
+                *self.promote.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some("dead@lab2x1".into());
+            }
+            Ok(format!("after part {n}"))
+        }
+    }
+
     fn row(generation: u32, seq: u32, text: &str) -> TranscriptRow {
         TranscriptRow {
             transcript_id: format!("s1#t{generation}"),
@@ -679,6 +1110,122 @@ mod tests {
             !r.payload.contains("Read by a subagent over 40 row(s)"),
             "it must not also claim it read them all: {}",
             r.payload
+        );
+    }
+
+    /// A ctrl-o mid-fold (R449): the promote flag is THIS call's too. The parts not yet read
+    /// move to a job of the session's table, the call answers `Backgrounded` with the operator
+    /// named, the flag is taken (not left for the next `bash`), the completion is wanted the
+    /// moment it exists, and the remaining parts fold on the job's own thread - the answer
+    /// settles as the job's report, the way a promoted command's output arrives.
+    #[test]
+    fn a_promote_mid_fold_moves_the_remaining_parts_to_a_job() {
+        use crate::exec::{JobId, JobState, ProcessHost as _};
+        let rows: Vec<TranscriptRow> = (0..40)
+            .map(|i| row(0, i, &format!("row {i}: {}", "x".repeat(2_000))))
+            .collect();
+        let promote: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let runner: Arc<dyn DigestRunner> = Arc::new(PromoteMidFold {
+            promote: Arc::clone(&promote),
+            folds: Mutex::new(0),
+        });
+        // A host that starts nothing: a digest job of jobs holds no process of this box, only
+        // the remaining parts - the same shape the jobwatch's own job-of-jobs test holds.
+        let d = crate::backend::tempdir::TempDir::new();
+        let host = Arc::new(crate::exec::HostProcesses::with_tree(
+            d.path(),
+            Box::new(crate::exec::NoScopes::new(
+                "a digest job of jobs holds no process of this box",
+            )),
+        ));
+        let backend = crate::backend::HostBackend::executable_with(d.path(), Arc::clone(&host))
+            .expect("fixture root")
+            .with_promote_channel(Arc::clone(&promote));
+        let mut reg = crate::runtime::Registry::new();
+        reg.register(Box::new(DigestTool::new(Arc::new(Rows(rows)), runner)))
+            .unwrap();
+        let wanted: Arc<Mutex<Vec<(String, crate::runtime::WantedNow)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let rt = crate::runtime::ToolRuntime::new(reg, Box::new(backend)).with_completion_wanted(
+            Arc::new({
+                let w = Arc::clone(&wanted);
+                move |job: &str, why: crate::runtime::WantedNow| {
+                    w.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((job.to_string(), why))
+                }
+            }),
+        );
+        let r = rt.invoke(
+            "t",
+            &letibot_transcript::ToolCall {
+                id: "c".into(),
+                name: "digest".into(),
+                arguments: serde_json::json!({"question": "what happened"}).to_string(),
+            },
+            &mut crate::NullToolSink,
+        );
+        let (handle, how) = match &r.outcome {
+            letibot_transcript::ToolOutcome::Backgrounded { handle, how, .. } => {
+                (handle.clone(), how.clone())
+            }
+            other => panic!("{:?}: {}", other, r.payload),
+        };
+        assert_eq!(
+            how,
+            letibot_transcript::Backgrounding::Operator {
+                identity: "dead@lab2x1".into()
+            },
+            "the move is attributed to the head that asked"
+        );
+        // Part 1 was folded here and the rest moved: the payload says where it picked up.
+        assert!(
+            r.payload.contains("moved to the background with part 2 of"),
+            "{}",
+            r.payload
+        );
+        // The flag was TAKEN, not left for the next `bash` call to act on by mistake.
+        assert!(
+            promote.lock().unwrap_or_else(|e| e.into_inner()).is_none(),
+            "the promote flag must not outlive the move that took it"
+        );
+        // The completion is wanted the moment the last part settles: the call was blocked on
+        // this fold, so its answer is delivered, never held for a break.
+        let wanted = wanted.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            wanted
+                .iter()
+                .any(|(j, w)| j == &handle && *w == crate::runtime::WantedNow::Awaited),
+            "the settlement is wanted now: {wanted:?}"
+        );
+        drop(wanted);
+        // The job is in the table, and the fold settles as its report: the whole answer, the
+        // shape the foreground call would have returned.
+        let jid = JobId(handle.clone());
+        let mut state = None;
+        for _ in 0..500 {
+            let view = host.job(&jid).expect("the handle is in the table");
+            if !view.state.is_running() {
+                state = Some(view.state);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            state,
+            Some(JobState::Exited { code: 0 }),
+            "the fold runs to its end on the job's thread"
+        );
+        let report = host
+            .settlement_note(&jid)
+            .expect("the settlement carries the answer");
+        assert!(
+            report.contains("after part 4"),
+            "the last part's answer is the report: {report}"
+        );
+        assert!(
+            report.contains("Read by a subagent over 40 row(s)"),
+            "the footer is the foreground answer's own: {report}"
         );
     }
 
