@@ -271,6 +271,110 @@ fn a_range_computed_in_the_command_is_the_sessions() {
     }
 }
 
+/// R454: `sed -n '/PAT/,+25p' FILE` — a regex address with a line OFFSET, GNU sed's `addr,+N`
+/// for "the match and the next 25 lines" — was not in the print-only script's address grammar,
+/// so the seed's `sed -n*` row refused it and the ownership screen asked about a read: the
+/// script word, starting with `/`, was placed as the path `/PAT/,+25p` and the call read as a
+/// read of the host. The plain line range already read and is pinned beside it, so the
+/// widening cannot quietly move it; every writing sibling of the offset form still asks.
+#[test]
+fn a_printed_range_with_an_offset_address_is_the_sessions() {
+    for command in [
+        "sed -n '/PAT/,+25p' crates/tools/src/lib.rs",
+        "sed -n '10,+30p' crates/tools/src/lib.rs",
+        "sed -n '10,40p' crates/tools/src/lib.rs",
+    ] {
+        assert!(
+            automode(command).is_ok(),
+            "{command} only prints: {:#?}",
+            automode(command)
+        );
+    }
+    for command in [
+        // The read of a file that is not the session's asks whatever the script says.
+        "sed -n '/PAT/,+25p' /home/dead/notes.md",
+        // `W` writes a file: the offset range changes the ADDRESSES, not the command.
+        "sed '/PAT/,+25W /tmp/out' crates/tools/src/lib.rs",
+        "sed -n '/PAT/,+25p; w /tmp/out' crates/tools/src/lib.rs",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command} is not the session's own work"
+        );
+    }
+}
+
+/// R454: the `cd "$(git rev-parse --show-toplevel)"` prefix stopped widening at R426, but a
+/// session that had already `cd`ed somewhere else had no way back: an unresolved target left the
+/// directory alone, so a delete on the line was placed against wherever the shell last literally
+/// was - `cd /home/dead && cd "$(git rev-parse --show-toplevel)" && rm -rf crates` deleted a path
+/// in the operator's home as far as the reading could tell. A substitution that is exactly git's
+/// question "where am I" - `--show-toplevel`, `--show-prefix`, `--git-dir` - resolves to the
+/// workspace; every other target still leaves the directory where it was.
+#[test]
+fn a_cd_back_to_the_tree_by_asking_git_resolves_to_the_workspace() {
+    // The delete's target is placed where the `cd` left the shell: resolved to the workspace, it
+    // is a delete inside the session's own tree.
+    for command in [
+        "cd /home/dead && cd \"$(git rev-parse --show-toplevel)\" && rm -rf crates",
+        "cd /home/dead && cd \"$(git rev-parse --show-prefix)\" && rm -rf crates",
+        "cd /home/dead && cd sub && cd \"$(git rev-parse --show-toplevel)\" && rm -rf crates",
+    ] {
+        assert!(
+            automode(command).is_ok(),
+            "{command} deletes inside the session's own tree: {:#?}",
+            automode(command)
+        );
+    }
+    // Still asks: a substitution that is not git's question about the tree resolves to nothing,
+    // and the delete is still a path in the operator's home.
+    for command in [
+        "cd /home/dead && cd \"$(cat /home/dead/dir)\" && rm -rf crates",
+        "cd /home/dead && cd \"$(git rev-parse --verify HEAD)\" && rm -rf crates",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command} is not the session's own work"
+        );
+    }
+    // And a READ of the same line still asks, which is the screen being honest rather than the
+    // fix falling short: the line did `cd` into the operator's home, and a read screen places
+    // against where the shell is - the cwd the substitution resolves to is what the unit test
+    // under `Baseline::of_command` pins, not what takes a host read off the ask list.
+    assert!(
+        automode("cd /home/dead && cd \"$(git rev-parse --show-toplevel)\" && wc -l crates/tools/src/lib.rs").is_err(),
+        "the line cd'd into the operator's home"
+    );
+}
+
+/// R454: the third shape was already a read on main - the sqlite3 arm reads the `-readonly`
+/// flag and a URI whose query says `mode=ro` or `immutable=1`, and takes the read back for the
+/// dot-commands that write whatever the mode says - so this pins the URI spellings beside the
+/// flag, and the same URIs WITHOUT the read-only query stay writes.
+#[test]
+fn a_database_uri_opened_read_only_is_a_read() {
+    for command in [
+        "sqlite3 'file:/tmp/a.db?mode=ro' \"select 1\"",
+        "sqlite3 'file:crates/x.db?immutable=1' \"select 1\"",
+        "sqlite3 -readonly 'file:/tmp/a.db?mode=ro' \"select 1\"",
+    ] {
+        assert!(
+            automode(command).is_ok(),
+            "{command} is a read of the file it names: {:#?}",
+            automode(command)
+        );
+    }
+    for command in [
+        "sqlite3 'file:/tmp/a.db' \"select 1\"",
+        "sqlite3 'file:crates/x.db' \"select 1\"",
+    ] {
+        assert!(
+            automode(command).is_err(),
+            "{command} can write the database it names"
+        );
+    }
+}
+
 /// R436: a package that serialises its own calls with `flock` was asked about every one of them,
 /// because `flock` was a program the table had never heard of - so no `allow_session` could cover
 /// it and the card said "a program in it is not classified". `flock` is a wrapper: the lock file is

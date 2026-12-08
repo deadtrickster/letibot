@@ -2659,3 +2659,23 @@ fn a_git_dash_c_move_is_the_stages_own() {
         "and the shell itself never moved"
     );
 }
+
+/// R454: `cd "$(git rev-parse --show-toplevel)"` - a substitution that is exactly git's
+/// question "where am I" - resolves to the workspace, so a session that `cd`ed out and back is
+/// judged in the tree it was opened in. Every other unresolved target leaves the directory
+/// where the last literal `cd` put it.
+#[test]
+fn a_cd_to_the_tree_asked_of_git_resolves_to_the_workspace() {
+    let back = b("cd /home/dead && cd \"$(git rev-parse --show-toplevel)\" && rm -rf docs");
+    assert_eq!(back.cwd(), Some("/home/dead/Projects/letibot"));
+    let prefix = b("cd /tmp && cd \"$(git rev-parse --show-prefix)\" && rm -rf docs");
+    assert_eq!(prefix.cwd(), Some("/home/dead/Projects/letibot"));
+    // Not the tree's question: the directory stays where the literal `cd` left it.
+    let other = b("cd /home/dead && cd \"$(cat dir)\" && rm -rf docs");
+    assert_eq!(other.cwd(), Some("/home/dead"));
+    let rev = b("cd /home/dead && cd \"$(git rev-parse --verify HEAD)\" && rm -rf docs");
+    assert_eq!(rev.cwd(), Some("/home/dead"));
+    // And the literal `cd` still moves as it always did.
+    let literal = b("cd /home/dead && cd sub && rm -rf docs");
+    assert_eq!(literal.cwd(), Some("/home/dead/sub"));
+}

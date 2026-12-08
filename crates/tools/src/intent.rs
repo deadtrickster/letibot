@@ -1681,6 +1681,24 @@ fn git_subcommand(argv: &[Word]) -> (&str, Vec<&str>) {
     (sub, rest)
 }
 
+/// R454: whether a stage inside `span` is `git rev-parse` asking the tree where it is -
+/// `--show-toplevel`, `--show-prefix` or `--git-dir`, and nothing else. The answer to that
+/// question is a directory the shell is already inside or at the root of, so a `cd` whose target
+/// IS the question resolves to the workspace; `--verify HEAD` and every other rev-parse spelling
+/// answers with a value that names no directory, and does not.
+fn git_asks_where_it_is(n: &Normalised, span: &shell::Span) -> bool {
+    n.stages.iter().any(|s| {
+        within(&s.span, span) && s.program_name() == Some("git") && {
+            let (sub, rest) = git_subcommand(&s.argv);
+            sub == "rev-parse"
+                && !rest.is_empty()
+                && rest
+                    .iter()
+                    .all(|w| matches!(*w, "--show-toplevel" | "--show-prefix" | "--git-dir"))
+        }
+    })
+}
+
 /// The directory of a git argv's last `-C`, as git reads it: each `-C` changes directory, so the
 /// last one is where the command runs. Only the global options BEFORE the subcommand are read -
 /// `-C` after the verb is the verb's own operand, not a directory. An absent or empty value is
@@ -3752,6 +3770,21 @@ impl Baseline {
                     format!("{base}/{target}")
                 };
                 b.cwd = Some(collapse(&joined));
+            }
+            // R454: an unresolved target that is exactly git's question "where am I" -
+            // `git rev-parse --show-toplevel`, `--show-prefix` or `--git-dir` and nothing else -
+            // resolves to the workspace: the answer to that question is the tree the session was
+            // opened in, so a line that `cd`ed out and back is judged in the tree, not wherever
+            // the last literal `cd` left the shell. Every other unresolved target still leaves
+            // the directory alone: a wrong cwd would place paths the operator never named.
+            if stage.program_name() == Some("cd")
+                && let Some(Word::Unresolved(at)) = stage.argv.first()
+                && let Some(u) = n.unresolved.get(*at)
+                && u.construct == shell::Construct::CommandSubstitutionValue
+                && git_asks_where_it_is(&n, &u.span)
+                && let Some(ws) = env.workspace.as_deref()
+            {
+                b.cwd = Some(collapse(ws));
             }
             if let Some(previous) = git_c {
                 // The `-C` moved THIS stage only: the shell never changed directory, so the

@@ -902,13 +902,17 @@ fn sed_write(args: &[ShellWord]) -> Option<&ShellWord> {
 }
 
 /// A `sed` script made only of printing commands: `p`, `q` and `=`, each behind at most a line
-/// range of numbers, `$` and `/regex/` addresses.
+/// range of numbers, `$` and `/regex/` addresses. GNU sed also takes a line OFFSET as a range's
+/// second address - `addr,+N`, "from the first address through N lines past it" (R454) - and the
+/// offset is a count, not a place, so it opens no file however the script is aimed.
 fn sed_prints_only(script: &str) -> bool {
     use std::sync::LazyLock;
     static PRINT: LazyLock<regex::Regex> = LazyLock::new(|| {
         let addr = r"(?:[0-9]+(?:~[0-9]+)?|\$|/[^/\\\n]*/)";
-        regex::Regex::new(&format!(r"^(?:{addr}\s*(?:,\s*{addr})?)?\s*!?\s*[pq=]$"))
-            .expect("the print-only pattern compiles")
+        regex::Regex::new(&format!(
+            r"^(?:{addr}\s*(?:,\s*(?:{addr}|\+[0-9]+))?)?\s*!?\s*[pq=]$"
+        ))
+        .expect("the print-only pattern compiles")
     });
     script
         .split([';', '\n'])
@@ -1254,6 +1258,9 @@ mod tests {
             "sed -nE '/^fn /p' x.rs",
             "sed -n -e '$p' x",
             "sed -n '/where/,/end/p;20q' x",
+            // R454: GNU sed's `addr,+N` - a line OFFSET as the range's second address.
+            "sed -n '/PAT/,+25p' x.rs",
+            "sed -n '10,+30p' x",
             "sort -u x",
             "sort -k2 -t , notes.csv",
             "sort -rn counts",
@@ -1468,6 +1475,8 @@ mod tests {
                     "sed -n --in-place s/a/b/ x",
                     "sed -n -e 'w /tmp/out' x",
                     "sed -n '1w /tmp/out' x",
+                    // R454: the offset address changes the range, not the command - `W` writes.
+                    "sed -n '/PAT/,+25W /tmp/out' x",
                     "sed -n 's/a/b/w /tmp/out' x",
                     "sed -n '1e rm -rf x' x",
                     "sed -n 's/a/b/e' x",
