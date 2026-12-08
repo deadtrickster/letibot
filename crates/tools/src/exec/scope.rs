@@ -329,6 +329,31 @@ pub trait ScopeTree: Send + Sync {
         self.memory_caps()
     }
 
+    /// Whether a scope of this tree IS a process group, so a run opened in it must LEAD one
+    /// (`process_group(0)`) or the `$$` its wrapper records names a group the run is not in — and
+    /// then nothing about the job's own process tree can be read back, killed, or measured.
+    ///
+    /// `false` for a cgroup tree, where membership is written to `cgroup.procs` and has nothing to
+    /// do with the pid. This is the question the spawn asks in place of `cfg!(target_os)`, which
+    /// was the same fact spelled as a platform: it is the TREE that is a process group, and a test
+    /// on a Linux box that has a cgroup of its own still needs the tree, not the OS.
+    fn scope_is_process_group(&self) -> bool {
+        false
+    }
+
+    /// Whether a cap this tree is given is HELD BY THE KERNEL. `true` is `memory.max` written and
+    /// enforced at the instant a process reaches it, which is the only way a cap can be held: no
+    /// reader is fast enough to beat a runaway.
+    ///
+    /// `false` - the default - is a tree that records the number and can say what the scope holds
+    /// but cannot enforce it. Such a cap is still a promise, and a promise someone has to keep: on
+    /// those hosts [`crate::exec::capwatch::CapWatch`] reads [`memory_use`](Self::memory_use) once
+    /// a second and ends the scope itself. A tree that answers `true` is watched by nobody, so the
+    /// one host with a kernel controller behaves exactly as it always has.
+    fn memory_cap_is_kernel_held(&self) -> bool {
+        false
+    }
+
     /// Whether this tree can cap a scope's process count, and if not why, in the sentence a
     /// session is shown. A fork loop is the one runaway a memory cap never notices: it holds
     /// almost no memory and copies itself, so a count is the only bound that meets it.
@@ -1644,6 +1669,12 @@ impl ScopeTree for Cgroup2 {
         memory_use_at(&scope.path)
     }
 
+    /// `memory.max` is written and the kernel holds it, so nothing polls this tree and nothing
+    /// needs to. The one case the answer is `true`.
+    fn memory_cap_is_kernel_held(&self) -> bool {
+        self.memory.is_ok()
+    }
+
     fn members(&self, scope: &ScopeId) -> Result<Vec<u32>, ExecError> {
         if std::fs::metadata(&scope.path).is_err() {
             return Err(ExecError::NoSuchScope(scope.to_string()));
@@ -1922,17 +1953,25 @@ pub(crate) fn populated_at(dir: &Path) -> bool {
     !pids.is_empty()
 }
 
-/// Process groups, on macOS - the same three scopes with a weaker floor. The tree keeps the
-/// cgroup layout (a directory per scope, a `cgroup.procs` of group ids) and membership is read
-/// from the kernel, but a process that calls `setsid` leaves its scope, and group ids are pids.
-#[cfg(target_os = "macos")]
+/// Process groups - the same three scopes with a weaker floor. The tree keeps the cgroup layout (a
+/// directory per scope, a `cgroup.procs` of group ids) and membership is read from the kernel, but
+/// a process that calls `setsid` leaves its scope, and group ids are pids.
+///
+/// This is the tree macOS runs on (`host_tree`), and the one a Linux box with no delegated cgroup
+/// is built with in tests. It is compiled for every unix so the half that has no kernel controller
+/// - and therefore has a watcher holding its caps - can be tested on the box that has one.
+#[cfg(unix)]
 #[derive(Debug, Clone)]
 pub struct ProcessGroups {
     root: PathBuf,
     open: std::sync::Arc<std::sync::Mutex<Vec<ScopeId>>>,
+    /// The most each scope's memory has been read at, per scope directory. The kernel keeps
+    /// `memory.peak` for a cgroup and keeps nothing for a process group, so this tree has to be
+    /// the one that remembers - and a peak nobody kept is a runaway that looks like a small job.
+    peaks: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 impl ProcessGroups {
     /// Make a root under the temp dir (`$TMPDIR`, per user on macOS). Fails only if it cannot be
     /// created, and says where.
@@ -1955,6 +1994,7 @@ impl ProcessGroups {
         Ok(ProcessGroups {
             root,
             open: Default::default(),
+            peaks: Default::default(),
         })
     }
 
@@ -1966,7 +2006,7 @@ impl ProcessGroups {
 /// Roots whose daemon is gone and which hold nothing, removed before a new one is made. A
 /// directory in the temp dir outlives the process that made it, and the owner's pid is in the
 /// name, so a root is debris exactly when that process is dead and no recorded group has a member.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn sweep_orphans(parent: &Path) {
     let Ok(rd) = std::fs::read_dir(parent) else {
         return;
@@ -1981,7 +2021,7 @@ fn sweep_orphans(parent: &Path) {
         else {
             continue;
         };
-        if owner == std::process::id() || super::darwin::alive(owner) {
+        if owner == std::process::id() || super::procs::alive_pid(owner) {
             continue;
         }
         if pg_members(&e.path()).is_empty() {
@@ -1991,7 +2031,7 @@ fn sweep_orphans(parent: &Path) {
 }
 
 /// The group ids recorded in one scope directory and every directory under it.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn pg_recorded_at(dir: &Path, out: &mut Vec<u32>) {
     members_at(dir, out);
 }
@@ -1999,15 +2039,12 @@ fn pg_recorded_at(dir: &Path, out: &mut Vec<u32>) {
 /// The live processes in the groups a scope recorded, and the forgetting half: a recorded group
 /// found empty is struck from its file, so its number is not held after the kernel is free to hand
 /// it to somebody else.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn pg_members_at(dir: &Path, out: &mut Vec<u32>) {
     if let Ok(s) = std::fs::read_to_string(dir.join("cgroup.procs")) {
         let recorded: Vec<u32> = s.lines().filter_map(|l| l.trim().parse().ok()).collect();
-        let live = super::darwin::members_of_groups(&recorded);
-        let groups: Vec<u32> = live
-            .iter()
-            .filter_map(|p| super::darwin::info(*p).map(|i| i.pgid))
-            .collect();
+        let live = super::procs::members_of_groups(&recorded);
+        let groups: Vec<u32> = live.iter().filter_map(|p| super::procs::pgid(*p)).collect();
         let kept: Vec<u32> = recorded
             .iter()
             .copied()
@@ -2028,7 +2065,7 @@ fn pg_members_at(dir: &Path, out: &mut Vec<u32>) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn pg_members(dir: &Path) -> Vec<u32> {
     let mut v = Vec::new();
     pg_members_at(dir, &mut v);
@@ -2040,20 +2077,21 @@ fn pg_members(dir: &Path) -> Vec<u32> {
 /// Is this recorded group still the one that was observed? A group id is a pid, and a number the
 /// kernel has handed on is not ours to signal: at least one current member has to be a process
 /// this scope listed, still running what it was running.
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn still_ours(group: u32, observed: &[Reaped]) -> bool {
-    super::darwin::members_of_groups(&[group])
+    super::procs::members_of_groups(&[group])
         .into_iter()
-        .filter_map(super::darwin::info)
-        .any(|i| observed.iter().any(|o| o.pid == i.pid && o.comm == i.comm))
+        .filter_map(|p| super::procs::comm(p).map(|comm| (p, comm)))
+        .any(|(pid, comm)| observed.iter().any(|o| o.pid == pid && o.comm == comm))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 impl ScopeTree for ProcessGroups {
     fn describe(&self) -> String {
         format!(
             "process groups, rooted at {} (lifetime only — this is NOT a sandbox; \
-             a process that calls setsid/setpgid leaves its scope)",
+             a process that calls setsid/setpgid leaves its scope; memory caps are held by \
+             polling, not by the kernel)",
             self.root.display()
         )
     }
@@ -2091,6 +2129,9 @@ impl ScopeTree for ProcessGroups {
         if !open.contains(&id) {
             open.push(id.clone());
         }
+        // A fresh scope holds nothing yet, so its remembered peak starts at nothing: a job that
+        // reused a directory would otherwise be charged with the last one's runaway.
+        self.peaks.lock().expect("memory peaks").remove(&id.path);
         Ok(id)
     }
 
@@ -2099,6 +2140,64 @@ impl ScopeTree for ProcessGroups {
             return Err(ExecError::NoSuchScope(scope.to_string()));
         }
         Ok(pg_members(&scope.path))
+    }
+
+    /// The tree macOS runs on: a scope IS a process group, so a run opened in one leads it.
+    fn scope_is_process_group(&self) -> bool {
+        true
+    }
+
+    /// No kernel memory controller — there is no such thing for a process group — and this is the
+    /// question [`memory_caps`] asks, so it is answered honestly rather than stretched to cover the
+    /// cap this tree DOES take. A cap here is recorded and held by the daemon's poller
+    /// ([`crate::exec::capwatch::CapWatch`]), one second late at worst, which on a host with no
+    /// controller is the only holding there is.
+    fn memory_caps(&self) -> Result<(), String> {
+        Err(
+            "this host's lifetime mechanism has no memory controller: a cap here is recorded and \
+             held by polling, not by the kernel"
+                .into(),
+        )
+    }
+
+    /// Write the cap into the scope directory under the cgroup's own filename, so a scope on this
+    /// tree and a scope on a cgroup tree are read the same way. `Ok` is the promise that the cap
+    /// will be held — by [`crate::exec::capwatch::CapWatch`], because
+    /// [`memory_cap_is_kernel_held`](ScopeTree::memory_cap_is_kernel_held) is false here — and it
+    /// is a promise the job's row is then allowed to make.
+    fn cap_memory(&self, scope: &ScopeId, bytes: u64) -> Result<(), String> {
+        std::fs::write(scope.path.join("memory.max"), bytes.to_string()).map_err(|e| {
+            format!(
+                "writing `{}` failed: {e}",
+                scope.path.join("memory.max").display()
+            )
+        })
+    }
+
+    /// What the scope's processes hold, summed. A cgroup's `memory.current` is the kernel's own
+    /// hierarchical number and is exact; this is a poll of the members, which is why a member whose
+    /// memory cannot be read makes the whole reading `None` rather than a smaller number: a cap
+    /// judged against a reading that missed the biggest process is a cap that never fires.
+    ///
+    /// `oom_kills` is always 0 and stays 0: there is no kernel counter to read, and a kill the
+    /// poller made is said in the job's own ending, not invented here.
+    fn memory_use(&self, scope: &ScopeId) -> Option<MemoryUse> {
+        if std::fs::metadata(&scope.path).is_err() {
+            return None;
+        }
+        let cap = std::fs::read_to_string(scope.path.join("memory.max"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        let current = super::procs::rss_bytes_of(&pg_members(&scope.path))?;
+        let mut peaks = self.peaks.lock().expect("memory peaks");
+        let peak = peaks.entry(scope.path.clone()).or_insert(0);
+        *peak = (*peak).max(current);
+        Some(MemoryUse {
+            cap,
+            current,
+            peak: *peak,
+            oom_kills: 0,
+        })
     }
 
     /// Presence, then `killpg`, then absence - the same three-part record.
@@ -2137,6 +2236,7 @@ impl ScopeTree for ProcessGroups {
             std::thread::sleep(Duration::from_millis(10));
         }
         let survivors = pg_members(&scope.path);
+        self.peaks.lock().expect("memory peaks").remove(&scope.path);
 
         let removed = survivors.is_empty() && std::fs::remove_dir_all(&scope.path).is_ok();
         let mut note = (!removed && survivors.is_empty())
@@ -2239,11 +2339,11 @@ impl ScopeTree for ProcessGroups {
         if !recorded.is_empty() {
             return recorded.len();
         }
-        let leader_ok = match super::darwin::info(pid) {
-            Some(i) => !identity.is_empty() && identity == format!("start:{}", i.start_us),
+        let leader_ok = match super::procs::read(pid) {
+            Some(p) => !identity.is_empty() && identity == format!("start:{}", p.start),
             None => true,
         };
-        if !leader_ok || super::darwin::members_of_groups(&[pid]).is_empty() {
+        if !leader_ok || super::procs::members_of_groups(&[pid]).is_empty() {
             return 0;
         }
         let _ = std::fs::create_dir_all(&scope.path);

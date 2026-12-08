@@ -5,6 +5,7 @@
 pub mod ask;
 pub mod boundary;
 pub mod build;
+pub mod capwatch;
 pub mod config_dir;
 pub mod confine;
 pub mod console;
@@ -35,6 +36,7 @@ pub mod terminal;
 pub mod tmux;
 
 pub use ask::{Waiting, last_line, waiting_for_an_answer};
+pub use capwatch::{CapKilled, CapWatch, MEMORY_CAP_KILL, cap_to_hold};
 pub use confine::{
     Boundary, Bwrap, ConfinePlan, Confinement, Cover, Egress, EnvSource, Grant, HomeView,
     Mechanism, Namespace, NoConfinement, NsState, Piece, Presence, Prop, PropState, Seal, SealKind,
@@ -56,7 +58,7 @@ pub use monitor::{
 pub use plugin_condition::{Look, LookChild, NotArmed, PluginCondition, PluginStack};
 pub use predicate::{Hazard, Predicate, Verdict, Witness};
 pub use pty::Pty;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 pub use scope::ProcessGroups;
 pub use scope::{
     Cgroup2, CpuBurn, DAEMON_LEAF, HOST_KILL, Holding, JOB_OOM_SCORE_ADJ, MemoryUse, Migration,

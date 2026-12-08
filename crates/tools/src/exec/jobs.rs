@@ -1101,13 +1101,17 @@ impl Job {
         self.capture.lock().expect("capture").env_report()
     }
 
-    /// What the kernel counted for this job's memory - `None` until it settles, and on a tree
-    /// with no memory controller.
+    /// What this job's memory has been counted at - `None` until it has been read once. On a tree
+    /// with a kernel memory controller that is at settle; on a host whose cap no kernel holds it is
+    /// there a second after the job started and every second after that, because
+    /// [`super::capwatch::CapWatch`] is what reads it.
     pub fn memory_used(&self) -> Option<super::scope::MemoryUse> {
         *self.memory_used.lock().expect("job memory")
     }
 
-    /// Recorded by the waiter, once, just before [`Job::settle`].
+    /// Recorded by the waiter, once, just before [`Job::settle`] - and, where no kernel holds the
+    /// job's memory cap, once a second by [`super::capwatch::CapWatch`], which is what lets a
+    /// polled job show its memory while it runs rather than only in its trailer.
     pub fn record_memory(&self, used: super::scope::MemoryUse) {
         *self.memory_used.lock().expect("job memory") = Some(used);
     }

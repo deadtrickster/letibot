@@ -269,6 +269,146 @@ pub fn all(exclude: &[u32]) -> Vec<ProcInfo> {
     out
 }
 
+/// The process GROUP a pid belongs to, or `None` when it is gone. One file or one syscall:
+/// this is called for every process on a poll, so it stays cheap by requirement.
+pub fn pgid(pid: u32) -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    return super::darwin::info(pid).map(|i| i.pgid);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let close = stat.rfind(')')?;
+        // After `comm`: state(0) ppid(1) pgrp(2).
+        let rest: Vec<&str> = stat[close + 1..].split_whitespace().collect();
+        rest.get(2)?.parse().ok()
+    }
+}
+
+/// Every live process whose process group is one of these. The caller read the groups off its own
+/// record, so a pid is included by its group alone: the group number is a pid, and a dead group's
+/// number can be a stranger's by now, which is why every caller of this checks the process before
+/// it acts (`ProcessGroups::still_ours`).
+///
+/// A zombie is not returned, on either host - the same skip `darwin::members_of_groups` makes, and
+/// for the same reason: a group whose only member is a zombie is a group that has ended, and a
+/// caller that waits for the scope to empty would wait for a parent that may never reap it.
+pub fn members_of_groups(pgids: &[u32]) -> Vec<u32> {
+    if pgids.is_empty() {
+        return Vec::new();
+    }
+    #[cfg(target_os = "macos")]
+    return super::darwin::members_of_groups(pgids);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut out = Vec::new();
+        let Ok(rd) = std::fs::read_dir("/proc") else {
+            return out;
+        };
+        for e in rd.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pid <= 1 {
+                continue;
+            }
+            // One read of `stat` answers both questions: its state letter and its group.
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                continue;
+            };
+            let Some(close) = stat.rfind(')') else {
+                continue;
+            };
+            let mut fields = stat[close + 1..].split_whitespace();
+            // state(0) ppid(1) pgrp(2)
+            let Some(state) = fields.next() else { continue };
+            if state.starts_with('Z') {
+                continue;
+            }
+            let _ = fields.next();
+            let Some(group) = fields.next().and_then(|v| v.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pgids.contains(&group) {
+                out.push(pid);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
+/// Is this pid there at all, zombie or not? [`alive`] is the same question with the pid's
+/// start time as half of the handle; a caller that has only a pid from a group listing has
+/// nothing to compare it to, and asks this.
+pub fn alive_pid(pid: u32) -> bool {
+    read(pid).is_some_and(|p| p.state != 'Z')
+}
+
+/// The kernel's short name of a process, without the command line: what a recorded process is
+/// checked against before a signal is sent to a number.
+pub fn comm(pid: u32) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return super::darwin::info(pid).map(|i| i.comm);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let open = stat.find('(')?;
+        let close = stat.rfind(')')?;
+        Some(stat[open + 1..close].to_string())
+    }
+}
+
+/// What one process is holding in memory, in bytes. This is the number a cap is judged against,
+/// so what it means matters: on macOS it is `ri_phys_footprint` (see [`super::darwin::phys_footprint`],
+/// which is why it is not the resident set), on Linux `/proc/<pid>/statm`'s resident pages. It is
+/// read straight from the one call or one file that answers, not from [`read`]: a cap is polled
+/// once a second over every process in a job, and `read` also pulls the command line.
+///
+/// `None` means it could not be read - the process is gone, or it is a zombie, which has no task
+/// left. It is never read as zero: see [`rss_bytes_of`].
+pub fn rss_bytes(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    let measure = || -> Option<u64> {
+        super::darwin::phys_footprint(pid).or_else(|| super::darwin::task(pid).map(|(_, rss)| rss))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let measure = || -> Option<u64> {
+        // size resident shared text lib data dt, in pages.
+        let statm = std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()?;
+        let resident: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        Some(resident.saturating_mul(PAGE_BYTES))
+    };
+    measure()
+}
+
+/// A page, in bytes: the same 4 KiB assumption `read` makes when it turns `stat`'s rss into kB.
+const PAGE_BYTES: u64 = 4096;
+
+/// The same, summed over a set. `None` when the set is not empty and nothing in it could be read:
+/// a job whose memory cannot be measured is not a job measured at zero, and a false zero is the
+/// reading that lets a runaway run past the cap that was supposed to end it.
+pub fn rss_bytes_of(pids: &[u32]) -> Option<u64> {
+    let mut total = 0u64;
+    let mut any = false;
+    for pid in pids {
+        match rss_bytes(*pid) {
+            Some(b) => {
+                total = total.saturating_add(b);
+                any = true;
+            }
+            None => continue,
+        }
+    }
+    if any {
+        Some(total)
+    } else if pids.is_empty() {
+        Some(0)
+    } else {
+        None
+    }
+}
+
 unsafe extern "C" {
     fn getuid() -> u32;
     fn kill(pid: i32, sig: i32) -> i32;

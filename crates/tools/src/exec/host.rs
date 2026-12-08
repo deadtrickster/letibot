@@ -1124,6 +1124,10 @@ pub struct HostProcesses {
     deadlines: Arc<Deadlines>,
     /// The dead check, and the thread that runs it. See [`Liveness`].
     liveness: Arc<Liveness>,
+    /// The memory cap on a host whose kernel will not hold one, and the thread that polls it.
+    /// On cgroup v2 with the memory controller this exists and does nothing: no thread, no list.
+    /// See [`super::capwatch::CapWatch`].
+    capwatch: Arc<super::capwatch::CapWatch>,
     /// Disk IO accounting, the throttle and the disk floor. See [`super::diskio::IoGuard`].
     io: Arc<super::diskio::IoGuard>,
     /// The process cap every job's scope carries (`pids.max`), or 0 for none. Read at each spawn
@@ -1557,9 +1561,15 @@ impl HostProcesses {
 
     pub fn with_tree(root: impl Into<PathBuf>, tree: Box<dyn ScopeTree>) -> HostProcesses {
         let tree: Arc<dyn ScopeTree> = Arc::from(tree);
+        // The kernel holds a cap where it can. Where it cannot — macOS's process groups, a Linux
+        // box with no delegated memory controller — the cap is a promise this host has to keep
+        // itself, and a promise nobody keeps is the silence R448 was written against: a job on
+        // mac1-4 grew for 1h44m with a memory cap in its call and nothing reading it.
+        let held_by_kernel = tree.memory_cap_is_kernel_held();
         let h = HostProcesses {
             deadlines: Deadlines::new(Arc::clone(&tree)),
             liveness: Liveness::new(Arc::clone(&tree)),
+            capwatch: super::capwatch::CapWatch::new(Arc::clone(&tree), !held_by_kernel),
             io: super::diskio::IoGuard::new(
                 Arc::clone(&tree),
                 Box::new(super::diskio::HostDisks),
@@ -2658,11 +2668,15 @@ impl ProcessHost for HostProcesses {
         } else {
             cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
-        // On macOS the scope IS the process group (`scope::ProcessGroups`), so a run without
-        // a pty (the pty branch's `setsid` already made it a leader) must lead a group of its own,
-        // or the `$$` the wrapper records names a group it is not in.
-        #[cfg(target_os = "macos")]
-        if pty.is_none() {
+        // On a tree whose scope IS the process group (`scope::ProcessGroups`) a run without a pty
+        // (the pty branch's `setsid` already made it a leader) must lead a group of its own, or the
+        // `$$` the wrapper records names a group it is not in — and then nothing about the job's
+        // tree can be read back, killed, or measured. The tree answers this rather than the
+        // platform: macOS has no cgroup tree to ask, and a Linux test that builds a process-group
+        // tree needs the rule the mac run gets. A cgroup tree says no, and the process group is
+        // left alone, which is what a shell's job control expects.
+        #[cfg(unix)]
+        if pty.is_none() && self.tree.scope_is_process_group() {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
@@ -2968,6 +2982,11 @@ impl ProcessHost for HostProcesses {
             self.liveness.watch(Arc::clone(&job));
             self.io.watch(Arc::clone(&job));
         }
+        // The memory cap is watched whatever the lifetime rule says. A tty run is not watched for
+        // LIVENESS because a person's shell waiting for them to type looks exactly like a wedged
+        // job; a shell at a prompt holds almost no memory, and a run that reaches a quarter of the
+        // box is not a person thinking. It is the box stopping.
+        self.capwatch.watch(Arc::clone(&job));
         self.jobs.lock().expect("jobs").push(job);
         self.release_settled_captures(SETTLED_CAPTURE_BUDGET);
         self.release_kept_scopes();
@@ -3048,6 +3067,7 @@ impl ProcessHost for HostProcesses {
         // nothing here knows whether it was given a deadline.
         self.liveness.watch(Arc::clone(&job));
         self.io.watch(Arc::clone(&job));
+        self.capwatch.watch(Arc::clone(&job));
         // The record's identity is the whole of the evidence that this is the same process. A
         // pid alone would settle a stranger's job, or keep one running for ever, on a box that had
         // reused the number.
@@ -3467,6 +3487,7 @@ impl ProcessHost for HostProcesses {
         }
         self.liveness.watch(Arc::clone(&job));
         self.io.watch(Arc::clone(&job));
+        self.capwatch.watch(Arc::clone(&job));
         let tree = Arc::clone(&self.tree);
         let kept = Arc::clone(&self.kept_scopes);
         let watched = Arc::clone(&job);
@@ -3792,6 +3813,9 @@ impl Drop for HostProcesses {
         // look at and would keep the host's `Arc` alive for the process's life.
         self.liveness.close();
         self.io.close();
+        // And the memory watcher, which on a host with no kernel controller is the only thing
+        // that was ending runaway jobs and must not outlive the jobs it owned.
+        self.capwatch.close();
         let session = self.session.lock().expect("session scope").clone();
         let kept = !self
             .detached

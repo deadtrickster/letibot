@@ -111,6 +111,83 @@ pub fn task(pid: u32) -> Option<(u64, u64)> {
     Some((ns, ti.pti_resident_size))
 }
 
+/// `rusage_info_v0`, field for field from `<sys/resource.h>`. Declared here because `libc` keeps
+/// that buffer opaque (`rusage_info_t` is `c_void`), and because a cap is judged against
+/// `ri_phys_footprint`: a struct whose layout is a guess reads a stranger's number and kills the
+/// wrong job. The two assertions below are what say the layout still matches upstream.
+#[repr(C)]
+#[derive(Default)]
+struct RusageInfoV0 {
+    ri_uuid: [u8; 16],
+    ri_user_time: u64,
+    ri_system_time: u64,
+    ri_pkg_idle_wkups: u64,
+    ri_interrupt_wkups: u64,
+    ri_pageins: u64,
+    ri_wired_size: u64,
+    ri_resident_size: u64,
+    ri_phys_footprint: u64,
+    ri_proc_start_abstime: u64,
+    ri_proc_exit_abstime: u64,
+}
+
+const RUSAGE_INFO_V0: libc::c_int = 0;
+
+const _: () = assert!(std::mem::size_of::<RusageInfoV0>() == 96);
+const _: () = assert!(std::mem::offset_of!(RusageInfoV0, ri_phys_footprint) == 72);
+
+unsafe extern "C" {
+    fn proc_pid_rusage(
+        pid: libc::c_int,
+        flavor: libc::c_int,
+        buffer: *mut libc::c_void,
+    ) -> libc::c_int;
+}
+
+/// What this process holds in memory, in bytes - `ri_phys_footprint`, the number macOS accounts a
+/// job by and the number its own memory pressure works from.
+///
+/// NOT `task`'s `pti_resident_size`: compressed and swapped pages leave the resident set, so a
+/// runaway that has filled the compressor and the swap file reads small there and keeps growing.
+/// The R448 job on mac1-4 grew for 1h44m to the point macOS killed the session; a resident-set
+/// reading of it never reached its cap. `proc_pid_rusage` is one call and is what `top` shows as MEM.
+///
+/// `None` when it cannot be read - the process is gone, or it is not ours to ask about.
+pub fn phys_footprint(pid: u32) -> Option<u64> {
+    let mut buf = RusageInfoV0::default();
+    // SAFETY: `proc_pid_rusage` writes the buffer of the flavor it is given, and `RUSAGE_INFO_V0`
+    // is the layout asserted above; `buf` is a live, correctly-sized `RusageInfoV0` for the call.
+    let rc = unsafe {
+        proc_pid_rusage(
+            pid as libc::c_int,
+            RUSAGE_INFO_V0,
+            &mut buf as *mut _ as *mut libc::c_void,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    Some(buf.ri_phys_footprint)
+}
+
+/// Total physical memory in bytes (`hw.memsize`), for the default a cap falls back to on a host
+/// with no kernel memory controller. `None` when the sysctl is refused.
+pub fn total_ram() -> Option<u64> {
+    let mut val: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    // SAFETY: `sysctlbyname` writes `len` bytes into `val`, and `len` is the size of `val`.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            &mut val as *mut _ as *mut libc::c_void,
+            &mut len as *mut _,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || val == 0 { None } else { Some(val) }
+}
+
 /// The live (non-zombie) members of the given process groups.
 pub fn members_of_groups(pgids: &[u32]) -> Vec<u32> {
     if pgids.is_empty() {

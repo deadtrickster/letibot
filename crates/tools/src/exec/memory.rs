@@ -212,6 +212,40 @@ impl Meminfo {
     }
 }
 
+/// The most a watched job is held to when it asked for nothing: 16 GiB. The cap itself is a
+/// fraction of the box ([`POLL_CAP_FRACTION`]); this is the ceiling on it, because a 512 GiB box
+/// does not need a 128 GiB bound to stop a loop that grows without end, and a job that genuinely
+/// wants more than 16 GiB is a job that should say so and be asked.
+pub const POLL_CAP_MAX: u64 = 16 << 30;
+
+/// The fraction of the box's RAM a watched job is held to by default: a quarter. Enough for a
+/// build, a test suite and the daemon's own work at the same time; small enough that a runaway
+/// reaches it in minutes rather than hours, with the box still answering when it does.
+pub const POLL_CAP_FRACTION: u64 = 4;
+
+/// The cap for a job on a host with no kernel memory controller that asked for none: a quarter of
+/// RAM, never more than [`POLL_CAP_MAX`].
+///
+/// A box whose RAM cannot be read still gets the ceiling rather than no bound: the alternative is
+/// the R448 job again — a `python3` loop growing for 1h44m until macOS killed the session, on the
+/// one platform with nothing else to stop it.
+pub fn poll_default_cap(total: Option<u64>) -> u64 {
+    match total {
+        Some(t) if t > 0 => POLL_CAP_MAX.min(t / POLL_CAP_FRACTION),
+        _ => POLL_CAP_MAX,
+    }
+}
+
+/// This box's total RAM, from wherever the platform keeps it: `/proc/meminfo`'s `MemTotal`, or
+/// `hw.memsize`. Total and not available, on purpose: a bound that a poller holds a job to must
+/// not move under the job because something else freed memory at the wrong moment.
+pub fn total_ram() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    return super::darwin::total_ram();
+    #[cfg(not(target_os = "macos"))]
+    return Meminfo::read().map(|m| m.total);
+}
+
 /// The machine a command's cap is decided against: this box, or a placement and what its
 /// `/proc/meminfo` last said. Two spellings rather than one optional number, because *this box has
 /// no controller* (macOS) runs a command uncapped while *a placement did not answer* has an answer
@@ -654,6 +688,21 @@ mod tests {
             ),
             Decision::Grant(_)
         ));
+    }
+
+    #[test]
+    fn the_watched_default_is_a_quarter_of_ram_up_to_16_gib() {
+        let gib = 1u64 << 30;
+        assert_eq!(poll_default_cap(Some(4 * gib)), gib);
+        assert_eq!(poll_default_cap(Some(32 * gib)), 8 * gib);
+        // The ceiling, and why: a 512 GiB box needs a bound on a loop that grows without end
+        // just as much as a 16 GiB one does, and 128 GiB is not that bound.
+        assert_eq!(poll_default_cap(Some(512 * gib)), 16 * gib);
+        assert_eq!(poll_default_cap(Some(POLL_CAP_MAX)), 4 * gib);
+        // A box that cannot say how much RAM it has still gets a bound rather than none: the
+        // platform that cannot read its memory is the one with nothing else to stop a runaway.
+        assert_eq!(poll_default_cap(None), POLL_CAP_MAX);
+        assert_eq!(poll_default_cap(Some(0)), POLL_CAP_MAX);
     }
 
     #[test]
