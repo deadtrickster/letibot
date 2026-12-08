@@ -138,3 +138,51 @@ fn a_tree_the_sessions_own_command_created_raises_no_card() {
         r.render()
     );
 }
+
+/// R445: a destination the command's own TEXT names - a build log its redirect writes beside the
+/// view - is watched by name, because its parent is a place the listing scan never reads. The
+/// command makes it, the record finds it, and the row says the session created it.
+#[test]
+fn a_destination_the_command_named_is_owned_even_outside_the_view() {
+    let views = Arc::new(AtomicUsize::new(0));
+    let mut h = carrying_view_harness(
+        Box::new(NeverAsked {
+            views: Arc::clone(&views),
+        }),
+        |root| ViewSpec::project_only(root),
+    );
+    let temp = h.root().to_path_buf();
+    // A place beside the view the view does not hold: the log's parent is not a watched place, so
+    // only the name on the command line can say what was made there.
+    let outside = temp.join("outside-r445");
+    std::fs::create_dir_all(&outside).expect("the place beside the view");
+    let log = outside.join("r445-build.log");
+    let r = h.call(
+        "bash",
+        &serde_json::json!({ "command": format!("echo building > {0} && cat {0}", log.display()) })
+            .to_string(),
+    );
+    let body = r.render();
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{body}");
+    assert!(
+        log.is_file(),
+        "the command has to have made the log: {body}"
+    );
+    assert!(
+        body.contains("r445-build.log"),
+        "the row must say the session created the path its own redirect named: {body}"
+    );
+    if body.contains("could not be bound") {
+        eprintln!(
+            "a_destination_the_command_named_is_owned_even_outside_the_view: this box cannot \
+             bind a path into a view, so only the recognition half was measured: {body}"
+        );
+        letibot_tokencore::apparatus::absent("a boundary that can be re-probed with a wider view");
+        return;
+    }
+    assert_eq!(
+        views.load(Ordering::SeqCst),
+        0,
+        "the session's own artefact is not a view question: {body}"
+    );
+}

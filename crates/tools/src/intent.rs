@@ -1646,24 +1646,28 @@ fn git_stages(n: &Normalised) -> impl Iterator<Item = (&str, Vec<&str>)> {
 
 /// git's subcommand, past its global options, and whatever follows it. An unrecognised leading
 /// `-` is skipped as a flag rather than taken for the verb.
+///
+/// [`GIT_GLOBAL_TAKES_VALUE`] is shared with [`git_dash_c_dir`], which reads the same options for
+/// where the command runs, and the two cannot disagree about which word eats the next.
+pub(crate) const GIT_GLOBAL_TAKES_VALUE: &[&str] = &[
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--exec-path",
+    "--config-env",
+    "--super-prefix",
+];
+
 fn git_subcommand(argv: &[Word]) -> (&str, Vec<&str>) {
-    const TAKES_VALUE: &[&str] = &[
-        "-C",
-        "-c",
-        "--git-dir",
-        "--work-tree",
-        "--namespace",
-        "--exec-path",
-        "--config-env",
-        "--super-prefix",
-    ];
     let mut i = 0;
     while let Some(t) = argv.get(i).and_then(|w| w.text()) {
         if !t.starts_with('-') {
             break;
         }
         // `--git-dir=PATH` carries its value; `--git-dir PATH` eats the next word.
-        if TAKES_VALUE.contains(&t) {
+        if GIT_GLOBAL_TAKES_VALUE.contains(&t) {
             i += 2;
         } else {
             i += 1;
@@ -1675,6 +1679,31 @@ fn git_subcommand(argv: &[Word]) -> (&str, Vec<&str>) {
         .filter_map(|w| w.text())
         .collect();
     (sub, rest)
+}
+
+/// The directory of a git argv's last `-C`, as git reads it: each `-C` changes directory, so the
+/// last one is where the command runs. Only the global options BEFORE the subcommand are read -
+/// `-C` after the verb is the verb's own operand, not a directory. An absent or empty value is
+/// `None`, and the caller leaves the directory alone, as it does for a `cd -`.
+pub(crate) fn git_dash_c_dir(argv: &[Word]) -> Option<String> {
+    let mut dir: Option<String> = None;
+    let mut i = 0;
+    while let Some(t) = argv.get(i).and_then(|w| w.text()) {
+        if !t.starts_with('-') {
+            break;
+        }
+        if t == "-C" {
+            dir = argv.get(i + 1).and_then(|w| w.text()).map(str::to_string);
+            i += 2;
+            continue;
+        }
+        if GIT_GLOBAL_TAKES_VALUE.contains(&t) {
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    dir.filter(|d| !d.is_empty())
 }
 
 /// Whether this session's workspace is a checkout's MAIN tree - `.git` a directory - rather than a
@@ -3685,6 +3714,24 @@ impl Baseline {
                 .contains(&position)
                 .then(|| stage.program.text().map(str::to_string))
                 .flatten();
+            // `git -C DIR` runs git in DIR without moving the shell (R445): THIS stage's words
+            // are placed there - a relative operand of `git -C <the tree>` is a path in that
+            // tree, not in the workspace - and the stage after runs where it was. The last `-C`
+            // wins, as in git; an unresolved or absent value leaves it alone, as a `cd -` does.
+            let git_c = if stage.program_name() == Some("git") {
+                git_dash_c_dir(&stage.argv).map(|dir| {
+                    let dir = env.expand(&dir);
+                    let base = b.cwd.clone().unwrap_or_else(|| "/".into());
+                    let joined = if dir.starts_with('/') {
+                        dir
+                    } else {
+                        format!("{base}/{dir}")
+                    };
+                    b.cwd.replace(collapse(&joined))
+                })
+            } else {
+                None
+            };
             b.absorb_stage(&n, stage, env, egresses, scripts, identity);
             // A literal `cd` moves the directory for every stage after it, so a relative path is
             // judged where it will be opened. An unresolved or absent target leaves it alone, as does
@@ -3705,6 +3752,11 @@ impl Baseline {
                     format!("{base}/{target}")
                 };
                 b.cwd = Some(collapse(&joined));
+            }
+            if let Some(previous) = git_c {
+                // The `-C` moved THIS stage only: the shell never changed directory, so the
+                // stage after this one runs where it was.
+                b.cwd = previous;
             }
         }
         // `H=192.0.2.10; curl http://$H/` - the value is known where the use is

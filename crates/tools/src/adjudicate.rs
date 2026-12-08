@@ -4498,6 +4498,49 @@ impl Gate for AdjudicatedGate {
             }
         }
 
+        // 4a-0. Automode, and the call's own record says every path it writes or destroys was
+        //     created by this session's own command - a tree its `git worktree add` left, a file
+        //     its build redirected into. R445: a path the session created is owned for the
+        //     session's lifetime, so writing and removing inside it is the session working on its
+        //     own work, and [`crate::ownership::admits_created_paths`] is exact to the record:
+        //     every write and destroy target covered AS CREATED (a parent is not its child's
+        //     record, so `rm -rf /tmp` of a file in it still falls through to the ladder), and a
+        //     tree this session did not make is still the host's.
+        //
+        //     Ahead of the owned-tree rung below, because the `rm` a session writes about is ALWAYS
+        //     on the always-ask list, which `ownership::admits` refuses by name: the list exists to
+        //     put the operator's files to the operator, and a delete of the session's own artefact
+        //     is the boundary asking about the session's own work. A `deny` rule written beside the
+        //     creation still wins - it refused above - and so does the operator's No to this very
+        //     call, which the guard below re-checks.
+        if self.mode.decider == crate::mode::Decider::Model
+            && self.refusal_for(&req).is_none()
+            && let Some(basis) = crate::ownership::admits_created_paths(&baseline, &self.owned())
+        {
+            let d = AdjudicationDecision::selected(&req, "allow_once", "gate:owned", &basis);
+            self.owned = Some("created".to_string());
+            self.breaker.admitted(&direction);
+            // Told, not only recorded, as at the boundary rung: a write or a delete that asked
+            // nobody is what a person needs to see happening while it happens.
+            if let Some(sink) = &self.admissions {
+                sink.admitted(&AdmissionNotice {
+                    request_id: req.id.clone(),
+                    turn_id: req.turn_id.clone(),
+                    tool: req.tool.clone(),
+                    summary: req.summary.clone(),
+                    basis: d.basis.clone(),
+                    mode: self.mode.name.to_string(),
+                    boundary: self
+                        .boundary
+                        .as_ref()
+                        .map(|b| b.mechanism.clone())
+                        .unwrap_or_else(|| "no measured boundary".into()),
+                });
+            }
+            self.record(req, d, "admit", direction.key());
+            return GateDecision::Admit;
+        }
+
         // 4a. The session's OWN resource - a job, a scope or a subagent it started, which the tool
         //     resolved against what it holds (`Tool::owns_target`). The operator's ruling
         //     (2026-12-03): a model is free to manage its own resources, so no point puts this to

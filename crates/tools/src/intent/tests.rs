@@ -2610,3 +2610,52 @@ fn a_read_only_name_writes_through_its_flag() {
         );
     }
 }
+
+/// R445: `git -C DIR` runs git in DIR without moving the shell, so THIS stage's relative operands
+/// are placed there - `git clean -fdx docs` run with `-C /build/wt` cleans a path in that tree, and
+/// its region says where the path is. What the move changes is observable in the region: the scoped
+/// target keeps the word as written, and the region is where the word will be opened.
+#[test]
+fn a_git_dash_c_stage_places_its_relative_operands_in_that_directory() {
+    let here = b("git clean -fdx docs");
+    assert!(
+        here.regions.contains(&Region::Workspace),
+        "the shell never moved: {:?}",
+        here.regions
+    );
+    let there = b("git -C /build/wt clean -fdx docs");
+    assert!(
+        there.regions.contains(&Region::HostOther),
+        "`docs` is a path in /build/wt, the tree git runs in: {:?}",
+        there.regions
+    );
+}
+
+/// The `-C` move is stage-scoped: the stage AFTER a `git -C` runs where the shell is, not in the
+/// tree - so an `rm` after `git -C /build/wt …` still has its operand in the workspace.
+#[test]
+fn a_git_dash_c_move_is_the_stages_own() {
+    let after = b("git -C /build/wt log --oneline && rm -rf docs");
+    let docs = after
+        .scoped
+        .iter()
+        .find(|s| s.target == "docs")
+        .expect("the rm's operand is scoped");
+    assert_eq!(
+        docs.region,
+        Region::Workspace,
+        "the rm runs in the workspace, not the tree git ran in"
+    );
+    let two = b("git -C /build/a status && git -C /build/b log && rm -rf docs");
+    let docs = two
+        .scoped
+        .iter()
+        .find(|s| s.target == "docs")
+        .expect("the rm's operand is scoped");
+    assert_eq!(docs.region, Region::Workspace);
+    assert_eq!(
+        after.cwd(),
+        Some("/home/dead/Projects/letibot"),
+        "and the shell itself never moved"
+    );
+}

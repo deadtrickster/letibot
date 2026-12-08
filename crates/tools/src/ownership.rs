@@ -371,21 +371,115 @@ fn effects(
                     // and the stages above say where it goes.
                     continue;
                 }
-                if !matches!(
+                if matches!(
                     r,
                     Region::Workspace | Region::Scratch | Region::Temp | Region::None
                 ) {
-                    return Err(format!(
-                        "it touches `{}`, which the session does not own",
-                        r.as_str()
-                    ));
+                    continue;
                 }
+                // R445: a pure read whose every placed path is the session's own - `git -C <the
+                // worktree it added> branch --show-current` reads a path its own command created,
+                // and the region alone cannot say which path made it. The reading's own placed
+                // paths are the answer: every anchored path a read verb landed on must be covered,
+                // and a call that placed no path at all keeps the ask.
+                if reads_covered(reading, owned) {
+                    continue;
+                }
+                return Err(format!(
+                    "it touches `{}`, which the session does not own",
+                    r.as_str()
+                ));
             }
             owned
                 .covers(workspace)
                 .ok_or_else(|| "it runs outside the session's worktree".into())
         }
     }
+}
+
+/// Whether every anchored path a read verb landed on is a place this session owns - a worktree it
+/// was opened in, its scratch, a temp directory, or a path its own command created (R445). A call
+/// that placed no path at all is `false`: an unplaced region is a widening, not a read of the
+/// session's own work.
+fn reads_covered(reading: &Baseline, owned: &Owned) -> bool {
+    !reading.read_targets.is_empty()
+        && reading
+            .read_targets
+            .iter()
+            .all(|t| owned.covers(Path::new(t)).is_some())
+}
+
+/// R445: every path this call writes or destroys is one THIS session's own command created - a log
+/// its build redirected into, a tree its `git worktree add` left behind. A path the session created
+/// is owned for the session's lifetime, so working on it is the session working on its own work,
+/// and a card about its artefact is the boundary asking about the session itself.
+///
+/// `Some(the row's basis)` when the call is exactly that, `None` when it is not - in which case it
+/// goes on being judged exactly as it was before this function existed. The match is deliberately
+/// mechanical, in [`crate::briefed`]'s shape:
+///
+/// * an automode reading, and nothing this build could not place: the construct is resolved, no
+///   flow leaves the command, and the intents are looking, reading, writing and removing only -
+///   the network, a privilege, a credential, a permission change, code whose text is not in this
+///   command are a different question, and not this one;
+/// * at least one destroy or write target, so a pure read - even a read of the record's own path -
+///   keeps the ladder that judges it;
+/// * every write and destroy target placed and covered **as created** - not merely as owned: `/tmp`
+///   is the session's temp directory and a delete there still asks, and the record is what makes
+///   the difference. A parent of a created path is not its record, which is how `rm -rf /tmp` of a
+///   file inside it keeps asking, as [`Owned::covers`] already reads it.
+///
+/// The rung is not tier-gated and does not reach the permission config: a `deny` written beside
+/// the creation still refuses, because the caller checks `deny` and the operator's No to this very
+/// call before this function runs.
+pub fn admits_created_paths(reading: &Baseline, owned: &Owned) -> Option<String> {
+    if !reading.resolved {
+        return None;
+    }
+    for intent in &reading.intents {
+        if !matches!(
+            intent,
+            Intent::Inspect | Intent::ReadFile | Intent::WriteFile | Intent::Destroy
+        ) {
+            return None;
+        }
+    }
+    if !reading.flows.is_empty() {
+        return None;
+    }
+    let mut covered: Vec<PathBuf> = Vec::new();
+    for s in &reading.scoped {
+        // Every write and destroy lands on a path this session's command created, exactly. An
+        // unresolved target is no path at all, and a relative one is resolved against the stage's
+        // own literal `cd` or `git -C` if there is one.
+        let p = crate::briefed::placed(s.target.trim(), reading.cwd())?;
+        match s.intent {
+            Intent::WriteFile | Intent::Destroy => {
+                if owned.covers(&p) != Some(Where::Created) {
+                    return None;
+                }
+                if !covered.contains(&p) {
+                    covered.push(p);
+                }
+            }
+            // Reads and inspections inside the command need no saying: an effect the record does
+            // not carry cannot aim anywhere the record is not exact about.
+            _ => {}
+        }
+    }
+    if covered.is_empty() {
+        return None;
+    }
+    let list = covered
+        .iter()
+        .map(|p| format!("`{}`", p.display()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "admitted: this session's own command created {list}, and it is the only path here the \
+         call writes or destroys - its artefact, owned for the session's lifetime, not the \
+         operator's file"
+    ))
 }
 
 /// The intents a reading may carry while some part of it is unresolved and still be the session's

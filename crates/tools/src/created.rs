@@ -39,6 +39,12 @@ struct Listed {
 #[derive(Debug, Clone, Default)]
 pub struct Created {
     roots: Vec<(PathBuf, Listed)>,
+    /// The absolute paths the command's own text names as the places it writes - a redirect target,
+    /// a `git worktree add` operand, a `mkdir` operand - and whether each existed at the snapshot.
+    /// A named path that was NOT there before and is there after is a creation even where the
+    /// listing could not see it: the target a redirect writes sits INSIDE a directory that was not
+    /// watched, and the tree `git worktree add` made is outside the view.
+    named: Vec<(PathBuf, bool)>,
     /// The wall clock the snapshot was taken at: an entry inside a changed directory is this
     /// command's when its mtime is at or after it.
     since: Option<SystemTime>,
@@ -55,7 +61,22 @@ impl Created {
         Created {
             since: Some(now.checked_sub(STAMP_SLACK).unwrap_or(now)),
             roots: places.iter().map(|p| (p.clone(), list(p))).collect(),
+            named: Vec::new(),
         }
+    }
+
+    /// Add the paths the command's text names as its own destinations, each with whether it exists
+    /// NOW - at the snapshot, before the command ran. A named path the command did not make (it was
+    /// already there: an overwrite, a `mkdir -p` of an existing directory) is not a creation, which
+    /// is exactly what the flag says.
+    pub fn before_named(&mut self, named: Vec<PathBuf>) {
+        self.named = named
+            .into_iter()
+            .map(|p| {
+                let existed = p.exists();
+                (p, existed)
+            })
+            .collect();
     }
 
     /// The paths this command created. A new entry at a place the command could write is one, and so
@@ -94,6 +115,13 @@ impl Created {
                     out.capped = true;
                     return out;
                 }
+            }
+        }
+        // The named candidates: a path the command's own text named as a destination that was not
+        // there at the snapshot and is there after the call was created by it, wherever it sits.
+        for (path, existed_before) in &self.named {
+            if !*existed_before && path.exists() && !out.paths.contains(path) {
+                out.paths.push(path.clone());
             }
         }
         out
@@ -218,6 +246,180 @@ fn host_path_of(value: &str) -> Option<PathBuf> {
     path.is_absolute().then(|| path.to_path_buf())
 }
 
+/// The absolute paths a command's own text names as places it WRITES, read off the command line the
+/// way [`bind_sources`] reads a bind mount: plain words, absolute-only, one shape at a time. Three
+/// shapes, because each names a creation the listing scan structurally cannot see - a redirect
+/// target inside a directory nobody watched, a worktree outside the view:
+///
+/// * a write redirection: `>`, `>>`, `&>`, `2>` and their attached spellings, to an absolute path.
+///   `2>&1` and the other descriptor duplications, a here-document's own marker, a non-absolute or
+///   metacharacter target are skipped: each is either not a file or not readable here;
+/// * `git [-C DIR] worktree add <path>`, the first operand that is not a flag or the value of one
+///   (`-b`, `-B`, `--reason`): the tree the command makes;
+/// * `mkdir`'s absolute operands: the directories the command makes.
+///
+/// A candidate is only ever a CANDIDATE: [`Created::before_named`] records whether the path existed
+/// at the snapshot, and [`Created::created_since`] reports it as created only when it was not there
+/// before and is there after - so an overwrite, an existing `mkdir -p` and a failed command all
+/// report nothing, exactly as the listing scan reports them.
+pub fn named_creations(command: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        let t = tokens[i];
+        // A redirection: `> file`, `>>file`, `2> file`, `&>file`. A descriptor duplication
+        // (`2>&1`, `>&2`), a here-document and a non-absolute or metacharacter target are
+        // skipped - each is either not a file or not a target this parse can read.
+        let (target, took_value) = if let Some(rest) = attached_redirect(t) {
+            (Some(rest), false)
+        } else if matches!(t, ">" | ">>" | "&>" | "2>") {
+            (tokens.get(i + 1).copied(), true)
+        } else {
+            (None, false)
+        };
+        if let Some(target) = target {
+            if let Some(p) = a_path(target) {
+                push_abs(&mut out, p);
+            }
+            i += 1 + usize::from(took_value);
+            continue;
+        }
+        // `mkdir [-p] PATH...`: the program word is `t` when the stage runs it - after a
+        // `cd DIR &&` move or a `VAR=` set - and the operands are the words after it that are
+        // not flags.
+        if stage_runs(&tokens[..i], "mkdir") {
+            for operand in mkdir_operands(&tokens[i + 1..]) {
+                if let Some(p) = a_path(operand) {
+                    push_abs(&mut out, p);
+                }
+            }
+        }
+        i += 1;
+    }
+    // `git [-C DIR] worktree add PATH`: the git stage of the command, if there is one. The stage
+    // is the word run between the separators, so `git a && git b` reads both its git stages.
+    for seg in stages(&tokens) {
+        if program_of(seg) == Some("git")
+            && let Some(operand) = worktree_add_operand(seg)
+            && let Some(p) = a_path(operand)
+        {
+            push_abs(&mut out, p);
+        }
+    }
+    out
+}
+
+/// A command's stages: the word runs between its `&&`, `||`, `;;`, `;` and `|` separators. The
+/// separators are plain words once the command has been split on whitespace, and a compound a
+/// splitter would refuse is not the parse's business - it reads plain words, like [`bind_sources`].
+fn stages<'a>(tokens: &'a [&'a str]) -> Vec<&'a [&'a str]> {
+    let mut out: Vec<&[&str]> = Vec::new();
+    let mut from = 0;
+    for (i, t) in tokens.iter().enumerate() {
+        if t.contains("&&") || t.contains("||") || t.contains(";;") || *t == ";" || *t == "|" {
+            out.push(&tokens[from..=i]);
+            from = i + 1;
+        }
+    }
+    out.push(&tokens[from..]);
+    out
+}
+
+/// Add `p` to `out` when it is absolute and not already there.
+fn push_abs(out: &mut Vec<PathBuf>, p: PathBuf) {
+    if p.is_absolute() && !out.contains(&p) {
+        out.push(p);
+    }
+}
+
+/// The redirection attached to a word - `>>file`, `2>file`, `&>file` - when it writes a FILE. A
+/// descriptor duplication (`2>&1`, `>&2`, `&1`), a here-document marker (`<<`, `<<<`) and an
+/// empty target are `None`.
+fn attached_redirect(word: &str) -> Option<&str> {
+    // The operator itself, stripped longest-first: `>>file` is one redirection, not a `>` and a `>`.
+    let rest = ["&>", "2>", ">>", ">"]
+        .iter()
+        .filter_map(|op| word.strip_prefix(op))
+        .find(|r| !r.is_empty() && !r.starts_with(['>', '&']))?;
+    // `2>&1` and friends: the target is a descriptor, not a path.
+    Some(rest)
+}
+
+/// A word that is an absolute, plain path: no metacharacters, no quotes, no `~`, no `$`. A target
+/// the shell would build is not a target this parse can read.
+fn a_path(word: &str) -> Option<PathBuf> {
+    let word = word.trim_matches('\'');
+    if word.is_empty()
+        || !word.starts_with('/')
+        || word.contains(&['$', '`', '*', '?', '<', '>'][..])
+    {
+        return None;
+    }
+    Some(PathBuf::from(word))
+}
+
+/// The program word of a stage: its first word that is not a flag or a `VAR=` setting, so a
+/// `cd DIR && mkdir …` or `FOO=1 mkdir …` stage still names what runs.
+fn program_of<'a>(stage: &[&'a str]) -> Option<&'a str> {
+    stage
+        .iter()
+        .copied()
+        .find(|w| !w.is_empty() && !w.starts_with('-') && !w.contains('='))
+        .map(|w| w.rsplit('/').next().unwrap_or(w))
+}
+
+/// Whether the stage the words BEFORE `from` belong to runs `program`. The words are cut at the
+/// last `&&`, `||`, `;` or `|`, the way a stage of a command line is cut.
+fn stage_runs(tokens: &[&str], program: &str) -> bool {
+    let mut start = 0;
+    for (i, t) in tokens.iter().enumerate() {
+        if t.contains("&&") || t.contains("||") || t.contains(";;") || *t == ";" || *t == "|" {
+            start = i + 1;
+        }
+    }
+    program_of(&tokens[start..]) == Some(program)
+}
+
+/// The path operand of `git worktree add`: the first word after `add` that is not a flag or the
+/// value of one (`-b`, `-B`, `--reason` take the next word).
+fn worktree_add_operand<'a>(stage: &[&'a str]) -> Option<&'a str> {
+    let at = stage.iter().position(|w| *w == "worktree")? + 1;
+    let rest = stage.get(at..)?;
+    if rest.first()? != &"add" {
+        return None;
+    }
+    let mut i = 1;
+    while i < rest.len() {
+        let w = rest[i];
+        if matches!(w, "-b" | "-B" | "--reason") {
+            i += 2;
+            continue;
+        }
+        if !w.starts_with('-') {
+            return Some(w);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `mkdir`'s operands: every word after `mkdir` that is not a flag.
+fn mkdir_operands<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let w = rest[i];
+        if w.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        out.push(w);
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +507,91 @@ mod tests {
         );
         assert_eq!(bind_sources("cp -v a b"), Vec::<PathBuf>::new());
         assert_eq!(bind_sources("tar -v -f x.tar"), Vec::<PathBuf>::new());
+    }
+
+    /// The three named shapes, and the things that are not one.
+    #[test]
+    fn the_named_destinations_are_read_off_the_command_line() {
+        // A write redirection, attached and separated.
+        assert_eq!(
+            named_creations("cargo clippy > /tmp/r439-clippy2.log 2>&1"),
+            vec![PathBuf::from("/tmp/r439-clippy2.log")]
+        );
+        assert_eq!(
+            named_creations("make >> /build/log.txt"),
+            vec![PathBuf::from("/build/log.txt")]
+        );
+        // A worktree add, with the branch flag's value skipped and the `-C` read through.
+        assert_eq!(
+            named_creations(
+                "git -C /build/repo worktree add -b agent/x --reason y /build/wt-r445 origin/main"
+            ),
+            vec![PathBuf::from("/build/wt-r445")]
+        );
+        // `mkdir`'s operands, after a `cd` move.
+        assert_eq!(
+            named_creations("cd /build && mkdir -p /build/tmp/r445 /build/tmp/other"),
+            vec![
+                PathBuf::from("/build/tmp/r445"),
+                PathBuf::from("/build/tmp/other")
+            ]
+        );
+        // Not destinations: a descriptor duplication, a here-doc, a relative target, a target the
+        // shell would build, and a `cp -v` beside no container.
+        assert_eq!(
+            named_creations("cargo test 2>&1 | head -5 <<< /x"),
+            Vec::<PathBuf>::new()
+        );
+        assert_eq!(
+            named_creations("cat f > out.log && mkdir -p rel/dir"),
+            Vec::<PathBuf>::new()
+        );
+        assert_eq!(
+            named_creations("echo hi > /tmp/$WHO.log"),
+            Vec::<PathBuf>::new()
+        );
+    }
+
+    /// A named destination the command did not make is not a creation: the snapshot says whether it
+    /// was there before, and only the not-there-before paths a later call finds are reported.
+    #[test]
+    fn a_named_destination_is_a_creation_only_when_the_command_made_it() {
+        let (_guard, root) = place("named");
+        let old = root.join("older.log");
+        std::fs::write(&old, "one\n").expect("a file");
+        let made = root.join("made.log");
+        let mut before = Created::before(&[]);
+        before.before_named(vec![old.clone(), made.clone()]);
+        // The command overwrites the old file and creates the new one.
+        std::fs::write(&old, "two\n").expect("rewritten");
+        std::fs::write(&made, "x\n").expect("created");
+        assert_eq!(
+            before.created_since().paths,
+            vec![made],
+            "the overwrite is not a creation, however the command rewrote it"
+        );
+        // The command named but made nothing.
+        let mut before = Created::before(&[]);
+        before.before_named(vec![old.clone()]);
+        std::fs::write(&old, "three\n").expect("rewritten");
+        assert_eq!(before.created_since(), New::default());
+    }
+
+    /// The named candidates are read wherever they sit - outside the view is the whole point of
+    /// naming them - and a candidate that does not exist afterwards was never made.
+    #[test]
+    fn a_named_destination_outside_the_view_is_still_a_creation_when_the_made_it() {
+        let dir = crate::backend::tempdir::TempDir::new();
+        let missing = dir.path().join("r445").join("never-made.log");
+        let mut before = Created::before(&[]);
+        before.before_named(vec![missing.clone()]);
+        std::fs::create_dir_all(missing.parent().unwrap()).expect("the directory");
+        assert_eq!(
+            before.created_since().paths,
+            Vec::<PathBuf>::new(),
+            "a directory is not the file it was named for"
+        );
+        std::fs::write(&missing, "x\n").expect("the file");
+        assert_eq!(before.created_since().paths, vec![missing]);
     }
 }

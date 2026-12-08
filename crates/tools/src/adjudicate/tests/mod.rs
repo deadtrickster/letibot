@@ -207,6 +207,7 @@ mod breaker;
 mod briefed;
 mod card;
 mod config;
+mod created_paths;
 mod floor;
 mod gate;
 mod grants;

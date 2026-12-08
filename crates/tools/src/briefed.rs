@@ -287,7 +287,10 @@ fn clean(token: &str) -> Option<PathBuf> {
 
 /// What a scoped target resolves to, or `None` when this file cannot place it. An absolute target
 /// is normalised; a relative one only when the stage's own literal `cd` says where it runs.
-fn placed(target: &str, cwd: Option<&str>) -> Option<PathBuf> {
+///
+/// `pub(crate)` because the created-paths rung ([`crate::ownership::admits_created_paths`]) places
+/// its targets the same way, and the two must not disagree.
+pub(crate) fn placed(target: &str, cwd: Option<&str>) -> Option<PathBuf> {
     if target.is_empty() || target == crate::intent::UNRESOLVED_TARGET {
         return None;
     }

@@ -2170,12 +2170,24 @@ impl ToolRuntime {
     fn created_watch(&self, args: &Value) -> Option<crate::created::Created> {
         self.backend.boundary()?;
         let mut places = self.backend.writable_places();
+        let mut named: Vec<std::path::PathBuf> = Vec::new();
         if let Some(command) = args.get("command").and_then(|v| v.as_str()) {
             places.extend(crate::created::bind_sources(command));
+            // R445: the destinations the command's own text names - a redirect target, a
+            // `worktree add` operand, a `mkdir` operand - are watched by NAME, not by listing:
+            // their parent is not a place the view holds, so the listing scan cannot see them.
+            // [`crate::created::Created::before_named`] records which existed already, and only
+            // the ones the command actually made are reported.
+            named = crate::created::named_creations(command);
         }
         places.sort();
         places.dedup();
-        (!places.is_empty()).then(|| crate::created::Created::before(&places))
+        if places.is_empty() && named.is_empty() {
+            return None;
+        }
+        let mut watch = crate::created::Created::before(&places);
+        watch.before_named(named);
+        Some(watch)
     }
 
     /// Bind what this call created into the session's view: a directory the session's own command
