@@ -194,30 +194,57 @@ pub fn pictures<'a>(items: impl IntoIterator<Item = &'a TranscriptItem>) -> Vec<
 }
 
 /// The pictures a request must not send, beyond what this session has already learned. A retry is
-/// the only caller, and it is a parameter rather than a record because a retry that also fails
-/// proves nothing about the pictures; the caller commits the marks once it answers.
+/// one caller, and it is a parameter rather than a record because a retry that also fails proves
+/// nothing about the pictures; the caller commits the marks once it answers. The other caller is a
+/// request that CANNOT carry media at all — the prompt-cache probe — and its reason is the
+/// request's own sentence rather than a provider's refusal.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Withheld<'a> {
-    /// `(picture_key, the provider's words)` for pictures a retry is trying without.
+    /// `(picture_key, the words the placeholder carries)` for pictures this request is trying
+    /// without.
     trying: &'a [(String, String)],
+    /// Whether those words are a PROVIDER's, which the placeholder says as its refusal of these
+    /// bytes, or the caller's own sentence, which is said as it stands. The difference is a claim
+    /// about who refused what: a probe was refused by nobody.
+    refused: bool,
 }
 
 impl<'a> Withheld<'a> {
     /// Nothing beyond the marks this session already holds.
     pub fn nothing() -> Self {
-        Withheld { trying: &[] }
+        Withheld {
+            trying: &[],
+            refused: true,
+        }
     }
 
     /// A retry: these pictures, and the words that made it try.
     pub fn trying(pairs: &'a [(String, String)]) -> Self {
-        Withheld { trying: pairs }
+        Withheld {
+            trying: pairs,
+            refused: true,
+        }
+    }
+
+    /// A request that cannot carry a picture at all: these pictures, and the ONE sentence the
+    /// placeholder says instead of them. Deterministic by construction — the reason is a constant
+    /// at every call site — because a placeholder is prompt prefix.
+    pub fn because(pairs: &'a [(String, String)]) -> Self {
+        Withheld {
+            trying: pairs,
+            refused: false,
+        }
     }
 
     /// Why this picture is not sent for a reason this request knows about - `None` when it goes.
     fn why(&self, data_ref: &str) -> Option<String> {
         let key = picture_key(data_ref);
         if let Some((_, why)) = self.trying.iter().find(|(k, _)| *k == key) {
-            return Some(refused_said(why));
+            return Some(if self.refused {
+                refused_said(why)
+            } else {
+                why.clone()
+            });
         }
         known_bad_picture(data_ref).map(|why| refused_said(&why))
     }
@@ -511,6 +538,19 @@ fn carried_pictures<'a>(items: impl IntoIterator<Item = &'a TranscriptItem>) -> 
         }
     }
     out
+}
+
+/// Every picture a request would carry, as the pairs [`Withheld::because`] takes: what a request
+/// that cannot carry media hands the body's builder to have them named instead of sent. The
+/// prompt-cache probe is the one caller — its endpoint refuses a prompt that carries media outright.
+pub fn withholds<'a>(
+    items: impl IntoIterator<Item = &'a TranscriptItem>,
+    why: &str,
+) -> Vec<(String, String)> {
+    carried_pictures(items)
+        .into_iter()
+        .map(|data_ref| (picture_key(data_ref), why.to_string()))
+        .collect()
 }
 
 /// The reason this request drops the picture it is looking at, if it does: the budget's sentence,

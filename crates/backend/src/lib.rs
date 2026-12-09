@@ -274,6 +274,12 @@ pub trait MessagesBackend: Send + Sync {
     /// router hashes and the cache holds. `None` is a door with no builder to ask — a backend whose
     /// request we do not shape, or one whose cache is not ours to query — and the caller then says
     /// "nobody can say" instead of guessing from a body it invented.
+    ///
+    /// The probe's own endpoint refuses a prompt that carries MEDIA (a picture's count depends on its
+    /// own preprocessing), so a door whose round body may carry a picture names it in the body it
+    /// answers here, in the place the picture would be. The body is then the round's own up to its
+    /// first picture — and that is the limit of what the answer means: the picture is where these
+    /// bytes part company with the request they describe (R470).
     fn probe_body(&self, _req: &TurnRequest<'_>) -> Option<String> {
         None
     }

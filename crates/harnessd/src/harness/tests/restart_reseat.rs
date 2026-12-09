@@ -481,9 +481,8 @@ fn held_in_vram() -> Reading {
     }
 }
 
-/// A hit in a tier that must be restored before the next request reads it — what the live endpoint
-/// answers (`peer, 158 of 208`) to a body that is not that long, so it is not evidence that this
-/// conversation is held anywhere.
+/// A hit in a tier that must be restored before the next request reads it: `peer` is another
+/// replica's record of a prompt, so this one has to copy it in before it can resume from it.
 fn held_on_a_peer() -> Reading {
     Reading {
         warmth: Warmth::Warm {
@@ -764,10 +763,13 @@ fn a_door_that_cannot_say_coalesces_and_asks_nothing() {
     );
 }
 
-/// R469: a hit that has to be restored is not a prompt the next request reads. The live endpoint
-/// answered `peer, 158 of 208` to a body of seven tokens, and the request served after that probe
-/// was a full cold prefill — so a Warm reading outside the replica's own memory must not hold the
-/// re-seat back: it is folded into the restart turn, and the row says why.
+/// R469: a hit that has to be restored is not a prompt the next request reads. The rule came from a
+/// restart whose probe read `peer, 158 of 208` — a small body the replica did hold, while the
+/// request that followed it was a full cold prefill — so a Warm reading outside the replica's own
+/// memory must not hold the re-seat back: it is folded into the restart turn, and the row says why.
+/// (R470 corrected the reading of that probe: the endpoint counts the body it is given, and what the
+/// restart's own body got was a 400, not a constant. The rule stands on its own — a restore can
+/// miss — and is kept until the probe reports the depth a restore would reuse.)
 #[test]
 fn a_hit_that_has_to_be_restored_is_folded_into_the_restart_turn() {
     let dir = Scratch::new("restart-reseat-peer");

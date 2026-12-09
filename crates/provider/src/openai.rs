@@ -20,6 +20,13 @@ pub const DEFAULT_FIRST_BYTE: Duration = Duration::from_secs(60);
 /// The budget for the whole stream once bytes are arriving: a long answer is progress, not a hang.
 pub const DEFAULT_ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// The words a picture carries in a body built for the prompt-cache probe instead of in the body
+/// itself: the probe's endpoint measures text and refuses a prompt that carries media. A constant,
+/// like every other reason a picture is named — these bytes are prompt prefix, and a sentence that
+/// moved between requests would re-prefill what the probe was asked about.
+const PROBE_WITHHOLDS_PICTURES: &str =
+    "the cache probe measures the text of a prompt, not its media";
+
 /// One provider, one model, one key.
 pub struct OpenAiProvider {
     preset: &'static Preset,
@@ -696,13 +703,34 @@ impl MessagesBackend for OpenAiProvider {
         )
     }
 
-    /// The body [`Self::complete`] would post, from [`Self::body`] — the same builder, with the
+    /// The body [`Self::complete`] would post, from [`Self::body_for`] — the same builder, with the
     /// arguments a first attempt uses. This is what R412's cache probe is asked with, and the whole
     /// point is that it is not a reconstruction: `messages`, `tools`, the reasoning-effort kwargs
     /// and the router's `prompt_cache_key` all decide which replica answers and how much of the
     /// prompt it still holds, so a body that drifted would report a cache nobody is going to hit.
+    ///
+    /// **One difference, and it is the server's own rule.** `POST /v1/cache/probe` refuses a prompt
+    /// that carries media with a 400 (a picture's token count depends on its own preprocessing, so a
+    /// count would be a guess — `docs/HARNESS-HINTS.md` in the llama.cpp fork). A conversation with
+    /// one picture in it therefore had no answer at all: the probe 400'd and the session read
+    /// `Unknown` on every restart (R470 — mac1, where the request and the probe were the same body
+    /// but only the request was served). The probe is asked with that body with each picture NAMED
+    /// in place, the way a door that cannot see pictures is told, so the bytes are the round's own up
+    /// to its first picture — which is the deepest prefix a restore could reuse anyway, since the
+    /// real prompt diverges there too.
     fn probe_body(&self, req: &TurnRequest<'_>) -> Option<String> {
-        self.body(req).ok().map(|v| v.to_string())
+        let withheld = crate::messages::withholds(
+            req.items.iter().chain(req.tail.iter()),
+            PROBE_WITHHOLDS_PICTURES,
+        );
+        self.body_for(
+            req,
+            self.senses(req),
+            crate::messages::Withheld::because(&withheld),
+            self.budget,
+        )
+        .ok()
+        .map(|v| v.to_string())
     }
 
     fn complete(
@@ -2020,27 +2048,63 @@ mod tests {
         );
     }
 
-    /// R412: the cache probe is asked with the request the NEXT round would post, built by the same
-    /// builder `complete` posts from — not a reconstruction of it. Which replica a router sends a
-    /// request to, and how much of its prompt that replica still holds, is decided by `messages`,
+    /// R412/R470: the cache probe is asked with the request the NEXT round would post, built by the
+    /// same builder `complete` posts from — not a reconstruction of it. Which replica a router sends
+    /// a request to, and how much of its prompt that replica still holds, is decided by `messages`,
     /// `tools` and the template kwargs; a body assembled separately would report the cache of a
     /// prompt nobody sends, and the session would keep or drop a prompt on the strength of the wrong
-    /// bytes.
+    /// bytes. The conversation here is the shape a real one has — a seated prompt, tools, assistant
+    /// text, a tool call with its result, and a turn of more than one text part — so the two bodies
+    /// are compared over the fields the answer is about, not over two empty ones agreeing.
     #[test]
     fn the_probe_body_is_the_body_the_round_posts() {
-        use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+        use letibot_transcript::{Speaker, ToolOutcome, TranscriptItem, UserPart};
         let creds = Credentials {
             key: "k".into(),
             from: "test".into(),
             prices: Default::default(),
             url: None,
         };
-        let items = vec![TranscriptItem::User {
-            speaker: Speaker::Operator,
-            parts: vec![UserPart::Text {
-                text: "what is the date?".into(),
-            }],
-        }];
+        let items = vec![
+            TranscriptItem::User {
+                speaker: Speaker::Operator,
+                parts: vec![UserPart::Text {
+                    text: "what is the date?".into(),
+                }],
+            },
+            TranscriptItem::Assistant {
+                text: "let me look".into(),
+                tool_calls: vec![letibot_transcript::ToolCall {
+                    id: "call-1".into(),
+                    name: "get_date".into(),
+                    arguments: "{}".into(),
+                }],
+                truncated: false,
+            },
+            TranscriptItem::ToolResult {
+                call_id: "call-1".into(),
+                name: "get_date".into(),
+                outcome: ToolOutcome::Ok,
+                payload: "2026-12-09".into(),
+                edits: Vec::new(),
+                origin: None,
+                media: None,
+                ran_ms: None,
+                decision: None,
+            },
+            // One turn of more than one part: its content is a PARTS shape, not a bare string.
+            TranscriptItem::User {
+                speaker: Speaker::Operator,
+                parts: vec![
+                    UserPart::Text {
+                        text: "and the time".into(),
+                    },
+                    UserPart::Text {
+                        text: "in UTC, please".into(),
+                    },
+                ],
+            },
+        ];
         let tools = vec![
             r#"{"type":"function","function":{"name":"get_date","parameters":{"type":"object"}}}"#
                 .to_string(),
@@ -2058,25 +2122,131 @@ mod tests {
         let door = OpenAiProvider::new(&crate::presets::DEEPSEEK, Some("deepseek-flash"), creds)
             .with_self_hosted(true);
         let probe = MessagesBackend::probe_body(&door, &req).expect("the probe body builds");
+        let round = door.body(&req).expect("the body builds");
         assert_eq!(
             probe,
-            door.body(&req).expect("the body builds").to_string(),
+            round.to_string(),
             "the probe is asked with the round's own bytes"
         );
-        // The parts the answer depends on are in there, so the equality above is about a real
-        // request and not about two empty bodies agreeing with each other.
-        assert!(
-            probe.contains("the prompt this conversation is seated on"),
-            "the seated prompt is the one asked about: {probe}"
+        // Key by key, in the words the probe's answer is computed from.
+        let probe: Value = serde_json::from_str(&probe).expect("the probe body is JSON");
+        assert_eq!(
+            probe["messages"], round["messages"],
+            "the messages are the round's own"
         );
-        assert!(probe.contains("get_date"), "the tools ride it: {probe}");
-        assert!(
-            probe.contains("what is the date?"),
-            "the conversation rides it: {probe}"
+        assert_eq!(probe["tools"], round["tools"], "and so are the tools");
+        let messages = probe["messages"].as_array().expect("an array");
+        assert_eq!(
+            messages.len(),
+            5,
+            "system + tool call + two turns: {probe:#?}"
+        );
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(
+            messages[0]["content"],
+            "the prompt this conversation is seated on"
+        );
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[2]["role"], "assistant");
+        assert_eq!(messages[2]["tool_calls"][0]["id"], "call-1");
+        assert_eq!(messages[3]["role"], "tool");
+        assert_eq!(messages[3]["content"], "2026-12-09");
+        // The multi-part turn keeps both texts: this tree joins text-only parts into ONE string
+        // (an array where a string was sent re-prefills the cache), and the probe keeps that shape.
+        assert_eq!(
+            messages[4]["content"], "and the time\n\nin UTC, please",
+            "both parts of the turn, in the shape the round sends them: {probe:#?}"
         );
         // A door that cannot build a body says so rather than guessing: the caller reads `None` as
         // "nobody could say", which is not an answer about the cache.
         assert!(MessagesBackend::probe_body(&ResponsesLike, &req).is_none());
+    }
+
+    /// R470: a conversation that carries a picture has ONE body the round may post and another the
+    /// probe must post. The probe's endpoint refuses a prompt with media in it (400, by its own
+    /// documented rule), so the picture goes as the sentence a door that cannot see gets — and every
+    /// other part of the body stays the round's own, because the answer is about those bytes.
+    #[test]
+    fn a_probe_names_a_picture_instead_of_sending_media_it_cannot_measure() {
+        use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+        let creds = Credentials {
+            key: "k".into(),
+            from: "test".into(),
+            prices: Default::default(),
+            url: None,
+        };
+        // One pixel of PNG: the data-reference shape is what matters, not the picture.
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let items = vec![
+            TranscriptItem::User {
+                speaker: Speaker::Operator,
+                parts: vec![UserPart::Text {
+                    text: "what is wrong with this screenshot?".into(),
+                }],
+            },
+            TranscriptItem::User {
+                speaker: Speaker::Operator,
+                parts: vec![
+                    UserPart::Text {
+                        text: "look at this".into(),
+                    },
+                    UserPart::Image {
+                        media_type: "image/png".into(),
+                        data_ref: png.into(),
+                    },
+                ],
+            },
+        ];
+        let req = TurnRequest {
+            system: "a seated prompt",
+            tools_json: &[],
+            items: &items,
+            tail: &[],
+            max_output_tokens: None,
+            thinking: None,
+            json: false,
+        };
+        let door = OpenAiProvider::new(&crate::presets::DEEPSEEK, Some("deepseek-flash"), creds)
+            .with_self_hosted(true);
+        let round = door.body(&req).expect("the body builds");
+        let probe: Value =
+            serde_json::from_str(&MessagesBackend::probe_body(&door, &req).expect("built"))
+                .expect("JSON");
+        // The round carries the picture; the probe cannot, and says what it left out.
+        assert!(
+            round.to_string().contains("image_url") && round.to_string().contains(png),
+            "the round sends the picture: {round:#?}"
+        );
+        assert!(
+            !probe.to_string().contains("image_url") && !probe.to_string().contains(png),
+            "a probe that carried the bytes would be refused with a 400: {probe:#?}"
+        );
+        let said = probe["messages"][2]["content"].to_string();
+        assert!(
+            said.contains("look at this")
+                && said.contains(
+                    "not sent: the cache probe measures the text of a prompt, not its media"
+                ),
+            "the picture is named, in place, with the request's own reason: {said}"
+        );
+        // Everything that is not the picture is the round's own body, key for key. The turn that
+        // carried the picture goes out as a parts ARRAY on the round and as one text string on the
+        // probe (the tree joins a message whose parts are all text) — the same prompt either way.
+        assert_eq!(
+            probe["messages"][0], round["messages"][0],
+            "the system turn"
+        );
+        assert_eq!(
+            probe["messages"][1], round["messages"][1],
+            "the turn before it"
+        );
+        assert_eq!(
+            round["messages"][2]["content"][1]["type"], "image_url",
+            "the round hands the door the bytes: {round:#?}"
+        );
+        for key in ["model", "stream", "stream_options", "return_progress"] {
+            assert_eq!(probe[key], round[key], "`{key}` is the round's: {probe:#?}");
+        }
     }
 
     /// A backend that never overrides the default — which is what every non-chat-completions door

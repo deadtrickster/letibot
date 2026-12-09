@@ -11,7 +11,10 @@
 //! would post — the same `/v1/chat/completions` JSON, built by the same function that builds the
 //! real request ([`letibot_backend::MessagesBackend::probe_body`]), not a hand-made copy of it. The
 //! server counts THOSE bytes and answers about the replica the router would send them to, so a body
-//! reconstructed here would report a cache nobody is going to hit.
+//! reconstructed here would report a cache nobody is going to hit. Its media is the one exception,
+//! and it is the endpoint's own rule: a prompt that carries a picture is refused with a 400 there (a
+//! picture's count depends on its own preprocessing), so a picture rides that body NAMED in place
+//! and the answer is about the bytes up to the first one (R470).
 //!
 //! The rule the answer feeds: a warm prompt is NOT re-ingested on the daemon's own say-so. The
 //! restart sentence goes out alone and the operator is asked whether to re-seat, because they are
@@ -19,8 +22,11 @@
 //! that cannot be asked — and the re-seat runs as it always did, folded into the same sentence.
 //!
 //! The probe is live: a router in front of the replicas answers `POST /v1/cache/probe`, so a reading
-//! is the server's own answer about the prompt it was handed. A door without the endpoint, or one
-//! that answers something else, is `Unknown`; every probe logs the verdict or the cause either way.
+//! is the server's own answer about the prompt it was handed. The reply's `prompt_tokens` is the
+//! prompt it tokenised, not a constant — R470 measured 208 for `hi`, 1408 for a 1.2 k-word message
+//! and 59 130 for a 277 KB conversation, on this box's darwin — so the answer is only as good as the
+//! body it is asked with. A door without the endpoint, one that refuses the body, or one that
+//! answers something else, is `Unknown`; every probe logs the verdict or the cause either way.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -478,11 +484,14 @@ mod tests {
         );
     }
 
-    /// The live answer, measured on lab2x1:8083: 158 of 208 tokens, best tier `disk`. 158 × 1000 is
-    /// 158 000 against 208 × 750 = 156 000, so the rule in force reads this **Warm** — 76.0% against
-    /// the 75% floor — and the row names the tier the tokens sit in.
+    /// The reading has to be checkable against the reply it came from, so the log line names the
+    /// three numbers the server gave. The reply is one measured on lab2x1:8083 — for a body of about
+    /// two hundred tokens, which is a template's preamble and not a conversation, so this pins the
+    /// arithmetic and the line, not a claim about what a conversation's probe would read (R470: the
+    /// earlier reading of it as "the endpoint answers a constant" was wrong — the same endpoint
+    /// counts `prompt_tokens` 208 for `hi`, 1408 for a 1.2 k-word message, 59 130 for 277 KB).
     #[test]
-    fn the_live_answer_is_warm_on_158_of_208_in_disk() {
+    fn a_mostly_held_prompt_in_disk_is_warm_and_the_line_names_its_numbers() {
         let live = r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":158,"est_restore_ms":22.99},"per_tier":[{"tier":"vram","tokens":0},{"tier":"ram","tokens":0},{"tier":"disk","tokens":158},{"tier":"peer","tokens":0}],"replica":"http://127.0.0.1:8180","why":"least-busy"}"#;
         let read = verdict(live);
         assert_eq!(
@@ -520,8 +529,8 @@ mod tests {
     }
 
     /// Only the answering replica's own memory is somewhere the next request reads without moving
-    /// the bytes again. The live endpoint answered `peer, 158 of 208` to a seven-token body, which
-    /// is a hit that is not about this conversation at all.
+    /// the bytes again. A `disk` or `peer` hit has to be restored, and a restore can miss, so a hit
+    /// there is not the cheap path a re-seat is weighed against (R469's rule, kept).
     #[test]
     fn only_a_resident_tier_is_held_where_the_next_request_reads_it() {
         let held = |tier: &str| {
