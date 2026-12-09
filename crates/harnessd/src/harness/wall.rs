@@ -1523,7 +1523,9 @@ impl Harness {
         // path where the answer was "nothing holds it" and the re-seat went ahead anyway.
         let mut probe: Option<Probe> = None;
         if ask {
-            // Once per target: the question is about one moved prompt, not one per turn.
+            // Once per target: the question is about one moved prompt, not one per turn. A hit
+            // that has to be restored first is nothing held, so the re-seat is folded in rather
+            // than left to the card.
             if self.cold_probed.as_deref() == Some(want.as_str()) {
                 return None;
             }
@@ -1537,10 +1539,11 @@ impl Harness {
             };
             // R412's rule, and where R468 broke it: at a RESTART the turn is the prefill itself, so a
             // door that cannot be asked counts as gone; onto a prompt that moved mid-life the card is
-            // the person's answer unless the door says the cache holds nothing.
+            // the person's answer unless the door says the cache holds nothing. A hit that has to be
+            // restored is nothing held either way.
             let cold = match over_restart {
-                true => !read.read.is_warm(),
-                false => matches!(read.read.warmth, crate::prefix_cache::Warmth::Gone),
+                true => !read.read.held_resident(),
+                false => read.read.is_cold(),
             };
             if !cold {
                 return None;
@@ -1590,6 +1593,15 @@ impl Harness {
                 // that a cache was asked about it, or where the answer came from.
                 if let Some(read) = &probe {
                     line.push_str(&format!(" Prompt cache: {}.", read.said()));
+                    // A hit that must be restored is not a reason to keep a stale prompt; say so,
+                    // or the row reads as if the cache had been asked and agreed.
+                    if read.read.is_warm() && !read.read.held_resident() {
+                        line.push_str(
+                            " Only a hit in the server's own vram or ram holds a re-seat back: this \
+                             one has to be restored, and a restore can miss, so the re-seat is folded \
+                             into this turn.",
+                        );
+                    }
                 }
                 self.hub.warn("reseated", line);
                 let text = reseated_for_the_model(false, &r);
@@ -1610,30 +1622,32 @@ impl Harness {
         }
     }
 
-    /// A session that asks, on a server we run that holds nothing of its prompt: its next turn
-    /// re-seats by itself, so there is no card to raise. A reading nobody could make keeps the card,
-    /// and a restart turn withdraws it ([`Harness::read_the_cache_for_the_restart`], R468).
+    /// A session that asks, on a server we run that holds nothing of its prompt — or holds it only
+    /// where it has to be restored: its next turn re-seats by itself, so there is no card to raise.
+    /// A reading nobody could make keeps the card, and a restart turn withdraws it
+    /// ([`Harness::read_the_cache_for_the_restart`], R468).
     pub(crate) fn cold_cache_reseats(&self) -> bool {
-        self.cfg.on_stale() == crate::config::OnStale::Ask
-            && self.cfg.own_server()
-            && matches!(
-                self.probe_prefix_cache().read.warmth,
-                crate::prefix_cache::Warmth::Gone
-            )
+        if self.cfg.on_stale() != crate::config::OnStale::Ask || !self.cfg.own_server() {
+            return false;
+        }
+        self.probe_prefix_cache().read.is_cold()
     }
 
     /// R468: a restart asks the door ONCE, and the answer does two things that must not disagree —
-    /// the turn it opens re-seats unless the answer is `Warm` (R412's rule), and the card the open
-    /// raised is withdrawn, since an alt-r on it now re-seats a prompt that is already current.
+    /// the turn it opens re-seats unless the answer holds the prompt in vram or ram (R412's rule,
+    /// R469's), and the card the open raised is withdrawn, since an alt-r on it now re-seats a
+    /// prompt that is already current.
     pub(crate) fn read_the_cache_for_the_restart(&mut self) {
         if matches!(self.cfg.on_stale(), crate::config::OnStale::Exempt) {
             // The shadow's prompt is its job's, and no turn of its own moves it.
             return;
         }
         let read = self.probe_prefix_cache();
-        let warm = read.read.is_warm();
+        // The turn will keep the prompt only for a hit the next request reads without a restore, so
+        // that - not "is it warm somewhere" - is what decides whether the card stays.
+        let held = read.read.held_resident();
         self.restart_read = Some(read.read);
-        if !warm {
+        if !held {
             self.session_registry
                 .set_stale_prefix(&self.cfg.session_id, None, None);
         }
@@ -1708,6 +1722,11 @@ impl Harness {
             // session did before the seam existed, and the one case that is not worth a question.
             return false;
         };
+        if !probe.read.held_resident() {
+            // A prompt held only on disk or on a peer must be moved again, and a restore can miss;
+            // that is not the cheap path this question is about, so it is not asked.
+            return false;
+        }
         // The reading as the row says it: the counts, the tier, the replica that answered and the
         // door it answered from. A warm reading with no replica names the door alone.
         let reading = probe.said();

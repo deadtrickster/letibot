@@ -2511,7 +2511,8 @@ mod prefix_repair;
 // it. Data from `letibot_provider::pricing`, never a rule of this tree.
 mod pricing;
 mod queue;
-mod refusal;
+// A refusal's prose and a probe's body head have the same rule: neither may put a key in a log.
+pub(crate) mod refusal;
 mod room;
 mod trail;
 mod turns;

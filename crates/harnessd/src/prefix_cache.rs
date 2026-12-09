@@ -17,7 +17,10 @@
 //! restart sentence goes out alone and the operator is asked whether to re-seat, because they are
 //! the one who decides whether a stale prompt is worth more than a cold prefill. Gone — or a door
 //! that cannot be asked — and the re-seat runs as it always did, folded into the same sentence.
-//! The probe is not deployed yet, so 404 and timeout are the live path and both mean `Unknown`.
+//!
+//! The probe is live: a router in front of the replicas answers `POST /v1/cache/probe`, so a reading
+//! is the server's own answer about the prompt it was handed. A door without the endpoint, or one
+//! that answers something else, is `Unknown`; every probe logs the verdict or the cause either way.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,12 +52,21 @@ pub enum Warmth {
     /// because "it is warm" means one thing about a full vram hit and another about a disk restore.
     /// A re-seat is then a cold prefill bought for nothing, so the automatic one does not run.
     Warm { held: u64, asked: u64, tier: String },
-    /// Nobody could say: no probe endpoint (404), a door that refused the question, a door that was
-    /// not there, a body the backend would not build. The action is the same as [`Warmth::Gone`] —
-    /// the session does what it did before this seam existed — but it is a different fact and it is
-    /// said as one. Kept apart so the difference is never assumed away, and a door that learns to
-    /// answer answers `Warm` here.
+    /// Nobody could say: a door with no probe endpoint (404), one that refused or did not answer,
+    /// or a body that is not the reading the spec names. The action is the same as [`Warmth::Gone`]
+    /// — the session does what it did before this seam existed — but it is a different fact, it is
+    /// said as one, and [`Reading::cause`] names which.
     Unknown,
+}
+
+/// What the server itself reported, when it answered at all: the three numbers a log line carries,
+/// kept even under a `Gone` verdict so a re-seat that spent a cold prefill can be read against the
+/// answer it was made on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub tier: String,
+    pub tokens: u64,
+    pub prompt_tokens: u64,
 }
 
 /// A door's answer: what it said about the prompt, and WHICH of its replicas said it. A door behind
@@ -65,6 +77,12 @@ pub enum Warmth {
 pub struct Reading {
     pub warmth: Warmth,
     pub replica: Option<String>,
+    /// The counts the server reported, when the body parsed far enough to hold them.
+    pub heard: Option<Heard>,
+    /// Why nobody could say, when `warmth` is `Unknown`: the status, the door that did not answer,
+    /// or the body that was not a reading. Carried into [`Reading::said`], so the card, the restart
+    /// sentence and the log name one fact rather than three readings of one silence.
+    pub cause: Option<String>,
 }
 
 impl Reading {
@@ -73,12 +91,58 @@ impl Reading {
         matches!(self.warmth, Warmth::Warm { .. })
     }
 
-    /// The answer, in the words a row carries: the verdict and the replica that gave it. Said, not
-    /// branched on.
+    /// Whether the door says the prompt is where the next request reads it without moving it again:
+    /// the answering replica's own vram or ram. A disk or peer hit has to be restored, and a restore
+    /// can miss, so a hit there is not the cheap path a re-seat is weighed against.
+    pub fn held_resident(&self) -> bool {
+        matches!(&self.warmth, Warmth::Warm { tier, .. } if tier == "vram" || tier == "ram")
+    }
+
+    /// Whether the answer says the prompt is not somewhere the next request reads it: `Gone`, or a
+    /// hit that has to be restored first. `Unknown` is not cold — nobody said — and each caller
+    /// decides what a silence means at the moment it asks.
+    pub fn is_cold(&self) -> bool {
+        match &self.warmth {
+            Warmth::Gone => true,
+            Warmth::Warm { .. } => !self.held_resident(),
+            Warmth::Unknown => false,
+        }
+    }
+
+    /// The one line the daemon logs per probe: the verdict with the numbers behind it, or the cause
+    /// nothing could be read. A reading is only checkable against the request it predicted.
+    pub fn log_line(&self, at: &str) -> String {
+        let mut line = format!("{at}: ");
+        match &self.warmth {
+            Warmth::Unknown => {
+                line.push_str("unknown — ");
+                line.push_str(self.cause.as_deref().unwrap_or("no cause recorded"));
+            }
+            Warmth::Warm { .. } | Warmth::Gone => {
+                line.push_str(if self.is_warm() { "warm" } else { "gone" });
+                if let Some(h) = &self.heard {
+                    line.push_str(&format!(
+                        " — best.tier={} best.tokens={} prompt_tokens={}",
+                        h.tier, h.tokens, h.prompt_tokens
+                    ));
+                }
+            }
+        }
+        if let Some(r) = self.replica.as_deref().filter(|r| !r.is_empty()) {
+            line.push_str(&format!(" (replica {r})"));
+        }
+        line
+    }
+
+    /// The answer, in the words a row carries: the verdict, why nobody could say, and the replica
+    /// that gave it. Said, not branched on.
     pub fn said(&self) -> String {
         let verdict = match &self.warmth {
             Warmth::Gone => "nothing holds the prompt".to_string(),
-            Warmth::Unknown => "the prompt cache could not be asked".to_string(),
+            Warmth::Unknown => match &self.cause {
+                Some(cause) => format!("the prompt cache could not be asked: {cause}"),
+                None => "the prompt cache could not be asked".to_string(),
+            },
             Warmth::Warm { held, asked, tier } => {
                 format!("{held} of {asked} prompt tokens held in {tier}")
             }
@@ -115,6 +179,8 @@ impl PrefixCache for Remote {
         Reading {
             warmth: Warmth::Gone,
             replica: None,
+            heard: None,
+            cause: None,
         }
     }
     fn describe(&self) -> String {
@@ -135,18 +201,22 @@ impl Local {
     pub fn new(endpoint: letibot_http::Endpoint) -> Local {
         Local { endpoint }
     }
-}
 
-impl PrefixCache for Local {
-    fn probe(&self, body: &mut dyn FnMut() -> Option<String>) -> Reading {
+    /// The probe's address, as the log line and a row write it.
+    fn url(&self) -> String {
+        format!("http://{}{}", self.endpoint.authority(), PROBE_PATH)
+    }
+
+    /// Put the question and read the answer. Every way of failing is its own `cause`: a door that
+    /// answered nonsense and one that never answered are different facts about the session.
+    fn ask(&self, body: &mut dyn FnMut() -> Option<String>) -> Reading {
         let Some(body) = body() else {
-            return unknown();
+            // Nothing to ask with — no backend that can build a request. Not `Gone`: a question
+            // never put is not an answer about the cache.
+            return unknown("this door builds no request body to ask with");
         };
         if body.is_empty() {
-            // Nothing to ask with — no backend that can build a request, or a body with no bytes in
-            // it. Not `Gone`: a question never put is not an answer about the cache, and `Unknown`
-            // is the one that keeps the session from claiming it looked.
-            return unknown();
+            return unknown("the request body was empty");
         }
         let mut ep = self.endpoint.clone();
         ep.connect_timeout = CONNECT_TIMEOUT;
@@ -154,15 +224,23 @@ impl PrefixCache for Local {
         match letibot_http::post_json(&ep, PROBE_PATH, &body) {
             Ok(b) => match b.read_to_string() {
                 Ok(text) => verdict(&text),
-                // It answered and the answer did not arrive: nothing was learned.
-                Err(_) => unknown(),
+                Err(e) => unknown(format!("the answer did not arrive: {e}")),
             },
             // A door with no probe endpoint (404), one that refused the question, or one that was
-            // not there at all. None of them is an answer about the cache, and the short timeout is
-            // what makes "was not there" cheap to find out. The probe is not deployed yet, so this
-            // is the path every session takes today.
-            Err(_) => unknown(),
+            // not there at all: none is an answer about the cache, and the short timeout is what
+            // makes "was not there" cheap. Which of them it was is kept, not flattened.
+            Err(e) => unknown(why_failed(&e)),
         }
+    }
+}
+
+impl PrefixCache for Local {
+    fn probe(&self, body: &mut dyn FnMut() -> Option<String>) -> Reading {
+        let read = self.ask(body);
+        // One line per probe: what it read, or why it could not. Without it a probe that answered
+        // is indistinguishable from one that never reached the server.
+        info(&read.log_line(&self.url()));
+        read
     }
 
     fn describe(&self) -> String {
@@ -174,11 +252,58 @@ impl PrefixCache for Local {
     }
 }
 
-/// A reading that says nobody was told.
-fn unknown() -> Reading {
+/// A reading that says nobody was told, and why.
+fn unknown(cause: impl Into<String>) -> Reading {
+    unknown_at(None, cause)
+}
+
+/// The same, keeping the replica the body named before it stopped being a reading.
+fn unknown_at(replica: Option<String>, cause: impl Into<String>) -> Reading {
     Reading {
         warmth: Warmth::Unknown,
-        replica: None,
+        replica,
+        heard: None,
+        cause: Some(cause.into()),
+    }
+}
+
+/// A probe's line, in the daemon's own log. The reading says it once and the log is where a person
+/// checks an answer against the request it was meant to predict.
+fn info(line: &str) {
+    eprintln!("harnessd: prompt cache probe: {line}");
+}
+
+/// Why a request that was put did not answer, in words a log line can carry.
+fn why_failed(e: &letibot_http::HttpError) -> String {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    match e {
+        letibot_http::HttpError::Status { code, body, .. } if body.trim().is_empty() => {
+            format!("http {code} with an empty body")
+        }
+        letibot_http::HttpError::Status { code, body, .. } => {
+            format!("http {code}: {}", head(body))
+        }
+        letibot_http::HttpError::Io(e) if matches!(e.kind(), WouldBlock | TimedOut) => {
+            format!("the door did not answer in time: {e}")
+        }
+        letibot_http::HttpError::Io(e) => format!("the connection failed: {e}"),
+        letibot_http::HttpError::Malformed(m) => format!("the answer was not HTTP: {m}"),
+    }
+}
+
+/// The first ~200 bytes of a body, one line, with anything key-shaped redacted: a probe answer can
+/// echo a request, and a log line is kept.
+fn head(body: &str) -> String {
+    let cut: String = body.chars().take(200).collect();
+    let flat: String = cut
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let red = crate::harness::refusal::redact(&flat, &[]);
+    if cut.len() < body.len() {
+        format!("`{red}…`")
+    } else {
+        format!("`{red}`")
     }
 }
 
@@ -189,13 +314,13 @@ fn unknown() -> Reading {
 /// The server counts the prompt, so `asked` comes from the reply and not from anything here.
 pub fn verdict(reply: &str) -> Reading {
     match serde_json::from_str::<serde_json::Value>(reply) {
-        Ok(v) => verdict_of(&v),
-        Err(_) => unknown(),
+        Ok(v) => verdict_of(&v, reply),
+        Err(e) => unknown(format!("the body is not JSON ({e}): {}", head(reply))),
     }
 }
 
-/// [`verdict`] for a body already parsed.
-fn verdict_of(v: &serde_json::Value) -> Reading {
+/// [`verdict`] for a body already parsed. `reply` is only what a cause quotes back.
+fn verdict_of(v: &serde_json::Value, reply: &str) -> Reading {
     let replica = v
         .get("replica")
         .and_then(|r| r.as_str())
@@ -204,38 +329,43 @@ fn verdict_of(v: &serde_json::Value) -> Reading {
     // The prompt the server counted in the body it was given. Without it there is no denominator,
     // and a share with no denominator is a guess.
     let Some(asked) = v.get("prompt_tokens").and_then(|t| t.as_u64()) else {
-        return Reading {
-            warmth: Warmth::Unknown,
+        return unknown_at(
             replica,
-        };
+            format!(
+                "`prompt_tokens` is missing or not a whole number: {}",
+                head(reply)
+            ),
+        );
     };
     if asked == 0 {
-        return Reading {
-            warmth: Warmth::Unknown,
+        return unknown_at(
             replica,
-        };
+            format!(
+                "`prompt_tokens` is 0, so there is no denominator: {}",
+                head(reply)
+            ),
+        );
     }
     let Some(best) = v.get("best").filter(|b| b.is_object()) else {
-        return Reading {
-            warmth: Warmth::Unknown,
-            replica,
-        };
+        return unknown_at(replica, format!("no `best` object: {}", head(reply)));
     };
     // The two fields the spec names, both required: a `best` that names no tier, or names one with
     // no count, is not a reading — and the safe direction is `Unknown`, because the reply's silence
     // must not be read as "nothing holds it" and re-seat the conversation for nothing.
     let Some(tier) = best.get("tier").and_then(|t| t.as_str()) else {
-        return Reading {
-            warmth: Warmth::Unknown,
-            replica,
-        };
+        return unknown_at(replica, format!("`best.tier` is missing: {}", head(reply)));
     };
     let tier = tier.to_string();
     let Some(held) = best.get("tokens").and_then(|t| t.as_u64()) else {
-        return Reading {
-            warmth: Warmth::Unknown,
+        return unknown_at(
             replica,
-        };
+            format!("`best.tokens` is missing: {}", head(reply)),
+        );
+    };
+    let heard = Heard {
+        tier: tier.clone(),
+        tokens: held,
+        prompt_tokens: asked,
     };
     let warmth = if tier == "none" || held == 0 {
         Warmth::Gone
@@ -245,7 +375,12 @@ fn verdict_of(v: &serde_json::Value) -> Reading {
     } else {
         Warmth::Gone
     };
-    Reading { warmth, replica }
+    Reading {
+        warmth,
+        replica,
+        heard: Some(heard),
+        cause: None,
+    }
 }
 
 /// The door a session's turns run through. One fact decides it — `Config::own_server`, hardware the
@@ -298,14 +433,12 @@ mod tests {
             assert_eq!(
                 verdict(&format!(
                     r#"{{"prompt_tokens":100,"best":{{"tier":"{tier}","tokens":100,"est_restore_ms":0}}}}"#
-                )),
-                Reading {
-                    warmth: Warmth::Warm {
-                        held: 100,
-                        asked: 100,
-                        tier: tier.into()
-                    },
-                    replica: None,
+                ))
+                .warmth,
+                Warmth::Warm {
+                    held: 100,
+                    asked: 100,
+                    tier: tier.into()
                 },
                 "`{tier}` holding every token is warm"
             );
@@ -343,6 +476,67 @@ mod tests {
             verdict(r#"{"prompt_tokens":100,"best":{"tier":"vram","tokens":500}}"#).is_warm(),
             "a door that holds more than was asked holds what was asked"
         );
+    }
+
+    /// The live answer, measured on lab2x1:8083: 158 of 208 tokens, best tier `disk`. 158 × 1000 is
+    /// 158 000 against 208 × 750 = 156 000, so the rule in force reads this **Warm** — 76.0% against
+    /// the 75% floor — and the row names the tier the tokens sit in.
+    #[test]
+    fn the_live_answer_is_warm_on_158_of_208_in_disk() {
+        let live = r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":158,"est_restore_ms":22.99},"per_tier":[{"tier":"vram","tokens":0},{"tier":"ram","tokens":0},{"tier":"disk","tokens":158},{"tier":"peer","tokens":0}],"replica":"http://127.0.0.1:8180","why":"least-busy"}"#;
+        let read = verdict(live);
+        assert_eq!(
+            read.warmth,
+            Warmth::Warm {
+                held: 158,
+                asked: 208,
+                tier: "disk".into()
+            },
+            "158 of 208 is over the floor, so the reading is Warm and not Gone"
+        );
+        assert_eq!(read.replica.as_deref(), Some("http://127.0.0.1:8180"));
+        assert!(!read.held_resident(), "a disk hit has to be restored");
+        let line = read.log_line("http://127.0.0.1:8083/v1/cache/probe");
+        for field in [
+            "warm",
+            "best.tier=disk",
+            "best.tokens=158",
+            "prompt_tokens=208",
+        ] {
+            assert!(line.contains(field), "`{field}` in {line}");
+        }
+    }
+
+    /// A preamble match is not the prompt. The replica's own words for a 211 993-token request were
+    /// "closest of 34 entries has 78 289 tokens, lcp 4 486": 4 486 of 211 993 is 2.1%, far under the
+    /// 75% floor, so the ratio rule reads it `Gone` and the re-seat is the answer.
+    #[test]
+    fn a_shallow_preamble_match_is_gone() {
+        assert_eq!(
+            verdict(r#"{"prompt_tokens":211993,"best":{"tier":"ram","tokens":4486}}"#).warmth,
+            Warmth::Gone,
+            "2.1% held is a cold prefill either way"
+        );
+    }
+
+    /// Only the answering replica's own memory is somewhere the next request reads without moving
+    /// the bytes again. The live endpoint answered `peer, 158 of 208` to a seven-token body, which
+    /// is a hit that is not about this conversation at all.
+    #[test]
+    fn only_a_resident_tier_is_held_where_the_next_request_reads_it() {
+        let held = |tier: &str| {
+            verdict(&format!(
+                r#"{{"prompt_tokens":100,"best":{{"tier":"{tier}","tokens":100}}}}"#
+            ))
+        };
+        assert!(held("vram").held_resident());
+        assert!(held("ram").held_resident());
+        assert!(!held("disk").held_resident());
+        assert!(!held("peer").held_resident());
+        assert!(
+            !verdict(r#"{"prompt_tokens":100,"best":{"tier":"none","tokens":0}}"#).held_resident()
+        );
+        assert!(!unknown("the door did not answer").held_resident());
     }
 
     /// A body that is not the reading the spec names teaches nothing, and the seam says so rather
@@ -396,7 +590,10 @@ mod tests {
         assert_eq!(plain.replica, None);
         assert_eq!(plain.said(), "10 of 10 prompt tokens held in vram");
         // A door that could not be asked has no replica either; `said` still reads as a verdict.
-        assert_eq!(unknown().said(), "the prompt cache could not be asked");
+        assert_eq!(
+            unknown("the door was not there").said(),
+            "the prompt cache could not be asked: the door was not there"
+        );
     }
 
     /// The door is chosen from the one fact that decides it: hardware the operator runs holds a
@@ -467,6 +664,20 @@ mod tests {
 
     fn local(at: &str) -> Local {
         Local::new(letibot_http::Endpoint::parse(at).expect("the stub's address"))
+    }
+
+    /// A door that accepts the question and says nothing: a server that is up and stuck, and the
+    /// only way to reach the read timeout without a refused connection.
+    fn hold() -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            if let Ok(c) = l.accept() {
+                std::thread::sleep(Duration::from_secs(6));
+                drop(c);
+            }
+        });
+        at
     }
 
     /// The request body is posted UNCHANGED: the probe asks about the bytes the next round sends,
@@ -556,5 +767,41 @@ mod tests {
             Warmth::Unknown
         );
         assert!(asked.lock().unwrap().is_empty(), "no body, no probe");
+    }
+
+    /// The five ways a probe comes back empty-handed are five different facts, and the line the
+    /// daemon logs has to say which: a session left on a stale prompt is only explicable from it.
+    #[test]
+    fn every_unknown_cause_is_logged_apart() {
+        let mut ask = || Some(BODY.to_string());
+        let (no_endpoint, _) = serve(vec![(404, String::new())]);
+        let (nonsense, _) = serve(vec![(200, "<html>no</html>".into())]);
+        let (no_best, _) = serve(vec![(200, r#"{"prompt_tokens":100}"#.into())]);
+        let silent = hold();
+        // A door that is not there at all: the bind gives a port nothing is listening on.
+        let nobody = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().to_string()
+        };
+        let mut lines = Vec::new();
+        for (what, at) in [
+            ("http 404", no_endpoint.as_str()),
+            ("did not answer in time", silent.as_str()),
+            ("is not JSON", nonsense.as_str()),
+            ("no `best` object", no_best.as_str()),
+            ("connection failed", nobody.as_str()),
+        ] {
+            let read = local(at).probe(&mut ask);
+            assert_eq!(read.warmth, Warmth::Unknown, "{what}: {read:?}");
+            let line = read.log_line(&format!("http://{at}{PROBE_PATH}"));
+            assert!(line.contains(what), "`{what}` in {line}");
+            assert!(line.contains(at), "the door is named: {line}");
+            lines.push(line);
+        }
+        for (i, one) in lines.iter().enumerate() {
+            for other in &lines[i + 1..] {
+                assert_ne!(one, other, "two causes read the same: {one}");
+            }
+        }
     }
 }

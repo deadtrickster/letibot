@@ -311,6 +311,8 @@ fn a_restart_onto_a_moved_prompt_says_restart_and_reseat_in_one_message() {
     let door = Arc::new(StubDoor::new(Reading {
         warmth: Warmth::Gone,
         replica: Some("darwin-1".into()),
+        heard: None,
+        cause: None,
     }));
     h.prefix_cache = Some(door.clone());
     assert!(
@@ -470,6 +472,32 @@ fn held_in_vram() -> Reading {
             tier: "vram".into(),
         },
         replica: Some("darwin-2".into()),
+        heard: Some(crate::prefix_cache::Heard {
+            tier: "vram".into(),
+            tokens: 4000,
+            prompt_tokens: 4000,
+        }),
+        cause: None,
+    }
+}
+
+/// A hit in a tier that must be restored before the next request reads it — what the live endpoint
+/// answers (`peer, 158 of 208`) to a body that is not that long, so it is not evidence that this
+/// conversation is held anywhere.
+fn held_on_a_peer() -> Reading {
+    Reading {
+        warmth: Warmth::Warm {
+            held: 158,
+            asked: 208,
+            tier: "peer".into(),
+        },
+        replica: Some("http://127.0.0.1:8181".into()),
+        heard: Some(crate::prefix_cache::Heard {
+            tier: "peer".into(),
+            tokens: 158,
+            prompt_tokens: 208,
+        }),
+        cause: None,
     }
 }
 
@@ -705,6 +733,8 @@ fn a_door_that_cannot_say_coalesces_and_asks_nothing() {
     h.prefix_cache = Some(Arc::new(StubDoor::new(Reading {
         warmth: Warmth::Unknown,
         replica: None,
+        heard: None,
+        cause: Some("the door answered no `best` object".into()),
     })));
     let questions = install_head(&mut h, Err(AskError::NoHead("unused".into())));
 
@@ -731,6 +761,93 @@ fn a_door_that_cannot_say_coalesces_and_asks_nothing() {
             .unwrap_or_else(|e| e.into_inner())
             .is_empty(),
         "an unknown reading raises no question: the re-seat is the answer"
+    );
+}
+
+/// R469: a hit that has to be restored is not a prompt the next request reads. The live endpoint
+/// answered `peer, 158 of 208` to a body of seven tokens, and the request served after that probe
+/// was a full cold prefill — so a Warm reading outside the replica's own memory must not hold the
+/// re-seat back: it is folded into the restart turn, and the row says why.
+#[test]
+fn a_hit_that_has_to_be_restored_is_folded_into_the_restart_turn() {
+    let dir = Scratch::new("restart-reseat-peer");
+    let mut h = opened_recording(&dir, ID, Some(OLD));
+    h.0.submit_operator("first").expect("the earlier turn runs");
+    drop(h);
+    leave_a_restart(&dir, ID);
+
+    let (mut h, sent) = opened_recording(&dir, ID, None);
+    let door = StubDoor::new(held_on_a_peer());
+    h.prefix_cache = Some(Arc::new(door.clone()));
+    let questions = install_head(&mut h, Err(AskError::NoHead("unused".into())));
+
+    h.restore_after_restart().expect("a restart is said");
+    h.wake().expect("the wake runs").expect("a turn ran");
+
+    let said = session_rows(&h);
+    assert_eq!(said.len(), 1, "one opening message: {said:#?}");
+    assert!(
+        said[0].contains("[reseat] "),
+        "the re-seat rides it: {}",
+        said[0]
+    );
+    assert_eq!(sent.rounds().len(), 1, "one prefill, not two");
+    assert!(
+        warned(&h, "reseat_cache_kept").is_empty(),
+        "no prompt was kept"
+    );
+    assert!(
+        warned(&h, "reseat_cache_unasked").is_empty(),
+        "and nobody was asked"
+    );
+    let line = &warned(&h, "reseated")[0];
+    assert!(line.contains("held in peer"), "{line}");
+    assert!(
+        line.contains("a restore can miss"),
+        "the row says why the reading did not hold it back: {line}"
+    );
+    assert!(
+        questions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty(),
+        "a hit that is not resident raises no question"
+    );
+}
+
+/// R469, the asking path: a session a person answers does not keep a stale prompt for a hit that
+/// has to be restored either — the turn it prefills is the one the re-seat rides, and no card is
+/// left behind for a cache that is not where the next request reads it.
+#[test]
+fn an_asking_session_folds_a_restored_hit_into_the_restart() {
+    let dir = Scratch::new("restart-reseat-ask-peer");
+    let mut h = opened_as(&dir, ID, Some(OLD), false);
+    h.0.submit_operator("first").expect("the earlier turn runs");
+    drop(h);
+    leave_a_restart(&dir, ID);
+
+    let (mut h, sent) = opened_as(&dir, ID, None, false);
+    assert_eq!(h.cfg.on_stale(), crate::config::OnStale::Ask);
+    h.prefix_cache = Some(Arc::new(StubDoor::new(held_on_a_peer())));
+    let questions = install_head(&mut h, Err(AskError::NoHead("unused".into())));
+
+    h.restore_after_restart().expect("a restart is said");
+    h.wake().expect("the wake runs").expect("a turn ran");
+
+    let said = session_rows(&h);
+    assert_eq!(said.len(), 1, "one opening message: {said:#?}");
+    assert!(
+        said[0].contains("[reseat] "),
+        "the re-seat rides it: {}",
+        said[0]
+    );
+    assert_eq!(sent.rounds().len(), 1, "one prefill, not two");
+    assert!(
+        questions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty(),
+        "a restore is not a reason to leave a card up"
     );
 }
 
@@ -790,6 +907,8 @@ fn an_asking_session_reseats_onto_a_cold_cache_with_the_restart() {
     let door = StubDoor::new(Reading {
         warmth: Warmth::Gone,
         replica: Some("darwin-0".into()),
+        heard: None,
+        cause: None,
     });
     h.prefix_cache = Some(Arc::new(door.clone()));
 
