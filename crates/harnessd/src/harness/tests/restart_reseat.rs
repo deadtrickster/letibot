@@ -476,13 +476,41 @@ fn held_in_vram() -> Reading {
             tier: "vram".into(),
             tokens: 4000,
             prompt_tokens: 4000,
+            reuse_tokens: None,
+            best_lcp_tokens: None,
+            f_keep: None,
+            would_restore: None,
+        }),
+        cause: None,
+    }
+}
+
+/// R473: a disk entry the server says its launch path WOULD restore, at the depth it would reuse —
+/// 158 of 208 tokens. It is the cheap path now, so it holds a re-seat back the way a vram hit does.
+fn held_on_a_disk_a_restore_would_work() -> Reading {
+    Reading {
+        warmth: Warmth::Warm {
+            held: 158,
+            asked: 208,
+            tier: "disk".into(),
+        },
+        replica: Some("http://127.0.0.1:8180".into()),
+        heard: Some(crate::prefix_cache::Heard {
+            tier: "disk".into(),
+            tokens: 158,
+            prompt_tokens: 208,
+            reuse_tokens: Some(158),
+            best_lcp_tokens: Some(158),
+            f_keep: Some(0.678),
+            would_restore: Some(true),
         }),
         cause: None,
     }
 }
 
 /// A hit in a tier that must be restored before the next request reads it: `peer` is another
-/// replica's record of a prompt, so this one has to copy it in before it can resume from it.
+/// replica's record of a prompt, so this one has to copy it in before it can resume from it — and
+/// this door is an older one, which says nothing about whether that restore would work.
 fn held_on_a_peer() -> Reading {
     Reading {
         warmth: Warmth::Warm {
@@ -495,6 +523,10 @@ fn held_on_a_peer() -> Reading {
             tier: "peer".into(),
             tokens: 158,
             prompt_tokens: 208,
+            reuse_tokens: None,
+            best_lcp_tokens: None,
+            f_keep: None,
+            would_restore: None,
         }),
         cause: None,
     }
@@ -590,6 +622,58 @@ fn a_warm_prompt_goes_out_alone_and_asks_the_operator_once() {
         h.prefix.system.contains("an older build described"),
         "and the conversation stays on it"
     );
+}
+
+/// R473: the door now answers for the REAL launch path, so a `disk` entry it says it would restore is
+/// the cheap path — R469's vram/ram restriction held only while the tier was all a reply could say.
+/// The restart sentence goes out alone and the operator is asked, exactly as for a resident hit.
+#[test]
+fn a_disk_hit_the_server_would_restore_holds_the_reseat_back() {
+    let dir = Scratch::new("restart-reseat-restorable-disk");
+    let mut h = opened_recording(&dir, ID, Some(OLD));
+    h.0.submit_operator("first").expect("the earlier turn runs");
+    drop(h);
+    leave_a_restart(&dir, ID);
+
+    let (mut h, sent) = opened_recording(&dir, ID, None);
+    let door = StubDoor::new(held_on_a_disk_a_restore_would_work());
+    h.prefix_cache = Some(Arc::new(door.clone()));
+    // Their no: keep the prompt.
+    let questions = install_head(
+        &mut h,
+        Ok((QuestionAnswer::choosing(1), "human:dead".into())),
+    );
+
+    h.restore_after_restart().expect("a restart is said");
+    h.wake().expect("the wake runs").expect("a turn ran");
+
+    let said = session_rows(&h);
+    assert_eq!(
+        said.len(),
+        1,
+        "the restart sentence goes out alone: {said:#?}"
+    );
+    assert!(
+        !said[0].contains("[reseat]"),
+        "nothing was re-seated: {}",
+        said[0]
+    );
+    assert_eq!(sent.rounds().len(), 1, "no cold prefill was bought");
+    assert_eq!(door.times_asked(), 1, "the door is asked once");
+    let asked = questions.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(asked.len(), 1, "one question, not one per turn: {asked:?}");
+    assert!(
+        asked[0].contains("158 of 208"),
+        "the reading a restore would land on is said: {:?}",
+        asked[0]
+    );
+    assert_eq!(
+        warned(&h, "reseat_cache_kept").len(),
+        1,
+        "{:?}",
+        warned(&h, "reseat_cache_kept")
+    );
+    assert!(warned(&h, "reseated").is_empty(), "and no re-seat happened");
 }
 
 /// R412(b, the yes): the operator chose to re-seat anyway. The asking turn does not spend the
@@ -768,8 +852,9 @@ fn a_door_that_cannot_say_coalesces_and_asks_nothing() {
 /// request that followed it was a full cold prefill — so a Warm reading outside the replica's own
 /// memory must not hold the re-seat back: it is folded into the restart turn, and the row says why.
 /// (R470 corrected the reading of that probe: the endpoint counts the body it is given, and what the
-/// restart's own body got was a 400, not a constant. The rule stands on its own — a restore can
-/// miss — and is kept until the probe reports the depth a restore would reuse.)
+/// restart's own body got was a 400, not a constant. R473 then had the endpoint say what a restore
+/// would keep, and that answer is what decides when it is there — this door is one that does not
+/// say, which is the shape the tier rule is kept for.)
 #[test]
 fn a_hit_that_has_to_be_restored_is_folded_into_the_restart_turn() {
     let dir = Scratch::new("restart-reseat-peer");

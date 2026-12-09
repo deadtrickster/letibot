@@ -1523,9 +1523,9 @@ impl Harness {
         // path where the answer was "nothing holds it" and the re-seat went ahead anyway.
         let mut probe: Option<Probe> = None;
         if ask {
-            // Once per target: the question is about one moved prompt, not one per turn. A hit
-            // that has to be restored first is nothing held, so the re-seat is folded in rather
-            // than left to the card.
+            // Once per target: the question is about one moved prompt, not one per turn. A hit a
+            // door cannot say a restore would land on is nothing held, so the re-seat is folded in
+            // rather than left to the card.
             if self.cold_probed.as_deref() == Some(want.as_str()) {
                 return None;
             }
@@ -1540,7 +1540,8 @@ impl Harness {
             // R412's rule, and where R468 broke it: at a RESTART the turn is the prefill itself, so a
             // door that cannot be asked counts as gone; onto a prompt that moved mid-life the card is
             // the person's answer unless the door says the cache holds nothing. A hit that has to be
-            // restored is nothing held either way.
+            // restored is nothing held either way — unless the server says that restore would work
+            // (R473), and then `held_resident` is its yes whatever tier it names.
             let cold = match over_restart {
                 true => !read.read.held_resident(),
                 false => read.read.is_cold(),
@@ -1593,8 +1594,8 @@ impl Harness {
                 // that a cache was asked about it, or where the answer came from.
                 if let Some(read) = &probe {
                     line.push_str(&format!(" Prompt cache: {}.", read.said()));
-                    // A hit that must be restored is not a reason to keep a stale prompt; say so,
-                    // or the row reads as if the cache had been asked and agreed.
+                    // Only a door that says nothing about a restore reads here: its disk or peer
+                    // hit has to be moved again, and it does not say what the restore would keep.
                     if read.read.is_warm() && !read.read.held_resident() {
                         line.push_str(
                             " Only a hit in the server's own vram or ram holds a re-seat back: this \
@@ -1623,9 +1624,9 @@ impl Harness {
     }
 
     /// A session that asks, on a server we run that holds nothing of its prompt — or holds it only
-    /// where it has to be restored: its next turn re-seats by itself, so there is no card to raise.
-    /// A reading nobody could make keeps the card, and a restart turn withdraws it
-    /// ([`Harness::read_the_cache_for_the_restart`], R468).
+    /// where it has to be restored and cannot say the restore would work: its next turn re-seats by
+    /// itself, so there is no card to raise. A reading nobody could make keeps the card, and a
+    /// restart turn withdraws it ([`Harness::read_the_cache_for_the_restart`], R468).
     pub(crate) fn cold_cache_reseats(&self) -> bool {
         if self.cfg.on_stale() != crate::config::OnStale::Ask || !self.cfg.own_server() {
             return false;
@@ -1634,17 +1635,19 @@ impl Harness {
     }
 
     /// R468: a restart asks the door ONCE, and the answer does two things that must not disagree —
-    /// the turn it opens re-seats unless the answer holds the prompt in vram or ram (R412's rule,
-    /// R469's), and the card the open raised is withdrawn, since an alt-r on it now re-seats a
-    /// prompt that is already current.
+    /// the turn it opens re-seats unless the answer puts the prompt where the next request reads it
+    /// (R412's rule: R469's tier test for a door that names no restore, R473's `would_restore` for
+    /// one that does), and the card the open raised is withdrawn, since an alt-r on it now re-seats
+    /// a prompt that is already current.
     pub(crate) fn read_the_cache_for_the_restart(&mut self) {
         if matches!(self.cfg.on_stale(), crate::config::OnStale::Exempt) {
             // The shadow's prompt is its job's, and no turn of its own moves it.
             return;
         }
         let read = self.probe_prefix_cache();
-        // The turn will keep the prompt only for a hit the next request reads without a restore, so
-        // that - not "is it warm somewhere" - is what decides whether the card stays.
+        // The turn will keep the prompt only for a hit the next request reads where it is — or that
+        // the door says a restore would land — so that, not "is it warm somewhere", is what decides
+        // whether the card stays.
         let held = read.read.held_resident();
         self.restart_read = Some(read.read);
         if !held {
@@ -1723,8 +1726,9 @@ impl Harness {
             return false;
         };
         if !probe.read.held_resident() {
-            // A prompt held only on disk or on a peer must be moved again, and a restore can miss;
-            // that is not the cheap path this question is about, so it is not asked.
+            // A door that says nothing about a restore leaves a prompt held only on disk or on a
+            // peer where it was: it must be moved again, and a restore can miss. That is not the
+            // cheap path this question is about, so it is not asked.
             return false;
         }
         // The reading as the row says it: the counts, the tier, the replica that answered and the

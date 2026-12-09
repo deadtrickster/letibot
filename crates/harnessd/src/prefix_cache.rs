@@ -14,7 +14,11 @@
 //! reconstructed here would report a cache nobody is going to hit. Its media is the one exception,
 //! and it is the endpoint's own rule: a prompt that carries a picture is refused with a 400 there (a
 //! picture's count depends on its own preprocessing), so a picture rides that body NAMED in place
-//! and the answer is about the bytes up to the first one (R470).
+//! and the answer is about the bytes up to the first one (R470). A newer endpoint does accept media
+//! (R473 measured `media: true` on a probe that carried a picture), but its answer reports `media`
+//! about the body it was GIVEN — no reply says in advance that a door would take one — so the only
+//! way to learn it would be to post the bytes and be refused, which is the cost R470 took off a
+//! restart's first turn. A picture therefore still rides named here.
 //!
 //! The rule the answer feeds: a warm prompt is NOT re-ingested on the daemon's own say-so. The
 //! restart sentence goes out alone and the operator is asked whether to re-seat, because they are
@@ -27,6 +31,13 @@
 //! and 59 130 for a 277 KB conversation, on this box's darwin — so the answer is only as good as the
 //! body it is asked with. A door without the endpoint, one that refuses the body, or one that
 //! answers something else, is `Unknown`; every probe logs the verdict or the cause either way.
+//!
+//! **R473: the answer is about the real launch path.** Beside `best` the endpoint now reports
+//! `would_restore` (would the restore a launch would run find this prompt) with `reuse_tokens`,
+//! `best_lcp_tokens` and `f_keep`, so the warm rule is that answer and a ratio of it rather than a
+//! tier. A `disk` entry the server says it would restore is the cheap path: R469's vram/ram-only
+//! restriction held only while the tier was all a reply could say. A reply with no `would_restore`
+//! is an older server's and is still read by that tier rule, so both keep working.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,21 +76,34 @@ pub enum Warmth {
     Unknown,
 }
 
-/// What the server itself reported, when it answered at all: the three numbers a log line carries,
-/// kept even under a `Gone` verdict so a re-seat that spent a cold prefill can be read against the
-/// answer it was made on.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the server itself reported, when it answered at all: the numbers a log line carries, kept
+/// even under a `Gone` verdict so a re-seat that spent a cold prefill can be read against the answer
+/// it was made on.
+///
+/// The last four are the newer answer's (R473) and are absent from an older server's reply, which is
+/// what tells the two shapes apart: a reply that names no `would_restore` is read by the tier rule it
+/// was written for.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Heard {
     pub tier: String,
     pub tokens: u64,
     pub prompt_tokens: u64,
+    /// The tokens a restore would actually reuse — the number the warm rule is a ratio of.
+    pub reuse_tokens: Option<u64>,
+    /// The longest common prefix the answering replica found, in tokens.
+    pub best_lcp_tokens: Option<u64>,
+    /// How much of the best entry a restore would keep.
+    pub f_keep: Option<f64>,
+    /// The server's own answer to the question this seam asks: would the launch path restore this
+    /// prompt? `None` on a server that does not say.
+    pub would_restore: Option<bool>,
 }
 
 /// A door's answer: what it said about the prompt, and WHICH of its replicas said it. A door behind
 /// a router with prefix affinity answers about the replica the request would land on, so the row
 /// that records a verdict names it — and nothing branches on it, because there is no second request
 /// to route and a choice made here would be a guess about the router's next decision.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub warmth: Warmth,
     pub replica: Option<String>,
@@ -97,11 +121,20 @@ impl Reading {
         matches!(self.warmth, Warmth::Warm { .. })
     }
 
-    /// Whether the door says the prompt is where the next request reads it without moving it again:
-    /// the answering replica's own vram or ram. A disk or peer hit has to be restored, and a restore
-    /// can miss, so a hit there is not the cheap path a re-seat is weighed against.
+    /// Whether the door says the prompt is where the next request reads it without moving it again.
+    ///
+    /// An older server answers per tier, and only its own vram or ram counts (R469): a `disk` or
+    /// `peer` hit has to be restored, and a restore can miss, so it is not the cheap path. A newer
+    /// one answers for the real launch path — `would_restore` — and then its yes IS that path
+    /// whatever tier it names (R473), so the tier stops deciding.
     pub fn held_resident(&self) -> bool {
-        matches!(&self.warmth, Warmth::Warm { tier, .. } if tier == "vram" || tier == "ram")
+        match &self.warmth {
+            Warmth::Warm { tier, .. } => match self.heard.as_ref().and_then(|h| h.would_restore) {
+                Some(yes) => yes,
+                None => tier == "vram" || tier == "ram",
+            },
+            _ => false,
+        }
     }
 
     /// Whether the answer says the prompt is not somewhere the next request reads it: `Gone`, or a
@@ -131,6 +164,20 @@ impl Reading {
                         " — best.tier={} best.tokens={} prompt_tokens={}",
                         h.tier, h.tokens, h.prompt_tokens
                     ));
+                    // R473: what a restore would do, when the server says. Absent from an older
+                    // reply, and then not printed — the line stays what that server answered.
+                    if let Some(n) = h.reuse_tokens {
+                        line.push_str(&format!(" reuse_tokens={n}"));
+                    }
+                    if let Some(n) = h.best_lcp_tokens {
+                        line.push_str(&format!(" best_lcp_tokens={n}"));
+                    }
+                    if let Some(f) = h.f_keep {
+                        line.push_str(&format!(" f_keep={f}"));
+                    }
+                    if let Some(w) = h.would_restore {
+                        line.push_str(&format!(" would_restore={w}"));
+                    }
                 }
             }
         }
@@ -313,11 +360,15 @@ fn head(body: &str) -> String {
     }
 }
 
-/// The reading, decided from the reply alone so the verdict is testable without a server: warm when
-/// the best tier is not `"none"` and its tokens cover the prompt the server counted in the body we
-/// sent; gone when the tier is `"none"` or the tokens fall well short of it; unknown when the reply
-/// is not a reading at all — a body that is not JSON, or JSON without the `best` the spec names.
-/// The server counts the prompt, so `asked` comes from the reply and not from anything here.
+/// The reading, decided from the reply alone so the verdict is testable without a server.
+///
+/// A reply that names `would_restore` is a newer server's: it has answered for the real launch path,
+/// so warm is its yes AND a restore that would reuse at least [`WARM_SHARE_PER_MILLE`] of the prompt
+/// the server counted (R473). A reply with no `would_restore` is an older server's and is read by the
+/// tier rule it was written for: warm when the best tier is not `"none"` and its tokens cover the
+/// prompt (R412, R469). Either way, gone when the server says most of the prompt prefills, and
+/// unknown when the reply is not a reading at all — never `Gone`, because a door's silence must not
+/// be read as "nothing holds it" and re-seat the conversation for nothing.
 pub fn verdict(reply: &str) -> Reading {
     match serde_json::from_str::<serde_json::Value>(reply) {
         Ok(v) => verdict_of(&v, reply),
@@ -362,30 +413,93 @@ fn verdict_of(v: &serde_json::Value, reply: &str) -> Reading {
         return unknown_at(replica, format!("`best.tier` is missing: {}", head(reply)));
     };
     let tier = tier.to_string();
-    let Some(held) = best.get("tokens").and_then(|t| t.as_u64()) else {
+    let Some(best_tokens) = best.get("tokens").and_then(|t| t.as_u64()) else {
         return unknown_at(
             replica,
             format!("`best.tokens` is missing: {}", head(reply)),
         );
     };
+    // R473's fields. `would_restore` is required to be a boolean when it is there at all, and a
+    // `reuse_tokens` of the wrong type is as unusable as a missing one; the other two are read for
+    // the log line only, so a shape this build cannot read is left out rather than failing the
+    // reading.
+    let would_restore = match v.get("would_restore") {
+        None => None,
+        Some(w) => match w.as_bool() {
+            Some(yes) => Some(yes),
+            None => {
+                return unknown_at(
+                    replica,
+                    format!("`would_restore` is not true/false: {}", head(reply)),
+                );
+            }
+        },
+    };
+    let reuse_tokens = match v.get("reuse_tokens") {
+        None => None,
+        Some(r) => match r.as_u64() {
+            Some(n) => Some(n),
+            None => {
+                return unknown_at(
+                    replica,
+                    format!("`reuse_tokens` is not a whole number: {}", head(reply)),
+                );
+            }
+        },
+    };
+    let warmth = match would_restore {
+        // The server answered for the real launch path: its yes is the fact, and the depth a
+        // restore would reuse is the ratio's numerator (R473). The tier no longer decides.
+        Some(true) => match reuse_tokens {
+            Some(reuse) => warm_or_gone(reuse, asked, &tier),
+            None => {
+                return unknown_at(
+                    replica,
+                    format!(
+                        "`would_restore` is true and `reuse_tokens` is missing: {}",
+                        head(reply)
+                    ),
+                );
+            }
+        },
+        Some(false) => Warmth::Gone,
+        // An older server: the tier rule the reply was written for (R412, R469).
+        None if tier == "none" || best_tokens == 0 => Warmth::Gone,
+        None => warm_or_gone(best_tokens, asked, &tier),
+    };
     let heard = Heard {
         tier: tier.clone(),
-        tokens: held,
+        tokens: best_tokens,
         prompt_tokens: asked,
-    };
-    let warmth = if tier == "none" || held == 0 {
-        Warmth::Gone
-    } else if held.saturating_mul(1000) >= asked.saturating_mul(WARM_SHARE_PER_MILLE) {
-        // `held * 1000 >= asked * 750`, without a division that rounds a near-miss either way.
-        Warmth::Warm { held, asked, tier }
-    } else {
-        Warmth::Gone
+        reuse_tokens,
+        best_lcp_tokens: v.get("best_lcp_tokens").and_then(|t| t.as_u64()),
+        f_keep: v.get("f_keep").and_then(|f| f.as_f64()),
+        would_restore,
     };
     Reading {
         warmth,
         replica,
         heard: Some(heard),
         cause: None,
+    }
+}
+
+/// `held * 1000 >= asked * WARM_SHARE_PER_MILLE` — the floor without a division that rounds a
+/// near-miss either way.
+fn over_the_floor(held: u64, asked: u64) -> bool {
+    held.saturating_mul(1000) >= asked.saturating_mul(WARM_SHARE_PER_MILLE)
+}
+
+/// A held prompt, judged by the share of it that would not have to be prefilled again.
+fn warm_or_gone(held: u64, asked: u64, tier: &str) -> Warmth {
+    if over_the_floor(held, asked) {
+        Warmth::Warm {
+            held,
+            asked,
+            tier: tier.to_string(),
+        }
+    } else {
+        Warmth::Gone
     }
 }
 
@@ -485,14 +599,12 @@ mod tests {
     }
 
     /// The reading has to be checkable against the reply it came from, so the log line names the
-    /// three numbers the server gave. The reply is one measured on lab2x1:8083 — for a body of about
-    /// two hundred tokens, which is a template's preamble and not a conversation, so this pins the
-    /// arithmetic and the line, not a claim about what a conversation's probe would read (R470: the
-    /// earlier reading of it as "the endpoint answers a constant" was wrong — the same endpoint
-    /// counts `prompt_tokens` 208 for `hi`, 1408 for a 1.2 k-word message, 59 130 for 277 KB).
+    /// numbers the server gave. The reply is the one measured on this box's darwin
+    /// (`rel-next 4bff87c2e`, R473) for a body the server counted as 208 tokens: 233 in its best
+    /// entry, a 158-token longest common prefix, and a restore that would reuse those 158.
     #[test]
-    fn a_mostly_held_prompt_in_disk_is_warm_and_the_line_names_its_numbers() {
-        let live = r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":158,"est_restore_ms":22.99},"per_tier":[{"tier":"vram","tokens":0},{"tier":"ram","tokens":0},{"tier":"disk","tokens":158},{"tier":"peer","tokens":0}],"replica":"http://127.0.0.1:8180","why":"least-busy"}"#;
+    fn the_measured_answer_reads_warm_and_the_line_names_what_a_restore_would_keep() {
+        let live = r#"{"best":{"est_restore_ms":22.99,"tier":"disk","tokens":158},"best_entry_tokens":233,"best_lcp_tokens":158,"f_keep":0.678,"f_sim":0.760,"media":false,"per_tier":[{"tier":"vram","tokens":0},{"tier":"ram","tokens":0},{"tier":"disk","tokens":158},{"tier":"peer","tokens":0}],"prompt_tokens":208,"replica":"http://127.0.0.1:8180","reuse_tokens":158,"why":"least-busy","would_restore":true}"#;
         let read = verdict(live);
         assert_eq!(
             read.warmth,
@@ -501,18 +613,105 @@ mod tests {
                 asked: 208,
                 tier: "disk".into()
             },
-            "158 of 208 is over the floor, so the reading is Warm and not Gone"
+            "158 of 208 is 76%, over the floor, and the server says it would restore: Warm"
         );
         assert_eq!(read.replica.as_deref(), Some("http://127.0.0.1:8180"));
-        assert!(!read.held_resident(), "a disk hit has to be restored");
+        assert!(
+            read.held_resident(),
+            "the server answered for the real launch path: a disk entry it would restore is the \
+             cheap path, which is the tier restriction R473 drops"
+        );
         let line = read.log_line("http://127.0.0.1:8083/v1/cache/probe");
         for field in [
             "warm",
             "best.tier=disk",
             "best.tokens=158",
             "prompt_tokens=208",
+            "reuse_tokens=158",
+            "best_lcp_tokens=158",
+            "f_keep=0.678",
+            "would_restore=true",
         ] {
             assert!(line.contains(field), "`{field}` in {line}");
+        }
+    }
+
+    /// The server's own answer outranks the depth: a prompt it says a launch would not restore is
+    /// cold however much the entry holds, because the bytes have to be prefilled either way.
+    #[test]
+    fn a_restore_the_server_says_would_miss_is_gone() {
+        let read = verdict(
+            r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":208},"reuse_tokens":208,"would_restore":false}"#,
+        );
+        assert_eq!(read.warmth, Warmth::Gone, "no restore, no cheap path");
+        assert!(!read.held_resident());
+        let line = read.log_line("http://127.0.0.1:8083/v1/cache/probe");
+        assert!(line.contains("would_restore=false"), "{line}");
+        assert!(line.contains("reuse_tokens=208"), "{line}");
+    }
+
+    /// The ratio is `reuse_tokens` over `prompt_tokens`, not the size of the best entry: an entry
+    /// that holds most of the conversation is not a restore that reuses it.
+    #[test]
+    fn a_restore_that_would_reuse_less_than_the_floor_is_gone() {
+        assert_eq!(
+            verdict(
+                r#"{"prompt_tokens":1000,"best":{"tier":"disk","tokens":900},"reuse_tokens":700,"would_restore":true}"#
+            )
+            .warmth,
+            Warmth::Gone,
+            "70% reused is a cold tail of 300 tokens, under the floor"
+        );
+        assert!(
+            verdict(
+                r#"{"prompt_tokens":1000,"best":{"tier":"disk","tokens":700},"reuse_tokens":750,"would_restore":true}"#
+            )
+            .is_warm(),
+            "and exactly three quarters is the floor itself"
+        );
+    }
+
+    /// An older server says nothing about a restore, and is read by the rule it was written for:
+    /// the tier and the entry's tokens, with only vram and ram counting as held where the next
+    /// request reads it (R469). Both shapes keep working on one build.
+    #[test]
+    fn an_older_answer_is_read_by_the_tier_rule_it_was_written_for() {
+        let resident = verdict(r#"{"prompt_tokens":208,"best":{"tier":"ram","tokens":158}}"#);
+        assert_eq!(
+            resident.warmth,
+            Warmth::Warm {
+                held: 158,
+                asked: 208,
+                tier: "ram".into()
+            }
+        );
+        assert!(resident.held_resident(), "a ram hit needs no restore");
+        let restorable = verdict(r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":158}}"#);
+        assert!(restorable.is_warm(), "the old rule called a disk hit warm");
+        assert!(
+            !restorable.held_resident(),
+            "and an old server does not say what a restore would keep, so the tier still decides"
+        );
+        assert_eq!(
+            verdict(r#"{"prompt_tokens":208,"best":{"tier":"none","tokens":0}}"#).warmth,
+            Warmth::Gone
+        );
+        // The newer line names the four fields; an older server's line is what it always was.
+        let line = restorable.log_line("http://127.0.0.1:8083/v1/cache/probe");
+        assert!(!line.contains("would_restore"), "{line}");
+        assert!(!line.contains("reuse_tokens"), "{line}");
+    }
+
+    /// A newer answer whose `would_restore` is true but whose depth is missing has not said how much
+    /// of the prompt a restore would reuse — and a reading nobody can compute is not a verdict.
+    #[test]
+    fn a_restore_with_no_depth_is_unknown() {
+        for body in [
+            r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":158},"would_restore":true}"#,
+            r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":158},"would_restore":"yes","reuse_tokens":158}"#,
+            r#"{"prompt_tokens":208,"best":{"tier":"disk","tokens":158},"would_restore":true,"reuse_tokens":"158"}"#,
+        ] {
+            assert_eq!(verdict(body).warmth, Warmth::Unknown, "`{body}`");
         }
     }
 
@@ -529,8 +728,9 @@ mod tests {
     }
 
     /// Only the answering replica's own memory is somewhere the next request reads without moving
-    /// the bytes again. A `disk` or `peer` hit has to be restored, and a restore can miss, so a hit
-    /// there is not the cheap path a re-seat is weighed against (R469's rule, kept).
+    /// the bytes again — on a server that says nothing about a restore. A `disk` or `peer` hit has to
+    /// be restored, and a restore can miss, so a hit there is not the cheap path a re-seat is weighed
+    /// against (R469's rule, kept for that shape; R473 reads `would_restore` when it is there).
     #[test]
     fn only_a_resident_tier_is_held_where_the_next_request_reads_it() {
         let held = |tier: &str| {
