@@ -203,6 +203,22 @@ fn unlink_if_ours(path: &Path, id: (u64, u64)) {
     }
 }
 
+/// How long the orderly stop waits for an accept loop to leave: the bell is already closed and
+/// every loop polls it, so this bounds a thread that wedged for its own reason. A daemon that
+/// cannot be stopped is worse than one thread left behind at exit.
+const ACCEPT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `join` with a deadline: the thread is left to end on its own when it outlives the grace.
+fn join_within(handle: std::thread::JoinHandle<()>, within: std::time::Duration) {
+    let began = std::time::Instant::now();
+    while !handle.is_finished() && began.elapsed() < within {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        let _ = handle.join();
+    }
+}
+
 impl ServerHandle {
     pub fn path(&self) -> &Path {
         &self.path
@@ -240,13 +256,13 @@ impl ServerHandle {
             let _ = UnixStream::connect(&a);
         }
         if let Some(h) = self.accept.take() {
-            let _ = h.join();
+            join_within(h, ACCEPT_EXIT_GRACE);
         }
         if let Some(h) = self.visible_accept.take() {
-            let _ = h.join();
+            join_within(h, ACCEPT_EXIT_GRACE);
         }
         if let Some(h) = self.askpass_accept.take() {
-            let _ = h.join();
+            join_within(h, ACCEPT_EXIT_GRACE);
         }
         // Our own files, and only ours - see [`unlink_if_ours`]. The accept threads remove them
         // when they end too, and removing one twice is an ignored `ENOENT`.

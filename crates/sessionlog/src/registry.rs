@@ -3178,6 +3178,10 @@ impl Registry {
     /// The body of [`Registry::close`], run by exactly one thread; every other caller waits for it
     /// here and then returns.
     fn close_hubs_and_runs(&self) {
+        // THE BELL FIRST: everything waiting on this stop (the daemon's `next_work_until`, each
+        // accept loop, a second `close`) is woken by it and by nothing else, so a hub or a run
+        // ender that wedges must not be able to keep the whole daemon from stopping.
+        self.bell.close();
         let hubs: Vec<Arc<Hub>> = self
             .lock()
             .entries
@@ -3218,7 +3222,6 @@ impl Registry {
         for h in hubs {
             h.close_within(by.saturating_duration_since(std::time::Instant::now()));
         }
-        self.bell.close();
     }
 
     pub fn is_closed(&self) -> bool {

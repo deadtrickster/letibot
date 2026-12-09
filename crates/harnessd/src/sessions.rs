@@ -88,6 +88,11 @@ const SETTLE_PATIENCE: Duration = Duration::from_secs(30);
 /// the process runs its ELF finalizers is a SIGSEGV with no `panicked at` anywhere.
 const COURT_TEARDOWN: Duration = Duration::from_secs(2);
 
+/// How long the daemon's one worker waits for a session's own thread to close that session. The
+/// close runs there, so the worker stands still for it - and a session inside a model call that
+/// never answers must not take the whole daemon (opens, idle exit, stop) down with it.
+const CLOSE_PATIENCE: Duration = Duration::from_secs(20);
+
 /// How often this daemon reads the store for the merge-queue reviews its sessions are owed.
 /// The queue's ring is per-daemon, so it cannot reach a review asked for in another daemon
 /// or one asked before a restart.
@@ -3570,30 +3575,37 @@ impl<'a> Sessions<'a> {
         // whole change exists to remove.
         if self.courts.contains_key(session_id) {
             let id = session_id.to_string();
-            let closed = self
-                .courts
-                .get(session_id)
-                .and_then(|court| court.ask(move |s: &mut Sessions<'static>| s.close(&id)));
+            // BOUNDED: this is the daemon's one worker, and a session whose own thread is inside a
+            // model call answers only when that call ends - minutes, or never, and the whole daemon
+            // (a new session's open, the idle exit, the stop) queues behind it.
+            let closed = self.courts.get(session_id).and_then(|court| {
+                court.ask_within(CLOSE_PATIENCE, move |s: &mut Sessions<'static>| {
+                    s.close(&id)
+                })
+            });
             // The court's own close took the registry entry with it, which is what an answer
             // means; a thread that is already gone answers nothing, and the entry goes the same way
             // here so a hub is never left open behind a session nobody serves.
             self.registry.remove(session_id);
-            // And its thread leaves before this returns.
+            // And its thread leaves before this returns - or, when it is mid-turn, as soon as that
+            // turn ends: the sender's drop is what it reads then, and the entry being gone makes
+            // that the close it does itself.
             if let Some(Court { jobs, thread, .. }) = self.courts.remove(session_id) {
                 drop(jobs);
                 if let Some(thread) = thread {
                     let _ = wait_for_threads(&[thread], COURT_TEARDOWN);
                 }
             }
-            // A court that answered is the close; one whose thread had already gone still closed
-            // the session here, and says so rather than claiming where the work went.
+            // A court that answered is the close; one whose thread was gone, or inside a turn, still
+            // closed the session here, and says so rather than claiming where the work went.
             return close_report(
                 match closed {
                     Some(said) => Some(said.unwrap_or_default()),
-                    None => Some(
-                        "its own thread had already gone, so where its work went was not said"
-                            .into(),
-                    ),
+                    None => Some(format!(
+                        "its own thread did not answer within {}s - it was inside a turn, so it \
+                         closes itself when that turn ends - and where its work went was not said",
+                        CLOSE_PATIENCE.as_secs()
+                    )),
                 },
                 panes,
             );
