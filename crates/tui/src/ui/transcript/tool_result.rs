@@ -10,6 +10,9 @@ use rano::agent::tool_row::ToolRow;
 
 use super::payload_code;
 
+/// The line an edit refusal puts before the text it searched for (`builtins/edit.rs`).
+const LOOKED_FOR: &str = "looked for:";
+
 /// The tool whose call is an exchange with a person (`harnessd`'s `ASK_USER_QUESTION`).
 const ASK_USER_QUESTION: &str = "ask_user_question";
 
@@ -34,15 +37,22 @@ fn restates_outcome(line: &str, word: &str) -> bool {
             .is_some_and(|r| r.trim_start().starts_with('—'))
 }
 
-/// The payload's FIRST line, when it is the envelope's own `outcome:` line for this row's word:
-/// `ToolResult::render` writes it there, ahead of the notes and the body, and only for an outcome
-/// that did not succeed. A later `outcome:` line is a tool's own field - `ask_user_question` writes
-/// `outcome: ok` in its exchange - and is not this line.
+/// The payload's first line after any `<<<…>>>` marker, when it is the envelope's own `outcome:`
+/// line for this row's word: `ToolResult::render` writes it there, ahead of the notes and the body,
+/// and only for an outcome that did not succeed. A later `outcome:` line is a tool's own field -
+/// `ask_user_question` writes `outcome: ok` in its exchange - and is not this line.
 fn envelope_outcome_line(payload: &str, word: &str) -> bool {
+    envelope_outcome_at(payload, word).is_some()
+}
+
+/// Where [`envelope_outcome_line`]'s line is, as an index into `payload.lines()`.
+fn envelope_outcome_at(payload: &str, word: &str) -> Option<usize> {
     payload
         .lines()
-        .next()
-        .is_some_and(|l| restates_outcome(l, word))
+        .enumerate()
+        .find(|(_, l)| !rano::agent::text::is_envelope(l))
+        .filter(|(_, l)| restates_outcome(l, word))
+        .map(|(i, _)| i)
 }
 
 /// How many of the rows a call asked for its card lists. The card is a glance; past this the list
@@ -242,21 +252,30 @@ pub(crate) fn tool_result_row_lines(
     // payload is laid out, so the fold, the seam's count and the window all see one text.
     let word = display_outcome(outcome).word();
     let mut sentences: Vec<&str> = payload.lines().collect();
-    if envelope_outcome_line(payload, word) {
-        sentences.remove(0);
+    if let Some(at) = envelope_outcome_at(payload, word) {
+        sentences.remove(at);
     }
     let sentences = if unchanged {
         reason_first(&sentences)
     } else {
         sentences
     };
-    let payload = payload_lines(
-        &sentences,
-        !unchanged && cfg.color,
-        // The command the call ran, or the file it read: this row draws what that produced, so the
-        // call's own target is the one place its language is stated rather than guessed.
-        targets.get(call_id).map(String::as_str),
-    );
+    // The command the call ran, or the file it read: this row draws what that produced, so the
+    // call's own target is the one place its language is stated rather than guessed.
+    let named = targets.get(call_id).map(String::as_str);
+    let colour = !unchanged && cfg.color;
+    // A call that did not succeed answers in the tool's prose; only what follows its `looked for:`
+    // line is the target's text, so only that is drawn in the target's language.
+    let failed = !matches!(display_outcome(outcome), rano::agent::outcome::Outcome::Ok);
+    let payload = match sentences.iter().position(|l| l.trim() == LOOKED_FOR) {
+        Some(at) if failed => {
+            let mut lines = payload_lines(&sentences[..=at], false, None);
+            lines.extend(payload_lines(&sentences[at + 1..], colour, named));
+            lines
+        }
+        _ if failed => payload_lines(&sentences, false, None),
+        _ => payload_lines(&sentences, colour, named),
+    };
     let p = cfg.palette();
     let w = cfg.width.saturating_sub(ind).max(20);
     // A call the person ran says so: a tool row names its call and never its author, which is right
@@ -569,6 +588,23 @@ pub(crate) fn folded_rest(it: &SnapshotItem, body_lines: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed edit's stored payload opens with its `<<<TOOL_ERROR …>>>` marker, so the outcome
+    /// line is the second line, and is still the header's word said again.
+    #[test]
+    fn the_outcome_line_behind_an_envelope_marker_is_found() {
+        let payload = "<<<TOOL_ERROR 7d7344fa>>>\noutcome: failed — `old_string` is not in `a.py`\n\
+                       Nothing was written.\n<<<END_TOOL_ERROR 7d7344fa>>>";
+        assert_eq!(envelope_outcome_at(payload, "failed"), Some(1));
+        assert_eq!(
+            envelope_outcome_at("outcome: failed — x\nbody", "failed"),
+            Some(0)
+        );
+        assert_eq!(
+            envelope_outcome_at("<<<M>>>\nbody\noutcome: failed", "failed"),
+            None
+        );
+    }
 
     /// The operator's own card: `sed -n` over a few lines of rano's Rust, a keyword, a string and a
     /// comment on it.

@@ -312,12 +312,18 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
         let hits = occurrences(&text, needle);
         match hits.len() {
             0 => {
+                // One step names no step: the preview card says the same sentence.
+                let (reason, after) = match steps.len() {
+                    1 => (format!("`old_string` is not in `{path}`"), String::new()),
+                    total => (
+                        format!("step {n} of {total} found no match"),
+                        format!("after the {i} step(s) before it, `{path}` does not contain it. "),
+                    ),
+                };
                 return Invocation::failed(
-                    format!("step {n} of {} found no match", steps.len()),
+                    reason,
                     format!(
-                        "nothing in `{path}` matches that text, as the {} step(s) before it \
-                         left the file. Nothing was written.\n\nlooked for:\n{}",
-                        i,
+                        "{after}Nothing was written.\n\nlooked for:\n{}",
                         excerpt(needle)
                     ),
                 );
