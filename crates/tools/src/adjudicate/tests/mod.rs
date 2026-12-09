@@ -221,6 +221,9 @@ mod own_resource;
 mod owned_tree;
 mod read_grant;
 mod refusal;
+/// The session's spill directory as an owned root too: the same door, opened on the path the
+/// backend's `scratch_dir` names, so a `write` of tool overflow there is the session's own work.
+mod session_spill;
 /// The session's own temp directory as an owned root: the gate learns the path from the backend
 /// that made it, and nothing under a sibling owner root comes with it.
 mod session_tmp;

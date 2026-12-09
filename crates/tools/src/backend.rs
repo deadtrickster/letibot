@@ -234,7 +234,9 @@ pub trait ExecBackend: Send + Sync {
 
     /// The session's scratch directory, where tools put working artifacts too big for the
     /// transcript. Per-session, set by whoever opened the session. `None` by default, so a tool
-    /// that wants one gets a refusal rather than a guess.
+    /// that wants one gets a refusal rather than a guess - and the gate asks here too, so a session
+    /// writes its own overflow without a card; see
+    /// [`crate::adjudicate::AdjudicatedGate::with_session_spilldir`].
     fn scratch_dir(&self) -> Option<String> {
         None
     }

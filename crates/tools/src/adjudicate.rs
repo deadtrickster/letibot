@@ -1671,6 +1671,9 @@ pub struct AdjudicatedGate {
     /// The temp directory the daemon opened for THIS session, handed in at open - see
     /// [`Self::with_session_tmpdir`].
     own_tmp: Option<std::path::PathBuf>,
+    /// The spill directory the daemon opened for THIS session, handed in at open - see
+    /// [`Self::with_session_spilldir`].
+    own_spill: Option<std::path::PathBuf>,
     /// The machine these files are on, when it is not this one: a card that named only
     /// `/run/letibot/work` would ask the operator to decide about a host it never mentioned.
     host: Option<String>,
@@ -1831,6 +1834,7 @@ impl AdjudicatedGate {
             own_branch: None,
             own_roots: Vec::new(),
             own_tmp: None,
+            own_spill: None,
             host: None,
             owned: None,
             own_resource: false,
@@ -1899,6 +1903,19 @@ impl AdjudicatedGate {
         self
     }
 
+    /// The directory this session's tool output spills to: `<owner root>/tmp/spill`, made 0700 for
+    /// this session alone, bound read-write into its view and allowed by its file fence - the same
+    /// three facts [`Self::with_session_tmpdir`] rests on, for the overflow of the session's own
+    /// calls rather than for the scratch its prompt names. The gate asked about a `write` there
+    /// (R474) because nothing had told it the path. From the backend, as that one is: a session
+    /// placed on another box has no directory of THIS one's to own.
+    pub fn with_session_spilldir(mut self, dir: Option<String>) -> Self {
+        self.own_spill = dir
+            .filter(|d| !d.trim().is_empty())
+            .map(std::path::PathBuf::from);
+        self
+    }
+
     /// Where these files live, when it is not this box ("xmg over ssh", "xmg in a firecode VM").
     /// A fact of the card, never part of a path: the workspace it is printed beside is joined to
     /// relative arguments, so a label inside it is a directory that does not exist.
@@ -1926,6 +1943,11 @@ impl AdjudicatedGate {
         // system's own directories rather than the one place that exists for this session.
         if let Some(t) = &self.own_tmp {
             owned = owned.with_scratch(t);
+        }
+        // The spill is the session's own for the same reason and reads as the same place: it is
+        // another directory under this session's owner root, not a new kind of one.
+        if let Some(s) = &self.own_spill {
+            owned = owned.with_scratch(s);
         }
         if let Some(v) = &self.view {
             owned = owned.with_created(

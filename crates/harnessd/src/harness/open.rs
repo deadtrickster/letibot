@@ -3606,6 +3606,12 @@ impl Harness {
                     // session's scratch field is this box's path while its tools run elsewhere -
                     // see [`letibot_tools::backend::ExecBackend::session_tmp`].
                     .with_session_tmpdir(backend.session_tmp())
+                    // And the spill directory the SAME substrate made - `<owner root>/tmp/spill`,
+                    // which the view holds read-write and the fence allows, so the session's tool
+                    // overflow and any file it puts beside it are its own work (R474). From the
+                    // backend for the same reason: a placement that runs the tools elsewhere
+                    // answers `None` rather than naming a directory of this box's.
+                    .with_session_spilldir(backend.scratch_dir())
                     // The machine, when it is not this one: a fact of the card, and never part of
                     // the workspace string a relative argument is joined to.
                     .with_host_label(backend.host_label())
