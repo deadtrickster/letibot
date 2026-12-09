@@ -97,7 +97,7 @@ impl Tool for Monitor {
                     "timer_ms": {"type": "integer", "description": "Watch a timer: fire after this many milliseconds. With repeat, it fires every interval."},
                     "pid": {"type": "integer", "description": "Watch one process leave, by pid. Resolved to (pid, start time) now; this daemon and its ancestors are refused. On a placed session the pid is that machine's, resolved and polled there."},
                     "process": {"type": "string", "description": "Watch every process of this user whose command line contains this string leave. Found once, now, never including this daemon or its ancestors; then watched by handle. Fires when all are gone. On a placed session the string matches that machine's processes, and the watch polls that machine."},
-                    "command": {"type": "string", "description": "Watch a command: fire when it exits (any exit code). A health check, not a shell you run work in. It runs with THIS session's PATH and environment, so a bare `ssh` is the binary your `bash` would run. A command that could not run at all - one that will not start, or a shell's 126/127 with nothing on stdout - ends the watch saying so; it is never reported as the condition firing."},
+                    "command": {"type": "string", "description": "Watch a command: fire when it exits (any exit code). A health check, not a place to run work. The line runs through a shell (`sh -c`), so loops, pipes and quotes work. It runs with THIS session's PATH and environment, so a bare `ssh` is the binary your `bash` would run. This call probes it for two seconds: a command that could not run at all, or that exits non-zero inside the window, fails HERE with its exit code and stderr tail instead of being accepted and dying between turns."},
                     "github": {"type": "object", "description": "Watch a GitHub pull request or issue through the operator's `gh`: {\"url\": \"https://github.com/OWNER/REPO/pull/N\", \"until\": \"closed\"|\"merged\"|\"checks\"|\"review\"|\"comment\"|\"coderabbit\"} (or `repo` with `pr`/`issue` instead of `url`); `until` may be a list — ONE watch per pull request, one look, for all of them: a second watch on the same one is refused — optionally `every_s` (how often it looks, default 90, at least 30). A review, comment or CodeRabbit pass counts only after the watch is armed; a state already true (merged, checks done) fires at once. Lives a day by default, up to a week; with `repeat` it fires again for the next one (the next push's checks, the next review).", "properties": {"url": {"type": "string"}, "repo": {"type": "string"}, "pr": {"type": "integer"}, "issue": {"type": "integer"}, "until": {"anyOf": [{"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}, {"type": "array", "items": {"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}}]}, "every_s": {"type": "integer"}}},
                     "plugin": {"type": "string", "description": "Watch a condition a plugin layer answers: the name after `condition_` in its export (a layer exporting `condition_coderabbit` is armed with `\"plugin\": \"coderabbit\"`). `args` is handed to its hook, and the layer decides what to look at, how often, and what a firing is — see the `plugin_hooks` tool for the contract."},
                     "args": {"type": "object", "description": "plugin: the arguments the condition's hook is handed, in its own vocabulary, e.g. {\"pr\": \"o/r#24\"}."},
@@ -443,20 +443,48 @@ impl Tool for Monitor {
                 Err(why) => return Invocation::failed(why.why, why.detail),
             }
         } else if let Some(cmd) = args.get("command").and_then(|v| v.as_str()) {
-            let argv: Vec<String> = cmd.split_whitespace().map(|s| s.to_string()).collect();
-            if argv.is_empty() {
+            if cmd.trim().is_empty() {
                 return Invocation::failed(
                     "`command` was empty",
                     "give a command. Nothing was declared.",
                 );
             }
-            // The seat's `PATH` and the pairs every command of this session carries, not the
-            // daemon's own environment: a watch that says `ssh` must resolve the same binary a
-            // `bash` call of this session would, or it answers about a different machine.
-            Watch::Custom(CustomWatch(CommandCondition::any_in(
-                argv,
+            // R458: the line runs through a shell, the way a `bash` call's line does, so a
+            // loop, a pipe or a quote is a line and not an argv whose first word is a
+            // program name - `while ssh …; do …; done` was split on whitespace and `while`
+            // was exec'd, which is ENOENT. The gate already reads this arg as shell text
+            // (`AdjudicatedGate::baseline_for`), so nothing changes at the gate.
+            let cond = CommandCondition::any_in(
+                vec!["sh".to_string(), "-c".to_string(), cmd.to_string()],
+                // The seat's `PATH` and the pairs every command of this session carries, not
+                // the daemon's own environment: a watch that says `ssh` must resolve the same
+                // binary a `bash` call of this session would, or it answers about a different
+                // machine.
                 host.command_env(),
-            )))
+            );
+            // R458: the declaring call probes the child for two seconds. A command that is
+            // already dead - could not start, a shell's 126/127, a non-zero exit - fails
+            // HERE, with its exit code and the tail of its stderr, instead of being accepted
+            // and dying between turns as a broken watch nobody hears from. At a restart that
+            // failing declare is what makes the notice say "NOT re-armed" rather than
+            // "re-armed" for a monitor that never started.
+            const PROBE: Duration = Duration::from_secs(2);
+            if let Err(why) = cond.probe_start(PROBE) {
+                // The `why` leads the payload, because a restart's notice reads the
+                // payload's first line as the reason a monitor was NOT re-armed: the
+                // exit code has to reach that sentence, not stay on the outcome.
+                return Invocation::failed(
+                    format!("the monitor's command failed: {why}"),
+                    format!(
+                        "{why}. Nothing was declared. The command was run and ended \
+                         inside a two second window, so watching it exit would be news \
+                         about a command that is already over. Fix the command, or \
+                         declare a watch over something that runs: a command still \
+                         alive after two seconds is declared."
+                    ),
+                );
+            }
+            Watch::Custom(CustomWatch(cond))
         } else {
             let Some(port) = args.get("port").and_then(|v| v.as_u64()) else {
                 return Invocation::failed(
@@ -1432,5 +1460,146 @@ mod tests {
             cond.met().is_none(),
             "an unreachable machine must not read as news; the TTL ends such a watch"
         );
+    }
+
+    /// R458: a fixture that DECLARES - a host whose owner resolves - for the `command`
+    /// arm's end-to-end tests below. R452's `scope` field is that owner: a directory that
+    /// exists, so the poller's owner check does not end the watch before the test reads it
+    /// back.
+    fn declaring_runtime() -> (crate::runtime::ToolRuntime, std::sync::Arc<Monitors>) {
+        struct Admit;
+        impl crate::runtime::Gate for Admit {
+            fn admit(&mut self, _: &crate::runtime::GateCall<'_>) -> crate::runtime::GateDecision {
+                crate::runtime::GateDecision::Admit
+            }
+        }
+        let mut reg = crate::runtime::Registry::new();
+        reg.register(Box::new(Monitor)).unwrap();
+        let monitors = std::sync::Arc::new(Monitors::new());
+        let dir = std::env::temp_dir().join(format!("r458-declaring-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let processes = std::sync::Arc::new(PlacedProcesses {
+            monitors: monitors.clone(),
+            // Nothing is placed for the `command` arm: the line runs on this box's fast path.
+            machine: None,
+            scope: ScopeId {
+                kind: ScopeKind::Session,
+                name: "s".into(),
+                path: dir,
+            },
+        });
+        let rt = crate::runtime::ToolRuntime::new(reg, Box::new(PlacedVmBackend { processes }))
+            .with_gate(Box::new(Admit));
+        (rt, monitors)
+    }
+
+    fn declare(rt: &crate::runtime::ToolRuntime, args: Value) -> String {
+        rt.invoke(
+            "t",
+            &letibot_transcript::ToolCall {
+                id: "c".into(),
+                name: "monitor".into(),
+                arguments: args.to_string(),
+            },
+            &mut crate::NullToolSink,
+        )
+        .payload
+    }
+
+    /// R458: a `command` monitor is a shell line, the way a `bash` call's is. `while true;
+    /// do …; done` - the reported shape - runs and keeps running, instead of being split
+    /// on whitespace so that `while` is a program name and dies ENOENT between turns.
+    #[test]
+    fn a_command_monitor_runs_through_a_shell_and_keeps_running() {
+        let (rt, monitors) = declaring_runtime();
+        let dir = std::env::temp_dir().join(format!("r458-loop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("lines");
+        // A `while true` loop's shape, bounded so no orphan outlives the test.
+        let cmd = format!(
+            "n=0; while true; do echo x >> {}; n=$((n+1)); [ $n -ge 20 ] && break; sleep 0.1; done",
+            file.display()
+        );
+        let r = rt.invoke(
+            "t",
+            &letibot_transcript::ToolCall {
+                id: "c".into(),
+                name: "monitor".into(),
+                arguments: serde_json::json!({"name": "shell-loop", "command": cmd}).to_string(),
+            },
+            &mut crate::NullToolSink,
+        );
+        assert!(
+            matches!(r.outcome, letibot_transcript::ToolOutcome::Ok),
+            "the loop was not declared: {}",
+            r.payload
+        );
+        // The loop's lines land while it runs, and the watch is still watching.
+        let mut lines = 0;
+        for _ in 0..100 {
+            lines = std::fs::read_to_string(&file)
+                .map(|s| s.lines().count())
+                .unwrap_or(0);
+            if lines >= 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            lines >= 2,
+            "the loop never ran through a shell - its lines are the news: {}",
+            r.payload
+        );
+        assert!(
+            monitors.get("shell-loop").is_some(),
+            "the watch stopped watching its own running command"
+        );
+        let _ = declare(
+            &rt,
+            serde_json::json!({"name": "shell-loop", "action": "retire"}),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R458: a command that is already dead fails the DECLARE - with its exit code and
+    /// the tail of its stderr - instead of being accepted and dying between turns as a
+    /// broken watch nobody hears from. This is also what makes a restart's notice say
+    /// "NOT re-armed" for a dead monitor: the re-declare fails the same way.
+    #[test]
+    fn a_command_that_dies_at_once_fails_the_declare_with_its_exit_and_stderr() {
+        let (rt, monitors) = declaring_runtime();
+        for (name, cmd, want) in [
+            ("dies3", "echo oops >&2; exit 3", "3"),
+            ("notfound", "r458-no-such-program-9f3a", "127"),
+        ] {
+            let r = rt.invoke(
+                "t",
+                &letibot_transcript::ToolCall {
+                    id: "c".into(),
+                    name: "monitor".into(),
+                    arguments: serde_json::json!({"name": name, "command": cmd}).to_string(),
+                },
+                &mut crate::NullToolSink,
+            );
+            assert!(
+                matches!(r.outcome, letibot_transcript::ToolOutcome::Failed { .. }),
+                "`{name}` was accepted though its command is dead: {}",
+                r.payload
+            );
+            assert!(
+                r.payload.contains(want),
+                "the refusal must carry the exit code {want}: {}",
+                r.payload
+            );
+            if name == "dies3" {
+                assert!(
+                    r.payload.contains("oops"),
+                    "the refusal must carry the command's stderr: {}",
+                    r.payload
+                );
+            }
+            assert!(monitors.get(name).is_none(), "`{name}` was declared anyway");
+        }
     }
 }

@@ -2770,6 +2770,86 @@ fn monitors_are_rearmed_and_jobs_reminded_and_the_reminder_is_a_turn() {
     registry.close();
 }
 
+/// R458: the restart notice claims "re-armed" only for a monitor whose process actually
+/// started. A command that is dead when the daemon opens - the `sh -c` re-declare runs it
+/// and it exits at once - fails the re-declare, and the notice says NOT re-armed with the
+/// reason rather than claiming a monitor that never started was "re-armed".
+#[test]
+fn a_dead_command_monitor_is_not_said_rearmed() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    // Eighteen daemons and their children in parallel want more than a shell's 256 open files.
+    let Some(_) = room::room_for("eighteen daemons and their children in parallel", 1024) else {
+        return;
+    };
+    let dir = Scratch::new("restart-dead-monitor");
+    let parts = parts_for(&config(
+        &dir.repo(),
+        &dir.store(),
+        Endpoint::new("127.0.0.1", 1),
+    ));
+    let stub = Stub::new(plain(&parts.vocab, "noted"), 0);
+    let cfg = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
+    seed_session(&parts, &cfg);
+    {
+        let store = Store::open(&dir.store()).unwrap();
+        old_daemon_stopped(&store, Duration::from_secs(5));
+        // A command that dies at once: the re-declare runs it under `sh -c` and it exits
+        // 3 inside the declaring call's two-second probe window.
+        store
+            .put_monitor(
+                PARENT,
+                "deadprobe",
+                r#"{"name":"deadprobe","command":"exit 3","ttl_ms":600000}"#,
+                OLD,
+                600_000,
+            )
+            .unwrap();
+    }
+    let registry = Registry::new();
+    registry
+        .create(PARENT, "the parent", wiring(&cfg))
+        .expect("created");
+    let sessions =
+        Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("the daemon opens");
+    let hub = registry.get(PARENT).unwrap();
+    // The guards above are for the box; this one is for the PROCESS. `host_tree()`
+    // refusing (no cgroup this process may write) withholds the whole exec surface -
+    // `bash`, the job verbs, `monitor` - and a session with no `monitor` tool cannot
+    // re-arm ANY monitor, so the frame would say NOT re-armed for a reason this test
+    // is not about. Skip rather than assert a miss that proves nothing.
+    if !warnings(&hub, "shell_withheld").is_empty() {
+        eprintln!("skipped: this process seats no shell, so the session has no `monitor`");
+        drop(sessions);
+        registry.close();
+        return;
+    }
+    // A dead monitor that is the ONLY record restores nothing, so the outcome is
+    // `NothingRestorable` and the frame rides `restart_reminded` - read both.
+    let restored = [
+        warnings(&hub, "restart_restored"),
+        warnings(&hub, "restart_reminded"),
+    ]
+    .concat();
+    assert_eq!(restored.len(), 1, "{restored:?}");
+    assert!(
+        restored[0].contains("monitor `deadprobe`: NOT re-armed"),
+        "a dead monitor must not be claimed re-armed: {restored:?}"
+    );
+    assert!(
+        !restored[0].contains("monitor `deadprobe`: re-armed"),
+        "the claim of a monitor that never started: {restored:?}"
+    );
+    // The reason rides the line: the exit code the probe caught, not a bare refusal.
+    assert!(
+        restored[0].contains("it exited 3"),
+        "the notice must say WHY the monitor is dead: {restored:?}"
+    );
+    drop(sessions);
+    registry.close();
+}
+
 /// Over the threshold the same session is only reminded - no monitor is armed, and each is
 /// given back as the call that declares it.
 #[test]

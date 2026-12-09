@@ -1222,6 +1222,71 @@ impl CommandCondition {
         *child = Some(c);
         Ok(())
     }
+
+    /// R458: the declaring call's probe. Spawn the child HERE and, if it exits within
+    /// `within` rather than still running, say why - so a monitor whose command is
+    /// already dead fails its declare instead of being accepted and quietly dying
+    /// between turns as a broken watch nobody hears from.
+    ///
+    /// Three refusals: a child that could not be spawned at all, one that exited with a
+    /// shell's 126/127 ("never ran", the same reading [`CommandCondition::met`] gives),
+    /// and one that exited with any other non-zero code or by a signal - each carrying
+    /// the tail of its stderr. A child still running when `within` elapses IS the
+    /// declaration: it is left running and the first look watches it.
+    ///
+    /// A child that exited 0 inside the window is settled here too - drained and the
+    /// slot emptied - because a reaped `Child` reads `try_wait` as `Ok(None)` forever,
+    /// and a slot left holding one would be a monitor that never fires and never breaks.
+    /// The first look spawns it again and it fires as the news it is.
+    pub fn probe_start(&self, within: std::time::Duration) -> Result<(), String> {
+        self.ensure_spawned()?;
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            // Polled WITHOUT the lock held across the sleep: a look at a stopped child
+            // must not hold a concurrent `met` off for the length of the window.
+            let exited = {
+                let mut child = self.child.lock().expect("command child");
+                match child.as_mut() {
+                    Some(c) => match c.try_wait() {
+                        Ok(status) => status,
+                        Err(e) => return Err(format!("it could not be waited: {e}")),
+                    },
+                    // Nothing else fills the slot between `ensure_spawned` and here.
+                    None => return Ok(()),
+                }
+            };
+            if let Some(status) = exited {
+                // The child has exited, so draining its pipes cannot block.
+                let mut child = self.child.lock().expect("command child");
+                let c = child.as_mut().expect("the child just exited");
+                let mut out = Vec::new();
+                if let Some(mut so) = c.stdout.take() {
+                    let _ = std::io::Read::read_to_end(&mut so, &mut out);
+                }
+                let mut err = Vec::new();
+                if let Some(mut se) = c.stderr.take() {
+                    let _ = std::io::Read::read_to_end(&mut se, &mut err);
+                }
+                let text = String::from_utf8_lossy(&out);
+                let err = String::from_utf8_lossy(&err);
+                let why = did_not_run(status.code(), &text, &err).or_else(|| match status.code() {
+                    Some(0) => None,
+                    Some(n) => Some(format!("it exited {n}{}", stderr_tail(&err))),
+                    None => Some(format!("it exited (signalled){}", stderr_tail(&err))),
+                });
+                // Whatever the code: the slot is emptied, so nothing after the probe ever
+                // reads a reaped child as a running one.
+                *child = None;
+                if let Some(why) = why {
+                    return Err(why);
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
 }
 
 impl Condition for CommandCondition {
@@ -1331,6 +1396,21 @@ fn did_not_run(code: Option<i32>, out: &str, err: &str) -> Option<String> {
     } else {
         format!("it exited {code} with nothing on stdout — {what}: `{said}`")
     })
+}
+
+/// The tail of a command's stderr for a failure sentence (R458): its last three non-empty
+/// lines, joined. Empty when there was nothing there, so the sentence carries the code alone.
+fn stderr_tail(err: &str) -> String {
+    let lines: Vec<&str> = err
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let take = &lines[lines.len().saturating_sub(3)..];
+    format!(": {}", take.join("; "))
 }
 
 /// The first number in a command's stdout, for a numeric threshold. Whitespace is
