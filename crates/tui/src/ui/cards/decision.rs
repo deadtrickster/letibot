@@ -259,6 +259,22 @@ pub(crate) fn card_refusal_line(note: &str, has_proposal: bool) -> String {
     }
 }
 
+/// rano draws the ask as ONE row cut at the card's width, so a long question loses its tail while
+/// the ladder still offers every item. The same words go back wrapped, and the rows they take are
+/// where what belongs under the question goes.
+fn wrap_the_ask(content: &mut Vec<rano::render::Line>, d: &OpenDecision, w: usize) -> usize {
+    if content.is_empty() {
+        return 0;
+    }
+    let headline = rano::agent::decision::ask_without_target(&d.summary, &d.target)
+        .unwrap_or_else(|| d.summary.clone());
+    let asked = rano::agent::text::clean_line(&format!("? {headline} [{}]", d.kind));
+    let rows = rano::agent::text::wrapped(&asked, w, rano::style::Role::Pending);
+    let rows_taken = rows.len();
+    content.splice(0..1, rows);
+    rows_taken
+}
+
 impl App {
     /// The diff the call would apply, drawn by the tool row's renderer and folded at
     /// [`CARD_DIFF_ROWS`] with a count, unless alt-d opened it on this card.
@@ -475,11 +491,12 @@ impl App {
     pub(crate) fn decision_card(&self, d: &OpenDecision, w: usize) -> (Vec<String>, Vec<String>) {
         let view = self.decision_view(d);
         let (mut content, rano) = view.split(w);
+        let under = wrap_the_ask(&mut content, d, w);
         let p = self.cfg.palette();
         let question = d.kind == "question";
         // A relayed card names its asker by role, under the question, where rano names a child.
         if let Some(role) = relayed_role(d) {
-            let at = 1.min(content.len());
+            let at = under.min(content.len());
             let said = crate::i18n::tf("card.from_role", &[("role", role)]);
             for (i, l) in rano::agent::text::wrap(&format!("    {said}"), w)
                 .into_iter()

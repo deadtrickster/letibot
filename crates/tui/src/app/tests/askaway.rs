@@ -430,6 +430,26 @@ fn the_question_card_and_its_bar_name_esc_and_alt_a() {
     );
 }
 
+/// The question wraps, so its last item is read: drawn as one row cut at the card's width, a
+/// four-item question ended `…(c) colour the perf` while the ladder still offered all four.
+#[test]
+fn a_question_wider_than_the_card_wraps_in_full() {
+    let question = "which one first: (a) fix the parser, (b) name the box, \
+                    (c) colour the perf pane, (d) ship the release";
+    let mut a = app();
+    board(&mut a, &[("triage the list", question)]);
+    a.key(Key::AltA);
+    assert_eq!(a.open[0].summary, question, "the card holds the whole ask");
+
+    let screen = a.screen(60, 30).join("\n");
+    for want in ["(a) fix the parser", "(d) ship the release"] {
+        assert!(
+            screen.contains(want),
+            "`{want}` is not on the card:\n{screen}"
+        );
+    }
+}
+
 /// alt-h folds the yellow line away and the box's edge counts what waits instead; alt-h again
 /// brings the line back, and a question that arrives after the fold shows itself, because news
 /// is what the fold cannot hide.
