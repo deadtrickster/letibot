@@ -201,6 +201,15 @@ impl App {
             .cloned()
     }
 
+    /// The box a picture is drawn at on the conversation: rano's INLINE rule (half the frame, 20
+    /// to 80 columns) at the picture's shape - the same arithmetic `user_picture_box` and a tool
+    /// row's thumbnail use. The viewer's `n` returns to it, so a reader can compare the pane's fit
+    /// with the size the transcript shows; a cell's size in pixels is not a number this head has,
+    /// so this is the only other size there is to offer.
+    pub(crate) fn inline_cells(px: (Option<u32>, Option<u32>), width: usize) -> (u32, u32) {
+        rano::term::graphics::image_cells(px.0, px.1, rano::term::graphics::image_box(width))
+    }
+
     /// The box a picture fills in a pane `cols` by `rows` cells: the PANE's width at the picture's
     /// shape, narrowed to the pane's height when the shape is taller than that. Not `image_box`'s
     /// width, which is the thumbnail's own rule (half the frame, never over 80 columns): a viewer

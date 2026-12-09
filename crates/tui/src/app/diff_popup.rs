@@ -37,6 +37,10 @@ pub struct DiffPopup {
     /// scroll key sets it, the way the conversation's `following()` works, so a reader who scrolled
     /// up stays where they are while text lands below them.
     pub(crate) follow: bool,
+    /// A picture at the size the transcript draws it (`n`) rather than fitted to the pane, which is
+    /// what a picture opens at. It is the viewer's own state and one toggle, so it rides here and
+    /// never the body: closing a picture and opening it again starts at the fit.
+    pub(crate) native: bool,
 }
 
 /// What an open notice popup is waiting on: the record a chat row pointed at, and the row exactly
@@ -164,6 +168,7 @@ impl App {
             room: 0,
             record: None,
             follow: false,
+            native: false,
         });
     }
 
@@ -794,13 +799,16 @@ impl App {
     }
 
     /// The popup's rows for a picture in a pane `width` by `body` cells: its placeholders in the box
-    /// that fits the pane ([`App::picture_cells`]), and nothing where the terminal cannot draw one
-    /// - the edge says why. The box is the pane's, not the thumbnail's: opening is to see more of it.
+    /// the view asks for - fitted to the pane ([`App::picture_cells`]), or, with `native`, at the
+    /// size the conversation draws it ([`App::inline_cells`]) - and nothing where the terminal cannot
+    /// draw one, the edge says why. Either box is the pane's, not the thumbnail's, at the frame it is
+    /// open over: opening is to see more of it.
     pub(crate) fn picture_popup_layout(
         &self,
         id: u32,
         png: &str,
         px: (Option<u32>, Option<u32>),
+        native: bool,
         width: usize,
         body: usize,
     ) -> Layout {
@@ -818,7 +826,7 @@ impl App {
                 ),
             };
         }
-        let (cols, rows) = Self::picture_cells(px, width, body);
+        let (cols, rows) = self.picture_box(px, native, width, body);
         let picture = rano::term::Picture::from_base64(id, png, (cols, rows));
         Layout {
             width,
@@ -826,6 +834,29 @@ impl App {
             rows: picture.lines(proto),
             first: 0,
             note: None,
+        }
+    }
+
+    /// The box the viewer draws a picture in, for the box `native` asks for: the pane's fit, or - when
+    /// the pane holds it and the protocol's row table reaches it - the box the conversation draws it
+    /// in. A native box a narrow pane cannot hold falls back to the fit, so the toggle which is about
+    /// size never makes the picture leave the pane.
+    pub(crate) fn picture_box(
+        &self,
+        px: (Option<u32>, Option<u32>),
+        native: bool,
+        width: usize,
+        body: usize,
+    ) -> (u32, u32) {
+        let fit = Self::picture_cells(px, width, body);
+        if !native {
+            return fit;
+        }
+        let inline = Self::inline_cells(px, self.cfg.width);
+        if inline.0 <= width as u32 && inline.1 <= body as u32 && inline != (0, 0) {
+            inline
+        } else {
+            fit
         }
     }
 
@@ -842,7 +873,10 @@ impl App {
     /// cannot be the card's (Esc, `ctrl-c`, `ctrl-]`, wheel, paging), or the card is unanswerable.
     pub(crate) fn key_diff_popup(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         let deciding = !self.open.is_empty();
-        if self.diff_popup.is_none() {
+        // The leave card was opened by a key that means leaving, and it is drawn in the chrome with
+        // no pane of its own to hold the keys: a pane in front hands them back, or an operator who
+        // said "I am leaving" cannot answer their own card. See `App::key_quit_card`.
+        if self.diff_popup.is_none() || self.quit_card {
             return ControlFlow::Continue(());
         }
         if deciding
@@ -905,6 +939,14 @@ impl App {
             Key::PageDown => p.scroll = (p.scroll + page).min(max),
             Key::Home => p.scroll = 0,
             Key::End => p.scroll = max,
+            // `n` asks for the size a picture is drawn at instead of the pane's fit, and back - the
+            // one scaling this head has, because a cell's size in pixels is not a number it holds.
+            // The layout is re-taken, since the box the frame draws changed with the answer.
+            Key::Char('n') if matches!(p.body, PopupBody::Picture { .. }) => {
+                p.native = !p.native;
+                p.laid = None;
+                p.placed = false;
+            }
             // Everything else is the popup's too: a letter typed while reading a diff must not
             // land in the composer underneath, unseen.
             _ => {}

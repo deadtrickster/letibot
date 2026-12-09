@@ -887,6 +887,7 @@ fn notice_popup(a: &mut App) {
         room: 0,
         record: None,
         follow: false,
+        native: false,
     });
 }
 

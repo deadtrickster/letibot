@@ -22,12 +22,13 @@ impl App {
         // With a decision open the card has ↑↓ and Home/End (`key_diff_popup` yields them),
         // so the edge offers only the keys that still scroll the popup.
         let deciding = !self.open.is_empty();
+        let native = self.diff_popup.as_ref().is_some_and(|p| p.native);
         let laid_before = self.diff_popup.as_ref().and_then(|p| p.laid.as_ref());
-        // A picture is cut to the pane's HEIGHT as well as its width (`App::picture_cells`), so a
-        // frame whose room moved lays it out again.
+        // A picture is cut to the pane's HEIGHT as well as its width (`App::picture_box`), so a
+        // frame whose room moved - or a view asked for another box - lays it out again.
         let outgrown = match (&what, laid_before) {
             (PopupBody::Picture { px, .. }, Some(l)) if !l.rows.is_empty() => {
-                App::picture_cells(*px, inner, room.saturating_sub(2))
+                self.picture_box(*px, native, inner, room.saturating_sub(2))
                     != (l.rows[0].width() as u32, l.rows.len() as u32)
             }
             _ => false,
@@ -47,8 +48,14 @@ impl App {
                 PopupBody::Preview { text, .. } => self.preview_popup_layout(text, inner),
                 PopupBody::Summary => self.summary_popup_layout(inner),
                 PopupBody::Picture { id, png, px, .. } => {
-                    let laid =
-                        self.picture_popup_layout(*id, png, *px, inner, room.saturating_sub(2));
+                    let laid = self.picture_popup_layout(
+                        *id,
+                        png,
+                        *px,
+                        native,
+                        inner,
+                        room.saturating_sub(2),
+                    );
                     // The bytes, for the box this frame gives it - the widget's own decision
                     // (upload once, place when the box moves, delete when the view closes), so a
                     // resize under an open picture costs a placement and not the megabytes.
@@ -165,8 +172,9 @@ impl App {
                     "esc closes · ↑↓ pgup/pgdn home/end".to_string()
                 },
             ),
-            // A picture names itself: what it is, how big it is in pixels and in KiB. Nothing to
-            // page: `App::picture_cells` cut it to the pane.
+            // A picture names itself: what it is, how big it is in pixels and in KiB, and the one key
+            // that scales it - the fit the pane gives, or the size the transcript draws it at. Nothing
+            // to page: `App::picture_box` cut it to the pane.
             PopupBody::Picture {
                 media_type,
                 px,
@@ -182,7 +190,7 @@ impl App {
                         Span::styled(media_type.clone(), Style::of(Role::Strong)),
                         Span::raw(format!(" · {size}")),
                     ]),
-                    "esc closes".to_string(),
+                    format!("esc closes · n {}", if native { "fit" } else { "native" }),
                 )
             }
             // A markdown preview names its file, the way a change does, and says how much of it

@@ -93,11 +93,12 @@ impl App {
             }
             // Enter over a picture opens it larger: what a click does on the thumbnail row, with the keyboard's
             // version of which one, which is the newest picture the last frame drew. Guarded to the state where
-            // nothing else wants Enter.
+            // nothing else wants Enter - a card in the chrome is in front of the conversation, and Enter there is
+            // the card's answer, not a pane opened over a question the operator is being asked.
             Key::Enter
                 if self.editor.text().trim().is_empty()
                     && self.diff_popup.is_none()
-                    && self.open.is_empty()
+                    && !self.card_in_front()
                     && self.prompt.is_none()
                     && self.drawn() == Drawn::Conversation
                     && !self.picture_rows.is_empty() =>
@@ -524,6 +525,10 @@ impl App {
                 None
             }
             Reaction::Quit => {
+                // The pane in front closes as the card opens: the card owns the keys while it is
+                // up, so a picture left behind it would answer nothing and hide a question about
+                // leaving. The operator's own order - the pane closes first.
+                self.close_popup();
                 self.quit_card = true;
                 self.quit_sel = 0;
                 // Every open starts unarmed: the count of unsaved edits is a question each time.

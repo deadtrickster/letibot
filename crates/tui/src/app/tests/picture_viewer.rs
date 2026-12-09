@@ -963,3 +963,205 @@ fn a_picture_no_row_draws_is_freed_when_the_viewer_closes() {
         "a picture no row draws was not freed"
     );
 }
+
+// ---- the pane's keys, the leave card, and the one scaling key --------------------------------
+
+/// The operator's own path on a Mac (mac1 #4335/#4336), with a picture a `screen` call returned:
+/// a click opens it, ONE esc leaves it, and ctrl-c twice asks whether to leave with nothing of the
+/// pane left armed. The card owns the arrows and Enter, and no pane comes back over the question.
+#[test]
+fn the_leave_card_owns_the_keys_after_a_picture_was_opened_and_left() {
+    let (w, h) = (100, 30);
+    let mut a = a_tool_picture_on_a_kitty_terminal("tool.leave", png_header(320, 200), w, h);
+    let first = *thumbnail_rows(&a.screen(w, h))
+        .first()
+        .expect("a thumbnail on the screen");
+    a.key(Key::Click {
+        x: 3,
+        y: first as u16,
+    });
+    assert_eq!(
+        picture_open(&a),
+        Some(tool_picture_id("tool.leave")),
+        "the click on the screen tool's picture opened no viewer"
+    );
+    let _ = a.screen(w, h);
+    a.key(Key::Esc);
+    assert!(
+        a.diff_popup.is_none(),
+        "leaving the picture took more than one esc"
+    );
+    let _ = a.screen(w, h);
+    a.key(Key::CtrlC);
+    a.key(Key::CtrlC);
+    let screen = a.screen(w, h);
+    assert!(a.quit_card, "ctrl-c twice opened no leave card");
+    assert!(
+        a.diff_popup.is_none(),
+        "the leave card came up with the picture pane:\n{}",
+        screen.join("\n")
+    );
+    // The arrows are the card's, and so is Enter: it answers the card and opens nothing.
+    a.key(Key::Down);
+    assert_eq!(a.quit_sel, 1, "the arrow did not move the card's mark");
+    a.key(Key::Up);
+    assert_eq!(a.quit_sel, 0, "the arrow did not move the card's mark back");
+    let answered = a.key(Key::Enter);
+    assert!(
+        a.diff_popup.is_none(),
+        "enter over the leave card opened a pane instead of answering it:\n{}",
+        a.screen(w, h).join("\n")
+    );
+    assert!(
+        matches!(answered, Some(Action::Quit)),
+        "enter did not answer the leave card: {answered:?}"
+    );
+    assert!(!a.quit_card, "the card is still up after its own answer");
+}
+
+/// A pane and the leave card up together - a state the keys no longer build, since Enter and a
+/// click behind a card are the card's - and the card still takes its keys back from the pane in
+/// front: arrows, Esc, and the pane is left where it was.
+#[test]
+fn the_leave_card_takes_its_keys_back_from_a_pane_in_front() {
+    let (w, h) = (100, 30);
+    let mut a = a_kitty_terminal_with_the_screenshot(w, h);
+    let _ = click_the_thumbnail(&mut a, w, h);
+    a.quit_card = true;
+    let _ = a.screen(w, h);
+    a.key(Key::Down);
+    assert_eq!(
+        a.quit_sel, 1,
+        "the pane in front took the card's arrow, so the card's mark never moved"
+    );
+    a.key(Key::Esc);
+    assert!(!a.quit_card, "the pane in front took the card's esc");
+    assert!(
+        a.diff_popup.is_some(),
+        "esc said 'staying' and threw the picture the reader had away"
+    );
+    // And the picture is the reader's again: the next esc leaves it.
+    a.key(Key::Esc);
+    assert!(a.diff_popup.is_none(), "the picture no longer closes");
+}
+
+/// A click on a thumbnail behind a card is nobody's: what the person sees there is the card, and
+/// the row under it opening a pane is a pane over a question they were asked.
+#[test]
+fn a_click_on_a_thumbnail_behind_a_card_opens_no_pane() {
+    let (w, h) = (100, 40);
+    let mut a = a_tool_picture_on_a_kitty_terminal("tool.behind", png_header(320, 200), w, h);
+    let _ = a.screen(w, h);
+    a.key(Key::CtrlC);
+    a.key(Key::CtrlC);
+    assert!(a.quit_card, "ctrl-c twice opened no leave card");
+    let screen = a.screen(w, h);
+    let first = *thumbnail_rows(&screen)
+        .first()
+        .unwrap_or_else(|| panic!("no thumbnail behind the card:\n{}", screen.join("\n")));
+    a.key(Key::Click {
+        x: 3,
+        y: first as u16,
+    });
+    assert!(
+        a.diff_popup.is_none(),
+        "a click behind the leave card opened the picture pane"
+    );
+    assert!(
+        a.quit_card,
+        "the click answered the card it was not aimed at"
+    );
+}
+
+/// The operator's picture - a `screen` call's, taller than the pane's height at the pane's width -
+/// is drawn in a box the pane holds both ways and keeps its shape: the fit is what a picture opens
+/// at, and it is the pane's and not the card's.
+#[test]
+fn a_screen_tools_picture_fits_the_pane_and_keeps_its_shape() {
+    let (w, h) = (100, 30);
+    let (px, py) = (320, 200);
+    let mut a = a_tool_picture_on_a_kitty_terminal("tool.shot", png_header(px, py), w, h);
+    let screen = click_the_thumbnail(&mut a, w, h);
+    let (pane_cols, pane_rows) = pane(&screen);
+    let (cols, rows) = placed(&words(&mut a)).expect("the viewer placed no box");
+    assert!(
+        cols <= pane_cols && rows <= pane_rows,
+        "the picture was placed {cols}×{rows} in a pane {pane_cols}×{pane_rows}"
+    );
+    assert!(
+        keeps_shape(cols, rows, px, py),
+        "{cols}×{rows} cells is not a {px}×{py} picture's shape"
+    );
+    assert_eq!(
+        (cols as u32, rows as u32),
+        App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows),
+        "the hand's fit and the frame's disagree"
+    );
+}
+
+/// `n` asks for the size the transcript draws the picture at, and `n` again for the pane's fit:
+/// the one scaling this head has. The edge names the key, and what pressing it gives.
+#[test]
+fn n_toggles_between_the_panes_fit_and_the_size_the_transcript_draws() {
+    let (w, h) = (180, 50);
+    let (px, py) = (3726, 812);
+    let mut a = a_kitty_terminal("viewer.n", the_operators_screenshot(), w, h);
+    let screen = click_the_thumbnail(&mut a, w, h);
+    let (pane_cols, pane_rows) = pane(&screen);
+    let fit = App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows);
+    assert_eq!(
+        placed(&words(&mut a)),
+        Some((fit.0 as usize, fit.1 as usize)),
+        "the picture did not open at the pane's fit"
+    );
+    assert!(
+        edge_of(&screen).contains("n native"),
+        "the pane's hint line does not offer `n`: {}",
+        edge_of(&screen)
+    );
+    a.key(Key::Char('n'));
+    let screen = a.screen(w, h);
+    let told = words(&mut a);
+    let (cols, rows) = placed(&told).expect("`n` placed no box");
+    assert_eq!(
+        (cols as u32, rows as u32),
+        App::inline_cells((Some(px), Some(py)), a.cfg.width),
+        "`n` did not draw the size the transcript draws it at"
+    );
+    assert!(
+        cols <= pane_cols && rows <= pane_rows,
+        "`n` left the pane: {cols}×{rows} in {pane_cols}×{pane_rows}"
+    );
+    assert!(
+        keeps_shape(cols, rows, px, py),
+        "{cols}×{rows} cells is not a {px}×{py} picture's shape"
+    );
+    assert_eq!(
+        thumbnail_rows(&screen).len(),
+        rows,
+        "the frame drew no picture at the box `n` asked for"
+    );
+    assert!(
+        edge_of(&screen).contains("n fit"),
+        "the hint line does not name the way back: {}",
+        edge_of(&screen)
+    );
+    // And back again: `n` is a toggle, not a one-way door.
+    a.key(Key::Char('n'));
+    let _ = a.screen(w, h);
+    assert_eq!(
+        placed(&words(&mut a)),
+        Some((fit.0 as usize, fit.1 as usize)),
+        "`n` twice did not come back to the pane's fit"
+    );
+}
+
+/// The picture pane's bottom edge, which is where its keys are named.
+fn edge_of(screen: &[String]) -> String {
+    screen
+        .iter()
+        .skip_while(|l| !l.contains('╭'))
+        .find(|l| l.contains('╰'))
+        .cloned()
+        .unwrap_or_default()
+}

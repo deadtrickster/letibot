@@ -290,9 +290,13 @@ impl App {
                 return ControlFlow::Break(self.plugin_panel_key(i));
             }
             // A picture's row opens the picture, larger - the same act Enter does, and the
-            // reason the thumbnail is a target at all (see `app::pictures`).
+            // reason the thumbnail is a target at all (see `app::pictures`). A card in the chrome
+            // is in front of the conversation: a click on the rows behind it is nobody's, since
+            // what the person is looking at there is the card.
             (Target::Picture, Some(k)) => {
-                if let Some(r) = self.picture_refs.get(k).cloned() {
+                if let Some(r) = self.picture_refs.get(k).cloned()
+                    && !self.card_in_front()
+                {
                     self.open_picture(&r);
                 }
                 return ControlFlow::Break(None);
