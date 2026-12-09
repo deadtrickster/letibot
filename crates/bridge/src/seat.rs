@@ -584,8 +584,19 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
         let mut clock = seat.clock.lock().unwrap_or_else(|e| e.into_inner());
         let moved = dirty || signature != armed_for;
         armed_for = signature;
-        if let Some(notice) = a_pass(&mut clock, &rows, &children, &jobs, moved, active, now)
-            && let Some(text) = notice
+        if let Some(notice) = a_pass_holding(
+            &mut clock,
+            &rows,
+            &children,
+            &jobs,
+            moved,
+            active,
+            now,
+            // R453: a `todo_write` of this seat's that is mid-flight has written its rows and not yet
+            // attached the wait it carries, and a check reading the board in that gap names the row a
+            // moment before the wait registers. The deadline is not spent, so the next pass asks again.
+            seat.board.write_in_flight(),
+        ) && let Some(text) = notice
         {
             // ONE delivery, decided here: the waiter that holds this seat carries the nag and the
             // channel is silent, or - with nobody waiting - the frame goes as it always did. A
@@ -625,12 +636,15 @@ fn read_packages(
         // the plan's reading like any other.
         let older_daemon = state.older_daemon();
         // The trust flag is half the signature: a head that starts or stops being readable is a
-        // change in the plan's reading, so the check must re-arm on it.
+        // change in the plan's reading, so the check must re-arm on it. So is the job list's arrival:
+        // the moment the head can answer for its jobs is the moment a row waiting on one may be asked
+        // about again (R453).
         signature.push_str(&format!(
-            "|{}:{running}:{}:{:?}:{older_daemon:?}",
+            "|{}:{running}:{}:{:?}:{older_daemon:?}:{}",
             state.session,
             state.is_readable(),
-            state.jobs_open
+            state.jobs_open,
+            state.jobs_seen,
         ));
         for handle in &state.jobs_open {
             jobs = jobs
@@ -639,16 +653,22 @@ fn read_packages(
                 // package's turn instead (`docs/seat-todo.md`).
                 .of_package(handle.clone(), state.session.clone());
         }
-        if unknown.is_some() {
-            // The job list may be one of the skipped frames, so a handle this reading does not
-            // hold may still be running: an absence is not an ending.
+        // A job list this head has not fetched yet is as good as a skipped frame: a handle the reading
+        // does not hold may well be running, and a row waiting on one read against that empty list is
+        // a row asked to start on a lie. This is the reconnect: the head re-attaches, asks, and until
+        // the answer lands its list is empty because it has not looked (R453).
+        let blind_about_jobs = unknown.is_some() || !state.jobs_seen;
+        if blind_about_jobs {
             jobs = jobs.uncertain();
-        } else if !still_a_child(
-            running,
-            &state.jobs_open,
-            state.asks.len(),
-            !state.activity.waiting_on().is_empty(),
-        ) {
+        }
+        if !blind_about_jobs
+            && !still_a_child(
+                running,
+                &state.jobs_open,
+                state.asks.len(),
+                !state.activity.waiting_on().is_empty(),
+            )
+        {
             continue;
         }
         at_work.insert(state.session.clone());
@@ -708,7 +728,10 @@ fn pid_readings(rows: &[TodoItem]) -> Vec<((u32, u64), bool)> {
 
 /// One pass of the watcher, as a value: `None` when the check is not due, else what it said - the
 /// notice, or `None` for a delivery with nothing left to ask about. Split out of [`run`] so a test
-/// can drive twenty passes over one plan without a daemon to hold the packages.
+/// can drive twenty passes over one plan without a daemon to hold the packages. The tests' shape: a
+/// seat's real pass goes through [`a_pass_holding`] with its own board state, so this one is built
+/// only for tests and is said so (`a_pass` is dead code in a lib build, which clippy reads as a bug).
+#[cfg(test)]
 fn a_pass(
     clock: &mut TodoNagClock,
     rows: &[TodoItem],
@@ -718,6 +741,28 @@ fn a_pass(
     active: Instant,
     now: Instant,
 ) -> Option<Option<String>> {
+    a_pass_holding(clock, rows, children, jobs, moved, active, now, false)
+}
+
+/// [`a_pass`] with the board's mid-write state, which only `Seat::run` can read for itself: while a
+/// `todo_write` call is in flight its rows are on the board and the wait it attaches is not (an
+/// `ask`'s edge lands after the room has taken the question), so a check that fires in that gap names
+/// a row a moment before the wait it is in progress for registers (R453). Held, the deadline is not
+/// spent - the pass is simply not taken, and the next one asks the same question.
+#[allow(clippy::too_many_arguments)] // one argument per thing a pass reads, and `a_pass`'s shape is the tests'
+fn a_pass_holding(
+    clock: &mut TodoNagClock,
+    rows: &[TodoItem],
+    children: &ChildSessions,
+    jobs: &RunningJobs,
+    moved: bool,
+    active: Instant,
+    now: Instant,
+    board_mid_write: bool,
+) -> Option<Option<String>> {
+    if board_mid_write {
+        return None;
+    }
     if moved {
         // `rearm_from` and not `rearm`: a seat that is still calling tools is working, so the
         // deadline moves with its last call - a session's, by contrast, must not be postponed
@@ -996,6 +1041,53 @@ mod tests {
             when: None,
             needs: Vec::new(),
         }
+    }
+
+    /// R453: a `todo_write` call in flight has written its rows and not yet attached the wait it
+    /// carries - an `ask`'s edge goes in only after the room has taken the question. A pass landing in
+    /// that gap names the row a moment before the wait registers, so the seat holds the board for the
+    /// whole call and the pass is not taken at all.
+    #[test]
+    fn a_pass_is_not_taken_while_a_write_of_the_board_is_in_flight() {
+        // One open row with no wait: the check has something to say about it, which is what makes
+        // this fixture able to fail.
+        let rows = vec![row("hand the lab1 hosts over", TodoStatus::InProgress)];
+        let none = ChildSessions::none();
+        let no_jobs = RunningJobs::none();
+        let now = Instant::now();
+        let later = now + Duration::from_secs(90);
+
+        let mut clock = TodoNagClock::with_window(Duration::from_secs(60));
+        clock.rearm(&rows, now, &none, &no_jobs);
+        let said = a_pass_holding(&mut clock, &rows, &none, &no_jobs, false, now, later, false);
+        assert!(
+            matches!(said, Some(Some(_))),
+            "the deadline has passed and the row is askable, so the pass speaks: {said:?}"
+        );
+
+        // The same pass, with the board held: no notice, and the deadline is not spent on it.
+        let mut held = TodoNagClock::with_window(Duration::from_secs(60));
+        held.rearm(&rows, now, &none, &no_jobs);
+        assert_eq!(
+            a_pass_holding(&mut held, &rows, &none, &no_jobs, false, now, later, true),
+            None,
+            "a check that fires mid-call names a row a moment before its wait lands"
+        );
+        assert!(
+            held.due_at().is_some_and(|d| d <= later),
+            "and the deadline is still there for the pass after the call"
+        );
+
+        // The hold itself: a guard the tool takes for one call, spent by `Drop` however it returns.
+        let board = TodoBoard::new(vec![]);
+        assert!(!board.write_in_flight(), "an idle board is readable");
+        let guard = board.hold_write();
+        assert!(board.write_in_flight(), "a call holds it");
+        drop(guard);
+        assert!(
+            !board.write_in_flight(),
+            "and the call's end lets the check back"
+        );
     }
 
     /// A row waiting on a package that sits between turns on its own job stays quiet: the package
@@ -1375,6 +1467,61 @@ mod tests {
         );
     }
 
+    /// The reconnect: a head that has just re-attached holds an EMPTY job list because it has not
+    /// fetched it yet (`seed()` asks; the answer has not landed), and an absence in a list not yet
+    /// fetched is not an ending. A row waiting on one of those handles is read as still waiting - the
+    /// same reading a skipped frame gives, for the same reason (R453).
+    #[test]
+    fn a_head_that_has_not_fetched_its_job_list_yet_is_not_read_as_one_whose_jobs_ended() {
+        let window = Duration::from_millis(50);
+        let t0 = Instant::now();
+        let mut waited = row("the soak", TodoStatus::InProgress);
+        waited.needs = vec![TodoNeed::Job {
+            handle: "j2".into(),
+        }];
+        let rows = vec![waited];
+        let mut working = HashMap::new();
+
+        let reattached = State::of("s-pkg").blind_to_jobs();
+        assert!(
+            reattached.jobs_open.is_empty(),
+            "a fresh connection holds no list"
+        );
+        let (children, jobs, blind) =
+            read_packages(std::slice::from_ref(&reattached), &mut working, t0);
+        assert!(
+            jobs.is_uncertain(),
+            "an absence in a list not yet fetched is not an ending"
+        );
+        let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
+        let said = a_pass(&mut clock, &rows, &children, &jobs, true, t0, t0 + window);
+        assert!(
+            said.is_none(),
+            "the row is named on a wait the reading never saw: {said:?}"
+        );
+
+        // The answer lands: the same EMPTY list, and now the reading is a list. That is the whole
+        // difference between "no jobs" and "has not looked", and it is in the signature - so the
+        // check re-arms when the list arrives instead of staying parked on the blind reading.
+        let looked = State::of("s-pkg");
+        assert!(looked.jobs_seen, "a hand-stated reading is a whole one");
+        let (children, jobs, whole) =
+            read_packages(std::slice::from_ref(&looked), &mut working, t0);
+        assert!(
+            !jobs.is_uncertain(),
+            "an empty list that was fetched is a fact"
+        );
+        assert_ne!(
+            blind, whole,
+            "the list's arrival is a change in the reading"
+        );
+        let said = a_pass(&mut clock, &rows, &children, &jobs, true, t0, t0 + window);
+        assert!(
+            matches!(&said, Some(Some(text)) if text.contains("the soak")),
+            "the wait has ended for good now, so the row is work again: {said:?}"
+        );
+    }
+
     /// Seen live with no protocol skew: a package between turns reported `jobs_open: []` while its
     /// `waiting_on` named a job and a child and its activity was busy. The daemon's own answer is
     /// the last word - a package the worker is sitting on has not finished.
@@ -1484,6 +1631,19 @@ mod tests {
         .unwrap()
     }
 
+    /// The answer to `ListJobs` with nothing running: the head has LOOKED, so an absence in its list
+    /// is a fact and not a question still open. A head that never fetched it reads every job wait as
+    /// still waiting - which is right (R453) and is not what this test is about.
+    fn a_jobs_frame(session: &str) -> String {
+        serde_json::to_string(&letibot_sessionlog::protocol::ServerFrame::Jobs {
+            session_id: session.into(),
+            jobs: vec![],
+            monitors: vec![],
+            seq: 0,
+        })
+        .unwrap()
+    }
+
     /// R407: after a deploy a child daemon is from the older build until it restarts, and the
     /// seat's board drew that as a fault - *cannot say whether it is stuck ... skipped frames it
     /// could not read* - though every frame an older daemon sends, this bridge reads. The skew is a
@@ -1497,21 +1657,25 @@ mod tests {
             "r407-older",
             "s-pkg",
             n - 2,
-            vec![an_event(
-                "s-pkg",
-                1,
-                letibot_sessionlog::testing::turn_started("t1"),
-            )],
+            vec![
+                an_event("s-pkg", 1, letibot_sessionlog::testing::turn_started("t1")),
+                a_jobs_frame("s-pkg"),
+            ],
         );
         let end = Instant::now() + Duration::from_secs(10);
-        while h.snapshot().turn != Turn::Running {
+        // BOTH frames: the turn, and the answer to `ListJobs`. The reading is not whole until the list
+        // lands, and this test is about a whole reading on an older build (R453) - a head still
+        // waiting on its list reads every job as possibly running, which would make the assertions
+        // below true for the wrong reason.
+        let mut state = h.snapshot();
+        while state.turn != Turn::Running || !state.jobs_seen {
             assert!(
                 Instant::now() < end,
-                "the turn never started under this head"
+                "the turn never started, or the job list never landed, under this head: {state:?}"
             );
             std::thread::sleep(Duration::from_millis(20));
+            state = h.snapshot();
         }
-        let state = h.snapshot();
         assert_eq!(state.daemon_protocol, Some(n - 2), "said by its Hello");
         assert_eq!(
             state.unreadable, 0,

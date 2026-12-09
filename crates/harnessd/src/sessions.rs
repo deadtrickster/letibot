@@ -3896,6 +3896,11 @@ impl<'a> Sessions<'a> {
         let due: Vec<String> = self
             .nags
             .iter_mut()
+            // R453: a session whose `todo_write` is mid-flight is not asked about. Its rows are
+            // written and the wait the same call attaches has not landed yet (an `ask`'s edge goes in
+            // after the room takes the question), and a check that fires inside that gap names the row
+            // a moment before the wait registers. The deadline is NOT spent: the next pass sees it.
+            .filter(|(id, _)| !self.open.get(*id).is_some_and(|h| h.todo_write_in_flight()))
             .filter_map(|(id, clock)| clock.due_now(now).then(|| id.clone()))
             .collect();
         for session_id in due {

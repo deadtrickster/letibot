@@ -1906,6 +1906,14 @@ impl Harness {
         self.todos.version()
     }
 
+    /// Whether a `todo_write` of this session's board is mid-flight: its rows have landed and the wait
+    /// the same call attaches has not (`wait_on` for an `ask` goes in after the room takes the
+    /// question). The idle plan-check skips such a session rather than naming the row a moment before
+    /// the wait registers (R453).
+    pub fn todo_write_in_flight(&self) -> bool {
+        self.todos.write_in_flight()
+    }
+
     /// This session's watcher set: what queues a background job's or a subagent's settlement for THIS
     /// session, whichever transcript it is speaking by then. A turn arms it through its own sink; this
     /// is for a caller that invokes a tool outside a turn and still wants it watched.

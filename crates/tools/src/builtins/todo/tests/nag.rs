@@ -2,6 +2,8 @@
 
 use super::*;
 
+use std::time::Instant;
+
 /// The trigger is pending work and nothing else: a message that fires at every turn's end teaches
 /// the model to clear its todos to make it stop, which is worse than no check at all.
 #[test]
@@ -550,6 +552,170 @@ fn a_chain_that_bottoms_out_in_a_working_child_says_nothing_can_start_nothing() 
     let askable = the_plan_as_checked(&board, &stuck, &jobs);
     let said = unfinished_plan(&askable, &board, &stuck, &jobs).expect("a plan to fix, said");
     assert!(said.contains("s-pkg"), "{said}");
+}
+
+/// R453, the reported failure. A board whose every open row waits on something that cannot be moved
+/// here read as "NOTHING can start … a plan where nothing can start is a plan to fix" the moment one
+/// of those waits passed its two-hour silence: a lapsed `external` wait stopped counting as a wait, so
+/// a mixed board (one row on a person, one outside) fell past the parked path into the sentence that
+/// tells the model to fix a plan that has nothing wrong with it.
+#[test]
+fn an_all_waiting_board_is_never_called_a_plan_to_fix() {
+    const WAITED: u64 = 1_700_000_000_000;
+    let waited_on = TodoItem {
+        needs: vec![TodoNeed::External {
+            what: "the etcd release".into(),
+            since_ms: Some(WAITED),
+        }],
+        ..item("ship the release", TodoStatus::InProgress)
+    };
+    let on_a_person = TodoItem {
+        needs: vec![TodoNeed::Operator {
+            question: "which box first?".into(),
+            options: vec![],
+        }],
+        ..item("pick the box", TodoStatus::Pending)
+    };
+    let board = vec![waited_on, on_a_person];
+    let none = ChildSessions::none();
+
+    // Three hours on: past the first quiet window, which is the exact moment the old code stopped
+    // counting the wait as a wait.
+    let jobs = RunningJobs::none().at(WAITED + 3 * 60 * 60 * 1000);
+    let text = nag_with(&board, &none, &jobs).expect("the lapsed wait is asked about");
+    assert!(
+        !text.contains("is a plan to fix"),
+        "a plan of nothing but waits is not called a plan to fix: {text}"
+    );
+    assert!(
+        !text.contains("NOTHING can start"),
+        "and not the sentence that says so: {text}"
+    );
+    assert!(
+        text.contains("ship the release"),
+        "the row is named: {text}"
+    );
+    assert!(
+        text.contains("the etcd release"),
+        "and what it waits on: {text}"
+    );
+    assert!(
+        text.contains("over 2 hours"),
+        "the window it crossed, so the words do not change every pass: {text}"
+    );
+
+    // Nothing crossed yet: the same board is simply silent, and no wake is owed to it.
+    let quiet = RunningJobs::none().at(WAITED + 60 * 1000);
+    assert_eq!(
+        nag_with(&board, &none, &quiet),
+        None,
+        "a board waiting inside its window has nothing to say"
+    );
+}
+
+/// R453, the cadence: an `external` wait is asked about ONCE at two hours and then once per doubling
+/// window (2 h, 6 h, 14 h), not every pass. The clock is armed for the re-ask instant; the ladder is
+/// not in it, because a notice whose text carries an age reads as news every minute and re-arms the
+/// ladder at its shortest step forever.
+#[test]
+fn an_external_wait_past_its_window_wakes_once_and_then_at_the_doubled_instant() {
+    const WAITED: u64 = 1_700_000_000_000;
+    let board = vec![TodoItem {
+        needs: vec![TodoNeed::External {
+            what: "upstream CI".into(),
+            since_ms: Some(WAITED),
+        }],
+        ..item("land the patch", TodoStatus::InProgress)
+    }];
+    let none = ChildSessions::none();
+    // Just past the first window: it has been asked about once.
+    let just_after = RunningJobs::none().at(WAITED + 2 * 60 * 60 * 1000 + 1);
+    let now = Instant::now();
+
+    let mut clock = TodoNagClock::with_window(Duration::from_secs(60));
+    clock.rearm(&board, now, &none, &just_after);
+    let due = clock.due_at().expect("armed for the next window");
+    let ahead = due.saturating_duration_since(now);
+    assert!(
+        ahead > Duration::from_secs(4 * 60 * 60 - 120)
+            && ahead < Duration::from_secs(4 * 60 * 60 + 120),
+        "the next re-ask is the end of the DOUBLED window, four hours off, not the 60-second ladder: \
+         {ahead:?}"
+    );
+
+    // The passes in between say nothing, and do not spend the deadline.
+    assert!(
+        !clock.due_now(now + Duration::from_secs(60)),
+        "a minute of passes is silent"
+    );
+    assert!(
+        !clock.due_now(now + Duration::from_secs(60 * 60)),
+        "an hour of passes is silent"
+    );
+    assert!(
+        !clock.due_now(now + Duration::from_secs(3 * 60 * 60)),
+        "three hours of passes are silent"
+    );
+    // The instant arrives, once.
+    assert!(
+        clock.due_now(now + Duration::from_secs(4 * 60 * 60) + Duration::from_secs(5)),
+        "the doubled window's end wakes it"
+    );
+}
+
+/// R453 as the two reported sessions were ACTUALLY in, measured in the store: waits written as prose
+/// `needs` entries that name no row - a job handle (`job j11962`) and an outside process (`external
+/// rsync lab2x1 -> ~/models/...`) - left a board with nothing ready, and the check called that a plan
+/// to fix four times in twenty-five minutes (`s-1796756390882861994`, 21:12:27, 21:20:52, 21:28:53,
+/// 21:33:22). Such a wait is a wait: nothing here can see it end.
+#[test]
+fn a_wait_naming_no_row_is_a_wait_and_not_a_plan_to_fix() {
+    let on_a_job = TodoItem {
+        needs: vec![TodoNeed::Row {
+            content: "job j11962".into(),
+        }],
+        ..item(
+            "Redo the lab2x1 reference at gen 16384",
+            TodoStatus::Pending,
+        )
+    };
+    let on_a_copy = TodoItem {
+        needs: vec![TodoNeed::Row {
+            content: "external rsync lab2x1 -> ~/models/darwin-q4kxl".into(),
+        }],
+        ..item(
+            "Compute --n-cpu-moe once the model lands",
+            TodoStatus::Pending,
+        )
+    };
+    let board = vec![on_a_job, on_a_copy];
+    let text = nag_for(&board).expect("the waits that name nothing are asked about");
+    assert!(!text.contains("is a plan to fix"), "{text}");
+    assert!(!text.contains("NOTHING can start"), "{text}");
+    assert!(text.contains("job j11962"), "the wait is named: {text}");
+    assert!(
+        text.contains("no such row on this board"),
+        "and said as what it is: {text}"
+    );
+    assert!(
+        text.contains("wait_on"),
+        "with the act that ends it: {text}"
+    );
+
+    // And paced: once a window, not once a pass. The old clock fell back on the 60-second ladder
+    // because the plan was not recognised as all-waits at all.
+    let now = Instant::now();
+    let mut clock = TodoNagClock::with_window(Duration::from_secs(60));
+    clock.rearm(&board, now, &ChildSessions::none(), &RunningJobs::none());
+    assert_eq!(
+        clock.due_at(),
+        Some(now + Duration::from_secs(2 * 60 * 60)),
+        "a wait with no stamp is re-asked once a window, not on the ladder"
+    );
+    assert!(
+        !clock.due_now(now + Duration::from_secs(90)),
+        "the passes in between are silent"
+    );
 }
 
 /// The first bullet of a check: the row it names first, with whose it is.

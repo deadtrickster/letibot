@@ -10,7 +10,7 @@ use super::{
     waits_on_a_child_with_room_to_breathe, waits_on_a_running_job, waits_on_an_undigested_ending,
     waits_on_another_board, waits_on_something_external, waits_on_the_room,
     when_a_queue_reviewer_goes_quiet, when_a_waited_process_is_read_again,
-    when_a_young_child_grows_up, when_an_ending_is_digested, when_an_external_wait_lapses,
+    when_a_young_child_grows_up, when_an_ending_is_digested, when_an_external_wait_is_reasked,
 };
 
 /// How long a session sits IDLE before the unfinished-plan check is sent. The operator's scheduling
@@ -466,6 +466,29 @@ impl TodoNagClock {
             self.arm_census(now);
             return;
         }
+        // EVERY ROW WAITS ON SOMETHING THAT CANNOT BE MOVED HERE (R453). The clock is then the
+        // re-ask schedule and not the ladder: an `external` wait is asked about once at each doubling
+        // instant, a waited-on process is read again on its poll, and a plan with nothing of either
+        // kind is left alone until a wait resolves or one of the quiet states below turns. The
+        // ladder cannot pace this plan: its identity is a sentence, and a sentence that carries a
+        // waited-on child's age says something new every minute, so `should_arm` reads the same
+        // stalled plan as news forever - which is the metronome this replaces.
+        if super::plan_is_all_waits(todos, children, jobs) {
+            self.armed_for = None;
+            self.due = when_an_external_wait_is_reasked(todos, jobs)
+                .into_iter()
+                .chain(super::when_a_wait_naming_nothing_is_reasked(
+                    todos, todos, children, jobs,
+                ))
+                .chain(when_a_young_child_grows_up(todos, children))
+                .chain(when_an_ending_is_digested(todos, jobs))
+                .chain(when_a_queue_reviewer_goes_quiet(todos, children))
+                .chain(when_a_waited_process_is_read_again(todos, jobs))
+                .min()
+                .map(|left| now + left);
+            self.arm_census(now);
+            return;
+        }
         if self.should_arm(&askable, text.as_deref()) {
             let fresh = now + floor;
             self.due = match (self.due, &self.armed_for) {
@@ -489,7 +512,7 @@ impl TodoNagClock {
             // notice outstanding, so the anchor is there. An external wait lapsing sooner changes
             // the plan, so it is due then.
             let ladder = self.nagged_at.map(|at| at + self.interval().max(floor));
-            let lapse = when_an_external_wait_lapses(todos, jobs)
+            let lapse = when_an_external_wait_is_reasked(todos, jobs)
                 .into_iter()
                 .chain(when_a_waited_process_is_read_again(todos, jobs))
                 .min()
@@ -503,7 +526,7 @@ impl TodoNagClock {
                 .into_iter()
                 .chain(when_an_ending_is_digested(todos, jobs))
                 .chain(when_a_queue_reviewer_goes_quiet(todos, children))
-                .chain(when_an_external_wait_lapses(todos, jobs))
+                .chain(when_an_external_wait_is_reasked(todos, jobs))
                 .chain(when_a_waited_process_is_read_again(todos, jobs))
                 .min()
                 .map(|left| now + left)

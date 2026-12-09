@@ -1370,3 +1370,87 @@ fn status_shows_the_model_right_after_leticode_model() {
     state.fold(ServerFrame::Settings { rows: vec![] });
     assert_eq!(state.model, "deepseek/deepseek-flash");
 }
+
+/// A quiet reading is what a `wait` answers with - but only when it is a reading, and only when
+/// the wait's own business is done (R453). Stated as readings, not raced through a daemon: what
+/// makes these refusals is the SHAPE of the reading, not the moment it was taken.
+#[test]
+fn a_quiet_reading_that_never_read_its_job_list_does_not_end_a_wait() {
+    let whole = State::of("s-wait");
+    assert!(whole.activity.is_quiet() && whole.jobs_seen);
+    assert!(
+        whole.quiet_ends_a_wait(false, 0),
+        "a whole quiet reading ends an unarmed wait - the parked job's case, where the daemon's
+         quiet is the answer whatever is open"
+    );
+
+    // The same reading, on a connection that has not fetched its job list: an empty list because
+    // it has not looked. R453 refuses this to a board's row, and a `wait` telling an orchestrator
+    // "the turn ended, nothing is owed" on it is the same lie told to a different caller.
+    let blind = State::of("s-wait").blind_to_jobs();
+    assert!(
+        !blind.quiet_ends_a_wait(false, 0),
+        "an absence in a list this head never fetched is not a session with nothing owed"
+    );
+    assert!(
+        !blind.quiet_ends_a_wait(true, 0),
+        "nor is it the end of an armed wait's business"
+    );
+
+    // An OLDER daemon may never answer a `ListJobs` at all. Holding its reading to a list it
+    // cannot be asked for would sit every wait out to its deadline, so the skew is the exception.
+    let older = State {
+        daemon_protocol: Some(1),
+        ..State::of("s-wait").blind_to_jobs()
+    };
+    assert!(
+        older.quiet_ends_a_wait(false, 0),
+        "a daemon from before the ask is whole without a list it cannot send"
+    );
+}
+
+/// What an ARMED wait is owed: the turn the settlement WAKES, not the moment the thing it was
+/// armed on goes away. The fold may state the quiet first - a loaded box delivers the frames in
+/// one batch, a seed replaces the whole reading at once - and answering there hands back the turn
+/// that STARTED the job, which is the one answer this wait exists to withhold.
+#[test]
+fn an_armed_wait_ends_on_a_turn_boundary_and_not_on_the_job_clearing() {
+    let mut reading = State::of("s-wait");
+    // The brief's turn ran, said its answer, ended; the job it started is still running.
+    reading.events.push(Entry::of("turn", "started"));
+    reading.events.push(Entry::of("turn", "ended"));
+    // The wait parks here, armed on the job.
+    let parked_at = reading.events.tail();
+
+    // The settlement lands and the activity goes quiet. The turn it wakes has not started.
+    reading.events.push(Entry::of("job", "ended"));
+    assert!(
+        !reading.quiet_ends_a_wait(true, parked_at),
+        "the quiet between a job ending and the turn its settlement wakes is not an ending: the
+         message this reading would answer with is the turn that started the job"
+    );
+
+    // That turn runs, answers, ends. THIS is the boundary the wait was waiting for.
+    reading.events.push(Entry::of("turn", "started"));
+    reading.events.push(Entry::of("turn", "ended"));
+    assert!(
+        reading.quiet_ends_a_wait(true, parked_at),
+        "a turn boundary that landed after the wait parked is the ending it is for"
+    );
+
+    // An unarmed wait is the session already being between turns when the caller got here: it is
+    // owed no boundary, and the grace is what answers it.
+    assert!(reading.quiet_ends_a_wait(false, parked_at));
+
+    // A boundary from BEFORE the wait parked is not one it has still to hand back: this wait
+    // arrives after that turn ended, and a job clearing afterwards owes it a turn of its own.
+    let mut late = State::of("s-wait");
+    late.events.push(Entry::of("turn", "started"));
+    late.events.push(Entry::of("turn", "ended"));
+    let parked_now = late.events.tail();
+    late.events.push(Entry::of("job", "ended"));
+    assert!(
+        !late.quiet_ends_a_wait(true, parked_now),
+        "a turn that ended before this wait parked is not the one it is waiting for"
+    );
+}

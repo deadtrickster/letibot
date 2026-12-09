@@ -291,42 +291,124 @@ impl Drop for World {
     }
 }
 
-/// Poll `status` until the session says what the turn it just took said, or the patience runs out.
+/// What the head's ring says happened, in the order the daemon marked it.
+///
+/// The status snapshot is a MOMENT, and this test's premise is an ORDER. On a loaded box the fold
+/// delivers the settlement's turn, its answer and the quiet in one batch, so the idle between the
+/// started turn and the settlement is never visible to a poll - which is how this test failed three
+/// times at three different lines while every assertion in it was about the same ordering. The ring
+/// is the record of the same facts, and it does not care who was watching at the instant.
+fn ring(bridge: &Bridge, session: &str) -> Vec<Value> {
+    match bridge.events(session, Some(0), Some(256)) {
+        Ok(ev) => ev["entries"].as_array().cloned().unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The cursor of the `turn ended` that closed the turn saying `marker`, and `None` until that turn
+/// has ended. After the `message` carrying the marker, never before it: a turn's answer is said
+/// inside the turn it ends.
+fn turn_end_after_saying(entries: &[Value], marker: &str) -> Option<u64> {
+    let mut said = false;
+    for e in entries {
+        let kind = e["kind"].as_str().unwrap_or_default();
+        if kind == "message" && e["text"].as_str().unwrap_or_default().contains(marker) {
+            said = true;
+        } else if said && kind == "turn" && e["state"] == "ended" {
+            return e["cursor"].as_u64();
+        }
+    }
+    None
+}
+
+/// The turn that said `marker` has ENDED.
+fn turn_ended_saying(entries: &[Value], marker: &str) -> bool {
+    turn_end_after_saying(entries, marker).is_some()
+}
+
+/// The cursor of `handle`'s own ending in the ring, and `None` while it is still running.
+fn job_ended_at(entries: &[Value], handle: &str) -> Option<u64> {
+    entries
+        .iter()
+        .filter(|e| e["kind"] == "job" && e["state"] == "ended" && e["name"] == handle)
+        .filter_map(|e| e["cursor"].as_u64())
+        .next_back()
+}
+
+/// The handle of the job still RUNNING when the turn saying `marker` ended: one that started before
+/// that turn's end and had not ended by then. Ordering again, and not a window - a head that catches
+/// up in one batch shows both rows, and only their order is the fact.
+fn job_open_at_turn_end(entries: &[Value], marker: &str) -> Option<String> {
+    let end = turn_end_after_saying(entries, marker)?;
+    let mut open: Option<String> = None;
+    for e in entries {
+        if e["kind"] != "job" {
+            continue;
+        }
+        let name = e["name"].as_str().unwrap_or_default().to_string();
+        let at = e["cursor"].as_u64().unwrap_or(0);
+        match e["state"].as_str().unwrap_or_default() {
+            "started" if at < end => open = Some(name),
+            // An ending before the turn's own end is a job that was already gone by then.
+            "ended" if at < end && open.as_deref() == Some(name.as_str()) => open = None,
+            _ => {}
+        }
+    }
+    open
+}
+
+/// Wait until the turn that said `marker` has ENDED: by the ring, which is the durable record, or
+/// by the status snapshot happening to sit on it. Both say the same thing; the ring says it whether
+/// or not a poll was looking, and the snapshot cannot say it if the fold delivered the next turn's
+/// frames in the same batch.
 fn settled_with(bridge: &Bridge, session: &str, marker: &str) -> Value {
     let deadline = Instant::now() + PATIENCE;
     loop {
         let status = bridge
             .status(session)
             .unwrap_or_else(|e| panic!("status failed while waiting for {marker}: {e}"));
-        if status["state"] == "idle"
-            && status["last_message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains(marker)
+        if turn_ended_saying(&ring(bridge, session), marker)
+            || (status["state"] == "idle"
+                && status["last_message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(marker))
         {
             return status;
         }
-        assert!(
-            Instant::now() < deadline,
-            "waited {PATIENCE:?} for `{marker}`; the session says {status}"
-        );
+        if Instant::now() >= deadline {
+            panic!(
+                "waited {PATIENCE:?} for `{marker}` and the end of the turn that said it; the \
+                 session says {status}; the head's ring holds {:#?}",
+                ring(bridge, session)
+            );
+        }
         std::thread::sleep(Duration::from_millis(25));
     }
 }
 
-/// Poll `status` until it lists an open job. The head asks for the job list when a turn ends, so
-/// `jobs_open` can trail the idle that `settled_with` saw by a poll.
-fn with_a_job_open(bridge: &Bridge, session: &str, mut status: Value, what: &str) -> Value {
+/// The job the turn saying `marker` ended on was still RUNNING, read from the ring: a handle whose
+/// `job started` comes before that turn's end and whose `job ended` does not. This is the fact the
+/// old poll was trying to catch (`jobs_open` non-empty while the snapshot happened to be idle), and
+/// an ordering cannot be missed the way a window can. The job list itself is not re-read: what arms
+/// the `wait` is the DAEMON's activity, and the ring is the same daemon's record.
+///
+/// Answers the handle, so the caller can ask the ring afterwards whether that same job ended.
+fn with_a_job_open(bridge: &Bridge, session: &str, marker: &str, what: &str) -> String {
     let deadline = Instant::now() + PATIENCE;
-    while !status["jobs_open"]
-        .as_array()
-        .is_some_and(|j| !j.is_empty())
-    {
-        assert!(Instant::now() < deadline, "{what}: {status}");
+    loop {
+        let entries = ring(bridge, session);
+        if let Some(handle) = job_open_at_turn_end(&entries, marker) {
+            return handle;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "{what}: no job was running when the turn saying `{marker}` ended; the head's ring \
+                 holds {entries:#?}"
+            );
+        }
         std::thread::sleep(Duration::from_millis(25));
-        status = bridge.status(session).expect("status");
     }
-    status
 }
 
 #[test]
@@ -358,12 +440,13 @@ fn a_wait_holds_on_a_running_job_and_not_on_the_one_the_model_parked() {
         .expect("a session id")
         .to_string();
     // The brief's turn started the job and ended: that answer, and no more, is what a `wait` must
-    // not be satisfied with.
-    let idle = settled_with(&bridge, &session, STARTED_ANSWER);
-    with_a_job_open(
+    // not be satisfied with. Both facts are read from the head's ring, so a fold that delivers the
+    // settlement in the same batch as the started turn's answer cannot hide either of them.
+    settled_with(&bridge, &session, STARTED_ANSWER);
+    let started_job = with_a_job_open(
         &bridge,
         &session,
-        idle,
+        STARTED_ANSWER,
         "the job the brief started is still running",
     );
 
@@ -377,20 +460,44 @@ fn a_wait_holds_on_a_running_job_and_not_on_the_one_the_model_parked() {
         "the wait returned the turn the settlement woke, not the one that started the job \
          (after {took:?}): {said}"
     );
+    // That it HELD is an order in the ring and not a stopwatch: `{started_job}` ended, and the turn
+    // its settlement woke ended after it. A clock here measures the machine - on a box at load 35 the
+    // 2500 ms floor this replaced failed at 1.64 s while the wait had done exactly what it promises,
+    // because the ring readings above had already spent three of the job's five seconds before the
+    // wait was even called (R453, measured on the landing runs).
+    let (ended, woken) = {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let entries = ring(&bridge, &session);
+            if let (Some(ended), Some(woken)) = (
+                job_ended_at(&entries, &started_job),
+                turn_end_after_saying(&entries, WOKEN_ANSWER),
+            ) {
+                break (ended, woken);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the ring never carried the ending of `{started_job}` and the woken turn's end: \
+                 {entries:#?}"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
     assert!(
-        took >= Duration::from_millis(2500),
-        "it held on the running job rather than answering at once (took {took:?})"
+        woken > ended,
+        "the wait answered before the turn its job's settlement woke had ended: `{started_job}` \
+         ended at {ended}, the woken turn ended at {woken} (after {took:?})"
     );
 
     // the second half: a parked job does not hold it
     bridge
         .send(&session, PARK_BRIEF)
         .expect("a second line into the session");
-    let parked = settled_with(&bridge, &session, PARKED_ANSWER);
+    settled_with(&bridge, &session, PARKED_ANSWER);
     with_a_job_open(
         &bridge,
         &session,
-        parked,
+        PARKED_ANSWER,
         "the parked job is still running, so what follows is about the declaration",
     );
     let began = Instant::now();

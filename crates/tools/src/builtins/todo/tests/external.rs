@@ -23,7 +23,8 @@ fn waiting(what: &str, since_ms: Option<u64>) -> TodoItem {
 }
 
 /// Inside the window the row is silent and the clock is armed for its end; past it the row is
-/// asked about with the three acts that end the question, and then again on the ladder.
+/// asked about with the three acts that end the question, and then once per DOUBLING window - 2 h,
+/// 6 h, 14 h - rather than on the check's ladder (R453).
 #[test]
 fn an_external_wait_is_quiet_for_its_window_and_asked_about_after_it() {
     let board = vec![waiting("R156's review at arangodb", Some(T0))];
@@ -37,7 +38,7 @@ fn an_external_wait_is_quiet_for_its_window_and_asked_about_after_it() {
         "rooted inside the window"
     );
     assert_eq!(
-        when_an_external_wait_lapses(&board, &inside),
+        when_an_external_wait_is_reasked(&board, &inside),
         Some(Duration::from_millis(hours(1)) + Duration::from_secs(1)),
     );
 
@@ -55,25 +56,40 @@ fn an_external_wait_is_quiet_for_its_window_and_asked_about_after_it() {
     let askable = the_plan_as_checked(&board, &none, &after);
     let text = unfinished_plan(&askable, &board, &none, &after).expect("asked about again");
     assert!(text.contains(ROW), "{text}");
-    assert!(text.contains("waited on for over 2 hours"), "{text}");
+    assert!(text.contains("outside letibot and over 2 hours"), "{text}");
     assert!(text.contains("\"detach\": true"), "{text}");
-    assert_eq!(when_an_external_wait_lapses(&board, &after), None);
+    // Past the first window the wait is a wait still: what crossed is the silence about it. So the
+    // clock is armed for the END of the doubled window, and the plan says the wait rather than
+    // "nothing can start" (R453).
+    assert_eq!(
+        when_an_external_wait_is_reasked(&board, &after),
+        Some(Duration::from_millis(hours(4) - 1) + Duration::from_secs(1)),
+        "the next re-ask is the end of the doubled window (6 h from the wait), not a ladder step"
+    );
 
-    // Delivered once, then asked again on the ladder rather than going quiet.
+    // Delivered once, then left alone until the next window ends: the ladder is not re-armed for a
+    // plan of nothing but waits, because its identity is a sentence and a sentence that carries an age
+    // says something new every minute - which is the metronome R453 is about.
     let t1 = t0 + Duration::from_millis(hours(1)) + Duration::from_secs(1);
     assert!(clock.due_now(t1));
     clock.rearm(&board, t1, &none, &after);
+    let window_end = t1 + Duration::from_millis(hours(4) - 1) + Duration::from_secs(1);
     assert_eq!(
         clock.due_at(),
-        Some(t1 + Duration::from_secs(60)),
-        "a new plan"
+        Some(window_end),
+        "the re-ask instant, not the 60-second ladder a repeated notice is armed with"
     );
     clock.said(Some(text), t1 + Duration::from_secs(60));
-    clock.rearm(&board, t1 + Duration::from_secs(61), &none, &after);
+    // The wall clock moves with the wake, as it does in a real pass (`now_ms` and `Instant::now()`
+    // are read together). What is being pinned is that the deadline lands on the SCHEDULE's instant
+    // and not a ladder step from whatever wake happened to arrive.
+    let later = RunningJobs::none().at(T0 + hours(2) + 61_001);
+    clock.rearm(&board, t1 + Duration::from_secs(61), &none, &later);
     assert_eq!(
         clock.due_at(),
-        Some(t1 + Duration::from_secs(60) + Duration::from_secs(120)),
-        "the next ladder step, doubled"
+        Some(window_end),
+        "an instant, not an interval since the last wake: the same window's end, and the one after \
+         it is twice as long again"
     );
 }
 

@@ -388,6 +388,26 @@ impl Ring {
             dropped,
         }
     }
+
+    /// The cursor at the tail: a caller that reads this now sees as news everything pushed
+    /// after it. `push`'s own counter, so it never goes backwards and a ring that has wrapped
+    /// still counts.
+    pub fn tail(&self) -> u64 {
+        self.next
+    }
+
+    /// Whether a turn ENDED after `since` - the ending an armed `wait` is waiting for, and not a
+    /// turn that merely STARTED: a start's answer has not been said yet, and releasing on one is
+    /// how a wait came back carrying the turn that started the job. An interrupted turn is an
+    /// ending too - it sets the session idle, and the wait answers with what it last said.
+    ///
+    /// The ring is bounded ([`RING`]), so this is a bounded scan; it is asked on a wait's release
+    /// path, not per frame.
+    pub fn turn_ended_since(&self, since: u64) -> bool {
+        self.entries.iter().any(|e| {
+            e.cursor > since && e.kind == "turn" && matches!(e.state, "ended" | "interrupted")
+        })
+    }
 }
 
 /// The `/models` line, spelled once: the send that waits and the one that does not must reach the
@@ -552,6 +572,12 @@ pub struct State {
     jobs_in_flight: bool,
     jobs_again: bool,
     jobs_wanted: bool,
+    /// Whether a `Jobs` frame has landed on THIS connection. A head that has just attached holds an
+    /// empty list because it has not asked yet, not because the session has no job - and a row waiting
+    /// on a handle read against that empty list reads as ready (R453). Reset with the connection, set
+    /// by the frame that answers `ListJobs`. Read by the seat's plan check, which must not read an
+    /// absence in a list that was never fetched as an ending.
+    pub(crate) jobs_seen: bool,
     /// What the DAEMON says this session is waiting on - `PROTOCOL_VERSION` 52. It
     /// replaced four guesses this head made from outside, each a model of the daemon's
     /// state built from events that do not carry it. Folded from `ActivityChanged`.
@@ -631,8 +657,55 @@ impl State {
     pub fn of(session: impl Into<String>) -> State {
         State {
             session: session.into(),
+            // A hand-stated reading is a WHOLE one: it says what it knows, and an absence in it is a
+            // fact rather than a list not yet fetched. A caller that means "this head has not read the
+            // job list yet" says so with [`Self::blind_to_jobs`].
+            jobs_seen: true,
             ..State::default()
         }
+    }
+
+    /// This head has not read the session's job list yet - the state of a connection that has just
+    /// attached, before the answer to `ListJobs` lands. An absence in `jobs_open` is then not an
+    /// ending, and the plan check reads a row waiting on a job as still waiting (R453).
+    pub fn blind_to_jobs(mut self) -> State {
+        self.jobs_seen = false;
+        self
+    }
+
+    /// Whether a quiet reading of this head ends a `wait` - the whole decision, stated on the
+    /// reading so it is answerable without a daemon, a job or a scheduler.
+    ///
+    /// `armed` is the wait's own fact: it saw a turn, a call, a job or a child when it parked.
+    /// `since` is the ring's tail at that moment.
+    ///
+    /// A quiet reading is not always an ending, and these are the two ways it is not:
+    ///
+    /// * **a list this head never read.** A handle the reading does not hold may well be running.
+    ///   R435 refused to deliver a package to a head that could not see its jobs, because the
+    ///   package would say nothing happened; R453 refuses the same reading to a board's row. A
+    ///   `wait` that answers *"the turn ended, nothing is owed"* on a job list it never fetched is
+    ///   that same lie told to an orchestrator, so the flag is asked here and not only by the seat.
+    /// * **not yet the end of an ARMED wait's business.** A job's or a child's settlement clears
+    ///   the activity, and the turn it WAKES is the answer this wait exists to bring back - the
+    ///   wait's own arming comment says so. The fold can state that quiet before the woken turn's
+    ///   message and end land (a loaded box delivers the frames in one batch, a seed replaces the
+    ///   whole reading at once), and answering there hands back the turn that STARTED the job.
+    ///   So an armed wait ends when a turn has ENDED since it parked, not when the thing it was
+    ///   armed on goes away, and not when a turn merely starts (see [`Ring::turn_ended_since`]).
+    pub(crate) fn quiet_ends_a_wait(&self, armed: bool, since: u64) -> bool {
+        if !self.activity.is_quiet() {
+            return false;
+        }
+        // A daemon from an OLDER build sends everything this build reads and may never answer a
+        // `ListJobs` at all: its reading is not made blind by a list it cannot be asked for.
+        if !self.jobs_seen && self.older_daemon().is_none() {
+            return false;
+        }
+        if armed && !self.events.turn_ended_since(since) {
+            return false;
+        }
+        true
     }
 
     /// Whether this reading is whole enough to call an absence an ending. Frames this build
@@ -972,6 +1045,9 @@ impl State {
                 );
                 self.jobs_open = open;
                 self.jobs_cgroup = cgroups;
+                // The list is in hand: from here an absence in it is a job that ended, and until here
+                // it is only a question not yet answered (R453).
+                self.jobs_seen = true;
             }
             ServerFrame::Rejected {
                 client_request_id,
@@ -1060,6 +1136,16 @@ impl State {
     /// is what makes a `Switch` or a resync land correctly.
     fn seed(&mut self, snap: &Snapshot) {
         self.seq = self.seq.max(snap.seq);
+        // R453: and ask for the job list. A snapshot does not carry it, so a head that has just
+        // attached (or has just been resynced) holds an EMPTY list because it has not asked - and a row
+        // of a seat's board waiting on a job started before the reconnect would read as a job that
+        // ended. The list is the only fact that closes that gap, so seeding asks for it.
+        //
+        // And the reading is blind until the answer lands. Setting the ask without clearing the
+        // flag would leave a RESYNCED head asserting a list it has just thrown away and not yet
+        // re-fetched - the reconnect this exists for, read the wrong way round.
+        self.jobs_wanted = true;
+        self.jobs_seen = false;
         // What the session is waiting on, as the daemon last said it. Seeded before the turn
         // because it is the finer fact: the snapshot's turn state is round-level, and a head that
         // attached between two rounds would read `idle` from it while a call is still running.
@@ -1906,6 +1992,7 @@ impl Head {
             jobs_in_flight: g.jobs_in_flight,
             jobs_again: g.jobs_again,
             jobs_wanted: g.jobs_wanted,
+            jobs_seen: g.jobs_seen,
             activity: g.activity.clone(),
             turned: g.turned,
             events: g.events.clone(),
@@ -2730,6 +2817,10 @@ impl Head {
                 Waiting::Turn | Waiting::Calls | Waiting::Job(_) | Waiting::Child(_)
             )
         });
+        // Where this wait's own record of the head's progress begins: the ring's tail the moment it
+        // parked. An armed wait asks it whether a turn has ENDED since (R453) - see
+        // [`State::quiet_ends_a_wait`].
+        let began_events = g.events.tail();
         let grace = Instant::now() + START_GRACE;
         loop {
             self.shared.wakes.fetch_add(1, Ordering::Relaxed);
@@ -2767,7 +2858,11 @@ impl Head {
                 troubles = g.troubles;
             }
             let now = Instant::now();
-            if g.activity.is_quiet() {
+            // R453: quiet alone is not enough. [`State::quiet_ends_a_wait`] states what else the
+            // reading must hold - a job list this head actually fetched and, for an armed wait, a
+            // turn boundary that landed after it parked - because those are the two shapes in which
+            // a quiet reading is a head catching up rather than a session finishing.
+            if g.activity.is_quiet() && g.quiet_ends_a_wait(armed, began_events) {
                 if armed {
                     // Quiet is the answer: nothing is running, nothing is owed, nobody was
                     // asked. That is what the orchestrator needs, and it is a fact the daemon

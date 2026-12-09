@@ -3,7 +3,7 @@
 //! nothing removes one. The harness persists the board and watches its version.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -54,6 +54,24 @@ pub struct TodoBoard {
     /// R443: whether a reply of this session has already warned about rows a `todos` call left
     /// out. Same reasoning as [`Self::waits_prose`].
     left_out_said: AtomicBool,
+    /// How many `todo_write` calls are mid-flight on this board. A call is not one write: an `ask`'s
+    /// edge lands AFTER the room has taken the question, so a reader landing between the two writes
+    /// sees a row moved and its wait not yet there - the moment the plan check was naming the row
+    /// from (R453). The check stands down while this is non-zero.
+    in_flight: AtomicUsize,
+}
+
+/// The guard [`TodoBoard::hold_write`] returns: while it is alive the board is mid-write and the plan
+/// check does not fire. Nothing is queued behind it - a check skipped for one call is simply rearmed
+/// by whoever owns the clock, on the next pass.
+pub struct BoardWriteGuard<'a> {
+    board: &'a TodoBoard,
+}
+
+impl Drop for BoardWriteGuard<'_> {
+    fn drop(&mut self) {
+        self.board.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl TodoBoard {
@@ -84,7 +102,24 @@ impl TodoBoard {
             version: AtomicU64::new(0),
             waits_prose: AtomicBool::new(false),
             left_out_said: AtomicBool::new(false),
+            in_flight: AtomicUsize::new(0),
         }
+    }
+
+    /// Hold the board for the length of one `todo_write` call: from the write that moves the rows to
+    /// the last edge the call attaches. [`Self::write_in_flight`] is what the plan check reads, and
+    /// the guard's `Drop` is what lets it back (R453).
+    pub fn hold_write(&self) -> BoardWriteGuard<'_> {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        BoardWriteGuard { board: self }
+    }
+
+    /// Whether a `todo_write` call is mid-flight on this board - its rows are written and a wait it
+    /// attaches has not landed yet. The plan check reads this at the moment it would fire: a row read
+    /// inside that window is a row asked about a moment before the wait it is in progress for
+    /// registers (R453).
+    pub fn write_in_flight(&self) -> bool {
+        self.in_flight.load(Ordering::SeqCst) > 0
     }
 
     /// R443: takes the once-per-session right to say the wait-semantics paragraph. The first call
@@ -1808,8 +1843,64 @@ pub fn waits_on_another_board(row: &TodoItem) -> bool {
 }
 
 /// How long an `external` wait keeps the check quiet on its row, from when it was attached.
-/// Nothing here can see such a wait end, so after this the row is asked about again on the ladder.
+/// Nothing here can see such a wait end, so after this the row is asked about once - and then on
+/// the doubling schedule of [`external_window_end`], not on the check's own ladder (R453).
 pub const EXTERNAL_QUIET: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The re-ask schedule of an `external` wait, from when it was attached to `now_ms`: which window the
+/// wait is in (1-based), when that window ENDS, and the last instant it has already CROSSED - the last
+/// two in the same epoch as `since_ms`.
+///
+/// The first window is [`EXTERNAL_QUIET`] and every window after it is **twice** the one before,
+/// so a wait is asked about at 2 h, then 6 h, then 14 h, then 30 h: once per window, with the gap
+/// doubling (R453). It is a pure function of `since_ms` and `now_ms` on purpose - "I already asked
+/// about this window" is a fact the check would otherwise have to keep, and a board that outlives
+/// the process that read it would ask again from the top.
+///
+/// Past about 64 doublings the ends saturate: a wait that old is older than any machine reading it,
+/// and the answer stops moving rather than wrapping.
+fn external_window_end(since_ms: u64, now_ms: u64) -> (u32, u64, u64) {
+    let q = EXTERNAL_QUIET.as_millis() as u64;
+    let elapsed = now_ms.saturating_sub(since_ms);
+    // The k-th window ends at q·(2^k − 1): 2 h, 6 h, 14 h. Walk forward until one still holds,
+    // remembering the last instant the wait has passed - which is the threshold its line says.
+    let mut k: u32 = 1;
+    let mut end = q;
+    let mut crossed: u64 = 0;
+    while elapsed >= end {
+        crossed = end;
+        let step = q.saturating_mul(1u64.checked_shl(k).unwrap_or(u64::MAX));
+        let next = end.saturating_add(step);
+        if next <= end {
+            return (k, u64::MAX, since_ms.saturating_add(crossed));
+        }
+        end = next;
+        k += 1;
+        if k >= 64 {
+            return (k, u64::MAX, since_ms.saturating_add(crossed));
+        }
+    }
+    (
+        k,
+        since_ms.saturating_add(end),
+        since_ms.saturating_add(crossed),
+    )
+}
+
+/// The threshold an lapsed `external` wait has crossed, as the words its line says: the last re-ask
+/// instant it has passed, so "over 2 h" at 3 h and "over 6 h" at 7 h. Stable across a window - which
+/// is what lets the clock pace the re-ask by what it already said (R453).
+fn external_window_crossed(need: &TodoNeed, now_ms: u64) -> Duration {
+    let TodoNeed::External {
+        since_ms: Some(since),
+        ..
+    } = need
+    else {
+        return EXTERNAL_QUIET;
+    };
+    let (_, _, crossed) = external_window_end(*since, now_ms);
+    Duration::from_millis(crossed.saturating_sub(*since))
+}
 
 /// How much of an `external` wait's quiet window is left at `now_ms`, or `None` when it is over.
 /// A wait with no `since_ms` was written before the window existed and is past it.
@@ -1915,17 +2006,52 @@ pub fn when_a_waited_process_is_read_again(
         .then_some(PID_POLL)
 }
 
-/// When the first `external` quiet window among these rows ends, or `None`. The clock half of
-/// [`waits_on_something_external`]: without it the row would stay quiet until something moved.
-pub fn when_an_external_wait_lapses(rows: &[TodoItem], jobs: &RunningJobs) -> Option<Duration> {
+/// When the next `external` re-ask among these rows falls due, or `None` when no open row waits on
+/// one. The clock half of [`waits_on_something_external`]: without it the row would stay quiet until
+/// something moved.
+///
+/// It answers with the NEXT window's end, not the first one's ([`external_window_end`]), because a
+/// lapsed wait is asked about once and then left alone for twice as long again - the metronome this
+/// replaced came back on the check's own ladder every few minutes (R453).
+pub fn when_an_external_wait_is_reasked(rows: &[TodoItem], jobs: &RunningJobs) -> Option<Duration> {
     let now = jobs.now_ms();
     rows.iter()
         .filter(|row| matches!(row.status, TodoStatus::Pending | TodoStatus::InProgress))
         .flat_map(|row| row.needs.iter())
-        .filter_map(|n| external_quiet_left(n, now))
+        .filter_map(|n| match n {
+            TodoNeed::External {
+                since_ms: Some(since),
+                ..
+            } => Some(*since),
+            _ => None,
+        })
+        .map(|since| {
+            let (_, end, _) = external_window_end(since, now);
+            end.saturating_sub(now)
+        })
         .min()
         // A second past the end, so a wake on a drifting clock does not land inside the window.
-        .map(|left| left + Duration::from_secs(1))
+        .map(|left| Duration::from_millis(left) + Duration::from_secs(1))
+}
+
+/// When a wait that NAMES NO ROW on the board is asked about again: [`EXTERNAL_QUIET`], when any open
+/// row carries one. Such a wait has no stamp to build a doubling schedule on (it names nothing), so it
+/// gets the first window flat - once every two hours instead of once every pass, which is the
+/// metronome R453 is about.
+pub fn when_a_wait_naming_nothing_is_reasked(
+    rows: &[TodoItem],
+    board: &[TodoItem],
+    children: &ChildSessions,
+    jobs: &RunningJobs,
+) -> Option<Duration> {
+    rows.iter()
+        .filter(|row| matches!(row.status, TodoStatus::Pending | TodoStatus::InProgress))
+        .any(|row| {
+            unmet_needs(board, row, children, jobs)
+                .into_iter()
+                .any(|(_, fate)| matches!(fate, NeedFate::NoSuchRow))
+        })
+        .then_some(EXTERNAL_QUIET)
 }
 
 /// The room items a row is the pass's own record of - every item number its room edges name,
@@ -2147,9 +2273,15 @@ pub fn unfinished_plan_naming(
         }
         // The degenerate case, said out loud: an unfinished plan whose ready set is empty is a
         // plan to unblock, and silence would read as nothing to do. Except when everything left
-        // waits on the operator - then nothing is the model's to move and the check stays quiet.
+        // waits on something that cannot be moved here - then nothing is the model's to move, and
+        // the check either says nothing or re-asks the one wait that has no ending to report (R453).
         if all_on_the_operator(&blocked, board, children, jobs) {
-            return None;
+            let waiting = external_reasks_due(&blocked);
+            let nowhere = dangling_reasks_due(&blocked);
+            if waiting.is_empty() && nowhere.is_empty() {
+                return None;
+            }
+            return Some((reask_said(&waiting, &nowhere), Vec::new()));
         }
         return (!blocked.is_empty()).then(|| (nothing_can_start(&blocked), Vec::new()));
     };
@@ -2560,10 +2692,18 @@ fn all_on_the_operator(
                 // A room item the room is working on is a root too: not the plan's to move, and a
                 // plan blocked only on it is not a plan to fix.
                 NeedFate::RoomWorking => true,
-                // And something outside the machine inside its quiet window. Past the window it is
-                // the plan's to resolve: complete the row, refresh the wait or detach it.
-                NeedFate::External => true,
-                NeedFate::ExternalLapsed => false,
+                // And something outside the machine, inside its quiet window or past it: a wait
+                // nobody here can see end is a wait all the same, so a board that waits on nothing
+                // else is not a plan to fix. Past the window it is re-asked, once per doubling
+                // window, by [`external_reasks_due`] - not by the "plan to fix" sentence (R453).
+                NeedFate::External | NeedFate::ExternalLapsed(_) => true,
+                // And a wait that NAMES NOTHING on the board. This is what the two sessions of R453
+                // actually hit: a job handle and an outside process written as a prose `needs` entry
+                // (`waits on "job j11962"`, `waits on "external rsync lab2x1 -> ~/models/..."`), which
+                // the check can neither see end nor resolve. It is not a plan to fix - it is a wait with
+                // no row behind it - and it is re-asked, at most once a window, by
+                // [`dangling_reasks_due`] with the act that ends it.
+                NeedFate::NoSuchRow => true,
                 NeedFate::ChildRunning(child) => has_room_to_breathe(child),
                 NeedFate::NotDone => on.contains(name.trim()),
                 _ => false,
@@ -2579,6 +2719,99 @@ fn all_on_the_operator(
     blocked
         .iter()
         .all(|(row, _)| on.contains(row.content.trim()))
+}
+
+/// The rows of an all-waiting plan whose `external` wait has crossed a re-ask window: each with the
+/// wait's own words and the threshold it crossed. This is the whole reason such a board is spoken
+/// about at all - every other root of [`all_on_the_operator`] ends by itself and reports itself, and
+/// an `external` wait is the one thing that cannot, so it is asked about once per window and then
+/// left for twice as long again (R453).
+fn external_reasks_due<'a>(
+    blocked: &[(&'a TodoItem, Vec<(String, NeedFate)>)],
+) -> Vec<(&'a TodoItem, String, Duration)> {
+    blocked
+        .iter()
+        .filter_map(|(row, unmet)| {
+            // The widest crossing on the row, with the words that name it: a row waiting on two
+            // outside things is asked about the one that has stood longest.
+            let hit = unmet
+                .iter()
+                .filter_map(|(name, fate)| match fate {
+                    NeedFate::ExternalLapsed(crossed) => Some((name, *crossed)),
+                    _ => None,
+                })
+                .max_by(|(_, a), (_, b)| a.cmp(b));
+            hit.map(|(name, crossed)| (*row, name.clone(), crossed))
+        })
+        .collect()
+}
+
+/// The rows of an all-waiting plan whose wait names NOTHING on the board - [`NeedFate::NoSuchRow`].
+/// This is the shape the two sessions of R453 were actually in: a job handle or an outside process
+/// written as a prose `needs` entry (`waits on "job j11962"`, `waits on "external rsync lab2x1 ->
+/// ~/models/darwin-q4kxl (operator's, running)"`), which the check can neither see end nor resolve,
+/// and which brought the "plan to fix" sentence back every few minutes. The act that ends it is the
+/// model's, and it is said once a window rather than once a pass (R453).
+fn dangling_reasks_due<'a>(
+    blocked: &[(&'a TodoItem, Vec<(String, NeedFate)>)],
+) -> Vec<(&'a TodoItem, String)> {
+    blocked
+        .iter()
+        .filter_map(|(row, unmet)| {
+            unmet.iter().find_map(|(name, fate)| {
+                matches!(fate, NeedFate::NoSuchRow).then(|| (*row, name.clone()))
+            })
+        })
+        .collect()
+}
+
+/// The check's line for an all-waiting plan with something to re-ask: what is waited on, how long it
+/// has stood, and the acts that end the question. It says no "plan to fix" and names no row to do,
+/// because there is none. Its lines are NOT `  - ` bullets on purpose: the head's plan card reads a
+/// bullet as a row to act on, and this notice is one line of prose exactly like [`parked_said`], which
+/// is drawn whole (R453). Its words carry the crossed threshold and nothing that grows, so the clock
+/// paces it by what it already said instead of reading it as news every pass.
+fn reask_said(
+    waiting: &[(&TodoItem, String, Duration)],
+    nowhere: &[(&TodoItem, String)],
+) -> String {
+    let mut lines: Vec<String> = waiting
+        .iter()
+        .map(|(row, name, crossed)| {
+            format!(
+                "  `{}` waits on `{name}`, outside letibot and over {}. If it has ended, act on the row \
+                 and complete it; if it has not, attach the wait again with `todo_write`'s `wait_on` \
+                 for another {}; if nothing outside is in the way after all, take it off with \
+                 `\"detach\": true`.",
+                row.content.trim(),
+                human_gap(*crossed),
+                human_gap(*crossed * 2),
+            )
+        })
+        .collect();
+    lines.extend(nowhere.iter().map(|(row, name)| {
+        format!(
+            "  `{}` waits on `{name}` (no such row on this board), so nothing here can see it end. Add \
+             the row it names, or attach the wait that fits it (`wait_on` with the job handle, or \
+             `external` with what it is); if it names nothing at all, take it off with \
+             `\"detach\": true`.",
+            row.content.trim(),
+        )
+    }));
+    format!(
+        "[todo check] waiting: every row left waits on something that cannot be moved from here, so \
+         there is nothing to start and nothing is wrong with the plan. Asked once per window, never \
+         once per pass:\n{}",
+        lines.join("\n")
+    )
+}
+
+/// Whether every open row of this plan waits on something no pass of the check can move: the clock's
+/// own copy of the reason [`unfinished_plan_naming`] comes up with nothing to say. The clock asks
+/// this so it can pace the plan by its re-ask schedule rather than by its ladder (R453).
+pub fn plan_is_all_waits(rows: &[TodoItem], children: &ChildSessions, jobs: &RunningJobs) -> bool {
+    let PlanAsGraph { ready, blocked, .. } = as_a_graph(rows, rows, children, jobs);
+    ready.is_empty() && all_on_the_operator(&blocked, rows, children, jobs)
 }
 
 /// Which ready row the check names: the operator's open, ready rows first, then the row already
@@ -2647,8 +2880,9 @@ pub enum NeedFate {
     /// Something outside this machine's bookkeeping, in the row's own words, inside its quiet
     /// window. Not met, and not this plan's to move: nothing here can tell when it ended.
     External,
-    /// The same wait past its quiet window: still not met, but now the plan's to resolve.
-    ExternalLapsed,
+    /// Outside letibot and past its first quiet window: the wait is still a wait, and what crossed
+    /// is the silence about it. Carries the threshold its line says (R453).
+    ExternalLapsed(Duration),
 }
 
 /// The rows the check may speak about, read as a graph - split by whether they can start.
@@ -2788,10 +3022,12 @@ fn unmet_needs(
             TodoNeed::Queue { id } => out.push((format!("queue `{id}`"), NeedFate::BoardWaiting)),
             // Nothing here can watch it, so it is not met - and the words are the name, because they
             // are all the edge has.
-            TodoNeed::External { what, .. } => {
+            TodoNeed::External { what, since_ms: _ } => {
                 let fate = match external_quiet_left(need, jobs.now_ms()) {
                     Some(_) => NeedFate::External,
-                    None => NeedFate::ExternalLapsed,
+                    // Past the first window: the threshold it has crossed travels with the fate, so
+                    // the words say 6 h at 7 h and do not change again until the next window (R453).
+                    None => NeedFate::ExternalLapsed(external_window_crossed(need, jobs.now_ms())),
                 };
                 out.push((what.clone(), fate));
             }
@@ -2866,15 +3102,16 @@ fn blocked_line(row: &TodoItem, unmet: &[(String, NeedFate)]) -> String {
                 human_gap(EXTERNAL_QUIET)
             ),
             // Past the window the sentence names the three acts that end the question.
-            NeedFate::ExternalLapsed => format!(
+            NeedFate::ExternalLapsed(crossed) => format!(
                 "{name} (outside letibot, waited on for over {}). If it has ended, act on the row \
                  and complete it; if it has not, attach the wait again — `todo_write` \
                  {{\"wait_on\": [{{\"content\": \"{}\", \"external\": \"<what it waits on>\"}}]}} \
                  — for another {}; if nothing outside is in the way after all, take it off with \
                  `\"detach\": true`",
-                human_gap(EXTERNAL_QUIET),
+                human_gap(*crossed),
                 row.content.trim(),
-                human_gap(EXTERNAL_QUIET)
+                // The next window is twice this one: the sentence says the backoff it is offering.
+                human_gap(*crossed * 2),
             ),
             // The operator's sentence names no act, because none is the model's: a person answers
             // this one. It used to invite the model to work the question out itself and take the
@@ -3721,6 +3958,13 @@ impl TodoWriteTool {
         // call whose wait cannot resolve moves no row either. The ASK's edge is the one part that
         // cannot ride it (its id is the room's), and it is the second write below. See
         // `TodoBoard::write` and `post_asks`.
+        //
+        // R453: and the board is HELD for the rest of this call. An `ask`'s edge cannot ride the one
+        // write (its id is the room's) and lands only after the room has taken the question, and a
+        // plan check reading the board inside that gap names the row a moment before the wait it is in
+        // progress for registers. The guard is what the two clock owners read; it is spent when this
+        // call returns, every way it returns.
+        let _held = self.board.hold_write();
         let mut moved = match self.board.write(&Changes {
             list: Some(&rows),
             mine: &updates,

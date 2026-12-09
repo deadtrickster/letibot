@@ -496,16 +496,23 @@ fn a_need_that_names_nothing_blocks_the_row_and_says_so() {
         "and the unresolvable need is said as unresolvable, never quietly satisfied: {msg}"
     );
 
-    // Alone, it is the degenerate case: the ONLY row cannot start.
+    // Alone, it is the degenerate case: the ONLY row cannot start. R453 changed what it is CALLED: a
+    // wait that names nothing is a wait the check cannot see end, so it is said as a wait with the acts
+    // that end it, once a window, and not as "a plan where nothing can start is a plan to fix" every
+    // few minutes. The unresolvable edge is still said, in the same words.
     let alone = vec![needs("deploy", TodoStatus::Pending, &["publish"])];
     let (msg, named) =
         unfinished_plan_for(&alone, &alone, None, &ChildSessions::none(), &no_jobs())
             .expect("a stuck plan speaks");
-    assert!(msg.contains("NOTHING can start"), "{msg}");
+    assert!(
+        !msg.contains("is a plan to fix"),
+        "an all-waiting plan is not called a plan to fix: {msg}"
+    );
     assert!(
         msg.contains("`deploy` waits on `publish` (no such row on this board)"),
         "{msg}"
     );
+    assert!(msg.contains("Add the row it names"), "and the act: {msg}");
     assert_eq!(named, "");
 }
 
