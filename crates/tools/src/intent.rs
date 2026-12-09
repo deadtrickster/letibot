@@ -1829,6 +1829,25 @@ fn inline_script_arg(program: &str, argv: &[Word]) -> Option<usize> {
 /// operand unreadable, and `None` is the honest answer: the caller then has only the finding
 /// that ssh reaches another machine.
 pub fn remote_command(argv: &[Word]) -> Option<String> {
+    let (_, rest) = ssh_parts(argv)?;
+    // Each word has to be literal for the text to be what the far side would run.
+    let mut words = Vec::new();
+    for w in rest {
+        words.push(w.literal()?.to_string());
+    }
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// The destination an `ssh` stage reaches: the first word after the ssh word that is not one of
+/// ssh's own flags. R458 (mac1 #4227): a caller that names an EARLIER call needs the host as
+/// well as the operand, so the two are read by one walk and cannot disagree.
+pub fn remote_target(argv: &[Word]) -> Option<String> {
+    ssh_parts(argv).map(|(target, _)| target)
+}
+
+/// The destination and the words behind it: ssh's own valued flags skipped, the destination
+/// named, and everything after it the far side's command.
+fn ssh_parts(argv: &[Word]) -> Option<(String, &[Word])> {
     // ssh's own flags that take a value, so the value is not read as the destination.
     const TAKES_VALUE: &[&str] = &[
         "-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o",
@@ -1838,24 +1857,20 @@ pub fn remote_command(argv: &[Word]) -> Option<String> {
     while i < argv.len() {
         let word = argv[i].text()?;
         if word == "--" {
-            i += 1;
-            break;
+            // `--` ends ssh's own flags: the next word is the destination, whatever it starts
+            // with, and everything behind it is the far side's command.
+            let target = argv.get(i + 1)?.text()?.to_string();
+            return Some((target, argv.get(i + 2..).unwrap_or(&[])));
         }
         if word.starts_with('-') {
             i += if TAKES_VALUE.contains(&word) { 2 } else { 1 };
             continue;
         }
-        // The destination: everything after it is the command, and each word has to be literal
-        // for the text to be what the far side would run.
+        let target = word.to_string();
         i += 1;
-        break;
+        return Some((target, argv.get(i..).unwrap_or(&[])));
     }
-    let rest = argv.get(i..)?;
-    let mut words = Vec::new();
-    for w in rest {
-        words.push(w.literal()?.to_string());
-    }
-    (!words.is_empty()).then(|| words.join(" "))
+    None
 }
 
 /// Wrappers whose real program is a later argument: `sudo -n systemctl restart X` is a

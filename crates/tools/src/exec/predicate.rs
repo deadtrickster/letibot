@@ -50,6 +50,103 @@ pub struct Witness {
     pub why: String,
     /// Whether waiting for this to exit can never finish while the session runs.
     pub deadlock: bool,
+    /// R458 (mac1 #4227): an `ssh` ARTIFACT - the far side's shell, or this box's `ssh` client -
+    /// rather than the thing being watched. An artifact match is a notice with the escapes that
+    /// work on a machine this harness cannot see, never a refusal of its own.
+    pub ssh_artifact: bool,
+}
+
+/// One `ssh` call this session has made (R458, mac1 #4227): the transcript row it is on, the
+/// destination, and the command the far side ran. A live client that call left behind - a
+/// `nohup` launcher lingers - carries the operand in its own argv, so a notice that flags the
+/// match can say which call started it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshCall {
+    pub seq: u64,
+    pub target: String,
+    pub operand: String,
+}
+
+/// The words after the `ssh` at `i`, up to the first shell separator. [`words`] has no stage
+/// boundaries, so `while ssh h 'cmd'; do …; done` would otherwise carry the loop into the
+/// operand, and a predicate in the loop body would be read a second time as the far side's.
+fn ssh_operand_words(ws: &[String], i: usize) -> Vec<Word> {
+    let end = ws[i + 1..]
+        .iter()
+        .position(|w| matches!(w.as_str(), ";" | "&" | "|" | "\n" | ")" | "$(" | "`"))
+        .map(|p| i + 1 + p)
+        .unwrap_or(ws.len());
+    ws[i + 1..end]
+        .iter()
+        .map(|w| Word::Literal(w.clone()))
+        .collect()
+}
+
+/// The `ssh` a command TEXT runs, as (destination, far-side command), read with the same word
+/// reader the predicates use: a transcript row is text, so the history is read this way rather
+/// than from argv.
+pub fn ssh_in(command: &str) -> Option<(String, String)> {
+    let ws = words(command);
+    for i in 0..ws.len() {
+        if basename(&ws[i]) != "ssh" {
+            continue;
+        }
+        let argv = ssh_operand_words(&ws, i);
+        let target = crate::intent::remote_target(&argv)?;
+        let operand = crate::intent::remote_command(&argv)?;
+        return Some((target, operand));
+    }
+    None
+}
+
+/// The `ssh` clients on this box as protected entries (R458, mac1 #4227): a live client's argv
+/// IS the operand it carries, so a `pgrep -f` over command lines matches it - an artifact of the
+/// call that started it, not the thing being watched. A client a recorded call matches is named
+/// by that call's seq; `target` (this call's own destination, when it has one) keeps an operand
+/// to another machine out of the same host's notice.
+pub fn ssh_artifacts(
+    processes: &[crate::exec::procs::ProcInfo],
+    calls: &[SshCall],
+    target: Option<&str>,
+) -> Vec<Protected> {
+    let mut out = Vec::new();
+    for p in processes {
+        if !crate::exec::procs::remote_client(&p.cmdline) {
+            continue;
+        }
+        // The client's OWN destination must be the call's, as well as its operand: two calls to
+        // different machines can carry the same text, and naming the wrong one is a wrong notice.
+        let client = ssh_in(&p.cmdline);
+        let call = client.as_ref().and_then(|(reached, carried)| {
+            calls.iter().find(|c| {
+                target.is_none_or(|t| t == c.target)
+                    && c.target == *reached
+                    && carried.contains(&c.operand)
+            })
+        });
+        let why = match call {
+            Some(c) => format!(
+                "an `ssh` client this session started in call {} (to `{}`): its argv is that \
+                 call's operand, so a pattern taken from it matches this client, not the \
+                 process you are watching",
+                c.seq, c.target
+            ),
+            None => "an `ssh` client on this box: its argv is the command it carries, so a \
+                     pattern taken from that command matches this client, not the process you \
+                     are watching"
+                .into(),
+        };
+        out.push(Protected {
+            pid: p.pid,
+            comm: p.comm.clone(),
+            cmdline: p.cmdline.clone(),
+            why,
+            outlives_the_turn: false,
+            ssh_client: true,
+            ssh_call: call.map(|c| c.seq),
+        });
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,10 +227,13 @@ pub fn examine(command: &str, protected: &[Protected]) -> Verdict {
                         .into()
                 },
                 deadlock: p.intent == Intent::Wait,
+                ssh_artifact: p.remote,
             });
         }
 
-        // 2. What the harness owns and the model cannot see.
+        // 2. What the harness owns and the model cannot see - including the `ssh` clients on
+        //    this box (R458, mac1 #4227), whose argv is the command they carry, so a
+        //    `pgrep -f` matches the client rather than the thing being watched.
         for e in protected {
             let hay = if p.full_cmdline { &e.cmdline } else { &e.comm };
             if hay.is_empty() || !matches(&p.pattern, hay) {
@@ -141,10 +241,17 @@ pub fn examine(command: &str, protected: &[Protected]) -> Verdict {
             }
             witnesses.push(Witness {
                 pid: Some(e.pid),
-                what: e.comm.clone(),
+                what: if let Some(seq) = e.ssh_call {
+                    format!("an `ssh` client of this session, started by call {seq}")
+                } else if e.ssh_client {
+                    "an `ssh` client on this box".into()
+                } else {
+                    e.comm.clone()
+                },
                 excerpt: clip(hay, 160),
                 why: e.why.clone(),
                 deadlock: e.outlives_the_turn && p.intent == Intent::Wait,
+                ssh_artifact: e.ssh_client,
             });
         }
 
@@ -273,14 +380,11 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
     let mut out = predicates_over(&ws, &lowered, looping, killing);
     // The far side of every `ssh` in the line, once each. Its words are the operand's own -
     // `words` already removed the quoting - so the reader sees the command, not the quotes.
-    for i in 0..lowered.len() {
-        if lowered[i] != "ssh" {
+    for (i, w) in lowered.iter().enumerate() {
+        if w != "ssh" {
             continue;
         }
-        let argv: Vec<Word> = ws[i + 1..]
-            .iter()
-            .map(|w| Word::Literal(w.clone()))
-            .collect();
+        let argv = ssh_operand_words(&ws, i);
         let Some(remote) = crate::intent::remote_command(&argv) else {
             continue;
         };
@@ -459,12 +563,11 @@ pub fn refusal(command: &str, hazards: &[Hazard]) -> String {
 fn remedy(hazards: &[Hazard]) -> &'static str {
     let waiting = hazards.iter().any(|h| h.predicate.intent == Intent::Wait);
     if waiting {
-        // A wait on the far side of an `ssh` (R458, mac1 #4225): the same rule, and the two
-        // escapes that work on a machine this harness cannot see.
-        if hazards
-            .iter()
-            .any(|h| h.predicate.intent == Intent::Wait && h.predicate.remote)
-        {
+        // A wait that an `ssh` ARTIFACT keeps alive (R458, mac1 #4225/#4227): the same rule, and
+        // the two escapes that work on a machine this harness cannot see.
+        if hazards.iter().any(|h| {
+            h.predicate.intent == Intent::Wait && h.witnesses.iter().any(|w| w.ssh_artifact)
+        }) {
             "Wait on a HANDLE instead of a pattern — a background job you started is delivered \
              to you when it ends, and `job_wait` takes `job` (a job id from `bash` or \
              `job_list`) or `scope`, with a deadline whose expiry is reported as its own \
@@ -506,23 +609,34 @@ pub fn annotation(hazards: &[Hazard]) -> String {
     let mut parts: Vec<String> = Vec::new();
     for h in hazards {
         for w in &h.witnesses {
-            let part = format!(
-                "{} ({})",
-                w.pid
-                    .map(|p| format!("pid {p}"))
-                    .unwrap_or("the evaluating shell".into()),
-                w.what
-            );
+            // An `ssh` artifact already names itself ("the shell the far side runs ...", or the
+            // call that started a client); only the local shell needs the label.
+            let label = match (w.pid, w.ssh_artifact) {
+                (Some(p), _) => format!("pid {p}"),
+                (None, true) => w.what.clone(),
+                (None, false) => "the evaluating shell".into(),
+            };
+            let part = if w.ssh_artifact && w.pid.is_none() {
+                label
+            } else {
+                format!("{label} ({})", w.what)
+            };
             if !parts.contains(&part) {
                 parts.push(part);
             }
         }
     }
     s.push_str(&parts.join(", "));
-    if hazards.iter().any(|h| h.predicate.remote) {
+    // An `ssh` artifact - the far side's shell, or this box's client that carries an operand -
+    // gets the escapes that work on the machine the pattern is matching against (R458, mac1
+    // #4226/#4227), not advice about this box's cgroup, which cannot answer for either.
+    if hazards
+        .iter()
+        .any(|h| h.witnesses.iter().any(|w| w.ssh_artifact))
+    {
         s.push_str(
-            ". On the machine `ssh` reaches the same two escapes work: the `[b]racket` trick \
-             inside the command (`pgrep -f '[m]y-pattern'`), or a DONE-MARKER file it leaves.",
+            ". From an `ssh` operand the same two escapes work: the `[b]racket` trick inside \
+             the command (`pgrep -f '[m]y-pattern'`), or a DONE-MARKER file it leaves.",
         );
     } else {
         s.push_str(
@@ -543,6 +657,20 @@ mod tests {
             cmdline: cmdline.into(),
             why: why.into(),
             outlives_the_turn: outlives,
+            ssh_client: false,
+            ssh_call: None,
+        }
+    }
+
+    fn ssh_client(pid: u32, cmdline: &str, call: Option<u64>) -> Protected {
+        Protected {
+            pid,
+            comm: "ssh".into(),
+            cmdline: cmdline.into(),
+            why: "an `ssh` client this session started".into(),
+            outlives_the_turn: false,
+            ssh_client: true,
+            ssh_call: call,
         }
     }
 
@@ -686,6 +814,120 @@ mod tests {
             examine("ssh h 'pgrep arangod'", &[]),
             Verdict::Clear
         ));
+    }
+
+    /// R458 (mac1 #4227): the `pgrep -f` matches that are HARNESS ARTIFACTS, not real targets.
+    /// A live `ssh` client on this box carries its operand in its own argv, so a local
+    /// `pgrep -f` matches the client - a notice with the escapes, naming the call that started
+    /// it by its transcript row, and never a refusal of its own.
+    #[test]
+    fn a_live_ssh_client_is_an_artifact_match_and_the_notice_names_the_call() {
+        let cmd = "pgrep -f arangod";
+        // The client a recorded call to the same host started (a `nohup` launcher lingers).
+        let v = examine(
+            cmd,
+            &[ssh_client(4242, "ssh arango pgrep -f arangod", Some(412))],
+        );
+        let Verdict::Annotate(h) = &v else {
+            panic!("an artifact match is a notice, not a refusal: {v:?}")
+        };
+        assert!(
+            h[0].witnesses.iter().any(|w| w.ssh_artifact),
+            "the client is named as an artifact: {h:?}"
+        );
+        let note = annotation(h);
+        assert!(
+            note.contains("call 412"),
+            "the notice names the call: {note}"
+        );
+        assert!(
+            note.contains("[b]racket") && note.contains("DONE-MARKER"),
+            "the artifact's escapes are named: {note}"
+        );
+        assert!(!note.contains("from cgroup membership"), "{note}");
+
+        // A client no recorded call names is still an artifact, said without a seq.
+        let v = examine(cmd, &[ssh_client(4243, "ssh other pgrep -f arangod", None)]);
+        let Verdict::Annotate(h) = &v else {
+            panic!("{v:?}")
+        };
+        let note = annotation(h);
+        assert!(note.contains("an `ssh` client on this box"), "{note}");
+
+        // A NAME predicate does not see a client's argv, and nothing is claimed.
+        assert!(matches!(
+            examine(
+                "pgrep arangod",
+                &[ssh_client(4244, "ssh h pgrep -f arangod", Some(7))]
+            ),
+            Verdict::Clear
+        ));
+    }
+
+    /// The same-host filter: an earlier operand to ANOTHER machine is not this call's artifact,
+    /// even though its client carries the same text.
+    #[test]
+    fn an_earlier_operand_to_another_host_is_not_named_as_this_calls_artifact() {
+        let calls = vec![
+            SshCall {
+                seq: 40,
+                target: "other".into(),
+                operand: "pgrep -f arangod".into(),
+            },
+            SshCall {
+                seq: 41,
+                target: "arango".into(),
+                operand: "pgrep -f arangod".into(),
+            },
+        ];
+        let procs = vec![
+            proc_info(4242, "ssh", "ssh arango pgrep -f arangod"),
+            proc_info(4243, "ssh", "ssh other pgrep -f arangod"),
+        ];
+        let artifacts = ssh_artifacts(&procs, &calls, Some("arango"));
+        assert_eq!(
+            artifacts.len(),
+            2,
+            "both clients are artifacts: {artifacts:?}"
+        );
+        let arango = artifacts.iter().find(|a| a.pid == 4242).unwrap();
+        assert_eq!(arango.ssh_call, Some(41), "{arango:?}");
+        let other = artifacts.iter().find(|a| a.pid == 4243).unwrap();
+        assert_eq!(
+            other.ssh_call, None,
+            "another host's operand is not named: {other:?}"
+        );
+        // A process that is not a client is not an artifact at all.
+        assert!(ssh_artifacts(&[proc_info(4244, "cargo", "cargo build")], &calls, None).is_empty());
+    }
+
+    /// The history is read from TEXT: a transcript row has a command, not an argv, and the
+    /// operand stops at the loop's own separators.
+    #[test]
+    fn an_ssh_operand_is_read_from_the_command_text() {
+        assert_eq!(
+            ssh_in("ssh -p 22 arango 'pgrep -f arangod'"),
+            Some(("arango".into(), "pgrep -f arangod".into()))
+        );
+        assert_eq!(
+            ssh_in("while ssh h 'ps aux | grep -E arango'; do sleep 1; done"),
+            Some(("h".into(), "ps aux | grep -E arango".into()))
+        );
+        assert_eq!(ssh_in("pgrep -f arangod"), None);
+    }
+
+    fn proc_info(pid: u32, comm: &str, cmdline: &str) -> crate::exec::procs::ProcInfo {
+        crate::exec::procs::ProcInfo {
+            pid,
+            ppid: 0,
+            start: 0,
+            comm: comm.into(),
+            cmdline: cmdline.into(),
+            age: std::time::Duration::from_secs(1),
+            state: 'S',
+            cpu_ticks: 0,
+            rss_kb: 0,
+        }
     }
 
     #[test]

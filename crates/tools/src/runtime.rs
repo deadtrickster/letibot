@@ -391,6 +391,10 @@ pub struct InvokeCtx<'a> {
     /// What this session's own commands may see, so a spawn starts from it and the operator can be
     /// asked for anything beyond. `None` in a runtime with no daemon behind it.
     pub perimeter: Option<&'a crate::exec::perimeter::Perimeter>,
+    /// The `ssh` calls this session has already made, named by their transcript rows: a live
+    /// client one of them left behind carries that operand in its argv, so a `pgrep -f` matches
+    /// the client, and the notice can say which call (R458, mac1 #4227).
+    ssh_calls: &'a std::sync::Mutex<Vec<crate::exec::predicate::SshCall>>,
     /// This machine's own backend, when the session's commands run elsewhere: the `host` tool's
     /// door. `None` on a host seat - there the shell already runs here.
     pub host_seat: Option<&'a dyn crate::backend::ExecBackend>,
@@ -400,6 +404,15 @@ pub struct InvokeCtx<'a> {
 }
 
 impl InvokeCtx<'_> {
+    /// The `ssh` calls this session has already made (R458, mac1 #4227). Empty in a runtime
+    /// nobody told, and then an `ssh` client is still flagged as an artifact, unnamed.
+    pub fn ssh_calls(&self) -> Vec<crate::exec::predicate::SshCall> {
+        self.ssh_calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// How long this call has been running: what a long tool reports when it gives up, so the
     /// answer names the time it spent rather than leaving the model to guess.
     pub fn elapsed(&self) -> std::time::Duration {
@@ -1822,6 +1835,11 @@ pub struct ToolRuntime {
     /// every call of the round alone, in the order the model proposed it, and nothing else changes:
     /// [`ToolRuntime::batches`] answers one call per batch.
     pub parallel_reads: bool,
+    /// The `ssh` calls this session has made, each with the transcript row it is on (R458, mac1
+    /// #4227). A live client one of them left behind carries that operand in its own argv, and
+    /// the notice that flags the match names the call rather than a bare pid. Empty in a runtime
+    /// nobody told, and then an `ssh` client is still flagged as an artifact, unnamed.
+    pub ssh_calls: std::sync::Mutex<Vec<crate::exec::predicate::SshCall>>,
     /// This machine's own backend, for a seat whose tools run elsewhere: the `host` tool's door.
     /// `None` is every host seat, and then that tool answers that the command is already hers.
     host_seat: Option<std::sync::Arc<dyn ExecBackend>>,
@@ -1893,8 +1911,14 @@ impl ToolRuntime {
             perimeter: None,
             job_sweeps: None,
             parallel_reads: true,
+            ssh_calls: Default::default(),
             host_seat: None,
         }
+    }
+
+    /// The session's earlier `ssh` calls, for the notices that name one (R458, mac1 #4227).
+    pub fn set_ssh_calls(&self, calls: Vec<crate::exec::predicate::SshCall>) {
+        *self.ssh_calls.lock().unwrap_or_else(|e| e.into_inner()) = calls;
     }
 
     /// Wire the machine's own backend for a seat whose commands run elsewhere: `host` is the one
@@ -2804,6 +2828,7 @@ impl ToolRuntime {
                 recall: self.recall.as_deref(),
                 host_seat: self.host_seat.as_deref(),
                 perimeter: self.perimeter.as_deref(),
+                ssh_calls: &self.ssh_calls,
                 started: std::time::Instant::now(),
             };
             tool.invoke(&mut ctx, &args)

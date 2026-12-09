@@ -35,6 +35,13 @@ pub struct Protected {
     /// runs. The model server serving the turn is the case that matters: a waiter
     /// on it is a deadlock the harness can see and the model cannot.
     pub outlives_the_turn: bool,
+    /// R458 (mac1 #4227): an `ssh` client on this box, whose argv IS the command it carries - so
+    /// a `pgrep -f` over command lines matches it. An artifact, not the thing being watched, and
+    /// the notice says so instead of the process's own name.
+    pub ssh_client: bool,
+    /// The transcript row of the call that started it, when one is known: a `nohup` launcher
+    /// lingers, and the notice names the call rather than a bare pid.
+    pub ssh_call: Option<u64>,
 }
 
 /// What a job was asked to be.
@@ -1890,6 +1897,8 @@ impl HostProcesses {
             cmdline,
             why,
             outlives_the_turn: outlives,
+            ssh_client: false,
+            ssh_call: None,
         });
     }
 

@@ -3036,6 +3036,17 @@ impl Harness {
         Ok(())
     }
 
+    /// The `ssh` calls this session has already made, each with the transcript row it is on
+    /// (R458, mac1 #4227). Read from the hub's retained rows, because a row is the text a call
+    /// was: the operand is read out of it by the same reader the predicates use, and the call
+    /// this round is running now is left out of its own history.
+    fn earlier_ssh_calls(
+        &self,
+        current: &[ToolCall],
+    ) -> Vec<letibot_tools::exec::predicate::SshCall> {
+        ssh_calls_in(&self.hub.retained(), current)
+    }
+
     /// The round's calls, each as its appended row. Adjacent reads run in a pool and every other call alone;
     /// rows keep call order, because GLM's template sorts results by it and any other order rewrites cached bytes.
     /// Answers the rows and whether one gave the floor back to the operator. `pub(crate)` because the pooling
@@ -3046,6 +3057,10 @@ impl Harness {
         turn_id: &str,
         progress: &mut crate::progress::ProgressDetector,
     ) -> (Vec<TranscriptItem>, bool) {
+        // R458 (mac1 #4227): the ssh calls this session has already made, each with its
+        // transcript row, so a `pgrep -f` that matches a client one of them left behind says
+        // WHICH call it was (a `nohup` launcher lingers, and its argv is that call's operand).
+        self.runtime.set_ssh_calls(self.earlier_ssh_calls(calls));
         let mut backgrounded = false;
         let mut results = Vec::with_capacity(calls.len());
         // The person's half of a question, held back until every result is in: a non-`tool` row closes
@@ -7129,5 +7144,100 @@ mod endpoint_retry {
         // And it follows the backend's own URL, so a moved endpoint is named as itself.
         let proxy = Cloud("10.0.0.7:8443");
         assert_eq!(retry_host(Some(&proxy), &local), "10.0.0.7:8443");
+    }
+}
+
+/// The `ssh` calls in a session's rows, each with the row it is on (R458, mac1 #4227): a live
+/// client an earlier call left behind carries its operand, so a notice that flags the match can
+/// name the call. `current` is this round's calls, which are not their own history.
+fn ssh_calls_in(
+    rows: &[letibot_sessionlog::event::Envelope],
+    current: &[ToolCall],
+) -> Vec<letibot_tools::exec::predicate::SshCall> {
+    let mine: std::collections::BTreeSet<&str> = current.iter().map(|c| c.id.as_str()).collect();
+    let mut out = Vec::new();
+    for env in rows {
+        let letibot_sessionlog::SessionEvent::TranscriptAppended {
+            item: Some(item), ..
+        } = &env.event
+        else {
+            continue;
+        };
+        let TranscriptItem::Assistant { tool_calls, .. } = &**item else {
+            continue;
+        };
+        for call in tool_calls {
+            if call.name != "bash" || mine.contains(call.id.as_str()) {
+                continue;
+            }
+            let Some((target, operand)) =
+                serde_json::from_str::<serde_json::Value>(&call.arguments)
+                    .ok()
+                    .and_then(|v| v.get("command")?.as_str().map(str::to_string))
+                    .and_then(|c| letibot_tools::exec::predicate::ssh_in(&c))
+            else {
+                continue;
+            };
+            out.push(letibot_tools::exec::predicate::SshCall {
+                seq: env.seq,
+                target,
+                operand,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod ssh_history_tests {
+    use super::*;
+
+    fn row(seq: u64, id: &str, name: &str, arguments: &str) -> letibot_sessionlog::event::Envelope {
+        letibot_sessionlog::event::Envelope {
+            session_id: "s-history".into(),
+            seq,
+            ts: 0,
+            event: letibot_sessionlog::SessionEvent::TranscriptAppended {
+                item_id: format!("i{seq}"),
+                kind: "assistant".into(),
+                ledger_head: String::new(),
+                item: Some(Box::new(TranscriptItem::Assistant {
+                    text: String::new(),
+                    tool_calls: vec![ToolCall {
+                        id: id.into(),
+                        name: name.into(),
+                        arguments: arguments.into(),
+                    }],
+                    truncated: false,
+                })),
+                body_bytes: 0,
+            },
+        }
+    }
+
+    /// R458 (mac1 #4227): the history that names an earlier call is read from the rows, and
+    /// this round's own call is not its own history.
+    #[test]
+    fn an_earlier_ssh_call_is_named_by_its_row_and_the_current_round_is_not() {
+        let rows = [
+            row(
+                40,
+                "c-old",
+                "bash",
+                r#"{"command":"ssh -p 22 arango 'pgrep -f arangod'"}"#,
+            ),
+            row(41, "c-now", "bash", r#"{"command":"pgrep -f arangod"}"#),
+            row(42, "c-read", "read", r#"{"path":"x"}"#),
+        ];
+        let current = vec![ToolCall {
+            id: "c-now".into(),
+            name: "bash".into(),
+            arguments: String::new(),
+        }];
+        let calls = ssh_calls_in(&rows, &current);
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].seq, 40);
+        assert_eq!(calls[0].target, "arango");
+        assert_eq!(calls[0].operand, "pgrep -f arangod");
     }
 }

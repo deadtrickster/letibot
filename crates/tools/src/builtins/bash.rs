@@ -929,7 +929,22 @@ impl Tool for Bash {
 
         // Before anything is started, because the diagnosis is only useful if it arrives instead
         // of the damage.
-        let protected = host.protected();
+        let mut protected = host.protected();
+        // R458 (mac1 #4227): a live `ssh` client on this box carries the operand it was given in
+        // its own argv, so a `pgrep -f` over command lines matches the CLIENT - an artifact of
+        // the call that started it (a `nohup` launcher lingers), not the thing being watched.
+        // Only a command that reads processes pays for the scan, and the client a recorded call
+        // matches is named by that call's transcript row.
+        if !crate::exec::predicate::predicates(command).is_empty() {
+            let mine: Vec<u32> = protected.iter().map(|p| p.pid).collect();
+            let this_target = crate::exec::predicate::ssh_in(command).map(|(t, _)| t);
+            let clients = crate::exec::predicate::ssh_artifacts(
+                &crate::exec::procs::all(&mine),
+                &ctx.ssh_calls(),
+                this_target.as_deref(),
+            );
+            protected.extend(clients);
+        }
         let verdict = crate::exec::predicate::examine(command, &protected);
         let mut notes: Vec<String> = route_notes;
         // The project's `.env` files, read before this call starts: a foreground run and the job it
