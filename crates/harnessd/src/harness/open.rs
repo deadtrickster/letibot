@@ -3599,6 +3599,13 @@ impl Harness {
                     // with `stable_paths` has the checkout in two places at once, and a write to
                     // either spelling is the session doing its own work.
                     .with_owned_roots(backend.workspace_aliases())
+                    // And the temp directory THIS substrate made for this session. The fence lets
+                    // the file tools write there and `Config::model_scratch` is what the model is
+                    // told to use, so a `write` into it asked about the session's own workspace
+                    // (R456). From the backend and not from `cfg.session_scratch`, because a placed
+                    // session's scratch field is this box's path while its tools run elsewhere -
+                    // see [`letibot_tools::backend::ExecBackend::session_tmp`].
+                    .with_session_tmpdir(backend.session_tmp())
                     // The machine, when it is not this one: a fact of the card, and never part of
                     // the workspace string a relative argument is joined to.
                     .with_host_label(backend.host_label())

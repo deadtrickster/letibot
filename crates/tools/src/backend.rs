@@ -239,6 +239,17 @@ pub trait ExecBackend: Send + Sync {
         None
     }
 
+    /// The temp directory this session's own commands were given, when the substrate made one for
+    /// it: `<owner root>/tmp/session`, bound as a confined command's `/tmp` and removed at
+    /// [`Self::close`]. `None` by default, because a substrate that runs the tools on another
+    /// machine has no directory of this one's to name - and a path from here would make a write
+    /// THERE look like the session's own work. The gate asks here so it can call that directory
+    /// the session's own; see
+    /// [`crate::adjudicate::AdjudicatedGate::with_session_tmpdir`].
+    fn session_tmp(&self) -> Option<String> {
+        None
+    }
+
     /// The values this session holds as secrets, for the runtime to mask out of a result the
     /// host never sees. Empty by default: a backend with no seat to ask redacts nothing.
     fn secret_env(&self) -> crate::exec::seat::SecretEnv {
@@ -1126,6 +1137,15 @@ impl ExecBackend for HostBackend {
 
     fn scratch_dir(&self) -> Option<String> {
         self.scratch
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+    }
+
+    /// The directory [`Self::with_session_dirs`] bound as this session's `/tmp` - the one this
+    /// backend made 0700 and that [`Self::close`] removes. `None` for a session that was never
+    /// given a view of its own, which is a session whose `/tmp` is the box's.
+    fn session_tmp(&self) -> Option<String> {
+        self.session_tmp
             .as_ref()
             .map(|p| p.to_string_lossy().to_string())
     }

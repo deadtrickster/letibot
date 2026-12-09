@@ -1668,6 +1668,9 @@ pub struct AdjudicatedGate {
     /// The session's own checkout under a placement's other names, when it has any - see
     /// [`Self::with_owned_roots`].
     own_roots: Vec<std::path::PathBuf>,
+    /// The temp directory the daemon opened for THIS session, handed in at open - see
+    /// [`Self::with_session_tmpdir`].
+    own_tmp: Option<std::path::PathBuf>,
     /// The machine these files are on, when it is not this one: a card that named only
     /// `/run/letibot/work` would ask the operator to decide about a host it never mentioned.
     host: Option<String>,
@@ -1827,6 +1830,7 @@ impl AdjudicatedGate {
             read_granted: None,
             own_branch: None,
             own_roots: Vec::new(),
+            own_tmp: None,
             host: None,
             owned: None,
             own_resource: false,
@@ -1880,6 +1884,21 @@ impl AdjudicatedGate {
         self
     }
 
+    /// The temp directory this session was opened with: `<owner root>/tmp/session`, which the
+    /// daemon makes 0700 for this session alone, binds as a confined command's `/tmp`, hands to
+    /// `close()` to be removed, and prints to the model as its scratch. The file tools are fenced
+    /// to write there and the prompt names it as the session's own place to write, so a `write`
+    /// into it is the session writing where it was told to write - and the gate asked, because
+    /// nothing told it the path: [`crate::intent::Surroundings::scratch`] is the DAEMON's scratch
+    /// root, which a confined session cannot even reach. Handed in rather than read: the gate sees
+    /// no filesystem, and only the opener knows which directory it made.
+    pub fn with_session_tmpdir(mut self, dir: Option<String>) -> Self {
+        self.own_tmp = dir
+            .filter(|d| !d.trim().is_empty())
+            .map(std::path::PathBuf::from);
+        self
+    }
+
     /// Where these files live, when it is not this box ("xmg over ssh", "xmg in a firecode VM").
     /// A fact of the card, never part of a path: the workspace it is printed beside is joined to
     /// relative arguments, so a label inside it is a directory that does not exist.
@@ -1901,6 +1920,12 @@ impl AdjudicatedGate {
         }
         if let Some(s) = &self.surroundings.scratch {
             owned = owned.with_scratch(std::path::Path::new(s));
+        }
+        // Recorded as `session temp`, not `temp`: this is the directory the session's own prompt
+        // calls its scratch, and a row that said `temp` would read beside `/tmp` as one of the
+        // system's own directories rather than the one place that exists for this session.
+        if let Some(t) = &self.own_tmp {
+            owned = owned.with_scratch(t);
         }
         if let Some(v) = &self.view {
             owned = owned.with_created(
