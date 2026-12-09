@@ -2,6 +2,7 @@
 //! miss self-correcting in the same call: what it matches now and the handle-shaped verb that
 //! does what was meant. The mechanism is [`super::scope`], and this module only annotates.
 
+use letibot_code::shell::Word;
 use letibot_transcript::text::clip_chars;
 
 use super::host::Protected;
@@ -29,6 +30,10 @@ pub struct Predicate {
     /// diagnosis may claim.
     pub full_cmdline: bool,
     pub intent: Intent,
+    /// R458 (mac1 #4225): the predicate is inside an `ssh` operand and runs on the FAR side.
+    /// The remote shell that evaluates it holds the pattern in its own command line (and the
+    /// ssh process carrying the operand holds it here), so a loop around it waits forever.
+    pub remote: bool,
 }
 
 /// A process, or a command line, that a predicate currently matches. `pid` is `None` for the
@@ -100,15 +105,30 @@ pub fn examine(command: &str, protected: &[Protected]) -> Verdict {
 
         // 1. The shell that will run this. Only for a full-command-line match: a
         //    predicate on the process NAME sees `sh`, not the command text, and
-        //    claiming otherwise would be a diagnosis that is wrong.
+        //    claiming otherwise would be a diagnosis that is wrong. A predicate inside an
+        //    `ssh` operand runs on the far side, where the remote shell holds the same text
+        //    (and the ssh process here carries it) - the same hazard, said where it happens.
         if p.full_cmdline && matches(&p.pattern, command) {
             witnesses.push(Witness {
                 pid: None,
-                what: "the shell that will evaluate this command".into(),
+                what: if p.remote {
+                    "the shell the far side runs this operand in, and the ssh process \
+                     carrying it"
+                        .into()
+                } else {
+                    "the shell that will evaluate this command".into()
+                },
                 excerpt: clip(command, 160),
-                why: "the command text is this shell's own /proc/<pid>/cmdline, so the \
-                      predicate matches the process running it"
-                    .into(),
+                why: if p.remote {
+                    "the operand is a command on the machine `ssh` reaches: the pattern is in \
+                     the remote shell's own command line, and in this box's ssh process too, \
+                     so the far side's predicate always matches the waiter"
+                        .into()
+                } else {
+                    "the command text is this shell's own /proc/<pid>/cmdline, so the \
+                     predicate matches the process running it"
+                        .into()
+                },
                 deadlock: p.intent == Intent::Wait,
             });
         }
@@ -232,7 +252,12 @@ fn basename(w: &str) -> &str {
     w.rsplit('/').next().unwrap_or(w)
 }
 
-/// Every process predicate in a command, with what it would do.
+/// Every process predicate in a command, with what it would do - including the ones an `ssh`
+/// operand runs on the FAR side (R458, mac1 #4225): `while ssh h 'pgrep -f X'; do …; done`
+/// keeps the quoted operand as one word, so the far side's `pgrep` was invisible and the loop
+/// never ended - the remote shell running the predicate holds the pattern in its own command
+/// line, and so does the ssh process carrying it here. The operand is read as a command by
+/// [`crate::intent::remote_command`], the same reader the kill case uses.
 pub fn predicates(command: &str) -> Vec<Predicate> {
     let ws = words(command);
     let lowered: Vec<String> = ws.iter().map(|w| basename(w).to_string()).collect();
@@ -245,7 +270,44 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
     // A `kill` anywhere makes a `pgrep` in the same command a KILL: `kill $(pgrep
     // -f x)` is `pkill -f x` with more steps.
     let killing = lowered.iter().any(|w| w == "kill" || w == "xargs");
+    let mut out = predicates_over(&ws, &lowered, looping, killing);
+    // The far side of every `ssh` in the line, once each. Its words are the operand's own -
+    // `words` already removed the quoting - so the reader sees the command, not the quotes.
+    for i in 0..lowered.len() {
+        if lowered[i] != "ssh" {
+            continue;
+        }
+        let argv: Vec<Word> = ws[i + 1..]
+            .iter()
+            .map(|w| Word::Literal(w.clone()))
+            .collect();
+        let Some(remote) = crate::intent::remote_command(&argv) else {
+            continue;
+        };
+        for mut p in predicates(&remote) {
+            p.remote = true;
+            // The local line's own verbs govern: a `kill` here kills what the far side found,
+            // and a loop here waits on it (the far side's own loop is already read by the
+            // recursion).
+            p.intent = match p.intent {
+                Intent::Kill => Intent::Kill,
+                _ if killing => Intent::Kill,
+                _ if looping => Intent::Wait,
+                other => other,
+            };
+            out.push(p);
+        }
+    }
+    out
+}
 
+/// Every predicate in one command's own words, with no ssh operand read.
+fn predicates_over(
+    ws: &[String],
+    lowered: &[String],
+    looping: bool,
+    killing: bool,
+) -> Vec<Predicate> {
     let mut out = Vec::new();
     let mut saw_ps = false;
     for (i, w) in lowered.iter().enumerate() {
@@ -266,6 +328,7 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
                     pattern,
                     full_cmdline: full,
                     intent,
+                    remote: false,
                 });
             }
             "killall" | "pidof" => {
@@ -277,6 +340,7 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
                     // `killall` matches the process NAME, so the shell running the
                     // command is not a witness and the diagnosis must not claim it.
                     full_cmdline: false,
+                    remote: false,
                     intent: if w == "killall" {
                         Intent::Kill
                     } else if looping {
@@ -294,6 +358,7 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
                     pattern,
                     // `ps` prints whole command lines, so this one does see itself.
                     full_cmdline: true,
+                    remote: false,
                     intent: if killing {
                         Intent::Kill
                     } else if looping {
@@ -394,12 +459,29 @@ pub fn refusal(command: &str, hazards: &[Hazard]) -> String {
 fn remedy(hazards: &[Hazard]) -> &'static str {
     let waiting = hazards.iter().any(|h| h.predicate.intent == Intent::Wait);
     if waiting {
-        "Wait on a HANDLE instead of a pattern — or not at all: a background job you \
-         started is delivered to you when it ends. For anything else, `job_wait` takes \
-         `job` (a job id from `bash` or `job_list`) or `scope`, with a deadline whose \
-         expiry is reported as its own outcome, never as completion. There is no pattern \
-         in it, so there is nothing that can match the waiter. `job_list` answers \"is it \
-         still running\" without blocking at all."
+        // A wait on the far side of an `ssh` (R458, mac1 #4225): the same rule, and the two
+        // escapes that work on a machine this harness cannot see.
+        if hazards
+            .iter()
+            .any(|h| h.predicate.intent == Intent::Wait && h.predicate.remote)
+        {
+            "Wait on a HANDLE instead of a pattern — a background job you started is delivered \
+             to you when it ends, and `job_wait` takes `job` (a job id from `bash` or \
+             `job_list`) or `scope`, with a deadline whose expiry is reported as its own \
+             outcome, never as completion. When the wait is on the FAR side of an `ssh` the \
+             same rule holds, and the same two escapes work there: have the remote command \
+             leave a DONE-MARKER file and wait for the file rather than for the process \
+             (`until ssh h 'test -f /tmp/done'; do sleep 5; done`), or use the `[b]racket` \
+             trick inside the remote command (`pgrep -f '[m]y-pattern'`), so the pattern as \
+             written no longer matches the remote shell that runs it."
+        } else {
+            "Wait on a HANDLE instead of a pattern — or not at all: a background job you \
+             started is delivered to you when it ends. For anything else, `job_wait` takes \
+             `job` (a job id from `bash` or `job_list`) or `scope`, with a deadline whose \
+             expiry is reported as its own outcome, never as completion. There is no pattern \
+             in it, so there is nothing that can match the waiter. `job_list` answers \"is it \
+             still running\" without blocking at all."
+        }
     } else {
         "Kill by HANDLE instead of by pattern. `job_kill` takes `job` (a job id from \
          `bash` or `job_list`) or `scope` (`turn`, `session`, or an explicit scope's \
@@ -528,6 +610,58 @@ mod tests {
             panic!("must refuse: {v:?}")
         };
         assert!(h[0].witnesses.iter().any(|w| w.pid == Some(384248)));
+    }
+
+    /// R458 (mac1 #4225): a predicate on the FAR side of an `ssh` is the same hazard, and the
+    /// quoted operand kept it invisible - `words` hands `pgrep -f X` back as one word, so the
+    /// loop waited on a process that could never be gone, because the remote shell running the
+    /// predicate holds the pattern in its own command line. Measured live: the arangodb loop
+    /// never exited for exactly this.
+    #[test]
+    fn a_waiter_on_a_pattern_inside_an_ssh_operand_is_the_same_deadlock() {
+        let cmd = "while ssh arango 'pgrep -f arangod'; do sleep 5; done";
+        let v = examine(cmd, &[]);
+        let Verdict::Refuse(h) = &v else {
+            panic!("a waiter on the far side must be refused: {v:?}")
+        };
+        assert_eq!(h[0].kind, HazardKind::Deadlock);
+        assert!(
+            h[0].predicate.remote,
+            "the predicate is the far side's: {h:?}"
+        );
+        assert_eq!(h[0].predicate.pattern, "arangod");
+        let body = refusal(cmd, h);
+        assert!(body.contains("CANNOT TERMINATE"), "{body}");
+        assert!(body.contains("the far side"), "{body}");
+        // The same remedy, and the two escapes that work on a machine this harness cannot see.
+        assert!(body.contains("job_wait"), "{body}");
+        assert!(body.contains("DONE-MARKER"), "{body}");
+        assert!(body.contains("[b]racket"), "{body}");
+
+        // A `ps | grep` operand is the same shape, and read the same way.
+        let v = examine(
+            "until ssh h 'ps aux | grep -E arango'; do sleep 2; done",
+            &[],
+        );
+        let Verdict::Refuse(h) = &v else {
+            panic!("a remote ps|grep waits too: {v:?}")
+        };
+        assert_eq!(h[0].predicate.tool, "ps|grep");
+        assert!(h[0].predicate.remote);
+
+        // With no loop around it, the far side's probe is a count: annotated, not refused.
+        let v = examine("ssh h 'pgrep -f arangod'", &[]);
+        let Verdict::Annotate(h) = &v else {
+            panic!("a remote probe is a count, not a deadlock: {v:?}")
+        };
+        assert!(h[0].predicate.remote);
+
+        // And a NAME predicate on the far side (`pgrep arangod`) matches process names there,
+        // so the remote shell is not a witness and nothing is claimed.
+        assert!(matches!(
+            examine("ssh h 'pgrep arangod'", &[]),
+            Verdict::Clear
+        ));
     }
 
     #[test]
