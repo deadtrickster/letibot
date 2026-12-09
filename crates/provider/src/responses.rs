@@ -1337,15 +1337,21 @@ impl ResponsesProvider {
         // A signal is not the provider failing: the answer bound makes this wait a timed
         // read, and a timed read ends with `EINTR` when the daemon's own Ctrl-C arrives.
         let mut retried = 0u32;
+        // A door the operator runs may carry no key: then no authorization header goes at all.
+        let auth = self
+            .creds
+            .has_key()
+            .then(|| format!("Bearer {}", self.creds.key));
         let resp = loop {
-            match self
+            let mut post = self
                 .agent
                 .post(&self.url)
-                .header("Authorization", &format!("Bearer {}", self.creds.key))
                 .header("Content-Type", "application/json")
-                .header("Accept", "text/event-stream")
-                .send(payload.as_bytes())
-            {
+                .header("Accept", "text/event-stream");
+            if let Some(a) = &auth {
+                post = post.header("Authorization", a);
+            }
+            match post.send(payload.as_bytes()) {
                 Ok(resp) => break resp,
                 Err(e) if ask_again(&e, &mut retried) => {}
                 Err(e) => return Err(BackendError::unreachable(e.to_string(), io_kind(&e))),

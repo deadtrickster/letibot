@@ -922,7 +922,13 @@ impl OpenAiProvider {
         // answer has been read, so ask again rather than report a signal as an unreachable model.
         // The exchange runs on a thread of its own, and this one waits in beats: a server that says
         // nothing for minutes must not leave the round deaf to a stop or a `/models now`.
-        let (agent, url, key) = (self.agent.clone(), self.url.clone(), self.creds.key.clone());
+        let (agent, url) = (self.agent.clone(), self.url.clone());
+        // A door the operator runs may carry no key at all: then no authorization header goes,
+        // because an empty `Bearer` is still a header a proxy in front of the server reads.
+        let auth = self
+            .creds
+            .has_key()
+            .then(|| format!("Bearer {}", self.creds.key));
         let client_gate = self.preset.compat.client_gate;
         // A router in front of a fleet of the same weights reads the session from EITHER half of the
         // wire - its `session_key` takes the `x-session-id` header first and the body's
@@ -938,9 +944,11 @@ impl OpenAiProvider {
             loop {
                 let mut posted = agent
                     .post(&url)
-                    .header("Authorization", &format!("Bearer {key}"))
                     .header("Content-Type", "application/json")
                     .header("Accept", "text/event-stream");
+                if let Some(a) = &auth {
+                    posted = posted.header("Authorization", a);
+                }
                 // An endpoint that admits clients by name must be told ours, and never another
                 // agent's: Moonshot documents a rewritten User-Agent as a violation.
                 if client_gate {

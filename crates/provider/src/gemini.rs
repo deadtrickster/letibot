@@ -391,12 +391,16 @@ impl GeminiProvider {
         let payload = body.to_string();
         let url = self.endpoint(true);
         let started = Instant::now();
-        let resp = self
+        let mut post = self
             .agent
             .post(&url)
-            .header("x-goog-api-key", &self.creds.key)
             .header("Content-Type", "application/json")
-            .header("Accept", "text/event-stream")
+            .header("Accept", "text/event-stream");
+        // A door the operator runs may carry no key: an empty `x-goog-api-key` is still a header.
+        if self.creds.has_key() {
+            post = post.header("x-goog-api-key", &self.creds.key);
+        }
+        let resp = post
             .send(payload.as_bytes())
             .map_err(|e| BackendError::unreachable(e.to_string(), io_kind(&e)))?;
         let status = resp.status().as_u16();

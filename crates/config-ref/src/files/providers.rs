@@ -78,7 +78,7 @@ pub const PROVIDERS: File = File {
             note: "One per built-in preset, by canonical name (deepseek, glm, glm-coding, grok, anthropic, openai, gemini, kimi-code, ...). The preset's env variable wins.",
             needs: "",
             keys: &[
-                k("key", "string", "env variable, then opencode's auth.json", "", "API key", "\"sk-probe\""),
+                k("key", "string", "env variable, then opencode's auth.json; nothing is required on a `hosting = \"self\"` door", "", "API key", "\"sk-probe\""),
                 k("url", "URL", "the preset's", "", "endpoint the client posts to", "\"https://example.invalid/v1\""),
                 k("model", "string", "the catalogue's rule", "", "what a bare `--model <preset>` sends: the door's default model", "\"deepseek-v4-pro\""),
             ],
@@ -92,7 +92,7 @@ pub const PROVIDERS: File = File {
                 k("url", "http(s) URL", "required for a new door", "", "endpoint", "\"https://example.invalid/v1\""),
                 k("model", "string", "required for a new door", "", "default model sent", "\"m\""),
                 k("key_env", "env variable", "<NAME>_API_KEY", "", "variable holding the key", "\"PROBE_API_KEY\""),
-                k("key", "string", "none", "", "API key", "\"sk-probe\""),
+                k("key", "string", "none; not needed on a `hosting = \"self\"` door", "", "API key. A door the operator runs (`hosting = \"self\"`) resolves with no key and sends no authorization header at all; a metered door with no key is a refusal naming the variable and this file. A key set here on a self-hosted door is still sent", "\"sk-probe\""),
                 k("catalogue", "string", "\"\"", "", "models.dev provider id", "\"openai\""),
                 k("thinking", "string", "none", "", "body field that turns thinking on", "\"thinking\""),
                 k("fixed", "list of sampling keys", "[]", "", "keys the endpoint refuses; dropped before sending", "[\"temperature\"]"),

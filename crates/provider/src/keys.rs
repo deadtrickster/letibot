@@ -1,6 +1,7 @@
 //! Where a key comes from: `--api-key`, the provider's environment variable,
 //! `~/.config/letibot/providers.toml`, then opencode's store (`type: api` only).
-//! No fallback to another provider's key. A missing key is a refusal naming all three places.
+//! No fallback to another provider's key. A missing key is a refusal naming all three places -
+//! except on a door the operator runs (`hosting = "self"`), which takes no key at all.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use crate::presets::{Preset, Prices};
 
 #[derive(Debug, Clone)]
 pub struct Credentials {
+    /// Empty on a door the operator runs that takes no key: then no authorization header is sent.
     pub key: String,
     /// `$DEEPSEEK_API_KEY`, `--api-key`, or the file.
     pub from: String,
@@ -16,6 +18,14 @@ pub struct Credentials {
     pub prices: BTreeMap<String, Prices>,
     /// A base URL override from the file (a proxy, a compatible server).
     pub url: Option<String>,
+}
+
+impl Credentials {
+    /// Whether a request to this door carries a key at all. A door the operator runs may have
+    /// none, and then no authorization header goes: an empty one is still a header a proxy reads.
+    pub fn has_key(&self) -> bool {
+        !self.key.trim().is_empty()
+    }
 }
 
 #[derive(Debug)]
@@ -305,6 +315,17 @@ pub fn resolve(
         return Ok(Credentials {
             key: k,
             from: format!("opencode's store, {}", opencode_auth_file().display()),
+            prices,
+            url,
+        });
+    }
+    // A door the operator runs (`hosting = "self"`) is a server of their own, on a LAN where a
+    // llama/strata build often has no account to prove: no key found above is the answer, not a
+    // refusal. A metered door falls through to the refusal below, unchanged.
+    if defined.is_some_and(|s| s.get("hosting").is_some_and(|h| h.trim() == "self")) {
+        return Ok(Credentials {
+            key: String::new(),
+            from: format!("hosting = \"self\" in {}", file.display()),
             prices,
             url,
         });

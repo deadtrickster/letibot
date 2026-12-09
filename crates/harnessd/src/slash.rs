@@ -1107,6 +1107,7 @@ pub fn models_listing(current: &str) -> Vec<String> {
     }
     for p in letibot_provider::registry::all(None) {
         let auth = match letibot_provider::keys::resolve(p, None, None) {
+            Ok(c) if !c.has_key() => "no key needed (hosting = \"self\")".to_string(),
             Ok(c) => format!("key from {}", c.from),
             Err(_) => format!(
                 "NO KEY — /models {} --key PASTE, or export ${}",

@@ -945,14 +945,18 @@ pub fn fetch_models(
             .timeout_global(Some(std::time::Duration::from_secs(10)))
             .build(),
     );
-    let req = agent.get(format!("{base}/models"));
-    let req = match preset.protocol {
-        Protocol::AnthropicMessages => req
-            .header("x-api-key", &creds.key)
-            .header("anthropic-version", "2023-06-01"),
-        Protocol::GenAi => req.header("x-goog-api-key", &creds.key),
-        _ => req.header("Authorization", &format!("Bearer {}", creds.key)),
-    };
+    let mut req = agent.get(format!("{base}/models"));
+    if preset.protocol == Protocol::AnthropicMessages {
+        req = req.header("anthropic-version", "2023-06-01");
+    }
+    // A door the operator runs may have no key: an empty one is still a header the door reads.
+    if creds.has_key() {
+        req = match preset.protocol {
+            Protocol::AnthropicMessages => req.header("x-api-key", &creds.key),
+            Protocol::GenAi => req.header("x-goog-api-key", &creds.key),
+            _ => req.header("Authorization", &format!("Bearer {}", creds.key)),
+        };
+    }
     let body: serde_json::Value = req
         .call()
         .map_err(|e| e.to_string())?

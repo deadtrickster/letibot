@@ -293,8 +293,11 @@ impl AnthropicProvider {
             if let Some(b) = &bearer {
                 post = post.header("Authorization", b);
             }
+            // A door the operator runs may carry no key: an empty `x-api-key` is still a header.
+            if self.creds.has_key() {
+                post = post.header("x-api-key", &self.creds.key);
+            }
             match post
-                .header("x-api-key", &self.creds.key)
                 .header("anthropic-version", API_VERSION)
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
