@@ -9,7 +9,7 @@ use std::path::Path;
 use letibot_tokencore::store::{Store, TodoItem, TodoStatus};
 
 /// How many rows a refusal names as the board it read: enough to pick from, not the whole plan.
-const NAMED: usize = 6;
+pub(crate) const NAMED: usize = 6;
 
 /// Another board, as the store answered a name.
 #[derive(Debug, Clone)]

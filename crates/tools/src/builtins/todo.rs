@@ -3425,17 +3425,20 @@ impl Tool for TodoWriteTool {
                     },
                     "wait_on": {
                         "type": "array",
-                        "description": "Edges on rows, by exact quote: `job` (handle or name), \
-                                        `child` (id), `operator`'s answer, another session's \
-                                        answer (`ask`), outside this machine (`external`), \
-                                        `pid`, a row on ANOTHER board (`todo`), or \
-                                        `detach: true`. Send it BESIDE `todos` or `update`: \
-                                        one call is one write: the row is never marked without \
-                                        its wait, and a wait that cannot resolve writes neither.",
+                        "description": "Edges on rows, by exact quote: another row of this board \
+                                        (`row`), a `job` (handle), a `child` (id), the `operator`'s \
+                                        answer, another session's (`ask`), outside this machine \
+                                        (`external`), a `pid`, a row on ANOTHER board (`todo`), or \
+                                        `detach: true`. Send BESIDE `todos` or `update`: one call \
+                                        is one write, and a wait that cannot resolve writes neither.",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "content": {"type": "string"},
+                                "row": {"type": "string", "description": "Another row of THIS \
+                                  board, by its exact `content`: a name matching no row is \
+                                  refused, and a row that would wait its own way back is \
+                                  refused."},
                                 "job": {"type": "string", "description": "A job's handle (`j…`) or its name in \
                                  `job_list`; on a Claude Code seat, also one of its own \
                                  background task ids (`b…`, `k…`) — quiet until you report it \
@@ -4000,8 +4003,10 @@ impl TodoWriteTool {
         let shape = || {
             "`wait_on` is a list of {\"content\": \"<the row, quoted exactly>\", \"job\": \"<a \
              handle or name `job_list` prints, or a task of your own by its id, `b…` or \
-             `k…`>\"}, or \"child\": \"<a session id `task` handed back, or its slug>\" in place \
-             of `job`, or \"operator\": {\"question\": \"…\", \"options\": [\"…\", \"…\"]} \
+             `k…`>\"}, or \"row\": \"<another row of this board, by its exact \
+             content>\" in place of `job`, or \"child\": \"<a session id `task` handed back, or \
+             its slug>\" in place of `job`, or \"operator\": {\"question\": \"…\", \
+             \"options\": [\"…\", \"…\"]} \
              to wait on the operator's answer, or \"ask\": {\"session\": \"<another \
              session>\", \"room\": \"<a room, optional>\", \"question\": \"…\"} to wait on \
              another session's answer, \"external\": \"<what the row waits on, in your own \
@@ -4035,6 +4040,7 @@ impl TodoWriteTool {
                 if !matches!(
                     key.as_str(),
                     "content"
+                        | "row"
                         | "job"
                         | "child"
                         | "detach"
@@ -4054,7 +4060,7 @@ impl TodoWriteTool {
                 return refused(format!("wait_on entry {n} has no `content`"), shape());
             };
             let said: Vec<&str> = [
-                "job", "child", "detach", "operator", "ask", "external", "pid", "todo",
+                "row", "job", "child", "detach", "operator", "ask", "external", "pid", "todo",
             ]
             .into_iter()
             .filter(|k| obj.contains_key(*k))
@@ -4062,14 +4068,15 @@ impl TodoWriteTool {
             let [which] = said.as_slice() else {
                 return refused(
                     format!(
-                        "wait_on entry {n} names {} of `job`, `child`, `operator`, `ask`, \
-                         `external`, `pid`, `todo` and `detach`",
+                        "wait_on entry {n} names {} of `row`, `job`, `child`, \
+                         `operator`, `ask`, `external`, `pid`, `todo` and `detach`",
                         said.len()
                     ),
-                    "each entry says exactly ONE thing about its row: the job it waits on, the \
-                     child it waits on, the question it waits on the operator for, the question it \
-                     asks another session, what it waits on outside this machine, the process it \
-                     waits on, the row on ANOTHER board it waits on, or `\"detach\": true`. Send \
+                    "each entry says exactly ONE thing about its row: another row of this \
+                     board it waits on, the job it waits on, the child it waits on, the \
+                     question it waits on the operator for, the question it asks another \
+                     session, what it waits on outside this machine, the process it waits \
+                     on, the row on ANOTHER board it waits on, or `\"detach\": true`. Send \
                      two entries for two waits."
                         .into(),
                 );
@@ -4193,6 +4200,62 @@ impl TodoWriteTool {
                         }
                     }
                     Wait::On(need)
+                }
+                // Another row of THIS board, named by its exact content - the key a `needs` row
+                // is matched on, restated as a wait. Checked here, against the board as this call
+                // found it: a name that matches no row is refused in the call that writes the
+                // wait, and a row that would wait its own way back is refused before anything is
+                // written. A row this same call creates is a `needs`, not this: `wait_on` attaches
+                // to a row already on the board.
+                "row" => {
+                    let target = obj
+                        .get("row")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let own = content.trim();
+                    if target.is_empty() {
+                        return refused(format!("wait_on entry {n}'s `row` is empty"), shape());
+                    }
+                    if target == own {
+                        return refused(
+                            format!("wait_on entry {n} would have \"{own}\" wait on itself"),
+                            shape(),
+                        );
+                    }
+                    let board = self.board.snapshot();
+                    if !board.iter().any(|r| r.content.trim() == target) {
+                        let open: Vec<String> = board
+                            .iter()
+                            .filter(|r| {
+                                !matches!(r.status, TodoStatus::Completed | TodoStatus::Cancelled)
+                            })
+                            .take(boards::NAMED)
+                            .map(|r| format!("\"{}\"", r.content.trim()))
+                            .collect();
+                        return refused(
+                            format!(
+                                "wait_on entry {n} names no row: \"{}\" is not on this board{}",
+                                target,
+                                match open.is_empty() {
+                                    true => ", and no open row at all to wait on".to_string(),
+                                    false => format!(" — its open rows are {}", open.join(", ")),
+                                }
+                            ),
+                            shape(),
+                        );
+                    }
+                    if row_edges_wait_back(&board, &plan, own, &target) {
+                        return refused(
+                            format!(
+                                "wait_on entry {n} would close a cycle: \"{target}\" already \
+                                 waits its own way back to \"{own}\""
+                            ),
+                            shape(),
+                        );
+                    }
+                    Wait::On(TodoNeed::Row { content: target })
                 }
                 // The operator, asked - no handle to resolve: the question is the wait, and it
                 // ends when they answer it (or when the model takes it off having worked it out).
@@ -4366,7 +4429,51 @@ impl TodoWriteTool {
             ended,
         })
     }
+}
 
+/// Whether `to` waits its own way back to `from` along row edges - the `needs` rows the board
+/// already holds, and the row waits earlier entries of the same `wait_on` have already planned -
+/// so a new "`from` waits on `to`" edge would close a cycle. Depth-first, and row edges only:
+/// a cycle through a job, a child or an operator's answer has a way out of itself (they end,
+/// and the row is freed), a cycle of ROWS has none - no row of it can ever start.
+fn row_edges_wait_back(
+    board: &[TodoItem],
+    planned: &[(String, Wait)],
+    from: &str,
+    to: &str,
+) -> bool {
+    let mut seen: Vec<String> = vec![to.to_string()];
+    let mut stack: Vec<String> = vec![to.to_string()];
+    while let Some(cur) = stack.pop() {
+        let mut nexts: Vec<String> = Vec::new();
+        if let Some(row) = board.iter().find(|r| r.content.trim() == cur) {
+            for need in &row.needs {
+                if let TodoNeed::Row { content } = need {
+                    nexts.push(content.trim().to_string());
+                }
+            }
+        }
+        for (row, wait) in planned {
+            if row.trim() == cur
+                && let Wait::On(TodoNeed::Row { content }) = wait
+            {
+                nexts.push(content.trim().to_string());
+            }
+        }
+        for next in nexts {
+            if next == from {
+                return true;
+            }
+            if !seen.contains(&next) {
+                seen.push(next.clone());
+                stack.push(next);
+            }
+        }
+    }
+    false
+}
+
+impl TodoWriteTool {
     /// The asks a call carries, posted AFTER the board write - the order this fn exists to state.
     ///
     /// The two orders are not the same, and this one is chosen: the board write (the rows, the

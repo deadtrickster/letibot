@@ -686,3 +686,157 @@ fn a_row_waits_on_every_job_it_names_until_all_of_them_end() {
         "both ended"
     );
 }
+
+// -- a row of this board, waited on by its own words ------------------
+
+/// The `row` form (R456): a row waits on another row of this board, named the way `needs` names
+/// one - by its exact content - and the edge that lands is the same `TodoNeed::Row` a `needs`
+/// entry writes.
+#[test]
+fn a_row_wait_names_another_row_of_this_board() {
+    let board = Arc::new(TodoBoard::new(vec![
+        item("Run the gate", TodoStatus::Pending),
+        item("Fix the gate", TodoStatus::Pending),
+    ]));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.wait_on(
+        &json!([{"content": "Fix the gate", "row": "Run the gate"}]),
+        None,
+    );
+    assert!(ok(&r), "{}", refusal(&r));
+    let row = board
+        .snapshot()
+        .into_iter()
+        .find(|t| t.content == "Fix the gate")
+        .expect("the row is on the board");
+    assert_eq!(
+        row.needs,
+        vec![TodoNeed::Row {
+            content: "Run the gate".into()
+        }],
+        "the edge is the `needs` edge, by content"
+    );
+}
+
+/// A `row` that names nothing is refused in the call that writes it, and the row it was going on
+/// keeps no edge: a wait on a name nobody wrote would wait for nothing, forever.
+#[test]
+fn a_row_wait_naming_no_row_is_refused_and_nothing_is_written() {
+    let board = Arc::new(TodoBoard::new(vec![item(
+        "Run the gate",
+        TodoStatus::Pending,
+    )]));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.wait_on(
+        &json!([{"content": "Run the gate", "row": "Ship it"}]),
+        None,
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "a name matching no row is refused: {:?}",
+        r.outcome
+    );
+    assert!(
+        refusal(&r).contains("Ship it"),
+        "the refusal names what it could not place: {}",
+        refusal(&r)
+    );
+    assert!(
+        board.snapshot()[0].needs.is_empty(),
+        "and the row it was going on keeps no edge"
+    );
+}
+
+/// A row cannot wait on itself: the edge would keep it quiet for a thing that is itself.
+#[test]
+fn a_row_cannot_wait_on_itself() {
+    let board = Arc::new(TodoBoard::new(vec![item(
+        "Run the gate",
+        TodoStatus::Pending,
+    )]));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.wait_on(
+        &json!([{"content": "Run the gate", "row": "Run the gate"}]),
+        None,
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "a self-wait is refused: {:?}",
+        r.outcome
+    );
+    assert!(
+        refusal(&r).contains("wait on itself"),
+        "the refusal says why: {}",
+        refusal(&r)
+    );
+    assert!(board.snapshot()[0].needs.is_empty());
+}
+
+/// Two row waits that wait each other round close a cycle no row of can ever start, and the
+/// second entry is refused - the call is ONE write, so the first entry's edge is not there
+/// either: a half-written cycle is worse than no edge.
+#[test]
+fn two_row_waits_waiting_each_other_are_refused_as_a_cycle() {
+    let board = Arc::new(TodoBoard::new(vec![
+        item("Run the gate", TodoStatus::Pending),
+        item("Fix the gate", TodoStatus::Pending),
+    ]));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.wait_on(
+        &json!([
+            {"content": "Fix the gate", "row": "Run the gate"},
+            {"content": "Run the gate", "row": "Fix the gate"}
+        ]),
+        None,
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "a cycle is refused: {:?}",
+        r.outcome
+    );
+    assert!(
+        refusal(&r).contains("cycle"),
+        "the refusal names the loop: {}",
+        refusal(&r)
+    );
+    assert!(
+        board.snapshot().iter().all(|t| t.needs.is_empty()),
+        "one write, one refusal: the first entry's edge is not there either"
+    );
+}
+
+/// The cycle runs through the board's own `needs` too: a row that already waits on A, asked to
+/// wait on a row A waits on, would close the same loop - and the board's edges are edges.
+#[test]
+fn a_row_wait_closing_a_cycle_through_a_needs_edge_is_refused() {
+    let board = Arc::new(TodoBoard::new(vec![
+        needs("Run the gate", TodoStatus::Pending, &["Fix the gate"]),
+        item("Fix the gate", TodoStatus::Pending),
+    ]));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.wait_on(
+        &json!([{"content": "Fix the gate", "row": "Run the gate"}]),
+        None,
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "a cycle is refused: {:?}",
+        r.outcome
+    );
+    assert!(
+        refusal(&r).contains("cycle"),
+        "the refusal names the loop: {}",
+        refusal(&r)
+    );
+    assert_eq!(
+        board.snapshot()[0].needs,
+        vec![TodoNeed::Row {
+            content: "Fix the gate".into()
+        }],
+        "the waiting row keeps only the edge it already had"
+    );
+    assert!(
+        board.snapshot()[1].needs.is_empty(),
+        "and the row asked to wait is untouched"
+    );
+}
