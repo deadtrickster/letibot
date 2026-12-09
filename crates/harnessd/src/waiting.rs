@@ -43,8 +43,9 @@ impl PersonWaiting {
         self.state.store(NOBODY, Ordering::Relaxed);
     }
 
-    /// The line that opened this turn is a person's own - the operator's, or a seat's - so somebody
-    /// is waiting on the answer even with no head attached to this session.
+    /// The line that opened this turn is a person's own typing - at one of their heads, or on
+    /// their own command line - so somebody is waiting on the answer even with no head attached to
+    /// this session. A seat's line never comes here: see [`a_persons_head`].
     pub(crate) fn a_person_spoke(&self) {
         self.state.store(A_PERSON, Ordering::Relaxed);
     }
@@ -82,6 +83,14 @@ fn read(heads: usize, state: u8) -> Priority {
     }
 }
 
+/// The head kinds a person types at: rano's terminal, and an editor's ACP client (Zed and the
+/// like), which is a person typing in an editor. Every other kind is a program's - the bridge's
+/// `remote` seat and the TUI's own one-shot commands, `flowy` - and a program's line is not a
+/// person waiting, whoever hands it the keyboard.
+pub(crate) fn a_persons_head(kind: &str) -> bool {
+    matches!(kind.trim(), "tui" | "acp")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,11 +110,23 @@ mod tests {
         assert_eq!(read(0, NOBODY), Priority::Batch);
     }
 
-    /// A Claude Code seat has no head of this daemon's attached, and the person at it typed the
-    /// line: they are waiting, so the turn is interactive.
+    /// A person typed the line at their terminal and then walked away from it: nobody's head is
+    /// attached, and the answer is still theirs.
     #[test]
     fn a_persons_own_line_is_interactive_without_a_head() {
         assert_eq!(read(0, A_PERSON), Priority::Interactive);
+    }
+
+    /// A person's typing is a person's whether their head is a terminal or an editor's agent, and
+    /// a bridged seat (`remote`) or `flowy` is a program's.
+    #[test]
+    fn a_persons_head_is_the_terminal_and_the_editors_agent() {
+        assert!(a_persons_head("tui"));
+        assert!(a_persons_head(" tui "));
+        assert!(a_persons_head("acp"));
+        assert!(!a_persons_head("remote"));
+        assert!(!a_persons_head("flowy"));
+        assert!(!a_persons_head(""));
     }
 
     /// A compaction summary or a fold runs inside a turn somebody is watching, and it is not what

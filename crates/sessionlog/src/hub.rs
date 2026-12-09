@@ -1201,6 +1201,17 @@ impl Hub {
             .map(|h| h.identity.clone())
     }
 
+    /// The kind a head attached as, by id: `tui` is a person at a terminal, `remote` a bridge and
+    /// `acp` an editor's agent. `None` for a head this hub is not holding: a line queued by a
+    /// connection that has gone is nobody waiting at it.
+    pub fn kind_of(&self, head_id: &str) -> Option<String> {
+        self.lock()
+            .heads
+            .iter()
+            .find(|h| h.id == head_id)
+            .map(|h| h.kind.clone())
+    }
+
     /// The shared channel, for the daemon to hand to the exec backend.
     pub fn promote_channel(&self) -> Arc<Mutex<Option<String>>> {
         self.promote.clone()

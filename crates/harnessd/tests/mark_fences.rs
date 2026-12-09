@@ -111,7 +111,7 @@ fn a_suggest_fence_is_published_with_its_kind_its_body_and_the_buffers_lines() {
             "fill the gap please",
             &[],
             Some(&context),
-            &letibot_harnessd::Voice::Operator,
+            &letibot_harnessd::Voice::Operator(Some("tui".into())),
             Vec::new(),
         )
         .map(Some)

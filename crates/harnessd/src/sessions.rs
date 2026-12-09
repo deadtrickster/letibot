@@ -2726,7 +2726,7 @@ impl<'a> Sessions<'a> {
             text,
             &[],
             None,
-            &crate::harness::Voice::Operator,
+            &crate::harness::Voice::Operator(None),
             Vec::new(),
         )
     }
@@ -4482,7 +4482,7 @@ impl<'a> Sessions<'a> {
                 // One line, because everything a turn needs around it - the title, the wake, the failure
                 // notice, the compaction at the wall - is in `run_prompt`, which the scripted path also
                 // calls. One copy, so the compaction is never missed.
-                let voice = crate::harness::Voice::of_command(cmd);
+                let voice = crate::harness::Voice::of_command(cmd, hub.as_deref());
                 match self.run_prompt(
                     session_id,
                     text,
@@ -4945,7 +4945,7 @@ impl<'a> Sessions<'a> {
                 };
                 match settled {
                     Ok(line) => {
-                        let voice = crate::harness::Voice::of_command(cmd);
+                        let voice = crate::harness::Voice::of_command(cmd, hub.as_deref());
                         match self.turn(session_id, Door::Prompt, |h| {
                             h.submit_voiced(&voice, &line, Vec::new(), Vec::new())
                                 .map(Some)
@@ -5034,7 +5034,7 @@ impl<'a> Sessions<'a> {
             // thread of its own - a run that held THIS worker held every other session's work with it.
             CommandKind::LoadSkill { name, then } => {
                 let (name, then) = (name.clone(), then.clone());
-                let voice = crate::harness::Voice::of_command(cmd);
+                let voice = crate::harness::Voice::of_command(cmd, hub.as_deref());
                 match self.turn(session_id, Door::Prompt, |h| {
                     h.load_skill(&name, &then, &voice).map(Some)
                 }) {
@@ -5302,7 +5302,7 @@ impl<'a> Sessions<'a> {
                         &line,
                         &verb,
                         &rest,
-                        &crate::harness::Voice::of_command(cmd),
+                        &crate::harness::Voice::of_command(cmd, hub.as_deref()),
                     )
                 {
                     return outcome;

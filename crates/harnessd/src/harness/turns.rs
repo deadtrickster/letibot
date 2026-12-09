@@ -267,8 +267,9 @@ pub(crate) const CHEAP_WAKE_TOKENS: u32 = 512;
 /// operator typed it is a peer or the harness, never the operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Voice {
-    /// The operator typed it, at a head that is theirs.
-    Operator,
+    /// The operator's own words, and the kind of head they were typed at - `None` is their own
+    /// command line, which has no head at all.
+    Operator(Option<String>),
     /// An agent or program sent it under this handle.
     Peer(String),
     /// The harness composed it.
@@ -277,16 +278,30 @@ pub enum Voice {
 
 impl Voice {
     /// A queued command's sender, read the one way every consumer reads it - see
-    /// [`letibot_sessionlog::hub::QueuedCommand::peer`].
-    pub fn of_command(cmd: &letibot_sessionlog::hub::QueuedCommand) -> Voice {
+    /// [`letibot_sessionlog::hub::QueuedCommand::peer`] - and, for the person's own line, the head
+    /// it was typed at: the socket treats a bridged seat's connection as the operator's.
+    pub fn of_command(
+        cmd: &letibot_sessionlog::hub::QueuedCommand,
+        hub: Option<&letibot_sessionlog::hub::Hub>,
+    ) -> Voice {
         match cmd.peer() {
             Some(from) => Voice::Peer(from),
-            None => Voice::Operator,
+            None => Voice::Operator(hub.and_then(|h| h.kind_of(&cmd.head_id))),
         }
     }
 
     pub fn is_operator(&self) -> bool {
-        matches!(self, Voice::Operator)
+        matches!(self, Voice::Operator(_))
+    }
+
+    /// Whether a PERSON typed these words: at a terminal of theirs, or on their own command line.
+    /// A seat's program types as the operator on the socket, and its line is nobody's wait.
+    pub fn a_person_typed(&self) -> bool {
+        match self {
+            Voice::Operator(None) => true,
+            Voice::Operator(Some(kind)) => crate::waiting::a_persons_head(kind),
+            Voice::Peer(_) | Voice::Agent => false,
+        }
     }
 }
 
@@ -297,8 +312,8 @@ impl Harness {
         self.waiting.a_turn_begins();
     }
 
-    /// The row that opened this turn is a person's own words, so the answer is being waited for even
-    /// with no head attached to this session: a bridged seat's operator has no head of ours.
+    /// The line that opened this turn is a person's own typing, so the answer is being waited for
+    /// even with no head attached to this session.
     pub(crate) fn a_person_spoke(&self) {
         self.waiting.a_person_spoke();
     }
@@ -362,13 +377,17 @@ impl Harness {
         extra: Vec<UserPart>,
         beside: Vec<String>,
     ) -> Result<Reply, HarnessError> {
+        // Read once, off the door's own fact: whether a person is waiting is not something the row
+        // the turn opens with can say, because a seat types with the operator's signature.
+        let a_person = voice.a_person_typed();
         match voice {
-            Voice::Operator => self.submit_said(
+            Voice::Operator(_) => self.submit_said(
                 Speaker::Operator,
                 letibot_transcript::Speaker::Operator,
                 text,
                 extra,
                 beside,
+                a_person,
             ),
             Voice::Peer(from) => {
                 let said = letibot_transcript::Speaker::signed(from, text);
@@ -378,6 +397,7 @@ impl Harness {
                     &said,
                     extra,
                     beside,
+                    a_person,
                 )
             }
             Voice::Agent => self.submit_said(
@@ -386,6 +406,7 @@ impl Harness {
                 text,
                 extra,
                 beside,
+                a_person,
             ),
         }
     }
@@ -400,15 +421,18 @@ impl Harness {
     ) -> Result<Reply, HarnessError> {
         let row = match speaker {
             Speaker::Operator => letibot_transcript::Speaker::Operator,
-            // A session talking to itself, a tool's row, a parent's message: none of
-            // them is the operator's words, and none may be drawn as them.
+            // A session talking to itself, a tool's row, a parent's message: none of them is the
+            // operator's words, and none may be drawn as them.
             Speaker::Agent | Speaker::Tool => letibot_transcript::Speaker::Agent,
         };
-        self.submit_said(speaker, row, text, Vec::new(), Vec::new())
+        // The operator's own command line is a person's; the other speakers are nobody waiting.
+        let a_person = matches!(speaker, Speaker::Operator);
+        self.submit_said(speaker, row, text, Vec::new(), Vec::new(), a_person)
     }
 
     /// One turn, with the trail's speaker and the row's given apart: a peer's row names its sender,
-    /// which the trail has no word for and records as context. `beside` are the harness's rows.
+    /// which the trail has no word for and records as context. `beside` are the harness's rows, and
+    /// `a_person` is the door's word on whether a person typed these words.
     fn submit_said(
         &mut self,
         speaker: Speaker,
@@ -416,15 +440,16 @@ impl Harness {
         text: &str,
         extra: Vec<UserPart>,
         beside: Vec<String>,
+        a_person: bool,
     ) -> Result<Reply, HarnessError> {
         // A shadow's record is opened to be read: a turn here would be a model answering the
         // operator in the shadow's name.
         if self.cfg.seat == crate::config::Seat::Shadow {
             return Err(HarnessError::Setup(SHADOW_READ_ONLY.into()));
         }
-        // A person typed these words, at a head or at a bridged seat: somebody is waiting on the
-        // answer even when no head of this daemon's is attached.
-        if matches!(row, letibot_transcript::Speaker::Operator) {
+        // Somebody typed this at their own keyboard, and is waiting even when no head of this
+        // daemon's is attached: a seat's line is an agent's, and waits for nobody.
+        if a_person {
             self.a_person_spoke();
         }
         // New words start a new turn: a nudge held for the last one never goes out after them.

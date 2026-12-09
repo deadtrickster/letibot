@@ -147,4 +147,5 @@ mod steer_door;
 mod store_writes;
 mod unbounded;
 mod usage_notice;
+mod waiting;
 mod workspace;

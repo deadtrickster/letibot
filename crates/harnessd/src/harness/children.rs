@@ -1588,7 +1588,7 @@ pub(crate) fn serve_child_with(
                 continue;
             }
             OwnWork::Command(cmd) => {
-                let voice = Voice::of_command(&cmd);
+                let voice = Voice::of_command(&cmd, Some(hub));
                 (
                     cmd.kind,
                     cmd.identity,
