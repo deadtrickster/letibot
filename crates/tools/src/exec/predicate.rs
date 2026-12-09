@@ -492,7 +492,10 @@ fn remedy(hazards: &[Hazard]) -> &'static str {
     }
 }
 
-/// The note an admitted probe carries: a wrong number, not a refusal.
+/// The note an admitted probe carries: a wrong number, not a refusal. A probe on the far side
+/// of an `ssh` (R458, mac1 #4226) gets the same notice - the remote shell carrying the operand
+/// is what inflates its count - and the escapes that work there rather than this box's
+/// cgroup advice, which answers a question about a machine the far side cannot see.
 pub fn annotation(hazards: &[Hazard]) -> String {
     let mut s = String::from(
         "this predicate also matches the process asking, so the count it returns is \
@@ -516,7 +519,16 @@ pub fn annotation(hazards: &[Hazard]) -> String {
         }
     }
     s.push_str(&parts.join(", "));
-    s.push_str(". `job_list` answers the same question from cgroup membership, with no pattern.");
+    if hazards.iter().any(|h| h.predicate.remote) {
+        s.push_str(
+            ". On the machine `ssh` reaches the same two escapes work: the `[b]racket` trick \
+             inside the command (`pgrep -f '[m]y-pattern'`), or a DONE-MARKER file it leaves.",
+        );
+    } else {
+        s.push_str(
+            ". `job_list` answers the same question from cgroup membership, with no pattern.",
+        );
+    }
     s
 }
 
@@ -649,12 +661,24 @@ mod tests {
         assert_eq!(h[0].predicate.tool, "ps|grep");
         assert!(h[0].predicate.remote);
 
-        // With no loop around it, the far side's probe is a count: annotated, not refused.
+        // With no loop around it, the far side's probe is a count: annotated, not refused -
+        // and it gets the same self-match notice a local probe does (mac1 #4226), with the
+        // escapes that work on the other machine. `job_list` cannot answer about that box.
         let v = examine("ssh h 'pgrep -f arangod'", &[]);
         let Verdict::Annotate(h) = &v else {
             panic!("a remote probe is a count, not a deadlock: {v:?}")
         };
         assert!(h[0].predicate.remote);
+        let note = annotation(h);
+        assert!(note.contains("the far side"), "{note}");
+        assert!(
+            note.contains("[b]racket") && note.contains("DONE-MARKER"),
+            "the far side's escapes are named: {note}"
+        );
+        assert!(
+            !note.contains("from cgroup membership"),
+            "a remote probe is not answered by this box's cgroup: {note}"
+        );
 
         // And a NAME predicate on the far side (`pgrep arangod`) matches process names there,
         // so the remote shell is not a witness and nothing is claimed.
