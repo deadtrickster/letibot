@@ -1,6 +1,9 @@
 //! What a `say`'s kind does to the wake path: an `fyi` is a note to the room it sits in and an
 //! ADDRESS to the reader it names, a `blocker` rings the room it was said in and arrives as a full
-//! turn, and an ordinary line keeps waking as before.
+//! turn, an `announce` is for every seat of the room and not for a reader it can name, and an
+//! ordinary line keeps waking as before. The `announce` case is the reported one: a session whose
+//! own room is elsewhere was woken by no host-room announcement at all, and was left with no
+//! transcript row for it.
 
 use super::*;
 
@@ -174,6 +177,69 @@ fn an_fyi_rings_only_the_reader_it_names_and_a_blocker_is_a_full_turn() {
     server.stop();
 }
 
+/// An `announce` is for every seat of the room, not for a reader it can name: a session whose own
+/// room is elsewhere is owed the wake, and what it wakes is a full turn rather than something a
+/// cheap turn passes over - the way a steer is taken at the next boundary.
+#[test]
+fn an_announcement_is_not_host_chatter_between_others() {
+    let scratch = Scratch::new("announce");
+    let path = scratch.0.join("room.sock");
+    let server =
+        letibot_room::Server::serve(&path, letibot_room::Room::new()).expect("a room to talk to");
+    let me_id = "s-a-announce";
+    let rung: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let bell: Arc<dyn Fn(&str) + Send + Sync> = {
+        let rung = Arc::clone(&rung);
+        Arc::new(move |session: &str| rung.lock().unwrap().push(session.to_string()))
+    };
+    let _me = SessionRoom::connect(me_id, &path, "f4f4f4f4f4f4", None, bell.clone(), None)
+        .expect("this session connects");
+    let other = SessionRoom::connect("s-b-announce", &path, "f4f4f4f4f4f4", None, bell, None)
+        .expect("the peer connects");
+
+    // The host room: the one room on the box every seat shares, and the one this session is NOT in
+    // by default - its project is `f4f4f4f4f4f4`.
+    other
+        .call(
+            "say",
+            &json!({"room": "host", "text": "the box restarts at six", "kind": "announce"}),
+        )
+        .expect("an announcement is said in the host room by anyone who is in it");
+
+    assert!(
+        a_note_is_waiting(me_id),
+        "the announcement never reached `{me_id}`'s queue: read as ordinary host chatter between others"
+    );
+    let taken = wake::take_wake(me_id);
+    let noted = taken.text();
+    let line = noted
+        .iter()
+        .find(|line| line.contains("the box restarts at six"))
+        .unwrap_or_else(|| panic!("the announcement was not noted: {taken:?}"));
+    assert!(
+        !line.contains("passing by"),
+        "an announcement is not something a session passed by: {line}"
+    );
+    assert!(
+        !taken.cheap,
+        "an announcement woke a cheap turn, which is the one take a session mid-turn passes over: {taken:?}"
+    );
+    assert!(
+        rung.lock().unwrap().iter().any(|s| s == me_id),
+        "an announcement did not ring the bell: {:?}",
+        rung.lock().unwrap()
+    );
+    the_ack_landed(&server, me_id);
+    // And a session that was mid-turn does not lose it to the cheap take: the wake it rang runs a
+    // full turn after instead.
+    wake::put_back(me_id, taken.lines);
+    assert!(
+        wake::take_if_cheap(me_id).is_empty(),
+        "a cheap turn took an announcement, which is the one line it must pass over"
+    );
+    server.stop();
+}
+
 /// An ordinary line still wakes its room, as it did before kinds: the kind mechanism did not take
 /// the old wake away.
 #[test]
@@ -192,27 +258,25 @@ fn an_ordinary_line_still_wakes_the_room_it_is_said_in() {
     let _me = SessionRoom::connect(
         me_id,
         &path,
-        letibot_room::DEFAULT_PROJECT,
+        // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette refuses a
+        // session's unaddressed line - so it cannot carry an ordinary one (R460).
+        "dddddddddddd",
         None,
         bell.clone(),
         None,
     )
     .expect("this session connects");
-    let other = SessionRoom::connect(
-        other_id,
-        &path,
-        letibot_room::DEFAULT_PROJECT,
-        None,
-        bell,
-        None,
-    )
-    .expect("the peer connects");
+    let other = SessionRoom::connect(other_id, &path, "dddddddddddd", None, bell, None)
+        .expect("the peer connects");
     other
         .call(
+            // The room this session sits in, said to the room: an ordinary line, which is what this
+            // test is about. Not an `announce` - that kind now says what it is and is owed to every
+            // seat of the room (R460), so it cannot stand in for an ordinary line here.
             "say",
-            &json!({"room": "host", "text": "the build is green", "kind": "announce"}),
+            &json!({"room": "project", "text": "the build is green"}),
         )
-        .expect("an announcement");
+        .expect("a say");
     let deadline = std::time::Instant::now() + crate::testing::PATIENCE;
     while std::time::Instant::now() < deadline && wake::waiting(me_id) == 0 {
         std::thread::sleep(std::time::Duration::from_millis(20));

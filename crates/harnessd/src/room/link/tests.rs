@@ -442,26 +442,23 @@ fn a_sessions_unaddressed_chat_wakes_every_other_session() {
     let _me = SessionRoom::connect(
         me_id,
         &path,
-        letibot_room::DEFAULT_PROJECT,
+        // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette refuses a
+        // session's unaddressed line - so it cannot carry an ordinary one (R460).
+        "eeeeeeeeeeee",
         None,
         bell.clone(),
         None,
     )
     .expect("s-a connects");
-    let other = SessionRoom::connect(
-        other_id,
-        &path,
-        letibot_room::DEFAULT_PROJECT,
-        None,
-        bell,
-        None,
-    )
-    .expect("s-b connects");
+    let other = SessionRoom::connect(other_id, &path, "eeeeeeeeeeee", None, bell, None)
+        .expect("s-b connects");
     other
         .call(
+            // Its own room, said to the room: an ordinary unaddressed line, which reads as passing
+            // by because no reply is asked of it. Not the host room, and not an `announce` - an
+            // announcement is for the whole room and is owed to every seat of it (R460).
             "say",
-            &serde_json::json!({"room": "host", "text": "arango session: two questions",
-                "kind": "announce"}),
+            &serde_json::json!({"room": "project", "text": "arango session: two questions"}),
         )
         .expect("a say");
     let mut said: Vec<String> = Vec::new();
@@ -638,15 +635,17 @@ fn a_host_line_between_others_does_not_wake_a_project_session() {
     let line = until_note(me_id, "the build is red");
     assert!(line.contains("to all, passing by"), "{line}");
 
-    // The host room's chatter between two others: a broadcast, and a mention of the third
-    // session. Neither is mine, and neither is a room I sit in.
-    other
-        .call(
-            "say",
-            &serde_json::json!({"room": "host", "text": "anyone seen the fleet key?",
-                "kind": "announce"}),
-        )
-        .expect("a say");
+    // The host room's chatter between two others: one of my project's sessions naming a seat of
+    // another. A mention is the one way a session's host-room line is admissible without being an
+    // announcement, and an announcement now says what it is and wakes the whole room (R460) - so it
+    // cannot be the vehicle for "chatter between others" any more. Neither line is mine, and
+    // neither is a room I sit in.
+    same.call(
+        "say",
+        &serde_json::json!({"room": "host",
+            "text": format!("@{other_id} anyone seen the fleet key?")}),
+    )
+    .expect("a say");
     other
         .call(
             "say",

@@ -179,11 +179,13 @@ impl SayKind {
     }
 
     /// Is this a word a stored message has to carry, because it changes how a reader treats it?
-    /// `post`, an announcement and an unknown word do not: they read as they always did.
+    /// `post` and an unknown word do not: they read as they always did. An `announce` DOES: it
+    /// addresses the room and not a reader, so a reader that could not see the word would read it as
+    /// ordinary host chatter between others and leave the line unseen.
     pub fn recorded(self) -> bool {
         matches!(
             self,
-            SayKind::Fyi | SayKind::Ask | SayKind::Blocker | SayKind::Decision
+            SayKind::Fyi | SayKind::Ask | SayKind::Announce | SayKind::Blocker | SayKind::Decision
         )
     }
 }

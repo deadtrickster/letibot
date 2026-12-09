@@ -369,7 +369,7 @@ pub enum Attention {
 }
 
 /// The refs a `say` of `kind` carries: the caller's own, plus the one that records a kind a reader
-/// has to see. A post, an announcement and an unknown word record nothing, and a line already at
+/// has to see. A post and an unknown word record nothing, and a line already at
 /// [`MAX_REFS`] is refused rather than left unflagged.
 pub fn with_say_ref(kind: crate::SayKind, refs: &[Ref]) -> Result<Vec<Ref>, crate::Refused> {
     let mut out = refs.to_vec();
@@ -491,6 +491,7 @@ impl Message {
             crate::SayKind::Blocker => out.push_str(", blocker"),
             crate::SayKind::Decision => out.push_str(", decision"),
             crate::SayKind::Fyi => out.push_str(", fyi"),
+            crate::SayKind::Announce => out.push_str(", announce"),
             _ => {}
         }
         if self.impersonates() {
@@ -504,7 +505,8 @@ impl Message {
 
     /// Why this message reached a reader, from the room's `names_you`, so a model can stay quiet
     /// without reasoning about it. An `fyi` is a note to everyone it only passes and an address to
-    /// the reader it NAMES; a `blocker` is never a cheap turn whatever it names.
+    /// the reader it NAMES; a `blocker` and an `announce` are never a cheap turn whatever they name -
+    /// an announcement is for the whole room, so nobody it reached passed by.
     pub fn reach(&self, names_you: bool) -> Reach {
         if self.kind == Seat::Operator {
             return Reach::Operator;
@@ -514,7 +516,7 @@ impl Message {
         }
         match self.say_kind() {
             crate::SayKind::Fyi if !names_you => Reach::Passing,
-            crate::SayKind::Blocker => Reach::Addressed,
+            crate::SayKind::Blocker | crate::SayKind::Announce => Reach::Addressed,
             _ if names_you => Reach::Addressed,
             _ => Reach::Passing,
         }
@@ -611,6 +613,9 @@ impl Message {
     /// operator wakes wherever they speak; a room line wakes that room's own sessions; talk between
     /// two others wakes nobody else. An `fyi` reaches its room as a note (`Passing`) and whoever
     /// it names as an address. A `blocker` rings its target and the room, which is blocked on it.
+    /// An `announce` rings EVERY seat the room may show it to, whoever that session's own room is:
+    /// it addresses the room and not a reader, so a session of another project is owed the wake -
+    /// that is the whole of the kind.
     pub fn wakes(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
         if self.author == who {
             return false;
@@ -620,6 +625,11 @@ impl Message {
             crate::SayKind::Blocker => {
                 return named || self.kind == Seat::Operator || sits_in(&self.room);
             }
+            // The room pushes a line to a seat only if that seat may see it
+            // (`Server::visible` -> `may_see`), so every seat this predicate is asked about is one
+            // the room already showed the announcement to. `sits_in` is not consulted: a session of
+            // another project is owed this wake too, and it sits in no room but its own.
+            crate::SayKind::Announce => return true,
             _ => {}
         }
         named

@@ -162,8 +162,8 @@ fn an_old_frame_and_an_unknown_word_both_decode_as_an_ordinary_line() {
     }
 }
 
-/// The kind rides the refs, so what the room stores is what the reader is told: a post and an
-/// announcement record nothing, and an `fyi`, a `blocker` and a `decision` come back as themselves.
+/// The kind rides the refs, so what the room stores is what the reader is told: a post records
+/// nothing, and an `fyi`, a `blocker` and a `decision` come back as themselves.
 #[test]
 fn a_kind_is_read_back_from_the_message_the_room_stored() {
     let dir = Scratch::new();
@@ -338,6 +338,54 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
     assert_eq!(fyi_dm.room, chat::DM_ROOM);
     assert_eq!(fyi_dm.reach(true), chat::Reach::Dm);
     assert_eq!(fyi_dm.reach(false), chat::Reach::Passing);
+}
+
+/// An `announce` names the ROOM and not a reader, so the room keeps that fact and every seat it may
+/// show the line to is owed the wake - a session whose own room is elsewhere included. Before this
+/// an announcement was stored as an ordinary post with no kind ref at all, so every reader downstream
+/// saw host chatter between others and dropped it.
+#[test]
+fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let a = seat(&server, "s-a", Seat::Session);
+
+    let announce = said(a.call(Request::Say {
+        id: "an".into(),
+        room: HOST_ROOM.into(),
+        text: "the box restarts at six".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: SayKind::Announce,
+    }));
+    assert_eq!(announce.room, HOST_ROOM);
+    assert_eq!(
+        announce.say_kind(),
+        SayKind::Announce,
+        "the stored line no longer says it was an announcement: {}",
+        announce.line()
+    );
+    assert!(
+        announce.wakes("s-b", false, |_| false),
+        "an announcement woke nobody who was not already sitting in the room it was said in"
+    );
+    assert_eq!(
+        announce.reach(false),
+        chat::Reach::Addressed,
+        "an announcement is for everybody it reached, so it is never passing by"
+    );
+    assert!(
+        !announce.delivered(false, 600).contains("passing by"),
+        "{}",
+        announce.delivered(false, 600)
+    );
+    // And the author is still not woken by its own line.
+    assert!(
+        !announce.wakes("s-a", false, |_| false),
+        "a seat is woken by its own announcement"
+    );
 }
 
 /// A dm is answered in the dm. A seat that answers one with a plain room line that names the

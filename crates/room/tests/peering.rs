@@ -18,8 +18,8 @@ use letibot_room::peer::{
 };
 use letibot_room::server::Server;
 use letibot_room::{
-    AskState, AskView, Event, Group, Member, Message, Refused, Request, Response, Room, Seat,
-    Speaker,
+    AskState, AskView, Event, Group, HOST_ROOM, Member, Message, Refused, Request, Response, Room,
+    SayKind, Seat, Speaker,
 };
 
 mod support;
@@ -534,6 +534,59 @@ fn a_dm_to_seat_on_another_box_goes_over_the_link_and_reaches_that_seat() {
     assert_eq!(
         got.author, "lab1/s-a1",
         "the author is the id it was sent from"
+    );
+}
+
+/// An announcement names the ROOM and not a seat, so it crosses a link as itself: the far box files
+/// it in the room it was said in and pushes it to the seats here. Before this it never crossed at
+/// all - a link carried only what was addressed to a seat on the far side, and an announcement
+/// addresses nobody by construction.
+#[test]
+fn an_announcement_crosses_the_link_and_reaches_the_other_boxes_seat() {
+    let (a, b) = two_boxes(
+        "announce",
+        &an_identity("111122223333"),
+        &an_identity("444455556666"),
+        (true, true),
+    );
+    let speaker = a.seat("s-a1");
+    let listener = b.seat("s-b1");
+    let said = speaker.call(Request::Say {
+        id: "ann-1".into(),
+        room: HOST_ROOM.into(),
+        text: "zz-announce: the box restarts at six".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: SayKind::Announce,
+    });
+    match &said {
+        Response::Said { .. } => {}
+        other => panic!("the announcement was refused on the box that said it: {other:?}"),
+    }
+    let pushed = listener.pushed(3_000);
+    let got = pushed
+        .iter()
+        .find(|m| m.text.contains("zz-announce"))
+        .unwrap_or_else(|| panic!("the other box's seat was pushed no announcement: {pushed:?}"));
+    assert_eq!(
+        got.say_kind(),
+        SayKind::Announce,
+        "the kind survived the crossing: {}",
+        got.line()
+    );
+    assert_eq!(
+        got.author, "lab1/s-a1",
+        "the author is the id it was said from"
+    );
+    assert_eq!(
+        got.room, HOST_ROOM,
+        "it is filed in the room it was said in"
+    );
+    assert_eq!(
+        got.to, None,
+        "an announcement addresses the room, not one seat here"
     );
 }
 

@@ -62,6 +62,9 @@ pub enum PeerEvent {
     },
     /// A chat message for a seat on this box.
     Message(Box<crate::chat::Message>),
+    /// A chat message for the ROOM both boxes hold: an announcement, which addresses no seat and so
+    /// crosses as itself rather than as one line per seat here.
+    Broadcast(Box<crate::chat::Message>),
     /// A consent table a peer sent: its whole one when the link came up, or the row that changed.
     Consents(Vec<crate::peer::frame::ConsentRow>),
 }

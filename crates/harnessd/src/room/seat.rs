@@ -440,7 +440,11 @@ mod tests {
             crate::room::link::SessionRoom::connect(
                 id,
                 &path,
-                letibot_room::DEFAULT_PROJECT,
+                // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette
+                // refuses a session's unaddressed line, so an announcement would have to carry it -
+                // and an announcement is for the whole room and is never passing by (R460). The
+                // passing line this test is about has to be one in a room of its own.
+                "ffffffffffff",
                 None,
                 bell.clone(),
                 None,
@@ -462,10 +466,7 @@ mod tests {
 
         let say = |text: &str| {
             other
-                .call(
-                    "say",
-                    &serde_json::json!({"room": "host", "text": text, "kind": "announce"}),
-                )
+                .call("say", &serde_json::json!({"room": "project", "text": text}))
                 .expect("say");
         };
         let rang_for_me = || {

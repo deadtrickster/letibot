@@ -660,6 +660,7 @@ impl Server {
                 self.introduce(&seats)
             }
             PeerEvent::Message(message) => self.accept_remote(*message),
+            PeerEvent::Broadcast(message) => self.accept_broadcast(*message),
             PeerEvent::Consents(rows) => self.learn_consents(rows),
         }
     }
@@ -824,6 +825,34 @@ impl Server {
         }
     }
 
+    /// An announcement that came over a link: the far box said it in its own copy of the room and
+    /// addressed it to the room and not to a seat here, so this box files it under the sender and
+    /// its seq - a redelivery is the same message, never a second one - and pushes it to whoever may
+    /// see that room. It is not held under an absent seat: there is no seat to hold it for.
+    fn accept_broadcast(&self, message: chat::Message) {
+        let request = format!("peer:{}:{}", message.author, message.seq);
+        // The attachments stay on the box that holds their bytes, for the reason
+        // [`Self::accept_remote`] gives.
+        let response = self.append_and_push(
+            &request,
+            &message.room,
+            &message.author,
+            message.kind,
+            None,
+            None,
+            message.refs.clone(),
+            Vec::new(),
+            &message.text,
+            now_ms(),
+        );
+        if let Response::Refused { why, .. } = response {
+            eprintln!(
+                "room: an announcement from `{}` was refused here ({why})",
+                message.author
+            );
+        }
+    }
+
     /// Does this line address a seat on another box? The one question a record and a link both ask:
     /// a record would be a reference the far box cannot read, and the line's own text is what crosses.
     fn across_boxes(&self, to: Option<&str>) -> bool {
@@ -834,6 +863,14 @@ impl Server {
     /// A line addressed to a seat on another box goes over that box's link. Called from the one
     /// place a message is appended, so every door that can address an id is routed by it.
     fn ship_remote(&self, message: &chat::Message) {
+        // An announcement addresses the room and not a seat, so there is no far id to route it by:
+        // it goes over every link that is up, as itself, and each box files it in its own copy of
+        // the room. Held lines are not for it: what a link is held for is a line owed to a seat of
+        // that box, and an announcement is owed to nobody in particular.
+        if message.to.is_none() && message.say_kind() == crate::SayKind::Announce {
+            self.broadcast(message);
+            return;
+        }
         let Some(id) = message.to.as_deref().and_then(crate::SeatId::parse) else {
             return;
         };
@@ -882,6 +919,38 @@ impl Server {
                      #{} {}",
                     gone.seq,
                     gone.text.lines().next().unwrap_or_default()
+                );
+            }
+        }
+    }
+
+    /// An announcement over every link that is up: it addresses the room, so there is no far seat to
+    /// route it by and no box to hold it for - a box that was away is told the next one it hears.
+    fn broadcast(&self, message: &chat::Message) {
+        // A line that came over a link is not sent back over one, for the reason
+        // [`Self::ship_remote`] gives - and it would send the far box's own line back to it.
+        if crate::SeatId::parse(&message.author).is_some_and(|a| a.host() != self.seat_host()) {
+            return;
+        }
+        let Some(peer) = self.peer() else {
+            return;
+        };
+        // The far side reads the author by its ID, for the reason [`Self::ship_remote`] gives.
+        let mut shipped = message.clone();
+        let author = self.principal_of(&message.author);
+        if !author.is_empty() {
+            shipped.author = author;
+        }
+        for host in peer.up() {
+            if !peer.ship(
+                &host,
+                PeerFrame::Broadcast {
+                    message: shipped.clone(),
+                },
+            ) {
+                eprintln!(
+                    "room: {host}'s link is down, so the announcement did not cross to it - what \
+                     it shares is the room, and this box could not say so"
                 );
             }
         }

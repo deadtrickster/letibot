@@ -56,6 +56,11 @@ pub enum PeerFrame {
     Profiles { seats: Vec<SeatProfile> },
     /// A chat message for a seat on the far side: the only thing a link carries for delivery.
     Message { message: Message },
+    /// A chat message addressed to a ROOM rather than to a seat - an announcement, which names the
+    /// room and not anybody - so it crosses as itself and each box files it in its own copy of the
+    /// room. Not a protocol change: a box that does not know the word skips the line, and an
+    /// announcement is the one thing here a reader can do without.
+    Broadcast { message: Message },
     /// Who may send whom direct messages across projects, as this box holds it: the whole table
     /// when a link comes up, and one row when a consent is given or taken back.
     Consents { rows: Vec<ConsentRow> },
@@ -85,6 +90,7 @@ impl PeerFrame {
             PeerFrame::Ping { .. } => "ping",
             PeerFrame::Profiles { .. } => "profiles",
             PeerFrame::Message { .. } => "message",
+            PeerFrame::Broadcast { .. } => "broadcast",
             PeerFrame::Consents { .. } => "consents",
             PeerFrame::Bye { .. } => "bye",
         }
@@ -167,6 +173,9 @@ mod tests {
             PeerFrame::Ping { at: 12 },
             PeerFrame::Profiles { seats: Vec::new() },
             PeerFrame::Message {
+                message: a_message(),
+            },
+            PeerFrame::Broadcast {
                 message: a_message(),
             },
             PeerFrame::Consents {

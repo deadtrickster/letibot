@@ -1069,6 +1069,9 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
             PeerFrame::Message { message } => {
                 inner.announce_event(PeerEvent::Message(Box::new(message)));
             }
+            PeerFrame::Broadcast { message } => {
+                inner.announce_event(PeerEvent::Broadcast(Box::new(message)));
+            }
             PeerFrame::Consents { mut rows } => {
                 if rows.len() > MAX_CONSENTS {
                     rows.truncate(MAX_CONSENTS);

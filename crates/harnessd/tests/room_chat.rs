@@ -80,20 +80,28 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
         "an author is not woken by itself"
     );
 
-    // A session's announcement in the host room wakes no other session: the host room is
-    // nobody's own room, so a line there is read when it is read, not a turn for everyone.
+    // A session's announcement in the host room wakes the sessions of EVERY project: it addresses
+    // the room and not a reader, so a session of another project is owed the wake, and that is the
+    // whole of the kind (R460). It used to wake nobody - the room stored no trace that the line had
+    // been an announcement at all, so it read as host chatter between others and left no row.
     a1.call(
         "say",
-        &json!({"room": "host", "text": "just thinking aloud", "kind": "announce"}),
+        &json!({"room": "host", "text": "the box restarts at six", "kind": "announce"}),
     )
     .unwrap();
-    // A negative check: no wake is the claim, and a wake that never comes has no later fact to
-    // drive to. It can pass falsely under load, never fail falsely.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let woken = wake::take("s-chat-b1");
+    let woken = wait_for("b1 woken by the announcement", || {
+        let got = wake::take("s-chat-b1");
+        got.iter()
+            .any(|l| l.contains("the box restarts at six"))
+            .then_some(got)
+    });
     assert!(
-        !woken.iter().any(|l| l.contains("just thinking aloud")),
-        "a host announcement woke a session of another project: {woken:?}"
+        woken.iter().any(|l| l.contains(", announce")),
+        "the wake does not say the line was an announcement: {woken:?}"
+    );
+    assert!(
+        !woken.iter().any(|l| l.contains("passing by")),
+        "an announcement is for the whole room, so nobody passed by it: {woken:?}"
     );
 
     // The operator's unaddressed word in the host room wakes both.
