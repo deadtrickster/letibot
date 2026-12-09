@@ -1373,9 +1373,9 @@ fn status_shows_the_model_right_after_leticode_model() {
 
 /// A quiet reading is what a `wait` answers with - but only when it is a reading, and only when
 /// the wait's own business is done (R453). Stated as readings, not raced through a daemon: what
-/// makes these refusals is the SHAPE of the reading, not the moment it was taken.
+/// decides each answer is the SHAPE of the reading, not the moment it was taken.
 #[test]
-fn a_quiet_reading_that_never_read_its_job_list_does_not_end_a_wait() {
+fn a_quiet_reading_ends_a_wait_whether_or_not_it_read_its_job_list() {
     let whole = State::of("s-wait");
     assert!(whole.activity.is_quiet() && whole.jobs_seen);
     assert!(
@@ -1384,28 +1384,25 @@ fn a_quiet_reading_that_never_read_its_job_list_does_not_end_a_wait() {
          quiet is the answer whatever is open"
     );
 
-    // The same reading, on a connection that has not fetched its job list: an empty list because
-    // it has not looked. R453 refuses this to a board's row, and a `wait` telling an orchestrator
-    // "the turn ended, nothing is owed" on it is the same lie told to a different caller.
+    // The same reading on a connection that has not fetched its job list: a daemon this build
+    // cannot ask (a fake one, an answer still out). The list is the SEAT's mirror of the session's
+    // jobs; this decision reads the daemon's activity, which already names every job and child the
+    // session waits on, so an unfetched list is not a reading that owes something.
+    //
+    // Asked here, it held every turn end of such a head until the deadline: `head_reap`'s fake
+    // daemon answers no `ListJobs`, so `s-bye`'s `turn_ended` never arrived at all (60 s, measured
+    // before this fix and green after it).
     let blind = State::of("s-wait").blind_to_jobs();
     assert!(
-        !blind.quiet_ends_a_wait(false, 0),
-        "an absence in a list this head never fetched is not a session with nothing owed"
-    );
-    assert!(
-        !blind.quiet_ends_a_wait(true, 0),
-        "nor is it the end of an armed wait's business"
+        blind.quiet_ends_a_wait(false, 0),
+        "a list this head never fetched is the seat's reading to hold, not the wait's"
     );
 
-    // An OLDER daemon may never answer a `ListJobs` at all. Holding its reading to a list it
-    // cannot be asked for would sit every wait out to its deadline, so the skew is the exception.
-    let older = State {
-        daemon_protocol: Some(1),
-        ..State::of("s-wait").blind_to_jobs()
-    };
+    // An ARMED wait is still the one thing a quiet reading is not enough for, and blindness does
+    // not enter into it: no turn ended since this one parked, so it is owed its boundary.
     assert!(
-        older.quiet_ends_a_wait(false, 0),
-        "a daemon from before the ask is whole without a list it cannot send"
+        !blind.quiet_ends_a_wait(true, 0),
+        "an armed wait ends on a turn boundary, and nothing has ended since it parked"
     );
 }
 

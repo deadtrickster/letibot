@@ -679,27 +679,24 @@ impl State {
     /// `armed` is the wait's own fact: it saw a turn, a call, a job or a child when it parked.
     /// `since` is the ring's tail at that moment.
     ///
-    /// A quiet reading is not always an ending, and these are the two ways it is not:
+    /// The activity is the DAEMON's word on what the session is waiting on, and the session's own
+    /// jobs and children are in that word ([`Waiting::Job`], [`Waiting::Child`]) - so a quiet
+    /// reading already carries every job. [`Self::jobs_open`] is a second, narrower mirror that the
+    /// seat's board reads, and it is not an authority over this decision: asking for it here held
+    /// every turn end of a head that never got a `Jobs` frame - a fake daemon that answers no
+    /// `ListJobs`, a connection whose ask is still out - behind a list this function never looks at
+    /// (measured: `head_reap` delivered no `turn_ended` at all, and only its deadline answered).
     ///
-    /// * **a list this head never read.** A handle the reading does not hold may well be running.
-    ///   R435 refused to deliver a package to a head that could not see its jobs, because the
-    ///   package would say nothing happened; R453 refuses the same reading to a board's row. A
-    ///   `wait` that answers *"the turn ended, nothing is owed"* on a job list it never fetched is
-    ///   that same lie told to an orchestrator, so the flag is asked here and not only by the seat.
-    /// * **not yet the end of an ARMED wait's business.** A job's or a child's settlement clears
-    ///   the activity, and the turn it WAKES is the answer this wait exists to bring back - the
-    ///   wait's own arming comment says so. The fold can state that quiet before the woken turn's
-    ///   message and end land (a loaded box delivers the frames in one batch, a seed replaces the
-    ///   whole reading at once), and answering there hands back the turn that STARTED the job.
-    ///   So an armed wait ends when a turn has ENDED since it parked, not when the thing it was
-    ///   armed on goes away, and not when a turn merely starts (see [`Ring::turn_ended_since`]).
+    /// What a quiet reading cannot answer is an ARMED wait whose own business is not done: a job's
+    /// or a child's settlement clears the activity, and the turn it WAKES is the answer this wait
+    /// exists to bring back - the wait's own arming comment says so. The fold can state that quiet
+    /// before the woken turn's message and end land (a loaded box delivers the frames in one batch,
+    /// a seed replaces the whole reading at once), and answering there hands back the turn that
+    /// STARTED the job. So an armed wait ends when a turn has ENDED since it parked, not when the
+    /// thing it was armed on goes away, and not when a turn merely starts (see
+    /// [`Ring::turn_ended_since`]).
     pub(crate) fn quiet_ends_a_wait(&self, armed: bool, since: u64) -> bool {
         if !self.activity.is_quiet() {
-            return false;
-        }
-        // A daemon from an OLDER build sends everything this build reads and may never answer a
-        // `ListJobs` at all: its reading is not made blind by a list it cannot be asked for.
-        if !self.jobs_seen && self.older_daemon().is_none() {
             return false;
         }
         if armed && !self.events.turn_ended_since(since) {
@@ -2858,10 +2855,11 @@ impl Head {
                 troubles = g.troubles;
             }
             let now = Instant::now();
-            // R453: quiet alone is not enough. [`State::quiet_ends_a_wait`] states what else the
-            // reading must hold - a job list this head actually fetched and, for an armed wait, a
-            // turn boundary that landed after it parked - because those are the two shapes in which
-            // a quiet reading is a head catching up rather than a session finishing.
+            // R453: quiet alone is not enough for an ARMED wait - [`State::quiet_ends_a_wait`]
+            // states what else the reading must hold (a turn boundary that landed after it parked),
+            // because a fold that states the quiet before the woken turn's frames is a head catching
+            // up rather than a session finishing. The job list is not asked: the daemon's activity
+            // already names every job and child of the session the quiet is about.
             if g.activity.is_quiet() && g.quiet_ends_a_wait(armed, began_events) {
                 if armed {
                     // Quiet is the answer: nothing is running, nothing is owed, nobody was

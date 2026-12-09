@@ -130,10 +130,10 @@ fn the_quiet_before_the_woken_turn_does_not_answer_the_wait_with_the_started_one
     hub.publish(SessionEvent::ActivityChanged {
         activity: Activity::of(vec![Waiting::Job("j7".into())]),
     });
-    // The head's own thread folds these; the sample is taken once it holds them. The job list a
-    // `wait` needs before it may call an absence an ending (R453) is asked at attach and answered
-    // inline, so it is in hand by here; were it not, the wait below would HOLD rather than answer,
-    // which is the refusal this file exists for and it would show as a timeout.
+    // The head's own thread folds these; the sample is taken once it holds them. Nothing here
+    // waits for the job list: it is the SEAT's mirror, and a `wait` reads the daemon's activity,
+    // which already names the job - a head that never fetched its list still ends a turn (R453
+    // follow-up, `head_reap`).
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let seen = head.snapshot();
