@@ -992,6 +992,7 @@ impl Harness {
                     // door we host keeps the same cache across the switch.
                     Some(self.cfg.session_id.as_str()),
                     Some("agent"),
+                    self.waiting(),
                 )
                 .map_err(HarnessError::Setup)?;
                 // Not "METERED": a remote door's caps are a cache fact (the prefix check is
@@ -1416,6 +1417,7 @@ impl Harness {
             self.cfg.image_budget_for(Some(&pc)),
             Some(self.cfg.session_id.as_str()),
             Some("agent"),
+            self.waiting(),
         ) {
             Ok(p) => p,
             Err(why) => return refuse(why),

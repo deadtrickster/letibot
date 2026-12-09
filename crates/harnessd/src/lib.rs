@@ -166,6 +166,7 @@ pub(crate) mod testing;
 pub mod transcript_source;
 pub mod turn_tail;
 pub mod vm_reap;
+pub mod waiting;
 pub mod waits_offer;
 pub mod wall;
 // One process per session's transcript: the claim in `letibot_tokencore::store::writers`

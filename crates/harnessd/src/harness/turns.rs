@@ -291,6 +291,30 @@ impl Voice {
 }
 
 impl Harness {
+    /// A prompt is beginning: nobody has spoken yet, and whether a person is waiting on its requests
+    /// is the hub's head count - see [`crate::waiting`].
+    pub(crate) fn a_turn_begins(&self) {
+        self.waiting.a_turn_begins();
+    }
+
+    /// The row that opened this turn is a person's own words, so the answer is being waited for even
+    /// with no head attached to this session: a bridged seat's operator has no head of ours.
+    pub(crate) fn a_person_spoke(&self) {
+        self.waiting.a_person_spoke();
+    }
+
+    /// A side call runs inside this turn. Until the guard drops, this session's requests claim
+    /// `batch` whatever the turn is doing.
+    pub(crate) fn a_side_call(&self) -> crate::waiting::SideCall {
+        self.waiting.a_side_call()
+    }
+
+    /// The reading a provider REBUILT for this session takes (`/models`, `/effort`): one cell, so a
+    /// switch does not start answering for a turn nobody is watching.
+    pub(crate) fn waiting(&self) -> letibot_provider::priority::Waiting {
+        self.waiting.reading()
+    }
+
     /// The loop for the operator's own typed words: one user message in, one answer out, however many
     /// tool rounds that takes. Only a door whose connection is the operator's calls this, since the
     /// speaker cannot be recovered from the transcript afterwards.
@@ -397,6 +421,11 @@ impl Harness {
         // operator in the shadow's name.
         if self.cfg.seat == crate::config::Seat::Shadow {
             return Err(HarnessError::Setup(SHADOW_READ_ONLY.into()));
+        }
+        // A person typed these words, at a head or at a bridged seat: somebody is waiting on the
+        // answer even when no head of this daemon's is attached.
+        if matches!(row, letibot_transcript::Speaker::Operator) {
+            self.a_person_spoke();
         }
         // New words start a new turn: a nudge held for the last one never goes out after them.
         self.shadow_held = None;
@@ -6755,6 +6784,7 @@ mod endpoint_retry {
             letibot_provider::budget::Budget::NONE,
             Some("deadline-cfg"),
             None,
+            letibot_provider::priority::Waiting::nobody(),
         );
         assert!(built.is_ok(), "{:?}", built.err());
         cfg.provider_timeout = Some(std::time::Duration::from_secs(30));
@@ -6789,6 +6819,7 @@ mod endpoint_retry {
             letibot_provider::budget::Budget::NONE,
             Some("gemini-fork"),
             None,
+            letibot_provider::priority::Waiting::nobody(),
         )
         .expect("a gemini provider");
         assert_eq!(built.name(), "gemini");

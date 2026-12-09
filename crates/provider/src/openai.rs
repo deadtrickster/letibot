@@ -72,6 +72,10 @@ pub struct OpenAiProvider {
     /// What kind of request this door carries, said to a router as `x-request-class`. `None` says
     /// nothing, which is what a bare door (and every fixture) did before this existed.
     class: Option<String>,
+    /// Whether a person is waiting on this door's requests, read at every request: `X-Llama-Priority`
+    /// is `interactive` while one is and `batch` while none is. `None` claims nothing at all, which
+    /// is what a bare door (and every fixture) did before this existed.
+    waiting: Option<crate::priority::Waiting>,
 }
 
 /// What a provider learned that a person has to read. The KIND is here rather than in the
@@ -131,6 +135,7 @@ impl OpenAiProvider {
             // router's journal keeps `class` absent rather than guessing `agent` for a door a
             // guard is being asked through.
             class: None,
+            waiting: None,
         }
     }
 
@@ -152,6 +157,27 @@ impl OpenAiProvider {
         let c = class.into();
         self.class = (!c.is_empty()).then_some(c);
         self
+    }
+
+    /// Whether a person is waiting on this door's requests - see [`crate::priority::Waiting`], which
+    /// is read at every request because both halves of the answer move.
+    pub fn with_waiting(mut self, waiting: crate::priority::Waiting) -> Self {
+        self.waiting = Some(waiting);
+        self
+    }
+
+    /// What a request to this door claims from a fleet of the same weights, if anything. Only a door
+    /// the operator runs has replicas to choose between - a remote API has one queue and would only
+    /// be handed a header it does not read. And a call made ABOUT a session (a guard, a judge) is
+    /// never one a person is waiting on, whatever that session is doing.
+    pub fn priority_claim(&self) -> Option<crate::priority::Priority> {
+        if !self.self_hosted {
+            return None;
+        }
+        match self.class.as_deref() {
+            Some("agent") | None => self.waiting.as_ref().map(crate::priority::Waiting::read),
+            Some(_) => Some(crate::priority::Priority::Batch),
+        }
     }
 
     /// The session this provider serves, by id - a child's own, never its parent's.
@@ -938,6 +964,9 @@ impl OpenAiProvider {
         // of its prefix: a full re-prefill of a prompt the other replica already had warm.
         let session_id = self.prompt_cache_key_value().map(str::to_string);
         let cls = self.class.clone();
+        // Read once per request, so a retry carries the claim it began with: which of a replica's
+        // queues this joins - a person is waiting on it, or nobody is.
+        let claim = self.priority_claim();
         let sent = payload.clone();
         let resp = off_thread(on_delta, move || {
             let mut retried = 0u32;
@@ -963,6 +992,11 @@ impl OpenAiProvider {
                 // tree ever sent it, so every row of that journal was anonymous.
                 if let Some(c) = &cls {
                     posted = posted.header("x-request-class", c.as_str());
+                }
+                // `X-Llama-Priority`: the replica's queues, not its journal. A request with no header
+                // counts as interactive on the server, so a side call has to say `batch` out loud.
+                if let Some(p) = claim {
+                    posted = posted.header("X-Llama-Priority", p.word());
                 }
                 match posted.send(sent.as_bytes()) {
                     Ok(resp) => break Ok(resp),

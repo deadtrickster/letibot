@@ -1,0 +1,262 @@
+//! `X-Llama-Priority`: which of the box's server queues a chat-completions request joins. The
+//! replicas honour it - `interactive` while a person is waiting on the answer, `batch` for work
+//! nobody is watching, and no header at all counts as `interactive` - so a side call has to say
+//! `batch` out loud, and a remote API is told nothing.
+//!
+//! Every assertion reads the HEAD the door was sent, not a field of the provider: the class is only
+//! worth anything on the wire.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+use letibot_backend::{MessagesBackend, StreamFlow, TurnRequest};
+use letibot_provider::openai::OpenAiProvider;
+use letibot_provider::priority::{Priority, Waiting};
+use letibot_transcript::{TranscriptItem, UserPart};
+
+const ANSWER: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n\
+data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+data: [DONE]\n\n";
+
+/// A chat-completions door on loopback that records the HEAD of every round, one line per header.
+/// The door's own `/props` - a `GET`, asked once for a door we host - is not a round and is not
+/// recorded, so the index of a request is counted from the rounds alone.
+fn stub() -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let kept = heads.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            let mut length = 0usize;
+            let mut head = String::new();
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&h);
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let path = first.split_whitespace().nth(1).unwrap_or("");
+            if path.ends_with("/chat/completions") {
+                kept.lock().unwrap().push(head);
+            }
+            let _ = write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{ANSWER}",
+                ANSWER.len()
+            );
+        }
+    });
+    (url, heads)
+}
+
+/// A providers.toml of this test's own: the operator's own file must not decide any of this.
+fn providers_toml(tag: &str, body: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "letibot-priority-header-{}-{tag}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("providers.toml");
+    std::fs::write(&f, body).unwrap();
+    f
+}
+
+/// A door entry, `hosting` included only when the test says so.
+fn entry(name: &str, url: &str, hosting: Option<&str>) -> String {
+    format!(
+        "[provider.{name}]\nprotocol = \"chat-completions\"\nkey = \"sk-not-needed\"\n\
+         model = \"m\"\nurl = \"{url}\"\n{}",
+        match hosting {
+            Some(h) => format!("hosting = \"{h}\"\n"),
+            None => String::new(),
+        }
+    )
+}
+
+/// One turn, so the door's head is the one a real round carries.
+fn turn(p: &OpenAiProvider) {
+    let items = [TranscriptItem::User {
+        speaker: Default::default(),
+        parts: vec![UserPart::Text {
+            text: "hello".into(),
+        }],
+    }];
+    let req = TurnRequest {
+        system: "be terse",
+        tools_json: &[],
+        items: &items,
+        tail: &[],
+        max_output_tokens: Some(64),
+        thinking: None,
+        json: false,
+    };
+    p.complete(&req, &mut |_| StreamFlow::Continue)
+        .expect("the stub answers");
+}
+
+fn door(name: &str, file: &std::path::Path) -> &'static letibot_provider::Preset {
+    letibot_provider::registry::lookup(name, Some(file)).expect("the door is in the file")
+}
+
+fn provider(preset: &'static letibot_provider::Preset, file: &std::path::Path) -> OpenAiProvider {
+    let creds = letibot_provider::keys::resolve(preset, None, Some(file)).expect("a key");
+    OpenAiProvider::new(preset, None, creds)
+}
+
+fn always(priority: Priority) -> Waiting {
+    Waiting::new(move || priority)
+}
+
+/// The `X-Llama-Priority` the nth request carried, if any.
+fn priority(heads: &Arc<Mutex<Vec<String>>>, n: usize) -> Option<String> {
+    let all = heads.lock().unwrap();
+    let head = all.get(n)?;
+    head.lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("x-llama-priority")
+                .then(|| value.trim().to_string())
+        })
+        .filter(|v| !v.is_empty())
+}
+
+/// A head is a person with the conversation drawn: the answer is being waited for, so the request
+/// must not queue behind a batch. This is the reading the daemon takes from `Hub::attached_heads`.
+#[test]
+fn a_turn_a_person_is_waiting_on_is_interactive() {
+    let (url, heads) = stub();
+    let f = providers_toml("head", &entry("darwin", &url, Some("self")));
+    let preset = door("darwin", &f);
+    turn(
+        &provider(preset, &f)
+            .with_self_hosted(true)
+            .with_session("s-alpha")
+            .with_class("agent")
+            .with_waiting(always(Priority::Interactive)),
+    );
+    assert_eq!(
+        priority(&heads, 0).as_deref(),
+        Some("interactive"),
+        "a head attached is somebody waiting: {:?}",
+        heads.lock().unwrap()[0]
+    );
+}
+
+/// A child nobody is watching - a subagent, a queue session - is work for the fleet, and it must
+/// not take a seat an operator's turn is waiting on.
+#[test]
+fn a_headless_childrens_turn_is_batch() {
+    let (url, heads) = stub();
+    let f = providers_toml("child", &entry("darwin", &url, Some("self")));
+    let preset = door("darwin", &f);
+    turn(
+        &provider(preset, &f)
+            .with_self_hosted(true)
+            .with_session("s-child")
+            .with_class("agent")
+            .with_waiting(Waiting::nobody()),
+    );
+    assert_eq!(
+        priority(&heads, 0).as_deref(),
+        Some("batch"),
+        "no head attached and nobody waiting: {:?}",
+        heads.lock().unwrap()[0]
+    );
+}
+
+/// A judgement, a guard brief, a compaction summary: a call made ABOUT a session. Nobody waits for
+/// its answer, and the session's own state cannot make it interactive.
+#[test]
+fn a_side_call_is_batch_whatever_the_session_is_doing() {
+    let (url, heads) = stub();
+    let f = providers_toml("side", &entry("darwin", &url, Some("self")));
+    let preset = door("darwin", &f);
+    turn(
+        &provider(preset, &f)
+            .with_self_hosted(true)
+            .with_session("s-alpha-judge")
+            .with_class("judge")
+            .with_waiting(always(Priority::Interactive)),
+    );
+    assert_eq!(
+        priority(&heads, 0).as_deref(),
+        Some("batch"),
+        "a judge is never what a person is waiting for: {:?}",
+        heads.lock().unwrap()[0]
+    );
+}
+
+/// A remote API has one queue and no priority to give a request: the header would be a field it
+/// never asked for. This is the same flag `prompt_cache_key` turns on.
+#[test]
+fn a_remote_door_is_told_nothing() {
+    let (url, heads) = stub();
+    let f = providers_toml("remote", &entry("darwin", &url, Some("remote")));
+    let preset = door("darwin", &f);
+    turn(
+        &provider(preset, &f)
+            .with_session("s-alpha")
+            .with_class("agent")
+            .with_waiting(always(Priority::Interactive)),
+    );
+    assert_eq!(
+        priority(&heads, 0),
+        None,
+        "a remote door never gets this header: {:?}",
+        heads.lock().unwrap()[0]
+    );
+}
+
+/// A loopback door that is not `hosting = "self"` is not the operator's fleet either, and a door
+/// whose caller said nothing claims nothing rather than guessing.
+#[test]
+fn a_door_that_was_told_nothing_sends_no_priority() {
+    let (url, heads) = stub();
+    let f = providers_toml("bare", &entry("local", &url, None));
+    let preset = door("local", &f);
+    turn(
+        &provider(preset, &f)
+            .with_session("s-alpha")
+            .with_class("agent")
+            .with_waiting(always(Priority::Interactive)),
+    );
+    assert_eq!(
+        priority(&heads, 0),
+        None,
+        "not our fleet, no header: {:?}",
+        heads.lock().unwrap()[0]
+    );
+
+    // And on our own door, a caller that set no reading sends nothing, exactly as `class` does.
+    let (url, heads) = stub();
+    let f = providers_toml("silent", &entry("darwin", &url, Some("self")));
+    let preset = door("darwin", &f);
+    turn(
+        &provider(preset, &f)
+            .with_self_hosted(true)
+            .with_session("s-alpha")
+            .with_class("agent"),
+    );
+    assert_eq!(
+        priority(&heads, 0),
+        None,
+        "no reading, no claim: {:?}",
+        heads.lock().unwrap()[0]
+    );
+}

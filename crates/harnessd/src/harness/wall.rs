@@ -1753,6 +1753,8 @@ impl Harness {
     /// kind, asked for by name, while a bare `/reseat` runs `reingest`. Reach for it when the point is to shrink as
     /// well as to change message zero.
     pub fn reseat(&mut self) -> Result<ReseatReport, HarnessError> {
+        // The summary a re-seat may ask for is a call nobody is waiting on, whoever is watching.
+        let _side = self.a_side_call();
         if self.store.is_none() {
             return Err(HarnessError::Setup(
                 "re-seating forks the conversation onto a new prompt, and a fork needs a \
@@ -2005,6 +2007,9 @@ impl Harness {
     }
 
     fn compact_inner(&mut self, fold: crate::wall::Fold) -> Result<CompactReport, HarnessError> {
+        // A compaction is a summary, and a summary is a side call even inside a turn somebody is
+        // sitting in front of: it waits on the model too, but nobody is waiting for ITS answer.
+        let _side = self.a_side_call();
         let mut sink = CapturingSink::new(self.hub.clone());
 
         // A compaction re-seats: it is already forking onto a fresh transcript and paying a new prefix's cold

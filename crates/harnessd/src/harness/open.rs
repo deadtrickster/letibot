@@ -4195,6 +4195,9 @@ impl Harness {
                 .unwrap_or_default(),
         ));
         let marks_for_provider = picture_marks.clone();
+        // The queues this session's requests join, read at every request: a head attaches after this
+        // point, and a summary runs inside a turn somebody is watching.
+        let waiting = crate::waiting::PersonWaiting::new(hub.clone());
         let provider: Option<Box<dyn letibot_backend::MessagesBackend>> = match &cfg.provider {
             None => None,
             Some(pc) => match build_provider(
@@ -4211,6 +4214,9 @@ impl Harness {
                 // This door carries the session's own turn - the conversation, not a call made
                 // about it. The router journals the word; nothing is placed by it.
                 Some("agent"),
+                // `interactive` only while somebody is waiting on it: a head attached, or a
+                // person's own line opening the turn.
+                waiting.reading(),
             ) {
                 Ok(p) => Some(scoped_provider(
                     p,
@@ -4395,6 +4401,7 @@ impl Harness {
             gate_told: Default::default(),
             outage: None,
             provider,
+            waiting,
             first_byte_ending: None,
             picture_marks,
             key_wanted,
@@ -5097,6 +5104,8 @@ pub(crate) fn render_sampling(s: &serde_json::Map<String, serde_json::Value>) ->
 /// `refusals` is where a refused answer is kept whole, `budget` is how many pictures this
 /// door's requests may carry, and `session` is the SESSION this provider serves - what a door
 /// whose `hosting = "self"` keys its cache on, and the caller's own id rather than a parent's.
+/// `class` is what that door's requests are to a router, and `waiting` is read at every request to
+/// say which of its queues they join.
 #[allow(clippy::too_many_arguments)] // one argument per fact a provider is built from, and each is a different caller's
 pub fn build_provider(
     pc: &crate::config::ProviderConfig,
@@ -5108,6 +5117,7 @@ pub fn build_provider(
     budget: letibot_provider::budget::Budget,
     session: Option<&str>,
     class: Option<&str>,
+    waiting: letibot_provider::priority::Waiting,
 ) -> Result<Box<dyn letibot_backend::MessagesBackend>, String> {
     let preset = letibot_provider::registry::lookup(&pc.name, profiles)?;
     let creds = letibot_provider::keys::resolve(preset, pc.api_key.as_deref(), profiles)
@@ -5132,6 +5142,8 @@ pub fn build_provider(
                 // `agent`, `guard`, `judge`: what the router journals, so a fleet's request log can
                 // tell a session's own turn from a call made about it. See `OpenAiProvider::with_class`.
                 .with_class(class.unwrap_or(""))
+                // `interactive` or `batch`: which of the replica's queues this request joins.
+                .with_waiting(waiting)
                 .with_first_byte(deadlines.first_byte)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);

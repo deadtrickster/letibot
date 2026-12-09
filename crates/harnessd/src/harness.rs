@@ -495,6 +495,9 @@ pub struct Harness {
     /// the local server through the engine's own `/completion` path - unless
     /// [`Harness::key_wanted`] is set, which is a provider with no key yet.
     provider: Option<Box<dyn letibot_backend::MessagesBackend>>,
+    /// Which of the box's server queues this session's requests join: `interactive` while somebody
+    /// is waiting on the answer. Read at every request - see [`crate::waiting`].
+    waiting: crate::waiting::PersonWaiting,
     /// R451: the ending this round's failure has decided on, for a door that never sent a first
     /// byte and has spent its own bound. `judge_the_round` says it in place of the ladder's, which
     /// counted none of those sends. Round state: `take_the_round` clears it on the way in, so a

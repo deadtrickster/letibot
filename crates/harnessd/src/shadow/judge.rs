@@ -272,6 +272,8 @@ pub fn build_timed(
             letibot_provider::budget::Budget::NONE,
             Some(SIDE_KEY),
             Some("judge"),
+            // A verdict is a call made about a session, and nobody waits for one.
+            letibot_provider::priority::Waiting::nobody(),
         )?;
         return Ok(Arc::new(ProviderJudge {
             label: m.label,

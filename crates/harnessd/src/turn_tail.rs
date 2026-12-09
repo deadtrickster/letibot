@@ -108,6 +108,9 @@ pub fn run_turn(
 ) -> Option<Result<Reply, HarnessError>> {
     // Read before the door is moved: a continuation never earns a second one.
     let is_continuation = door == Door::Fallback;
+    // A prompt nobody has spoken to yet: whether a person is waiting on its requests is the hub's
+    // head count, until a person's own line arrives and says otherwise.
+    h.a_turn_begins();
     let out = one_turn(h, owner, door, turn);
     // The notice is taken whatever happens (so a fallback can never arm a turn nobody asked
     // for later), and only a turn that FAILED can have armed it.

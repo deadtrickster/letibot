@@ -17,6 +17,7 @@ pub mod name;
 pub mod openai;
 pub mod presets;
 pub mod pricing;
+pub mod priority;
 pub mod refresh;
 pub mod refusals;
 pub mod registry;
@@ -33,4 +34,5 @@ pub use keys::{Credentials, Gatekeeper, KeyError, MemorySection, gatekeeper, mem
 pub use mid_system::MidSystem;
 pub use openai::OpenAiProvider;
 pub use presets::{Preset, Prices, Protocol};
+pub use priority::{Priority, Waiting};
 pub use responses::ResponsesProvider;
