@@ -133,7 +133,12 @@ impl App {
                 .position(|s| matches!(s, SubStop::Agent(j) if *j == i))
                 // Folded away: the group row is the row that stands for it now.
                 .or_else(|| stops.iter().position(|s| matches!(s, SubStop::Finished)))
-                .unwrap_or(0);
+                // Gone from the list: the cursor keeps its place and is clamped below, never sent to the top.
+                .unwrap_or(self.subagents_sel);
+        }
+        // Spent only by a fold that is not a switch in flight: the fold on the way out is over the list being LEFT,
+        // and the snapshot that lands re-derives the cursor from the same aim (the switch arm in `events/mod.rs`).
+        if !self.leaving() {
             self.up_from = None;
         }
         self.subagents_sel = self

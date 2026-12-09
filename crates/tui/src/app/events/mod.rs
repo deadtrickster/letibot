@@ -217,7 +217,11 @@ impl App {
                     slug: v.slug.clone(),
                 })
                 .collect();
-            self.subagents_sel = 0;
+            // The cursor belongs to the child this head climbed out of, and `up_from` is what names it: the fold
+            // below re-derives it. A switch with no such aim starts at the top, as it always did.
+            if self.up_from.is_none() {
+                self.subagents_sel = 0;
+            }
             // Jobs are the session's, the same way: a carried row is a question about a job that
             // was never in this session, since Enter on it asks this session for that id.
             self.jobs.clear();

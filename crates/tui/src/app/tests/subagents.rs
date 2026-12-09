@@ -1590,6 +1590,74 @@ fn esc_out_of_a_subagent_lists_the_parent_before_the_switch_lands() {
     assert_eq!(a.subagents[a.subagents_sel].session_id, "s-sub-1");
 }
 
+/// A parent with two LIVE children, so the second row is a child and not the folded group: the row
+/// a head climbs out of has to be one the pane can put the cursor on.
+fn two_live_children() -> Vec<SessionBrief> {
+    let mut one = brief("s-sub-1", "find the bug in the reader", true);
+    one.parent_session_id = Some("s".into());
+    let mut two = brief("s-sub-2", "audit the store", true);
+    two.parent_session_id = Some("s".into());
+    vec![brief("s", "parent", false), one, two]
+}
+
+/// Esc up lands on the child the head came out of, and the snapshot that answers the switch does
+/// not take that away: the operator's cursor went to the top row instead of the child's.
+#[test]
+fn a_snapshot_after_esc_up_keeps_the_cursor_on_the_child_it_came_from() {
+    let mut a = app();
+    a.apply(hello("s", two_live_children(), Hub::new("s").snapshot()));
+    a.key(Key::CtrlG);
+    // Down onto the second child, so the row this head goes into is not the pane's first.
+    a.key(Key::Down);
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-2".into())));
+    a.apply(hello(
+        "s-sub-2",
+        two_live_children(),
+        Hub::new("s-sub-2").snapshot(),
+    ));
+
+    assert_eq!(a.key(Key::Esc), Some(Action::Switch("s".into())));
+    assert_eq!(
+        a.subagents[a.subagents_sel].session_id, "s-sub-2",
+        "the pane did not open on the child this head came out of"
+    );
+
+    // The parent's answer lands after the Esc, which is the order real use has.
+    a.apply(hello("s", two_live_children(), Hub::new("s").snapshot()));
+    assert_eq!(a.session_id, "s");
+    assert_eq!(
+        a.subagents[a.subagents_sel].session_id, "s-sub-2",
+        "the snapshot after the esc moved the cursor to the first row"
+    );
+}
+
+/// A child that is gone from the list by the time the snapshot lands is clamped, not sent to the
+/// top: the cursor keeps the place it had, cut to the rows that are there.
+#[test]
+fn a_child_gone_from_the_list_clamps_the_cursor_rather_than_the_top_row() {
+    let mut a = app();
+    let mut family = two_live_children();
+    let mut three = brief("s-sub-3", "count the rows the store never reads", true);
+    three.parent_session_id = Some("s".into());
+    family.push(three);
+    a.apply(hello("s", family.clone(), Hub::new("s").snapshot()));
+    a.key(Key::CtrlG);
+    a.key(Key::Down);
+    a.key(Key::Down);
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-3".into())));
+    a.apply(hello("s-sub-3", family, Hub::new("s-sub-3").snapshot()));
+
+    assert_eq!(a.key(Key::Esc), Some(Action::Switch("s".into())));
+    // The parent answers without the child this head came out of.
+    a.apply(hello("s", two_live_children(), Hub::new("s").snapshot()));
+    let ids: Vec<&str> = a.subagents.iter().map(|s| s.session_id.as_str()).collect();
+    assert_eq!(ids, vec!["s-sub-1", "s-sub-2"], "{ids:?}");
+    assert_eq!(
+        a.subagents_sel, 1,
+        "the cursor was sent to the top row instead of being clamped to the rows that are there"
+    );
+}
+
 /// Entering a subagent stops drawing the conversation it is LEAVING: `body_window` pushed the
 /// attach cat after every row of the session being left, so the pane showed the parent's
 /// conversation with a spinner squeezed under it.
