@@ -4002,6 +4002,10 @@ impl Harness {
                 hub.clone(),
                 Some(look_gate),
             ));
+            // And the store, for every ENDING: a monitor that is over - fired, broke, expired,
+            // retired, owner gone - leaves the restore set the moment it stops watching, so a
+            // restart cannot re-arm a watch that is already done (R458, mac1 #4224).
+            crate::restart::record_monitor_ends(monitors, cfg.store_at(), &cfg.session_id);
         }
 
         let mut engine = TurnEngine::new(

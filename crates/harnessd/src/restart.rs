@@ -1297,6 +1297,39 @@ pub fn rows_waiting_on(rows: &[TodoItem], handle: &str, slug: Option<&str>) -> V
         .collect()
 }
 
+/// Wire the store to the monitors' ENDINGS (R458, mac1 #4224): a watch that is over - it fired,
+/// broke, expired, was retired, or lost its owner - leaves the restore set the moment it stops
+/// watching, so a restart cannot re-arm it. A continuous monitor that re-armed is still live in
+/// the table and keeps its row.
+///
+/// The daemon's half of [`letibot_tools::exec::monitor::Monitors::set_settle_sink`]: the tools
+/// crate has no store, and this is where the session's store is known. Measured before this
+/// existed: a dead command monitor was re-armed on EVERY restart (mac1, `00:17:02`, `00:19:43`),
+/// ended ENOENT each time, and fired again on the next, because only the restart path itself
+/// ever closed a monitor's row.
+pub fn record_monitor_ends(
+    monitors: &std::sync::Arc<letibot_tools::exec::monitor::Monitors>,
+    at: Option<crate::config::StoreAt>,
+    session_id: &str,
+) {
+    let Some(at) = at else {
+        return;
+    };
+    let weak = std::sync::Arc::downgrade(monitors);
+    let sid = session_id.to_string();
+    monitors.set_settle_sink(std::sync::Arc::new(
+        move |f: &letibot_tools::exec::monitor::Firing| {
+            // Still watching: a continuous monitor that re-armed. Its row stays.
+            if weak.upgrade().is_some_and(|m| m.get(&f.name).is_some()) {
+                return;
+            }
+            if let Ok(store) = at.open_existing() {
+                let _ = store.end_monitor(&sid, &f.name);
+            }
+        },
+    ));
+}
+
 /// A monitor declaration as the harness records it - the `monitor` tool, wrapped so a
 /// successful declaration is written down with its own arguments, a renewal moves its TTL, and a
 /// retirement closes it. Everything else is the tool's own.
@@ -2521,6 +2554,87 @@ mod journal_tests {
         assert!(
             second.try_command_for_running_turn(|_| true).is_none(),
             "the repeat load was queued beside the restored one"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R458 (mac1 #4224): a monitor that has ENDED - fired, broke, expired, retired, owner gone -
+    /// leaves the restore set at the moment it stops watching, so a restart does not re-arm it;
+    /// a continuous monitor that re-armed is still live and keeps its row. Measured before this:
+    /// nothing but the restart path ever closed a row, so a dead command monitor came back on
+    /// every restart (`00:17:02`, `00:19:43`) and fired again each time.
+    #[test]
+    fn a_monitor_that_ended_leaves_the_restore_set_and_a_continuous_one_keeps_its_row() {
+        use super::record_monitor_ends;
+        use letibot_tools::exec::monitor::{DEFAULT_TTL, Monitors, Watch};
+        use letibot_tools::exec::scope::{ScopeId, ScopeKind};
+        use std::io::Write as _;
+
+        let dir = std::env::temp_dir().join(format!("r458-monitor-ends-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("sessions.db");
+        let store = Store::open(&db).expect("a store");
+        let sid = "s-ends";
+        for name in ["one-shot", "continuous", "retired"] {
+            store
+                .put_monitor(sid, name, r#"{"name":"x"}"#, "d-1", 60_000)
+                .unwrap();
+        }
+        let ms = std::sync::Arc::new(Monitors::new());
+        record_monitor_ends(&ms, Some(crate::config::StoreAt::File(db.clone())), sid);
+        let scope = ScopeId {
+            kind: ScopeKind::Session,
+            name: "t".into(),
+            path: dir.clone(),
+        };
+        let log = dir.join("watched.log");
+        std::fs::write(&log, b"").unwrap();
+        for (name, repeat) in [
+            ("one-shot", false),
+            ("continuous", true),
+            ("retired", false),
+        ] {
+            ms.declare(
+                name,
+                scope.clone(),
+                Watch::Path(log.clone()),
+                None,
+                "t-1",
+                DEFAULT_TTL,
+                repeat,
+            )
+            .unwrap();
+        }
+        // Retired while the daemon runs: `retire` is the other settling path, and the row
+        // closes there too. (The tool's own `retire` arm closes it as well; this is the door
+        // that has no tool behind it - a scope ending, a pane's retire.)
+        ms.retire("retired", "the test");
+        // The watched file changes: the one-shot fires once and ends; the continuous one fires
+        // and re-arms, so it is still watching.
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log)
+            .unwrap()
+            .write_all(b"change\n")
+            .unwrap();
+        ms.tick();
+        let rows = store.monitors_of(sid).unwrap();
+        let one = rows.iter().find(|m| m.name == "one-shot").unwrap();
+        assert!(
+            !one.live,
+            "a monitor that fired left the restore set: {one:?}"
+        );
+        let cont = rows.iter().find(|m| m.name == "continuous").unwrap();
+        assert!(
+            cont.live,
+            "a continuous monitor is still watching and keeps its row: {cont:?}"
+        );
+        let retired = rows.iter().find(|m| m.name == "retired").unwrap();
+        assert!(
+            !retired.live,
+            "a retired monitor left the restore set: {retired:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -273,6 +273,10 @@ pub struct Monitor {
     repeat: bool,
 }
 
+/// What the daemon is told about an ending (R458): one call per settled watch, from every
+/// settling path. A name of its own so the field and the setter spell it once.
+pub type SettleSink = Arc<dyn Fn(&Firing) + Send + Sync>;
+
 /// One firing of a monitor: a message in the stream the harness wakes on. Recorded apart
 /// from the live [`Monitor`] so a continuous monitor's firings are events, not a shared cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -642,6 +646,10 @@ pub struct Monitors {
     /// The plugin conditions this session may arm, wired by the daemon. `None` in a test or a
     /// daemon that serves no plugins.
     plugins: Mutex<Option<Arc<dyn PluginConditions>>>,
+    /// Told about every ENDING, once the registry lock is dropped: the daemon's one chance to
+    /// write down that a watch is over (its row in the store, so a restart cannot re-arm it -
+    /// R458, mac1 #4224). `None` in a test or a daemon with no store to write to.
+    settle_sink: Mutex<Option<SettleSink>>,
 }
 
 #[derive(Debug, Default)]
@@ -692,7 +700,35 @@ impl Monitors {
             wake: Condvar::new(),
             wake_guard: Mutex::new(()),
             plugins: Mutex::new(None),
+            settle_sink: Mutex::new(None),
         }
+    }
+
+    /// Wire the daemon's record of an ENDING. Held as a hook because this crate has no store:
+    /// the daemon hands over a closure that closes the monitor's row, so a watch that is over
+    /// leaves the restore set at the moment it stops watching, and not at the next restart.
+    /// Called from every settling path, without the registry lock (the hook reads `get`).
+    pub fn set_settle_sink(&self, sink: SettleSink) {
+        *self.settle_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    /// One settling batch: tell the sink (if any), then wake the waiters. The caller has
+    /// already dropped the registry lock, because the hook may read it back through `get`.
+    fn announce(&self, fired: &[Firing]) {
+        if fired.is_empty() {
+            return;
+        }
+        let sink = self
+            .settle_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(sink) = sink {
+            for f in fired {
+                sink(f);
+            }
+        }
+        self.settled.notify_all();
     }
 
     /// Push: a blockable condition calls this when it changes, so the poller
@@ -814,7 +850,7 @@ impl Monitors {
         });
         reg.events.push(f.clone());
         drop(reg);
-        self.settled.notify_all();
+        self.announce(std::slice::from_ref(&f));
         Some(f)
     }
 
@@ -902,9 +938,7 @@ impl Monitors {
             }
         }
         drop(reg);
-        if !out.is_empty() {
-            self.settled.notify_all();
-        }
+        self.announce(&out);
         out
     }
 
@@ -1018,9 +1052,8 @@ impl Monitors {
             reg.events.push(event.clone());
             fired.push(event);
         }
-        if !fired.is_empty() {
-            self.settled.notify_all();
-        }
+        // No lock is held here: the daemon's sink reads `get` back.
+        self.announce(&fired);
         fired
     }
 

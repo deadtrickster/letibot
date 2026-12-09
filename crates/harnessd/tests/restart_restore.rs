@@ -2850,6 +2850,78 @@ fn a_dead_command_monitor_is_not_said_rearmed() {
     registry.close();
 }
 
+/// R458 (mac1 #4224): a monitor that has ENDED - here its ttl passes before it ever looks -
+/// leaves the restore set the moment it stops watching, so the next daemon neither re-arms it
+/// nor names it as something it tried. Measured before: nothing but the restart path ever
+/// closed a row, so a monitor that ended during a run came back on EVERY restart and fired
+/// again each time (`00:17:02`, `00:19:43`).
+#[test]
+fn a_monitor_that_ended_before_a_restart_is_not_restored() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    // Eighteen daemons and their children in parallel want more than a shell's 256 open files.
+    let Some(_) = room::room_for("eighteen daemons and their children in parallel", 1024) else {
+        return;
+    };
+    let dir = Scratch::new("restart-ended-monitor");
+    let parts = parts_for(&config(
+        &dir.repo(),
+        &dir.store(),
+        Endpoint::new("127.0.0.1", 1),
+    ));
+    let stub = Stub::new(plain(&parts.vocab, "noted"), 0);
+    let cfg = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
+    seed_session(&parts, &cfg);
+
+    // --- daemon one: a monitor whose ttl passes before its timer ever fires ---
+    let one = a_daemon(&parts, &cfg);
+    let life = Lifeline::start(cfg.store.clone(), one.registry.clone());
+    if !warnings(&one.hub(), "shell_withheld").is_empty() {
+        eprintln!("skipped: this process seats no shell, so the session has no `monitor`");
+        one.stop(Some(&life));
+        return;
+    }
+    let declared = one.call(
+        "monitor",
+        serde_json::json!({"name": "vanished", "timer_ms": 60_000, "ttl_ms": 200}),
+    );
+    assert!(
+        matches!(declared.outcome, letibot_transcript::ToolOutcome::Ok),
+        "the monitor was not declared: {}",
+        declared.payload
+    );
+    // The poller expires it, and its row closes at that moment - not at the restart.
+    let store = Store::open(&dir.store()).unwrap();
+    wait_until("the monitor's ttl to pass and its row to close", || {
+        store
+            .monitors_of(PARENT)
+            .unwrap_or_default()
+            .iter()
+            .find(|m| m.name == "vanished")
+            .is_some_and(|m| !m.live)
+    });
+    one.stop(Some(&life));
+
+    // --- daemon two: nothing to restore, and the ended monitor is not named ---
+    let stub2 = Stub::new(plain(&parts.vocab, "noted"), 0);
+    let cfg2 = config(&dir.repo(), &dir.store(), stub2.endpoint.clone());
+    let mut two = a_daemon(&parts, &cfg2);
+    let notice = two.parent.restore_after_restart().unwrap_or_default();
+    let frame = [
+        warnings(&two.hub(), "restart_restored"),
+        warnings(&two.hub(), "restart_reminded"),
+    ]
+    .concat()
+    .join("\n");
+    assert!(
+        !notice.contains("vanished") && !frame.contains("vanished"),
+        "a monitor that ended must not be in the restore set, not even as a refusal: \
+         notice={notice:?} frame={frame:?}"
+    );
+    two.stop(None);
+}
+
 /// Over the threshold the same session is only reminded - no monitor is armed, and each is
 /// given back as the call that declares it.
 #[test]
