@@ -226,6 +226,9 @@ impl App {
         for (i, it) in items.iter().enumerate() {
             let answered = round_results(items, i);
             let re = question_before(items, i);
+            // The same rule as the transcript's own walk: a child's card that refused its call's
+            // argument lists the rows the call carried (R457).
+            let asked = crate::ui::transcript::tool_result::rows_asked(items, i);
             let ctx = ItemCtx {
                 // A child's rows are drawn with the head's own readers: this head does not hold the
                 // child's stack, and a peeked child's cards are not its session's to ask.
@@ -244,6 +247,7 @@ impl App {
                 tools: Fold::Folded,
                 raw: false,
                 targets: &targets,
+                asked: &asked,
                 answered: &answered,
                 subagents: &self.subagents,
                 // No tails for a peeked child: the jobs it names are its own, and this head

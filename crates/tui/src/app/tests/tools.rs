@@ -1660,3 +1660,214 @@ fn a_write_that_changed_nothing_says_unchanged_and_shows_its_reason() {
         "and the note the tool sent is not thrown away:\n{open}"
     );
 }
+
+/// The reason the tool gives for the refused rows: `todo_write`'s own words for a field the daemon
+/// decides, which is what made the operator's card say the same thing twice.
+const REFUSED: &str = "entry 1 has an unknown field `by`";
+
+/// The exchange the two card tests below are about: an assistant row that asked `todo_write` for two
+/// rows, one of them carrying a field the tool refuses, and its result row with `payload` - the
+/// refusal and the tool's own guidance, and never the rows themselves.
+fn asked_two_rows(a: &mut App, payload: String) {
+    a.apply(ServerFrame::Event(env(0, testing::turn_started("t1"))));
+    shell_row(
+        a,
+        1,
+        "s.a1",
+        "assistant",
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: "c0".into(),
+                name: "todo_write".into(),
+                arguments: r#"{"todos":[{"content":"FIX THE CARD","status":"pending","by":"agent"},{"content":"FILE THE ROW","status":"in_progress"}]}"#.into(),
+            }],
+            truncated: false,
+        },
+    );
+    shell_row(
+        a,
+        3,
+        "s.t1",
+        "tool_result",
+        TranscriptItem::ToolResult {
+            call_id: "c0".into(),
+            name: "todo_write".into(),
+            outcome: letibot_transcript::ToolOutcome::Failed {
+                reason: REFUSED.into(),
+            },
+            payload,
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        },
+    );
+    a.apply(ServerFrame::Event(env(5, testing::turn_finished("t1"))));
+}
+
+/// A failed `todo_write` card, the operator's own case (R457): the refusal was said twice - once by
+/// rano's reason line under the header, once as the payload's own `outcome: failed — …` line - and
+/// none of the rows the call carried were anywhere on the screen, because a result row stores how a
+/// call ended and never what was written into it.
+///
+/// The card says the refusal once, lists the rows under it, and keeps ONE rule for the seam, the key
+/// and the pointer: the `+N lines` the seam shows is the rest `folded_rest` counts, so the card that
+/// offers `ctrl-v opens it` lights the hand and a click on it opens the same window the key does.
+#[test]
+fn a_failed_todo_write_card_says_the_refusal_once_and_lists_the_rows_it_asked_for() {
+    let mut a = app();
+    a.visibility = Visibility::of(Profile::NORMAL);
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", true)],
+        Hub::new("s").snapshot(),
+    ));
+    asked_two_rows(
+        &mut a,
+        format!(
+            "outcome: failed — {REFUSED}\n**`by` is not yours to send**: the daemon decides \
+             it.\nRemove it and send the call again.\n"
+        ),
+    );
+    let screen = a.screen(120, 40);
+    let rows: Vec<String> = screen
+        .iter()
+        .map(|l| crate::app::keyhints::cells(l).into_iter().collect())
+        .collect();
+    let said = rows.iter().filter(|l| l.contains("unknown field")).count();
+    assert_eq!(
+        said,
+        1,
+        "the refusal is on the card once, not once under the header and once again as the \
+         envelope's own line:\n{}",
+        rows.join("\n")
+    );
+    assert!(
+        !rows.iter().any(|l| l.contains("outcome:")),
+        "the envelope's `outcome:` key is the header's word, and is not drawn:\n{}",
+        rows.join("\n")
+    );
+    // The rows the call asked for. They are nowhere in the payload - the result row has the
+    // refusal and the tool's guidance, and the rows are on the assistant row above.
+    assert!(
+        rows.iter()
+            .any(|l| l.contains("asked for 2 rows in `todos`:")),
+        "the card names the list it refused:\n{}",
+        rows.join("\n")
+    );
+    for want in ["· FIX THE CARD [pending]", "· FILE THE ROW [in_progress]"] {
+        assert!(
+            rows.iter().any(|l| l.contains(want)),
+            "`{want}` is on the card without a key pressed:\n{}",
+            rows.join("\n")
+        );
+    }
+    // One rule for the seam, the key and the pointer: the count the card shows is the count the
+    // pointer is lit from. Red without `folded_rest` applying the head's own filter too - there the
+    // seam says one line and `folded_rest` counts two, and the hand promises a window the seam did
+    // not say is there.
+    let seam = rows
+        .iter()
+        .find(|l| l.contains("ctrl-v opens it"))
+        .expect("the card still has a rest under a seam");
+    let shown = seam
+        .split('+')
+        .nth(1)
+        .map(|r| {
+            r.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+        })
+        .and_then(|n| n.parse::<usize>().ok())
+        .expect("the seam counts its lines");
+    let row = a
+        .items
+        .iter()
+        .find(|it| it.item_id == "s.t1")
+        .expect("the result row");
+    assert_eq!(
+        shown,
+        crate::ui::folded_rest(row, a.cfg.budget.body_lines),
+        "the `+N lines` on the seam is the rest the pointer and `ctrl-v` are lit from"
+    );
+    // And the click does what the card offers: the same window `ctrl-v` opens.
+    let (_, y) = find(&rows, "todo_write");
+    a.key(Key::Hover { x: 6, y });
+    a.screen(120, 40);
+    assert_eq!(
+        a.take_pointer(),
+        Some(true),
+        "the hand is over the card that says `ctrl-v opens it`"
+    );
+    a.key(Key::Click { x: 6, y });
+    assert!(
+        a.payload_window_open(),
+        "a click on the card opens its payload, the act the seam offers"
+    );
+    assert_eq!(a.payload_sel.as_deref(), Some("s.t1"));
+    a.key(Key::Esc);
+    assert!(!a.payload_window_open());
+    a.key(Key::CtrlV);
+    assert!(
+        a.payload_window_open(),
+        "and the key opens the same window the click did"
+    );
+}
+
+/// The other side of that one rule (R457): a card with nothing under a seam offers no key and lights
+/// no hand, because the hand is a promise that the click opens something. Red without the head's
+/// filter in `folded_rest` - the card drops the envelope's line and the count keeps it, so the card
+/// offers nothing while the pointer still says there is a window behind it.
+#[test]
+fn a_card_with_nothing_under_its_seam_lights_no_hand() {
+    let mut a = app();
+    a.visibility = Visibility::of(Profile::NORMAL);
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", true)],
+        Hub::new("s").snapshot(),
+    ));
+    asked_two_rows(
+        &mut a,
+        format!(
+            "outcome: failed — {REFUSED}\n**`by` is not yours to send**: the daemon decides it.\n"
+        ),
+    );
+    let screen = a.screen(120, 40);
+    let rows: Vec<String> = screen
+        .iter()
+        .map(|l| crate::app::keyhints::cells(l).into_iter().collect())
+        .collect();
+    assert!(
+        !rows.iter().any(|l| l.contains("ctrl-v opens it")),
+        "the card shows its whole payload, so it offers no key:\n{}",
+        rows.join("\n")
+    );
+    let (_, y) = find(&rows, "todo_write");
+    a.key(Key::Hover { x: 6, y });
+    a.screen(120, 40);
+    assert_ne!(
+        a.take_pointer(),
+        Some(true),
+        "no seam, no hand: the card has nothing to open:\n{}",
+        rows.join("\n")
+    );
+    a.key(Key::Click { x: 6, y });
+    assert!(
+        !a.payload_window_open(),
+        "and a click opens nothing, the way the card offers nothing"
+    );
+}
+
+/// Where `needle` starts on the screen, as (x, y) in terminal cells.
+fn find(screen: &[String], needle: &str) -> (u16, u16) {
+    for (y, l) in screen.iter().enumerate() {
+        if let Some(x) = l.find(needle) {
+            let x = l[..x].chars().count();
+            return (x as u16, y as u16);
+        }
+    }
+    panic!("{needle:?} not on screen:\n{}", screen.join("\n"));
+}

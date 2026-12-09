@@ -1176,6 +1176,9 @@ impl App {
                 let (body_class, body) = if (open_run || unseen.is_none()) && !skipped {
                     // This row's cards, asked of the layer once and kept by the row's id.
                     let cards = Cards::row(cards_host, &items[*hist_upto]);
+                    // The rows this row's call asked for, when it refused its own argument (R457).
+                    // Empty unless the row is a call that did not succeed with a list of rows above it.
+                    let asked = crate::ui::transcript::tool_result::rows_asked(items, *hist_upto);
                     item_lines(
                         &items[*hist_upto],
                         &ItemCtx {
@@ -1192,6 +1195,7 @@ impl App {
                             tools: if open_run { *run_tools } else { tool },
                             raw,
                             targets: call_targets,
+                            asked: &asked,
                             answered: &answered,
                             subagents: &self.subagents,
                             job_tails: &self.job_tails,

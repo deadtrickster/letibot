@@ -358,6 +358,9 @@ impl App {
                 // The same cards the drawing asks for: this walk measures the rows the other one
                 // draws, and a card a layer answered must be as many rows here as it is there.
                 let cards = Cards::row(cards_host, &self.items[k]);
+                // The same rows the drawing walk hands the card, so a card that shows what its call
+                // asked for is as many rows here as it is there (R457).
+                let asked = crate::ui::transcript::tool_result::rows_asked(&self.items, k);
                 item_lines(
                     &self.items[k],
                     &ItemCtx {
@@ -374,6 +377,7 @@ impl App {
                         tools: tool,
                         raw,
                         targets: &targets,
+                        asked: &asked,
                         answered: &answered,
                         subagents: &self.subagents,
                         job_tails: &self.job_tails,

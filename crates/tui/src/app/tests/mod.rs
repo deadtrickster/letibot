@@ -495,6 +495,8 @@ fn item_rendered(
         tools: Fold::Open,
         raw: true,
         targets: &targets,
+        // One row on its own: there is no round above it to read a call's rows from.
+        asked: &[],
         answered: &answered,
         subagents: &[],
         job_tails: &Default::default(),

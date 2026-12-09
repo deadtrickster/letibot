@@ -13,6 +13,156 @@ use super::payload_code;
 /// The tool whose call is an exchange with a person (`harnessd`'s `ASK_USER_QUESTION`).
 const ASK_USER_QUESTION: &str = "ask_user_question";
 
+/// The payload's own line that says the one thing the card's header already says.
+///
+/// `ToolResult::render` puts `outcome: <word> — <why>` first in every payload that did not succeed,
+/// the header carries that same word, and rano draws the reason on its own line under the header -
+/// so a failed card said the failure twice, once in each place (R457). rano drops the `<<<…>>>`
+/// markers and a line equal to the reason; this is the head's third filter, and [`folded_rest`]
+/// applies it too, so the seam's `+N lines` counts what the card was actually folded with.
+///
+/// Only the row's own word is dropped: a payload saying `outcome: ok` under a `failed` header is
+/// saying something the header does not, and stays.
+fn restates_outcome(line: &str, word: &str) -> bool {
+    let Some(rest) = line.trim().strip_prefix("outcome:") else {
+        return false;
+    };
+    let rest = rest.trim();
+    rest == word
+        || rest
+            .strip_prefix(word)
+            .is_some_and(|r| r.trim_start().starts_with('—'))
+}
+
+/// The payload's FIRST line, when it is the envelope's own `outcome:` line for this row's word:
+/// `ToolResult::render` writes it there, ahead of the notes and the body, and only for an outcome
+/// that did not succeed. A later `outcome:` line is a tool's own field - `ask_user_question` writes
+/// `outcome: ok` in its exchange - and is not this line.
+fn envelope_outcome_line(payload: &str, word: &str) -> bool {
+    payload
+        .lines()
+        .next()
+        .is_some_and(|l| restates_outcome(l, word))
+}
+
+/// How many of the rows a call asked for its card lists. The card is a glance; past this the list
+/// says how much of it is not on the screen - the rule `markdown_card` caps its excerpt by.
+const ASKED_ROWS: usize = 12;
+
+/// How wide one listed row is cut. A row whose content is a whole paragraph is the paragraph's, not
+/// the card's; the rest of it is in the transcript row above, which has the call whole.
+const ASKED_ROW_CHARS: usize = 100;
+
+/// How far above a result row to look for the assistant row that proposed the call. The answer is
+/// one round away; the bound is only so a row with no round above it costs a bounded walk.
+const ASKED_LOOKBACK_ROWS: usize = 64;
+
+/// The keys whose arrays are edges rather than rows: a `wait_on` entry names the row an edge hangs
+/// on and the job it waits for, and listing those as "rows asked for" would read as a second todo
+/// list of things nobody asked the board to do.
+const EDGE_KEYS: [&str; 2] = ["wait_on", "needs"];
+
+/// The rows the call behind a result row asked for, read off the assistant row that proposed it.
+///
+/// A result row carries how a call ended and never what was written into it. So the card of a call
+/// that refused its own argument shows the refusal with nothing to refuse: `todo_write` rejects a
+/// malformed entry and the person reads `entry 1 has an unknown field` without any of the rows that
+/// carried it (R457). The transcript has them - a round's calls are on the assistant row directly
+/// above its results - so the card that needs them reads them back.
+///
+/// Empty for a call that succeeded (its own answer already names what it wrote), for a call whose
+/// arguments carry no list of rows, and for a call with no round above it (an operator-run call).
+pub(crate) fn rows_asked(items: &[SnapshotItem], at: usize) -> Vec<String> {
+    let Some(TranscriptItem::ToolResult {
+        call_id, outcome, ..
+    }) = items.get(at).and_then(|it| it.item.as_ref())
+    else {
+        return Vec::new();
+    };
+    if matches!(outcome, letibot_transcript::ToolOutcome::Ok) {
+        return Vec::new();
+    }
+    (0..at)
+        .rev()
+        .take(ASKED_LOOKBACK_ROWS)
+        .find_map(|i| match items[i].item.as_ref() {
+            Some(TranscriptItem::Assistant { tool_calls, .. }) => Some(
+                tool_calls
+                    .iter()
+                    .find(|c| &c.id == call_id)
+                    .map(|c| rows_in_arguments(&c.arguments))
+                    .unwrap_or_default(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// The lists of rows in a call's arguments, as the card's lines: any top-level array whose elements
+/// are objects that say what they are (`content`). That is `todo_write`'s `todos`, `update`,
+/// `operator` and `postponed`, and it is almost nothing else the head runs - `pids`, `hosts` and
+/// `skills` are arrays of scalars, and an `edit` carries prose rather than rows.
+///
+/// The arguments are the call's own JSON text, as the transcript row carries it; one that does not
+/// parse lists nothing, which is what a card with nothing to show does.
+fn rows_in_arguments(arguments: &str) -> Vec<String> {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(arguments)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (key, value) in map {
+        let serde_json::Value::Array(rows) = value else {
+            continue;
+        };
+        if EDGE_KEYS.contains(&key.as_str()) || !rows.iter().any(|r| row_asked(r).is_some()) {
+            continue;
+        }
+        out.push(format!(
+            "asked for {} row{} in `{key}`:",
+            rows.len(),
+            if rows.len() == 1 { "" } else { "s" }
+        ));
+        for r in rows.iter().take(ASKED_ROWS) {
+            let Some(text) = row_asked(r) else {
+                continue;
+            };
+            // The state rides along when the row has one: which of them the call meant to move is
+            // half of what a rejected write is about.
+            let status = r
+                .get("status")
+                .and_then(|s| s.as_str())
+                .or_else(|| r.get("kind").and_then(|s| s.as_str()));
+            out.push(match status {
+                Some(s) => format!("· {text} [{s}]"),
+                None => format!("· {text}"),
+            });
+        }
+        if rows.len() > ASKED_ROWS {
+            out.push(format!(
+                "… {} rows more not listed",
+                rows.len() - ASKED_ROWS
+            ));
+        }
+    }
+    out
+}
+
+/// What one row of a list was asked to say, cut to what a card row can hold.
+fn row_asked(row: &serde_json::Value) -> Option<String> {
+    row.as_object()?
+        .get("content")
+        .and_then(|c| c.as_str())
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| {
+            let mut out: String = c.chars().take(ASKED_ROW_CHARS).collect();
+            if out.chars().count() < c.chars().count() {
+                out.push('…');
+            }
+            out
+        })
+}
+
 pub(crate) fn tool_result_row_lines(
     it: &SnapshotItem,
     item: &TranscriptItem,
@@ -87,7 +237,14 @@ pub(crate) fn tool_result_row_lines(
     // The envelope is the model's, so it is noise on a screen. What is left is the command's own
     // bytes, drawn as code where the payload has a language and by `letibot_ui::ansi::line` where a
     // program coloured them itself (see [`payload_lines`]).
-    let sentences: Vec<&str> = payload.lines().collect();
+    // The envelope's `outcome:` line is the header's word a second time (R457): the header carries
+    // the word, rano draws the reason under it, and this line repeated both. Dropped here, where the
+    // payload is laid out, so the fold, the seam's count and the window all see one text.
+    let word = display_outcome(outcome).word();
+    let mut sentences: Vec<&str> = payload.lines().collect();
+    if envelope_outcome_line(payload, word) {
+        sentences.remove(0);
+    }
     let sentences = if unchanged {
         reason_first(&sentences)
     } else {
@@ -208,6 +365,12 @@ pub(crate) fn tool_result_row_lines(
     }
     if let Some(rows) = detected {
         rendered.extend(rows);
+    }
+    // The rows the call asked for, under the failure that refused them (R457). The payload says how
+    // a call ended; on a card that refused its own argument it never says what the argument was.
+    // The head's half, drawn under the row's card and never instead of it - `markdown_card`'s rule.
+    if !ctx.asked.is_empty() {
+        rendered.extend(row_strings(&asked_card(ctx.asked, w), p));
     }
     // A document this call read: the page card under the row's own card. The call's target names it,
     // and the payload's first line does when the row has none - a `read` of a pdf says its path there.
@@ -334,6 +497,35 @@ fn seam_line(seam: &letibot_transcript::seam::Seam) -> rano::render::Line {
     )])
 }
 
+/// The rows a call asked for, as lines: the list's name in the seam's role, each row plain. One row
+/// each - a card row is one row, and the transcript row above carries the call whole.
+///
+/// Set in by [`BODY_INSET`]: rano's own payload rows carry two columns of gutter under the header,
+/// and these lines continue that column rather than starting a new one at the card's edge.
+fn asked_card(asked: &[String], w: usize) -> Vec<rano::render::Line> {
+    asked
+        .iter()
+        .map(|l| {
+            let role = if l.starts_with("asked for ") || l.starts_with("… ") {
+                rano::style::Role::Info
+            } else {
+                rano::style::Role::Plain
+            };
+            rano::render::Line::new(vec![rano::render::Span::role(
+                format!(
+                    "{BODY_INSET}{}",
+                    crate::ui::render::trim_to(l, w.saturating_sub(2).max(4))
+                ),
+                role,
+            )])
+        })
+        .collect()
+}
+
+/// How far the rows-asked list sits in from the card's own edge - the gutter rano's payload rows
+/// carry, so the list reads as part of the card rather than a row of the transcript.
+const BODY_INSET: &str = "  ";
+
 /// The lines a FOLDED tool row leaves under its `… +N lines` seam: the marker's own count, and the rule
 /// that says which row `ctrl-v` opens. Zero for a fold that keeps everything - one line rides the header,
 /// an edit draws its diff, and a failed call with no sentence draws its whole body, `body_lines` of it.
@@ -360,7 +552,9 @@ pub(crate) fn folded_rest(it: &SnapshotItem, body_lines: usize) -> usize {
         1
     };
     // Counted the way rano counts it: envelope markers and a restated reason are gone before
-    // either the count or the seam is worked out.
+    // either the count or the seam is worked out, and the head's own dropped first line with them.
+    let word = shown.word();
+    let dropped = usize::from(envelope_outcome_line(payload, word));
     payload
         .lines()
         .map(rano::agent::text::clean_line)
@@ -368,6 +562,7 @@ pub(crate) fn folded_rest(it: &SnapshotItem, body_lines: usize) -> usize {
             !rano::agent::text::is_envelope(l) && !rano::agent::tool_row::restates_reason(l, &shown)
         })
         .count()
+        .saturating_sub(dropped)
         .saturating_sub(kept)
 }
 

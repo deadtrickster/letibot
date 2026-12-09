@@ -294,6 +294,53 @@ fn a_click_on_a_running_digests_card_opens_its_part_reader() {
     );
 }
 
+/// R450's rule, said generally (R457): the hand over a live card is a promise that the click acts.
+/// A call that is merely running answers a click with one sentence - its body arrives when it
+/// returns - so its card keeps no hand, while a running `digest` with a part reader reading now
+/// opens that reader and keeps the hand. The wall's sentence is unchanged either way: the card is
+/// still a target, and still says why it opened nothing (`a_running_calls_card_is_a_target_and_says_there_is_nothing_yet`).
+#[test]
+fn the_hand_over_a_live_card_is_where_the_click_acts() {
+    let mut a = a_call_in_flight("bash");
+    a.visibility = Visibility::of(Profile::NORMAL);
+    a.invalidate_history();
+    let screen = a.screen(120, 30);
+    let (x, y) = find(&screen, "Running");
+    a.key(Key::Hover { x: x + 1, y });
+    a.screen(120, 30);
+    assert_ne!(
+        a.take_pointer(),
+        Some(true),
+        "a card whose click only says a sentence keeps no hand"
+    );
+    // The digest is the other case: the part reader reading now is a door, and R450 built it.
+    let mut d = a_call_in_flight("digest");
+    d.apply(ServerFrame::Event(env(
+        8,
+        SessionEvent::Subagent {
+            subagent_id: "s-part".into(),
+            state: "running".into(),
+            prompt: "read part 2 of 3 of the digest".into(),
+            role: "researcher".into(),
+            task: "read part 2 of 3 of the digest".into(),
+            model: String::new(),
+            answer: None,
+            slug: "read-part-2-of-3".into(),
+        },
+    )));
+    d.visibility = Visibility::of(Profile::NORMAL);
+    d.invalidate_history();
+    let screen = d.screen(120, 30);
+    let (x, y) = find(&screen, "digest");
+    d.key(Key::Hover { x: x + 1, y });
+    d.screen(120, 30);
+    assert_eq!(
+        d.take_pointer(),
+        Some(true),
+        "a running digest with a reader up keeps the hand: the click switches to it"
+    );
+}
+
 /// A card carrying a change opens exactly what the same call's row opens: the popup a click on
 /// the card leaves is the popup a click on the landed row leaves.
 #[test]

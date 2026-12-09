@@ -81,6 +81,11 @@ pub(crate) struct ItemCtx<'a> {
     pub(crate) raw: bool,
     /// Display targets for this row's round, keyed by call id.
     pub(crate) targets: &'a std::collections::HashMap<String, String>,
+    /// The rows this row's call asked for, when the call did not succeed and its arguments carried
+    /// a list of them. Read off the round's assistant row by `tool_result::rows_asked`, because a
+    /// result row says how a call ended and never what was written into it (R457). Empty for every
+    /// row that has nothing to show.
+    pub(crate) asked: &'a [String],
     /// Call ids in this round that already have a settled result row below.
     /// Their card is that row; the assistant row does not draw them again.
     pub(crate) answered: &'a std::collections::HashSet<String>,

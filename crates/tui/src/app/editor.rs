@@ -681,6 +681,34 @@ impl App {
         }
     }
 
+    /// Would a click on this live card ACT? The hover's own question, read from the same arms
+    /// [`App::open_call`] has, so the hand cannot promise what the click will not deliver: a card
+    /// with a change to look at, and a `digest` whose part reader is up, are doors; a call that is
+    /// merely running answers with a sentence, and R450's rule is that a sentence keeps no hand.
+    pub(crate) fn live_call_acts(&self, call_id: &str) -> bool {
+        let Some(c) = self
+            .turn
+            .as_ref()
+            .and_then(|t| t.calls.iter().find(|c| c.call_id == call_id))
+        else {
+            // A new turn started between the frame and the hover: the click would open nothing.
+            return false;
+        };
+        let edit = match &c.state {
+            CallState::Finished { edits, .. } => edits.first().cloned(),
+            _ => None,
+        };
+        // The same gate `open_call`'s diff arm has: an edit verb, and an excerpt to show.
+        if edit.is_some()
+            && card::Verb::of(crate::ui::drawn_as(&c.name, edit.as_ref())).is_an_edit()
+        {
+            return true;
+        }
+        matches!(c.state, CallState::Proposed | CallState::Running)
+            && c.name == "digest"
+            && self.running_part_reader().is_some()
+    }
+
     /// The child a running `digest` is reading with now: the part reader started under the
     /// `read-part-` slug `digest` gives every helper (its `SubagentDigest` fold), still opening
     /// or running. The newest such row, since a later part is the one being read.
