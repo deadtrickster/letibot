@@ -3017,15 +3017,19 @@ impl Chat {
         false
     }
 
-    /// Has `to` allowed `from` to write to it? A one-message consent is spent by the ask.
-    pub fn consent_given(&mut self, from: &str, to: &str) -> bool {
-        match self.consents.get(&(from.to_string(), to.to_string())) {
-            Some(true) => true,
-            Some(false) => {
-                self.revoke(from, to);
-                true
-            }
-            None => false,
+    /// Has `to` allowed `from` to write to it? A one-message consent is NOT spent by asking this:
+    /// see [`Self::spend_consent`], because a send that is refused before it is delivered has
+    /// delivered nothing to spend it on.
+    pub fn consent_held(&self, from: &str, to: &str) -> bool {
+        self.consents
+            .contains_key(&(from.to_string(), to.to_string()))
+    }
+
+    /// Spend what reading the consent took: a one-message grant is gone, a grant for the session
+    /// stays. Called once the room has TAKEN the line, never at the gate.
+    pub fn spend_consent(&mut self, from: &str, to: &str) {
+        if self.consents.get(&(from.to_string(), to.to_string())) == Some(&false) {
+            self.revoke(from, to);
         }
     }
 

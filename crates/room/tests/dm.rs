@@ -138,6 +138,27 @@ fn consent_to(from: &Seated, to: &Seated, id: &str) {
     );
 }
 
+/// The ask a dm across projects earned, for a caller that wants the seq.
+fn asked(r: Response) -> u64 {
+    match refused(r) {
+        Refused::DmNeedsConsent { ask, .. } => ask,
+        other => panic!("a dm across projects must ask: {other:?}"),
+    }
+}
+
+/// The addressee answers an ask `allow once`: one message, not the session.
+fn allow_once(to: &Seated, ask: u64, id: &str) {
+    let answered = to.call(Request::Reply {
+        id: id.into(),
+        ask,
+        text: "allow once".into(),
+    });
+    assert!(
+        matches!(answered, Response::Asked { .. }),
+        "the consent settles: {answered:?}"
+    );
+}
+
 fn refused(r: Response) -> Refused {
     match r {
         Response::Refused { why, .. } => why,
@@ -561,6 +582,49 @@ fn the_same_words_to_two_seats_are_two_direct_messages() {
     assert!(
         matches!(again, Refused::EchoPost { seq } if seq == first.seq),
         "{again:?}"
+    );
+}
+
+/// A one-message consent is spent by the message that ARRIVES, not by the attempt. A send the room
+/// refuses after the consent gate - here as a repeat - delivered nothing, so the grant is still
+/// there for the next one (R460, mac1 #4236: the addressee answered `allow once`, the echo check
+/// refused the send, and the next dm asked for consent again as #1733).
+#[test]
+fn a_send_refused_after_the_consent_gate_does_not_spend_the_grant() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-mine", A, Seat::Session);
+    let them = seat(&server, "s-theirs", B, Seat::Session);
+    tell(&me, vec![top("s-mine", "mine")]);
+    tell(&them, vec![top("s-theirs", "theirs")]);
+
+    // The first ask's answer is one message, and the message it was sent with was dropped. The
+    // grant it leaves is spent by the next send, which is a message that arrives.
+    let first_ask = asked(me.dm("1", "s-theirs", "the gate is red"));
+    allow_once(&them, first_ask, "a1");
+    let first = said(me.dm("2", "s-theirs", "the gate is red"));
+    assert_eq!(
+        first.to.as_deref(),
+        Some("theirs"),
+        "the grant carried that one"
+    );
+
+    // The grant is gone, so the next send asks again and is answered `allow once` again.
+    let second_ask = asked(me.dm("3", "s-theirs", "the gate is red"));
+    allow_once(&them, second_ask, "a2");
+    // This send the room REFUSES - after the gate has already passed - as a repeat of the first.
+    let again = refused(me.dm("4", "s-theirs", "the gate is red"));
+    assert!(
+        matches!(again, Refused::EchoPost { seq } if seq == first.seq),
+        "{again:?}"
+    );
+
+    // Nothing arrived, so nothing was spent: a different message goes through unasked.
+    let next = said(me.dm("5", "s-theirs", "the port moved to 5433"));
+    assert_eq!(
+        next.to.as_deref(),
+        Some("theirs"),
+        "a send the room refused spent the one-message grant it never delivered"
     );
 }
 

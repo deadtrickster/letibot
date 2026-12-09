@@ -4631,15 +4631,27 @@ impl Server {
         })
     }
 
-    /// Has `to` allowed `from` direct messages? A grant for the SESSION stays; a one-message
-    /// grant is spent by the check that reads it. Read from the room's own state, so a restart is
-    /// not a room that forgets, and a row a linked box gave is read the same way as this one's own.
-    fn consent_given(&self, from: &str, to: &str) -> bool {
+    /// Has `to` allowed `from` direct messages? A grant for the SESSION stays; a one-message grant
+    /// is NOT spent by this read - [`Self::spend_consent`] takes it when a message actually arrives.
+    /// Read from the room's own state, so a restart is not a room that forgets, and a row a linked
+    /// box gave is read the same way as this one's own.
+    fn consent_held(&self, from: &str, to: &str) -> bool {
         self.inner
             .chat
             .lock()
             .expect("the chat lock")
-            .consent_given(from, to)
+            .consent_held(from, to)
+    }
+
+    /// The one-message grant a dm rode is spent here, once the room has TAKEN the line. A send the
+    /// room refused before delivery - a repeat, a queue gate, a budget - delivered nothing, so the
+    /// grant is still there for the next one (R460, mac1 #4236).
+    fn spend_consent(&self, from: &str, to: &str) {
+        self.inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .spend_consent(from, to);
     }
 
     /// Tell every linked box about one pair: a consent, or the pair being taken back. The table is
@@ -4748,7 +4760,7 @@ impl Server {
         now: u64,
     ) -> Option<Response> {
         let other = self.project_of(to)?;
-        if other == project || self.consent_given(name, to) {
+        if other == project || self.consent_held(name, to) {
             return None;
         }
         let question = format!(
@@ -5214,7 +5226,9 @@ impl Server {
                 why: crate::Refused::EchoPost { seq },
             };
         }
-        self.append_and_push(
+        // Held for the spend below, which needs the addressee after `to` has moved into the append.
+        let consented = to.clone();
+        let response = self.append_and_push(
             id,
             room,
             author,
@@ -5225,7 +5239,16 @@ impl Server {
             attachments,
             text,
             now,
-        )
+        );
+        // The one-message grant the consent gate read is spent HERE, by the message that arrives,
+        // and not by the gate that read it: a send the room refused - this repeat, a queue gate, a
+        // budget - delivered nothing to spend it on (R460, mac1 #4236).
+        if matches!(response, Response::Said { .. })
+            && let Some(to) = consented.as_deref()
+        {
+            self.spend_consent(author, to);
+        }
+        response
     }
 
     #[allow(clippy::too_many_arguments)]
