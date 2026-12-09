@@ -527,6 +527,43 @@ fn a_dm_across_projects_asks_the_addressee_and_needs_its_yes() {
     );
 }
 
+/// The repeat test asks whether the SAME reader is being told the same thing twice. A dm's echo key
+/// carries its addressee, so the same words to two seats are two messages - before this the second
+/// was refused as a repeat of the first, and a session could tell only one of its own project's
+/// seats a fact (R460, mac1 #4236: the echo check refused a dm to nvidia-lru as a repeat of #1730,
+/// same text and a different recipient).
+#[test]
+fn the_same_words_to_two_seats_are_two_direct_messages() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-mine", A, Seat::Session);
+    let one = seat(&server, "s-one", A, Seat::Session);
+    let two = seat(&server, "s-two", A, Seat::Session);
+    tell(&me, vec![top("s-mine", "mine")]);
+    tell(&one, vec![top("s-one", "one")]);
+    tell(&two, vec![top("s-two", "two")]);
+
+    // One project, so no consent stands between them and the echo key is the only judge. The two
+    // `to`s are compared to each other rather than to a literal: the room draws an addressee by its
+    // handle once that seat's member row has landed, and the rows ride a different connection.
+    let first = said(me.dm("1", "s-one", "the disk is full on lab2x1"));
+    let second = said(me.dm("2", "s-two", "the disk is full on lab2x1"));
+    assert_ne!(
+        second.to, first.to,
+        "the second dm is addressed to another seat, so it is not the first said again"
+    );
+    assert_ne!(second.seq, first.seq, "the second is its own message");
+    let (heard, _) = two.next();
+    assert_eq!(heard.text, "the disk is full on lab2x1");
+
+    // And the same words to the SAME seat are still the repeat they are.
+    let again = refused(me.dm("3", "s-one", "the disk is full on lab2x1"));
+    assert!(
+        matches!(again, Refused::EchoPost { seq } if seq == first.seq),
+        "{again:?}"
+    );
+}
+
 /// The consent is the ROOM's state, not the process's memory: a coordinator that restarts keeps the
 /// pair it was told, and the seats do not have to ask again.
 #[test]

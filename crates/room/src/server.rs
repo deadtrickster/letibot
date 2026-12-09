@@ -5167,7 +5167,9 @@ impl Server {
 
     /// The refusal a repeat of one of the room's or thread's last messages earns, naming it. The
     /// operator is exempt - saying a thing twice is how a person underlines it - and so is a
-    /// repeat of a request the room has already answered.
+    /// repeat of a request the room has already answered. `to` is part of the key: the same words
+    /// to two readers are two messages (see [`chat::echo_of`]).
+    #[allow(clippy::too_many_arguments)]
     fn echo(
         &self,
         seat: Seat,
@@ -5176,6 +5178,7 @@ impl Server {
         thread: Option<u64>,
         request: &str,
         text: &str,
+        to: Option<&str>,
     ) -> Option<u64> {
         if seat == Seat::Operator {
             return None;
@@ -5185,7 +5188,7 @@ impl Server {
             return None;
         }
         let recent = chat.recent(room, thread, who, chat::ECHO_WINDOW);
-        chat::echo_of(text, &recent)
+        chat::echo_of(text, to, &recent)
     }
 
     /// A post, after the room's two etiquette checks: a repeat of a recent message is refused, and
@@ -5204,7 +5207,7 @@ impl Server {
         text: &str,
         now: u64,
     ) -> Response {
-        if let Some(seq) = self.echo(kind, author, room, thread, id, text) {
+        if let Some(seq) = self.echo(kind, author, room, thread, id, text, to.as_deref()) {
             self.note_count(crate::signal::Count::EchoRefused);
             return Response::Refused {
                 id: Some(id.to_string()),

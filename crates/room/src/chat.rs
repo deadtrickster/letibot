@@ -899,14 +899,21 @@ pub fn echo_words(text: &str) -> Vec<String> {
 }
 
 /// The `seq` of a recent post `text` repeats: the same words in the same order, or a token set at
-/// or above [`ECHO_JACCARD`]. The newest match wins, so the refusal names the nearest one.
-pub fn echo_of(text: &str, recent: &[Message]) -> Option<u64> {
+/// or above [`ECHO_JACCARD`], **to the same reader**. The addressee is part of the key - the same
+/// words to two seats are two messages, and a dm to one seat must not be refused as a repeat of a
+/// dm to another - so a row addressed to somebody else is not the one being repeated. The newest
+/// match wins, so the refusal names the nearest one.
+pub fn echo_of(text: &str, to: Option<&str>, recent: &[Message]) -> Option<u64> {
     let mine = echo_words(text);
     if mine.is_empty() {
         return None;
     }
     let my_set: BTreeSet<&String> = mine.iter().collect();
     for m in recent.iter().rev() {
+        // The same words to a different reader are a different message.
+        if m.to.as_deref() != to {
+            continue;
+        }
         let theirs = echo_words(&m.text);
         if theirs == mine {
             return Some(m.seq);
@@ -3571,27 +3578,66 @@ mod tests {
         ];
         // Identical words, and a case/punctuation/whitespace difference.
         assert_eq!(
-            echo_of("The gate is red on lab2x1, step 3 of the build.", &recent),
+            echo_of(
+                "The gate is red on lab2x1, step 3 of the build.",
+                None,
+                &recent
+            ),
             Some(11)
         );
-        assert_eq!(echo_of("who  has the disk", &recent), Some(12));
+        assert_eq!(echo_of("who  has the disk", None, &recent), Some(12));
         // One word of eleven swapped is below the threshold, and the newest match is the one named.
         assert_eq!(
-            echo_of("the gate is red on lab2x1, step 4 of the build", &recent),
+            echo_of(
+                "the gate is red on lab2x1, step 4 of the build",
+                None,
+                &recent
+            ),
             None
         );
         assert_eq!(
             echo_of(
                 "who has the disk? the gate is red on lab2x1, step 3 of the build",
+                None,
                 &recent
             ),
             None
         );
         // A ref that differs is a different post, and so is a post that says more.
-        assert_eq!(echo_of("who has the disk? #12", &recent), None);
-        assert_eq!(echo_of("the gate is red on lab2x1", &recent), None);
-        assert_eq!(echo_of("re #9 of the build", &recent), None);
-        assert_eq!(echo_of("", &recent), None);
+        assert_eq!(echo_of("who has the disk? #12", None, &recent), None);
+        assert_eq!(echo_of("the gate is red on lab2x1", None, &recent), None);
+        assert_eq!(echo_of("re #9 of the build", None, &recent), None);
+        assert_eq!(echo_of("", None, &recent), None);
+
+        // The addressee is part of the key: the same words to another reader are another message,
+        // and the same words to the SAME reader are still the one being repeated.
+        let to_one = Message {
+            to: Some("s-one".into()),
+            ..msg(14, "the disk is full on lab2x1")
+        };
+        let to_two = Message {
+            to: Some("s-two".into()),
+            ..msg(15, "the disk is full on lab2x1")
+        };
+        let dms = vec![to_one, to_two];
+        assert_eq!(
+            echo_of("the disk is full on lab2x1", Some("s-one"), &dms),
+            Some(14)
+        );
+        assert_eq!(
+            echo_of("the disk is full on lab2x1", Some("s-two"), &dms),
+            Some(15)
+        );
+        assert_eq!(
+            echo_of("the disk is full on lab2x1", Some("s-three"), &dms),
+            None,
+            "a dm to a third seat repeats neither of the first two"
+        );
+        assert_eq!(
+            echo_of("the disk is full on lab2x1", None, &dms),
+            None,
+            "a room post is not a repeat of a dm: it addresses nobody"
+        );
 
         // The threshold, measured: one word of eleven swapped is not a repeat, one of twenty is.
         let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi \
@@ -3601,12 +3647,17 @@ mod tests {
             echo_of(
                 "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi \
                      omicron pi rho sigma tau phi",
+                None,
                 &recent
             ),
             Some(13)
         );
         assert_eq!(
-            echo_of("the gate is red on lab2x1, step 4 of the build", &recent),
+            echo_of(
+                "the gate is red on lab2x1, step 4 of the build",
+                None,
+                &recent
+            ),
             None
         );
     }
