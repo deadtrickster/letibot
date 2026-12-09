@@ -1476,6 +1476,10 @@ impl Harness {
     /// own say-so — the operator is asked, and the restart sentence goes out alone. Every other
     /// turn re-seats exactly as it always did.
     pub(crate) fn auto_reseat_before_turn(&mut self, over_restart: bool) -> Option<AutoSeat> {
+        // R468: the reading the daemon took when it announced this restart, for the turn that notice
+        // opens — and for no other. Taken before any early return, so a turn that never reaches the
+        // question does not leave a stale reading for the next one.
+        let announced = self.restart_read.take();
         // A session that asks re-seats by itself only onto a cold cache of a server we run: the
         // turn prefills the whole conversation anyway, and keeping the old prompt saves nothing.
         let ask = self.cfg.on_stale() == crate::config::OnStale::Ask && self.cfg.own_server();
@@ -1519,13 +1523,26 @@ impl Harness {
         // path where the answer was "nothing holds it" and the re-seat went ahead anyway.
         let mut probe: Option<Probe> = None;
         if ask {
-            // Once per target: a warm or unknown reading leaves the card to the person.
+            // Once per target: the question is about one moved prompt, not one per turn.
             if self.cold_probed.as_deref() == Some(want.as_str()) {
                 return None;
             }
             self.cold_probed = Some(want.clone());
-            let read = self.probe_prefix_cache();
-            if !matches!(read.read.warmth, crate::prefix_cache::Warmth::Gone) {
+            let read = match announced {
+                Some(read) => Probe {
+                    door: self.prefix_door().describe(),
+                    read,
+                },
+                None => self.probe_prefix_cache(),
+            };
+            // R412's rule, and where R468 broke it: at a RESTART the turn is the prefill itself, so a
+            // door that cannot be asked counts as gone; onto a prompt that moved mid-life the card is
+            // the person's answer unless the door says the cache holds nothing.
+            let cold = match over_restart {
+                true => !read.read.is_warm(),
+                false => matches!(read.read.warmth, crate::prefix_cache::Warmth::Gone),
+            };
+            if !cold {
                 return None;
             }
             probe = Some(read);
@@ -1543,7 +1560,13 @@ impl Harness {
                 }
                 Some(WarmAnswer::Kept) | Some(WarmAnswer::Asked) => return None,
                 None if over_restart => {
-                    let read = self.probe_prefix_cache();
+                    let read = match announced {
+                        Some(read) => Probe {
+                            door: self.prefix_door().describe(),
+                            read,
+                        },
+                        None => self.probe_prefix_cache(),
+                    };
                     let held = self.held_warm_prompt(&want, &read);
                     probe = Some(read);
                     if held {
@@ -1588,7 +1611,8 @@ impl Harness {
     }
 
     /// A session that asks, on a server we run that holds nothing of its prompt: its next turn
-    /// re-seats by itself, so there is no card to raise.
+    /// re-seats by itself, so there is no card to raise. A reading nobody could make keeps the card,
+    /// and a restart turn withdraws it ([`Harness::read_the_cache_for_the_restart`], R468).
     pub(crate) fn cold_cache_reseats(&self) -> bool {
         self.cfg.on_stale() == crate::config::OnStale::Ask
             && self.cfg.own_server()
@@ -1596,6 +1620,23 @@ impl Harness {
                 self.probe_prefix_cache().read.warmth,
                 crate::prefix_cache::Warmth::Gone
             )
+    }
+
+    /// R468: a restart asks the door ONCE, and the answer does two things that must not disagree —
+    /// the turn it opens re-seats unless the answer is `Warm` (R412's rule), and the card the open
+    /// raised is withdrawn, since an alt-r on it now re-seats a prompt that is already current.
+    pub(crate) fn read_the_cache_for_the_restart(&mut self) {
+        if matches!(self.cfg.on_stale(), crate::config::OnStale::Exempt) {
+            // The shadow's prompt is its job's, and no turn of its own moves it.
+            return;
+        }
+        let read = self.probe_prefix_cache();
+        let warm = read.read.is_warm();
+        self.restart_read = Some(read.read);
+        if !warm {
+            self.session_registry
+                .set_stale_prefix(&self.cfg.session_id, None, None);
+        }
     }
 
     /// The door this session's turns go through, which is the one the warmth question is put to.

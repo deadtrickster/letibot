@@ -373,6 +373,10 @@ pub struct Harness {
     /// (`crate::prefix_cache::for_session`); `Some` is the seam — a test's door, or a caller with
     /// a probe of its own wired in.
     prefix_cache: Option<Arc<dyn crate::prefix_cache::PrefixCache>>,
+    /// R468: the reading taken when this daemon announced a restart, for the turn that notice opens.
+    /// The card must go on the same answer the re-seat is decided on, and the notice's own rows are
+    /// not in the probe's body, so one reading serves both.
+    restart_read: Option<crate::prefix_cache::Reading>,
     /// R412: what the operator said about a stale prompt whose cache the door still held warm, by
     /// target fingerprint. It is why the question is asked ONCE per target, and why their yes is
     /// not lost: it makes the turn that follows re-seat without asking again.

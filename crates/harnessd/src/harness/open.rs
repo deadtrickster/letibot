@@ -4359,6 +4359,7 @@ impl Harness {
             // R412: no door of its own — `prefix_door` reads the config and the provider the turn
             // actually goes through, so a `/models` switch needs no refresh here.
             prefix_cache: None,
+            restart_read: None,
             prefix_warm_answer: None,
             cold_probed: None,
             notes_said: None,

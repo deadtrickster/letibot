@@ -1151,6 +1151,17 @@ impl Harness {
     /// session is opened, over records a daemon that is GONE wrote. Everything it decides is one notice, and
     /// `None` when there was nothing to do, which is the ordinary open.
     pub fn restore_after_restart(&mut self) -> Option<String> {
+        let notice = self.restore_after_restart_owed();
+        // R468: the turn this notice opens re-seats a prompt nothing says is held, so the card the
+        // open raised has to go with the same reading the re-seat is decided on.
+        if notice.is_some() {
+            self.read_the_cache_for_the_restart();
+        }
+        notice
+    }
+
+    /// [`Harness::restore_after_restart`]'s body: what a gone daemon left, said as one notice.
+    fn restore_after_restart_owed(&mut self) -> Option<String> {
         use letibot_tools::builtins::task::{RestartFate, RestoreMode};
         let Some(at) = self.cfg.store_at() else {
             return self.say_restore_unavailable("this session has no store".into());

@@ -97,7 +97,28 @@ fn row_label(item: &TranscriptItem) -> String {
     }
 }
 
-struct Recorded(Sent);
+struct Recorded {
+    sent: Sent,
+    /// `authority()`: the address the warmth question is put to, which is the door's own and not
+    /// the daemon's — R468 is a session whose model a server on another box serves.
+    door: String,
+}
+
+impl Recorded {
+    fn new(sent: Sent) -> Recorded {
+        Recorded {
+            sent,
+            door: "a fake provider".into(),
+        }
+    }
+    /// The same door, reached at `door`: a server this test runs, in place of the daemon's own.
+    fn at(sent: Sent, door: &str) -> Recorded {
+        Recorded {
+            sent,
+            door: door.into(),
+        }
+    }
+}
 
 impl letibot_backend::MessagesBackend for Recorded {
     fn caps(&self) -> letibot_backend::BackendCaps {
@@ -110,14 +131,14 @@ impl letibot_backend::MessagesBackend for Recorded {
         "not-called"
     }
     fn authority(&self) -> String {
-        "a fake provider".into()
+        self.door.clone()
     }
     fn complete(
         &self,
         req: &letibot_backend::TurnRequest<'_>,
         _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
     ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
-        self.0.push(req.system, req.items);
+        self.sent.push(req.system, req.items);
         Ok(letibot_backend::Completion {
             text: "done".into(),
             reasoning: String::new(),
@@ -184,7 +205,7 @@ fn opened_as(dir: &Scratch, id: &str, system: Option<&str>, unattended: bool) ->
     let mut h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
         .expect("the session opens");
     let sent = Sent::default();
-    h.provider = Some(Box::new(Recorded(sent.clone())));
+    h.provider = Some(Box::new(Recorded::new(sent.clone())));
     (h, sent)
 }
 
@@ -807,4 +828,130 @@ fn an_asking_session_keeps_a_warm_prompt_for_the_card() {
         "no re-seat: {said:#?}"
     );
     assert!(warned(&h, "reseated").is_empty());
+}
+
+/// A server on another box, as darwin was on R468's Mac: it takes the request and answers `404`,
+/// because R412's probe endpoint is not deployed on it. That reading is `Unknown` — nobody could
+/// say — and what was asked is kept, so the test can name the address and the body it heard.
+fn a_server_that_cannot_say() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port of its own");
+    let at = listener.local_addr().expect("its address").to_string();
+    let asked: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let record = asked.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for c in listener.incoming() {
+            let Ok(mut c) = c else { return };
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            let mut len = 0usize;
+            while let Ok(1) = c.read(&mut byte) {
+                head.push(byte[0]);
+                if head.ends_with(b"\r\n\r\n") {
+                    let text = String::from_utf8_lossy(&head).into_owned();
+                    len = text
+                        .lines()
+                        .find(|l| l.to_ascii_lowercase().starts_with("content-length:"))
+                        .and_then(|l| l.split(':').nth(1))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    break;
+                }
+            }
+            let mut body = vec![0u8; len];
+            let _ = c.read_exact(&mut body);
+            record
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(format!(
+                    "{} | {}",
+                    String::from_utf8_lossy(&head).lines().next().unwrap_or(""),
+                    String::from_utf8_lossy(&body)
+                ));
+            let _ = c.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    (at, asked)
+}
+
+/// R468 (mac1 #4302): the first turn after a daemon restarted onto a session whose model a server
+/// on ANOTHER box serves, at an address with no probe endpoint. The server's cache was gone with
+/// its own restart, but it cannot be asked, and a reading nobody could make is not a prompt the
+/// server holds — so the restart row carries the re-seat and the conversation is prefilled once.
+#[test]
+fn a_restart_on_a_door_that_cannot_say_coalesces_with_no_card() {
+    let dir = Scratch::new("restart-reseat-door-cannot-say");
+    let mut h = opened_as(&dir, ID, Some(OLD), false);
+    h.0.submit_operator("first").expect("the earlier turn runs");
+    drop(h);
+    leave_a_restart(&dir, ID);
+
+    let (mut h, sent) = opened_as(&dir, ID, None, false);
+    assert_eq!(
+        h.cfg.on_stale(),
+        crate::config::OnStale::Ask,
+        "a person's session: the card's own path"
+    );
+    let (at, asked) = a_server_that_cannot_say();
+    h.provider = Some(Box::new(Recorded::at(sent.clone(), &at)));
+    let questions = install_head(&mut h, Err(AskError::NoHead("unused".into())));
+    assert!(
+        h.session_registry.stale_prefix(ID).is_some(),
+        "the open raises the card: a prompt that moves mid-life is the operator's to answer"
+    );
+
+    h.restore_after_restart().expect("a restart is said");
+    // The turn this restart opens re-seats on its own, so the card is withdrawn before it can be
+    // answered: an alt-r on it re-seats a prompt that is current by then — a second prefill (#4302).
+    assert_eq!(
+        h.session_registry.stale_prefix(ID),
+        None,
+        "no stale-prefix card survives the restart announcement"
+    );
+
+    h.wake().expect("the wake runs").expect("a turn ran");
+
+    // ONE message: the restart's, with the re-seat as its second paragraph.
+    let said = session_rows(&h);
+    assert_eq!(said.len(), 1, "one opening message: {said:#?}");
+    assert!(said[0].starts_with("[restart] "), "{}", said[0]);
+    assert!(
+        said[0].contains("[reseat] "),
+        "the re-seat rides the restart row: {}",
+        said[0]
+    );
+    // ...on ONE prefill.
+    assert_eq!(sent.rounds().len(), 1, "one prefill: {:?}", sent.rounds());
+    // The question went to the DOOR's address — the box the model is served from — with the prompt
+    // whose warmth it asks about, and the row records that nobody answered it.
+    let asked = asked.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert!(
+        asked
+            .iter()
+            .any(|r| r.starts_with("POST /v1/cache/probe HTTP/1.1")),
+        "the door on the other box was asked: {asked:#?}"
+    );
+    assert!(
+        asked.iter().any(|r| r.contains("an older build described")),
+        "with the prompt the conversation is on: {asked:#?}"
+    );
+    let line = warned(&h, "reseated");
+    assert_eq!(line.len(), 1, "{line:?}");
+    assert!(line[0].contains("could not be asked"), "{line:?}");
+    // Nobody was put the question, and no answer was taken as a no.
+    assert!(
+        questions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty(),
+        "a reading of nothing raises no question: the re-seat is the answer"
+    );
+    assert!(
+        warned(&h, "reseat_cache_kept").is_empty(),
+        "{:#?}",
+        warned(&h, "reseat_cache_kept")
+    );
+    assert!(warned(&h, "reseat_cache_unasked").is_empty());
 }
