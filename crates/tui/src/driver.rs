@@ -871,7 +871,15 @@ impl Link {
                     Action::Compact => {
                         self.client.compact(app.seq)?;
                     }
-                    Action::RestartDaemon { workspace } => restart_daemon(&workspace),
+                    // A restart ends in a NEW PROCESS here, not in a reconnect: the daemon is the
+                    // build on disk, so the head must be too. The head's own goodbye on that path is
+                    // read as the waiting-for-the-new-daemon, and the handover happens in the loop.
+                    Action::RestartDaemon { workspace } => {
+                        app.restart_asked();
+                        if let Err(why) = restart_daemon(&workspace) {
+                            app.restart_fell_back(&why);
+                        }
+                    }
                     Action::Reseat { summarise } => {
                         self.client.reseat(app.seq, summarise)?;
                     }
@@ -1128,10 +1136,10 @@ fn open_url(url: &str) -> Result<(), String> {
 }
 
 /// `letibot --restart` from the session's folder, detached: the launcher stops the daemon so that
-/// its host jobs survive and starts the new one, and this head's reconnect attaches to it. No head
-/// is started by the launcher (`LETIBOT_NO_HEAD`), and what it prints goes to a file beside the
-/// daemon's logs, since this head's screen is not its terminal.
-fn restart_daemon(workspace: &str) {
+/// its host jobs survive and starts the new one. No head is started by the launcher
+/// (`LETIBOT_NO_HEAD`), and what it prints goes to a file beside the daemon's logs, since this
+/// head's screen is not its terminal. `Err` is this head owning that the restart never began.
+fn restart_daemon(workspace: &str) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let launcher = std::env::current_exe()
         .ok()
@@ -1155,12 +1163,90 @@ fn restart_daemon(workspace: &str) {
                 .stderr(std::process::Stdio::null());
         }
     }
-    if let Ok(mut child) = cmd.spawn() {
-        // Reaped on a thread of its own, so the launcher leaves no zombie behind this head.
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
+    match cmd.spawn() {
+        Ok(mut child) => {
+            // Reaped on a thread of its own, so the launcher leaves no zombie behind this head.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(())
+        }
+        Err(e) => Err(format!(
+            "`{}` --restart could not start: {e}",
+            cmd.get_program().to_string_lossy()
+        )),
     }
+}
+
+/// What `/restart` hands this head's process to: the SAME program on disk - this head's own path,
+/// or the launcher's `letibot-tui` beside it - attaching to the socket this head is on and resuming
+/// the session it is in. A restart puts a new daemon in front of this head, so the binary talking to
+/// it has to be the new one too, and the only way to be it is to `exec` it.
+///
+/// Nothing else is carried: no scroll, no seq. The conversation is the daemon's, and the new
+/// process reads it from the `Hello` like any other attach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestartExec {
+    /// The program to become: this head's own path, else `letibot-tui` beside it.
+    pub program: std::path::PathBuf,
+    /// The socket this head is attached to, which the new daemon answers on.
+    pub socket: std::path::PathBuf,
+    /// The session this head is in, resumed rather than left to the daemon's current one.
+    pub session: String,
+    /// The folder the head was wired to, when the daemon said: the new process runs there, so a
+    /// relative path it is handed means the same thing.
+    pub workspace: Option<std::path::PathBuf>,
+}
+
+impl RestartExec {
+    /// What this head would become on this socket, in this session, in this folder.
+    pub fn of(socket: &std::path::Path, session: &str, workspace: &str) -> RestartExec {
+        let own = std::env::current_exe().ok();
+        let program = own
+            .as_ref()
+            .filter(|p| p.exists())
+            .cloned()
+            .or_else(|| {
+                own.as_ref()
+                    .and_then(|p| p.parent())
+                    .map(|d| d.join("letibot-tui"))
+                    .filter(|p| p.exists())
+            })
+            .unwrap_or_else(|| std::path::PathBuf::from("letibot-tui"));
+        RestartExec {
+            program,
+            socket: socket.to_path_buf(),
+            session: session.to_string(),
+            workspace: (!workspace.is_empty()).then(|| std::path::PathBuf::from(workspace)),
+        }
+    }
+
+    /// The words this head becomes, `program` first: `letibot-tui --socket PATH --resume ID`.
+    /// `--resume` and not `--session`, because that is the spelling that asks a LIVE daemon to
+    /// switch: the session this head was in is one the new daemon has open.
+    pub fn argv(&self) -> Vec<std::ffi::OsString> {
+        vec![
+            self.program.clone().into_os_string(),
+            "--socket".into(),
+            self.socket.clone().into_os_string(),
+            "--resume".into(),
+            self.session.clone().into(),
+        ]
+    }
+}
+
+/// Replace this process with the program `plan` names. A successful `exec` does not return, so the
+/// `io::Error` this answers with IS the outcome that nothing was replaced - which is what the head
+/// falls back from.
+pub fn exec_head(plan: &RestartExec) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    let argv = plan.argv();
+    let mut cmd = std::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    if let Some(dir) = &plan.workspace {
+        cmd.current_dir(dir);
+    }
+    cmd.exec()
 }
 
 #[cfg(test)]
@@ -1312,5 +1398,65 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         assert_eq!(parentage(i32::MAX), Parentage::NotOurs);
         assert_eq!(process_gone(i32::MAX), Some(true), "an absent pid is gone");
+    }
+
+    /// `/restart` hands this process to the head ON DISK, and what it becomes is decided here: the
+    /// program is this head's own path (a `/restart` exists to pick up a new build of it), and the
+    /// argv names the socket this head is on and the session it is in, in the folder the daemon
+    /// wired it to. Pinned as words, because the process on the other side of a successful `exec`
+    /// never comes back to be asked.
+    #[test]
+    fn the_restart_exec_names_the_socket_the_session_and_the_folder() {
+        let plan = RestartExec::of(
+            std::path::Path::new("/run/user/1000/letibot/abc.sock"),
+            "s-1791",
+            "/work/arangodb",
+        );
+        assert_eq!(
+            plan.program,
+            std::env::current_exe().expect("this test knows what it is"),
+            "the new head is the binary at this head's own path"
+        );
+        assert_eq!(
+            plan.argv()[1..],
+            [
+                std::ffi::OsString::from("--socket"),
+                "/run/user/1000/letibot/abc.sock".into(),
+                "--resume".into(),
+                "s-1791".into(),
+            ],
+            "the socket and the session, and nothing else"
+        );
+        assert_eq!(
+            plan.workspace.as_deref(),
+            Some(std::path::Path::new("/work/arangodb")),
+            "the folder the head was wired to, so a relative path means what it did"
+        );
+        // A head the daemon has told no folder runs where it is: an empty workspace is not a path.
+        let bare = RestartExec::of(std::path::Path::new("/x.sock"), "s-1", "");
+        assert_eq!(bare.workspace, None);
+        assert_eq!(
+            bare.argv()[3..],
+            [std::ffi::OsString::from("--resume"), "s-1".into()]
+        );
+    }
+
+    /// An `exec` that cannot happen says so and replaces nothing. This is the whole of the head's
+    /// fallback: the sentence it draws is `App::restart_fell_back`, and it is reachable only because
+    /// a failed `exec` RETURNS.
+    #[test]
+    fn an_exec_that_cannot_happen_says_why_and_replaces_nothing() {
+        let plan = RestartExec {
+            program: std::path::PathBuf::from("/nonexistent/letibot-tui"),
+            socket: std::path::PathBuf::from("/run/x.sock"),
+            session: "s-1".into(),
+            workspace: None,
+        };
+        let err = exec_head(&plan);
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::NotFound,
+            "nothing was replaced, and the reason is the one the head says: {err}"
+        );
     }
 }

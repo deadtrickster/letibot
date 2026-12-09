@@ -26,7 +26,7 @@ use letibot_sessionlog::server::default_socket_path;
 use letibot_sessionlog::{SessionBrief, SessionEvent, testing};
 
 use crate::app::App;
-use crate::driver::Link;
+use crate::driver::{Link, RestartExec, exec_head};
 use crate::ui::render::{Budget, RenderConfig};
 use rano::term::Terminal;
 
@@ -1064,19 +1064,23 @@ fn live(
             link.tick(&mut app, (100, 40), &[], &[], &mut sink);
         }
         Some(term) => {
-            let mut draw = |lines: &[String], cursor| term.draw_with_cursor(lines, cursor);
+            let mut term = Some(term);
             while !app.should_quit() {
+                // A failed handover puts the screen back before the next pass, so a pass that runs
+                // has one. See the restart block at the bottom of the loop.
+                let Some(t) = term.as_ref() else { break };
                 // The read, as rano's events and routed: the editor pane takes every key while it has the keyboard
                 // and every mouse report inside it, and what comes back is this head's keys.
-                let (keys, raw) = read_routed(&term, &mut app);
-                let size = term.size();
+                let (keys, raw) = read_routed(t, &mut app);
+                let size = t.size();
                 if app.take_repaint() {
-                    term.invalidate();
+                    t.invalidate();
                 }
+                let mut draw = |lines: &[String], cursor| t.draw_with_cursor(lines, cursor);
                 link.tick(&mut app, size, &keys, &raw, &mut draw);
                 // The window title, after the tick: `draw` holds the terminal while `tick` holds
                 // the app, so it is read here - once a tick, written only when it changed.
-                outside_the_frame(&term, &mut app);
+                outside_the_frame(t, &mut app);
                 // Getting back is this loop's job, because the socket is this layer's: the head knows that the link
                 // is down and how long, and only here is there a path to open and a `Link` to replace.
                 if app.should_reconnect() {
@@ -1092,6 +1096,24 @@ fn live(
                         // Said and counted, then tried again after the backoff. A
                         // `Err` here is the socket nobody is listening on yet.
                         Err(e) => app.reconnect_failed(&e.to_string()),
+                    }
+                }
+                // A `/restart` ends in a NEW PROCESS and not in a reconnect: the daemon that answered
+                // above is the build on disk, so the head has to be that build too. Taken after the
+                // reconnect, because the `Hello` saying the daemon is back is what says there is a new
+                // binary to become.
+                if let Some(session) = app.take_restart_handover() {
+                    // Raw mode and the alternate screen belong to the terminal, and the process that
+                    // set them is the one about to be replaced: it hands the terminal back first.
+                    drop(term.take());
+                    let plan = RestartExec::of(&args.socket, &session, &app.wiring.workspace);
+                    // `exec` returns only when it did NOT happen, so this is the fallback already: the
+                    // head goes on being the process it is, attached to the daemon it has, and says why.
+                    let why = exec_head(&plan);
+                    app.restart_fell_back(&why.to_string());
+                    term = Terminal::enter_with(any_motion()).ok();
+                    if let Some(t) = &term {
+                        app.set_features(t.features());
                     }
                 }
             }
@@ -1154,6 +1176,38 @@ mod exit_tests {
         let mut out: Vec<u8> = Vec::new();
         print_exit_session(&mut out, "").expect("writing");
         assert!(out.is_empty(), "{:?}", String::from_utf8_lossy(&out));
+    }
+
+    /// The words `/restart` runs this head with are words THIS parser reads. They are built in
+    /// `driver::RestartExec` and handed to an `exec`, so nothing on this side would otherwise notice
+    /// a `--resume` that stopped parsing: the new head would either refuse the attach or land on the
+    /// daemon's current session instead of the one the person was in.
+    #[test]
+    fn the_words_a_restart_runs_the_head_with_are_words_this_parser_reads() {
+        let plan = crate::driver::RestartExec::of(
+            std::path::Path::new("/run/user/1000/letibot/abc.sock"),
+            "s-1791",
+            "/work/arangodb",
+        );
+        // Everything after the program, as text: what the kernel hands this `main`.
+        let words: Vec<String> = plan.argv()[1..]
+            .iter()
+            .map(|w| w.to_string_lossy().into_owned())
+            .collect();
+        let parsed = parse(&words).expect("the restart's own argv is this head's argv");
+        assert_eq!(
+            parsed.socket,
+            std::path::PathBuf::from("/run/user/1000/letibot/abc.sock"),
+            "the socket the head was on is the socket it attaches to"
+        );
+        assert_eq!(
+            parsed.resume, "s-1791",
+            "and it resumes the session it was in"
+        );
+        assert!(
+            !parsed.no_tty && parsed.replay.is_none(),
+            "a restart is a live head, not a frame to a pipe"
+        );
     }
 }
 

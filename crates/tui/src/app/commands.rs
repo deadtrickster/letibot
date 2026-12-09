@@ -884,9 +884,9 @@ impl App {
                     return None;
                 }
                 self.say(&format!(
-                    "restarting the daemon for {workspace}, keeping its host jobs; this head \
-                     reattaches when the new one is up (the launcher's output is in \
-                     $TMPDIR/letibot-restart.log)"
+                    "restarting the daemon for {workspace}, keeping its host jobs. When the new \
+                     one answers, this head becomes the head on disk and resumes this session \
+                     (the launcher's output is in $TMPDIR/letibot-restart.log)"
                 ));
                 Some(Action::RestartDaemon { workspace })
             }

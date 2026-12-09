@@ -561,6 +561,12 @@ impl App {
         if self.quit || self.bye.is_some() {
             return;
         }
+        // A restart is a departure this head asked for, so the link going down is the WAIT and not
+        // the end: `should_reconnect` keeps trying until the new daemon answers, and the handover
+        // ([`App::take_restart_handover`]) is what finishes this phase.
+        if let Some(r) = &mut self.restart {
+            r.went_down = true;
+        }
         // No answer is coming, so nothing is asked for: a `SuggestShell` kept here would go on
         // saying *asking the model* for ever, waiting on an id that was never sent.
         self.clear_shell_suggestions();
@@ -666,6 +672,42 @@ impl App {
     /// line, and what `submit` asks before it turns a line into a prompt.
     pub fn detached(&self) -> bool {
         self.link.is_down()
+    }
+
+    /// The head asked the launcher for a new daemon (`/restart`). From here on the daemon's goodbye
+    /// is not this head's end, and the process it is in is on its way to becoming the new binary.
+    pub fn restart_asked(&mut self) {
+        self.restart = Some(Restarting { went_down: false });
+    }
+
+    /// Whether a `/restart` is in flight: what the `Bye` arm asks before taking a goodbye as final.
+    pub fn restarting(&self) -> bool {
+        self.restart.is_some()
+    }
+
+    /// The new daemon has answered, so this process is to become the new binary: `Some(session)` is
+    /// the session to resume and the caller `exec`s. Taken ONCE — a head that could ask twice would
+    /// try the handover on every frame after it.
+    ///
+    /// The link must have been down and come back: a restart asked a moment ago is still attached to
+    /// the OLD daemon, which is not yet the build on disk.
+    pub fn take_restart_handover(&mut self) -> Option<String> {
+        if !self.restart.as_ref()?.went_down || self.link.is_down() {
+            return None;
+        }
+        self.restart = None;
+        Some(self.session_id.clone())
+    }
+
+    /// The handover did not happen — the new binary could not be run — so this process stays the
+    /// head it was and says why. A link that is still down keeps trying, which is the ordinary
+    /// reconnect; one that is up needs nothing, since this head is attached already.
+    pub fn restart_fell_back(&mut self, why: &str) {
+        self.restart = None;
+        self.say(&format!(
+            "restart: this head could not become the new binary ({why}); it is still running, \
+             attached to the daemon on the old one"
+        ));
     }
 
     /// Is this head holding everything it would send, because the daemon speaks an older protocol and nobody has said
@@ -958,6 +1000,15 @@ impl Link {
     pub fn is_down(&self) -> bool {
         matches!(self, Link::Reconnecting { .. })
     }
+}
+
+/// A `/restart` this head asked and has not finished: the launcher is replacing the daemon, and this
+/// process is waiting to become the new binary. The one fact here is whether the old daemon has gone,
+/// because until it has, *the link is up* means the daemon that is being replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Restarting {
+    /// The link went down at least once since the restart was asked.
+    pub went_down: bool,
 }
 
 /// A head that has asked the daemon to stop, and is waiting to find out.

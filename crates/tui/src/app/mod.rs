@@ -1252,6 +1252,10 @@ pub struct App {
     pub(crate) attach_started_ms: u64,
     /// Where the terminal's caret belongs, from the last frame.
     pub(crate) cursor: Option<(usize, usize)>,
+    /// A `/restart` this head asked the launcher for. The daemon's goodbye on that path is NOT this
+    /// head's end: this process waits for the new daemon and then becomes the new binary, which is
+    /// [`crate::driver::RestartExec`]'s job. See [`App::restart_asked`].
+    pub(crate) restart: Option<Restarting>,
     /// The daemon's reason for ending this head, kept past the screen. See
     /// [`App::farewell`].
     pub(crate) bye: Option<String>,
@@ -1855,6 +1859,7 @@ impl App {
             marker_drawn: false,
             body_len: 0,
             attaching: false,
+            restart: None,
             fetching: None,
             resuming: None,
             open_refused: None,

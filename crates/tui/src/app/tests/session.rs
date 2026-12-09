@@ -893,6 +893,99 @@ fn a_bye_leaves_and_never_looks_like_a_link_to_reconnect() {
     );
 }
 
+/// `/restart` is the one goodbye that is not the end. The daemon saying it is the build being
+/// REPLACED, so the head reads it as the link going down (which it is), keeps trying, and hands its
+/// process to the new binary once the new daemon answers. Without this the head quit — which is
+/// what the operator saw: a new daemon and no head, `letibot --continue` to get one back.
+#[test]
+fn a_restart_reads_the_daemons_goodbye_as_the_wait_for_the_new_one() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.restart_asked();
+    assert!(
+        a.take_restart_handover().is_none(),
+        "still attached to the daemon being replaced, so there is nothing to become yet"
+    );
+    // The old daemon closes its hubs on the way out, so the last frame a seated head gets is a
+    // `Bye` - the exact frame that ends a head which did not ask for it.
+    a.apply(ServerFrame::Bye {
+        reason: "daemon shutting down".into(),
+    });
+    assert!(
+        !a.should_quit(),
+        "a restart's goodbye is the wait, not the end of this head"
+    );
+    assert_eq!(a.farewell(), None, "nothing has ended this head");
+    assert!(a.detached(), "and the link IS down, which is the wait");
+    assert!(a.restarting(), "the handover is still owed");
+    a.clock(1_000 + RECONNECT_BACKOFF_MS);
+    assert!(
+        a.should_reconnect(),
+        "the head keeps trying for the new one"
+    );
+
+    // The new daemon answers: this process is to become the new binary, and the session it
+    // resumes is the one this head was IN.
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    assert_eq!(a.take_restart_handover().as_deref(), Some("s"));
+    assert_eq!(
+        a.take_restart_handover(),
+        None,
+        "one handover per restart: a head that asked again would exec on every frame"
+    );
+    assert!(!a.restarting(), "and it is no longer in flight");
+}
+
+/// And when the handover cannot happen, the head stays the head it is, says why, and goes on: an
+/// `exec` that fails has replaced nothing, and a head that cannot become the new binary is still a
+/// working head on the daemon it has.
+#[test]
+fn a_failed_handover_keeps_the_head_and_says_why() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.restart_asked();
+    a.apply(ServerFrame::Bye {
+        reason: "daemon shutting down".into(),
+    });
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    assert_eq!(a.take_restart_handover().as_deref(), Some("s"));
+
+    a.restart_fell_back("`letibot-tui`: no such file");
+    assert!(!a.should_quit(), "a head that could not be replaced stays");
+    assert!(!a.restarting(), "and the handover is not asked for again");
+    assert!(
+        !a.detached(),
+        "it is still attached to the daemon the new binary was meant to replace it on"
+    );
+    let drawn = a.screen(120, 30).join("\n");
+    assert!(
+        drawn.contains("could not become the new binary"),
+        "the reason is on the screen, not only in a log: {drawn}"
+    );
+    assert!(
+        drawn.contains("`letibot-tui`: no such file"),
+        "and it is the exec's own words: {drawn}"
+    );
+}
+
 #[test]
 fn a_late_head_shows_the_accumulated_text_and_then_increments() {
     let hub = Hub::new("s");

@@ -1423,6 +1423,17 @@ box_local_model() {
   printf '%s\tthe one [model."local.*"] block (%s) in %s\n' "${homes%%$'\t'*}" "$name" "$PROVIDERS"
 }
 
+# A door this build ships (`deepseek`, `glm-coding`, `kimi`), asked of the daemon rather than
+# listed here: `--providers` reads the preset table, so a door added there is known here too.
+# Defined HERE, beside the other provider readers and above the flag loop: `--model` asks it while
+# the flags are still being parsed, and a function defined further down the file is not one a line
+# above it can call.
+door_named() { # door_named NAME
+  [ -x "$BIN/harnessd" ] || return 1
+  "$BIN/harnessd" --providers 2>/dev/null |
+    awk -v want="$1" '$1 == want { found = 1 } END { exit !found }'
+}
+
 # The starting model, in the order that wins: a flag (--glm, --dense, --model; the loop below),
 # then $LETIBOT_MODEL with $LETIBOT_DIALECT/$LETIBOT_VOCAB beside it, then what the server at the
 # resolved endpoint says it serves (/props, below), then the box's providers.toml (`box_local_model`),
@@ -1482,6 +1493,9 @@ EXTRA_ARGS=()
 MODEL_OVERRIDE=""
 PROVIDER_SET=""
 PROVIDER_NAME=""
+# Set by the door block below when `--model` NAMED a door (rather than `--provider` naming one): the
+# one-shot's `--model` then has to name that door as the provider, and not the file's default.
+PROVIDER_FROM_DOOR=""
 # Set when the line carries `--`: everything after it is the prompt, whatever it looks like, and
 # nothing below is allowed to read a word of it as a command. See `launcher_word_guard`.
 PROMPT_ONLY=0
@@ -1639,12 +1653,14 @@ if [ -z "$PROVIDER_SET" ] && [ -n "$MODEL_OVERRIDE" ]; then
       if door_named "${MODEL_OVERRIDE%%/*}"; then
         PROVIDER_SET=1
         PROVIDER_NAME="${MODEL_OVERRIDE%%/*}"
+        PROVIDER_FROM_DOOR=1
       fi
       ;;
     *)
       if door_named "$MODEL_OVERRIDE"; then
         PROVIDER_SET=1
         PROVIDER_NAME="$MODEL_OVERRIDE"
+        PROVIDER_FROM_DOOR=1
       fi
       ;;
   esac
@@ -3492,18 +3508,14 @@ provider_section() { # provider_section NAME
   ' "$PROVIDERS" 2>/dev/null
 }
 
-# A door this build ships (`deepseek`, `glm-coding`, `kimi`), asked of the daemon rather than
-# listed here: `--providers` reads the preset table, so a door added there is known here too.
-door_named() { # door_named NAME
-  [ -x "$BIN/harnessd" ] || return 1
-  "$BIN/harnessd" --providers 2>/dev/null |
-    awk -v want="$1" '$1 == want { found = 1 } END { exit !found }'
-}
-
 # A one-shot's `--model` applies or refuses. harnessd reads a bare `--model` as the local
 # binding, so a provider's model would be dropped for the file's default provider.
 oneshot_model() {
-  [ -n "$MODEL_OVERRIDE" ] && [ -z "$PROVIDER_SET" ] || return 0
+  [ -n "$MODEL_OVERRIDE" ] || return 0
+  # An explicit `--provider` already put itself in EXTRA_ARGS, and its model is the daemon's to pick:
+  # nothing here may name a second one. A door named by `--model` is the other way round - the door
+  # IS the provider, so it is named below as one, the way `[glm]` in providers.toml is.
+  [ -z "$PROVIDER_SET" ] || [ -n "$PROVIDER_FROM_DOOR" ] || return 0
   local p m
   case "$MODEL_OVERRIDE" in
     */*)
@@ -3513,6 +3525,13 @@ oneshot_model() {
       MODEL_ARGS=(--provider "$p" --model "$m")
       ;;
     *)
+      # A door this build ships, named by `--model` on its own: the door is the provider and its model
+      # is the preset's own, so the one-shot is handed `--provider <door>` and names no model at all -
+      # which is exactly what a `[glm]` table in providers.toml would have got it.
+      if [ -n "$PROVIDER_FROM_DOOR" ]; then
+        MODEL_ARGS=(--provider "$PROVIDER_NAME")
+        return 0
+      fi
       if provider_section "$MODEL_OVERRIDE"; then
         MODEL_ARGS=(--provider "$MODEL_OVERRIDE")
         return 0

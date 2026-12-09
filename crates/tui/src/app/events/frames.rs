@@ -560,6 +560,14 @@ impl App {
                 Disposition::Control
             }
             ServerFrame::Bye { reason } => {
+                // A restart's goodbye is not this head's end. The daemon saying it is the one being
+                // REPLACED: the launcher is starting the build on disk, and this process becomes
+                // that build once it answers (see `App::take_restart_handover`). Read as a link
+                // going down, the head keeps trying and stays on the screen.
+                if self.restarting() {
+                    self.link_down(&reason);
+                    return Disposition::Control;
+                }
                 // Into the transcript, AND kept for after the terminal is restored: a `Bye` is the last
                 // thing this head draws and the frame it lands in is about to go with the alternate
                 // screen, so on the path that matters most - a skew - a head must not vanish silently.

@@ -55,6 +55,13 @@ cat > "$T/bin/harnessd" << 'STUB'
 if [ "${1:-}" = "--room" ]; then
   exec -a harnessd python3 "$(dirname "$0")/harnessd-room.py" --room
 fi
+# `--providers`: what the launcher asks when a `--model` may name a DOOR. The real binary prints
+# one line per door with the name in the first field, so the stub prints the same shape.
+if [ "${1:-}" = "--providers" ]; then
+  printf '%-18s %-19s %-52s $%-20s %s\n' glm Anthropic https://example.invalid KEY built-in
+  printf '%-18s %-19s %-52s $%-20s %s\n' deepseek OpenAi https://example.invalid KEY built-in
+  exit 0
+fi
 printf 'harnessd'; printf ' %q' "$@"; printf '\n'
 # **What the launcher gave this child**, for the open-file cases below: a child's limits are
 # its parent's, so this is the only honest way to see what the launcher raised.
@@ -499,6 +506,28 @@ out="$(run '' --dense "one question")"
 expect "a flag's model with no home is named" "$out" "no endpoint for this run: --dense asked"
 expect "  ...and the daemon is started anyway" "$out" "^harnessd "
 
+# A `--model` NAMING A DOOR IS A PROVIDER RUN, AND THE ASK IS A FUNCTION. The launcher does not
+# carry a list of doors: it asks the binary (`harnessd --providers`). That ask sat at a line above
+# the function answering it, so `--model glm` printed "door_named: command not found" and then
+# resolved `glm` as a LOCAL model -- the turns went to a local server that has no such model, or
+# the run was told it had no endpoint. The stub answers `--providers`, so what is checked here is
+# the launcher's own reading of the answer.
+out="$(run '' --model glm "one question")"
+refuse "a --model naming a door asks without a missing function" "$out" "command not found"
+refuse "  ...and is not resolved as a local model" "$out" "no endpoint for this run"
+expect "  ...and the door is the one-shot's provider" "$out" "^harnessd .*--provider glm( |$)"
+refuse "  ...and not a local binding" "$out" "--model glm( |$)"
+# `door/MODEL` asks the same question of the same function, by the left half.
+out="$(run '' --model deepseek/deepseek-chat "one question")"
+refuse "a door/MODEL pair asks the same question, the same way" "$out" "command not found"
+refuse "  ...and is not resolved locally either" "$out" "no endpoint for this run"
+expect "  ...and names the door and the model it was given" "$out" \
+  "^harnessd .*--provider deepseek --model deepseek-chat( |$)"
+# And a name no door answers is still a local model: the question is asked, its answer decides.
+out="$(run '' --model not-a-door "one question")"
+expect "a name no door answers is looked up as a model" "$out" "no endpoint for this run: --model not-a-door asked"
+refuse "  ...and the ask is not a missing function" "$out" "command not found"
+
 # THE LAUNCHER RAISES THE OPEN-FILE LIMIT, AND ITS CHILD IS WHAT SHOWS IT.
 # Darwin's soft 256 is too few for the daemon, and only the parent can raise it. A child sees at
 # least the request, or the launcher names both numbers. The hard limit is untouched, and a soft
@@ -939,6 +968,12 @@ if command -v python3 > /dev/null 2>&1; then
   cat > "$T/bin/harnessd" << 'STUB'
 #!/usr/bin/env python3
 import os, resource, socket, sys, time
+# `--providers` first and unlogged: it is the ask a `--model` makes of every door, not a start,
+# and a line for it in STUB_ARGV would sit beside the argv of the daemon a case is reading.
+if "--providers" in sys.argv:
+    for name in ("glm", "deepseek"):
+        print("%-18s %-19s %-52s $%-20s %s" % (name, "Anthropic", "https://example.invalid", "KEY", "built-in"))
+    sys.exit(0)
 with open(os.environ["STUB_ARGV"], "a") as log:
     log.write("harnessd " + " ".join(sys.argv[1:]) + "\n")
     # What the launcher gave this process. The launcher reaches a daemon through
@@ -1335,6 +1370,18 @@ expect "a restart keeps the provider the daemon was started with" "$_rm_started"
   "^harnessd .*--provider glm( |$)"
 expect "  ...and the model" "$_rm_started" "^harnessd .*--model glm-5\.1( |$)"
 refuse "  ...and it did not stop the daemon a stale pid named" "$out" "^stopped "
+# The same record with the model a DOOR and no provider: the restart re-runs the flags the daemon
+# was started with, so this is the `--model` ask once more, one process later, on the path the
+# operator's `/restart` takes. A missing function here sends the new daemon to a local model that
+# does not exist instead of to the door the record names.
+printf '{"pid": 4000000000, "workspace": "%s", "socket": "%s", "model": "glm"}' \
+  "$_rm_ws" "$T/run/letibot/$_rm_key.sock" > "$T/run/letibot/$_rm_key.json"
+: > "$T/argv.log"
+out="$(RUN_WS="$T/restart-model" run "$ONESHOT_MODELS" --restart)"
+_rm_door="$(grep '^harnessd ' "$T/argv.log" 2> /dev/null | tail -1 || true)"
+refuse "a restart of a daemon started on a door asks without a missing function" "$out" "command not found"
+refuse "  ...and does not resolve the door as a local model" "$out" "no endpoint for this run"
+expect "  ...and restarts the daemon on that name" "$_rm_door" "^harnessd .*--model glm( |$)"
 kill "$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
   "$T/run/letibot/$_rm_key.json" 2> /dev/null | head -1)" 2> /dev/null || true
 rm -f "$T/run/letibot/"*.json "$T/argv.log"
