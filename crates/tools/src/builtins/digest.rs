@@ -11,6 +11,11 @@
 //!
 //! Folding, not map-reduce, oldest-first: each chunk is answered with the previous conclusions in hand.
 //!
+//! A question about a sweep that matched hundreds of rows is read one of two ways (R459). Every
+//! matched row is folded; or, where the box has a second similarity tier, the question is ranked
+//! against the rows and only the most alike are read, in one pass. The fold is the fallback and the
+//! default: no tier, a ranking that does not separate from the rows under the cut, or `all: true`.
+//!
 //! It does not answer from its own knowledge: a subagent that found nothing says so, and this tool
 //! passes that through.
 //!
@@ -21,6 +26,7 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use letibot_embeddings::TierError;
 use serde_json::Value;
 
 use crate::exec::jobs::Capture;
@@ -30,6 +36,7 @@ use crate::schema::{Access, ToolSchema};
 
 use super::task::{TaskRunner, TaskSpec, TaskStatus};
 use super::transcript::{TranscriptQuery, TranscriptSource};
+use crate::similarity::{Corpus, Tier, bounded};
 
 /// One fold step: a subagent reads `chunk` and updates `so_far`. A trait rather than a
 /// `TaskRunner` call so the daemon can run the fold however it likes without this file knowing;
@@ -248,11 +255,26 @@ impl DigestRunner for NoDigest {
 pub struct DigestTool {
     src: Arc<dyn TranscriptSource>,
     runner: Arc<dyn DigestRunner>,
+    /// The box's second similarity tier, when it has one: the rows are ranked by their meaning
+    /// against the question, the same `Tier` a note or a skill is scored through.
+    tier: Option<Tier>,
 }
 
 impl DigestTool {
     pub fn new(src: Arc<dyn TranscriptSource>, runner: Arc<dyn DigestRunner>) -> Self {
-        DigestTool { src, runner }
+        DigestTool {
+            src,
+            runner,
+            tier: None,
+        }
+    }
+
+    /// Rank the matched rows against the question with the box's second tier, so a sweep that
+    /// matched hundreds of rows is read from the ones the question is about (R459). Without one
+    /// every matched row is folded, which is also what a ranking that does not separate gets.
+    pub fn with_tier(mut self, tier: Option<Tier>) -> Self {
+        self.tier = tier;
+        self
     }
 }
 
@@ -273,8 +295,9 @@ impl Tool for DigestTool {
             "digest",
             "ASK A QUESTION ABOUT MORE TRANSCRIPT THAN FITS IN YOUR CONTEXT. Takes the \
              same predicates as `transcript` — `match`, `kind`, `tool`, `last`, \
-             `session`, `history` — plus `question`. It re-runs the search with no \
-             limit, streams every matching row to a subagent in order, and returns \
+             `session`, `history` — plus `question`. It re-runs the search, and either \
+             streams every matching row to a subagent in order, or ranks the rows against \
+             the question by meaning and reads only the ones it ranks highest. It returns \
              what the subagent concluded. The rows never enter your context: you pay \
              for the answer, not the conversation. Use it whenever `transcript` \
              reports more matches than it showed, and whenever the question is \
@@ -291,7 +314,9 @@ impl Tool for DigestTool {
                     "tool": {"type": "string", "description": "For tool_result rows: which tool produced them."},
                     "last": {"type": "integer", "description": "Only the newest N rows."},
                     "session": {"type": "string", "description": "Another session, by id or part of its title. Defaults to this one."},
-                    "history": {"type": "boolean", "description": "Walk back into transcripts this session forked from. Default true."}
+                    "history": {"type": "boolean", "description": "Walk back into transcripts this session forked from. Default true."},
+                    "all": {"type": "boolean", "description": "Read every matched row instead of the ones the question ranks highest. The ranked read is the default where the box has an embedding tier; this is the way back to the whole fold."},
+                    "top": {"type": "integer", "description": "How many rows the ranked read keeps, between 30 and 50. Default 40."}
                 },
                 "required": ["question"]
             }),
@@ -382,6 +407,60 @@ impl Tool for DigestTool {
         let mut rows = hits.rows.clone();
         rows.sort_by_key(|r| (std::cmp::Reverse(r.generation), r.seq));
 
+        // Ranked or whole (R459). The fold reads every matched row, a part per chunk, and a
+        // question about a sweep that matched hundreds is minutes of serial reads. Where the box
+        // has a second tier, the question is asked of the rows and only the ones it ranks highest
+        // are read; every other case keeps the fold.
+        let most = keep_top(args);
+        let asked_top = args.get("top").is_some();
+        let reading = if args.get("all").and_then(|v| v.as_bool()).unwrap_or(false) {
+            Reading::All(Some(
+                "`all: true` was asked for, so every matched row was read instead of the ones \
+                 the question ranks highest."
+                    .to_string(),
+            ))
+        } else if rows.len() <= most {
+            Reading::All(asked_top.then(|| {
+                format!(
+                    "only {} row(s) matched, which is no more than the {most} a ranked read \
+                     keeps, so all of them were read.",
+                    rows.len()
+                )
+            }))
+        } else {
+            match self
+                .tier
+                .as_ref()
+                .map(|tier| rank_rows(&rows, question, tier, most))
+            {
+                None => Reading::All(asked_top.then(|| {
+                    "this box has no second similarity tier, so `top` had nothing to rank the \
+                     rows with, and every matched row was read."
+                        .to_string()
+                })),
+                Some(Ok(Ranked::Kept(kept_rows))) => {
+                    let of = rows.len();
+                    let kept = kept_rows.len();
+                    rows = kept_rows;
+                    Reading::Ranked { kept, of }
+                }
+                Some(Ok(Ranked::Thin { of, cut, rest })) => Reading::All(Some(format!(
+                    "the embedding ranking was too thin to cut with: the weakest row it would \
+                     have kept scored {cut:.2} against {rest:.2} for the {} it would have left \
+                     behind, so every matched row was read.",
+                    of - most
+                ))),
+                Some(Ok(Ranked::Few { of })) => Reading::All(Some(format!(
+                    "the question ranked only {of} of the matched row(s) above zero, so there \
+                     was no cut to make and every matched row was read."
+                ))),
+                Some(Err(why)) => Reading::All(Some(format!(
+                    "the box's second similarity tier could not answer ({why}), so every matched \
+                     row was read."
+                ))),
+            }
+        };
+
         let chunks = chunk_rows(&rows, CHUNK);
         let total = chunks.len().min(MAX_CHUNKS);
         let covered: usize = chunks.iter().take(total).map(|c| c.rows).sum();
@@ -394,6 +473,7 @@ impl Tool for DigestTool {
             covered,
             cut_at_ceiling: chunks.len() > total,
             forked: rows.iter().any(|r| r.generation > 0),
+            reading,
         };
 
         let mut so_far = String::new();
@@ -832,6 +912,106 @@ struct Chunk {
     rows: usize,
 }
 
+/// How many rows a ranked read keeps: `top` when the caller gave one, clamped to the range a
+/// question about a sweep is answered from. Below it the read is a sample of the sweep, above it
+/// the one pass becomes the fold by another name.
+const TOP_DEFAULT: usize = 40;
+const TOP_MIN: usize = 30;
+const TOP_MAX: usize = 50;
+
+/// How far above the rows under the cut the weakest kept row must sit for the cut to be trusted:
+/// one standard deviation, and at least this much of the score in absolute terms. Both are needed,
+/// because a compressed embedding gives a tiny deviation to everything - the z alone would call a
+/// rounding difference a separation, and the lift alone would call a wide corpus a ranking.
+const SEPARATED_Z: f64 = 1.0;
+const SEPARATED_LIFT: f64 = 0.01;
+/// A deviation this small is a corpus of identical scores, not a distribution to measure.
+const SEPARATED_SD: f64 = 1e-6;
+
+/// What the ranking did with the matched rows.
+enum Ranked {
+    /// The question ranked the rows and these are the ones to read, oldest first.
+    Kept(Vec<super::transcript::TranscriptRow>),
+    /// The cut sat in the body of the scores: read every matched row instead.
+    Thin { of: usize, cut: f64, rest: f64 },
+    /// Fewer rows scored above zero than the cut holds, so there is no ranking to cut with.
+    Few { of: usize },
+}
+
+/// Ask the question of every matched row through the box's second tier - the same `Corpus` and
+/// `Tier` a note or a skill is scored through - and keep the best `most` when the cut is separated
+/// from the rows it leaves behind.
+///
+/// The rows are embedded on their first [`bounded`] characters: the model reads at most that much
+/// and drops the rest, so a 40 KB tool result costs the same as its opening. Nothing here is
+/// lexical-only: `Corpus` blends the words with the meaning, and the call's own `match` usually
+/// weighs nothing by then (a term in every row has no idf), which leaves the meaning to rank.
+fn rank_rows(
+    rows: &[super::transcript::TranscriptRow],
+    question: &str,
+    tier: &Tier,
+    most: usize,
+) -> Result<Ranked, TierError> {
+    // Keyed by the row's place in `rows`, because that is how the corpus hands a score back.
+    let docs: Vec<(std::path::PathBuf, String)> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            (
+                std::path::PathBuf::from(i.to_string()),
+                bounded(&r.text).to_string(),
+            )
+        })
+        .collect();
+    let corpus = Corpus::of_texts(&docs);
+    corpus.fill(Some(tier))?;
+    let mut scores = vec![0.0f64; rows.len()];
+    let mut order: Vec<usize> = Vec::with_capacity(rows.len());
+    for (key, score) in corpus.ranked_with(question, rows.len(), Some(tier)) {
+        if let Ok(i) = key.to_string_lossy().parse::<usize>() {
+            scores[i] = score;
+            order.push(i);
+        }
+    }
+    if order.len() <= most {
+        return Ok(Ranked::Few { of: order.len() });
+    }
+    let cut = scores[order[most - 1]];
+    let mut kept: Vec<bool> = vec![false; rows.len()];
+    for &i in order.iter().take(most) {
+        kept[i] = true;
+    }
+    let rest: Vec<f64> = (0..rows.len())
+        .filter(|i| !kept[*i])
+        .map(|i| scores[i])
+        .collect();
+    let mean = rest.iter().sum::<f64>() / rest.len() as f64;
+    let sd = (rest.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / rest.len() as f64).sqrt();
+    let lift = cut - mean;
+    if lift < SEPARATED_LIFT || (sd > SEPARATED_SD && lift / sd < SEPARATED_Z) {
+        return Ok(Ranked::Thin {
+            of: rows.len(),
+            cut,
+            rest: mean,
+        });
+    }
+    let mut picked: Vec<super::transcript::TranscriptRow> =
+        order.iter().take(most).map(|&i| rows[i].clone()).collect();
+    // The fold is cumulative and oldest-first whatever picked the rows: the parts are read in the
+    // order they were said, not in the order they scored.
+    picked.sort_by_key(|r| (std::cmp::Reverse(r.generation), r.seq));
+    Ok(Ranked::Kept(picked))
+}
+
+/// How many rows a ranked read keeps, from the call's own `top`.
+fn keep_top(args: &Value) -> usize {
+    args.get("top")
+        .and_then(|v| v.as_u64())
+        .map(|v| usize::try_from(v).unwrap_or(TOP_MAX))
+        .map(|v| v.clamp(TOP_MIN, TOP_MAX))
+        .unwrap_or(TOP_DEFAULT)
+}
+
 /// What the answer's footer says: what was read, from how many transcripts, and what was cut.
 /// Built once per call and carried by a promoted fold too, so the settlement a job delivers
 /// cannot drift from the shape the foreground answer has.
@@ -847,6 +1027,19 @@ struct Facts {
     cut_at_ceiling: bool,
     /// The search walked transcripts this conversation forked away from.
     forked: bool,
+    /// How the rows that were read were picked: the ranked read's counts, or why every matched
+    /// row was read instead.
+    reading: Reading,
+}
+
+/// How the read was chosen, for the footer: the ranked read's two counts, or the sentence that
+/// says why every matched row was read - `None` where there is nothing to explain.
+#[derive(Clone)]
+enum Reading {
+    /// The question ranked the rows and `kept` of `of` matched rows were read.
+    Ranked { kept: usize, of: usize },
+    /// Every matched row was read.
+    All(Option<String>),
 }
 
 /// The answer's body and footer, one function for the call that finished in the foreground and
@@ -875,7 +1068,21 @@ fn final_answer(so_far: &str, total: usize, facts: &Facts) -> String {
             facts.covered, facts.rows,
         ));
     }
-    if facts.matched > facts.rows {
+    // How the rows were picked (R459): a ranked read says what it left behind, and a whole read
+    // says why it was whole.
+    match &facts.reading {
+        Reading::Ranked { kept, of } => out.push_str(&format!(
+            "\nThe question was ranked against all {of} row(s) through this box's embedding \
+             tier, and the {kept} most alike were read; the other {} scored lower and were not \
+             read. `all: true` reads every matched row instead.\n",
+            of - kept
+        )),
+        Reading::All(Some(why)) => out.push_str(&format!("\n{why}\n")),
+        Reading::All(None) => {}
+    }
+    // The pull ceiling is the SEARCH's, not the read's: on a ranked read {rows} is the cut, and
+    // saying the ceiling pulled it would blame the wrong limit.
+    if facts.matched > facts.rows && !matches!(facts.reading, Reading::Ranked { .. }) {
         out.push_str(&format!(
             "\n{} rows matched but only {} were pulled ({MAX_ROWS} is the ceiling), \
              so this is not the whole of what matched.\n",
@@ -1039,9 +1246,23 @@ mod tests {
         args: Value,
         waiting: Option<crate::runtime::OperatorWaiting>,
     ) -> crate::ToolResult {
+        ask_ranked(rows, runner, args, waiting, None)
+    }
+
+    /// [`ask_with`] with the box's second tier attached - which is what makes a read ranked, and
+    /// `None` which is what every other test in this file wants.
+    fn ask_ranked(
+        rows: Vec<TranscriptRow>,
+        runner: Arc<dyn DigestRunner>,
+        args: Value,
+        waiting: Option<crate::runtime::OperatorWaiting>,
+        tier: Option<Tier>,
+    ) -> crate::ToolResult {
         let mut reg = crate::runtime::Registry::new();
-        reg.register(Box::new(DigestTool::new(Arc::new(Rows(rows)), runner)))
-            .unwrap();
+        reg.register(Box::new(
+            DigestTool::new(Arc::new(Rows(rows)), runner).with_tier(tier),
+        ))
+        .unwrap();
         let d = crate::backend::tempdir::TempDir::new();
         let b = crate::backend::HostBackend::new(d.path()).unwrap();
         let mut rt = crate::runtime::ToolRuntime::new(reg, Box::new(b));
@@ -1579,5 +1800,269 @@ mod tests {
             _ => r.payload.clone(),
         };
         assert!(said.contains("no read-only role"), "{said}");
+    }
+
+    // ---- the ranked read (R459) ----
+
+    /// The box's second tier as a fixture: one dimension per word group, so a row carrying the
+    /// question's word scores 1.0 against it and a row carrying only the other group scores 0.
+    /// The directory is returned because the cache lives in it.
+    fn planted(groups: &[&[&str]]) -> (crate::backend::tempdir::TempDir, Tier) {
+        let d = crate::backend::tempdir::TempDir::new();
+        let t = letibot_embeddings::testing::planted(d.path(), groups);
+        (d, t)
+    }
+
+    /// A hundred matched rows of which 45 are about the question's subject: a sweep where the
+    /// ranking has something to leave behind. `bytes` pads each row to the size of a finding.
+    fn a_sweep(bytes: usize) -> Vec<TranscriptRow> {
+        (0..100)
+            .map(|i| {
+                if i % 20 < 9 {
+                    row(
+                        0,
+                        i,
+                        &format!(
+                            "row {i}: the compaction dropped the summary {}",
+                            "x".repeat(bytes)
+                        ),
+                    )
+                } else {
+                    row(
+                        0,
+                        i,
+                        &format!(
+                            "row {i}: cargo printed no Checking line for the crate {}",
+                            "c".repeat(bytes)
+                        ),
+                    )
+                }
+            })
+            .collect()
+    }
+
+    fn about_compaction() -> Value {
+        serde_json::json!({"question": "why did the compaction drop the summary?"})
+    }
+
+    /// How many of the folded chunks carried a word - the count of rows actually READ, which is
+    /// what a ranked read promises to bound and a fold does not.
+    fn folded_with(rec: &Recorder, word: &str) -> usize {
+        rec.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, chunk, _, _)| chunk.matches(word).count())
+            .sum()
+    }
+
+    /// A ranked read reads the 40 rows the question is most alike and says what it left behind: how
+    /// many rows matched, how many were read, and that the rest ranked lower.
+    #[test]
+    fn a_ranked_read_takes_the_top_rows_and_says_what_it_left() {
+        let (_d, tier) = planted(&[&["compaction"], &["cargo"]]);
+        let rec: Arc<Recorder> = Arc::new(Recorder::default());
+        let r = ask_ranked(
+            a_sweep(400),
+            rec.clone(),
+            about_compaction(),
+            None,
+            Some(tier),
+        );
+        assert!(
+            matches!(&r.outcome, letibot_transcript::ToolOutcome::Ok),
+            "{:?}: {}",
+            r.outcome,
+            r.payload
+        );
+        // 40 rows, one pass: the forty most alike are the whole of what was read.
+        assert_eq!(
+            folded_with(&rec, "row "),
+            40,
+            "the read is the top 40 rows: {} chunk(s)",
+            rec.seen.lock().unwrap().len()
+        );
+        assert_eq!(
+            rec.seen.lock().unwrap().len(),
+            1,
+            "and forty rows go to one subagent"
+        );
+        assert_eq!(folded_with(&rec, "cargo"), 0, "nothing outside the top 40");
+        assert!(
+            r.payload.contains("ranked against all 100 row(s)")
+                && r.payload.contains("the 40 most alike"),
+            "the answer says what was ranked and what was read: {}",
+            r.payload
+        );
+        assert!(
+            r.payload
+                .contains("the other 60 scored lower and were not read"),
+            "and what it left behind: {}",
+            r.payload
+        );
+    }
+
+    /// A ranking whose cut sits in the body of the scores decides nothing, so every matched row is
+    /// read - and the answer says that is why.
+    #[test]
+    fn a_thin_ranking_folds_every_matched_row() {
+        let (_d, tier) = planted(&[&["compaction"], &["cargo"]]);
+        // Every row carries the question's word: one score for all of them, no cut to make.
+        let rows: Vec<TranscriptRow> = (0..100)
+            .map(|i| {
+                row(
+                    0,
+                    i,
+                    &format!(
+                        "row {i}: the compaction dropped the summary {}",
+                        "x".repeat(400)
+                    ),
+                )
+            })
+            .collect();
+        let rec: Arc<Recorder> = Arc::new(Recorder::default());
+        let r = ask_ranked(rows, rec.clone(), about_compaction(), None, Some(tier));
+        assert_eq!(
+            folded_with(&rec, "row "),
+            100,
+            "every matched row is read when the ranking is thin"
+        );
+        assert!(
+            r.payload.contains("too thin to cut with"),
+            "and the answer says the ranking was thin: {}",
+            r.payload
+        );
+        assert!(
+            r.payload.contains("Read by a subagent over 100 row(s)"),
+            "{}",
+            r.payload
+        );
+        assert!(!r.payload.contains("ranked against all"), "{}", r.payload);
+    }
+
+    /// `all: true` is the way back to the whole fold, ranking and tier or not.
+    #[test]
+    fn all_true_folds_every_matched_row() {
+        let (_d, tier) = planted(&[&["compaction"], &["cargo"]]);
+        let rec: Arc<Recorder> = Arc::new(Recorder::default());
+        let mut args = about_compaction();
+        args["all"] = serde_json::json!(true);
+        let r = ask_ranked(a_sweep(400), rec.clone(), args, None, Some(tier));
+        assert_eq!(folded_with(&rec, "row "), 100, "all of them were read");
+        assert!(
+            folded_with(&rec, "cargo") > 0,
+            "including the ones the ranking would have left"
+        );
+        assert!(
+            r.payload.contains("`all: true` was asked for"),
+            "{}",
+            r.payload
+        );
+    }
+
+    /// A box with no second tier folds, and says so only when the caller asked for a ranking: a
+    /// digest that quietly read less than everything would otherwise be the failure nobody sees.
+    #[test]
+    fn no_tier_folds_and_only_explains_when_a_ranking_was_asked_for() {
+        let rec: Arc<Recorder> = Arc::new(Recorder::default());
+        let quiet = ask_ranked(a_sweep(400), rec.clone(), about_compaction(), None, None);
+        assert!(
+            !quiet.payload.contains("second similarity tier"),
+            "a box with no tier says nothing about one: {}",
+            quiet.payload
+        );
+
+        let mut args = about_compaction();
+        args["top"] = serde_json::json!(30);
+        let asked = ask_ranked(a_sweep(400), rec.clone(), args, None, None);
+        assert!(
+            asked.payload.contains("no second similarity tier"),
+            "but a caller who asked for a ranking is told there was none: {}",
+            asked.payload
+        );
+        assert_eq!(folded_with(&rec, "row "), 200, "both calls read them all");
+    }
+
+    /// `top` is clamped to the range a ranked read is worth making: 30 to 50, whatever is asked.
+    #[test]
+    fn top_is_clamped_to_the_range_a_ranked_read_is_worth() {
+        let keep = |v: Option<u64>| match v {
+            Some(v) => keep_top(&serde_json::json!({"top": v})),
+            None => keep_top(&serde_json::json!({})),
+        };
+        assert_eq!(keep(None), 40, "the default");
+        assert_eq!(keep(Some(10)), 30, "below the floor");
+        assert_eq!(keep(Some(400)), 50, "above the ceiling");
+        assert_eq!(keep(Some(45)), 45, "inside it");
+    }
+
+    /// ctrl-o mid a RANKED read (R449 on the other path): the parts not yet read move to a job of
+    /// the session's table, and the settlement is the answer the ranked read would have given.
+    #[test]
+    fn a_promote_mid_ranked_read_moves_the_remaining_parts_to_a_job() {
+        use crate::exec::{JobId, JobState, ProcessHost as _};
+        let (_d, tier) = planted(&[&["compaction"], &["cargo"]]);
+        let promote: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let runner: Arc<dyn DigestRunner> = Arc::new(PromoteMidFold {
+            promote: Arc::clone(&promote),
+            folds: Mutex::new(0),
+        });
+        let d = crate::backend::tempdir::TempDir::new();
+        let host = Arc::new(crate::exec::HostProcesses::with_tree(
+            d.path(),
+            Box::new(crate::exec::NoScopes::new(
+                "a digest job of jobs holds no process of this box",
+            )),
+        ));
+        let backend = crate::backend::HostBackend::executable_with(d.path(), Arc::clone(&host))
+            .expect("fixture root")
+            .with_promote_channel(Arc::clone(&promote));
+        let mut reg = crate::runtime::Registry::new();
+        reg.register(Box::new(
+            DigestTool::new(Arc::new(Rows(a_sweep(1_200))), runner).with_tier(Some(tier)),
+        ))
+        .unwrap();
+        let rt = crate::runtime::ToolRuntime::new(reg, Box::new(backend));
+        let r = rt.invoke(
+            "t",
+            &letibot_transcript::ToolCall {
+                id: "c".into(),
+                name: "digest".into(),
+                arguments: about_compaction().to_string(),
+            },
+            &mut crate::NullToolSink,
+        );
+        let handle = match &r.outcome {
+            letibot_transcript::ToolOutcome::Backgrounded { handle, .. } => handle.clone(),
+            other => panic!("{:?}: {}", other, r.payload),
+        };
+        assert!(
+            r.payload.contains("moved to the background with part 2 of"),
+            "the ranked read's remaining parts moved: {}",
+            r.payload
+        );
+        assert!(
+            promote.lock().unwrap_or_else(|e| e.into_inner()).is_none(),
+            "the promote flag was taken, not left for the next call"
+        );
+        let jid = JobId(handle);
+        let mut state = None;
+        for _ in 0..500 {
+            let view = host.job(&jid).expect("the handle is in the table");
+            if !view.state.is_running() {
+                state = Some(view.state);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(state, Some(JobState::Exited { code: 0 }));
+        let report = host
+            .settlement_note(&jid)
+            .expect("the settlement carries the answer");
+        assert!(
+            report.contains("ranked against all 100 row(s)"),
+            "the settlement is the ranked read's own answer: {report}"
+        );
+        assert!(report.contains("the 40 most alike were read"), "{report}");
     }
 }

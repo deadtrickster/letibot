@@ -3109,9 +3109,12 @@ impl Harness {
                     letibot_tools::builtins::transcript::TranscriptTool::new(src.clone()),
                 ))
                 .and_then(|_| {
-                    registry.register(Box::new(letibot_tools::builtins::digest::DigestTool::new(
-                        src, digest,
-                    )))
+                    // The digest ranks the matched rows against the question through the box's
+                    // second tier (R459), the same one notes and skills are scored through.
+                    registry.register(Box::new(
+                        letibot_tools::builtins::digest::DigestTool::new(src, digest)
+                            .with_tier(cfg.tier()),
+                    ))
                 })
                 .and_then(|_| {
                     registry.register(Box::new(
