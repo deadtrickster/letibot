@@ -183,6 +183,15 @@ impl Policy {
                     // way, so the six calls a 500 normally earns are six identical refusals -
                     // measured at SIX in 32 s over one llama-server with Qwen's template.
                     Class::Refused
+                } else if Self::is_draining(e) {
+                    // The instance is going away and says so. Measured 2026-12-09 (R479): a
+                    // self-hosted server mid-drain answered **HTTP 200** with an error chunk -
+                    // `this instance is draining; retry against the next instance` - which the
+                    // provider turns into a refusal carrying the RESPONSE's status, so this arm is
+                    // what stands between that sentence and an ended turn. A request the server
+                    // asked to send elsewhere is the ladder's, and the daemon's `[fallback]` when
+                    // the ladder runs out: the router has other instances.
+                    Class::TryAgain
                 } else if TRY_AGAIN.contains(code) {
                     Class::TryAgain
                 } else {
@@ -213,8 +222,14 @@ impl Policy {
     /// Did the MODEL refuse, rather than the wire failing? A connection refused or a
     /// half answer is not one, because the endpoint may be restarting and the model
     /// behind it may be well. Read by the daemon's `[fallback]`, which MOVES a session.
+    ///
+    /// A drain counts, whatever status it arrived on: an instance on its way out is the one
+    /// failure that asks to be served elsewhere, and a `200` drain has no `Trouble` to carry the
+    /// move (`trouble` is `None` for a status that is neither a limit nor money), so this is the
+    /// only door through which that turn can reach `[fallback]` rather than ending here.
     pub fn the_model_refused(e: &HttpError) -> bool {
         matches!(e, HttpError::Status { code, .. } if *code == 429 || *code >= 500)
+            || Self::is_draining(e)
     }
 
     /// Which of the four troubles this failure is, or `None` for one that is not about the
@@ -363,6 +378,46 @@ impl Policy {
         MARKERS.iter().any(|m| b.contains(m))
     }
 
+    /// The server itself is on its way out, and is asking for the call to go somewhere else. The
+    /// words are an operator's load balancer, not a caller's: a self-hosted instance mid-drain
+    /// answers `this instance is draining; retry against the next instance` (R479, measured
+    /// 2026-12-09) - and does it on a status that says nothing of the kind, because the drain is
+    /// noticed after the headers were sent.
+    ///
+    /// Every marker names the SERVER's state or its own instruction. A bare `drain` is not one:
+    /// that is a word about a pool, a battery or a socket, and a `400` about one is the request's
+    /// fault. See [`Policy::is_draining`], which is what `class` reads.
+    pub fn names_a_drain(body: &str) -> bool {
+        const MARKERS: &[&str] = &[
+            // The measured sentence, and its shape with any subject.
+            "is draining",
+            "draining;",
+            "drain mode",
+            // Where to go instead, in the server's own words.
+            "retry against the next instance",
+            "retry against another instance",
+            "retry on another instance",
+            "shutting down; retry",
+        ];
+        let b = body.to_ascii_lowercase();
+        MARKERS.iter().any(|m| b.contains(m))
+    }
+
+    /// A drain, and only where the server is talking about ITSELF: a status that carries no verdict
+    /// on the prompt - a `2xx`, which is the in-band shape (`in_band_refusal` in
+    /// `crates/provider/src/openai.rs` keeps the response's status when the chunk names no code),
+    /// or a `5xx`. A `400` whose prose happens to say `draining` is still the request's fault and
+    /// stays refused, which is the same discipline as `names_a_template_exception` reading only
+    /// the `500`s.
+    pub fn is_draining(e: &HttpError) -> bool {
+        match e {
+            HttpError::Status { code, body, .. } => {
+                (*code < 400 || *code >= 500) && Self::names_a_drain(body)
+            }
+            HttpError::Io(_) | HttpError::Malformed(_) => false,
+        }
+    }
+
     /// A refusal no retry can lift: the account behind the key cannot pay. Only phrases naming
     /// MONEY, because a bare `quota` is the transient thing the ladder exists for, and swallowing
     /// it would stop retrying the case it was written around. A body is asked this only on
@@ -431,6 +486,9 @@ impl Policy {
                 } else if Self::names_a_template_exception(body) {
                     // Said as what it is: the conversation's shape, which no second call changes.
                     "the server's own chat template refused the shape of the conversation"
+                } else if Self::is_draining(e) {
+                    // Not a refusal and not a broken server: this one is leaving, and said so.
+                    "the server is draining"
                 } else if TRY_AGAIN.contains(code) {
                     "the provider said to try again"
                 } else {
@@ -450,6 +508,10 @@ impl Policy {
                     || (glm.is_none() && code_names_money(*code) && Self::states_a_refusal(body))
                 {
                     "the account cannot pay".to_string()
+                } else if Self::is_draining(e) {
+                    // Before the status's own words: `200 server error` is what the outage row said
+                    // for a drain (R479), and a reader cannot act on a status that is not the news.
+                    "the server is draining".to_string()
                 } else if *code == 429 || *code == 408 {
                     format!("{code} rate limited")
                 } else {
@@ -785,6 +847,111 @@ mod tests {
             assert_eq!(Policy::standard().class(&said(500, body)), Class::TryAgain);
             assert!(Policy::standard().after(&said(500, body), 0).is_some());
         }
+    }
+
+    /// A server mid-drain says so in its own words, on a status that says nothing of the kind.
+    /// R479 measured **HTTP 200** carrying
+    /// `data: {"error":{"message":"this instance is draining; retry against the next instance"}}`,
+    /// which `in_band_refusal` turns into a refusal wearing the response's status — and a 200 is no
+    /// verdict. That is an outage with a name: the ladder runs, the turn earns the `[fallback]`
+    /// move, and the head is told the server was going away instead of reading "a refusal is not
+    /// retried" over a sentence that asked to be asked again somewhere else.
+    #[test]
+    fn an_instance_that_is_draining_is_an_outage_and_not_a_refusal() {
+        let words = "this instance is draining; retry against the next instance";
+        let e = said(200, words);
+        assert!(Policy::names_a_drain(words));
+        assert!(
+            Policy::is_draining(&e),
+            "the 200 the server sent was no drain"
+        );
+        assert_eq!(Policy::standard().class(&e), Class::TryAgain);
+        assert!(
+            Policy::standard().after(&e, 0).is_some(),
+            "a drain earned no wait"
+        );
+        // The one line and the ending's few words both say the server is leaving. `200 server
+        // error` — what the outage row said before — names no outage anybody can act on.
+        assert_eq!(Policy::brief(&e), "the server is draining");
+        assert_eq!(Policy::what(&e), "the server is draining");
+        // A 200 is none of the four troubles, so `the_model_refused` is the only door through which
+        // this turn reaches `[fallback]`: `worth_moving_for` has no `Trouble` to ask and asks this.
+        // Without it the ladder ends the turn and nothing moves.
+        assert!(Policy::trouble(&e).is_none());
+        assert!(
+            Policy::the_model_refused(&e),
+            "a drain did not earn a fallback move"
+        );
+        // And the ladder runs to its end, then says what it was waiting for — never that a refusal
+        // ended it, which is the sentence that told the operator nothing could be done.
+        let mut ladder = Ladder::new(Policy::new(1));
+        while ladder.failed(&e).is_some() {}
+        assert_eq!(ladder.attempts(), 2);
+        let ending = ladder.ending(&e);
+        assert!(ending.contains("the server is draining"), "{ending}");
+        assert!(!ending.contains("a refusal is not retried"), "{ending}");
+        assert!(!ending.contains("refus"), "{ending}");
+    }
+
+    /// A drain is the server talking about ITSELF, so it is read only where the status carries no
+    /// verdict on the prompt: the `200` it arrives on, and a `5xx` that says so. A `4xx` whose prose
+    /// happens to use the word is the request's fault still — the discipline
+    /// `names_a_template_exception` keeps, reading only the `500`s.
+    #[test]
+    fn a_drain_is_read_where_the_server_talks_about_itself_and_nowhere_else() {
+        let words = "this instance is draining; retry against the next instance";
+        // A `503` that says it says it in the one line now, and stays the ladder's own.
+        let e = said(503, words);
+        assert!(Policy::is_draining(&e));
+        assert_eq!(Policy::standard().class(&e), Class::TryAgain);
+        assert_eq!(Policy::brief(&e), "the server is draining");
+        assert!(Policy::the_model_refused(&e));
+        // The other shape an operator's load balancer answers with.
+        assert!(Policy::names_a_drain(
+            "the server is shutting down; retry on another instance"
+        ));
+        // A `4xx` is a verdict on what was sent, and prose about draining does not undo it: no
+        // wait, no move, and the ending still says a refusal is not retried.
+        for code in [400u16, 401, 404, 413, 422] {
+            let e = said(code, words);
+            assert!(!Policy::is_draining(&e), "a {code} was read as a drain");
+            assert_eq!(
+                Policy::standard().class(&e),
+                Class::Refused,
+                "a {code} naming a drain was retried"
+            );
+            assert!(
+                !Policy::the_model_refused(&e),
+                "a {code} earned a fallback move"
+            );
+        }
+        let mut ladder = Ladder::new(Policy::standard());
+        assert_eq!(
+            ladder.failed(&said(400, words)),
+            None,
+            "a 4xx naming a drain was retried"
+        );
+        // Ordinary prose is no drain. These are the bodies that arrive beside one.
+        for body in [
+            "",
+            "internal server error",
+            "Loading model",
+            "invalid_request_error: messages[3] is not a valid JSON message",
+            "the request was rejected by the content policy",
+            "the connection was drained out of the pool",
+            "Jinja Exception: System message must be at the beginning",
+        ] {
+            assert!(!Policy::names_a_drain(body), "{body} was read as a drain");
+        }
+        // A real content refusal is terminal whatever the ladder has left.
+        let refused = said(400, "the request was rejected by the content policy");
+        let mut ladder = Ladder::new(Policy::standard());
+        assert_eq!(
+            ladder.failed(&refused),
+            None,
+            "a content refusal was retried"
+        );
+        assert!(ladder.ending(&refused).contains("a refusal is not retried"));
     }
 
     /// A spent window the provider put a clock on is the limit rule's on the FIRST call and never

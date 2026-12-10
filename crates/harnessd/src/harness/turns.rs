@@ -3929,9 +3929,16 @@ impl Harness {
                                         WorkGoes::NextSend
                                     },
                                 ),
-                                None => {
-                                    fallback_notice(&was, &next, &e, opens_a_turn, outage.as_ref())
-                                }
+                                None => fallback_notice(
+                                    &was,
+                                    &next,
+                                    &e,
+                                    opens_a_turn,
+                                    outage.as_ref(),
+                                    // R451's bound and not the ladder's is what ended this round, and
+                                    // the sentence says which (R479).
+                                    self.first_byte_ending.is_some(),
+                                ),
                             };
                             self.hub.warn("model_fallback", notice);
                             if reruns_here {
@@ -4382,7 +4389,8 @@ impl Harness {
 
     /// Is the model itself the likely fault? A refusal, a spent account, a server that is down, or a run
     /// of timeouts long enough to stop reading as weather. The first two are the provider's own words; a
-    /// timeout says nothing about the model on its own, which is why it has to repeat.
+    /// timeout says nothing about the model on its own, which is why it has to repeat - EXCEPT the one
+    /// timeout the daemon has already bounded out of the turn (R451), which needs no repetition.
     fn worth_moving_for(&self, e: &letibot_turn::HttpError) -> bool {
         use letibot_http::retry::Trouble;
         match letibot_http::retry::Policy::trouble(e) {
@@ -4393,7 +4401,17 @@ impl Harness {
                 } else {
                     1
                 };
-                this_one >= self.cfg.fallback_after_timeouts.max(1)
+                // R479: a door that has just failed to send a FIRST BYTE three times in this one turn
+                // has said everything a timeout can say about itself. R451's bound has already refused
+                // to send this prompt to that lane again, so what is left on the table is not "wait
+                // and see": it is the fallback or an ended turn. Measured 2026-12-09 on a self-hosted
+                // fork with a 100k prefill: three sends, each restarting the same cold prefill from
+                // nothing on the lane that had just timed out three times, and the turn ended although
+                // `[fallback]` named a lane that answers. Every OTHER timeout keeps the count - one
+                // round that timed out says nothing about the model, which is why the rule is
+                // `fallback_after_timeouts` and not one.
+                self.first_byte_ending.is_some()
+                    || this_one >= self.cfg.fallback_after_timeouts.max(1)
             }
             // A stall is a round that is slow, and a round that is slow may still answer; a 5xx is
             // `model_refused`'s and was the original rule - EXCEPT a 5xx that names the template
@@ -5709,6 +5727,7 @@ fn fallback_notice(
     e: &letibot_turn::HttpError,
     opens_a_turn: bool,
     outage: Option<&Outage>,
+    first_byte_bound_spent: bool,
 ) -> String {
     // One continuation per fallback, so this branch is real: a chain whose second name is also
     // out moves the session again and opens nothing, and a sentence promising a turn nobody will
@@ -5730,13 +5749,22 @@ fn fallback_notice(
         Some(o) if o.attempts > 1 => format!(" after {} attempts{}", o.attempts, o.last_at()),
         _ => String::new(),
     };
+    // WHAT ran out. The ladder counts CALLS, and a door that never sent a first byte is bounded
+    // outside it (R451), so the ladder's count must not be cited as the reason that round ended -
+    // it made none of the sends that ended it. The bound is what says what the daemon decided.
+    let ran_out = if first_byte_bound_spent {
+        "it has stopped answering inside its first-byte deadline, and the daemon will not send \
+         this prompt to that lane again"
+            .to_string()
+    } else {
+        format!("the retry ladder has nothing left to wait for{after}")
+    };
     format!(
-        "the model at {was} is out — {e} — and the retry ladder has nothing left to wait \
-         for{after}, so this turn ends here and the session moves to {now}, the first name in \
-         `[fallback]` that answers. The switch takes when the turn ends and not inside it, \
-         because a new model's first request has to follow a user message: {on} Nothing was \
-         recorded by the turn that failed. `/models` moves the session back, and the list is in \
-         `[fallback] models` in providers.toml."
+        "the model at {was} is out — {e} — and {ran_out}, so this turn ends here and the session \
+         moves to {now}, the first name in `[fallback]` that answers. The switch takes when the \
+         turn ends and not inside it, because a new model's first request has to follow a user \
+         message: {on} Nothing was recorded by the turn that failed. `/models` moves the session \
+         back, and the list is in `[fallback] models` in providers.toml."
     )
 }
 
@@ -6502,6 +6530,7 @@ mod endpoint_retry {
             &out(),
             true,
             None,
+            false,
         );
         assert!(moved.contains("deepseek/deepseek-flash"), "{moved}");
         assert!(
@@ -6531,7 +6560,7 @@ mod endpoint_retry {
 
         // And the case where no turn is opened says so: the session still moves, and the
         // sentence names what actually happens next at the operator's hand.
-        let again = fallback_notice("glm/glm-4.6", "grok/grok-4", &out(), false, None);
+        let again = fallback_notice("glm/glm-4.6", "grok/grok-4", &out(), false, None, false);
         assert!(
             !again.contains("the daemon opens the next turn itself"),
             "a turn nobody will run was promised: {again}"
@@ -6553,10 +6582,69 @@ mod endpoint_retry {
             reason: "429 rate limited".into(),
             log: Vec::new(),
         };
-        let counted = fallback_notice("glm/glm-4.6", "grok/grok-4", &out(), true, Some(&outage));
+        let counted = fallback_notice(
+            "glm/glm-4.6",
+            "grok/grok-4",
+            &out(),
+            true,
+            Some(&outage),
+            false,
+        );
         assert!(
             counted.contains("nothing left to wait for after 3 attempts"),
             "the ladder's own count belongs in the sentence that says it is over: {counted}"
+        );
+    }
+
+    /// R479: a round bounded out of the turn by the first-byte rule (R451) never saw the ladder run
+    /// on those sends, so the notice must not report the ladder as what ran out. It says the bound
+    /// instead, and still names where the session went and that the work goes on.
+    #[test]
+    fn a_move_after_a_spent_first_byte_bound_names_the_bound_and_not_the_ladder() {
+        let silence = HttpError::Io(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "operation timed out",
+        ));
+        let outage = Outage {
+            host: "127.0.0.1:8083".into(),
+            attempts: 3,
+            began_ms: 0,
+            last_ms: 0,
+            said: "http io: operation timed out".into(),
+            reason: "timeout".into(),
+            log: Vec::new(),
+        };
+        let moved = fallback_notice(
+            "darwin/darwin-180b",
+            "glm/glm-4.6",
+            &silence,
+            true,
+            Some(&outage),
+            true,
+        );
+        assert!(
+            moved.contains("stopped answering inside its first-byte deadline"),
+            "what ran out is the bound: {moved}"
+        );
+        assert!(
+            moved.contains("will not send this prompt to that lane again"),
+            "and that the lane is left, which is the whole point of moving: {moved}"
+        );
+        assert!(
+            !moved.contains("retry ladder has nothing left to wait for"),
+            "the ladder counted none of those sends, so it is not what ran out: {moved}"
+        );
+        assert!(
+            !moved.contains("after 3 attempts"),
+            "nor is its count: {moved}"
+        );
+        assert!(
+            moved.contains("glm/glm-4.6") && moved.contains("[fallback]"),
+            "where it went and where that came from: {moved}"
+        );
+        assert!(
+            moved.contains("the daemon opens the next turn itself"),
+            "and that the work goes on without the operator: {moved}"
         );
     }
 

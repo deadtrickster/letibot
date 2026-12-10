@@ -28,6 +28,7 @@ use letibot_sessionlog::registry::Registry;
 mod support;
 
 use support::stub::{answer_probe, is_probe, read_request};
+use support::wait::wait_until;
 
 /// The question both scenarios ask.
 const PROMPT: &str = "say hello";
@@ -272,12 +273,18 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     }
 
     let fake = Fake::serve();
+    // The `[fallback]` door, which always answers. Scenario 3 asks whether a bounded first-byte run
+    // reaches it; scenarios 1 and 2 never name a fallback, so they never see this one.
+    let spare = Fake::serve();
     std::fs::write(
         scratch.join("letibot/providers.toml"),
         format!(
             "# Written by first_byte_retry.rs. Nothing here is the operator's file.\n\
-             [deepseek]\nkey = \"sk-test\"\nurl = \"{url}\"\n",
-            url = fake.url()
+             [deepseek]\nkey = \"sk-test\"\nurl = \"{url}\"\n\n\
+             [glm]\nkey = \"sk-test\"\nurl = \"{spare}\"\n\n\
+             [fallback]\nmodels = [\"glm/glm-4.6\"]\n",
+            url = fake.url(),
+            spare = spare.url()
         ),
     )
     .expect("providers.toml");
@@ -405,5 +412,84 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
         1,
         "one retry, said once: {:?}",
         rec.said
+    );
+
+    // ── Scenario 3 (R479): the bound is spent AND `[fallback]` names a lane that answers. The
+    // turn moves there rather than ending on the door that has just refused this prompt three
+    // times. Measured on the operator's darwin fork (2026-12-09): three sends, each restarting the
+    // same cold 100k+ prefill from nothing on the lane that had just timed out three times, and a
+    // failed turn while `[fallback]` named darwin@8083. The bound already forbids a fourth send; the
+    // only thing left to decide was whether the session goes somewhere else, and it was saying no.
+    fake.script(&[Act::Silent; 8]);
+    let before = fake.requests();
+    let spare_before = spare.requests();
+    let mut cfg = config(&scratch, "moves");
+    cfg.fallback = vec!["glm/glm-4.6".to_string()];
+    let moved_to = spare.clone();
+    let rec = drive(&parts, cfg, move |client, rx| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        // The refused turn ends the SAME way with or without the move - the bound is spent either
+        // way - so this waits for the failure first, and then asks the question the scenario is
+        // about: did the session go anywhere. Waiting on the answer alone would read a missing move
+        // as a hung test, which is the red this file must not spend two minutes on.
+        let mut rec = Rec::default();
+        watch(rx, &mut rec, |rec| !rec.failed.is_empty());
+        assert!(
+            wait_until(Duration::from_secs(20), || moved_to.requests() > 0),
+            "the door had stopped answering inside its first-byte deadline and `[fallback]` named \
+             one that answers, and the session simply failed where it stood: {:?}",
+            rec.said
+        );
+        // And the continuation turn finishes, so what follows can count both turns.
+        watch(rx, &mut rec, |rec| rec.ended >= 2);
+        rec
+    });
+    // Nothing further may find a `Silent`: a request the daemon makes after the turn is answered.
+    fake.script(&[]);
+
+    // The bound holds with a fallback on the table: three sends of this prompt and no fourth. The
+    // move is what follows the bound, not a way around it.
+    assert_eq!(
+        fake.requests() - before,
+        3,
+        "a bounded first-byte run sent the same prompt {} times: {:?}",
+        fake.requests() - before,
+        rec.said
+    );
+    let said = rec
+        .said
+        .iter()
+        .find(|s| s.starts_with("model_fallback:"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the door had stopped answering inside its first-byte deadline, `[fallback]` named \
+                 one that answers, and the turn simply failed: {:?}",
+                rec.said
+            )
+        })
+        .clone();
+    assert!(
+        said.contains("glm/glm-4.6") && said.contains("[fallback]"),
+        "the row names where it went and where that came from: {said}"
+    );
+    assert!(
+        said.contains("first-byte deadline"),
+        "and what ran out - R451's bound, which the ladder counted none of: {said}"
+    );
+    assert!(
+        !said.contains("retry ladder has nothing left to wait for"),
+        "the ladder made none of those sends, so it is not what ended the round: {said}"
+    );
+    assert_eq!(
+        spare.requests() - spare_before,
+        1,
+        "the continuation is the only thing the fallback lane saw: {:?}",
+        rec.said
+    );
+    assert_eq!(
+        rec.failed.len(),
+        1,
+        "the refused turn is one failure, and the continuation is not another: {:?}",
+        rec.failed
     );
 }

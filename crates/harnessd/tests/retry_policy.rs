@@ -36,6 +36,13 @@ const UNAVAILABLE: &str = "the endpoint is having a bad minute";
 const NO_CREDIT: &str =
     r#"{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}"#;
 
+/// What a self-hosted instance mid-drain answers, in the words it actually used (R479, measured
+/// 2026-12-09): the headers went out before the drain was noticed, so this arrives as **HTTP 200**
+/// with the error inside the stream. `in_band_refusal` (crates/provider/src/openai.rs) gives that
+/// chunk the response's status, which is how a server asking to be asked again somewhere else used
+/// to end a turn: `Class::Refused`, `a refusal is not retried (1 call, no waiting)`.
+const DRAINING: &str = "this instance is draining; retry against the next instance";
+
 // ---------------------------------------------------------------------------
 // The stub endpoint
 // ---------------------------------------------------------------------------
@@ -52,6 +59,9 @@ enum Refusal {
     Unauthorized = 2,
     /// `429` whose body says the account cannot pay.
     NoCredit = 3,
+    /// **HTTP 200** whose stream carries `{"error":{…}}` naming a drain: the in-band refusal an
+    /// instance on its way out answers with.
+    Draining = 4,
 }
 
 impl Refusal {
@@ -60,6 +70,7 @@ impl Refusal {
             1 => Refusal::Unavailable,
             2 => Refusal::Unauthorized,
             3 => Refusal::NoCredit,
+            4 => Refusal::Draining,
             _ => Refusal::HangUp,
         }
     }
@@ -124,6 +135,19 @@ fn endpoint() -> Endpoint {
                         answer(&mut conn, 401, "Unauthorized", "invalid api key")
                     }
                     Refusal::NoCredit => answer(&mut conn, 429, "Too Many Requests", NO_CREDIT),
+                    // The drain: a 200, because the status line was already sent, and the error in
+                    // the body of the stream. Byte-for-byte the shape the door answered with.
+                    Refusal::Draining => {
+                        let body =
+                            format!("data: {{\"error\":{{\"message\":\"{DRAINING}\"}}}}\n\n");
+                        let _ = write!(
+                            conn,
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = conn.flush();
+                    }
                 }
                 continue;
             }
@@ -170,13 +194,30 @@ fn answer(conn: &mut TcpStream, code: u16, why: &str, body: &str) {
 struct Rec {
     /// Every `turn_failed` sentence, in order - what the operator read under `FAILED - `.
     failed: Vec<String>,
+    /// Every warning, as `code: detail` - which is how a head draws the row.
+    said: Vec<String>,
+}
+
+impl Rec {
+    /// The notice that says `[fallback]` moved this session, if one was said.
+    fn fell_back(&self) -> Option<&String> {
+        self.said.iter().find(|s| s.starts_with("model_fallback:"))
+    }
 }
 
 fn fold(rec: &mut Rec, inb: Inbound) {
-    if let ServerFrame::Event(env) = Inbound::frame(inb)
-        && let letibot_sessionlog::event::SessionEvent::TurnFailed { error, .. } = &env.event
-    {
-        rec.failed.push(error.clone());
+    if let ServerFrame::Event(env) = Inbound::frame(inb) {
+        match &env.event {
+            letibot_sessionlog::event::SessionEvent::TurnFailed { error, .. } => {
+                rec.failed.push(error.clone());
+            }
+            // A move is a warning, and it is the row R479's scenarios read: `model_fallback` is
+            // what the head draws when the session goes somewhere else.
+            letibot_sessionlog::event::SessionEvent::Warning { code, detail, .. } => {
+                rec.said.push(format!("{code}: {detail}"));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -318,14 +359,21 @@ fn what_is_retryable_and_what_the_operator_is_told() {
         std::env::remove_var("DEEPSEEK_API_KEY");
     }
 
-    let endpoint = endpoint();
+    // The second door is the `[fallback]`: it answers every call, so a scenario that reaches it is a
+    // scenario that moved the session, and one that does not left it alone. Bound in one `let`, since
+    // the name `endpoint` is the constructor until this line takes it.
+    let (endpoint, spare) = (endpoint(), endpoint());
     std::fs::write(
         scratch.join("letibot/providers.toml"),
         format!(
             "# Written by retry_policy.rs. Nothing here is the operator's file.\n\
              [deepseek]\nkey = \"sk-test\"\n\
-             url = \"http://127.0.0.1:{}/v1/chat/completions\"\n",
-            endpoint.port
+             url = \"http://127.0.0.1:{deepseek}/v1/chat/completions\"\n\n\
+             [glm]\nkey = \"sk-test\"\n\
+             url = \"http://127.0.0.1:{glm}/v1/chat/completions\"\n\n\
+             [fallback]\nmodels = [\"glm/glm-4.6\"]\n",
+            deepseek = endpoint.port,
+            glm = spare.port
         ),
     )
     .expect("the config file");
@@ -485,5 +533,136 @@ fn what_is_retryable_and_what_the_operator_is_told() {
     assert!(
         !said.contains("gave up"),
         "the ladder was not exhausted, so it must not claim to have given up: {said}"
+    );
+
+    // ── G. An instance that is draining is an outage, and `[fallback]` is where the turn goes ──
+    // The measured shape (R479): **HTTP 200** with `data: {"error":{…}}` naming a drain. The
+    // provider turns that chunk into a refusal wearing the response's status, and a 200 is no
+    // verdict on the prompt, so the turn retries, moves to the name in `[fallback]`, and the head
+    // is told - where before it ended in ONE call reading `a refusal is not retried`, over a
+    // server whose own sentence asked to be asked again somewhere else.
+    endpoint.refuse(100, Refusal::Draining);
+    let before = endpoint.seen();
+    let spare_before = spare.seen();
+    let mut cfg = config(&scratch, "draining-moves", 1);
+    cfg.fallback = vec!["glm/glm-4.6".to_string()];
+    let rec = drive(&parts, cfg, |client, rx, hub, rec| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        // The daemon's own continuation turn is what answers here, so the wait is for the answer
+        // AND for the failure that earned it - one frame each, in that order.
+        watch(rx, rec, |r| answers(hub) >= 1 && !r.failed.is_empty());
+    });
+    // The ladder ran on the drain (one retry at `retries = 1`), then handed the turn over.
+    assert_eq!(
+        endpoint.seen() - before,
+        2,
+        "a drain was not retried on the ladder before the session moved: {:?}",
+        rec.said
+    );
+    assert_eq!(
+        spare.seen() - spare_before,
+        1,
+        "the turn never reached the `[fallback]` model: {:?}",
+        rec.said
+    );
+    let moved = rec
+        .fell_back()
+        .unwrap_or_else(|| {
+            panic!(
+                "the door was draining and nothing said the session moved: {:?}",
+                rec.said
+            )
+        })
+        .clone();
+    assert!(
+        moved.contains("glm/glm-4.6") && moved.contains("[fallback]"),
+        "the row names where it went and where that came from: {moved}"
+    );
+    assert!(
+        moved.contains(DRAINING),
+        "and carries the server's own sentence, which is the whole diagnosis: {moved}"
+    );
+    let said = &rec.failed[0];
+    assert!(
+        !said.contains("a refusal is not retried"),
+        "a turn the server asked to re-send must not be reported as a refusal: {said}"
+    );
+    assert!(
+        said.contains("the server is draining"),
+        "the ending names the outage: {said}"
+    );
+
+    // ── H. The same drain with nothing to move to: retried, and the turn goes on ─────────────
+    // The other half of the ruling. A session with no `[fallback]` gets the ladder and no switch,
+    // and the instance that is NOT going away answers the second call.
+    endpoint.refuse(1, Refusal::Draining);
+    let before = endpoint.seen();
+    let spare_before = spare.seen();
+    let cfg = config(&scratch, "draining-recovered", 1);
+    let rec = drive(&parts, cfg, |client, rx, hub, rec| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        watch(rx, rec, |_| answers(hub) >= 1);
+    });
+    assert_eq!(
+        endpoint.seen() - before,
+        2,
+        "a drain that stopped draining was not asked again: {:?}",
+        rec.said
+    );
+    assert!(
+        rec.failed.is_empty(),
+        "the second call answered, so nothing failed: {:?}",
+        rec.failed
+    );
+    assert!(
+        rec.fell_back().is_none(),
+        "and a session with no `[fallback]` says no move: {:?}",
+        rec.said
+    );
+    assert_eq!(
+        spare.seen() - spare_before,
+        0,
+        "a turn that answered on its own door went somewhere else anyway"
+    );
+
+    // ── I. A drain that never ends, with no `[fallback]`: the sentence says draining ────────
+    // Not a refusal, and nowhere to move: the ladder runs out and says what it was waiting for.
+    // This is the row that used to read `http 200 … — the provider refused it, and a refusal is
+    // not retried (1 call, no waiting)` - one call, and a diagnosis pointing at the prompt.
+    endpoint.refuse(100, Refusal::Draining);
+    let before = endpoint.seen();
+    let cfg = config(&scratch, "draining-gives-up", 1);
+    let rec = drive(&parts, cfg, |client, rx, _hub, rec| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        watch(rx, rec, |r| !r.failed.is_empty());
+    });
+    assert_eq!(
+        endpoint.seen() - before,
+        2,
+        "a drain ended the turn on the first call: {:?}",
+        rec.said
+    );
+    let said = &rec.failed[0];
+    assert!(
+        said.contains("the server is draining"),
+        "the ending names the outage: {said}"
+    );
+    assert!(
+        said.contains(DRAINING),
+        "and the provider's own words, for the bug report: {said}"
+    );
+    assert!(
+        !said.contains("a refusal is not retried"),
+        "and no longer claims a refusal ended it: {said}"
+    );
+    // The outage's own row, which is what a head shows while it is happening and after.
+    let row = rec
+        .said
+        .iter()
+        .find(|s| s.starts_with("model_endpoint_retry:"))
+        .unwrap_or_else(|| panic!("the outage left no row: {:?}", rec.said));
+    assert!(
+        row.contains(DRAINING),
+        "and the row carries the server's sentence: {row}"
     );
 }
