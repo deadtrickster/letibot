@@ -49,6 +49,11 @@ impl App {
             self.image_uploads.push(bytes);
         }
         self.proto = proto;
+        // Another protocol is another terminal for the questions asked of it: the cell-size report
+        // is worth asking again, and a placement written at the cursor belongs to the terminal that
+        // was just forgotten.
+        self.cell_asked = false;
+        self.picture_fixed = None;
         if let Some(p) = self.edit_pane.as_mut() {
             p.ed.set_pictures(proto);
         }
@@ -203,48 +208,143 @@ impl App {
 
     /// The box a picture is drawn at on the conversation: rano's INLINE rule (half the frame, 20
     /// to 80 columns) at the picture's shape - the same arithmetic `user_picture_box` and a tool
-    /// row's thumbnail use. The viewer's `n` returns to it, so a reader can compare the pane's fit
-    /// with the size the transcript shows; a cell's size in pixels is not a number this head has,
-    /// so this is the only other size there is to offer.
+    /// row's thumbnail use. The viewer's `n` falls back to it when the terminal has never said how
+    /// big its cell is, which is the only other size there is to offer; where it has, `n` is a true
+    /// 1:1 ([`App::native_cells`]).
     pub(crate) fn inline_cells(px: (Option<u32>, Option<u32>), width: usize) -> (u32, u32) {
         rano::term::graphics::image_cells(px.0, px.1, rano::term::graphics::image_box(width))
     }
 
-    /// The box a picture fills in a pane `cols` by `rows` cells: the PANE's width at the picture's
-    /// shape, narrowed to the pane's height when the shape is taller than that. Not `image_box`'s
-    /// width, which is the thumbnail's own rule (half the frame, never over 80 columns): a viewer
-    /// cut at that box draws the picture at the size the conversation already showed it. A picture
-    /// smaller than the pane fills the box too - a cell's size in pixels is not a number this head
-    /// has, so there is no native size to keep.
+    /// The terminal's cell in device pixels, or `None` for one that has never said.
+    pub fn cell_px(&self) -> Option<(u32, u32)> {
+        self.cell_px
+    }
+
+    /// Whether this terminal takes pictures at all — what the head has before it asks one anything
+    /// about them, since a query is a write to the glass and a terminal drawing no picture has no
+    /// use for the answer.
+    pub fn pictures_speak(&self) -> bool {
+        self.proto.speaks()
+    }
+
+    /// Whether the cell-size report has been asked of this terminal. Once is enough: a cell does
+    /// not change size when the window does.
+    pub fn cell_asked(&self) -> bool {
+        self.cell_asked
+    }
+
+    /// Say that it has been asked, so the head does not ask again every tick.
+    pub fn mark_cell_asked(&mut self) {
+        self.cell_asked = true;
+    }
+
+    /// The terminal's own answer to `CSI 16 t`. It beats the window size's number, which a HiDPI
+    /// terminal may be reporting in logical pixels, and it arrives after any first frame was laid
+    /// out — so a picture already open takes the box the real cell gives.
+    pub fn report_cell_px(&mut self, px: (u32, u32)) {
+        if px.0 == 0 || px.1 == 0 {
+            return;
+        }
+        self.apply_cell_px(Some(px));
+    }
+
+    /// Tell the head what a cell of this terminal measures, in device pixels. It comes from
+    /// `CSI 16 t` where the terminal answers it and from the window size where it fills that, and
+    /// it is what the viewer's fit and its 1:1 are measured in: a Retina terminal's cell is not the
+    /// twice-as-tall-as-wide square every box here was computed against, which is why a picture
+    /// that filled a plain terminal stopped at a fraction of a HiDPI one.
+    ///
+    /// An answer that arrives after a picture is open still reaches it: the popup's layout is
+    /// dropped, so the next frame takes the box the real cell gives and re-places the picture.
+    pub fn set_cell_px(&mut self, px: Option<(u32, u32)>) {
+        self.apply_cell_px(px.filter(|(w, h)| *w > 0 && *h > 0));
+    }
+
+    fn apply_cell_px(&mut self, px: Option<(u32, u32)>) {
+        if self.cell_px == px {
+            return;
+        }
+        self.cell_px = px;
+        if let Some(p) = self.diff_popup.as_mut() {
+            p.laid = None;
+        }
+        self.picture_fixed = None;
+    }
+
+    /// The box a picture fills in a pane `cols` by `rows` cells, in the cell the terminal was
+    /// asked about (see [`App::set_cell_px`]): the PANE's box at the picture's shape, its width
+    /// first and the pane's height when the shape is taller than that. Not `image_box`'s width,
+    /// which is the thumbnail's own rule (half the frame, never over 80 columns): a viewer cut at
+    /// that box draws the picture at the size the conversation already showed it.
+    ///
+    /// And NOT capped at `IMAGE_MAX_ROWS`. That constant is rano's row-mark table - thirty of the
+    /// two hundred and ninety-seven diacritics the protocol lists - and a picture whose fit needed
+    /// more than it was cut to it: the operator's 1287×909 in a Retina pane came out at 85×30 cells,
+    /// about a third of the pane and the same number whatever the pane's width was. A box taller
+    /// than the table is drawn by placing the picture at the cursor instead of on placeholders, so
+    /// it is the pane's box and not the table's ([`App::sync_picture_fixed`]).
+    ///
+    /// `cell` is the terminal's own cell in device pixels where it has said ([`App::cell_px`]);
+    /// `None` is the cell twice as tall as wide, which is what every box here was computed against
+    /// before the head asked, and is still what a terminal that never answers gets.
     pub(crate) fn picture_cells(
         px: (Option<u32>, Option<u32>),
         cols: usize,
         rows: usize,
+        cell: Option<(u32, u32)>,
     ) -> (u32, u32) {
-        use rano::term::graphics::{IMAGE_MAX_ROWS, image_cells};
-        // rano names a diacritic per row and the table has thirty: that is the protocol's ceiling.
-        let (cols, rows) = (cols as u32, (rows as u32).min(IMAGE_MAX_ROWS));
         if cols == 0 || rows == 0 {
             return (0, 0);
         }
-        let (c, r) = image_cells(px.0, px.1, cols);
+        let (cols, rows) = (cols as u32, rows as u32);
+        let (cw, ch) = cell.unwrap_or((1, 2));
+        let (Some(w), Some(h)) = (px.0.filter(|w| *w > 0), px.1.filter(|h| *h > 0)) else {
+            // A header that gave no size: rano's guess is ten columns to three rows, over the pane.
+            let guess = (cols * 3 / 10).max(1);
+            return if guess <= rows {
+                (cols, guess)
+            } else {
+                (
+                    (((cols as u64 * rows as u64) / guess as u64).clamp(1, cols as u64)) as u32,
+                    rows,
+                )
+            };
+        };
+        // The pane's width, and the rows that width takes at the picture's shape: `cols·cw` pixels
+        // of the screen stand to `w` as `rows·ch` does to `h`.
+        let r = ((cols as u64 * cw as u64 * h as u64).div_ceil(w as u64 * ch as u64)) as u32;
         if r <= rows {
-            return (c, r);
+            return (cols, r.max(1));
         }
-        // Taller than the pane: as many columns as its rows leave the picture, and the rows those
-        // take - a cell is twice as tall as wide, so `cols` to `2·rows` is the width to the height.
-        let (w, h) = (px.0.filter(|w| *w > 0), px.1.filter(|h| *h > 0));
-        let c = match (w, h) {
-            (Some(w), Some(h)) => 2 * rows as u64 * w as u64 / h as u64,
-            // A size the header did not give: rano's guess is ten columns to three rows.
-            _ => c as u64 * rows as u64 / r as u64,
+        // Taller than the pane: as many columns as its rows leave the picture, and every one of its
+        // rows. Floored, so a box is never wider than the shape the pane can hold.
+        let c = ((rows as u64 * ch as u64 * w as u64) / (h as u64 * cw as u64))
+            .clamp(1, cols as u64) as u32;
+        (c, rows)
+    }
+
+    /// The picture at one pixel of the screen per pixel of the image - what `n` asks for, since a
+    /// picture is drawn at the size its own pixels are when each of them lands in a pixel of the
+    /// glass. `None` when the terminal has not said how big its cell is, or when a 1:1 box the pane
+    /// cannot hold: a picture cut off is not a picture at its native size, and the fit is what the
+    /// pane has.
+    pub(crate) fn native_cells(
+        px: (Option<u32>, Option<u32>),
+        cols: usize,
+        rows: usize,
+        cell: Option<(u32, u32)>,
+    ) -> Option<(u32, u32)> {
+        let (cw, ch) = cell?;
+        let w = px.0.filter(|w| *w > 0)?;
+        let h = px.1.filter(|h| *h > 0)?;
+        let (c, r) = (
+            (w as u64).div_ceil(cw as u64),
+            (h as u64).div_ceil(ch as u64),
+        );
+        if c == 0 || r == 0 || c > cols as u64 || r > rows as u64 {
+            return None;
         }
-        .clamp(1, c as u64) as u32;
-        let r = match (w, h) {
-            (Some(w), Some(h)) => (c as u64 * h as u64).div_ceil(2 * w as u64),
-            _ => (c as u64 * r as u64).div_ceil(cols as u64),
-        } as u32;
-        (c, r.min(rows))
+        Some((c as u32, r as u32))
     }
 }
 

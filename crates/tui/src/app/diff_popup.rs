@@ -206,6 +206,9 @@ impl App {
         // The book goes with the view: `sync` keeps the id it just placed, and a thumbnail left in
         // the book would be deleted by the next close. rano has no way to let an id go quietly.
         self.pictures = rano::term::Pictures::new(self.proto);
+        // And the cursor placement with it: the viewer's picture was placed at a cell of this
+        // view's rectangle, which is not on the glass any more.
+        self.picture_fixed = None;
         self.diff_popup = None;
     }
 
@@ -217,6 +220,11 @@ impl App {
         for bytes in self.pictures.sync(&want) {
             self.image_uploads.push(bytes);
         }
+        // A placement on placeholders is a placement drawn by the frame, so it supersedes any
+        // drawn at the cursor - and the memory of one must go with it, or a later box the table
+        // cannot reach would compare against the cell it was placed at before this one and say
+        // nothing while the terminal holds this view's smaller picture.
+        self.picture_fixed = None;
     }
 
     /// Open row `k`'s completion notice whole. A job's output this head does not hold is asked
@@ -798,11 +806,16 @@ impl App {
         }
     }
 
-    /// The popup's rows for a picture in a pane `width` by `body` cells: its placeholders in the box
-    /// the view asks for - fitted to the pane ([`App::picture_cells`]), or, with `native`, at the
-    /// size the conversation draws it ([`App::inline_cells`]) - and nothing where the terminal cannot
-    /// draw one, the edge says why. Either box is the pane's, not the thumbnail's, at the frame it is
-    /// open over: opening is to see more of it.
+    /// The popup's rows for a picture in a pane `width` by `body` cells. The box is what the view
+    /// asked for: fitted to the pane ([`App::picture_cells`]), or, with `native`, one pixel of the
+    /// screen per pixel of the picture ([`App::native_cells`], where the terminal has said how big
+    /// its cell is) - and nothing where the terminal cannot draw one, the edge says why. Either box
+    /// is the pane's, not the thumbnail's, at the frame it is open over: opening is to see more.
+    ///
+    /// A box the row-mark table does not reach is drawn as BLANK cells of the box's width, because
+    /// there are no placeholders for it ([`App::sync_picture_fixed`] places the picture over them);
+    /// the width is spelled out rather than left empty because the popup reads the box back off
+    /// these rows, and an empty line would read as no picture at all.
     pub(crate) fn picture_popup_layout(
         &self,
         id: u32,
@@ -827,20 +840,86 @@ impl App {
             };
         }
         let (cols, rows) = self.picture_box(px, native, width, body);
-        let picture = rano::term::Picture::from_base64(id, png, (cols, rows));
+        let rows = if self.picture_at_cursor(rows) {
+            (0..rows)
+                .map(|_| {
+                    rano::render::Line::new(vec![rano::render::Span::raw(
+                        " ".repeat(cols as usize),
+                    )])
+                })
+                .collect()
+        } else {
+            rano::term::Picture::from_base64(id, png, (cols, rows)).lines(proto)
+        };
         Layout {
             width,
             split,
-            rows: picture.lines(proto),
+            rows,
             first: 0,
             note: None,
         }
     }
 
-    /// The box the viewer draws a picture in, for the box `native` asks for: the pane's fit, or - when
-    /// the pane holds it and the protocol's row table reaches it - the box the conversation draws it
-    /// in. A native box a narrow pane cannot hold falls back to the fit, so the toggle which is about
-    /// size never makes the picture leave the pane.
+    /// Whether a box `rows` rows tall has to be placed at the cursor instead of on placeholders:
+    /// past rano's row-mark table (thirty rows, where the protocol names two hundred and ninety-
+    /// seven), in a protocol that carries a placement at the cursor at all.
+    pub(crate) fn picture_at_cursor(&self, rows: u32) -> bool {
+        rows > rano::term::graphics::IMAGE_MAX_ROWS
+            && matches!(
+                self.proto,
+                rano::term::Proto::Kitty | rano::term::Proto::KittyPassthrough
+            )
+    }
+
+    /// The bytes for a picture the frame has no placeholders for: it is placed AT THE CURSOR, at
+    /// `at` - the screen cell the frame drew the blank box it fills - and scaled to `cells`. The
+    /// upload goes only where the terminal is not already holding the bytes (opening a picture
+    /// adopts the row's own upload), and the placement is rano's `image_place` without the `U=1`
+    /// that makes a placement virtual: a virtual one is only where its placeholders are, and past
+    /// the table there are none. [`App::sync_picture_popup`] is this for a box the table reaches.
+    ///
+    /// The cursor goes to the box and the head puts it back ([`App::take_picture_caret`]): every
+    /// row the frame writes is positioned absolutely, so the move cannot misplace a row, but a
+    /// frame that changes nothing writes nothing and would leave the caret inside the picture.
+    pub(crate) fn sync_picture_fixed(
+        &mut self,
+        id: u32,
+        png: &str,
+        cells: (u32, u32),
+        at: (usize, usize),
+    ) {
+        if self.picture_fixed == Some((cells, at)) {
+            return;
+        }
+        let proto = self.proto;
+        let held = self.pictures.held().into_iter().any(|(i, _)| i == id);
+        let mut out: Vec<u8> = Vec::new();
+        if !held {
+            out.extend(proto.wrap_stream(&rano::term::graphics::image_upload(id, png)));
+        }
+        out.extend(format!("\x1b[{};{}H", at.0 + 1, at.1 + 1).bytes());
+        out.extend(proto.wrap(&picture_place_at(id, cells.0, cells.1)));
+        // The book keeps the box it was placed at, so closing the viewer gives the row's thumbnail
+        // its own box back exactly as the placeholder path does.
+        self.pictures.adopt(id, cells);
+        self.picture_fixed = Some((cells, at));
+        self.picture_caret = true;
+        self.image_uploads.push(out);
+    }
+
+    /// The caret belongs back where the frame is about to park it, because a placement written at
+    /// the cursor left it inside the picture. The head asks once, with the bytes it is about to
+    /// write, and the answer is the same cell `draw_with_cursor` is given a line later.
+    pub fn take_picture_caret(&mut self) -> bool {
+        std::mem::take(&mut self.picture_caret)
+    }
+
+    /// The box the viewer draws a picture in, for the box `native` asks for: the pane's fit, or -
+    /// where the terminal has said how big its cell is and the pane holds it - one pixel of the
+    /// screen per pixel of the picture. A terminal that never answered has no native size to give,
+    /// and `n` offers the box the conversation draws the picture in; a 1:1 box the pane cannot hold
+    /// is the fit, because the toggle is about size and a picture cut off is not a picture at its
+    /// own size.
     pub(crate) fn picture_box(
         &self,
         px: (Option<u32>, Option<u32>),
@@ -848,9 +927,12 @@ impl App {
         width: usize,
         body: usize,
     ) -> (u32, u32) {
-        let fit = Self::picture_cells(px, width, body);
+        let fit = Self::picture_cells(px, width, body, self.cell_px);
         if !native {
             return fit;
+        }
+        if let Some(one) = Self::native_cells(px, width, body, self.cell_px) {
+            return one;
         }
         let inline = Self::inline_cells(px, self.cfg.width);
         if inline.0 <= width as u32 && inline.1 <= body as u32 && inline != (0, 0) {
@@ -939,9 +1021,10 @@ impl App {
             Key::PageDown => p.scroll = (p.scroll + page).min(max),
             Key::Home => p.scroll = 0,
             Key::End => p.scroll = max,
-            // `n` asks for the size a picture is drawn at instead of the pane's fit, and back - the
-            // one scaling this head has, because a cell's size in pixels is not a number it holds.
-            // The layout is re-taken, since the box the frame draws changed with the answer.
+            // `n` asks for the picture at its own size instead of the pane's fit, and back: one
+            // pixel of the screen per pixel of the image where the terminal has said how big its
+            // cell is, and the box the conversation draws it in where it has not. The layout is
+            // re-taken, since the box the frame draws changed with the answer.
             Key::Char('n') if matches!(p.body, PopupBody::Picture { .. }) => {
                 p.native = !p.native;
                 p.laid = None;
@@ -966,6 +1049,17 @@ impl App {
         // the rows it moved.
         ControlFlow::Break(None)
     }
+}
+
+/// A picture placed AT THE CURSOR, scaled to `cols` by `rows` cells: rano's `image_place` without
+/// the `U=1` that makes a placement virtual, since a virtual placement is drawn where its
+/// placeholders are and a box past the row-mark table has none. The delete that comes first is
+/// rano's own shape: it takes the placement the last frame made under the same id, so a box that
+/// moved is one picture and not two, and `p=1` is the placement id rano's placeholders carry in
+/// their underline colour.
+pub(crate) fn picture_place_at(id: u32, cols: u32, rows: u32) -> Vec<u8> {
+    format!("\x1b_Ga=d,d=i,i={id},q=2\x1b\\\x1b_Ga=p,i={id},p=1,c={cols},r={rows},q=2\x1b\\")
+        .into_bytes()
 }
 
 /// A row that shows a change: one carrying the diff's added or removed tint, or the sign

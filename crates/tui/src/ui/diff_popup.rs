@@ -9,8 +9,17 @@ use rano::render::{Line, Span, Style};
 use rano::style::Role;
 
 impl App {
-    /// The popup in the conversation's rectangle, `room` rows of `w` columns exactly.
-    pub(crate) fn diff_popup_rows(&mut self, w: usize, room: usize) -> Vec<String> {
+    /// The popup in the conversation's rectangle, `room` rows of `w` columns exactly, its top-left
+    /// cell at `(x, y)` — which the picture viewer needs: a box the row-mark table cannot reach is
+    /// placed at the cursor, so the cell its first picture row is drawn in is where the picture
+    /// goes. See [`App::sync_picture_fixed`].
+    pub(crate) fn diff_popup_rows(
+        &mut self,
+        x: usize,
+        y: usize,
+        w: usize,
+        room: usize,
+    ) -> Vec<String> {
         let palette = self.cfg.palette();
         let Some(what) = self.diff_popup.as_ref().map(|p| p.body.clone()) else {
             return Vec::new();
@@ -60,15 +69,29 @@ impl App {
                     // (upload once, place when the box moves, delete when the view closes), so a
                     // resize under an open picture costs a placement and not the megabytes.
                     let (cols, rows) = (laid.rows.first().map(|l| l.width()), laid.rows.len());
-                    let want = match (cols, rows) {
-                        (Some(c), r) if r > 0 => Some(rano::term::Picture::from_base64(
+                    if rows > 0 && self.picture_at_cursor(rows as u32) {
+                        // No placeholders for a box this tall: the picture goes over the blank
+                        // cells the frame drew, at the popup's own origin - one row below its top
+                        // edge (and below the note, which a picture never has) and two cells in
+                        // from its left, which is where a body row starts. `p.scroll` is always 0
+                        // here: the box is cut to the pane, so there is nothing to page.
+                        self.sync_picture_fixed(
                             *id,
                             png,
-                            (c as u32, r as u32),
-                        )),
-                        _ => None,
-                    };
-                    self.sync_picture_popup(want);
+                            (cols.unwrap_or(0) as u32, rows as u32),
+                            (y + 1 + usize::from(laid.note.is_some()), x + 2),
+                        );
+                    } else {
+                        let want = match (cols, rows) {
+                            (Some(c), r) if r > 0 => Some(rano::term::Picture::from_base64(
+                                *id,
+                                png,
+                                (c as u32, r as u32),
+                            )),
+                            _ => None,
+                        };
+                        self.sync_picture_popup(want);
+                    }
                     laid
                 }
             };

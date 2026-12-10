@@ -1073,7 +1073,7 @@ impl App {
             Drawn::DiffPopup => {
                 // A change opened by a click, read in its whole file - over the conversation,
                 // under a `!term` pane (which owns the keys first). See `app::diff_popup`.
-                self.diff_popup_rows(w, room)
+                self.diff_popup_rows(x, y, w, room)
             }
             Drawn::Editor => {
                 // The editor pane takes the rectangle next, under a `!term` pane and over

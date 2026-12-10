@@ -534,6 +534,22 @@ pub struct App {
     /// box moves with the frame. The conversation's thumbnails are one upload per row for ever, so
     /// a row that scrolls back still shows its picture.
     pub(crate) pictures: rano::term::Pictures,
+    /// The terminal's cell in DEVICE pixels, from `CSI 16 t` where the terminal answers it and from
+    /// the window size where it fills that. `None` is a terminal that says nothing, and then the
+    /// viewer keeps the shape it always assumed: a cell twice as tall as wide, and no native size.
+    /// See [`App::set_cell_px`].
+    pub(crate) cell_px: Option<(u32, u32)>,
+    /// Whether the head has asked this terminal for that. Once per protocol: the answer is not a
+    /// thing the window's size changes, and a question is a write to the glass.
+    pub(crate) cell_asked: bool,
+    /// The viewer's picture when it is placed AT THE CURSOR rather than on placeholders: the box
+    /// and the screen cell it was placed at, so a frame that moved either says something and a
+    /// frame that moved neither says nothing. See [`App::sync_picture_fixed`].
+    pub(crate) picture_fixed: Option<((u32, u32), (usize, usize))>,
+    /// Set when a placement written at the cursor is among the bytes the head is about to write:
+    /// the caret belongs back where the frame put it, which only the head knows after the frame is
+    /// built. [`App::take_picture_caret`] is the one look at it.
+    pub(crate) picture_caret: bool,
     /// The documents in the conversation, one page at a time: which page each is on, the pages
     /// rendered so far, and where the last frame drew them. See `app::pdf`.
     pub(crate) pdf: PdfCards,
@@ -1646,6 +1662,10 @@ impl App {
             image_uploads: Vec::new(),
             proto: rano::term::Proto::None,
             pictures: rano::term::Pictures::default(),
+            cell_px: None,
+            cell_asked: false,
+            picture_fixed: None,
+            picture_caret: false,
             pdf: PdfCards::default(),
             pdf_job: None,
             pdf_reader: std::sync::Arc::new(crate::app::pdf::read_page),
@@ -2021,7 +2041,15 @@ impl App {
         if self.hold {
             return false;
         }
-        std::mem::take(&mut self.repaint)
+        let repaint = std::mem::take(&mut self.repaint);
+        if repaint {
+            // A full repaint writes every row over the glass, and a picture placed AT THE CURSOR
+            // is drawn into those rows: it goes with what was there. A placement on placeholders
+            // needs nothing of the kind - the frame redraws the placeholders and the terminal
+            // redraws the picture with them - so forgetting the one is all it costs.
+            self.picture_fixed = None;
+        }
+        repaint
     }
 
     pub fn should_quit(&self) -> bool {

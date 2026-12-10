@@ -896,10 +896,10 @@ fn notice_popup(a: &mut App) {
 fn the_popup_edge_drops_the_keys_a_decision_takes() {
     let mut a = app();
     notice_popup(&mut a);
-    let edge = a.diff_popup_rows(80, 12).join("\n");
+    let edge = a.diff_popup_rows(0, 0, 80, 12).join("\n");
     assert!(edge.contains("↑↓ pgup/pgdn home/end"), "{edge}");
     ask(&mut a, 1, testing::requested("r1", "rm"));
-    let edge = a.diff_popup_rows(80, 12).join("\n");
+    let edge = a.diff_popup_rows(0, 0, 80, 12).join("\n");
     assert!(!edge.contains("↑↓") && edge.contains("pgup/pgdn"), "{edge}");
     assert!(a.hint_bar(200).contains("the popup: pgup/pgdn"));
 }
@@ -910,7 +910,7 @@ fn the_popup_fits_a_narrow_screen() {
     let mut a = app();
     notice_popup(&mut a);
     for w in [12usize, 18, 22] {
-        for r in a.diff_popup_rows(w, 10) {
+        for r in a.diff_popup_rows(0, 0, w, 10) {
             let plain = without_control_lines(&r);
             assert!(rano::width::text::width(&plain) <= w, "{w}: {plain:?}");
         }

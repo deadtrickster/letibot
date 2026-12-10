@@ -341,7 +341,7 @@ fn a_click_on_a_tool_results_picture_opens_the_viewer() {
         placed(&told).unwrap_or_else(|| panic!("the viewer placed no box of its own: {told:?}"));
     assert_eq!(
         (cols as u32, rows as u32),
-        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows),
+        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows, None),
         "the viewer placed a box the fit did not compute"
     );
     assert!(
@@ -555,13 +555,13 @@ fn picture_cells_is_the_panes_box_and_not_the_thumbnails() {
     let shot = (Some(320), Some(200));
     // 92 columns and 30 rows: the pane's width, and the 29 rows 16:10 takes at it. The thumbnail's
     // own box at the same frame is rano's 46 - half of it - so the two are not one number.
-    assert_eq!(App::picture_cells(shot, 92, 30), (92, 29));
-    assert_eq!(App::picture_cells(shot, 92, 18), (57, 18));
-    assert_eq!(App::picture_cells(shot, 18, 30), (18, 6));
-    assert_eq!(App::picture_cells(shot, 92, 0), (0, 0));
+    assert_eq!(App::picture_cells(shot, 92, 30, None), (92, 29));
+    assert_eq!(App::picture_cells(shot, 92, 18, None), (57, 18));
+    assert_eq!(App::picture_cells(shot, 18, 30, None), (18, 6));
+    assert_eq!(App::picture_cells(shot, 92, 0, None), (0, 0));
     // A header with no size: rano's ten columns to three rows, over the pane.
-    assert_eq!(App::picture_cells((None, None), 92, 30), (92, 27));
-    assert_eq!(App::picture_cells((None, None), 92, 6), (20, 6));
+    assert_eq!(App::picture_cells((None, None), 92, 30, None), (92, 27));
+    assert_eq!(App::picture_cells((None, None), 92, 6, None), (20, 6));
 }
 
 /// The operator's own picture, 3726×812, in a pane wider than the eighty columns `image_box` cuts a
@@ -582,7 +582,7 @@ fn a_wide_panes_viewer_fills_it_instead_of_the_thumbnails_box() {
         placed(&told).unwrap_or_else(|| panic!("the viewer placed no box of its own: {told:?}"));
     assert_eq!(
         (cols as u32, rows as u32),
-        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows),
+        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows, None),
         "the viewer placed a box the fit did not compute"
     );
     assert_eq!(cols, pane_cols, "the viewer left the pane's width unused");
@@ -628,7 +628,7 @@ fn a_small_pictures_viewer_fills_the_box_and_not_the_cards_span() {
         placed(&told).unwrap_or_else(|| panic!("the viewer placed no box of its own: {told:?}"));
     assert_eq!(
         (cols as u32, rows as u32),
-        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows),
+        App::picture_cells((Some(shot.0), Some(shot.1)), pane_cols, pane_rows, None),
         "the viewer placed a box the fit did not compute"
     );
     assert_eq!(
@@ -1094,7 +1094,7 @@ fn a_screen_tools_picture_fits_the_pane_and_keeps_its_shape() {
     );
     assert_eq!(
         (cols as u32, rows as u32),
-        App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows),
+        App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows, None),
         "the hand's fit and the frame's disagree"
     );
 }
@@ -1108,7 +1108,7 @@ fn n_toggles_between_the_panes_fit_and_the_size_the_transcript_draws() {
     let mut a = a_kitty_terminal("viewer.n", the_operators_screenshot(), w, h);
     let screen = click_the_thumbnail(&mut a, w, h);
     let (pane_cols, pane_rows) = pane(&screen);
-    let fit = App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows);
+    let fit = App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows, None);
     assert_eq!(
         placed(&words(&mut a)),
         Some((fit.0 as usize, fit.1 as usize)),
@@ -1154,6 +1154,176 @@ fn n_toggles_between_the_panes_fit_and_the_size_the_transcript_draws() {
         Some((fit.0 as usize, fit.1 as usize)),
         "`n` twice did not come back to the pane's fit"
     );
+}
+
+/// The last placement written AT THE CURSOR among `told`, as `(columns, rows)`: a placement with no
+/// `U=1`, which the terminal draws where the caret is rather than where the placeholders are. See
+/// [`App::sync_picture_fixed`].
+fn placed_at_cursor(told: &[String]) -> Option<(usize, usize)> {
+    let last = told
+        .iter()
+        .rev()
+        .find(|w| w.contains("a=p,") && !w.contains("U=1"))?;
+    let n = |key: &str| last.split(key).nth(1)?.split(',').next()?.parse().ok();
+    Some((n("c=")?, n("r=")?))
+}
+
+/// The screen cell the popup draws its first body row in: one below the top edge - a picture's
+/// layout has no note - and two columns in from the left, which is where a body row starts. The
+/// cell a cursor placement is aimed at.
+fn popup_body_cell(screen: &[String]) -> (usize, usize) {
+    let top = screen
+        .iter()
+        .position(|l| l.contains('╭'))
+        .expect("the popup's top edge");
+    let left = screen[top].chars().position(|c| c == '╭').unwrap();
+    (top + 1, left + 2)
+}
+
+/// Whether a box of `cols` by `rows` cells of `cw` by `ch` device pixels keeps a `w` by `h`
+/// picture's shape to within a cell: `cols·cw` stands to `rows·ch` as `w` stands to `h`.
+fn keeps_shape_at(cols: usize, rows: usize, w: u32, h: u32, cell: (u32, u32)) -> bool {
+    let (c, r, cw, ch) = (cols as i64, rows as i64, cell.0 as i64, cell.1 as i64);
+    let (w, h) = (w as i64, h as i64);
+    (c * cw * h - r * ch * w).abs() <= (cw * h).max(ch * w)
+}
+
+/// The reader's Retina case, at his own numbers: 1287×909 in a Ghostty pane whose cell the terminal
+/// said is 16×34 device pixels. The fit is the PANE's box at the picture's shape - 136 columns and
+/// 46 rows - and that is taller than the row-mark table rano places pictures on, which is thirty
+/// marks of the two hundred and ninety-seven the protocol names. So there are no placeholders for
+/// it, and the bytes place it AT THE CURSOR at the cell the frame drew its blank box in, scaled to
+/// that box, with nothing about `U=1`. Before this the picture was cut to the table: 85×30 cells,
+/// about a third of the pane, and the same number whatever the pane's width was.
+#[test]
+fn a_picture_taller_than_the_row_table_is_placed_at_the_cursor() {
+    let (w, h) = (140, 48);
+    let (px, py) = (1287, 909);
+    let cell = (16, 34);
+    let mut a = a_kitty_terminal("viewer.r478", png_header(px, py), w, h);
+    a.set_cell_px(Some(cell));
+    let screen = click_the_thumbnail(&mut a, w, h);
+    let (pane_cols, pane_rows) = pane(&screen);
+    let told = words(&mut a);
+    let (cols, rows) = placed_at_cursor(&told).expect("the viewer placed no box at the cursor");
+    assert_eq!(
+        (cols as u32, rows as u32),
+        App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows, Some(cell)),
+        "the viewer placed a box the pane's fit did not compute"
+    );
+    assert!(
+        rows > rano::term::graphics::IMAGE_MAX_ROWS as usize,
+        "the box is {rows} rows, which is the row table and not the pane's {pane_rows}",
+    );
+    assert!(
+        cols <= pane_cols && rows <= pane_rows,
+        "the picture was placed {cols}×{rows} in a pane {pane_cols}×{pane_rows}"
+    );
+    assert!(
+        keeps_shape_at(cols, rows, px, py, cell),
+        "{cols}×{rows} cells of {cell:?} px is not a {px}×{py} picture's shape"
+    );
+    // Nothing was placed on placeholders, and the frame drew none: a box past the table has no
+    // marks to be a window on.
+    assert!(
+        placed(&told).is_none(),
+        "the picture was placed on placeholders: {told:?}"
+    );
+    assert_eq!(
+        drawn_columns(&screen),
+        0,
+        "the frame drew placeholders for a box it cannot reach:\n{}",
+        screen.join("\n")
+    );
+    // The cursor goes to the cell the blank box starts in, and the head is told to put the caret
+    // back where the frame parked it.
+    let (br, bc) = popup_body_cell(&screen);
+    assert!(
+        told.iter()
+            .any(|t| t.contains(&format!("\x1b[{};{}H", br + 1, bc + 1))),
+        "the placement is not aimed at the popup's body cell ({br},{bc}): {told:?}"
+    );
+    assert!(
+        a.take_picture_caret(),
+        "the head was never told the caret belongs back"
+    );
+}
+
+/// `n` where the terminal has named its cell: one pixel of the glass per pixel of the picture,
+/// 1287×909 at a 16×34 cell is 81×27 cells. That is SMALLER than the pane's fit at the picture's
+/// shape, which is the point of the key - and the box the table reaches, so this one goes back to
+/// being drawn on the frame's placeholders. `n` again takes the pane's fit back: the view went from
+/// the placeholder path to the cursor one and must not remember the placement it made there as
+/// still current, or the second press says nothing and the picture stays at 81×27.
+#[test]
+fn n_is_the_pictures_own_pixels_where_the_terminal_named_its_cell() {
+    let (w, h) = (140, 48);
+    let (px, py) = (1287, 909);
+    let cell = (16, 34);
+    let mut a = a_kitty_terminal("viewer.r478n", png_header(px, py), w, h);
+    a.set_cell_px(Some(cell));
+    let screen = click_the_thumbnail(&mut a, w, h);
+    let (pane_cols, pane_rows) = pane(&screen);
+    let fit = App::picture_cells((Some(px), Some(py)), pane_cols, pane_rows, Some(cell));
+    a.key(Key::Char('n'));
+    let screen = a.screen(w, h);
+    let told = words(&mut a);
+    let (cols, rows) = placed(&told).expect("`n` placed no box");
+    assert_eq!(
+        (cols, rows),
+        (81, 27),
+        "`n` is not one pixel of the glass per pixel of the picture"
+    );
+    assert_ne!(
+        (cols, rows),
+        (fit.0 as usize, fit.1 as usize),
+        "`n` drew the fit and changed nothing"
+    );
+    assert!(edge_of(&screen).contains("n fit"), "{}", edge_of(&screen));
+    a.key(Key::Char('n'));
+    let _ = a.screen(w, h);
+    let told = words(&mut a);
+    assert_eq!(
+        placed_at_cursor(&told),
+        Some((fit.0 as usize, fit.1 as usize)),
+        "`n` twice did not put the pane's fit back at the cursor: {told:?}"
+    );
+}
+
+/// The arithmetic on its own numbers. The row table is not the box any more: a pane whose fit needs
+/// more rows than it has asks the pane for them, and the twice-as-tall assumption a terminal that
+/// never answered leaves in place is the one this head always made. A native box needs both the
+/// cell and the room for it - a 1:1 picture cut off is not a picture at 1:1.
+#[test]
+fn the_fit_is_the_panes_rows_and_a_native_box_needs_a_cell_and_the_room() {
+    let shot = (Some(1287), Some(909));
+    let cell = (16, 34);
+    // 136 columns of 16 px stand 2176 px, which at 1287x909 takes 46 rows of 34 px: past the thirty
+    // the table has. A pane of 50 rows holds that; one of 40 does not, and gives the columns its
+    // own rows leave instead.
+    assert_eq!(App::picture_cells(shot, 136, 50, Some(cell)), (136, 46));
+    assert_eq!(App::picture_cells(shot, 136, 40, Some(cell)), (120, 40));
+    // The same pane with nothing reported: the cell this head assumed, which needs 49 rows and so
+    // takes the cursor path too.
+    assert_eq!(App::picture_cells(shot, 136, 50, None), (136, 49));
+    // One pixel of the glass per pixel of the picture, and no more than the pane holds.
+    assert_eq!(App::native_cells(shot, 136, 50, Some(cell)), Some((81, 27)));
+    assert_eq!(App::native_cells(shot, 136, 50, None), None);
+    assert_eq!(App::native_cells(shot, 60, 50, Some(cell)), None);
+    assert_eq!(App::native_cells((None, None), 136, 50, Some(cell)), None);
+}
+
+/// Which boxes the placeholder path reaches: the table's own thirty rows in a kitty protocol, one
+/// more row in nothing at all - and never in a terminal that has no cursor placement to fall back
+/// on, where rano's own clamp is the only box there is.
+#[test]
+fn the_row_table_reaches_its_own_rows_and_no_more() {
+    let mut a = app();
+    a.set_proto(rano::term::Proto::Kitty);
+    assert!(!a.picture_at_cursor(rano::term::graphics::IMAGE_MAX_ROWS));
+    assert!(a.picture_at_cursor(rano::term::graphics::IMAGE_MAX_ROWS + 1));
+    a.set_proto(rano::term::Proto::Iterm);
+    assert!(!a.picture_at_cursor(rano::term::graphics::IMAGE_MAX_ROWS + 1));
 }
 
 /// The picture pane's bottom edge, which is where its keys are named.

@@ -462,8 +462,8 @@ fn replay(args: &Args, cfg: RenderConfig) {
                     term.invalidate();
                 }
                 let frame = app.screen(w, h);
-                outside_the_frame(&term, &mut app);
                 term.draw_with_cursor(&frame, app.cursor());
+                outside_the_frame(&term, &mut app);
                 for k in read_routed(&term, &mut app).0 {
                     if app.key(k).is_some() {
                         break;
@@ -489,8 +489,8 @@ fn replay(args: &Args, cfg: RenderConfig) {
                     term.invalidate();
                 }
                 let frame = app.screen(w, h);
-                outside_the_frame(&term, &mut app);
                 term.draw_with_cursor(&frame, app.cursor());
+                outside_the_frame(&term, &mut app);
                 for k in read_routed(&term, &mut app).0 {
                     app.key(k);
                 }
@@ -964,8 +964,8 @@ fn live(
         app.begin_attach_at(now_ms());
         let (w, h) = t.size();
         let frame = app.screen(w, h);
-        outside_the_frame(t, &mut app);
         t.draw_with_cursor(&frame, app.cursor());
+        outside_the_frame(t, &mut app);
     }
 
     // Wait for the `Hello`: with a screen, draw the cat as the clock moves, and without one block properly rather
@@ -995,8 +995,8 @@ fn live(
                         app.clock(now_ms());
                         let (w, h) = t.size();
                         let frame = app.screen(w, h);
-                        outside_the_frame(t, &mut app);
                         t.draw_with_cursor(&frame, app.cursor());
+                        outside_the_frame(t, &mut app);
                         if Instant::now() >= deadline {
                             return Err(format!(
                                 "the daemon did not answer within {}s. It accepted the \
@@ -1208,6 +1208,38 @@ mod exit_tests {
             !parsed.no_tty && parsed.replay.is_none(),
             "a restart is a live head, not a frame to a pipe"
         );
+    }
+}
+
+#[cfg(test)]
+mod cell_tests {
+    use super::*;
+
+    /// The answer to `CSI 16 t` is read out of the bytes the input decoder swallowed as the unknown
+    /// CSI it is: `CSI 16 ; height ; width t`, and the `CSI 6 ; …` spelling some terminals answer
+    /// with. The pair is `(width, height)` - the report spells them the other way round, which is
+    /// the whole reason this is a function with a test rather than an inline parse.
+    #[test]
+    fn the_cell_report_is_read_in_both_spellings_and_in_width_height_order() {
+        assert_eq!(cell_report(b"\x1b[16;34;17t"), Some((17, 34)));
+        assert_eq!(cell_report(b"\x1b[6;34;17t"), Some((17, 34)));
+        // In the middle of the keys it arrived beside.
+        assert_eq!(cell_report(b"a\x1b[16;34;17t"), Some((17, 34)));
+        // Not a cell report: the screen's own size, and a report with a zero in it, which is a
+        // terminal that filled the numbers in rather than measuring them.
+        assert_eq!(cell_report(b"\x1b[8;46;140t"), None);
+        assert_eq!(cell_report(b"\x1b[16;0;17t"), None);
+        assert_eq!(cell_report(b"\x1b[16;34t"), None);
+        assert_eq!(cell_report(b""), None);
+    }
+
+    /// A terminal that fills `ws_xpixel`/`ws_ypixel` gives the cell as the window's pixels over its
+    /// columns and rows; one that leaves them at zero - most pty emulators - gives nothing, which is
+    /// why the report above is asked as well. Under a test runner there is no terminal at all, so
+    /// the only honest assertion is that it answers rather than panics.
+    #[test]
+    fn the_window_size_answers_or_says_nothing() {
+        let _ = winsize_cell();
     }
 }
 
@@ -1459,6 +1491,82 @@ fn outside_the_frame(term: &Terminal, app: &mut App) {
     for upload in app.take_image_uploads() {
         term.write_raw(&upload);
     }
+    // A picture the frame has no placeholders for is placed AT THE CURSOR, which draws it into the
+    // screen buffer: the frame's own rows are painted over that region, so the bytes go out AFTER
+    // the draw (every loop here writes them in that order, as the live one always did). The
+    // placement leaves the caret inside the picture, and the cell the frame parked it in is
+    // `app.cursor()`, which is what the draw was given.
+    if app.take_picture_caret()
+        && let Some((r, c)) = app.cursor()
+    {
+        term.write_raw(format!("\x1b[{};{}H", r + 1, c + 1).as_bytes());
+    }
+    // How big one of this terminal's cells is, asked once. The picture's fit and its 1:1 are
+    // measured in those, and a head that assumes a cell is twice as tall as it is wide draws a
+    // Retina picture at a fraction of the pane it was fitted to.
+    if app.pictures_speak() && !app.cell_asked() {
+        term.write_raw(CELL_REPORT_QUERY);
+        app.mark_cell_asked();
+    }
+    if app.cell_px().is_none()
+        && let Some(px) = winsize_cell()
+    {
+        app.set_cell_px(Some(px));
+    }
+}
+
+/// `CSI 16 t`: the terminal's report of one cell's size, in device pixels. Its answer comes back
+/// on stdin as `CSI 16 ; height ; width t` (some terminals spell the answer `CSI 6 ; …`), and the
+/// input decoder consumes an unknown CSI without making a key of it — so the answer reaches this
+/// head as bytes its own read already took, read out of them by [`cell_report`]. A terminal that
+/// does not implement the report sends nothing, and the head is left with the window size.
+pub(crate) const CELL_REPORT_QUERY: &[u8] = b"\x1b[16t";
+
+/// The cell as the window size reports it: a terminal that fills `ws_xpixel`/`ws_ypixel` gives the
+/// frame's pixels, and one cell is that over the columns and the rows. `None` for one that leaves
+/// them zero, which is most pty emulators and a fair number of terminals — and which is why the
+/// report above is asked as well.
+pub(crate) fn winsize_cell() -> Option<(u32, u32)> {
+    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+    for fd in [1, 0] {
+        // stdout first: the head draws there, and a head with stdout redirected still has its
+        // terminal on stdin.
+        if unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut ws) } != 0 {
+            continue;
+        }
+        let (cols, rows) = (ws.ws_col as u32, ws.ws_row as u32);
+        let (px, py) = (ws.ws_xpixel as u32, ws.ws_ypixel as u32);
+        if cols == 0 || rows == 0 || px == 0 || py == 0 {
+            continue;
+        }
+        // The guard above is what makes these divisions safe; the values are the frame's pixels
+        // over the grid the terminal says it has.
+        let (w, h) = (px / cols, py / rows);
+        if w > 0 && h > 0 {
+            return Some((w, h));
+        }
+    }
+    None
+}
+
+/// The answer to [`CELL_REPORT_QUERY`] in the bytes a read consumed, as `(width, height)` in device
+/// pixels: `CSI 16 ; height ; width t`, or the `CSI 6 ; …` spelling some terminals answer with.
+/// Nothing else in the stream is — this is the only question of that shape the head ever asks, and
+/// a stray report of the screen's own size would be the same numbers over a cell either way, so it
+/// is read for the ratio it gives rather than the fact it was asked for.
+pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
+    let at = [b"\x1b[16;".as_slice(), b"\x1b[6;".as_slice()]
+        .iter()
+        .find_map(|head| bytes.windows(head.len()).position(|w| w == *head))?;
+    let rest = &bytes[at + 2..];
+    let end = rest.iter().position(|b| *b == b't')?;
+    let mut nums = rest[..end].split(|b| *b == b';').skip(1);
+    let h: u32 = std::str::from_utf8(nums.next()?).ok()?.parse().ok()?;
+    let w: u32 = std::str::from_utf8(nums.next()?).ok()?.parse().ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some((w, h))
 }
 
 /// One read of the terminal, as this head's keys: whatever `Terminal::events` returns  -
@@ -1492,6 +1600,13 @@ fn read_routed(term: &Terminal, app: &mut App) -> (Vec<crate::app::Key>, Vec<u8>
             (events, term.raw_input())
         }
     };
+    // The cell-size report, if this read is where it landed: the terminal answered a question the
+    // head asked, and the decoder swallowed the answer as the unknown CSI it is, so these bytes are
+    // the only place it exists. It overrides the window size's number, which a HiDPI terminal may
+    // be reporting in logical pixels.
+    if let Some(px) = cell_report(&raw) {
+        app.report_cell_px(px);
+    }
     let (keys, rano_took) = app.route(events);
     // Bytes rano read are not a `!term` pane's: `ctrl-\` is rano's replace, and a byte the editor consumed must not
     // reach the pane's way-out scan as though the terminal had sent it at a pane.
