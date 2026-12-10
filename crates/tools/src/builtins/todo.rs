@@ -30,6 +30,27 @@ pub use nag::{
 pub mod boards;
 pub use boards::{Board, board_of, check_wait, folder_words, handle_words, wait_ended};
 
+/// Every wait a row can name, in one list: the `kind` of a `needs` entry, a top-level `wait_on`
+/// key, and the key of the `wait_on` an entry carries (R498) are one set of waits, and this is it.
+/// `answered` is not here because only the operator's answer writes one, and `ask` is not because
+/// only `wait_on` may make one - it posts a question in a room (R518).
+pub(crate) const NEED_KINDS: [&str; 9] = [
+    "row", "child", "job", "monitor", "operator", "external", "pid", "todo", "queue",
+];
+
+/// The one wait only `wait_on` may carry - see [`NEED_KINDS`].
+pub(crate) const ASK_KIND: &str = "ask";
+
+/// The two keys of a `wait_on` entry that are not waits: the row it is for, and `detach`.
+const WAIT_ON_OWN_KEYS: [&str; 2] = ["content", "detach"];
+
+/// Whether a `wait_on` entry may carry `key`: one of the waits [`NEED_KINDS`] names, the `ask` that
+/// only this door may make, or the entry's own row and `detach`. The one rule the parser and the
+/// schema both read, so a kind added to the list is a key in both doors (R518).
+fn is_wait_on_key(key: &str) -> bool {
+    WAIT_ON_OWN_KEYS.contains(&key) || key == ASK_KIND || NEED_KINDS.contains(&key)
+}
+
 /// The session's todo list, shared between the tool that writes it and the
 /// harness that persists and announces it.
 pub struct TodoBoard {
@@ -3514,6 +3535,83 @@ impl TodoWriteTool {
     }
 }
 
+/// One `wait_on` entry, as the schema states it: the argument's own array, and - cloned, with its
+/// own description and no `required` - the `wait_on` a `todos` entry carries (R498). One object, so
+/// a key the door takes is a key both spellings have (R518).
+fn wait_on_arguments() -> Value {
+    json!({
+        "type": "array",
+        "description": "Edges on rows: another row of this board (`row`), a `job` (handle), a \
+                        `child` (id), a `monitor` (name), the `operator`'s answer, another \
+                        session's (`ask`), outside this machine (`external`), a `pid`, a \
+                        merge-queue row (`queue`), another board's row (`todo`), or `detach: \
+                        true`. Send BESIDE `todos` or `update`: one call is one write, and a \
+                        wait that cannot resolve writes neither.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string", "description": "Your row, quoted exactly \
+                  as the list shows it."},
+                "row": {"type": "string", "description": "Another row of THIS \
+                  board, by its exact `content`: a name matching no row is \
+                  refused, and a row that would wait its own way back is \
+                  refused."},
+                "job": {"type": "string", "description": "A job's handle (`j…`) or its name in \
+                 `job_list`; on a Claude Code seat, also one of its own \
+                 background task ids (`b…`, `k…`) — quiet until you report it \
+                 done with `task_done`."},
+                "child": {"type": "string"},
+                "monitor": {"type": "string", "description": "A monitor, by the `name` it \
+                 was armed under: the row is quiet until it fires or ends."},
+                "external": {"type": "string"},
+                "pid": {"type": "integer"},
+                "queue": {"type": "string", "description": "A merge-queue row, by the id \
+                 `queue` with `action: \"enqueue\"` answered (`m-…`): the row waits on that \
+                 branch landing."},
+                "todo": {
+                    "type": "object",
+                    "properties": {
+                        "seat": {"type": "string"},
+                        "content": {"type": "string"}
+                    },
+                    "required": ["seat", "content"]
+                },
+                "operator": {
+                    "type": "object",
+                    "properties": {
+                        "question": {"type": "string"},
+                        "options": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "minItems": 2
+                        }
+                    },
+                    "required": ["question", "options"]
+                },
+                "ask": {
+                    "type": "object",
+                    "description": "Ask a SESSION a question and wait on its \
+                                    answer. The room holds the ask and nags the \
+                                    peer's own board until it answers, so the row \
+                                    is released by `room`'s `answer` (or `decline`) \
+                                    and by nothing else - not by chat, not by a \
+                                    timeout: a peer that stopped is escalated to \
+                                    the operator, never settled. The same question \
+                                    asked twice is one ask.",
+                    "properties": {
+                        "session": {"type": "string", "description": "The peer: a top-level session's id or handle on this host. Not a subagent, the operator, or yourself."},
+                        "room": {"type": "string", "description": "Where to ask. Omit for the room `say` would use (your project's, or `host` with no project). The peer must be able to see it."},
+                        "question": {"type": "string", "description": "The question, in your own words. It is said as a message addressed to the peer, and the row keeps it."}
+                    },
+                    "required": ["session", "question"]
+                },
+                "detach": {"type": "boolean"}
+            },
+            "required": ["content"]
+        }
+    })
+}
+
 impl Tool for TodoWriteTool {
     fn open_plan(&self) -> Option<bool> {
         Some(
@@ -3525,6 +3623,19 @@ impl Tool for TodoWriteTool {
     }
 
     fn schema(&self) -> ToolSchema {
+        // One waiting vocabulary, three spellings: `needs`' kinds (one list, [`NEED_KINDS`]), the
+        // top-level `wait_on`, and the `wait_on` an entry carries (R498). The last two are ONE
+        // object, so a key the door takes is a key both spellings have (R518).
+        let waits = wait_on_arguments();
+        let mut entry_waits = waits.clone();
+        entry_waits["description"] = json!(
+            "What THIS row waits for, written on it — the same keys the top-level `wait_on` \
+             takes, and the preferred form: the wait travels with the row it is for."
+        );
+        if let Some(items) = entry_waits.get_mut("items").and_then(Value::as_object_mut) {
+            // The entry IS its row, so it names no `content` of its own.
+            items.remove("required");
+        }
         ToolSchema::new(
             "todo_write",
             "Write the session's todo list: one row per step, in order, the step being worked \
@@ -3539,9 +3650,10 @@ impl Tool for TodoWriteTool {
              refused.\n\n\
              A row that repeats an OPEN row already on the board is refused and names it: restate \
              it with `update`, or attach its wait with `wait_on`.\n\n\
-             A row may WAIT — on another row, a child, a job, a monitor, another board's row \
-             (`todo`) or the operator's answer (`needs`), each written INSIDE its own row as a \
-             `wait_on`. A top-level `wait_on` is for a row already on the board. An operator \
+             A row may WAIT — on another row, a child, a job, a monitor, a queue row, another \
+             board's row (`todo`) or the operator's answer (`needs`), each written INSIDE its \
+             own row as a `wait_on`. A top-level `wait_on` is for a row already on the board. An \
+             operator \
              wait is a card on their screen: they pick an option, answer, or \
              abstain — and an abstention is an answer, so proceed and state the assumption you \
              proceed on. `wait_on`'s `ask` asks ANOTHER SESSION the same way, in a room.",
@@ -3609,24 +3721,7 @@ impl Tool for TodoWriteTool {
                                     "type": "string",
                                     "enum": ["pending", "in_progress", "completed"]
                                 },
-                                "wait_on": {
-                                    "type": "array",
-                                    "description": "What THIS row waits for, written on it — \
-                                                    the same waits the top-level `wait_on` takes \
-                                                    (`job`, `child`, `operator`, `ask`, \
-                                                    `external`, `pid`, `detach: true`), and the \
-                                                    preferred form: the wait travels with the row \
-                                                    it is for.",
-                                    "items": {"type": "object", "properties": {
-                                        "job": {"type": "string"},
-                                        "child": {"type": "string"},
-                                        "external": {"type": "string"},
-                                        "pid": {"type": "integer"},
-                                        "operator": {"type": "object"},
-                                        "ask": {"type": "object"},
-                                        "detach": {"type": "boolean"}
-                                    }}
-                                },
+                                "wait_on": entry_waits,
                                 "needs": {
                                     "type": "array",
                                     // The tagged forms below are objects, and a
@@ -3635,7 +3730,7 @@ impl Tool for TodoWriteTool {
                                     "items": {"anyOf": [
                                         {"type": "string"},
                                         {"type": "object", "properties": {
-                                            "kind": {"type": "string", "enum": ["row", "child", "job", "monitor", "operator", "external", "pid", "todo", "queue"]},
+                                            "kind": {"type": "string", "enum": NEED_KINDS.as_slice()},
                                             "name": {"type": "string"},
                                             "content": {"type": "string"},
                                             "id": {"type": "string"},
@@ -3666,71 +3761,7 @@ impl Tool for TodoWriteTool {
                             "required": ["content", "status"]
                         }
                     },
-                    "wait_on": {
-                        "type": "array",
-                        "description": "Edges on rows, by exact quote: another row of this board \
-                                        (`row`), a `job` (handle), a `child` (id), the `operator`'s \
-                                        answer, another session's (`ask`), outside this machine \
-                                        (`external`), a `pid`, a row on ANOTHER board (`todo`), or \
-                                        `detach: true`. Send BESIDE `todos` or `update`: one call \
-                                        is one write, and a wait that cannot resolve writes neither.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "content": {"type": "string"},
-                                "row": {"type": "string", "description": "Another row of THIS \
-                                  board, by its exact `content`: a name matching no row is \
-                                  refused, and a row that would wait its own way back is \
-                                  refused."},
-                                "job": {"type": "string", "description": "A job's handle (`j…`) or its name in \
-                                 `job_list`; on a Claude Code seat, also one of its own \
-                                 background task ids (`b…`, `k…`) — quiet until you report it \
-                                 done with `task_done`."},
-                                "child": {"type": "string"},
-                                "external": {"type": "string"},
-                                "pid": {"type": "integer"},
-                                "todo": {
-                                    "type": "object",
-                                    "properties": {
-                                        "seat": {"type": "string"},
-                                        "content": {"type": "string"}
-                                    },
-                                    "required": ["seat", "content"]
-                                },
-                                "operator": {
-                                    "type": "object",
-                                    "properties": {
-                                        "question": {"type": "string"},
-                                        "options": {
-                                            "type": "array",
-                                            "items": {"type": "string"},
-                                            "minItems": 2
-                                        }
-                                    },
-                                    "required": ["question", "options"]
-                                },
-                                "ask": {
-                                    "type": "object",
-                                    "description": "Ask a SESSION a question and wait on its \
-                                                    answer. The room holds the ask and nags the \
-                                                    peer's own board until it answers, so the row \
-                                                    is released by `room`'s `answer` (or `decline`) \
-                                                    and by nothing else - not by chat, not by a \
-                                                    timeout: a peer that stopped is escalated to \
-                                                    the operator, never settled. The same question \
-                                                    asked twice is one ask.",
-                                    "properties": {
-                                        "session": {"type": "string", "description": "The peer: a top-level session's id or handle on this host. Not a subagent, the operator, or yourself."},
-                                        "room": {"type": "string", "description": "Where to ask. Omit for the room `say` would use (your project's, or `host` with no project). The peer must be able to see it."},
-                                        "question": {"type": "string", "description": "The question, in your own words. It is said as a message addressed to the peer, and the row keeps it."}
-                                    },
-                                    "required": ["session", "question"]
-                                },
-                                "detach": {"type": "boolean"}
-                            },
-                            "required": ["content"]
-                        }
-                    },
+                    "wait_on": waits,
                     "target": {
                         "type": "string",
                         "description": "A child of yours instead of your own board, by \
@@ -3782,10 +3813,12 @@ impl TodoWriteTool {
                         "**nothing was written.** The arguments are `todos` (the whole list), \
                          `update` (one of YOUR rows, quoted), `operator` (one of the OPERATOR's \
                          rows, quoted), `target` (a child's board), `wait_on` (rows already on \
-                         the board, quoted, that wait on a `job`, a `child`, the `operator`'s \
-                         answer, another session's answer through `ask`, or `detach: true` to take \
-                         the waits off) and `task_done` (the background tasks of a seat's own that \
-                         ended, by id).",
+                         the board, quoted, that wait on another row, a `job`, a `child`, a \
+                         `monitor`, the `operator`'s answer, another session's answer through \
+                         `ask`, a row on another board through `todo`, a merge-queue row through \
+                         `queue`, an `external` thing you name, a `pid`, or `detach: true` to \
+                         take the waits off) and `task_done` (the background tasks of a seat's own \
+                         that ended, by id).",
                     );
                 }
             }
@@ -4308,11 +4341,14 @@ impl TodoWriteTool {
              handle or name `job_list` prints, or a task of your own by its id, `b…` or \
              `k…`>\"}, or \"row\": \"<another row of this board, by its exact \
              content>\" in place of `job`, or \"child\": \"<a session id `task` handed back, or \
-             its slug>\" in place of `job`, or \"operator\": {\"question\": \"…\", \
+             its slug>\" in place of `job`, or \"monitor\": \"<the name a monitor was armed \
+             under>\" in place of `job`, or \"operator\": {\"question\": \"…\", \
              \"options\": [\"…\", \"…\"]} \
              to wait on the operator's answer, or \"ask\": {\"session\": \"<another \
              session>\", \"room\": \"<a room, optional>\", \"question\": \"…\"} to wait on \
-             another session's answer, \"external\": \"<what the row waits on, in your own \
+             another session's answer, \"todo\": {\"seat\": \"lab2x1/cc-…\", \"content\": \
+             \"…\"} for a row on another board, \"queue\": \"<the m-… id `queue enqueue` \
+             answered>\" for a landing, \"external\": \"<what the row waits on, in your own \
              words>\" for something outside this machine that nothing here can watch, or \
              \"pid\": <a process id on this host> to wait on it exiting, or \"detach\": true \
              to take the row's waits off."
@@ -4385,19 +4421,7 @@ impl TodoWriteTool {
                 return refused(format!("wait_on entry {n} is not an object"), shape());
             };
             for key in obj.keys() {
-                if !matches!(
-                    key.as_str(),
-                    "content"
-                        | "row"
-                        | "job"
-                        | "child"
-                        | "detach"
-                        | "operator"
-                        | "ask"
-                        | "external"
-                        | "pid"
-                        | "todo"
-                ) {
+                if !is_wait_on_key(key) {
                     return refused(
                         format!("wait_on entry {n} has an unknown field `{key}`"),
                         shape(),
@@ -4407,25 +4431,35 @@ impl TodoWriteTool {
             let Some(content) = obj.get("content").and_then(|c| c.as_str()) else {
                 return refused(format!("wait_on entry {n} has no `content`"), shape());
             };
-            let said: Vec<&str> = [
-                "row", "job", "child", "detach", "operator", "ask", "external", "pid", "todo",
-            ]
-            .into_iter()
-            .filter(|k| obj.contains_key(*k))
-            .collect();
+            // Every key the entry carries that is a WAIT - `content` is its row, and every other
+            // key was just checked against [`NEED_KINDS`]. Derived, so a wait this build learns is
+            // a wait this sentence offers (R518).
+            let said: Vec<&str> = obj
+                .keys()
+                .map(String::as_str)
+                .filter(|k| *k != "content")
+                .collect();
             let [which] = said.as_slice() else {
+                let keys = NEED_KINDS
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(ASK_KIND))
+                    .chain(std::iter::once("detach"))
+                    .map(|k| format!("`{k}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 return refused(
                     format!(
-                        "wait_on entry {n} names {} of `row`, `job`, `child`, \
-                         `operator`, `ask`, `external`, `pid`, `todo` and `detach`",
+                        "wait_on entry {n} names {} of {keys} - one entry, one wait",
                         said.len()
                     ),
                     "each entry says exactly ONE thing about its row: another row of this \
-                     board it waits on, the job it waits on, the child it waits on, the \
-                     question it waits on the operator for, the question it asks another \
-                     session, what it waits on outside this machine, the process it waits \
-                     on, the row on ANOTHER board it waits on, or `\"detach\": true`. Send \
-                     two entries for two waits."
+                     board it waits on, the job it waits on, the child it waits on, the monitor \
+                     it waits on by name, the question it waits on the operator for, the \
+                     question it asks another session, what it waits on outside this machine, \
+                     the process it waits on, a row on ANOTHER board, the merge-queue row whose \
+                     landing it waits on, or `\"detach\": true`. Send two entries for two \
+                     waits."
                         .into(),
                 );
             };
@@ -4741,7 +4775,53 @@ impl TodoWriteTool {
                         }
                     }
                 }
-                _ => {
+                // A monitor, by the name it was armed under. Nothing here can look a monitor up
+                // and nothing needs to: a name that is not watching IS a monitor that has ended, so
+                // the edge is the name - the same reading a `needs` monitor already gets.
+                "monitor" => match obj.get("monitor").and_then(|m| m.as_str()) {
+                    Some(name) if !name.trim().is_empty() => Wait::On(TodoNeed::Monitor {
+                        name: name.trim().to_string(),
+                    }),
+                    Some(_) => {
+                        return refused(
+                            format!("wait_on entry {n}'s `monitor` names nothing"),
+                            "a `monitor` wait names the monitor by the `name` it was armed under \
+                             - the one `job_list` and the monitors pane show. An empty name is a \
+                             monitor that never existed, so the row would read as free at once."
+                                .into(),
+                        );
+                    }
+                    None => {
+                        return refused(
+                            format!("wait_on entry {n}'s `monitor` is not a string"),
+                            shape(),
+                        );
+                    }
+                },
+                // A merge-queue row, by the id `queue enqueue` answered. Not checked here, as a
+                // `needs` queue edge is not: the sweep frees it when the row lands, and an id that
+                // names nothing stays a wait rather than becoming a promise.
+                "queue" => match obj.get("queue").and_then(|q| q.as_str()) {
+                    Some(id) if !id.trim().is_empty() => Wait::On(TodoNeed::Queue {
+                        id: id.trim().to_string(),
+                    }),
+                    Some(_) => {
+                        return refused(
+                            format!("wait_on entry {n}'s `queue` names no row"),
+                            "a `queue` wait names a merge-queue row by the id `queue` with \
+                             `action: \"enqueue\"` answered (`m-…`). An empty id waits for \
+                             nothing while saying it waits."
+                                .into(),
+                        );
+                    }
+                    None => {
+                        return refused(
+                            format!("wait_on entry {n}'s `queue` is not a string"),
+                            shape(),
+                        );
+                    }
+                },
+                "child" => {
                     let Some(asked) = obj.get("child").and_then(|c| c.as_str()) else {
                         return refused(
                             format!("wait_on entry {n}'s `child` is not a string"),
@@ -4765,6 +4845,15 @@ impl TodoWriteTool {
                             );
                         }
                     }
+                }
+                // A wait a [`NEED_KINDS`] kind has and no arm above places: reachable only by a
+                // kind added to the list without teaching the door, and refused rather than
+                // dropped - a wait dropped is a row that starts when the model said it must not.
+                other => {
+                    return refused(
+                        format!("wait_on entry {n}'s `{other}` is a wait this build cannot place"),
+                        shape(),
+                    );
                 }
             };
             plan.push((content.to_string(), wait));
@@ -6127,7 +6216,9 @@ fn parse_need(v: &Value, entry: usize, at: usize) -> Result<TodoNeed, Invocation
                  you armed, by its name, until it fires or ends — `operator` — a \
                  question for the operator, with at least two `options` — `todo` — a row on ANOTHER \
                  board, a seat's or another session's, by that board's id and the row's words — \
-                 and `external` — something outside this machine, by your own words for it. Send a \
+                 `queue` — a merge-queue row, by the id `queue enqueue` answered (`m-…`) — `pid` — \
+                 a process on this host, by its number — and `external` — something outside this \
+                 machine, by your own words for it. Send a \
                  row's name as a plain string, or the tagged form {\"kind\": \"row\", \"content\": \
                  \"…\"}, {\"kind\": \"child\", \"id\": \"s-…\"}, {\"kind\": \"job\", \"handle\": \
                  \"j…\"} or {\"kind\": \"todo\", \"seat\": \"lab2x1/cc-…\", \"content\": \"…\"}. A kind \

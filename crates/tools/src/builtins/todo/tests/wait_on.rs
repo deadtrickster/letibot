@@ -840,3 +840,157 @@ fn a_row_wait_closing_a_cycle_through_a_needs_edge_is_refused() {
         "and the row asked to wait is untouched"
     );
 }
+
+// -- a monitor, and a queue row (R518) --------------------------------
+
+/// A monitor is a wait the board already honours - `needs` has taken one since it existed - and the
+/// `wait_on` door had never heard of its name. The row carries the monitor by the name it was armed
+/// under, is quiet while it watches, and is the check's again once it has ended. Nothing here can
+/// look a monitor up and nothing needs to: a name that is not watching IS a monitor that ended,
+/// which is the reading a `needs` monitor already gets.
+#[test]
+fn a_monitor_wait_quiets_the_row_until_the_monitor_ends() {
+    const ROW: &str = "look at the soak again";
+    let board = Arc::new(TodoBoard::new(vec![item(ROW, TodoStatus::Pending)]));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.wait_on(&json!([{"content": ROW, "monitor": "soak-reminder"}]), None);
+    assert!(ok(&r), "{}", refusal(&r));
+    let row = &board.snapshot()[0];
+    assert_eq!(
+        row.needs,
+        vec![TodoNeed::Monitor {
+            name: "soak-reminder".into()
+        }]
+    );
+    let watching = RunningJobs::none().watching("soak-reminder");
+    assert!(
+        waits_on_a_running_job(row, &watching),
+        "quiet while it watches"
+    );
+    assert_eq!(
+        nag_with(&board.snapshot(), &ChildSessions::none(), &watching),
+        None,
+        "a plan waiting only on a monitor is not a plan to fix"
+    );
+    let said = nag_with(
+        &board.snapshot(),
+        &ChildSessions::none(),
+        &RunningJobs::none(),
+    )
+    .expect("ready once the monitor has ended");
+    assert!(said.contains(ROW), "{said}");
+}
+
+/// A queue row is the other wait `needs` had and `wait_on` had not: the row waits on the landing,
+/// by the id `queue enqueue` answered, and the check is quiet because nothing here can land it.
+#[test]
+fn a_queue_wait_names_a_merge_queue_row() {
+    const ROW: &str = "land the parser fix";
+    let board = Arc::new(TodoBoard::new(vec![item(ROW, TodoStatus::Pending)]));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.wait_on(&json!([{"content": ROW, "queue": "m-rv-1"}]), None);
+    assert!(ok(&r), "{}", refusal(&r));
+    let row = &board.snapshot()[0];
+    assert_eq!(
+        row.needs,
+        vec![TodoNeed::Queue {
+            id: "m-rv-1".into()
+        }]
+    );
+    assert_eq!(
+        unmet_needs(
+            &board.snapshot(),
+            row,
+            &ChildSessions::none(),
+            &RunningJobs::none()
+        ),
+        vec![("queue `m-rv-1`".to_string(), NeedFate::BoardWaiting)],
+        "the row is held by a landing nothing here can make"
+    );
+    // A row held by a landing is not "quiet" - nothing here can see one - so the check says so,
+    // and names what holds it: a queue wait is a wait to point at, not a silence.
+    let said = nag_with(
+        &board.snapshot(),
+        &ChildSessions::none(),
+        &RunningJobs::none(),
+    )
+    .expect("the check names the row it cannot move");
+    assert!(said.contains("waits on queue `m-rv-1`"), "{said}");
+}
+
+/// The two new waits travel the way the others do: an entry may carry its own `wait_on` (R498), so
+/// the wait lands on that row in the same write.
+#[test]
+fn a_monitor_and_a_queue_wait_written_inside_their_own_entries_land() {
+    let board = Arc::new(TodoBoard::new(Vec::new()));
+    let tool = TodoWriteTool::new(board.clone());
+    let r = tool.write(
+        &json!({"todos": [
+            {"content": "look at the soak again", "status": "pending",
+             "wait_on": {"monitor": "soak-reminder"}},
+            {"content": "land the parser fix", "status": "pending",
+             "wait_on": [{"queue": "m-rv-1"}]}
+        ]}),
+        None,
+    );
+    assert!(ok(&r), "{}", refusal(&r));
+    let written = board.snapshot();
+    let needs_of = |content: &str| {
+        written
+            .iter()
+            .find(|t| t.content == content)
+            .unwrap_or_else(|| panic!("`{content}` is on the board"))
+            .needs
+            .clone()
+    };
+    assert_eq!(
+        needs_of("look at the soak again"),
+        vec![TodoNeed::Monitor {
+            name: "soak-reminder".into()
+        }]
+    );
+    assert_eq!(
+        needs_of("land the parser fix"),
+        vec![TodoNeed::Queue {
+            id: "m-rv-1".into()
+        }]
+    );
+}
+
+/// An empty name is a monitor that never existed and an id nothing answered: both are refused by
+/// name, and the row keeps the wait it had - a wait for nothing reads as met, which is the one way
+/// this door could start a row on a typo.
+#[test]
+fn an_empty_monitor_name_or_queue_id_is_refused() {
+    const ROW: &str = "look at the soak again";
+    let waiting = || TodoItem {
+        needs: vec![TodoNeed::Job {
+            handle: "j123".into(),
+        }],
+        ..item(ROW, TodoStatus::Pending)
+    };
+    for (key, value) in [("monitor", json!("  ")), ("queue", json!(""))] {
+        let board = Arc::new(TodoBoard::new(vec![waiting()]));
+        let tool = TodoWriteTool::new(board.clone());
+        let mut entry = json!({"content": ROW});
+        entry[key] = value;
+        let r = tool.wait_on(&json!([entry]), Some(&running_gate()));
+        assert!(
+            matches!(r.outcome, ToolOutcome::Failed { .. }),
+            "`{key}` naming nothing is refused: {:?}",
+            r.outcome
+        );
+        assert!(
+            refusal(&r).contains(key),
+            "the refusal names the key: {}",
+            refusal(&r)
+        );
+        assert_eq!(
+            board.snapshot()[0].needs,
+            vec![TodoNeed::Job {
+                handle: "j123".into()
+            }],
+            "and the row keeps the wait it had"
+        );
+    }
+}

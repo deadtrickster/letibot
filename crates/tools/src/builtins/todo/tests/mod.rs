@@ -228,6 +228,70 @@ impl super::AskLink for FakeRoom {
     }
 }
 
+// -- a row waiting on another board -----------------------------------
+
+/// The fake store: two boards with rows, and one name nothing answers to. Everything the tool asks
+/// of another board, and none of the store's own work - which file a row is in is the store's, and
+/// is tested where the store is.
+struct FakeBoards;
+
+impl super::Boards for FakeBoards {
+    fn board_of(&self, seat: &str) -> Result<Board, String> {
+        match seat {
+            "cc@etcd-a36" => Ok(Board::Rows(vec![
+                item(
+                    "collect the package — its turn end is the wait",
+                    TodoStatus::InProgress,
+                ),
+                item("read the design", TodoStatus::Completed),
+            ])),
+            "db-fuzz" => Ok(Board::Rows(vec![item(
+                "ship the pane",
+                TodoStatus::InProgress,
+            )])),
+            "cc@elsewhere" => Err(
+                "`cc@elsewhere` is a board of another project, and this one is `etcd-a36`".into(),
+            ),
+            other => Ok(Board::Unknown(format!(
+                "no seat and no session is called `{other}`: its seats are `cc@etcd-a36`"
+            ))),
+        }
+    }
+}
+
+/// One RUNNING job, as a session's table holds it - the handle a `job` wait resolves against and the
+/// state that keeps it quiet.
+fn running_job(id: &str) -> crate::exec::JobView {
+    use crate::exec::{JobId, JobState, JobView, MemoryCap, ScopeId, ScopeKind};
+    let scope = || ScopeId {
+        kind: ScopeKind::Session,
+        name: "s".into(),
+        path: std::path::PathBuf::from("/sys/fs/cgroup/x"),
+    };
+    JobView {
+        id: JobId(id.into()),
+        command: "scripts/soak.sh".into(),
+        slug: None,
+        scope: scope(),
+        owner: scope(),
+        cwd: "/".into(),
+        pid: 1,
+        background: Some(letibot_transcript::Backgrounding::Asked),
+        state: JobState::Running,
+        elapsed: Duration::from_secs(1),
+        ran_for: None,
+        produced: 0,
+        since_last_output: None,
+        memory_cap: MemoryCap::NotAsked,
+        memory: None,
+        output_file: None,
+        env_report: None,
+        holding: None,
+        io: None,
+        io_marks: Default::default(),
+    }
+}
+
 /// The tool with a room behind it, on `board`, and the fake that stands in for it.
 fn ask_tool(board: Arc<TodoBoard>) -> (TodoWriteTool, Arc<FakeRoom>) {
     let fake = Arc::new(FakeRoom {
@@ -251,6 +315,7 @@ mod inner_wait;
 mod job_ends;
 mod nag;
 mod near_dup;
+mod need_kinds;
 mod needs;
 mod one_write;
 mod operator;

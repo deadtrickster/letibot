@@ -6,35 +6,6 @@ use super::*;
 use crate::ToolResult;
 use letibot_tokencore::store::{Archived, SessionRecord, Store};
 
-/// The fake store: two boards with rows, and one name nothing answers to. Everything the tool asks
-/// of another board, and none of the store's own work - which file a row is in is the store's, and
-/// is tested where the store is.
-struct FakeBoards;
-
-impl super::Boards for FakeBoards {
-    fn board_of(&self, seat: &str) -> Result<Board, String> {
-        match seat {
-            "cc@etcd-a36" => Ok(Board::Rows(vec![
-                item(
-                    "collect the package — its turn end is the wait",
-                    TodoStatus::InProgress,
-                ),
-                item("read the design", TodoStatus::Completed),
-            ])),
-            "db-fuzz" => Ok(Board::Rows(vec![item(
-                "ship the pane",
-                TodoStatus::InProgress,
-            )])),
-            "cc@elsewhere" => Err(
-                "`cc@elsewhere` is a board of another project, and this one is `etcd-a36`".into(),
-            ),
-            other => Ok(Board::Unknown(format!(
-                "no seat and no session is called `{other}`: its seats are `cc@etcd-a36`"
-            ))),
-        }
-    }
-}
-
 fn boards_runtime(board: Arc<TodoBoard>) -> (ToolRuntime, Arc<TodoBoard>) {
     let mut reg = Registry::new();
     reg.register(Box::new(
