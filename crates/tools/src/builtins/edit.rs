@@ -299,6 +299,12 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
     let mut text = file.lf.clone();
     let mut replacements = 0usize;
     let mut first_at: Option<usize> = None;
+    let disk_lines = display_lines(&file.lf).len();
+    // Which line of the file on disk each line of `text` came from, `0` for text a step of this
+    // batch wrote. A refusal must name the disk: the `read offset=` it tells the model to call is
+    // aimed at the file, not at this buffer. Line 161 of the text step 1 left is line 160 of the
+    // file, and a hint at 161 shows the wrong line.
+    let mut disk_of: Vec<usize> = (1..=disk_lines).collect();
     // The shown-lines gate over a batch's steps: each step is checked against the text as the steps
     // before it left it, on a checkout of the ledger that is thrown away unless the whole batch
     // writes, and the ledger is updated once in write_out.
@@ -357,8 +363,37 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
             }
             if let Some((span, cover)) = uncovered {
                 let long = long_line_column(&lines_now, span, ctx.limits.max_read_line_chars);
-                return unshown_refusal(ctx.files, path, span, long, cover, lines_now.len())
-                    .with_note(format!("step {n} of {} is the one refused", steps.len()));
+                let (first, _, last, _) = span;
+                // The refused span may reach into text an earlier step of this batch wrote, which
+                // has no line on disk to name: the lines the `read` is for are the ones that do.
+                let on_disk: Vec<usize> = (first..=last)
+                    .map(|n| disk_of.get(n.wrapping_sub(1)).copied().unwrap_or(0))
+                    .filter(|d| *d >= 1)
+                    .collect();
+                let named = match (on_disk.first(), on_disk.last()) {
+                    (Some(a), Some(b)) => (*a, *b),
+                    _ => (first, last),
+                };
+                let why = match cover {
+                    crate::files::Cover::Never => Why::Never,
+                    _ if shown
+                        .as_ref()
+                        .is_some_and(|s| s.last_shown_by_hit(first, last)) =>
+                    {
+                        Why::HitOnly
+                    }
+                    _ => Why::Moved,
+                };
+                let mut inv = unshown_refusal(ctx.files, path, named, long, why, disk_lines);
+                if named != (first, last) {
+                    // The step's own number is not a lie, it is just not the one to act on.
+                    inv.notes.push(format!(
+                        "{first}-{last} is the numbering inside this batch; {}-{} is the file \
+                         on disk, which is what `read` is aimed at",
+                        named.0, named.1
+                    ));
+                }
+                return inv.with_note(format!("step {n} of {} is the one refused", steps.len()));
             }
         }
         first_at.get_or_insert(hits[0]);
@@ -399,6 +434,7 @@ fn batch(ctx: &mut InvokeCtx<'_>, path: &str, args: &Value) -> Invocation {
                 span.first.saturating_sub(CONTEXT).max(1),
                 (span.last_after + CONTEXT).min(lines_after.len()),
             );
+            reseat_disk_of(&mut disk_of, &span);
         } else {
             text = out;
         }
@@ -435,18 +471,51 @@ fn excerpt(needle: &str) -> String {
     }
 }
 
+/// Move `disk_of` across one step, the way `Seen::reseat` moves the shown table: lines above the
+/// change keep their disk number, lines below shift with it, and the text the step wrote is `0` —
+/// it has no line on disk, so a refusal that reaches it names the lines in the span that do.
+fn reseat_disk_of(map: &mut Vec<usize>, span: &crate::edit::ChangedSpan) {
+    let mut out = vec![0usize; span.after_lines];
+    for old in 1..=span.last_before.min(map.len()) {
+        if old < span.first {
+            out[old - 1] = map[old - 1];
+        }
+    }
+    let delta = span.last_after as isize - span.last_before as isize;
+    for old in (span.last_before + 1)..=span.before_lines {
+        let at = (old as isize + delta - 1) as usize;
+        if let Some(slot) = out.get_mut(at) {
+            *slot = map.get(old - 1).copied().unwrap_or(0);
+        }
+    }
+    *map = out;
+}
+
+/// What the gate knows about the lines it is refusing, which decides the sentence: "changed since
+/// this session was shown them" is the wrong sentence for a line the session has never read.
+enum Why {
+    /// No tool displayed these lines.
+    Never,
+    /// A `read` displayed them and the bytes there have moved since.
+    Moved,
+    /// The only showing they ever had was a `grep` hit: no `read` of the file has shown them.
+    HitOnly,
+}
+
 /// The shown-lines gate: an edit may only replace lines a tool displayed to this session, and only
 /// while those lines are still what was displayed. Every occurrence is checked, so a `replace_all`
 /// cannot touch an unseen region through a seen one, and a refusal does not mark what it refused.
+/// `first`/`last` are the numbers in the file on disk, so the `read` the hint asks for is aimed at
+/// the line the refusal is about.
 fn unshown_refusal(
     files: &crate::files::FileLedger,
     path: &str,
-    (first, _, last, _): (usize, usize, usize, usize),
+    (first, last): (usize, usize),
     long: Option<usize>,
-    cover: crate::files::Cover,
+    why: Why,
     total: usize,
 ) -> Invocation {
-    let read = match long {
+    let read = || match long {
         Some(col) => format!(
             "call `read` with offset={first}, limit=1 and column_offset={col} and edit again"
         ),
@@ -460,22 +529,35 @@ fn unshown_refusal(
         none if none == "none of it" => String::new(),
         lines => format!(" This session has been shown {lines} of `{path}`."),
     };
-    match cover {
-        // The read call is the body's, spelled with its offset and limit.
-        crate::files::Cover::Never => Invocation::failed(
+    match why {
+        Why::Never => Invocation::failed(
             format!("this session has not been shown lines {first}-{last} of `{path}`"),
             format!(
                 "an edit may only replace lines `read` (or the `grep` tool's hits) has shown this \
                  session, so that a write never lands on text the model is remembering rather \
                  than reading. Output of `bash` (`cat`, `grep -n`, `sed -n`) does not count.\
-                 {shown} {read}. Nothing was written."
+                 {shown} {}. Nothing was written.",
+                read()
             ),
         ),
-        _ => Invocation::failed(
+        Why::HitOnly => Invocation::failed(
+            format!(
+                "lines {first}-{last} of `{path}` were last shown by a search hit, not by a read"
+            ),
+            format!(
+                "a `grep` answer showed this session those lines once, and what is there now is \
+                 not what that answer showed: the session holds no reading of this file, only \
+                 hits from it.{}. {} Nothing was written.",
+                shown,
+                read()
+            ),
+        ),
+        Why::Moved => Invocation::failed(
             format!("lines {first}-{last} of `{path}` changed since this session was shown them"),
             format!(
                 "what was displayed there is no longer what is there, so an edit aimed from \
-                 what was shown could land in the wrong place. {read}. Nothing was written."
+                 what was shown could land in the wrong place. {}. Nothing was written.",
+                read()
             ),
         ),
     }
@@ -502,12 +584,17 @@ fn shown_gate(
     }
     let (span, cover) = uncovered?;
     let long = long_line_column(&lines, span, ctx.limits.max_read_line_chars);
+    let why = match cover {
+        crate::files::Cover::Never => Why::Never,
+        _ if ctx.files.last_shown_by_hit(path, span.0, span.2) => Why::HitOnly,
+        _ => Why::Moved,
+    };
     Some(unshown_refusal(
         ctx.files,
         path,
-        span,
+        (span.0, span.2),
         long,
-        cover,
+        why,
         lines.len(),
     ))
 }
@@ -1062,6 +1149,51 @@ mod tests {
         assert!(out.contains("offset=20 and limit=1"), "{out}");
     }
 
+    /// A line whose only showing was a search hit has never been read, so "changed since this
+    /// session was shown them" is the wrong sentence: the session never saw these lines, it saw a
+    /// hit, and the honest answer is that it has to read the file.
+    #[test]
+    fn a_line_only_ever_shown_by_a_search_hit_is_worded_as_never_read() {
+        let mut h = writable_harness();
+        let mut body = String::new();
+        for i in 1..=40 {
+            body.push_str(&format!("filler {i}\n"));
+        }
+        body.push_str("the needle lives here\n");
+        for i in 41..=80 {
+            body.push_str(&format!("filler {i}\n"));
+        }
+        h.write_file("hay.rs", &body);
+        let g = h.call("grep", r#"{"pattern":"the needle lives","path":"hay.rs"}"#);
+        assert!(g.is_grounded(), "{}", g.render());
+        // Somebody rewrites the hit line under the session.
+        h.write_file(
+            "hay.rs",
+            &body.replace("the needle lives here", "the needle lives here now"),
+        );
+
+        let r = h.call(
+            "edit",
+            r#"{"path":"hay.rs","old_string":"the needle lives here now","new_string":"no needle"}"#,
+        );
+        assert!(!r.is_grounded());
+        let out = r.render();
+        assert!(out.contains("last shown by a search hit"), "{out}");
+        assert!(
+            !out.contains("changed since this session was shown them"),
+            "{out}"
+        );
+        assert!(out.contains("offset=41 and limit=1"), "{out}");
+
+        // The read it asks for is what makes the edit land.
+        h.call("read", r#"{"path":"hay.rs","offset":41,"limit":1}"#);
+        let landed = h.call(
+            "edit",
+            r#"{"path":"hay.rs","old_string":"the needle lives here now","new_string":"no needle"}"#,
+        );
+        assert!(landed.is_grounded(), "{}", landed.render());
+    }
+
     /// A file the session created itself counts as seen, in full.
     #[test]
     fn a_file_the_session_created_itself_counts_as_seen() {
@@ -1435,6 +1567,127 @@ mod batch_tests {
             before,
             "the first step was written despite the batch failing"
         );
+    }
+
+    /// A batch's steps are checked against the text its earlier steps left, so the refused step's
+    /// own number is one the model cannot aim anything at: the refusal names the line as the file
+    /// on disk holds it, and the `read` it asks for is aimed there.
+    #[test]
+    fn a_batch_refusal_names_the_line_as_it_is_on_disk() {
+        let mut h = writable_harness();
+        let body: String = (1..=12)
+            .map(|i| format!("line {i} of the file\n"))
+            .collect();
+        h.write_file("many.rs", &body);
+        h.call("read", r#"{"path":"many.rs","offset":1,"limit":3}"#);
+
+        let r = h.call(
+            "edit",
+            r#"{"path":"many.rs","edits":[
+                 {"old_string":"line 2 of the file","new_string":"line two\nan inserted line"},
+                 {"old_string":"line 9 of the file","new_string":"line nine"}
+               ]}"#,
+        );
+        assert!(!r.is_grounded(), "line 9 was never shown: {}", r.render());
+        let out = r.render();
+        // On disk it is line 9; step 1 grew the file by one, so inside the batch it is line 10.
+        assert!(out.contains("not been shown lines 9-9"), "{out}");
+        assert!(out.contains("offset=9 and limit=1"), "{out}");
+        assert!(
+            !out.contains("offset=10"),
+            "the hint must not point past the line: {out}"
+        );
+        assert!(out.contains("step 2"), "{out}");
+        assert_eq!(
+            h.read_file("many.rs"),
+            body,
+            "a refused batch wrote nothing"
+        );
+
+        // And the read it named is the one that lets the batch through.
+        h.call("read", r#"{"path":"many.rs","offset":9,"limit":1}"#);
+        let landed = h.call(
+            "edit",
+            r#"{"path":"many.rs","edits":[
+                 {"old_string":"line 2 of the file","new_string":"line two\nan inserted line"},
+                 {"old_string":"line 9 of the file","new_string":"line nine"}
+               ]}"#,
+        );
+        assert!(landed.is_grounded(), "{}", landed.render());
+        let after = h.read_file("many.rs");
+        assert!(after.contains("line nine"), "{after}");
+    }
+
+    /// Both halves at once, in a batch: a step above moved the line, and the only thing that ever
+    /// showed it was a search hit that has since gone stale. The refusal names the disk line and
+    /// says a read is what is missing, not that the session saw these lines and they moved.
+    #[test]
+    fn a_batch_names_the_disk_line_and_says_a_search_hit_is_all_that_showed_it() {
+        let mut h = writable_harness();
+        let body: String = (1..=12)
+            .map(|i| format!("line {i} of the file\n"))
+            .collect();
+        h.write_file("hits.rs", &body);
+        let g = h.call(
+            "grep",
+            r#"{"pattern":"line 2 of|line 9 of","path":"hits.rs"}"#,
+        );
+        assert!(g.is_grounded(), "{}", g.render());
+        let rewritten = body.replace("line 9 of the file", "line 9 of the file, rewritten");
+        h.write_file("hits.rs", &rewritten);
+
+        let r = h.call(
+            "edit",
+            r#"{"path":"hits.rs","edits":[
+                 {"old_string":"line 2 of the file","new_string":"line two\nan inserted line"},
+                 {"old_string":"line 9 of the file, rewritten","new_string":"line nine"}
+               ]}"#,
+        );
+        assert!(!r.is_grounded(), "{}", r.render());
+        let out = r.render();
+        assert!(out.contains("last shown by a search hit"), "{out}");
+        assert!(
+            !out.contains("changed since this session was shown them"),
+            "{out}"
+        );
+        assert!(out.contains("lines 9-9"), "{out}");
+        assert!(out.contains("offset=9 and limit=1"), "{out}");
+        assert!(!out.contains("offset=10"), "{out}");
+        assert_eq!(
+            h.read_file("hits.rs"),
+            rewritten,
+            "a refused batch wrote nothing"
+        );
+    }
+
+    /// Text a step wrote is text the session authored, so the step after it may aim at it even
+    /// though no `read` ever showed it and it is not on disk yet. This is why a refusal never has
+    /// to explain text that has no line on disk: the gate already covers it.
+    #[test]
+    fn a_later_step_may_edit_text_an_earlier_step_of_the_batch_wrote() {
+        let mut h = writable_harness();
+        let body: String = (1..=12)
+            .map(|i| format!("line {i} of the file\n"))
+            .collect();
+        h.write_file("new.rs", &body);
+        h.call("read", r#"{"path":"new.rs","offset":1,"limit":1}"#);
+
+        let r = h.call(
+            "edit",
+            r#"{"path":"new.rs","edits":[
+                 {"old_string":"line 1 of the file","new_string":"a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm"},
+                 {"old_string":"k","new_string":"K"}
+               ]}"#,
+        );
+        assert!(r.is_grounded(), "{}", r.render());
+        let after = h.read_file("new.rs");
+        let lines: Vec<&str> = after.lines().collect();
+        assert_eq!(
+            lines[..13].join("|"),
+            "a|b|c|d|e|f|g|h|i|j|K|l|m",
+            "{after}"
+        );
+        assert!(after.contains("line 2 of the file"), "{after}");
     }
 
     /// A step that names neither a replacement nor an insertion, or both, is ambiguous, and an

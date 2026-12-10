@@ -3,6 +3,7 @@
 //! shown line, not an mtime (a `touch` moves it) and not a whole-file digest.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 use std::sync::Mutex;
@@ -29,6 +30,10 @@ pub struct Seen {
     /// Lines shown only in part (a clipped prefix, a `column_offset` window): the line's
     /// fingerprint and the byte ranges of it displayed, sorted and merged.
     parts: BTreeMap<usize, (u64, Vec<(usize, usize)>)>,
+    /// The lines whose last showing was a search hit rather than a `read` of the file. `edit`'s
+    /// refusal reads it: "changed since this session was shown them" is the wrong sentence for a
+    /// line the session has never read, and the honest one is "go and read it".
+    shown_by_hit: BTreeSet<usize>,
 }
 
 /// Where a match of `len` bytes at byte `at` of `text` lies: its first line and the byte column
@@ -138,6 +143,24 @@ impl Seen {
         }
     }
 
+    /// Were lines `first..=last` last displayed by a search hit and never by a `read`? True when
+    /// at least one of them was, and none of them has a record from a `read` or an edit.
+    pub fn last_shown_by_hit(&self, first: usize, last: usize) -> bool {
+        let mut any = false;
+        for n in first..=last {
+            if self.shown_by_hit.contains(&n) {
+                any = true;
+                continue;
+            }
+            let shown_by_read = matches!(self.table.get(n.wrapping_sub(1)), Some(Some(_)))
+                || self.parts.contains_key(&n);
+            if shown_by_read {
+                return false;
+            }
+        }
+        any
+    }
+
     /// Move the table across this session's own edit. Lines above the change
     /// keep their numbers, lines below shift by the change's delta, and the
     /// changed span itself is dropped: what is there now is new text.
@@ -158,6 +181,19 @@ impl Seen {
             }
         }
         self.table = out;
+        self.shown_by_hit = std::mem::take(&mut self.shown_by_hit)
+            .into_iter()
+            .filter_map(|n| {
+                if n < span.first {
+                    Some(n)
+                } else if n > span.last_before {
+                    Some((n as isize + delta) as usize)
+                } else {
+                    None
+                }
+            })
+            .filter(|n| *n >= 1 && *n <= after_lines)
+            .collect();
         self.parts = std::mem::take(&mut self.parts)
             .into_iter()
             .filter_map(|(n, p)| {
@@ -177,6 +213,11 @@ impl Seen {
         let total = lines.len();
         if first < 1 || last < first || first > total {
             return;
+        }
+        // A `read` (or this session's own edit) has now shown these lines: whatever a search
+        // showed there is no longer the last word about them.
+        for n in first..=last {
+            self.shown_by_hit.remove(&n);
         }
         let last = last.min(total);
         if self.table.len() < total {
@@ -268,6 +309,7 @@ impl FileLedger {
         s.bytes = content.len();
         s.table = Vec::new();
         s.parts.clear();
+        s.shown_by_hit.clear();
         s.mark(&lines, 1, lines.len());
     }
 
@@ -289,10 +331,10 @@ impl FileLedger {
     /// A line too long to show whole was shown as bytes `from..to` of it: the door a search uses,
     /// since it holds the line and not the file.
     pub fn mark_line_part(&self, path: &str, n: usize, line: &str, from: usize, to: usize) {
-        self.entry()
-            .entry(normalise(path))
-            .or_default()
-            .mark_line_part(n, line, from, to);
+        let mut g = self.entry();
+        let s = g.entry(normalise(path)).or_default();
+        s.mark_line_part(n, line, from, to);
+        s.shown_by_hit.insert(n);
     }
 
     /// Part of line `n` was displayed: bytes `from..to` of it. The digest is recorded as in
@@ -304,6 +346,7 @@ impl FileLedger {
         let s = g.entry(normalise(path)).or_default();
         s.digest = crate::spill::content_hash(content);
         s.bytes = content.len();
+        s.shown_by_hit.remove(&n);
         s.mark_part(&lines, n, from, to);
     }
 
@@ -321,6 +364,7 @@ impl FileLedger {
             if n >= 1 {
                 s.table[n - 1] = Some(fp_line(text));
                 s.parts.remove(&n);
+                s.shown_by_hit.insert(n);
             }
         }
     }
@@ -382,6 +426,15 @@ impl FileLedger {
     /// nothing until the whole batch has written.
     pub fn checkout(&self, path: &str) -> Option<Seen> {
         self.entry().get(&normalise(path)).cloned()
+    }
+
+    /// [`Seen::last_shown_by_hit`] for `path`: were these lines last seen in a search answer?
+    pub fn last_shown_by_hit(&self, path: &str, first: usize, last: usize) -> bool {
+        let g = self.entry();
+        match g.get(&normalise(path)) {
+            Some(s) => s.last_shown_by_hit(first, last),
+            None => false,
+        }
     }
 
     /// What has been shown of `path`, for a refusal that says it. `total` is
@@ -513,6 +566,25 @@ mod tests {
         assert_eq!(l.check("a.rs", &lines, 35, 35), Cover::Covered);
         // The inserted lines are inside the marked region.
         assert_eq!(l.check("a.rs", &lines, 10, 14), Cover::Covered);
+    }
+
+    #[test]
+    fn a_read_clears_the_fact_that_a_search_hit_was_the_only_showing() {
+        let l = FileLedger::new();
+        l.mark_hits("a.rs", &[(3, "third")]);
+        assert!(l.last_shown_by_hit("a.rs", 3, 3));
+        assert!(
+            !l.last_shown_by_hit("a.rs", 4, 4),
+            "nothing showed line 4 at all"
+        );
+        l.mark_read("a.rs", "one\ntwo\nthird\nfourth\n".as_bytes(), &[3]);
+        assert!(
+            !l.last_shown_by_hit("a.rs", 3, 3),
+            "a `read` has shown it since the hit"
+        );
+        // A hit re-shows a line a `read` showed: the hit is the last word about it now.
+        l.mark_hits("a.rs", &[(4, "fourth")]);
+        assert!(l.last_shown_by_hit("a.rs", 4, 4));
     }
 
     #[test]
