@@ -418,6 +418,15 @@ impl TermSession {
             _ => {
                 // `setsid` made the child its group leader, so `-pid` is the group; the child
                 // itself goes second, for a pane that somehow never got one.
+                //
+                // This is a request, not a killing, and the difference is not theoretical: a
+                // program that BLOCKS `SIGHUP` sits there with the signal queued for its own
+                // length. `/bin/sleep` on lab2x1 is uutils coreutils, which does exactly that
+                // (`SigBlk` 0000000000004001 - bit 0 is `SIGHUP`, `SigIgn` and `SigCgt` both
+                // clear for it): 20 of 20 `sleep 30` processes, each its own session leader,
+                // took the two `SIGHUP`s below and ran on. Repeating the signal cannot help a
+                // blocked one, which is why the scope above is the mechanism and this arm is
+                // the fallback.
                 unsafe {
                     libc::kill(-self.pid, libc::SIGHUP);
                     libc::kill(self.pid, libc::SIGHUP);
@@ -870,9 +879,28 @@ mod tests {
     /// Closing kills the program and the operator is told they closed it. The program is
     /// proved up before liveness is asked about, because the pane being live and the program
     /// never having started are two different things a loaded box can produce.
+    ///
+    /// The program's shape is the test. `read` is a builtin, so this is ONE process the whole
+    /// time - nothing is forked and nothing is exec'd after the byte that proves it is up -
+    /// and it holds no clock of its own: the only thing that can end this pane is the close,
+    /// which is what the assertion is about.
+    ///
+    /// `echo up; exec sleep 30` was the old shape and it was two bets dressed as one
+    /// assertion. The first was that the `exec` had not happened yet when the `SIGHUP` was
+    /// sent: the shell dies on it, but `/bin/sleep` here is uutils coreutils, which BLOCKS
+    /// `SIGHUP` (`SigBlk` 0000000000004001; `SigIgn` and `SigCgt` both clear for it), so a pane
+    /// that got as far as the sleeper ran its full 30 s with the signal merely queued - 20 of
+    /// 20 measured, and no number of repeats helps a blocked signal. The second was that the
+    /// program's own 30 s stayed above `PATIENCE`, so a run that ended on the timer was a
+    /// failure rather than a late pass. A GNU `/bin/sleep` takes the default disposition for
+    /// `SIGHUP`, so on a box that has one the first bet always wins and the test cannot fail.
+    /// Removing both is worth doing on its own: with no clock in the program, a red run of
+    /// this test says the ending never arrived, which is a fact about the pane, instead of
+    /// saying the program ignored a signal - a different bug with a different remedy. See the
+    /// R476 entry in `TODO.md`: the ending not arriving is what is left of this flake.
     #[test]
     fn closing_kills_the_program_and_says_the_operator_closed_it() {
-        let (mut s, sink) = pane("echo up; exec sleep 30");
+        let (mut s, sink) = pane("echo up; read x");
         assert!(
             sink.wait_for("up", PATIENCE),
             "the pane's program must be running before the pane is asked whether it is live: {:?}",
