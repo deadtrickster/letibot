@@ -472,34 +472,30 @@ fn an_unknown_field_other_than_operator_is_refused_too() {
     );
 }
 
-/// A `wait_on` sent inside an entry: the wait is a TOP-LEVEL argument, and the generic "an entry
-/// has content, status and an optional needs" reads as though `wait_on` no longer exists. The
-/// refusal names it, says where it belongs, and nothing is written.
+/// A `wait_on` inside an entry that is WRONG: neither an object nor a list of them. R498 took the
+/// refusal off the FORM - an entry's own `wait_on` is the shape this tool prefers - so what is
+/// refused now is a shape no wait can be read from, and it names the row it sits on.
 #[test]
-fn a_wait_on_inside_a_todos_entry_is_refused_and_named_as_top_level() {
+fn a_wait_on_inside_a_todos_entry_that_is_not_a_wait_is_refused_and_names_its_row() {
     let (rt, board) = runtime();
     let mut sink = RecordingToolSink::new();
     let r = rt.invoke(
         "t1",
         &call(
             r#"{"todos": [{"content": "a step", "status": "pending",
-                            "wait_on": [{"content": "a step", "job": "j1"}]}]}"#,
+                            "wait_on": "j1"}]}"#,
         ),
         &mut sink,
     );
     assert!(
         matches!(r.outcome, ToolOutcome::Failed { .. }),
-        "an entry's `wait_on` is refused rather than ignored: {:?}",
+        "a `wait_on` no wait can be read from is refused rather than ignored: {:?}",
         r.outcome
     );
     let said = format!("{} {:?}", r.payload, r.outcome);
     assert!(
-        said.contains("wait_on") && said.contains("TOP-LEVEL"),
-        "the refusal names `wait_on` and where it belongs: {said}"
-    );
-    assert!(
-        said.contains("\"wait_on\": [{\"content\": \"<the row>\", \"job\": \"<handle>\"}]"),
-        "and shows the shape it was meant to send: {said}"
+        said.contains("a step") && said.contains("neither an object nor a list"),
+        "the refusal names the row and the shape: {said}"
     );
     assert!(
         board.snapshot().is_empty(),

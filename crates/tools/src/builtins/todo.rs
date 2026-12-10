@@ -3527,12 +3527,11 @@ impl Tool for TodoWriteTool {
              A row that repeats an OPEN row already on the board is refused and names it: restate \
              it with `update`, or attach its wait with `wait_on`.\n\n\
              A row may WAIT — on another row, a child, a job, a monitor, another board's row \
-             (`todo`) or the operator's answer (`needs`); `wait_on` attaches a wait to a row \
-             already on the board. An operator \
+             (`todo`) or the operator's answer (`needs`), each written INSIDE its own row as a \
+             `wait_on`. A top-level `wait_on` is for a row already on the board. An operator \
              wait is a card on their screen: they pick an option, answer, or \
              abstain — and an abstention is an answer, so proceed and state the assumption you \
-             proceed on. `wait_on`'s `ask` asks ANOTHER SESSION the same way, in a room. A `todo` \
-             wait names another board's row and says when it is finished.",
+             proceed on. `wait_on`'s `ask` asks ANOTHER SESSION the same way, in a room.",
             json!({
                 "type": "object",
                 "properties": {
@@ -3577,7 +3576,8 @@ impl Tool for TodoWriteTool {
                         "type": "array",
                         "description": "Your plan, in the order to do them: a matching \
                                         text moves that row (and its edges), a new text \
-                                        adds one, and a row you leave out stays. With \
+                                        adds one, and a row you leave out stays. An entry \
+                                        may carry its own `wait_on`. With \
                                         `target`, an upsert of your rows on that \
                                         child's board, never a replace.",
                         "items": {
@@ -3595,6 +3595,24 @@ impl Tool for TodoWriteTool {
                                 "status": {
                                     "type": "string",
                                     "enum": ["pending", "in_progress", "completed"]
+                                },
+                                "wait_on": {
+                                    "type": "array",
+                                    "description": "What THIS row waits for, written on it — \
+                                                    the same waits the top-level `wait_on` takes \
+                                                    (`job`, `child`, `operator`, `ask`, \
+                                                    `external`, `pid`, `detach: true`), and the \
+                                                    preferred form: the wait travels with the row \
+                                                    it is for.",
+                                    "items": {"type": "object", "properties": {
+                                        "job": {"type": "string"},
+                                        "child": {"type": "string"},
+                                        "external": {"type": "string"},
+                                        "pid": {"type": "integer"},
+                                        "operator": {"type": "object"},
+                                        "ask": {"type": "object"},
+                                        "detach": {"type": "boolean"}
+                                    }}
                                 },
                                 "needs": {
                                     "type": "array",
@@ -3795,13 +3813,26 @@ impl TodoWriteTool {
         // A MISSING `todos` IS NOT A MISSING ARGUMENT ANY MORE. `update` and `operator` name a
         // row on their own, which is the whole point of `update`; what is refused is a call that
         // names no row by ANY of the three - see the block below the target path.
-        let mut rows = match args.get("todos").and_then(|v| v.as_array()) {
+        let parsed = match args.get("todos").and_then(|v| v.as_array()) {
             Some(list) => match parse_rows(list) {
-                Ok(rows) => rows,
-                Err(inv) => return inv,
+                Ok(p) => p,
+                Err(bad) => return Invocation::failed(bad.reason, bad.why),
             },
-            None => Vec::new(),
+            None => ParsedRows::default(),
         };
+        let ParsedRows { rows, inner } = parsed;
+        let mut rows = rows;
+        // An inner `wait_on` is an edge on THIS board's row, so `target` refuses it by the same
+        // rule the top-level argument is refused by: one call, one board.
+        if !inner.is_empty() && args.get("target").is_some() {
+            return Invocation::failed(
+                "`target` and an entry's `wait_on` do not mix".to_string(),
+                "**nothing was written.** `wait_on` puts an edge on a row of YOUR board, and \
+                 `target` writes your rows onto a CHILD's board — one call, one board. Send them \
+                 separately."
+                    .to_string(),
+            );
+        }
         // The target path runs before anything of this session's own moves and never reaches
         // `board` at all: everything below is this board's two-author contract, and none of it may
         // leak across sessions.
@@ -3911,10 +3942,36 @@ impl TodoWriteTool {
         };
         // The waits are resolved - handles, children, other boards, room asks - before anything is
         // written, so a call that carries both halves is refused whole when either half cannot be.
-        let attached = match args.get("wait_on").map(|v| self.parse_waits(v, jobs)) {
-            Some(Ok(waits)) => Some(waits),
-            Some(Err(inv)) => return inv,
-            None => None,
+        // The list is the top-level one PLUS every `wait_on` written inside its own entry, so both
+        // spellings ride the same checks and the same one write.
+        let top: Vec<Value> = match args.get("wait_on") {
+            None => Vec::new(),
+            Some(v) => match v.as_array() {
+                Some(list) => list.to_vec(),
+                // A top-level `wait_on` that is not a list is that argument's own refusal, whatever
+                // the entries carry.
+                None => match self.parse_waits(v, jobs) {
+                    Ok(_) => unreachable!("a value that is not a list is refused above"),
+                    Err(inv) => return inv,
+                },
+            },
+        };
+        // What each entry says for, so a refusal names its own row when the entry came from inside one.
+        let mut list = top;
+        let mut said: Vec<Option<String>> = vec![None; list.len()];
+        for w in &inner {
+            said.push(Some(w.row.clone()));
+            list.push(w.entry.clone());
+        }
+        // An empty top-level list is still a call that carried the argument, and its refusal
+        // ("`wait_on` is empty") is that argument's, so the test is the argument and not the list.
+        let attached = if args.get("wait_on").is_none() && inner.is_empty() {
+            None
+        } else {
+            match self.parse_waits_list(&list, &said, jobs) {
+                Ok(w) => Some(w),
+                Err(inv) => return inv,
+            }
         };
         // A call that names no row by any field is refused: an empty `todos` once meant clear
         // the board, and with no delete it means nothing, so it must not read as something done.
@@ -4208,6 +4265,24 @@ impl TodoWriteTool {
         }
     }
 
+    /// The sentence `wait_on`'s refusals shape a wait with - shared by the argument's own two
+    /// refusals and by every entry's, which is why it is one sentence and not two spellings.
+    fn wait_shape() -> String {
+        "`wait_on` is a list of {\"content\": \"<the row, quoted exactly>\", \"job\": \"<a \
+             handle or name `job_list` prints, or a task of your own by its id, `b…` or \
+             `k…`>\"}, or \"row\": \"<another row of this board, by its exact \
+             content>\" in place of `job`, or \"child\": \"<a session id `task` handed back, or \
+             its slug>\" in place of `job`, or \"operator\": {\"question\": \"…\", \
+             \"options\": [\"…\", \"…\"]} \
+             to wait on the operator's answer, or \"ask\": {\"session\": \"<another \
+             session>\", \"room\": \"<a room, optional>\", \"question\": \"…\"} to wait on \
+             another session's answer, \"external\": \"<what the row waits on, in your own \
+             words>\" for something outside this machine that nothing here can watch, or \
+             \"pid\": <a process id on this host> to wait on it exiting, or \"detach\": true \
+             to take the row's waits off."
+            .to_string()
+    }
+
     /// The `wait_on` argument, parsed and checked against the world but NOT applied: the edges, the
     /// asks the room has not been given yet, and the two lists of things to say about them (the
     /// `external`s that were steered, and what the room said about the `ask`s it took). Parsing apart
@@ -4224,27 +4299,34 @@ impl TodoWriteTool {
                 format!("**nothing was written.** {why}"),
             ))
         };
-        let shape = || {
-            "`wait_on` is a list of {\"content\": \"<the row, quoted exactly>\", \"job\": \"<a \
-             handle or name `job_list` prints, or a task of your own by its id, `b…` or \
-             `k…`>\"}, or \"row\": \"<another row of this board, by its exact \
-             content>\" in place of `job`, or \"child\": \"<a session id `task` handed back, or \
-             its slug>\" in place of `job`, or \"operator\": {\"question\": \"…\", \
-             \"options\": [\"…\", \"…\"]} \
-             to wait on the operator's answer, or \"ask\": {\"session\": \"<another \
-             session>\", \"room\": \"<a room, optional>\", \"question\": \"…\"} to wait on \
-             another session's answer, \"external\": \"<what the row waits on, in your own \
-             words>\" for something outside this machine that nothing here can watch, or \
-             \"pid\": <a process id on this host> to wait on it exiting, or \"detach\": true \
-             to take the row's waits off."
-                .to_string()
-        };
         let Some(list) = v.as_array() else {
-            return refused("`wait_on` needs to be a list".into(), shape());
+            return refused("`wait_on` needs to be a list".into(), Self::wait_shape());
         };
         if list.is_empty() {
-            return refused("`wait_on` is empty".into(), shape());
+            return refused("`wait_on` is empty".into(), Self::wait_shape());
         }
+        let none: Vec<Option<String>> = vec![None; list.len()];
+        self.parse_waits_list(list, &none, jobs)
+    }
+
+    /// The entries [`TodoWriteTool::parse_waits`] read, from either spelling of the argument: the
+    /// top-level list, and every `wait_on` written inside its own `todos` entry (normalized to the
+    /// same shape, carrying that row's `content`). `said` names, per entry, the row it came from -
+    /// which is what lets a refusal name that row instead of a number with nothing to it.
+    #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+    fn parse_waits_list(
+        &self,
+        list: &[Value],
+        said: &[Option<String>],
+        jobs: Option<&dyn JobTable>,
+    ) -> Result<Waits, Invocation> {
+        let refused = |what: String, why: String| {
+            Err(Invocation::failed(
+                what,
+                format!("**nothing was written.** {why}"),
+            ))
+        };
+        let shape = Self::wait_shape;
         let mut plan: Vec<(String, Wait)> = Vec::with_capacity(list.len());
         // The asks this call makes: collected here and POSTED after the board write, because the
         // room is the call's one side effect and the row has to be durable first.
@@ -4256,7 +4338,13 @@ impl TodoWriteTool {
         let mut ended: Vec<String> = Vec::new();
         let mut roster: Option<Vec<(String, String)>> = None;
         for (i, entry) in list.iter().enumerate() {
-            let n = i + 1;
+            // What this entry is called in a refusal: `3` from the top-level `wait_on`, and
+            // `3 of row "…"` when it came from inside a `todos` entry - the row a caller can find,
+            // rather than a position in a list it never sent.
+            let n = match said.get(i).and_then(|r| r.as_deref()) {
+                Some(row) => format!("{} of row \"{row}\"", i + 1),
+                None => (i + 1).to_string(),
+            };
             let Some(obj) = entry.as_object() else {
                 return refused(format!("wait_on entry {n} is not an object"), shape());
             };
@@ -5236,95 +5324,237 @@ fn near_dup_score(old: &str, new: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Parse and validate a `todos` list - the shared gate both boards' writes pass. Each row comes
-/// back as `(content, status, needs)`, because a plan's order is part of the plan. An unknown
-/// field inside an entry is refused by name: ignoring it turns a wrong write into a silent one.
-#[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
-fn parse_rows(list: &[Value]) -> Result<Vec<(String, TodoStatus, Vec<TodoNeed>)>, Invocation> {
-    let mut rows = Vec::with_capacity(list.len());
-    for (i, t) in list.iter().enumerate() {
-        if let Some(obj) = t.as_object() {
-            for key in obj.keys() {
-                if !matches!(key.as_str(), "content" | "status" | "needs") {
-                    return Err(Invocation::failed(
-                        format!("entry {} has an unknown field `{key}`", i + 1),
-                        if key == "operator" || key == "update" {
-                            "**`operator` and `update` are TOP-LEVEL arguments, not fields of a \
-                             `todos` entry**: send one BESIDE `todos`, as {\"todos\": […], \
-                             \"update\": [{\"content\": \"<one of YOUR rows, quoted exactly>\", \
-                             \"status\": \"completed\"}]}. Left inside an entry it is ignored, \
-                             and being ignored is what makes it look like the row changed when \
-                             it did not."
-                        } else if key == "wait_on" || key == "target" {
-                            // Naming these by name: the generic sentence omits them, and a model
-                            // that reads it believes they are gone rather than misplaced.
-                            "**`wait_on` and `target` are TOP-LEVEL arguments, not fields of a \
-                             `todos` entry**: send them BESIDE `todos`, as {\"todos\": […], \
-                             \"wait_on\": [{\"content\": \"<the row>\", \"job\": \"<handle>\"}]}. \
-                             Left inside an entry the wait is ignored, and a row that waits for \
-                             nothing is released at once."
-                        } else if key == "by" {
-                            "**`by` is not yours to send**: the author of a row is decided by the \
-                             daemon from the session making the call — yours on your own board, \
-                             `Parent <your session id>` on a child's. Send only `content` and \
-                             `status`."
-                        } else {
-                            "a `todos` entry has `content`, `status` and an optional `needs` — an \
-                             unknown field is refused rather than ignored."
-                        },
-                    ));
-                }
-            }
+/// A `todos` list as [`parse_rows`] reads it: the rows, and every `wait_on` written INSIDE one of
+/// them, normalized to the shape the top-level list takes so both ride one set of rules and one
+/// write.
+#[derive(Default)]
+struct ParsedRows {
+    rows: Vec<(String, TodoStatus, Vec<TodoNeed>)>,
+    inner: Vec<InnerWait>,
+}
+
+/// One `wait_on` written inside its own `todos` entry - the form R498 prefers, because a wait sent
+/// as a separate top-level argument is taken away from the row it is for.
+struct InnerWait {
+    /// The row that carries it, so a refusal can name it.
+    row: String,
+    /// The entry, with the row's `content` put in: `parse_waits` reads waits by `content`, and an
+    /// inner one says its row by being inside it.
+    entry: Value,
+}
+
+/// One `todos` entry as [`parse_entry`] reads it, with its own `wait_on` already normalized.
+struct Entry {
+    content: String,
+    status: TodoStatus,
+    needs: Vec<TodoNeed>,
+    waits: Vec<InnerWait>,
+}
+
+/// The refusal of ONE entry: what it names, and the sentence that says how to write it. Held apart
+/// from [`Invocation`] so the entry's own parser can answer it without building a reply.
+struct Bad {
+    reason: String,
+    why: String,
+}
+
+impl Bad {
+    fn of(reason: String, why: &str) -> Self {
+        Bad {
+            reason,
+            why: why.to_string(),
         }
-        let Some(content) = t.get("content").and_then(|v| v.as_str()) else {
-            return Err(Invocation::failed(
-                format!("entry {} has no content", i + 1),
-                "every entry needs `content` (what the step is) and `status`.",
-            ));
-        };
-        if content.trim().is_empty() {
-            return Err(Invocation::failed(
-                format!("entry {} is empty", i + 1),
-                "an empty entry says nothing; drop it or write the step.",
-            ));
-        }
-        let needs = match t.get("needs") {
-            None => Vec::new(),
-            Some(v) => {
-                let Some(list) = v.as_array() else {
-                    return Err(Invocation::failed(
-                        format!("entry {} has a `needs` that is not a list", i + 1),
-                        "`needs` is a list of the exact `content` of other rows on this list — the \
-                         rows this one waits for. Leave it out for a row that waits for nothing.",
-                    ));
-                };
-                let mut edges = Vec::with_capacity(list.len());
-                for (j, need) in list.iter().enumerate() {
-                    edges.push(parse_need(need, i, j)?);
-                }
-                edges
-            }
-        };
-        let status = match t.get("status").and_then(|v| v.as_str()) {
-            Some("pending") => TodoStatus::Pending,
-            Some("in_progress") => TodoStatus::InProgress,
-            Some("completed") => TodoStatus::Completed,
-            Some(other) => {
-                return Err(Invocation::failed(
-                    format!("entry {} has status `{other}`", i + 1),
-                    "`status` is one of: pending, in_progress, completed.",
-                ));
-            }
-            None => {
-                return Err(Invocation::failed(
-                    format!("entry {} has no status", i + 1),
-                    "every entry needs `content` and `status`.",
-                ));
-            }
-        };
-        rows.push((content.to_string(), status, needs));
     }
-    Ok(rows)
+}
+
+/// A refusal read off the [`Invocation`] a nested parser built: the reason and the sentence, which
+/// is all the caller can carry forward from it.
+fn as_bad(inv: Invocation) -> Bad {
+    let why = inv.payload;
+    match inv.outcome {
+        letibot_transcript::ToolOutcome::Failed { reason } => Bad { reason, why },
+        // The nested parsers only ever answer a refusal; the shape is matched rather than assumed,
+        // so a future `Ok` here cannot silently drop a row.
+        other => Bad {
+            reason: "an entry was refused".to_string(),
+            why: format!("{why} ({other:?})"),
+        },
+    }
+}
+
+/// Parse and validate a `todos` list - the shared gate both boards' writes pass. Each row comes
+/// back as `(content, status, needs)`, because a plan's order is part of the plan.
+fn parse_rows(list: &[Value]) -> Result<ParsedRows, Bad> {
+    let mut rows = Vec::with_capacity(list.len());
+    let mut inner = Vec::new();
+    for (i, t) in list.iter().enumerate() {
+        let e = parse_entry(t, i)?;
+        rows.push((e.content, e.status, e.needs));
+        inner.extend(e.waits);
+    }
+    Ok(ParsedRows { rows, inner })
+}
+
+/// One entry of a `todos` list, read whole: an unknown field is refused by name rather than
+/// ignored, because ignoring it turns a wrong write into a silent one, and a `wait_on` written
+/// inside the entry is normalized here so a wait that cannot be read takes its row with it.
+fn parse_entry(t: &Value, i: usize) -> Result<Entry, Bad> {
+    let bad = Bad::of;
+    if let Some(obj) = t.as_object() {
+        for key in obj.keys() {
+            if !matches!(key.as_str(), "content" | "status" | "needs" | "wait_on") {
+                return Err(if key == "operator" || key == "update" {
+                    bad(
+                        format!("entry {} has an unknown field `{key}`", i + 1),
+                        "**`operator` and `update` are TOP-LEVEL arguments, not fields of a \
+                         `todos` entry**: send one BESIDE `todos`, as {\"todos\": […], \
+                         \"update\": [{\"content\": \"<one of YOUR rows, quoted exactly>\", \
+                         \"status\": \"completed\"}]}. Left inside an entry it is ignored, \
+                         and being ignored is what makes it look like the row changed when \
+                         it did not.",
+                    )
+                } else if key == "target" {
+                    // Naming it by name: the generic sentence omits it, and a model that
+                    // reads it believes it is gone rather than misplaced.
+                    bad(
+                        format!("entry {} has an unknown field `{key}`", i + 1),
+                        "**`target` is a TOP-LEVEL argument, not a field of a `todos` \
+                         entry**: send it BESIDE `todos`, as {\"target\": \"<the child's \
+                         id>\", \"todos\": […]}. It writes your rows onto a CHILD's board, \
+                         and one row is written on one board.",
+                    )
+                } else if key == "by" {
+                    bad(
+                        format!("entry {} has an unknown field `{key}`", i + 1),
+                        "**`by` is not yours to send**: the author of a row is decided by the \
+                         daemon from the session making the call — yours on your own board, \
+                         `Parent <your session id>` on a child's. Send only `content` and \
+                         `status`.",
+                    )
+                } else {
+                    bad(
+                        format!("entry {} has an unknown field `{key}`", i + 1),
+                        "a `todos` entry has `content`, `status` and an optional `needs` — an \
+                         unknown field is refused rather than ignored.",
+                    )
+                });
+            }
+        }
+    }
+    let Some(content) = t.get("content").and_then(|v| v.as_str()) else {
+        return Err(bad(
+            format!("entry {} has no content", i + 1),
+            "every entry needs `content` (what the step is) and `status`.",
+        ));
+    };
+    if content.trim().is_empty() {
+        return Err(bad(
+            format!("entry {} is empty", i + 1),
+            "an empty entry says nothing; drop it or write the step.",
+        ));
+    }
+    let needs = match t.get("needs") {
+        None => Vec::new(),
+        Some(v) => {
+            let Some(list) = v.as_array() else {
+                return Err(bad(
+                    format!("entry {} has a `needs` that is not a list", i + 1),
+                    "`needs` is a list of the exact `content` of other rows on this list — the \
+                     rows this one waits for. Leave it out for a row that waits for nothing.",
+                ));
+            };
+            let mut edges = Vec::with_capacity(list.len());
+            for (j, need) in list.iter().enumerate() {
+                edges.push(parse_need(need, i, j).map_err(as_bad)?);
+            }
+            edges
+        }
+    };
+    let status = match t.get("status").and_then(|v| v.as_str()) {
+        Some("pending") => TodoStatus::Pending,
+        Some("in_progress") => TodoStatus::InProgress,
+        Some("completed") => TodoStatus::Completed,
+        Some(other) => {
+            return Err(bad(
+                format!("entry {} has status `{other}`", i + 1),
+                "`status` is one of: pending, in_progress, completed.",
+            ));
+        }
+        None => {
+            return Err(bad(
+                format!("entry {} has no status", i + 1),
+                "every entry needs `content` and `status`.",
+            ));
+        }
+    };
+    // A `wait_on` INSIDE the entry is the form this tool prefers (R498): the wait belongs to
+    // its own row, and a separate top-level argument takes it away from it. Normalized to the
+    // shape the top-level list takes, so it rides the same checks and the same one write.
+    let mut waits = Vec::new();
+    if let Some(given) = t.get("wait_on") {
+        waits = normalize_inner_wait(i + 1, content, given)?;
+    }
+    Ok(Entry {
+        content: content.to_string(),
+        status,
+        needs,
+        waits,
+    })
+}
+
+/// A `wait_on` written inside a `todos` entry, as the entries [`TodoWriteTool::parse_waits`] read:
+/// one object or one list of them, each carrying its own row's `content` whether it said so or
+/// not. A `content` that says a DIFFERENT row is refused, naming the row: the two spellings of the
+/// same fact have to agree, and the entry is the row the wait lands on. `at` is the entry's place
+/// in the list, one-based, so a refusal names the entry twice over - by position and by row.
+fn normalize_inner_wait(at: usize, row: &str, given: &Value) -> Result<Vec<InnerWait>, Bad> {
+    let refused = |what: String| {
+        Err(Bad::of(
+            what,
+            &format!(
+                "**nothing was written.** an entry's `wait_on` is the wait its OWN row carries, \
+                 and its `content` is that row: {{\"content\": \"{row}\", \"status\": \"…\", \
+                 \"wait_on\": {{\"job\": \"<handle>\"}}}}. One door per wait — two waits are two \
+                 entries, each with its own `wait_on`."
+            ),
+        ))
+    };
+    let entry = format!("entry {at} \"{row}\"");
+    let given: Vec<&Value> = match given {
+        Value::Array(list) if !list.is_empty() => list.iter().collect(),
+        Value::Object(_) => vec![given],
+        other => {
+            return refused(format!(
+                "{entry} has a `wait_on` that is neither an object nor a list of them, but {other}"
+            ));
+        }
+    };
+    let mut out = Vec::with_capacity(given.len());
+    for (i, e) in given.iter().enumerate() {
+        let sub = match given.len() {
+            1 => String::new(),
+            n => format!(" entry {} of {n}", i + 1),
+        };
+        let Some(obj) = e.as_object() else {
+            return refused(format!(
+                "{entry} has a `wait_on{sub}` that is not an object"
+            ));
+        };
+        if let Some(want) = obj.get("content").and_then(|c| c.as_str())
+            && want.trim() != row.trim()
+        {
+            return refused(format!(
+                "{entry} has a `wait_on{sub}` for \"{want}\", which is not its own row"
+            ));
+        }
+        let mut entry = obj.clone();
+        entry.insert("content".to_string(), Value::String(row.to_string()));
+        out.push(InnerWait {
+            row: row.to_string(),
+            entry: Value::Object(entry),
+        });
+    }
+    Ok(out)
 }
 
 /// Parse a `{content, status}` list - `update` and `operator`, one function. They differ only in

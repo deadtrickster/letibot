@@ -247,6 +247,7 @@ mod cap;
 mod children;
 mod external;
 mod free_heads;
+mod inner_wait;
 mod job_ends;
 mod nag;
 mod near_dup;
