@@ -245,7 +245,16 @@ impl Tool for Monitor {
         } else if let Some(p) = args.get("path").and_then(|v| v.as_str()) {
             // Checked lexically rather than by stat: a path monitor exists for a path that
             // does not exist yet, so stat-based containment would refuse exactly that case.
-            let Some(root) = host.workspace() else {
+            // R489: a relative path resolves against the session's WORKING DIRECTORY, not
+            // the backend's root. An unconfined session's root is `/` - what it may reach -
+            // and its workspace is the cwd, where it works; joined onto the root a watch is
+            // over `/rel/file`, which nothing ever writes, so it never fires (mac1 #4421).
+            let root = ctx
+                .backend
+                .workspace_path()
+                .map(std::path::PathBuf::from)
+                .or_else(|| host.workspace().map(std::path::PathBuf::from));
+            let Some(root) = root else {
                 return Invocation::not_run(
                     "this session's process host does not know where its workspace is",
                     "nothing was declared, because a relative path cannot be resolved \
@@ -1012,6 +1021,9 @@ mod tests {
         /// The machine this host's `probe` answers from (R452). `None` is a machine that
         /// cannot be reached - what the R447 refusal tests hand it.
         machine: Option<std::sync::Arc<crate::testing::PlacedMachine>>,
+        /// What the process host itself calls its workspace (R489). A whole-host session's
+        /// is `/`, which is NOT where the session works - the cwd is, via `workspace_path`.
+        workspace: Option<std::path::PathBuf>,
         /// The owner scope a declared watch gets (R452): a directory that exists, so the
         /// poller's owner check does not end the watch before the test reads it back.
         scope: ScopeId,
@@ -1122,6 +1134,9 @@ mod tests {
         fn monitors(&self) -> Option<&std::sync::Arc<Monitors>> {
             Some(&self.monitors)
         }
+        fn workspace(&self) -> Option<&std::path::Path> {
+            self.workspace.as_deref()
+        }
     }
 
     struct PlacedVmBackend {
@@ -1184,6 +1199,7 @@ mod tests {
         let processes = std::sync::Arc::new(PlacedProcesses {
             monitors: std::sync::Arc::new(Monitors::new()),
             machine: None,
+            workspace: None,
             scope: ScopeId {
                 kind: ScopeKind::Session,
                 name: "s".into(),
@@ -1250,6 +1266,7 @@ mod tests {
         let processes = std::sync::Arc::new(PlacedProcesses {
             monitors: std::sync::Arc::new(Monitors::new()),
             machine: Some(machine.clone()),
+            workspace: None,
             scope: ScopeId {
                 kind: ScopeKind::Session,
                 name: "s".into(),
@@ -1319,6 +1336,7 @@ mod tests {
         let processes = std::sync::Arc::new(PlacedProcesses {
             monitors: std::sync::Arc::new(Monitors::new()),
             machine: Some(machine.clone()),
+            workspace: None,
             scope: ScopeId {
                 kind: ScopeKind::Session,
                 name: "s".into(),
@@ -1404,6 +1422,7 @@ mod tests {
             std::sync::Arc::new(PlacedProcesses {
                 monitors: std::sync::Arc::new(Monitors::new()),
                 machine,
+                workspace: None,
                 scope: ScopeId {
                     kind: ScopeKind::Session,
                     name: "s".into(),
@@ -1482,6 +1501,7 @@ mod tests {
             monitors: monitors.clone(),
             // Nothing is placed for the `command` arm: the line runs on this box's fast path.
             machine: None,
+            workspace: None,
             scope: ScopeId {
                 kind: ScopeKind::Session,
                 name: "s".into(),
@@ -1601,5 +1621,144 @@ mod tests {
             }
             assert!(monitors.get(name).is_none(), "`{name}` was declared anyway");
         }
+    }
+
+    /// R489: the unconfined (whole-host) shape - a backend rooted at `/`, the whole host,
+    /// and a cwd that is the session's workspace. The two differ, and that is the point:
+    /// the root answers what a session may REACH, the cwd where it WORKS.
+    struct WholeHostBackend {
+        processes: std::sync::Arc<PlacedProcesses>,
+        cwd: std::path::PathBuf,
+    }
+
+    impl crate::backend::ExecBackend for WholeHostBackend {
+        fn run(
+            &self,
+            _cmd: &crate::backend::Command,
+        ) -> Result<crate::backend::Output, crate::backend::BackendError> {
+            Err(crate::backend::BackendError::Unsupported(
+                "a fixture runs nothing",
+            ))
+        }
+        fn read(&self, path: &str) -> Result<Vec<u8>, crate::backend::BackendError> {
+            Err(crate::backend::BackendError::NotFound(path.to_string()))
+        }
+        fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), crate::backend::BackendError> {
+            Err(crate::backend::BackendError::Unsupported(
+                "a fixture writes nothing",
+            ))
+        }
+        fn list(
+            &self,
+            _path: &str,
+        ) -> Result<Vec<crate::backend::DirEntry>, crate::backend::BackendError> {
+            Ok(Vec::new())
+        }
+        fn stat(&self, _path: &str) -> Option<crate::backend::DirEntry> {
+            None
+        }
+        fn describe(&self) -> String {
+            "this box, unconfined".into()
+        }
+        fn root_path(&self) -> Option<String> {
+            Some("/".into())
+        }
+        fn workspace_path(&self) -> Option<String> {
+            Some(self.cwd.to_string_lossy().into_owned())
+        }
+        fn processes_arc(&self) -> Option<std::sync::Arc<dyn ProcessHost>> {
+            Some(self.processes.clone())
+        }
+        fn processes(&self) -> Option<&dyn ProcessHost> {
+            Some(self.processes.as_ref())
+        }
+    }
+
+    /// R489 (mac1 #4421): on an unconfined session the backend is rooted at `/` and the
+    /// session works in its cwd. A relative `path` watch must resolve against the cwd:
+    /// joined onto the root it watches `/rel/file`, which nothing ever writes, so the
+    /// watch never fires. Red without the fix: the declared watch is over the host's
+    /// root and the write to the session's cwd fires nothing.
+    #[test]
+    fn a_relative_path_watch_resolves_against_the_cwd_not_the_hosts_root() {
+        let dir = std::env::temp_dir().join(format!("r489-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cwd = dir.join("session");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let monitors = std::sync::Arc::new(Monitors::new());
+        let processes = std::sync::Arc::new(PlacedProcesses {
+            monitors: monitors.clone(),
+            machine: None,
+            // A whole-host session's process host is rooted at `/`.
+            workspace: Some(std::path::PathBuf::from("/")),
+            scope: ScopeId {
+                kind: ScopeKind::Session,
+                name: "s".into(),
+                path: dir.clone(),
+            },
+        });
+        struct Admit;
+        impl crate::runtime::Gate for Admit {
+            fn admit(&mut self, _: &crate::runtime::GateCall<'_>) -> crate::runtime::GateDecision {
+                crate::runtime::GateDecision::Admit
+            }
+        }
+        let mut reg = crate::runtime::Registry::new();
+        reg.register(Box::new(Monitor)).unwrap();
+        let rt = crate::runtime::ToolRuntime::new(
+            reg,
+            Box::new(WholeHostBackend {
+                processes,
+                cwd: cwd.clone(),
+            }),
+        )
+        .with_gate(Box::new(Admit));
+        let r = rt.invoke(
+            "t",
+            &letibot_transcript::ToolCall {
+                id: "c".into(),
+                name: "monitor".into(),
+                arguments: serde_json::json!({"name": "iteration13-written", "path": "rel/file"})
+                    .to_string(),
+            },
+            &mut crate::NullToolSink,
+        );
+        assert!(
+            matches!(r.outcome, letibot_transcript::ToolOutcome::Ok),
+            "the watch was not declared: {}",
+            r.payload
+        );
+        let watched = monitors
+            .get("iteration13-written")
+            .expect("the watch is live")
+            .watch
+            .clone();
+        match watched {
+            Watch::Path(p) => assert_eq!(
+                p,
+                cwd.join("rel/file"),
+                "the watch must be over the session's cwd, not the host's root"
+            ),
+            other => panic!("{other:?} is not a path watch"),
+        }
+        // And it fires when the file is written THERE.
+        std::fs::create_dir_all(cwd.join("rel")).unwrap();
+        std::fs::write(cwd.join("rel/file"), b"iteration 13").unwrap();
+        let fired = monitors.tick();
+        assert_eq!(
+            fired.len(),
+            1,
+            "the write to the session's cwd must fire the watch"
+        );
+        match &fired[0].fired {
+            Fired::Fired { why, .. } => {
+                assert!(
+                    why.contains("rel/file"),
+                    "the firing must name the file: {why}"
+                )
+            }
+            other => panic!("{other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
