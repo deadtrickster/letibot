@@ -19,9 +19,6 @@ pub(crate) fn push_turn_pane<'a>(
     vis: Visibility,
     superseded: bool,
     lifted: Option<Show>,
-    // Is a run marker owed at the frame's foot this frame? The drawing of it is the frame's, in
-    // `window::body_window`: one door for the walk's marker and the pane's count alike.
-    foot: bool,
 ) -> Vec<(usize, String)> {
     // Every row of every call card this pane draws, and the call it belongs to - the record a click
     // is answered from (`App::call_rows`). A card is drawn here and nowhere else, so this is the one
@@ -107,23 +104,13 @@ pub(crate) fn push_turn_pane<'a>(
                 _ => !vis.hides_the_working() || show_calls,
             })
             .collect();
-        // Whether the pane will draw anything under the cards. The cards' air is the separator a
-        // block owes the block under it, and a card group that IS the pane's last block owes
-        // nothing: the blank cost the frame a line, and the row that replaced the card did not.
-        let after_cards = !text.is_empty() || (raw && !raw_call.is_empty()) || foot;
         if !live_calls.is_empty() {
-            // A card that is the pane's ONLY block gives up the blank the frame keeps between the
-            // history and the pane: it packs against the row above it as the row it will become
-            // packs, so the trade at the settle is exact - one line for one line, no separator on
-            // either side. With anything under it the blank stays: it is the separator that block
-            // is owed.
-            if !after_cards
-                && let Some(Seg::Borrowed(gap)) = segs.last()
-                && gap.len() == 1
-                && gap[0].is_empty()
-            {
-                segs.pop();
-            }
+            // The cards keep the frame's gap above them and one blank under them, whatever
+            // follows. The frame derives its ONE margin row (the blank above the status row) from
+            // the pane's last line being blank, so a card group that gave up its air landed IN the
+            // margin - a row no conversation is ever drawn in, and not the row the landed tool row
+            // takes. With the blank under them, the cards stand where the rows they become will.
+            //
             // Where these cards land in the body, so each row of one can be a click target (see
             // `App::call_rows`). The pane pushes whole `Seg`s and the window is taken off their
             // concatenation, so the only honest line number is the one counted here.
@@ -146,9 +133,7 @@ pub(crate) fn push_turn_pane<'a>(
                 }
                 owned.extend(lines);
             }
-            if after_cards {
-                owned.push(String::new());
-            }
+            owned.push(String::new());
             segs.push(Seg::Owned(owned));
         }
         // The pane now ends with the air a running decode owes - the line the run marker below may

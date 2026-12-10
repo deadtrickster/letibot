@@ -596,7 +596,6 @@ impl App {
                 vis,
                 superseded,
                 lifted,
-                self.foot_marker.is_some(),
             );
         }
 
