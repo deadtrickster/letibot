@@ -226,7 +226,10 @@ impl App {
     /// The daemon's list in a person's words: the whole of [`App::activity_line`]'s text and the
     /// one place a [`Waiting`] is spelled. A child is named by its slug, not its id, and a kind
     /// that repeats is counted - the order stays the daemon's (`Waiting::rank`).
-    fn waiting_words(&self) -> String {
+    ///
+    /// `pub(crate)` for the status row's own hit map (`ui::screen` records the drawn text as a
+    /// `Target::WaitingMonitor` door): the rectangle has to be the same string this drew.
+    pub(crate) fn waiting_words(&self) -> String {
         // A restore is the wait, and the row says so rather than `delivery`: nobody could tell a slow
         // restore from a stuck delivery. Named here until the bar carries it - a fill under
         // `MIN_FILLING` draws none, and a row that stood down for one would be blank.

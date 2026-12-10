@@ -77,6 +77,14 @@ impl App {
             // something to say: the warning that ends a fold clears `compacting`, and the frame
             // that recorded this hit may be older than that warning.
             Target::Written => self.summary_view_open(),
+            // The wait words are a door only while a monitor is still in the daemon's wait list -
+            // a fired or retired monitor's row is a different line, and the frame that recorded
+            // this hit may be older than the event that replaced it.
+            Target::WaitingMonitor => self
+                .activity
+                .waiting_on()
+                .iter()
+                .any(|w| matches!(w, letibot_sessionlog::activity::Waiting::Monitor(_))),
             // A link is drawn by whatever screen is up - the reply, a note, a pane - so the
             // record is the frame's own and nothing can have closed under it. A link the frame
             // no longer has is not in `link_targets`, which the click checks before it acts.
@@ -190,6 +198,11 @@ impl App {
             (Target::Written, _) => {
                 self.open_summary_view();
                 return ControlFlow::Break(None);
+            }
+            // The wait words open the monitors view - the same door the box-top count and
+            // `/monitors` take, which also asks for the table on the way in (mac1 #4423).
+            (Target::WaitingMonitor, _) => {
+                return ControlFlow::Break(self.toggle_surface(Surface::Monitors));
             }
             // A `file://` link opens in the editor pane at the line it names; anything else goes
             // to the platform's opener, the only process that can open a URL from here - this head
@@ -442,6 +455,8 @@ impl App {
             | Target::QueueStuck
             | Target::ModelWhen(_)
             | Target::FlashNotice
+            // The wait words are a button but not a scroll, as the `written` counter below is.
+            | Target::WaitingMonitor
             // A line of the window with no window up - `still_drawn` has already refused
             // this one, so it is here for the enum and not for a pointer that can reach it.
             | Target::PayloadLine => {}

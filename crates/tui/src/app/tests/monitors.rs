@@ -1,6 +1,7 @@
 //! The monitors pane: what this session is watching, counted on the composer's edge.
 
 use super::*;
+use letibot_sessionlog::activity::{Activity, Waiting};
 use letibot_sessionlog::protocol::MonitorEntry;
 
 fn attached() -> App {
@@ -171,4 +172,66 @@ fn a_childs_monitor_is_named_to_the_child_and_keeps_its_own_name() {
         pane.contains("declared by build · s-parent-sub-1 · turn 4"),
         "the row says whose watch it is, beside what it was declared by: {pane}"
     );
+}
+
+/// The daemon's activity says a monitor exists - declared, retired or fired - and no `Jobs`
+/// frame has come: the head asks for the table itself, the way a job event does. Before this a
+/// head that attached to a session with a live monitor drew `waiting on: monitor …` forever
+/// with an empty box-top and an empty pane (mac1 #4423).
+#[test]
+fn a_monitor_in_the_wait_list_asks_for_the_table_and_the_box_top_counts_it() {
+    let mut a = attached();
+    // The attach's own asks are not this test's: drain them and let the (empty) table answer,
+    // so the only `ListJobs` left to take is the one the activity event owes.
+    a.take_actions();
+    a.apply(table(Vec::new()));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::ActivityChanged {
+            activity: Activity::of(vec![Waiting::Monitor("iteration13-written".into())]),
+        },
+    )));
+    assert!(
+        a.take_actions().contains(&Action::ListJobs),
+        "the wait list moved and the table was never asked for"
+    );
+    a.apply(table(vec![live("iteration13-written")]));
+    let screen = a.screen(100, 24);
+    let hits = a.box_top_hits.expect("the edge was drawn");
+    let row = &screen[hits.row];
+    assert!(row.contains("1 monitor watching"), "edge row: {row:?}");
+}
+
+/// The `waiting on: monitor …` words are a door: a click on them opens the monitors view, the
+/// same as the box-top count, and asks for the table on the way in.
+#[test]
+fn the_waiting_monitor_words_open_the_monitors_view() {
+    let mut a = attached();
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::ActivityChanged {
+            activity: Activity::of(vec![Waiting::Monitor("iteration13-written".into())]),
+        },
+    )));
+    let screen = a.screen(110, 30);
+    assert!(
+        screen
+            .iter()
+            .any(|l| l.contains("waiting on: monitor iteration13-written")),
+        "the row is drawn: {screen:#?}"
+    );
+    let hit = a
+        .hits
+        .iter()
+        .find(|h| h.target == Target::WaitingMonitor)
+        .expect("the drawn wait words are a target");
+    assert_eq!(
+        a.key(Key::Click {
+            x: (hit.rect.x + hit.rect.w / 2) as u16,
+            y: hit.rect.y as u16,
+        }),
+        Some(Action::ListJobs),
+        "the door asks for the table it draws"
+    );
+    assert!(a.is_open(Surface::Monitors));
 }

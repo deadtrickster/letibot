@@ -1368,6 +1368,11 @@ pub struct App {
     /// When the daemon published `activity`, Unix millis, or `None` when it came in a snapshot:
     /// the waiting line says how long it has held.
     pub(crate) activity_since_ms: Option<u64>,
+    /// A drawn status line and where the waiting words sit in it, from the last frame that computed
+    /// them: an unchanged frame records the `Target::WaitingMonitor` door from this without
+    /// recomputing `waiting_words` or rescanning the row, which is what keeps the per-frame path
+    /// (`frame_allocations`' subject) free of a second pass over the wait list.
+    pub(crate) waiting_hit: (String, Option<(usize, usize)>),
     /// A fold's long wait, in the compaction's own units. Its own field and not a second use of
     /// `turn.progress`: an overrun compaction summarises a scratch transcript, and forwarding that
     /// count as the session's drew the scratch context as the session's.
@@ -1912,6 +1917,7 @@ impl App {
             held: None,
             activity: letibot_sessionlog::activity::Activity::Quiet,
             activity_since_ms: None,
+            waiting_hit: (String::new(), None),
             auto_compact_off: None,
             nags_paused: None,
             asks_setting: None,

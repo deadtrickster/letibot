@@ -675,6 +675,29 @@ impl App {
                 stops: Vec::new(),
             });
         }
+        // The `waiting on: …` words as a door onto the monitors view (mac1 #4423), on that same
+        // row and for the same reason the shortcuts above are: the cells are read off the drawn
+        // row, so a row the frame cut has no target and a click on words nobody can see lands
+        // nowhere. Searched for as the whole drawn text, so it survives a locale - the word
+        // `monitor` is English, and the row is not always.
+        if let Some(row) = notice_at
+            .and_then(|at| at.checked_sub(drained))
+            .map(|at| body_rows + at)
+            .filter(|row| *row < out.len())
+            && let Some((x, cols)) = self.waiting_hit_span(&out[row])
+            && cols > 0
+        {
+            self.hits.push(Hit {
+                rect: Rect {
+                    x: x + gutter,
+                    y: row,
+                    w: cols,
+                    h: 1,
+                },
+                target: Target::WaitingMonitor,
+                stops: Vec::new(),
+            });
+        }
         // The corner's repository as a target: the header's workspace-path span on row 0. The gutter is added
         // because `out`'s rows have none yet and a click's `x` is in terminal cells. No target when the row
         // names a folder of repositories: the queue door would open empty.
@@ -854,6 +877,22 @@ fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usiz
         col += visible_width(text);
     }
     label
+}
+
+impl App {
+    /// Where the waiting words sit in a drawn status line, in the line's own columns. The answer is
+    /// cached against the line's text ([`App::waiting_hit`]): an unchanged frame takes the cached
+    /// span and allocates nothing, where recomputing `waiting_words` and rescanning the row every
+    /// frame is exactly what `frame_allocations` measures and refuses.
+    pub(crate) fn waiting_hit_span(&mut self, line: &str) -> Option<(usize, usize)> {
+        if self.waiting_hit.0 == line {
+            return self.waiting_hit.1;
+        }
+        let words = self.waiting_words();
+        let span = drawn_span(line, &words);
+        self.waiting_hit = (line.to_string(), span);
+        span
+    }
 }
 
 /// Where a drawn row carries `words`, in the row's own columns, or `None` when this frame did not draw them

@@ -8033,6 +8033,10 @@ On an unconfined session a path monitor never fires. `harness/open.rs` builds th
 
 **Left undone, on purpose.** `append_child_jobs`/`append_child_monitors`/`job_lines` are `impl Harness` methods and a unit test needs a real `Harness`, which a seat without bwrap or a delegated cgroup cannot open; the daemon-side seam that IS covered is `child_hosts()` — the RUNNING filter, the owner filter and the slot plumbing — which is where a wiring mistake would have lived.
 
+## R492
+
+The head's monitor list refreshed only from a `Jobs` answer, and no monitor event queued one: a monitor declared after attach (or a session the head attached to with one live) updated the wait line through `ActivityChanged` while the box-top label and the monitors pane kept drawing the table the head attached with - often empty - so mac1 #4423 saw `waiting on: monitor iteration13-written` and no monitor anywhere else. The `ActivityChanged` arm now asks for the table the way a job event does when the change says a monitor moved (`monitor_table_moved`: a name entering or leaving the wait list, or a delivery newly owed - a fired monitor's wake is one); the answer restates every monitor, so the list re-derives. And the wait words are now a door: `Target::WaitingMonitor` is recorded on the status row over the drawn `waiting_words()` text (the whole string, so it survives a locale - `ru.toml` translates the row), a click opens the monitors view through `toggle_surface` - the same door the box-top count and `/monitors` take, which also asks for the table - and the hover lights the span. Tests: `monitors::a_monitor_in_the_wait_list_asks_for_the_table_and_the_box_top_counts_it` and `monitors::the_waiting_monitor_words_open_the_monitors_view` (both red before: no `ListJobs` was queued, and the row carried no target).
+
 # Review records
 
 Kept verbatim and not repeated here: the 2026-11-16 review is in `docs/review/2026-11-16/` and filed as R320-R351. The five read-only reviews of 2026-10-12 (R89 to R93) are in `docs/reviews/2026-10-12-edge-cases.md`. The four stabilization reviews of 2026-10-11 (R61, R67 to R70) are in `docs/reviews/2026-10-11-stabilization.md`.

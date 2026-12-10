@@ -231,7 +231,8 @@ impl App {
             | Target::QueueStandings
             | Target::QueueStuck
             | Target::ModelWhen(_)
-            | Target::Written => Some(Hovered::one(
+            | Target::Written
+            | Target::WaitingMonitor => Some(Hovered::one(
                 row,
                 Some((hit.rect.x, hit.rect.x + hit.rect.w)),
             )),

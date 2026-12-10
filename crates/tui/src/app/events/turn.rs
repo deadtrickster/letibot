@@ -2,6 +2,7 @@
 //! was interrupted.
 
 use super::*;
+use letibot_sessionlog::activity::{Activity, Waiting};
 use letibot_sessionlog::event::{DeltaTarget, SessionEvent};
 use letibot_sessionlog::view::TurnState;
 use letibot_ui::text::without_control_lines;
@@ -42,6 +43,14 @@ impl App {
                 }
                 if activity != self.activity {
                     self.activity_since_ms = (ts > 0).then_some(ts);
+                }
+                // A monitor declared, retired or fired says so HERE first: the monitor table
+                // itself rides the `Jobs` answer, and a head that never asks keeps drawing the
+                // one it attached with - the row said `waiting on: monitor …` while the box-top
+                // said nothing (mac1 #4423). Ask the way a job event does; the answer restates
+                // every monitor, so the list re-derives from it.
+                if monitor_table_moved(&self.activity, &activity) {
+                    self.queued.push(Action::ListJobs);
                 }
                 self.activity = activity;
                 Disposition::Control
@@ -390,4 +399,28 @@ impl App {
             _ => unreachable!("on_turn_event was handed an event it does not handle"),
         }
     }
+}
+
+/// Whether this activity change says a monitor was declared, retired or fired: a monitor name
+/// entering or leaving the wait list, or a delivery newly owed - a fired monitor's wake is a
+/// delivery the model has not taken yet. A delivery owed with no name change is a job's
+/// settlement, and a job event already asks for the table; asking again costs one answer that
+/// restates the same monitors.
+fn monitor_names(a: &Activity) -> Vec<&str> {
+    a.waiting_on()
+        .iter()
+        .filter_map(|w| match w {
+            Waiting::Monitor(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn monitor_table_moved(old: &Activity, new: &Activity) -> bool {
+    let owed = |a: &Activity| {
+        a.waiting_on()
+            .iter()
+            .any(|w| matches!(w, Waiting::Delivery))
+    };
+    monitor_names(old) != monitor_names(new) || (owed(new) && !owed(old))
 }
