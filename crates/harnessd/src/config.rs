@@ -4530,6 +4530,116 @@ mod compaction_trigger_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The Mac's own `providers.toml` shape (mac1 #4496): `[provider.darwin-local]` and
+    /// `[provider.darwin-lab2x1]`, each carrying `protocol`, `url`, `model`, `window` and
+    /// `hosting = "self"`, and EACH FOLLOWED BY A `[prices."<model>"]` TABLE. This is the file a
+    /// report says yields `provider: None`, the local 150 per mille and no `X-Llama-Priority`, so
+    /// every door of the chain is checked here: the registry's answer, the absence of a fleet
+    /// entry, the name resolver, `/models`, the daemon's own start choice, and the tail a fold
+    /// would take.
+    #[test]
+    fn a_provider_entry_before_a_prices_table_is_still_a_self_hosted_door() {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-mac-shape-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let file = dir.join("providers.toml");
+        std::fs::write(
+            &file,
+            "[provider.darwin-local]\n\
+             protocol = \"chat-completions\"\n\
+             url = \"http://127.0.0.1:12345/v1/chat/completions\"\n\
+             model = \"darwin-180b-local\"\n\
+             window = 262144\n\
+             hosting = \"self\"\n\n\
+             [prices.\"darwin-180b-local\"]\ninput = 0.0\ncached = 0.0\noutput = 0.0\n\n\
+             [provider.darwin-lab2x1]\n\
+             protocol = \"chat-completions\"\n\
+             url = \"http://lab2x1:8083/v1/chat/completions\"\n\
+             model = \"darwin-180b\"\n\
+             window = 262144\n\
+             hosting = \"self\"\n\n\
+             [prices.\"darwin-180b\"]\ninput = 0.0\ncached = 0.0\noutput = 0.0\n",
+        )
+        .expect("providers.toml");
+        // The file parses, and both entries are usable doors: no fault, no refusal.
+        assert_eq!(
+            letibot_provider::registry::refused(Some(&file)),
+            None,
+            "the `[prices]` tables must not make a door unreadable"
+        );
+        assert_eq!(
+            letibot_provider::registry::all(Some(&file))
+                .iter()
+                .filter(|p| p.name.starts_with("darwin"))
+                .count(),
+            2,
+            "both entries are doors"
+        );
+        for (door, model) in [
+            ("darwin-local", "darwin-180b-local"),
+            ("darwin-lab2x1", "darwin-180b"),
+        ] {
+            assert!(
+                letibot_provider::registry::self_hosted(door, Some(&file)),
+                "`{door}` says `hosting = \"self\"` and must be read as one the operator runs"
+            );
+            // No `[model."…"]` block exists, so nothing may be read as a fleet entry.
+            assert!(
+                !letibot_provider::keys::local_models(Some(&file))
+                    .iter()
+                    .any(|m| m.name == door),
+                "`{door}` is a `[provider.§]` entry, not a `[model.§]` block"
+            );
+            // The resolver that `/models`, a spawn and a start all share.
+            let named = crate::slash::model_named(door, Some(&file));
+            assert!(
+                matches!(
+                    &named,
+                    crate::slash::Named::Door { name, .. } if *name == door
+                ),
+                "`{door}` must resolve as a door, and resolved as {named:?}"
+            );
+            // And what a door becomes at a session: a provider, not the local path.
+            let (choice, _) = crate::slash::models_choice(door, Some(model), None, Some(&file))
+                .expect("a door with `hosting = \"self\"` needs no key");
+            let crate::slash::ModelChoice::Metered(pc) = choice else {
+                panic!("`{door}` was seated as the local path: {choice:?}");
+            };
+            assert_eq!(pc.name, door);
+            assert_eq!(pc.model.as_deref(), Some(model));
+            let mut cfg = Config::for_this_box(&dir);
+            cfg.leticode = Default::default();
+            cfg.provider = Some(pc.clone());
+            cfg.providers_file = Some(file.clone());
+            cfg.context_window = Some(262_144);
+            assert!(cfg.own_server(), "`{door}` is hardware the operator runs");
+            assert_eq!(
+                cfg.tail_share_per_mille(),
+                letibot_turn::SELF_HOSTED_TAIL_PER_MILLE,
+                "`{door}`'s folds must not pay the in-process server's 150"
+            );
+            // The daemon's own start choice, through the same string every door takes.
+            let d = letibot_provider::keys::default_choice(Some(&file)).expect("a readable file");
+            assert!(d.is_none(), "this fixture writes no `[default]`");
+            let (start, _) = crate::slash::start_choice(&format!("{door}/{model}"), Some(&file))
+                .expect("the standing choice resolves");
+            let crate::slash::ModelChoice::Metered(started) = start else {
+                panic!("`{door}/{model}` at start was seated as the local path: {start:?}");
+            };
+            assert_eq!(
+                (started.name.as_str(), started.model.as_deref()),
+                (door, Some(model))
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Not knowing the window is not a reason to act. A metered provider has no
     /// `/props`, and inventing a number would compact conversations that had room.
     #[test]
