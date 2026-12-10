@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::exec::monitor::{
-    CommandCondition, CustomWatch, DEFAULT_TTL, Fired, MAX_TTL, MonitorError, PortState,
-    TimerCondition, Watch,
+    CommandCondition, CommandProbe, CustomWatch, DEFAULT_TTL, Fired, MAX_TTL, MonitorError,
+    PortState, TimerCondition, UNTIL_EVERY, UNTIL_EVERY_MIN, Watch,
 };
 use crate::exec::placed;
 use crate::exec::{JobId, ProcessHost, ScopeId, ScopeKind};
@@ -68,7 +68,8 @@ impl Tool for Monitor {
              or directory appearing, vanishing, or changing size or modification \
              time), `port` (a loopback TCP port becoming listenable, or with \
              `port_state: \"closed\"`, stopping), `timer_ms` (a timer), `command` (a \
-             command exiting — a health check, not a place to run work), `pid` (a \
+             command exiting — a health check, not a place to run work; with `until: true` \
+             it is re-run until it exits 0, every `every_s` seconds), `pid` (a \
              process, by pid — resolved to its start time now, so a reused pid is not \
              it) or `process` (every process of this user whose command line contains \
              the string, found ONCE now — this daemon, its ancestors and its protected \
@@ -97,7 +98,9 @@ impl Tool for Monitor {
                     "timer_ms": {"type": "integer", "description": "Watch a timer: fire after this many milliseconds. With repeat, it fires every interval."},
                     "pid": {"type": "integer", "description": "Watch one process leave, by pid. Resolved to (pid, start time) now; this daemon and its ancestors are refused. On a placed session the pid is that machine's, resolved and polled there."},
                     "process": {"type": "string", "description": "Watch every process of this user whose command line contains this string leave. Found once, now, never including this daemon or its ancestors; then watched by handle. Fires when all are gone. On a placed session the string matches that machine's processes, and the watch polls that machine."},
-                    "command": {"type": "string", "description": "Watch a command: fire when it exits (any exit code). A health check, not a place to run work. The line runs through a shell (`sh -c`), so loops, pipes and quotes work. It runs with THIS session's PATH and environment, so a bare `ssh` is the binary your `bash` would run. This call probes it for two seconds: a command that could not run at all, or that exits non-zero inside the window, fails HERE with its exit code and stderr tail instead of being accepted and dying between turns."},
+                    "command": {"type": "string", "description": "Watch a command: it runs ONCE, and the news is that it exited — whatever the code, and nothing polls it again. A health check, not a place to run work. The line runs through a shell (`sh -c`), so loops, pipes and quotes work, with THIS session's PATH and environment, so a bare `ssh` is the binary your `bash` would run. This call probes it for two seconds: a line that could not run at all fails HERE with its exit code and stderr tail. A line that has already exited by then is over, so its exit is not news — for a condition that is not true YET (`ssh host 'test -f X'`, a lock, a file a job will write) give `until: true` instead."},
+                    "until": {"type": "boolean", "description": "`command` only. `true` re-runs the line until it exits 0 — every `every_s` seconds, for as long as this monitor's ttl holds — and fires on that exit 0. A non-zero exit is then \"not yet\", not a failure; a 126/127 (the program is not there) ends the watch as broken, because no later attempt changes that. Without it the line runs once."},
+                    "every_s": {"type": "integer", "description": "How often an `until: true` command is re-run, in seconds: 20 by default, no less than 5, because every attempt is a process (and a remote check a connection). Says nothing without `until`."},
                     "github": {"type": "object", "description": "Watch a GitHub pull request or issue through the operator's `gh`: {\"url\": \"https://github.com/OWNER/REPO/pull/N\", \"until\": \"closed\"|\"merged\"|\"checks\"|\"review\"|\"comment\"|\"coderabbit\"} (or `repo` with `pr`/`issue` instead of `url`); `until` may be a list — ONE watch per pull request, one look, for all of them: a second watch on the same one is refused — optionally `every_s` (how often it looks, default 90, at least 30). A review, comment or CodeRabbit pass counts only after the watch is armed; a state already true (merged, checks done) fires at once. Lives a day by default, up to a week; with `repeat` it fires again for the next one (the next push's checks, the next review).", "properties": {"url": {"type": "string"}, "repo": {"type": "string"}, "pr": {"type": "integer"}, "issue": {"type": "integer"}, "until": {"anyOf": [{"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}, {"type": "array", "items": {"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}}]}, "every_s": {"type": "integer"}}},
                     "plugin": {"type": "string", "description": "Watch a condition a plugin layer answers: the name after `condition_` in its export (a layer exporting `condition_coderabbit` is armed with `\"plugin\": \"coderabbit\"`). `args` is handed to its hook, and the layer decides what to look at, how often, and what a firing is — see the `plugin_hooks` tool for the contract."},
                     "args": {"type": "object", "description": "plugin: the arguments the condition's hook is handed, in its own vocabulary, e.g. {\"pr\": \"o/r#24\"}."},
@@ -227,6 +230,12 @@ impl Tool for Monitor {
         let mut job_handle = None;
         // What a plugin condition said its own cap is, when the watch is one.
         let mut plugin_cap: Option<Duration> = None;
+        // R511: every problem the call has, refused together. One refusal per try made a model
+        // pay a turn to learn the ttl was over the cap after it had already fixed its command.
+        let mut problems: Vec<(String, String)> = Vec::new();
+        // Whether this call armed an `until: true` command watch, which is the only thing
+        // `until`/`every_s` mean anything to.
+        let mut until_arm = false;
         let watch = if let Some(id) = args.get("job").and_then(|v| v.as_str()) {
             let jid = JobId(id.to_string());
             // Resolved to a live handle here, so a monitor can never be declared
@@ -458,40 +467,110 @@ impl Tool for Monitor {
                     "give a command. Nothing was declared.",
                 );
             }
+            // R511: `until: true` re-runs the line until it exits 0 - the shape a condition that
+            // is not true YET needs (`ssh host 'test -f X'`), which the one-shot shape refuses
+            // because its exit has already happened. `every_s` is how often, and it means nothing
+            // without `until`.
+            let until = match args.get("until") {
+                None => false,
+                Some(v) => match v.as_bool() {
+                    Some(b) => b,
+                    None => {
+                        problems.push((
+                            format!("`until: {v}` is not true or false"),
+                            "`until` is a boolean: `true` re-runs the line until it exits 0, and \
+                             leaving it out runs the line once. Nothing was declared."
+                                .to_string(),
+                        ));
+                        false
+                    }
+                },
+            };
+            let mut every = UNTIL_EVERY;
+            if let Some(v) = args.get("every_s") {
+                match v.as_u64() {
+                    Some(s) if until && s < UNTIL_EVERY_MIN.as_secs() => problems.push((
+                        format!("`every_s: {s}` is faster than a command watch may re-run"),
+                        format!(
+                            "the shortest interval is {}s: every attempt is a process, and a \
+                             remote one is a connection. Nothing was declared.",
+                            UNTIL_EVERY_MIN.as_secs()
+                        ),
+                    )),
+                    Some(s) => every = Duration::from_secs(s.max(1)),
+                    None => problems.push((
+                        format!("`every_s: {v}` is not a number of seconds"),
+                        "give `every_s` as a whole number of seconds. Nothing was declared."
+                            .to_string(),
+                    )),
+                }
+            }
+            until_arm = until;
             // R458: the line runs through a shell, the way a `bash` call's line does, so a
             // loop, a pipe or a quote is a line and not an argv whose first word is a
             // program name - `while ssh …; do …; done` was split on whitespace and `while`
             // was exec'd, which is ENOENT. The gate already reads this arg as shell text
             // (`AdjudicatedGate::baseline_for`), so nothing changes at the gate.
-            let cond = CommandCondition::any_in(
-                vec!["sh".to_string(), "-c".to_string(), cmd.to_string()],
-                // The seat's `PATH` and the pairs every command of this session carries, not
-                // the daemon's own environment: a watch that says `ssh` must resolve the same
-                // binary a `bash` call of this session would, or it answers about a different
-                // machine.
-                host.command_env(),
-            );
-            // R458: the declaring call probes the child for two seconds. A command that is
-            // already dead - could not start, a shell's 126/127, a non-zero exit - fails
-            // HERE, with its exit code and the tail of its stderr, instead of being accepted
-            // and dying between turns as a broken watch nobody hears from. At a restart that
-            // failing declare is what makes the notice say "NOT re-armed" rather than
-            // "re-armed" for a monitor that never started.
+            let argv = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
+            // The seat's `PATH` and the pairs every command of this session carries, not
+            // the daemon's own environment: a watch that says `ssh` must resolve the same
+            // binary a `bash` call of this session would, or it answers about a different
+            // machine.
+            let cond = match until {
+                true => CommandCondition::until_zero_in(argv, host.command_env(), every),
+                false => CommandCondition::any_in(argv, host.command_env()),
+            };
+            // R458: the declaring call probes the child for two seconds. A line that is already
+            // dead - could not start, a shell's 126/127, or (one-shot) any non-zero exit - fails
+            // HERE, with its exit code and the tail of its stderr, instead of being accepted and
+            // dying between turns as a broken watch nobody hears from. At a restart that failing
+            // declare is what makes the notice say "NOT re-armed" rather than "re-armed" for a
+            // monitor that never started.
             const PROBE: Duration = Duration::from_secs(2);
-            if let Err(why) = cond.probe_start(PROBE) {
-                // The `why` leads the payload, because a restart's notice reads the
-                // payload's first line as the reason a monitor was NOT re-armed: the
-                // exit code has to reach that sentence, not stay on the outcome.
-                return Invocation::failed(
-                    format!("the monitor's command failed: {why}"),
-                    format!(
-                        "{why}. Nothing was declared. The command was run and ended \
-                         inside a two second window, so watching it exit would be news \
-                         about a command that is already over. Fix the command, or \
-                         declare a watch over something that runs: a command still \
-                         alive after two seconds is declared."
-                    ),
-                );
+            match cond.probe_start(PROBE) {
+                Ok(CommandProbe::Running) => {}
+                Ok(CommandProbe::ExitedZero) => notes.push(
+                    "the line had already exited 0 when this call probed it, so this watch fires \
+                     on its first look — that is not a change, it is the state as it was when you \
+                     declared the watch."
+                        .to_string(),
+                ),
+                Ok(CommandProbe::SaidNotYet(code)) => notes.push(format!(
+                    "the line exited {} when this call probed it, and that is not a failure here: \
+                     `until: true` reads a non-zero exit as \"not yet\" and re-runs the line every \
+                     {:.0}s until it exits 0. It fires on that exit 0, not before.",
+                    code.map_or_else(|| "by a signal".to_string(), |n| n.to_string()),
+                    every.as_secs_f32()
+                )),
+                Err(why) => {
+                    // The `why` leads the payload, because a restart's notice reads the
+                    // payload's first line as the reason a monitor was NOT re-armed: the
+                    // exit code has to reach that sentence, not stay on the outcome.
+                    let detail = if until {
+                        format!(
+                            "{why}. Nothing was declared. `until: true` re-runs the line until it \
+                             exits 0, but a line that cannot run at all will not start succeeding: \
+                             126 and 127 are the shell saying the program is not there. Fix the \
+                             line — it runs with this session's own PATH, so a bare `ssh` is the \
+                             binary a `bash` call would run."
+                        )
+                    } else {
+                        format!(
+                            "{why}. Nothing was declared. A `command` monitor runs the line ONCE \
+                             and its exit is the news: nothing polls it, so a line that has already \
+                             exited by the time this call returns has nothing left to watch. For a \
+                             condition that is not true yet (`test -f X` on another machine, a \
+                             lock, a file a job will write) say so and it is re-run — add \
+                             `\"until\": true` to this same call, and the line is run again every \
+                             {}s (or `every_s`) until it exits 0, for as long as the monitor lives. \
+                             To wait inside one `bash` call instead — which blocks that call — \
+                             write the loop yourself:\n  {}",
+                            UNTIL_EVERY.as_secs(),
+                            until_loop(cmd)
+                        )
+                    };
+                    problems.push((format!("the monitor's command failed: {why}"), detail));
+                }
             }
             Watch::Custom(CustomWatch(cond))
         } else {
@@ -526,6 +605,29 @@ impl Tool for Monitor {
                 want,
             }
         };
+
+        // R511: `until` and `every_s` pace a `command` line and nothing else - a path, a port
+        // or a job watch is already polled. Refused here rather than ignored, so a call that
+        // meant to re-run something learns it armed a one-shot.
+        if !until_arm {
+            let given: Vec<&str> = ["until", "every_s"]
+                .into_iter()
+                .filter(|k| args.get(*k).is_some())
+                .collect();
+            if !given.is_empty() {
+                problems.push((
+                    format!(
+                        "`{}` says nothing here, because this call is not a `command` watch",
+                        given.join("`/`")
+                    ),
+                    "`until: true` re-runs a `command` line until it exits 0, and `every_s` \
+                     is how often. The other watches are already polled - a path, a port, a \
+                     job, a process - so neither word has anything to say to them. Add \
+                     `command` (with `until`) if that is what was meant. Nothing was declared."
+                        .to_string(),
+                ));
+            }
+        }
 
         // An owner, and the default is the session.
         let owner_arg = args.get("owner").and_then(|v| v.as_str());
@@ -584,8 +686,19 @@ impl Tool for Monitor {
             ttl_of(args)
         } {
             Ok(t) => t,
-            Err(inv) => return *inv,
+            Err(inv) => {
+                problems.push(taken(*inv));
+                // Never used: the refusal below returns before anything is declared. A number
+                // rather than an `Option` so the ttl this call settles is the one it declares.
+                DEFAULT_TTL
+            }
         };
+        // R511: one refusal carrying every problem, not one per try. A call whose command is
+        // already over AND whose ttl is past the cap used to name the command alone, and the
+        // second refusal cost a whole turn to find.
+        if !problems.is_empty() {
+            return not_declared(problems);
+        }
         let repeat = args
             .get("repeat")
             .and_then(|v| v.as_bool())
@@ -624,6 +737,53 @@ impl Tool for Monitor {
             }
             Err(e) => Invocation::failed(format!("`{name}` was not declared"), e.to_string()),
         }
+    }
+}
+
+/// One problem of a call that was not declared: the headline, then the body. `reason` is what a
+/// restart's notice reads as the reason a monitor was NOT re-armed, so it is kept first.
+fn taken(inv: Invocation) -> (String, String) {
+    match inv.outcome {
+        letibot_transcript::ToolOutcome::Failed { reason } => (reason, inv.payload),
+        _ => (
+            "the monitor had a problem that is not a refusal".to_string(),
+            inv.payload,
+        ),
+    }
+}
+
+/// R511: the refusal that reports EVERY problem the call had, not the first one reached. Three
+/// turns used to buy three refusals — the command, then `until` on a watch that is not one, then
+/// the ttl — and a model that fixes one at a time never learns the others exist.
+fn not_declared(problems: Vec<(String, String)>) -> Invocation {
+    if let [(why, detail)] = problems.as_slice() {
+        // The old shape exactly, because the first line is what a restart's notice quotes.
+        return Invocation::failed(why.clone(), format!("{why}. {detail}"));
+    }
+    let reason = format!(
+        "the monitor was not declared, and {} problems are named below",
+        problems.len()
+    );
+    let mut payload = format!("{reason}. Nothing was declared.\n");
+    for (i, (why, detail)) in problems.iter().enumerate() {
+        payload.push_str(&format!("\n{}. {why}.\n   {detail}\n", i + 1));
+    }
+    Invocation::failed(reason, payload)
+}
+
+/// The caller's own line as the `until` loop that waits for it, for a refusal that has just said
+/// a `command` watch runs the line once (R511). A line carrying a `;` or a newline would close
+/// `until`'s list early, so it is quoted into a shell of its own.
+fn until_loop(cmd: &str) -> String {
+    let cmd = cmd.trim();
+    let pause = UNTIL_EVERY.as_secs();
+    if cmd.contains(';') || cmd.contains('\n') {
+        format!(
+            "until sh -c '{}'; do sleep {pause}; done",
+            cmd.replace('\'', "'\\''")
+        )
+    } else {
+        format!("until {cmd}; do sleep {pause}; done")
     }
 }
 
@@ -863,7 +1023,10 @@ mod tests {
             "grep",
             "regex",
             "predicate",
-            "until",
+            // `until` is no longer banned: R511 gave `command` watches `until: true` - a
+            // BOOLEAN that re-runs the caller's own line until it exits 0, which matches
+            // nothing. The ban below is on arguments that match, so what it protects is
+            // checked directly: every one of them is a string the tool would have to match.
             "shell",
             // `process` is not banned: the in-process finder drops this daemon, its ancestors
             // and its protected pids, and the monitor holds (pid, start time) handles, so no
@@ -877,6 +1040,18 @@ mod tests {
                  pattern matches the process evaluating it — measured seven times in \
                  one session on this box, the seventh killing a running command. A \
                  monitor keys on a handle or a cgroup, never a pattern.",
+            );
+        }
+        // And what a match would need is still absent: every argument this tool takes is a
+        // handle, a number, a path or a boolean — never a string it matches against output.
+        for free in ["until", "every_s"] {
+            let t = s.parameters["properties"][free]["type"]
+                .as_str()
+                .unwrap_or("");
+            assert!(
+                matches!(t, "boolean" | "integer"),
+                "`{free}` is a `{t}`; a string here would be a pattern a model writes \
+                 and the tool matches with, which is the whole failure mode above."
             );
         }
     }

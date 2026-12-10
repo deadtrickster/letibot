@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,6 +21,12 @@ pub const DEFAULT_TTL: Duration = Duration::from_secs(300);
 /// How often the poller looks. Unhurried on purpose: a monitor exists because nobody is waiting
 /// on it this instant.
 const TICK: Duration = Duration::from_millis(250);
+/// How often an `until: true` command is re-run when the call names no `every_s` (R511). The same
+/// twenty seconds the loop this tool's own refusal suggests sleeps: one cadence, one sentence.
+pub const UNTIL_EVERY: Duration = Duration::from_secs(20);
+/// The shortest interval an `until: true` command may be re-run at: every attempt is a process,
+/// and a remote `test -f` is a connection.
+pub const UNTIL_EVERY_MIN: Duration = Duration::from_secs(5);
 /// The pace a monitor may speak at besides its TTL: one ring a window. A condition that holds every
 /// tick would otherwise spend a turn a tick. Thirty seconds is far below any TTL, and below the 60 s
 /// a foreground command runs before the runtime promotes it to the background
@@ -1160,6 +1166,20 @@ pub enum CommandExpect {
     NumberBelow(f64),
 }
 
+/// What the declaring call's two-second probe learned. Three answers, because each is a
+/// different thing to tell the caller and the empty `Ok(())` said none of them (R511).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandProbe {
+    /// The line was still running when the window closed: the first look watches it.
+    Running,
+    /// The line had already exited 0 inside the window, so the watch fires on its first look
+    /// about a state that was already true when it was declared.
+    ExitedZero,
+    /// `until: true` only: the line exited with this code, which that shape reads as "not yet"
+    /// and re-runs. `None` is an exit by a signal.
+    SaidNotYet(Option<i32>),
+}
+
 /// A command returning: met by the exit, by its output matching, or by a number crossing a
 /// threshold. The command is spawned once and polled, so one that blocks until an external
 /// event works without stalling the poller.
@@ -1167,6 +1187,15 @@ pub enum CommandExpect {
 pub struct CommandCondition {
     argv: Vec<String>,
     expect: CommandExpect,
+    /// `until: true` (R511): the line is re-run until it exits 0, once every this interval, the
+    /// way a `github` watch asks `gh` again. `None` is the ordinary shape - the line runs ONCE
+    /// and its exit is the news.
+    retry: Option<Duration>,
+    /// When the last attempt ended without exit 0, so the next attempt waits `retry` rather
+    /// than spinning on the poller's tick.
+    waited: Mutex<Option<Instant>>,
+    /// How many times the line has run, so a firing can say which attempt it was.
+    tries: AtomicU32,
     /// The environment the command is given: `PATH` as this session's seat pins it, and the
     /// pairs every command of it carries. `None` is the daemon's own environment, which is a
     /// fact about how the daemon was started and not about the seat - measured, a watch whose
@@ -1189,24 +1218,28 @@ impl CommandCondition {
 
     /// Fire when the command exits, run in `env` rather than in the daemon's own environment.
     pub fn any_in(argv: Vec<String>, env: Option<Vec<(String, String)>>) -> Arc<Self> {
-        Arc::new(CommandCondition {
+        Self::make(argv, CommandExpect::AnyExit, env, None)
+    }
+
+    /// R511: fire when the command exits 0, re-running it every `every` until it does - the
+    /// shape a `test -f X` on another machine needs, where a non-zero exit is "not yet" rather
+    /// than news. Bounded by the monitor's ttl, like every watch.
+    pub fn until_zero_in(
+        argv: Vec<String>,
+        env: Option<Vec<(String, String)>>,
+        every: Duration,
+    ) -> Arc<Self> {
+        Self::make(
             argv,
-            expect: CommandExpect::AnyExit,
+            CommandExpect::AnyExit,
             env,
-            child: Mutex::new(None),
-            broke: Mutex::new(None),
-        })
+            Some(every.max(UNTIL_EVERY_MIN)),
+        )
     }
 
     /// Fire when the command's stdout contains `s`.
     pub fn containing(argv: Vec<String>, s: impl Into<String>) -> Arc<Self> {
-        Arc::new(CommandCondition {
-            argv,
-            expect: CommandExpect::OutputContains(s.into()),
-            env: None,
-            child: Mutex::new(None),
-            broke: Mutex::new(None),
-        })
+        Self::make(argv, CommandExpect::OutputContains(s.into()), None, None)
     }
 
     /// Fire when the command's stdout is a number strictly above `n`.
@@ -1220,10 +1253,22 @@ impl CommandCondition {
     }
 
     pub fn new(argv: Vec<String>, expect: CommandExpect) -> Arc<Self> {
+        Self::make(argv, expect, None, None)
+    }
+
+    fn make(
+        argv: Vec<String>,
+        expect: CommandExpect,
+        env: Option<Vec<(String, String)>>,
+        retry: Option<Duration>,
+    ) -> Arc<Self> {
         Arc::new(CommandCondition {
             argv,
             expect,
-            env: None,
+            retry,
+            waited: Mutex::new(None),
+            tries: AtomicU32::new(0),
+            env,
             child: Mutex::new(None),
             broke: Mutex::new(None),
         })
@@ -1256,22 +1301,24 @@ impl CommandCondition {
         Ok(())
     }
 
-    /// R458: the declaring call's probe. Spawn the child HERE and, if it exits within
-    /// `within` rather than still running, say why - so a monitor whose command is
-    /// already dead fails its declare instead of being accepted and quietly dying
-    /// between turns as a broken watch nobody hears from.
+    /// R458: the declaring call's probe. Spawn the child HERE and watch it for `within`: a
+    /// child that is already dead fails its declare, instead of being accepted and quietly
+    /// dying between turns as a broken watch nobody hears from. What the window saw is a
+    /// [`CommandProbe`], because "still running", "already true" and "not yet" are three
+    /// different things to say back (R511).
     ///
     /// Three refusals: a child that could not be spawned at all, one that exited with a
-    /// shell's 126/127 ("never ran", the same reading [`CommandCondition::met`] gives),
-    /// and one that exited with any other non-zero code or by a signal - each carrying
-    /// the tail of its stderr. A child still running when `within` elapses IS the
-    /// declaration: it is left running and the first look watches it.
+    /// shell's 126/127 ("never ran", the same reading [`CommandCondition::met`] gives - and the
+    /// one answer `until: true` does not re-run, because no later attempt would change it), and -
+    /// for the ordinary one-shot shape - one that exited with any other non-zero code or by a
+    /// signal; each carries the tail of its stderr. An `until: true` line that exited non-zero is
+    /// `SaidNotYet`: the watch re-runs it `every` later.
     ///
-    /// A child that exited 0 inside the window is settled here too - drained and the
-    /// slot emptied - because a reaped `Child` reads `try_wait` as `Ok(None)` forever,
-    /// and a slot left holding one would be a monitor that never fires and never breaks.
-    /// The first look spawns it again and it fires as the news it is.
-    pub fn probe_start(&self, within: std::time::Duration) -> Result<(), String> {
+    /// A child that exited inside the window is settled here too - drained and the slot emptied -
+    /// because a reaped `Child` reads `try_wait` as `Ok(None)` forever, and a slot left holding
+    /// one would be a monitor that never fires and never breaks. The first look spawns it again
+    /// (for `until`, only when the interval has passed) and it fires as the news it is.
+    pub fn probe_start(&self, within: std::time::Duration) -> Result<CommandProbe, String> {
         self.ensure_spawned()?;
         let deadline = std::time::Instant::now() + within;
         loop {
@@ -1285,41 +1332,64 @@ impl CommandCondition {
                         Err(e) => return Err(format!("it could not be waited: {e}")),
                     },
                     // Nothing else fills the slot between `ensure_spawned` and here.
-                    None => return Ok(()),
+                    None => return Ok(CommandProbe::Running),
                 }
             };
             if let Some(status) = exited {
                 // The child has exited, so draining its pipes cannot block.
                 let mut child = self.child.lock().expect("command child");
                 let c = child.as_mut().expect("the child just exited");
-                let mut out = Vec::new();
-                if let Some(mut so) = c.stdout.take() {
-                    let _ = std::io::Read::read_to_end(&mut so, &mut out);
-                }
-                let mut err = Vec::new();
-                if let Some(mut se) = c.stderr.take() {
-                    let _ = std::io::Read::read_to_end(&mut se, &mut err);
-                }
-                let text = String::from_utf8_lossy(&out);
-                let err = String::from_utf8_lossy(&err);
-                let why = did_not_run(status.code(), &text, &err).or_else(|| match status.code() {
-                    Some(0) => None,
-                    Some(n) => Some(format!("it exited {n}{}", stderr_tail(&err))),
-                    None => Some(format!("it exited (signalled){}", stderr_tail(&err))),
-                });
+                let (text, err) = drained(c);
                 // Whatever the code: the slot is emptied, so nothing after the probe ever
                 // reads a reaped child as a running one.
                 *child = None;
-                if let Some(why) = why {
+                if let Some(why) = did_not_run(status.code(), &text, &err) {
                     return Err(why);
+                }
+                if status.success() {
+                    self.tries.fetch_add(1, Ordering::Relaxed);
+                    return Ok(CommandProbe::ExitedZero);
+                }
+                match self.retry {
+                    None => {
+                        let why = match status.code() {
+                            Some(n) => format!("it exited {n}{}", stderr_tail(&err)),
+                            None => format!("it exited (signalled){}", stderr_tail(&err)),
+                        };
+                        return Err(why);
+                    }
+                    Some(_) => {
+                        // One attempt already made: the first look waits its interval.
+                        self.tries.fetch_add(1, Ordering::Relaxed);
+                        *self.waited.lock().expect("command waited") =
+                            Some(std::time::Instant::now());
+                        return Ok(CommandProbe::SaidNotYet(status.code()));
+                    }
                 }
             }
             if std::time::Instant::now() >= deadline {
-                return Ok(());
+                return Ok(CommandProbe::Running);
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
+}
+
+/// Drain an exited child's pipes into `(stdout, stderr)`. Safe only once it has exited, when a
+/// read cannot block.
+fn drained(child: &mut std::process::Child) -> (String, String) {
+    let mut out = Vec::new();
+    if let Some(mut so) = child.stdout.take() {
+        let _ = std::io::Read::read_to_end(&mut so, &mut out);
+    }
+    let mut err = Vec::new();
+    if let Some(mut se) = child.stderr.take() {
+        let _ = std::io::Read::read_to_end(&mut se, &mut err);
+    }
+    (
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
 }
 
 impl Condition for CommandCondition {
@@ -1331,6 +1401,9 @@ impl Condition for CommandCondition {
         if self.broke().is_some() {
             return None;
         }
+        if self.retry.is_some() {
+            return self.met_until();
+        }
         if let Err(e) = self.ensure_spawned() {
             *self.broke.lock().expect("command broke") = Some(e);
             return None;
@@ -1339,18 +1412,8 @@ impl Condition for CommandCondition {
         let c = child.as_mut()?;
         match c.try_wait() {
             Ok(Some(status)) => {
-                // The child has exited, so draining its pipes cannot block.
-                let mut out = Vec::new();
-                if let Some(mut so) = c.stdout.take() {
-                    let _ = std::io::Read::read_to_end(&mut so, &mut out);
-                }
-                let mut err = Vec::new();
-                if let Some(mut se) = c.stderr.take() {
-                    let _ = std::io::Read::read_to_end(&mut se, &mut err);
-                }
-                let text = String::from_utf8_lossy(&out);
-                if let Some(why) = did_not_run(status.code(), &text, &String::from_utf8_lossy(&err))
-                {
+                let (text, err) = drained(c);
+                if let Some(why) = did_not_run(status.code(), &text, &err) {
                     *self.broke.lock().expect("command broke") = Some(why);
                     return None;
                 }
@@ -1382,27 +1445,90 @@ impl Condition for CommandCondition {
             return;
         }
         *self.child.lock().expect("command child") = None;
+        *self.waited.lock().expect("command waited") = None;
     }
 
     fn describe(&self) -> String {
-        match &self.expect {
-            CommandExpect::AnyExit => format!("command `{}` exiting", self.argv.join(" ")),
-            CommandExpect::OutputContains(s) => {
+        match (&self.expect, self.retry) {
+            (_, Some(every)) => format!(
+                "command `{}` exiting 0, re-run every {:.0}s until it does",
+                self.argv.join(" "),
+                every.as_secs_f32()
+            ),
+            (CommandExpect::AnyExit, None) => format!("command `{}` exiting", self.argv.join(" ")),
+            (CommandExpect::OutputContains(s), None) => {
                 format!("command `{}` printing `{s}`", self.argv.join(" "))
             }
-            CommandExpect::NumberAbove(n) => {
+            (CommandExpect::NumberAbove(n), None) => {
                 format!(
                     "command `{}` printing a number above {n}",
                     self.argv.join(" ")
                 )
             }
-            CommandExpect::NumberBelow(n) => {
+            (CommandExpect::NumberBelow(n), None) => {
                 format!(
                     "command `{}` printing a number below {n}",
                     self.argv.join(" ")
                 )
             }
         }
+    }
+}
+
+impl CommandCondition {
+    /// `until: true`'s look: one attempt at a time, re-run `every` after an attempt that said
+    /// "not yet" - the rhythm a `github` watch asks `gh` on, and for the same reason (each look
+    /// costs a connection). A firing is the exit 0; a 126/127 is [`Condition::broke`], because no
+    /// later attempt would change what the shell said about the program.
+    fn met_until(&self) -> Option<String> {
+        let every = self.retry?;
+        if self.child.lock().expect("command child").is_none() {
+            let due = self
+                .waited
+                .lock()
+                .expect("command waited")
+                .is_none_or(|t| t.elapsed() >= every);
+            if !due {
+                return None;
+            }
+            if let Err(e) = self.ensure_spawned() {
+                *self.broke.lock().expect("command broke") = Some(e);
+                return None;
+            }
+        }
+        let (status, out, err) = {
+            let mut child = self.child.lock().expect("command child");
+            let c = child.as_mut()?;
+            let status = match c.try_wait() {
+                Ok(Some(s)) => s,
+                Ok(None) => return None,
+                Err(e) => {
+                    *self.broke.lock().expect("command broke") =
+                        Some(format!("the command could not be waited: {e}"));
+                    return None;
+                }
+            };
+            let (out, err) = drained(c);
+            *child = None;
+            (status, out, err)
+        };
+        if let Some(why) = did_not_run(status.code(), &out, &err) {
+            *self.broke.lock().expect("command broke") = Some(why);
+            return None;
+        }
+        let tries = self.tries.fetch_add(1, Ordering::Relaxed) + 1;
+        if status.success() {
+            return Some(if tries == 1 {
+                "the command exited 0 on its first run".to_string()
+            } else {
+                format!(
+                    "the command exited 0 on attempt {tries} (re-run every {:.0}s)",
+                    every.as_secs_f32()
+                )
+            });
+        }
+        *self.waited.lock().expect("command waited") = Some(Instant::now());
+        None
     }
 }
 
