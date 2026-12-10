@@ -834,9 +834,10 @@ impl Tool for JobOutput {
                 format!(
                     "`{label}` is still running ({} elapsed) and has written nothing \
                      yet. That is not evidence that it will not — but there is nothing \
-                     to do here. {}\n{}",
+                     to do here. {} {}\n{}",
                     secs(view.elapsed),
                     super::DELIVERED,
+                    super::NO_POLL,
                     live_lines(&view)
                 )
             } else if view.state.never_ran() {
@@ -868,9 +869,15 @@ impl Tool for JobOutput {
             view.state_phrase(),
             denominator,
             if view.state.is_running() {
+                // The age beside the fact, because "still running" without one cannot be told
+                // from a job that has been running for ten minutes (mac1 #4421 read it as the
+                // difference, after fifty seconds). Same `secs` every job row already uses.
                 format!(
-                    "`{label}` is still running; this window is what it had written \
-                     when it was read.\n"
+                    "`{label}` is still running ({}); this window is what it had written \
+                     when it was read. {} {}\n",
+                    secs(view.elapsed),
+                    super::DELIVERED,
+                    super::NO_POLL
                 )
             } else {
                 String::new()

@@ -1,6 +1,7 @@
 use super::*;
 use crate::events::RecordingToolSink;
 
+mod job_still_running;
 mod own_resource;
 
 struct Probe {

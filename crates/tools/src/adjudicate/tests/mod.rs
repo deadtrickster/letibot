@@ -217,6 +217,9 @@ mod internals;
 mod late;
 mod memory;
 mod outcomes;
+/// A session waiting on its own job with a `sleep` or a loop, instead of trusting the delivery:
+/// the rung that refuses it, and the shape it must leave alone.
+mod own_job_poll;
 mod own_resource;
 mod owned_tree;
 mod read_grant;

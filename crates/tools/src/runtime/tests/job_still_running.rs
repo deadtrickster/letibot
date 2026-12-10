@@ -1,0 +1,270 @@
+//! What a model reads when it asks for the output of a job that has NOT ended: how long that job
+//! has been going, and the promise that its end arrives without a wait of the reader's own.
+//!
+//! mac1 #4421 is why both halves sit in the same sentence. The session read a running job's
+//! window some twenty times overnight, and the window said only "still running" — no age, so
+//! fifty seconds could not be told from ten minutes (seq 463: "10 minutes have passed since I
+//! started it at 01:20", fifty seconds after starting it), and no delivery promise, so the next
+//! call was another `sleep` in front of the same file. A table in memory stands in for the host,
+//! so this measures the sentence rather than a box.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use letibot_transcript::{ToolCall, ToolOutcome};
+
+use crate::backend::{BackendError, Command, DirEntry, ExecBackend, Output};
+use crate::builtins::jobs::JobOutput;
+use crate::builtins::{DELIVERED, NO_POLL};
+use crate::events::RecordingToolSink;
+use crate::exec::{
+    ExecError, JobId, JobState, JobView, MemoryCap, OutputSlice, ProcessHost, Protected, ScopeId,
+    ScopeKind, SpawnRequest, Waited,
+};
+use crate::runtime::{Registry, ToolRuntime};
+
+/// One job, one window onto it. Nothing here starts a process.
+#[derive(Clone)]
+struct Table {
+    job: JobView,
+    written: &'static str,
+}
+
+impl Table {
+    /// A job that has been going four minutes and twelve seconds and has said one line.
+    fn running(written: &'static str) -> Table {
+        Table {
+            job: JobView {
+                id: JobId("j7988".into()),
+                command: "cargo test".into(),
+                slug: None,
+                scope: ScopeId {
+                    kind: ScopeKind::Session,
+                    name: "job-j7988".into(),
+                    path: PathBuf::from("/sys/fs/cgroup/letibot/s/job-j7988"),
+                },
+                owner: ScopeId {
+                    kind: ScopeKind::Session,
+                    name: "s".into(),
+                    path: PathBuf::from("/sys/fs/cgroup/letibot/s"),
+                },
+                cwd: "/".into(),
+                pid: 1,
+                background: None,
+                state: JobState::Running,
+                // The age under test: four minutes twelve seconds, as `secs` words it.
+                elapsed: Duration::from_secs(252),
+                ran_for: None,
+                produced: written.len() as u64,
+                since_last_output: None,
+                memory_cap: MemoryCap::NotAsked,
+                memory: None,
+                output_file: None,
+                env_report: None,
+                holding: None,
+                io: None,
+                io_marks: Default::default(),
+            },
+            written,
+        }
+    }
+}
+
+impl ProcessHost for Table {
+    fn describe(&self) -> String {
+        "a table in memory".into()
+    }
+
+    fn spawn(&self, _req: &SpawnRequest) -> Result<JobId, ExecError> {
+        Err(ExecError::NoScopes("a fixture starts nothing".into()))
+    }
+
+    fn arm_deadline(&self, _job: &JobId, _after: Duration) {}
+
+    fn wait_job(&self, _job: &JobId, _deadline: Duration) -> Result<Waited, ExecError> {
+        Ok(Waited::NeverStarted {
+            waited_for_presence: Duration::ZERO,
+        })
+    }
+
+    fn wait_scope(&self, _scope: &ScopeId, _deadline: Duration) -> Result<Waited, ExecError> {
+        Ok(Waited::NeverStarted {
+            waited_for_presence: Duration::ZERO,
+        })
+    }
+
+    fn job(&self, job: &JobId) -> Option<JobView> {
+        (self.job.id == *job).then(|| self.job.clone())
+    }
+
+    fn jobs(&self) -> Vec<JobView> {
+        vec![self.job.clone()]
+    }
+
+    fn output(&self, job: &JobId, _from: u64, _limit: usize) -> Result<OutputSlice, ExecError> {
+        if self.job.id != *job {
+            return Err(ExecError::NoSuchJob(job.0.clone()));
+        }
+        Ok(OutputSlice {
+            bytes: self.written.as_bytes().to_vec(),
+            from: 0,
+            to: self.written.len() as u64,
+            produced: self.written.len() as u64,
+            dropped: 0,
+            retained: self.written.len() as u64,
+        })
+    }
+
+    fn kill_job_as(&self, job: &JobId, _by: &str) -> Result<crate::exec::Reaping, ExecError> {
+        Err(ExecError::NoSuchJob(job.0.clone()))
+    }
+
+    fn end_scope(&self, scope: &ScopeId) -> Result<crate::exec::Reaping, ExecError> {
+        Err(ExecError::NoScopes(scope.to_string()))
+    }
+
+    fn promote(
+        &self,
+        _job: &JobId,
+        _to: ScopeKind,
+        _name: Option<&str>,
+        _how: letibot_transcript::Backgrounding,
+    ) -> Result<crate::exec::Promotion, ExecError> {
+        Err(ExecError::NoScopes("a fixture promotes nothing".into()))
+    }
+
+    fn scopes(&self) -> Vec<ScopeId> {
+        Vec::new()
+    }
+
+    fn reap_log(&self) -> Vec<crate::exec::Reaping> {
+        Vec::new()
+    }
+
+    fn promotions(&self) -> Vec<crate::exec::Promotion> {
+        Vec::new()
+    }
+
+    fn protected(&self) -> Vec<Protected> {
+        Vec::new()
+    }
+
+    fn scope_for(&self, _kind: ScopeKind, _name: Option<&str>) -> Result<ScopeId, ExecError> {
+        Err(ExecError::NoScopes("a fixture opens no scope".into()))
+    }
+}
+
+/// A backend over the table and nothing else: no file, no command.
+struct On(Table);
+
+impl ExecBackend for On {
+    fn run(&self, _cmd: &Command) -> Result<Output, BackendError> {
+        Err(BackendError::Unsupported("run"))
+    }
+
+    fn read(&self, _path: &str) -> Result<Vec<u8>, BackendError> {
+        Err(BackendError::NotFound("a fixture".into()))
+    }
+
+    fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported("write"))
+    }
+
+    fn list(&self, _path: &str) -> Result<Vec<DirEntry>, BackendError> {
+        Ok(Vec::new())
+    }
+
+    fn stat(&self, _path: &str) -> Option<DirEntry> {
+        None
+    }
+
+    fn describe(&self) -> String {
+        "a session over a table in memory".into()
+    }
+
+    fn processes(&self) -> Option<&dyn ProcessHost> {
+        Some(&self.0)
+    }
+
+    fn processes_arc(&self) -> Option<Arc<dyn ProcessHost>> {
+        Some(Arc::new(self.0.clone()))
+    }
+}
+
+fn read_output(table: Table) -> String {
+    let mut reg = Registry::new();
+    reg.register(Box::new(JobOutput)).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(On(table)));
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke(
+        "t1",
+        &ToolCall {
+            id: "call_1".into(),
+            name: "job_output".into(),
+            arguments: r#"{"job":"j7988"}"#.into(),
+        },
+        &mut sink,
+    );
+    // The job IS running, so this is never a failure — but a job that has written nothing answers
+    // `Abstained` rather than `Ok`, and both carry the same sentence.
+    assert!(
+        matches!(r.outcome, ToolOutcome::Ok | ToolOutcome::Abstained { .. }),
+        "{r:?}"
+    );
+    r.payload
+}
+
+/// A running job's window says how long the job has been going — the fact that was missing when
+/// fifty seconds were read as ten minutes — and says it in the words every job row already uses.
+#[test]
+fn a_running_jobs_window_carries_its_age_and_the_delivery() {
+    let body = read_output(Table::running("compiling 12 crates\n"));
+    assert!(
+        body.contains("4m12s"),
+        "the age of the job is in the answer: {body}"
+    );
+    assert!(
+        body.contains(DELIVERED),
+        "the answer says the completion arrives on its own: {body}"
+    );
+    assert!(
+        body.contains(NO_POLL),
+        "and says what that means for a clock of the reader's own: {body}"
+    );
+    // Said once, in one place: the sentence is the tool's, not stitched from two arms.
+    assert_eq!(
+        body.matches("still running").count(),
+        1,
+        "one sentence about the state: {body}"
+    );
+}
+
+/// The other running case — a job that has written nothing yet — is where a poller is waiting, so
+/// it carries the age and the promise too.
+#[test]
+fn a_running_job_with_no_output_says_the_same() {
+    let body = read_output(Table::running(""));
+    assert!(
+        body.contains("4m12s"),
+        "a job that has written nothing still says how long it has been going: {body}"
+    );
+    assert!(
+        body.contains(DELIVERED) && body.contains(NO_POLL),
+        "and it says the wait is unnecessary: {body}"
+    );
+}
+
+/// The two sentences are one rule, not two vocabularies: the wording the gate refuses a poll with
+/// is the wording the tools promise with.
+#[test]
+fn the_promise_names_the_shape_the_gate_refuses() {
+    assert!(
+        NO_POLL.contains("sleep"),
+        "the sentence names a `sleep`, which is what the model reaches for"
+    );
+    assert!(
+        NO_POLL.contains("do not build your own clock"),
+        "the same words the `bash` backgrounding result says"
+    );
+}

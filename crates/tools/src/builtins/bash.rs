@@ -1184,12 +1184,12 @@ impl Tool for Bash {
                 // The label carries both handles, and `job_*` take either half; the envelope
                 // says it is running in the background.
                 format!(
-                    "started `{label}` (pid {}).\n{kept}  scope: {} — {}\n\n{} \
-                     So do not build your own clock: no `sleep`, no polling loop.",
+                    "started `{label}` (pid {}).\n{kept}  scope: {} — {}\n\n{} {}",
                     view.as_ref().map(|v| v.pid).unwrap_or(0),
                     scope.as_str(),
                     scope.reaped_when(),
                     super::DELIVERED,
+                    super::NO_POLL,
                 ),
             );
             for n in notes {
@@ -1299,8 +1299,7 @@ impl Tool for Bash {
                 &next,
                 // Who moved it is the envelope's `how:`; the command is the call's own.
                 format!(
-                    "{}[running on as `{label}`]\n{file_line}  owned by: {} — {}\n\n{} \
-                     So do not build your own clock: no `sleep`, no polling loop.\n",
+                    "{}[running on as `{label}`]\n{file_line}  owned by: {} — {}\n\n{} {}\n",
                     match body.trim_end() {
                         "" => String::new(),
                         b => format!("{b}\n\n"),
@@ -1308,6 +1307,7 @@ impl Tool for Bash {
                     p.to,
                     p.to.kind.reaped_when(),
                     super::DELIVERED,
+                    super::NO_POLL,
                 ),
             );
             if !p.complete() {

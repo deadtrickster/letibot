@@ -4512,6 +4512,42 @@ impl Gate for AdjudicatedGate {
             }
         }
 
+        // 2c. A session waiting on one of its OWN jobs with a clock of its own: a `sleep` in a
+        //     command that also names that job's spill file, or a `while`/`until` loop over it.
+        //     Refused, and named with the handle, in every mode: the wait cannot produce anything
+        //     (mac1 #4421 spent a night this way — some twenty-five `sleep 90; tail <spill>` and
+        //     `until test -f <spill>` calls, every one ended at the foreground bound instead of
+        //     answering), and what does the job is one call away. Not a permission question, so
+        //     `allow-all` does not reach past it either, and the oracle is not asked: a model round
+        //     trip per poll is the behaviour this rung exists to stop. It sits BELOW the `never`
+        //     rows, so those are still the first thing said about a call that touches one too.
+        if let Some(n) = &baseline.command
+            && let Some(job) = own_job_poll(call, n, self.own_spill.as_deref())
+        {
+            let basis = own_job_poll_why(
+                call.args
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                &job,
+            );
+            let d = AdjudicationDecision {
+                request_id: req.id.clone(),
+                outcome: DecisionOutcome::Selected {
+                    option_id: "deny_and_tell".into(),
+                },
+                by: "gate:own-job-poll".into(),
+                basis,
+                latency_ms: 0,
+                grant_at: None,
+            };
+            let tell = self.surface(&req, &d, "denied", breaker_state.clone());
+            let id = req.id.clone();
+            self.breaker.refused(&direction, &d.by);
+            self.record(req, d, "refuse", direction.key());
+            return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
+        }
+
         // 3. An access the point does not seat. A tool kept across a move to `read-only` is
         //    one a fresh open would not have seated, so no rule, grant or answer admits it.
         if !self.mode.seats(call.access) {
@@ -5605,6 +5641,82 @@ fn shape_may_stand_in(call: &GateCall<'_>, baseline: &crate::intent::Baseline) -
 /// recorded under and the key a later call is looked up by cannot differ.
 pub fn shape_of(b: &crate::intent::Baseline) -> Option<String> {
     b.command.as_ref().map(letibot_code::shell::shape)
+}
+
+/// A bash command waiting on one of THIS session's own jobs with a clock of its own, and the job
+/// it waits on. Two shapes, both seen overnight in mac1 #4421: a `sleep` in a command that also
+/// names the job's spill file, and a `while`/`until` loop whose condition or body reads it.
+///
+/// The spill file is all a poller has to read, and it carries the handle: the process host writes
+/// `<scratch>/job-<id>.out` there (`HostProcesses::spill_output`, and `exec::detach` its `.raw`
+/// and `.status` siblings) into the same directory the gate was handed at open
+/// ([`AdjudicatedGate::with_session_spilldir`]). So no live job table is needed to name the job —
+/// and a word outside that directory, or a file the host never writes, names no job of this
+/// session's, which is what leaves a plain `sleep 30` alone.
+fn own_job_poll(
+    call: &GateCall<'_>,
+    n: &letibot_code::shell::Normalised,
+    spill: Option<&std::path::Path>,
+) -> Option<String> {
+    // The one tool that runs a shell program, and only where this session's spill directory is
+    // known: with no directory nothing here is provable, and the rung says nothing.
+    if call.name != "bash" {
+        return None;
+    }
+    let spill = spill?;
+    let mut waits = false;
+    let mut job: Option<String> = None;
+    for stage in &n.stages {
+        waits |= stage.program_name() == Some("sleep")
+            || stage.context.contains(&letibot_code::shell::Context::Loop);
+        if job.is_none() {
+            job = stage
+                .argv
+                .iter()
+                .filter_map(|w| w.literal())
+                .find_map(|w| spill_job_handle(w, spill));
+        }
+    }
+    waits.then_some(job?)
+}
+
+/// The job a word names, when that word is the job's own file directly under this session's spill
+/// directory: `job-<id>.out`, `.raw` or `.status`. A directory the session made under its spill
+/// holds nobody's job file, and a path outside the directory belongs to another session.
+fn spill_job_handle(word: &str, spill: &std::path::Path) -> Option<String> {
+    let rel = std::path::Path::new(word).strip_prefix(spill).ok()?;
+    // One component deep, and nothing deeper: `spill/job-j1.out` is a job, `spill/x/job-j1.out`
+    // is a file somebody else put where a job file's name would be.
+    if rel.parent().and_then(|p| p.to_str()) != Some("") {
+        return None;
+    }
+    let stem = rel.file_name()?.to_str()?.strip_prefix("job-")?;
+    let id = match stem.rsplit_once('.') {
+        Some((id, "out" | "raw" | "status")) => id,
+        _ => return None,
+    };
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// The refusal's words: what the call was doing, why it cannot help, and the calls that do — with
+/// the handle in them, since every tool that waits or reads properly takes one.
+fn own_job_poll_why(command: &str, job: &str) -> String {
+    // Quoted as the model wrote it, clipped: the shape is what it has to recognise, and a long
+    // loop body would push the two calls it should use off the end of the sentence.
+    let said: String = command.chars().take(90).collect();
+    let said = if said.chars().count() < command.chars().count() {
+        format!("{said}…")
+    } else {
+        said
+    };
+    format!(
+        "`{said}` waits on `{job}`, a job this session started, by sleeping between reads of \
+         its output file. That file only grows when the job writes, and its end is delivered to \
+         you whether or not you are looking at it: the wait buys nothing, and a foreground one \
+         ends at the foreground bound with no answer at all. Read it now with `job_output \
+         {{\"job\": \"{job}\"}}`, block on it with `job_wait {{\"job\": \"{job}\"}}` — which \
+         returns the moment it ends — or end the turn and let the completion arrive."
+    )
 }
 
 /// The words nobody could read, for the one line a card has room for: the words are what the

@@ -163,6 +163,14 @@ pub(crate) fn text_of(bytes: &[u8]) -> (String, bool) {
 pub const DELIVERED: &str = "Its completion reaches you automatically — when your current turn \
      ends, or at once if a todo row needs it or wake is \"now\".";
 
+/// The consequence of [`DELIVERED`], said wherever a job is found still running: waiting for that
+/// delivery with a clock of one's own buys nothing, because it arrives either way. One sentence
+/// for every tool that reports a running job, so the rule is stated once rather than per site.
+/// Names the file a model actually polls, since that is the shape the gate refuses
+/// (`AdjudicatedGate`'s own-job-poll rung) and a rule said in two vocabularies is two rules.
+pub const NO_POLL: &str = "So do not build your own clock: no `sleep`, no polling loop, no `until \
+     test -f` on its output file — the completion arrives whether or not you are waiting for it.";
+
 /// Where a command sends its own output instead of letting the job capture it, knowable from the text:
 /// ```text
 /// cargo build --release … > /tmp/release-build.log 2>&1
