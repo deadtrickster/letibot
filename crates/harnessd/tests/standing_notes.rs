@@ -198,7 +198,8 @@ fn an_edited_agents_md_lands_in_the_next_base() {
     // A fabric block appended after the section survives the swap - the
     // shape `Sessions::with_fabric` leaves the prompt in, and the reason the
     // swap is by marker rather than a recompose.
-    h.config_mut().system.push_str("\n\nfabric block goes last");
+    let with_fabric = format!("{}\n\nfabric block goes last", h.composed_system());
+    h.set_composed_system(with_fabric);
     std::fs::write(ws.path().join("AGENTS.md"), "note-rebuild-three\n").expect("edit");
     let Some((next, _)) = h.reseat_target().expect("changed again") else {
         panic!("the second edit did not reach the next base");

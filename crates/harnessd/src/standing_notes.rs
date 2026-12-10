@@ -1,8 +1,9 @@
 //! Standing notes: markdown files read into the system prompt, in the order they must arrive whole
 //! (the operator's instructions, the box-wide notes, the project's). Read at open and at every base
 //! rebuild, never mid-session: injecting into history invalidates the prefix (`docs/compaction.md`).
-//! A change written mid-session is therefore not injected AND does not rebuild the prompt either: it
-//! is a `System` row saying what moved ([`moved`]), and the section folds in at the next rebuild.
+//! A change written mid-session is therefore not injected and not announced either: the prompt the
+//! session speaks is the bytes it was seated with, and the section folds in at the next rebuild. The
+//! `notes` tool's own answer is where a writer learns what its write did.
 
 use std::path::{Path, PathBuf};
 
@@ -518,89 +519,6 @@ pub fn carried(system: &str) -> Option<&str> {
     let a = system.find(BEGIN)?;
     let b = system[a..].find(END)? + a + END.len();
     Some(&system[a..b])
-}
-
-/// How one block of the section differs between two versions of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Moved {
-    /// A note file, or one of the generated lists, that the old section did not carry.
-    Added,
-    /// The same block, carrying different text.
-    Changed,
-    /// A block the old section carried and this one does not.
-    Gone,
-}
-
-/// What two versions of the section do not say alike, block by block: what a notes change SAYS
-/// when the prompt is not rebuilt for it. One block per `### ` heading that names an absolute path
-/// or one of the three generated lists - a note's own markdown may carry `### ` headings of its
-/// own, and those are the file's text rather than another block. `under` relativises a path that
-/// sits inside it, since the row this becomes is one line of a transcript.
-pub fn moved(was: Option<&str>, is: Option<&str>, under: &Path) -> Vec<(String, Moved)> {
-    // Resolved, because the reader spells a path the way its backend does: a Mac's `/tmp` arrives
-    // as `/private/tmp`, and a strip against the config's spelling would name every note by its
-    // absolute path.
-    let under = under.canonicalize().unwrap_or_else(|_| under.to_path_buf());
-    let before = blocks(was, &under);
-    let after = blocks(is, &under);
-    let mut out = Vec::new();
-    for (name, text) in &after {
-        match before.iter().find(|(n, _)| n == name) {
-            None => out.push((name.clone(), Moved::Added)),
-            Some((_, was)) if was != text => out.push((name.clone(), Moved::Changed)),
-            Some(_) => {}
-        }
-    }
-    for (name, _) in &before {
-        if !after.iter().any(|(n, _)| n == name) {
-            out.push((name.clone(), Moved::Gone));
-        }
-    }
-    out
-}
-
-/// One section as its blocks: the name a reader is given, and the text under the heading. Keyed by
-/// the NAME rather than the heading line, because the generated lists carry counts in theirs - a
-/// pin appearing has changed that list, and is not one list gone and another arrived.
-fn blocks(section: Option<&str>, under: &Path) -> Vec<(String, String)> {
-    let Some(section) = section else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, String)> = Vec::new();
-    for line in section.lines() {
-        match line.strip_prefix("### ").and_then(|h| block_name(h, under)) {
-            Some(name) => out.push((name, String::new())),
-            None => {
-                if let Some(last) = out.last_mut() {
-                    last.1.push_str(line);
-                    last.1.push('\n');
-                }
-            }
-        }
-    }
-    out
-}
-
-/// What one heading names, or `None` when it is not a block of the section at all - a heading
-/// inside a note's own markdown.
-fn block_name(heading: &str, under: &Path) -> Option<String> {
-    let heading = heading.trim_end();
-    if heading.starts_with("skills — ") {
-        return Some("the skills index".into());
-    }
-    if heading == "standing rules for this box" {
-        return Some("the box's pinned skills".into());
-    }
-    if heading == "the skills this session was started with" {
-        return Some("the skills it was started with".into());
-    }
-    if !heading.starts_with('/') {
-        return None;
-    }
-    Some(match Path::new(heading).strip_prefix(under) {
-        Ok(rest) => rest.display().to_string(),
-        Err(_) => heading.to_string(),
-    })
 }
 
 /// The census, in its own file - these tests read this module's private rules (`gather`'s order

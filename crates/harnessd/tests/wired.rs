@@ -1145,7 +1145,7 @@ fn reingest_writes_no_summary_and_says_so_in_the_note() {
 
     // Change message zero - which is exactly what seating a new tool does to the
     // prefix - and now there is.
-    h.config_mut().system = "a different base prompt entirely".into();
+    h.set_composed_system("a different base prompt entirely");
     let r = h.reingest().expect("reingest");
 
     assert!(r.summary_turn.summary.is_empty(), "a summary turn ran");

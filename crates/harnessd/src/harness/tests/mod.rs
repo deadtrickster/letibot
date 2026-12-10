@@ -131,6 +131,7 @@ mod parallel_reads;
 mod parentage;
 mod pending_switch;
 mod prefix_on_open;
+mod prefix_pin;
 mod price_notice;
 mod prompt_lanes;
 mod prompt_rides_reingest;

@@ -199,7 +199,7 @@ fn stale_after_one_turn(dir: &Scratch, id: &str) -> (Harness, Sent) {
         "one turn, one prefill to start from"
     );
     // The prompt moves: the next turn's `auto_reseat_before_turn` carries the conversation.
-    h.cfg.system = OLD.into();
+    h.base_system = OLD.into();
     (h, sent)
 }
 

@@ -282,57 +282,6 @@ fn grown_schemas(was: &[String], is: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Did what the model is SENT move, with the standing notes left out of it? The notes and the skill
-/// pins ride one section, re-read off disk at every base rebuild, so a change there is delivered as
-/// a tail row instead of a fork: rewriting message 0 costs a full re-prefill of the conversation.
-/// What is left is the instructions outside that section and the tool schemas - the changes a
-/// re-seat exists for, since a schema the model cannot call is not a row it can read.
-fn prompt_moved(was: &StablePrefix, is: &StablePrefix) -> bool {
-    is.tools_json != was.tools_json || instructions_of(&is.system) != instructions_of(&was.system)
-}
-
-/// The row a notes change is delivered as, in place of moving the prompt. The names are
-/// `standing_notes::moved`'s, capped because this is one line of a transcript, and the sentence is
-/// the one thing the model must not have to infer: the prompt it is reading is the OLD copy, and
-/// the files on disk are the ones in force.
-pub(crate) fn notes_moved_row(names: &[(String, crate::standing_notes::Moved)]) -> String {
-    use crate::standing_notes::Moved;
-    const MOST: usize = 6;
-    let mut said: Vec<String> = Vec::new();
-    let mut shown = 0usize;
-    for (word, how) in [
-        ("new", Moved::Added),
-        ("edited", Moved::Changed),
-        ("gone", Moved::Gone),
-    ] {
-        let all: Vec<&str> = names
-            .iter()
-            .filter(|(_, m)| *m == how)
-            .map(|(n, _)| n.as_str())
-            .collect();
-        let take: Vec<&str> = all.iter().copied().take(MOST - shown).collect();
-        if take.is_empty() {
-            continue;
-        }
-        shown += take.len();
-        said.push(format!("{word} {}", take.join(", ")));
-    }
-    if shown < names.len() {
-        said.push(format!("and {} more", names.len() - shown));
-    }
-    let names = match said.is_empty() {
-        true => String::new(),
-        false => format!(" ({})", said.join("; ")),
-    };
-    format!(
-        "Standing notes updated{names}. A system update arrives as a row like this one and not as \
-         a rewrite of the prompt: message 0 is frozen for this conversation, and moving it would \
-         re-prefill the whole of it. The prompt's own copy is rebuilt where it is rebuilt anyway \
-         — at the next compaction, or at a re-seat that happens for another reason — and until \
-         then the files on disk are the ones in force; `read` one to see it in full."
-    )
-}
-
 /// The row an automatic reseat leaves: what changed, in the stale card's terms.
 pub(crate) fn auto_reseated_line(instructions: bool, notes: bool, r: &ReseatReport) -> String {
     let mut moved: Vec<String> = Vec::new();
@@ -384,20 +333,6 @@ pub fn reseated_for_the_model(summarise: bool, r: &ReseatReport) -> String {
     }
     said.push_str(" Carry on.");
     said
-}
-
-/// What [`Harness::auto_reseat_before_turn`] decided the front of a turn owes. Two kinds, because
-/// the fold is only for the re-seat: the standing-notes row is a `System` row and rides where it
-/// always rode.
-pub(crate) enum AutoSeat {
-    /// The `[reseat]` sentence. On a turn that opens with the daemon's restart sentence this is
-    /// folded INTO that sentence (R412) so one message carries both and the conversation is
-    /// prefilled once onto the new prompt; on any other turn it opens the turn as it always did.
-    Reseat(String),
-    /// A row that is not the re-seat, delivered as it has always been delivered. Boxed: a
-    /// `TranscriptItem` is a large enum and this arm sits beside a `String`, so an unboxed one makes
-    /// every `AutoSeat` the size of the biggest row a turn can carry.
-    Row(Box<TranscriptItem>),
 }
 
 /// R412: what the operator said when a re-seat was held back because the server still held the
@@ -1155,7 +1090,25 @@ impl Harness {
         Some(next)
     }
 
-    /// The prompt this daemon would compose now: `cfg.system` with the standing notes and the skill
+    /// The prompt a TURN would be sent if it ran now, for the decision `auto_reseat_before_turn`
+    /// makes: the composition this build holds (`base_system`, which a `/system` line can move) with
+    /// the notes section the session was SEATED with, and the tools seated now. The notes are
+    /// deliberately not re-read here - a note written mid-session is a hint on disk, not a rewrite of
+    /// message 0, and it is folded in at the next base rebuild ([`Self::reseat_candidate`]). Two
+    /// things follow: a note never makes this answer `Some`, and every answer it does give is a change
+    /// a tail row could not carry, which is what a re-seat exists for.
+    fn stale_candidate(&self) -> Option<StablePrefix> {
+        let next = StablePrefix {
+            system: crate::standing_notes::replace(
+                &self.base_system,
+                crate::standing_notes::carried(&self.prefix.system),
+            ),
+            tools_json: self.render.tools_json(&self.runtime.registry.schemas()),
+        };
+        (next != self.prefix).then_some(next)
+    }
+
+    /// The prompt this daemon would compose now: `base_system` with the standing notes and the skill
     /// pins re-read off disk. The ONE place the section is refreshed, so every base rebuild - the
     /// compaction, `/reseat`, a re-ingest, `/clear`, a prune and a model switch - lands on the same
     /// notes, and a notes change therefore needs no re-seat of its own: it rides whichever rebuild
@@ -1185,31 +1138,7 @@ impl Harness {
             Some(self.skills.as_ref()),
             declared.as_deref(),
         );
-        crate::standing_notes::replace(&self.cfg.system, notes.as_deref())
-    }
-
-    /// The row a notes change is delivered as, and `None` when this one has already been said. The
-    /// section is re-read before every turn and the prompt is not moved for it, so without the mark
-    /// every turn of the session would say the same thing again.
-    fn notes_moved_before_turn(&mut self, next: &StablePrefix) -> Option<TranscriptItem> {
-        let said = notes_fingerprint(next);
-        // Nothing about the notes moved - the prompt differs only where `instructions_of` masks it,
-        // which is the scratch directory's pid - or this exact change has already been said.
-        if said == notes_fingerprint(&self.prefix)
-            || self.notes_said.as_deref() == Some(said.as_str())
-        {
-            return None;
-        }
-        let names = crate::standing_notes::moved(
-            crate::standing_notes::carried(&self.prefix.system),
-            crate::standing_notes::carried(&next.system),
-            &self.cfg.workspace,
-        );
-        self.notes_said = Some(said);
-        Some(TranscriptItem::System {
-            text: notes_moved_row(&names),
-            origin: SystemOrigin::Update,
-        })
+        crate::standing_notes::replace(&self.base_system, notes.as_deref())
     }
 
     /// Record the prompt [`Self::reseat_candidate`] decided: its `stable_prefix` row, and
@@ -1405,8 +1334,7 @@ impl Harness {
         // And the harness now SPEAKS the prompt the fork landed on, as `reseat` does at the same point. Without
         // this a metered turn was still sent the OLD tool schemas after a `/reseat` that reported them rebuilt, and
         // `reseat_target` then re-forked a session already on the seated prompt.
-        self.prefix = next;
-        self.prefix_id = next_id;
+        self.speak(next, next_id);
         out.gained.sort();
         out.lost.sort();
         self.publish_settings();
@@ -1470,20 +1398,21 @@ impl Harness {
         );
     }
 
-    /// Before a turn of a session no person answers: when the prompt it speaks is stale by the
-    /// same fingerprint the open's card reads, carry the conversation onto the current one. Returns
-    /// what the turn should open with. A refusal is said once per target.
+    /// Before a turn of a session no person answers: when the TOOLS seated now are not the ones
+    /// message 0 announces, carry the conversation onto the prompt a base rebuild composes. Returns
+    /// the sentence the turn opens with, or `None`. A refusal is said once per target.
     ///
-    /// A change confined to the standing notes - which carry the skill pins - is NOT this: moving
-    /// message 0 re-prefills the whole conversation, so the change is a tail row instead, and the
-    /// section rides the next base rebuild that happens for another reason (`system_with_live_notes`).
+    /// Only a tool list, an instruction outside the standing section, or a seat can bring a turn
+    /// here: the notes and the skill pins are re-read at a base rebuild alone
+    /// ([`Self::reseat_candidate`]), so a note written mid-session is not a reason to move message 0
+    /// - moving it re-prefills the whole conversation - and is not announced as one either.
     ///
     /// `over_restart` says this turn opens with the daemon's restart sentence. That is the one
     /// moment R412 asks the cache about: the re-seat's cold prefill and the restart's own reprefill
     /// are the same bytes, so a prompt the server still holds is not re-ingested on the daemon's
     /// own say-so — the operator is asked, and the restart sentence goes out alone. Every other
     /// turn re-seats exactly as it always did.
-    pub(crate) fn auto_reseat_before_turn(&mut self, over_restart: bool) -> Option<AutoSeat> {
+    pub(crate) fn auto_reseat_before_turn(&mut self, over_restart: bool) -> Option<String> {
         // R468: the reading the daemon took when it announced this restart, for the turn that notice
         // opens — and for no other. Taken before any early return, so a turn that never reaches the
         // question does not leave a stale reading for the next one.
@@ -1498,15 +1427,7 @@ impl Harness {
         {
             return None;
         }
-        let next = self.reseat_candidate()?;
-        if ask && !prompt_moved(&self.prefix, &next) {
-            return None;
-        }
-        if !prompt_moved(&self.prefix, &next) {
-            return self
-                .notes_moved_before_turn(&next)
-                .map(|row| AutoSeat::Row(Box::new(row)));
-        }
+        let next = self.stale_candidate()?;
         // Two fingerprints, because a skill pin or a note is frozen in message 0 too and the
         // card's own one strips them.
         let want = format!(
@@ -1594,8 +1515,12 @@ impl Harness {
         // typed two prompts in holds.
         match self.reingest_riding(false) {
             Ok(r) => {
-                let instructions = instructions_of(&was.system) != instructions_of(&next.system);
-                let notes = notes_fingerprint(&was) != notes_fingerprint(&next);
+                // The fork lands on the prompt a base rebuild composes, so `self.prefix` is that
+                // prompt by the time this returns: the notes it re-read are named here, and the
+                // section the model was reading is the one before the fork.
+                let instructions =
+                    instructions_of(&was.system) != instructions_of(&self.prefix.system);
+                let notes = notes_fingerprint(&was) != notes_fingerprint(&self.prefix);
                 let mut line = auto_reseated_line(instructions, notes, &r);
                 // The verdict this re-seat was made on, and the replica that gave it. Without it a
                 // `Gone` that was wrong leaves no trace: the row says the prompt moved and nothing
@@ -1615,7 +1540,7 @@ impl Harness {
                 self.hub.warn("reseated", line);
                 let text = reseated_for_the_model(false, &r);
                 self.trail.say(Speaker::Agent, &text, Some(Instant::now()));
-                Some(AutoSeat::Reseat(text))
+                Some(text)
             }
             Err(e) => {
                 self.auto_reseat_refused = Some(want);
@@ -1904,8 +1829,7 @@ impl Harness {
             // Only after the fork has landed: until then this harness is still
             // speaking the old prompt, and a `self.prefix` that ran ahead of the
             // transcript would make every later turn build the wrong bytes.
-            self.prefix = next;
-            self.prefix_id = next_id;
+            self.speak(next, next_id);
             Ok(ReseatReport {
                 fork,
                 summary_turn: outcome,
@@ -2698,6 +2622,17 @@ impl Harness {
         }
     }
 
+    /// Take on a prompt the conversation now speaks: the bytes, the store's address for them, and the
+    /// two claims about them - `base_system`, which the next stale check and base rebuild read, and
+    /// `cfg.system`, which is what a reader asking the config is told. One method, so the three
+    /// places a prompt moves cannot disagree about any of the three.
+    fn speak(&mut self, prefix: StablePrefix, id: String) {
+        self.prefix = prefix;
+        self.prefix_id = id;
+        self.base_system = self.prefix.system.clone();
+        self.cfg.system = self.prefix.system.clone();
+    }
+
     /// Take on the prompt the fork just opened under, and only after the fork has landed: until then this
     /// harness still speaks the old prompt, and a `self.prefix` ahead of the transcript would make every later turn
     /// build the wrong bytes. Returns what the announced tool list gained and lost.
@@ -2710,8 +2645,7 @@ impl Harness {
         };
         let before = tool_names(&self.prefix.tools_json);
         let after = tool_names(&prefix.tools_json);
-        self.prefix = prefix;
-        self.prefix_id = id;
+        self.speak(prefix, id);
         (
             after.difference(&before).cloned().collect(),
             before.difference(&after).cloned().collect(),

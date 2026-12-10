@@ -287,7 +287,7 @@ fn a_prompt_that_moves_while_the_session_runs_is_caught_at_the_next_turn() {
     let mut h = open(&dir, QUEUE, None);
     h.submit_operator("one").expect("the first turn runs");
     assert!(reseat_rows(&h).is_empty(), "a fresh session is current");
-    h.cfg.system = format!("{}\nA rule read live.", h.cfg.system);
+    h.base_system = format!("{}\nA rule read live.", h.base_system);
     h.submit_operator("two").expect("the second turn runs");
     assert_eq!(reseat_rows(&h).len(), 1, "{:#?}", h.items());
     assert!(h.prefix.system.contains("A rule read live."));
@@ -299,7 +299,7 @@ fn the_switch_turns_the_reseat_back_into_the_card() {
     let mut h = open(&dir, QUEUE, None);
     h.cfg.leticode.sessions.auto_reseat = Some(false);
     assert_eq!(h.config().on_stale(), crate::config::OnStale::Ask);
-    h.cfg.system = format!("{}\nA rule read live.", h.cfg.system);
+    h.base_system = format!("{}\nA rule read live.", h.base_system);
     h.submit_operator("one").expect("the turn runs");
     assert!(reseat_rows(&h).is_empty());
 }
@@ -315,7 +315,7 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
         .connection_of("stable_prefix")
         .execute_batch("ALTER TABLE stable_prefix RENAME TO stable_prefix_away")
         .expect("the table moves away");
-    h.cfg.system = format!("{}\nA rule read live.", h.cfg.system);
+    h.base_system = format!("{}\nA rule read live.", h.base_system);
     let old = h.prefix.clone();
     assert!(
         h.auto_reseat_before_turn(false).is_none(),
@@ -334,26 +334,27 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
     assert_eq!(warned(&h, "auto_reseat_failed").len(), 1);
 }
 
-/// One turn with no pin, then reopened with `[skills] pin` naming one: only the standing-notes
-/// section of the composed prompt moved.
+/// One turn with no pin, then reopened with `[skills] pin` naming one: the pin rides the
+/// standing-notes section, which a resume does not re-compose. Message 0 is the copy the session was
+/// seated with, so the pin is composed nowhere the model can see it yet.
 fn repinned(dir: &Scratch, id: &str) -> Harness {
     let mut h = open(dir, id, None);
     h.submit_operator("first").expect("the first turn runs");
     drop(h);
     let h = open_pinned(dir, id, None, &["ghost-skill"]);
     assert!(
-        h.config().system.contains("`ghost-skill`"),
-        "the pin is composed"
+        !h.config().system.contains("`ghost-skill`"),
+        "a resume speaks the prompt it was seated with, not this build's composition"
     );
     assert!(
         !h.prefix.system.contains("`ghost-skill`"),
-        "and not spoken yet"
+        "and the pin is not in the bytes either"
     );
     h
 }
 
 #[test]
-fn a_changed_skill_pin_is_a_row_and_the_prompt_stays_where_it_was() {
+fn a_changed_skill_pin_is_not_sent_until_the_rebuild() {
     let dir = Scratch::new("auto-reseat-pin");
     let mut h = repinned(&dir, QUEUE);
     let was = h.prefix.clone();
@@ -367,15 +368,13 @@ fn a_changed_skill_pin_is_a_row_and_the_prompt_stays_where_it_was() {
     assert!(warned(&h, "reseated").is_empty(), "nothing was re-seated");
     assert_eq!(h.prefix, was, "the prompt is byte for byte what it was");
     assert_eq!(h.prefix_id, id, "and no new prefix row was written");
-    let rows = notes_rows(&h);
-    assert_eq!(rows.len(), 1, "one row says it: {:#?}", h.items());
     assert!(
-        rows[0].contains("the skills index"),
-        "and says which part of the section moved: {}",
-        rows[0]
+        notes_rows(&h).is_empty(),
+        "and nothing was announced: the pin was never in the prompt: {:#?}",
+        h.items()
     );
     h.submit_operator("again").expect("the next turn runs");
-    assert_eq!(notes_rows(&h).len(), 1, "said once, not once a turn");
+    assert!(notes_rows(&h).is_empty(), "{:#?}", h.items());
     // And the change reaches the prompt where the prompt is rebuilt anyway.
     h.reingest().expect("a re-seat that happens anyway");
     assert!(h.prefix.system.contains("`ghost-skill`"));
@@ -405,35 +404,6 @@ fn an_unchanged_reopen_has_no_card() {
     assert_eq!(h.session_registry.stale_prefix(id), None);
 }
 
-/// The row a notes change is delivered as: what moved, said first, and the list capped because it is
-/// one line of a transcript. The sentence after it is the one the model must not have to infer - the
-/// prompt it is reading is the old copy.
-#[test]
-fn the_notes_row_names_what_moved_and_caps_the_list() {
-    use crate::standing_notes::Moved;
-    let said = notes_moved_row(&[("AGENTS.md".into(), Moved::Changed)]);
-    assert!(
-        said.starts_with("Standing notes updated (edited AGENTS.md)."),
-        "{said}"
-    );
-    assert!(
-        said.contains("system update") && said.contains("the files on disk are the ones in force"),
-        "{said}"
-    );
-    let many: Vec<(String, Moved)> = (0..9)
-        .map(|n| (format!("n{n}.md"), Moved::Added))
-        .chain([("gone.md".to_string(), Moved::Gone)])
-        .collect();
-    let said = notes_moved_row(&many);
-    assert!(
-        said.contains("(new n0.md, n1.md, n2.md, n3.md, n4.md, n5.md; and 4 more)"),
-        "{said}"
-    );
-    // Nothing named at all still says the one thing that matters.
-    let said = notes_moved_row(&[]);
-    assert!(said.starts_with("Standing notes updated. "), "{said}");
-}
-
 /// Every row the harness wrote as a mid-conversation SYSTEM UPDATE, which is what a notes change
 /// is delivered as - `SystemOrigin::Bootstrap` is message 0 and not this. A compaction writes one
 /// of these too (its summary note), so the notes rows are counted apart.
@@ -458,11 +428,13 @@ fn notes_rows(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// A note written mid-conversation is a ROW and never a re-seat. The defect this pins: a session
-/// that wrote its own notes reseated at its next turn, and the re-seat is a full re-prefill of the
-/// whole conversation (measured: 219 102 tokens, 85 s).
+/// A note written mid-conversation is NOT a re-seat and NOT a row: message 0 is the bytes the
+/// session was seated with, and the notes index is re-read where a base rebuild happens (a
+/// compaction, a re-seat). The defect this pins: the notes section was re-read before every turn,
+/// so a note the model had never been given was announced as a prompt change - and a session that
+/// wrote its own notes reseated at its next turn, a full re-prefill (measured: 219 102 tokens, 85 s).
 #[test]
-fn a_changed_note_is_a_row_and_the_prefix_is_byte_identical() {
+fn a_changed_note_is_not_sent_and_is_not_announced() {
     let dir = Scratch::new("note-row");
     std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
     let (mut h, sent) = open_recording(&dir, QUEUE);
@@ -487,29 +459,29 @@ fn a_changed_note_is_a_row_and_the_prefix_is_byte_identical() {
         crate::standing_notes::carried(&was.system),
         "the section the model is reading is the one it opened with"
     );
+    // The harness's own claim about the prompt it speaks is that same copy, not the live one.
+    assert_eq!(
+        h.config().system,
+        h.prefix.system,
+        "the live half must not claim a prompt the model is not sent"
+    );
     // And what the provider was SENT: the same bytes on both rounds, one cold prefill and not two.
     let sent = sent.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
     assert!(sent.len() >= 2, "two rounds: {sent:?}");
     assert_eq!(sent[0].0, sent[1].0, "the second round re-used the prefix");
     assert!(sent[1].1 > sent[0].1, "and carried the new row under it");
 
-    // The change is in the conversation as a system update, naming what moved.
-    let rows = notes_rows(&h);
-    assert_eq!(rows.len(), 1, "{:#?}", h.items());
+    // Nothing says the prompt moved, because it did not: the note is on disk and in the `notes`
+    // tool's own answer, and the prompt folds it in where the prompt is rebuilt.
     assert!(
-        rows[0].starts_with("Standing notes updated (edited AGENTS.md)."),
-        "{}",
-        rows[0]
-    );
-    assert!(
-        rows[0].contains("system update") && rows[0].contains("next compaction"),
-        "it says what it is and where it lands: {}",
-        rows[0]
+        notes_rows(&h).is_empty(),
+        "a note the model was never given is not a prompt change: {:#?}",
+        notes_rows(&h)
     );
 
-    // Once, not once a turn: the section is re-read before every turn.
+    // Once, not once a turn.
     h.submit_operator("again").expect("the next turn runs");
-    assert_eq!(notes_rows(&h).len(), 1, "{:#?}", h.items());
+    assert!(notes_rows(&h).is_empty(), "{:#?}", h.items());
 }
 
 /// The fold: the next base rebuild - a compaction, `/reseat`, a prune, a model switch - carries the
@@ -532,9 +504,9 @@ fn the_next_base_rebuild_folds_the_note_in() {
         "the note is in the prefix now"
     );
     assert!(reseat_rows(&h).is_empty(), "and no re-seat row was written");
-    // A second turn has nothing further to say: the prompt carries the note.
+    // A second turn has nothing further to say, and no row was ever written: the prompt carries it.
     h.submit_operator("after").expect("the turn runs");
-    assert_eq!(notes_rows(&h).len(), 1, "said once, folded once");
+    assert!(notes_rows(&h).is_empty(), "no row, folded once");
 }
 
 /// The change that must still re-seat, named: message 0's INSTRUCTIONS, outside the notes section.
@@ -548,7 +520,7 @@ fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
     let mut h = open(&dir, QUEUE, None);
     h.submit_operator("first").expect("the first turn runs");
     std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
-    h.cfg.system = format!("{}\nA rule read live.", h.cfg.system);
+    h.base_system = format!("{}\nA rule read live.", h.base_system);
     h.submit_operator("next").expect("the turn runs");
 
     assert_eq!(reseat_rows(&h).len(), 1, "one re-seat: {:#?}", h.items());
@@ -580,8 +552,8 @@ fn a_changed_note_gives_an_operator_session_no_card_and_no_reseat() {
     std::fs::write(dir.0.join("AGENTS.md"), "note-two: a later generation\n").unwrap();
     let mut h = open(&dir, id, None);
     assert!(
-        h.config().system.contains("note-two"),
-        "the note is composed"
+        !h.config().system.contains("note-two"),
+        "the note is not in the prompt the session speaks, nor in the one it claims"
     );
     assert_eq!(
         h.session_registry.stale_prefix(id),

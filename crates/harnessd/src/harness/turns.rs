@@ -2127,9 +2127,7 @@ impl Harness {
         let mut reprefilling = opens_with_restart;
         match self.auto_reseat_before_turn(opens_with_restart) {
             None => {}
-            // Not the re-seat: the standing-notes row rides where it always rode.
-            Some(super::wall::AutoSeat::Row(row)) => items.insert(0, *row),
-            Some(super::wall::AutoSeat::Reseat(text)) => {
+            Some(text) => {
                 reprefilling = true;
                 match items.iter_mut().find(|row| is_restart_notice(row)) {
                     Some(row) => append_as_a_paragraph(row, &text),

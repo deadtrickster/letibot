@@ -245,6 +245,13 @@ pub struct Harness {
     /// this daemon would render now. Compaction forks with it for the same reason a resume keeps it,
     /// since rewriting message 0 forces a full cold re-prefill.
     prefix: StablePrefix,
+    /// The prompt this BUILD composes for the session - the instructions, the seat's overlay and the
+    /// session's own paragraph, with the standing notes as they were at the last open or rebuild.
+    /// Never sent: [`Harness::prefix`] is what the model reads. This is the half a stale check and a
+    /// base rebuild compare against, so `cfg.system` can stay the honest answer to "what is this
+    /// session speaking" (the pinned bytes) without losing the question "what would this build
+    /// compose now".
+    base_system: String,
     /// The store's content address for [`Harness::prefix`]. Empty when there is no
     /// store, and never read in that case - compaction is refused before the id
     /// would be used.
@@ -386,10 +393,6 @@ pub struct Harness {
     /// The stale target a session that asks last had its cache probed for, so the probe runs
     /// once per target and a warm answer leaves the card alone.
     pub(crate) cold_probed: Option<String>,
-    /// The standing notes' fingerprint as the model was last TOLD about them, not as the prompt
-    /// carries them: a notes change is a tail row and never a re-seat, so the same change must not
-    /// be said again on every turn before a compaction folds it into the prompt.
-    notes_said: Option<String>,
     /// A fork whose rows are not all stored yet - sealed by [`Harness::seal_fork`]
     /// once they are.
     unsealed_fork: Option<UnsealedFork>,
@@ -1889,8 +1892,25 @@ impl Harness {
     /// The session's own config, to change a decision that is the session's
     /// rather than the daemon's - `auto_compact` turning itself off after a
     /// compaction that did not free enough. See `Sessions::compact_if_at_the_wall`.
+    ///
+    /// `cfg.system` is the prompt this session SPEAKS, not the instructions it would compose from:
+    /// a change to message 0 goes through [`Harness::set_composed_system`].
     pub fn config_mut(&mut self) -> &mut Config {
         &mut self.cfg
+    }
+
+    /// The instructions this session's prompt is composed from - this build's composition as of the
+    /// last open or base rebuild. Not the bytes in force: those are [`Harness::config`]'s `system`
+    /// and [`Harness::prefix`], which move only at a rebuild.
+    pub fn composed_system(&self) -> &str {
+        &self.base_system
+    }
+
+    /// Move the instructions the next base rebuild composes from - what seating a tool or editing
+    /// the prompt does. The bytes this session is sent do not move until that rebuild: message 0 is
+    /// frozen, and rewriting it is a full cold re-prefill.
+    pub fn set_composed_system(&mut self, system: impl Into<String>) {
+        self.base_system = system.into();
     }
 
     pub fn transcript_id(&self) -> &str {
@@ -2626,8 +2646,8 @@ pub use wall::{
 };
 #[cfg(test)]
 pub(crate) use wall::{
-    Resident, fold_leaves_room, fold_split_with_room, grown_with_how, notes_moved_row, reread_said,
-    roll_resident, schema_change, smaller_tail, wall_stops_round,
+    Resident, fold_leaves_room, fold_split_with_room, grown_with_how, reread_said, roll_resident,
+    schema_change, smaller_tail, wall_stops_round,
 };
 pub(crate) use wall::{
     UnsealedFork, WallAnchor, compacted_line, reasoning_text, recovered_scale, round_backstop,

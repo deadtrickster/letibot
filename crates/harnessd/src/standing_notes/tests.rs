@@ -327,61 +327,6 @@ fn a_lowercase_agents_md_is_read() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
-/// `moved` is what a notes change SAYS, and its two rules are asserted: a block is a note FILE or one
-/// of the generated lists, and a `### ` heading inside a note's own markdown is that note's text
-/// rather than another block.
-#[test]
-fn moved_names_the_note_files_and_not_the_headings_inside_them() {
-    let ws = dir("moved");
-    let agents = ws.join("AGENTS.md");
-    let gone = ws.join("gone.md");
-    let one = |body: &str, gone_note: bool, index: bool| {
-        let mut s = format!(
-            "{BEGIN}\nthe preamble\n\n### {}\n{body}\n### Rakes\nstale text\n",
-            agents.display()
-        );
-        if gone_note {
-            s.push_str(&format!(
-                "\n### {}\na note that goes away\n",
-                gone.display()
-            ));
-        }
-        if index {
-            s.push_str("\n### skills — 1 pinned of 9; `skill` loads a body\n- one\n");
-        }
-        s.push_str(END);
-        s
-    };
-    let (was, is) = (one("note-one", true, false), one("note-two", false, true));
-    assert_eq!(
-        moved(Some(&was), Some(&is), &ws),
-        vec![
-            ("AGENTS.md".to_string(), Moved::Changed),
-            ("the skills index".to_string(), Moved::Added),
-            ("gone.md".to_string(), Moved::Gone),
-        ]
-    );
-    // The note's own `### Rakes` is inside the file, so its text moving is the FILE changing - and
-    // the skills index's heading carries a count, so a pin moving is that one list changing.
-    let (before, after) = (one("note-two", false, true), one("note-two", false, true));
-    let after = after.replace("stale text", "fresh text");
-    assert_eq!(
-        moved(Some(&before), Some(&after), &ws),
-        vec![("AGENTS.md".to_string(), Moved::Changed)]
-    );
-    assert_eq!(
-        moved(None, Some(&is), &ws)
-            .into_iter()
-            .map(|(n, m)| (n, m == Moved::Added))
-            .collect::<Vec<_>>(),
-        vec![
-            ("AGENTS.md".to_string(), true),
-            ("the skills index".to_string(), true),
-        ]
-    );
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
 /// The order is the one `gather` states: `AGENTS.md`, then the box-wide notes, then the project's
 /// each directory newest first and ties by name.
 #[test]

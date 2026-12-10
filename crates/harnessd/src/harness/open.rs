@@ -4208,6 +4208,13 @@ impl Harness {
             &dialect_sha,
             &mut notes,
         )?;
+        // The prompt this session SPEAKS is `prefix`, and `cfg.system` is made to say the same thing:
+        // on a resume that is the STORED bytes, not this build's fresh composition with the notes as
+        // they are on disk now. A base rebuild re-reads the notes from here (`system_with_live_notes`),
+        // so nothing outside a re-seat or a compaction can move what this session is sent. The
+        // composition itself is kept: it is what the next stale check compares against.
+        let base_system = cfg.system.clone();
+        cfg.system = prefix.system.clone();
         // The sentence is left in the registry at the END of `open`, after the stored
         // conversation has been republished - see the comment there.
 
@@ -4391,6 +4398,7 @@ impl Harness {
             corpus: corpus_sink,
             transcript_id,
             prefix,
+            base_system,
             prefix_id,
             persisted,
             system_updates: 0,
@@ -4435,7 +4443,6 @@ impl Harness {
             restart_read: None,
             prefix_warm_answer: None,
             cold_probed: None,
-            notes_said: None,
             unsealed_fork: None,
             meter: Default::default(),
             intent,

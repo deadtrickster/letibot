@@ -44,7 +44,7 @@ fn a_verbatim_reseat_keeps_the_measurement_and_moves_its_anchor() {
 
     // Message zero changes - what seating a new tool does - and the conversation is re-seated
     // onto it verbatim.
-    h.config_mut().system = "a different base prompt entirely".into();
+    h.set_composed_system("a different base prompt entirely");
     h.reingest().expect("the re-seat");
 
     let row = store.session("keep").unwrap().expect("the session row");
