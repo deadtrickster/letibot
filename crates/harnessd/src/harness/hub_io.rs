@@ -220,18 +220,18 @@ impl HubSteering {
         }
     }
 
-    /// Whether a queued line is `/models NAME` with a when-word the running turn acts on itself:
-    /// the question, or a shortcut's moment. The plain line is left for the turn's own
-    /// `apply_queued_model`, at the next attempt, as it always was - unless the round is stalled,
-    /// which [`Self::switch_asked`] takes up here.
+    /// Whether a queued line is `/models NAME` with a when-word the running turn acts on itself: a
+    /// shortcut's moment. The question (`Ask`) is NOT taken here - it is left for the turn's own
+    /// `apply_queued_model`, the one door with `&mut self` that can RECORD the moment and pose the
+    /// card, so a `when` pick mid-turn is no longer dropped (R500). The plain line is left for the
+    /// same door at the next attempt, as it always was - unless the round is stalled, which
+    /// [`Self::switch_asked`] takes up here.
     fn asks_when(kind: &CommandKind) -> bool {
         match kind {
             CommandKind::Slash { line } => matches!(
                 crate::slash::Slash::parse(line),
                 crate::slash::Slash::ModelsSet {
-                    when: crate::slash::ModelsWhen::Ask
-                        | crate::slash::ModelsWhen::NextRound
-                        | crate::slash::ModelsWhen::Now,
+                    when: crate::slash::ModelsWhen::NextRound | crate::slash::ModelsWhen::Now,
                     ..
                 }
             ),
@@ -304,7 +304,7 @@ impl HubSteering {
                 let line = line.clone();
                 // Resolved at pickup, not left for the round: a line this turn would refuse has
                 // to be ANSWERED here, because the stalled round is not coming back to answer it.
-                match super::switch_ask::resolve_line(&line) {
+                match super::switch_ask::resolve_line(&line, ask.providers_file.as_deref()) {
                     Err(why) => {
                         self.hub.warn(
                             "slash_refused",

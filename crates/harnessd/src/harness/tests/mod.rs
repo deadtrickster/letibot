@@ -96,6 +96,7 @@ mod auto_reseat;
 mod card_fixtures;
 mod cheap_wake;
 mod child_mode;
+mod child_model_switch;
 mod child_shadow;
 mod childcap;
 mod children;

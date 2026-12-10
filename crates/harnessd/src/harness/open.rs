@@ -3481,7 +3481,29 @@ impl Harness {
             }
             (adj, _) => {
                 let adj: Box<dyn Adjudicator> = match (adj, cfg.adjudicator) {
-                    (Some(a), _) => a,
+                    // A handed adjudicator - every real child, which carries its own
+                    // `SubagentAdjudicator`. The adjudicator is the caller's, but the question path
+                    // is still this session's to fill: a child's `ask_user_question` and a switch's
+                    // "when" card go through the same `question_head`, and left empty here they went
+                    // to `Headless` - the card never reached a head (R500). The tree's answers are
+                    // reused, NOT replaced: `head_answers_slot` is already seeded with the tree's
+                    // root (`parts.tree_head`), and a child's card is answered by that root, so
+                    // only the question slot is filled here and the sink is left to the tree.
+                    (Some(a), _) => {
+                        if let Some(answers) = head_answers_slot
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone()
+                        {
+                            *question_head.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(Arc::new(
+                                    crate::answers::HeadQuestioner::new(hub.clone(), answers)
+                                        .with_ask_log(asked.clone())
+                                        .with_workspace(cfg.workspace.clone()),
+                                ));
+                        }
+                        a
+                    }
                     // The answer path, installed as one act: the sink has to be on the hub before
                     // the adjudicator can be asked anything, since it posts to that hub and then
                     // waits. Separating the two lines is a session that asks nobody can answer.
@@ -4301,6 +4323,7 @@ impl Harness {
             question_head.clone(),
             session_registry.bell().clone(),
             cfg.session_id.clone(),
+            cfg.providers_file.clone(),
         ));
         // The rows published at open are `providers.toml`'s as it stands: the stamp the follow
         // compares against, so a picker opened before any edit finds nothing to do.

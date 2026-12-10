@@ -78,10 +78,19 @@ pub(crate) struct SwitchAsk {
     pub(crate) question: QuestionSlot,
     pub(crate) bell: Arc<Bell>,
     pub(crate) session_id: String,
+    /// The session's OWN providers file, the one its provider is built from: a name resolved out of
+    /// the box default is one this session may not be able to run (R495), so every read here - the
+    /// shortcut's line, the card's costs - takes this rather than the machine's.
+    pub(crate) providers_file: Option<std::path::PathBuf>,
 }
 
 impl SwitchAsk {
-    pub(crate) fn new(question: QuestionSlot, bell: Arc<Bell>, session_id: String) -> Self {
+    pub(crate) fn new(
+        question: QuestionSlot,
+        bell: Arc<Bell>,
+        session_id: String,
+        providers_file: Option<std::path::PathBuf>,
+    ) -> Self {
         SwitchAsk {
             cell: Mutex::new(None),
             abort: AtomicBool::new(false),
@@ -90,6 +99,7 @@ impl SwitchAsk {
             question,
             bell,
             session_id,
+            providers_file,
         }
     }
 
@@ -139,15 +149,17 @@ impl SwitchAsk {
                 by,
                 subagents,
             })),
-            Asked::Line { line, when } => Some(resolve_line(&line).map(
-                |(choice, target, subagents)| AskedSwitch {
-                    choice,
-                    target,
-                    when,
-                    by: "shortcut".into(),
-                    subagents,
-                },
-            )),
+            Asked::Line { line, when } => {
+                Some(resolve_line(&line, self.providers_file.as_deref()).map(
+                    |(choice, target, subagents)| AskedSwitch {
+                        choice,
+                        target,
+                        when,
+                        by: "shortcut".into(),
+                        subagents,
+                    },
+                ))
+            }
             Asked::Open { .. } => None,
         }
     }
@@ -207,7 +219,10 @@ impl SwitchAsk {
 /// conversation's scope; for the subagents' it is a legitimate target and the last member is the name.
 /// `pub(crate)` for `HubSteering::switch_asked`'s reason: a stalled round answers a plain line at
 /// pickup, so the rule is read there too rather than left for the round that may never return.
-pub(crate) fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String, bool), String> {
+pub(crate) fn resolve_line(
+    line: &str,
+    file: Option<&std::path::Path>,
+) -> Result<(Option<ProviderConfig>, String, bool), String> {
     let crate::slash::Slash::ModelsSet {
         provider,
         model,
@@ -220,7 +235,7 @@ pub(crate) fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String
     };
     // The key a line pasted is stored here, as it is on the base path: a credential is not a
     // preference, and a switch that dropped it would make somebody paste it twice.
-    match crate::slash::models_request(&provider, model.as_deref(), key.as_deref(), subagents, None)
+    match crate::slash::models_request(&provider, model.as_deref(), key.as_deref(), subagents, file)
         .map_err(|lines| lines.join("; "))?
     {
         crate::slash::ModelsRequest::Subagents { target, .. } => Ok((
@@ -247,7 +262,7 @@ pub(crate) fn resolve_line(line: &str) -> Result<(Option<ProviderConfig>, String
 /// and leave the answer for the turn to apply where its moment comes.
 fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
     let echo = crate::slash::echo(&line);
-    let (choice, target, subagents) = match resolve_line(&echo) {
+    let (choice, target, subagents) = match resolve_line(&echo, ask.providers_file.as_deref()) {
         Ok(x) => x,
         Err(why) => {
             ask.clear();
@@ -806,6 +821,7 @@ mod tests {
                 ))),
                 Bell::new(),
                 "s".into(),
+                None,
             ));
             if let Some(facts) = facts {
                 ask.note(facts);

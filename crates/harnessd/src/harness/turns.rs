@@ -4137,19 +4137,67 @@ impl Harness {
                 _ => crate::slash::ModelsWhen::TurnEnd,
             };
             // The picker's `when` is a question, and the card is its reply: asked from its own
-            // thread, since the question door blocks its caller until it is answered.
+            // thread, since the question door blocks its caller until it is answered. The moment is
+            // RESOLVED and RECORDED here, though, not left to the card: this door has `&mut self`,
+            // so a conversation switch is pended for the turn's end before the card is posed, and a
+            // line this turn would refuse is answered here rather than dropped (R500). The card's
+            // answer, when one comes, promotes or replaces what stands.
             if when == crate::slash::ModelsWhen::Ask {
-                if let Err(why) = self.switch_ask.ask_when(&self.hub, line) {
-                    self.hub.warn("model_switch_not_asked", why);
+                match crate::harness::switch_ask::resolve_line(
+                    &line,
+                    self.cfg.providers_file.as_deref(),
+                ) {
+                    Err(why) => {
+                        self.hub.warn(
+                            "slash_refused",
+                            format!("/{}\n{why}", crate::slash::echo(&line)),
+                        );
+                    }
+                    // The children's moment: the card is the whole of it, and this session's own
+                    // turns do not move, so nothing is pended for them.
+                    Ok((_, _, true)) => {
+                        if let Err(why) = self.switch_ask.ask_when(&self.hub, line.clone()) {
+                            self.hub.warn("model_switch_not_asked", why);
+                        }
+                    }
+                    // This conversation's switch: recorded for the turn's end first, so the moment
+                    // stands even if the card goes unanswered, then asked - the card only chooses a
+                    // different moment, which promotes what already waits.
+                    Ok((choice, target, false)) => {
+                        self.pend_switch_at(choice, target, SwitchWhen::TurnEnd);
+                        if let Err(why) = self.switch_ask.ask_when(&self.hub, line.clone()) {
+                            self.hub.warn("model_switch_not_asked", why);
+                        }
+                    }
                 }
                 continue;
             }
-            // A shortcut's moment, typed while no call was in flight: left for the read below.
+            // A shortcut's moment. The turn's end is recorded and the pending switch stands now, so
+            // the turn's end - the door `end_turn_clock` uses - finds it there. A moment that is NOT
+            // the turn's end is recorded here and said in the pending line's own words, and the round
+            // reads it at its next boundary - a `now` also raises the abort that cancels the call in
+            // flight. This is the mid-turn door, so a `now` or `next-round` is RECORDED rather than
+            // applied: the ladder goes on against the model the turn started on, and said now - or a
+            // shortcut that answered nothing for a minute reads as a click nobody heard (R500).
             if let Some(moment) = SwitchWhen::of_line(when) {
-                self.switch_ask.stash_line(line, moment);
-                made |= self
-                    .read_the_asked_switch(ReadAs::Boundary)
-                    .unwrap_or(false);
+                self.switch_ask.stash_line(line.clone(), moment);
+                if moment == SwitchWhen::TurnEnd {
+                    made |= self
+                        .read_the_asked_switch(ReadAs::Boundary)
+                        .unwrap_or(false);
+                } else {
+                    let target = line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or_default()
+                        .to_string();
+                    let now = self.model_name();
+                    self.hub.warn(
+                        "model_switch_pending",
+                        super::models::pending_said(&now, &target, moment),
+                    );
+                    made = true;
+                }
                 continue;
             }
             let reply = match crate::slash::Slash::parse(&line) {
