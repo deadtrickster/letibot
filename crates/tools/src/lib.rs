@@ -174,11 +174,15 @@ pub fn with_session_tools(
     skill_seat: builtins::skill::Seat,
     lsp: std::sync::Arc<builtins::lsp::LspConfig>,
     reach: builtins::task::TaskReach,
+    // `[tools] todo_write_partial`: a write with some bad entries keeps the good rows. The tool's
+    // default is the same, so only a `false` in the operator's file travels.
+    todo_partial: bool,
 ) -> Result<Registry, RegisterError> {
     let todo = match children {
         Some(children) => builtins::todo::TodoWriteTool::with_children(board, children),
         None => builtins::todo::TodoWriteTool::new(board),
     };
+    let todo = todo.with_partial(todo_partial);
     // The room, for the one field that leaves this session: a row that waits on another session's
     // answer. Additive, so a runtime with no room keeps asking the operator and nothing else.
     let todo = match asks {
@@ -410,6 +414,7 @@ mod tests {
             builtins::skill::Seat::new(),
             std::sync::Arc::new(builtins::lsp::LspConfig::default()),
             builtins::task::TaskReach::anywhere(),
+            true, // `[tools] todo_write_partial`, the default
         )
         .expect("todo_write registers");
         // The ceiling binds what a SESSION is given, not what the registry holds: this one

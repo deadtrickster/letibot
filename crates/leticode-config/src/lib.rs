@@ -1238,6 +1238,7 @@ fn exec_keys(value: &toml::Value) -> Result<ExecKeys, String> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ToolKeys {
     pub parallel: Option<bool>,
+    pub todo_write_partial: Option<bool>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -1245,17 +1246,22 @@ pub struct ToolKeys {
 struct ToolsTable {
     #[serde(default)]
     parallel: Option<bool>,
+    #[serde(default)]
+    todo_write_partial: Option<bool>,
 }
 
 fn tools_keys(value: &toml::Value) -> Result<ToolKeys, String> {
     let t: ToolsTable = value.clone().try_into().map_err(|e: toml::de::Error| {
         format!(
-            "[tools]: {e}; the key is `parallel` (bool), which runs a round's adjacent \
-                 reads at once, and `false` runs every call one at a time"
+            "[tools]: {e}; the keys are `parallel` (bool), which runs a round's adjacent \
+                 reads at once and `false` runs every call one at a time, and \
+                 `todo_write_partial` (bool), which lets a `todo_write` keep the rows that \
+                 are good and name the ones that are not"
         )
     })?;
     Ok(ToolKeys {
         parallel: t.parallel,
+        todo_write_partial: t.todo_write_partial,
     })
 }
 
@@ -3957,6 +3963,10 @@ impl LeticodeConfig {
             },
             tools: ToolKeys {
                 parallel: other.tools.parallel.or(self.tools.parallel),
+                todo_write_partial: other
+                    .tools
+                    .todo_write_partial
+                    .or(self.tools.todo_write_partial),
             },
             exec: ExecKeys {
                 auto_background: other.exec.auto_background.or(self.exec.auto_background),
@@ -4188,6 +4198,12 @@ impl LeticodeConfig {
     /// and `false` is when every call runs alone in the order the model proposed it.
     pub fn parallel_reads(&self) -> bool {
         self.tools.parallel.unwrap_or(true)
+    }
+
+    /// Whether a `todo_write` that mixes good rows with bad ones keeps the good ones: \
+    /// `[tools] todo_write_partial`, on by default. Off, one bad entry refuses the whole call.
+    pub fn todo_write_partial(&self) -> bool {
+        self.tools.todo_write_partial.unwrap_or(true)
     }
 
     /// The running-children limits: `[subagents]` over the built-in 8 per tree, 32 per daemon, queue.

@@ -2914,6 +2914,7 @@ impl Harness {
             // start - listed in `task`'s description and enforced at the spawn - and, for the
             // queue's own session, the reviewers it was handed and no other session.
             crate::profiles::reach(&cfg, &crate::profiles::table(&cfg)),
+            cfg.leticode.todo_write_partial(),
         )
         .map_err(|e| HarnessError::Setup(format!("registering the todo tool: {e}")))?;
         registry

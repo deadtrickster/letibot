@@ -3462,6 +3462,9 @@ pub struct TodoWriteTool {
     /// The other boards a `todo` wait may name. `None` in a runtime with no store, and the wait is
     /// then refused by name.
     boards: Option<Arc<dyn Boards>>,
+    /// `[tools] todo_write_partial`, on by default: a `todos` list with bad ENTRIES in it writes the
+    /// good ones and names the bad ones by index, instead of refusing the whole call.
+    partial: bool,
 }
 
 impl TodoWriteTool {
@@ -3471,6 +3474,7 @@ impl TodoWriteTool {
             children: None,
             asks: None,
             boards: None,
+            partial: true,
         }
     }
 
@@ -3482,6 +3486,7 @@ impl TodoWriteTool {
             children: Some(children),
             asks: None,
             boards: None,
+            partial: true,
         }
     }
 
@@ -3497,6 +3502,14 @@ impl TodoWriteTool {
     /// answer. Additive, so a runtime with no room keeps asking the operator and nothing else.
     pub fn with_asks(mut self, asks: Arc<dyn AskLink>) -> Self {
         self.asks = Some(asks);
+        self
+    }
+
+    /// Whether a `todos` list with bad entries in it is written all the same, the good rows landing
+    /// and each bad one named by its index (`[tools] todo_write_partial`). `false` is the old rule:
+    /// one bad entry refuses the whole call and writes nothing.
+    pub fn with_partial(mut self, partial: bool) -> Self {
+        self.partial = partial;
         self
     }
 }
@@ -3813,15 +3826,33 @@ impl TodoWriteTool {
         // A MISSING `todos` IS NOT A MISSING ARGUMENT ANY MORE. `update` and `operator` name a
         // row on their own, which is the whole point of `update`; what is refused is a call that
         // names no row by ANY of the three - see the block below the target path.
-        let parsed = match args.get("todos").and_then(|v| v.as_array()) {
-            Some(list) => match parse_rows(list) {
+        //
+        // A partial write (`[tools] todo_write_partial`, on) answers with the rows that are good
+        // and the entries that were not; the bad ones are collected here and said at the end.
+        let (parsed, dropped) = match args.get("todos").and_then(|v| v.as_array()) {
+            Some(list) => match parse_rows(list, self.partial) {
                 Ok(p) => p,
                 Err(bad) => return Invocation::failed(bad.reason, bad.why),
             },
-            None => ParsedRows::default(),
+            None => (ParsedRows::default(), Vec::new()),
         };
         let ParsedRows { rows, inner } = parsed;
         let mut rows = rows;
+        if !dropped.is_empty() && rows.is_empty() {
+            // Nothing landed, so there is no partial write to answer for: one bad entry is the
+            // refusal it always was, and a list whose EVERY entry was refused says so by count.
+            let [only] = dropped.as_slice() else {
+                return Invocation::failed(
+                    format!(
+                        "every one of your {} `todos` entries was refused: {}",
+                        dropped.len(),
+                        dropped[0].reason
+                    ),
+                    dropped_said(&dropped),
+                );
+            };
+            return Invocation::failed(only.reason.clone(), only.why.clone());
+        }
         // An inner `wait_on` is an edge on THIS board's row, so `target` refuses it by the same
         // rule the top-level argument is refused by: one call, one board.
         if !inner.is_empty() && args.get("target").is_some() {
@@ -4191,6 +4222,11 @@ impl TodoWriteTool {
         }
         for note in &ended_needs {
             out.push_str(&format!("{note}\n"));
+        }
+        // A partial write says what did NOT land, last: it is the model's next step, and a row
+        // refused for a bad `status` has to be resolvable against the board it is not on.
+        if !dropped.is_empty() {
+            out.push_str(&dropped_said(&dropped));
         }
         Invocation::ok(out)
     }
@@ -5352,7 +5388,7 @@ struct Entry {
 }
 
 /// The refusal of ONE entry: what it names, and the sentence that says how to write it. Held apart
-/// from [`Invocation`] so the entry's own parser can answer it without building a reply.
+/// from [`Invocation`] so a partial write can carry several and name each by its index.
 struct Bad {
     reason: String,
     why: String,
@@ -5368,7 +5404,7 @@ impl Bad {
 }
 
 /// A refusal read off the [`Invocation`] a nested parser built: the reason and the sentence, which
-/// is all the caller can carry forward from it.
+/// is all a partial write can carry forward from it.
 fn as_bad(inv: Invocation) -> Bad {
     let why = inv.payload;
     match inv.outcome {
@@ -5384,15 +5420,44 @@ fn as_bad(inv: Invocation) -> Bad {
 
 /// Parse and validate a `todos` list - the shared gate both boards' writes pass. Each row comes
 /// back as `(content, status, needs)`, because a plan's order is part of the plan.
-fn parse_rows(list: &[Value]) -> Result<ParsedRows, Bad> {
+///
+/// `partial` is `[tools] todo_write_partial`: on, a bad ENTRY is dropped and named in the second
+/// half of the answer, and the good ones are written. Off, the first bad one is the caller's
+/// refusal, whole, exactly as it always was.
+fn parse_rows(list: &[Value], partial: bool) -> Result<(ParsedRows, Vec<Bad>), Bad> {
     let mut rows = Vec::with_capacity(list.len());
     let mut inner = Vec::new();
+    let mut dropped = Vec::new();
     for (i, t) in list.iter().enumerate() {
-        let e = parse_entry(t, i)?;
-        rows.push((e.content, e.status, e.needs));
-        inner.extend(e.waits);
+        match parse_entry(t, i) {
+            Ok(e) => {
+                rows.push((e.content, e.status, e.needs));
+                inner.extend(e.waits);
+            }
+            Err(bad) => {
+                if !partial {
+                    return Err(bad);
+                }
+                dropped.push(bad);
+            }
+        }
     }
-    Ok(ParsedRows { rows, inner })
+    Ok((ParsedRows { rows, inner }, dropped))
+}
+
+/// Read the entries a partial write refused, as the sentences the reply carries: the index is in
+/// each one's own reason, so what is added is only the count and the way back.
+fn dropped_said(dropped: &[Bad]) -> String {
+    let list = dropped
+        .iter()
+        .map(|b| b.reason.as_str())
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!(
+        "\n**{} of your `todos` entries were refused, and none of them was written**: {list}. \
+         The rows that landed are above; fix these and send them again.",
+        dropped.len()
+    )
 }
 
 /// One entry of a `todos` list, read whole: an unknown field is refused by name rather than

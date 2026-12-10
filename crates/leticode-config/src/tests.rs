@@ -2711,6 +2711,36 @@ fn parallel_is_off_only_when_a_file_says_so() {
     assert!(why.contains("[tools]"), "{why}");
 }
 
+/// `[tools] todo_write_partial`: on unless a file says otherwise, the project's word over the user's.
+#[test]
+fn a_todo_write_refuses_only_when_a_file_says_so() {
+    let dir = project_dir("tools_todo_partial");
+    let none = LeticodeConfig::default();
+    assert!(
+        none.todo_write_partial(),
+        "a box that said nothing keeps the good rows"
+    );
+    let path = write_file(&dir, "[tools]\ntodo_write_partial = false\n");
+    let project = LeticodeConfig::load(&path).unwrap();
+    assert!(!project.todo_write_partial());
+    let mut user = LeticodeConfig::default();
+    user.tools.todo_write_partial = Some(false);
+    assert!(
+        !user.overridden_by(&none).todo_write_partial(),
+        "the user's off stands where the project says nothing"
+    );
+    let back_on = write_file(&dir, "[tools]\ntodo_write_partial = true\n");
+    let project_on = LeticodeConfig::load(&back_on).unwrap();
+    assert!(
+        user.overridden_by(&project_on).todo_write_partial(),
+        "a project may put it back on"
+    );
+    // And a key this version does not know still refuses the file, naming both it holds.
+    let bad = write_file(&dir, "[tools]\ntodo_partial = false\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(why.contains("todo_write_partial"), "{why}");
+}
+
 /// `[seat] default`: the word the file wrote, the default when no level wrote one, the project's
 /// over the user's, and a word that is neither refused by name and line.
 #[test]

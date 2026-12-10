@@ -254,6 +254,7 @@ mod near_dup;
 mod needs;
 mod one_write;
 mod operator;
+mod partial;
 mod quotes;
 mod r93;
 mod room;

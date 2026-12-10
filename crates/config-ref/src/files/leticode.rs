@@ -139,7 +139,8 @@ pub const LETICODE: File = File {
             path: "tools",
             note: "A round's adjacent read-class calls (`read`, `grep`, `glob` and the rest whose schema declares read access) run at once, up to the pool's width; every other call - a write, an edit, a command, a job, a session verb, an unknown name - waits for all of them and they wait for it, so the order of effects is the order the model proposed. Results and their rows stay in that order either way.",
             needs: "",
-            keys: &[k("parallel", "bool", "true", PW, "run a round's adjacent reads at once; false runs every call of the round one at a time", "false")],
+            keys: &[k("parallel", "bool", "true", PW, "run a round's adjacent reads at once; false runs every call of the round one at a time", "false"),
+                   k("todo_write_partial", "bool", "true", PW, "a `todo_write` with bad entries keeps the good rows and names the bad ones by index; false refuses the whole call", "false")],
         },
         Table {
             path: "output",

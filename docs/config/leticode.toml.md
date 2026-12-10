@@ -121,6 +121,7 @@ A round's adjacent read-class calls (`read`, `grep`, `glob` and the rest whose s
 | key | type | default | level | meaning |
 |---|---|---|---|---|
 | `parallel` | bool | true | both, project wins | run a round's adjacent reads at once; false runs every call of the round one at a time |
+| `todo_write_partial` | bool | true | both, project wins | a `todo_write` with bad entries keeps the good rows and names the bad ones by index; false refuses the whole call |
 
 ## `[output]`
 

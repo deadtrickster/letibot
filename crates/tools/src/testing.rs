@@ -900,6 +900,7 @@ fn build_ext(
         crate::builtins::skill::Seat::new(),
         Arc::new(crate::builtins::lsp::LspConfig::default()),
         crate::builtins::task::TaskReach::anywhere(),
+        true, // `[tools] todo_write_partial`, the default a fixture keeps
     )
     .expect("todo_write registers");
     // And the notes tool, over a scope of this fixture's own: a temp dir per harness, so a test
