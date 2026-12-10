@@ -204,6 +204,22 @@ mod tests {
         // name-not-in-the-registry branch and measure the gap instead of plan mode.
         r.register(Box::new(crate::builtins::bash::Bash::default()))
             .unwrap();
+        // And the job surface that travels with it (R513): `m2_coder` names all seven beside
+        // `bash`, and `resolve_role` refuses a role naming a tool the fixture does not hold.
+        r.register(Box::new(crate::builtins::jobs::JobList::default()))
+            .unwrap();
+        r.register(Box::new(crate::builtins::jobs::JobOutput))
+            .unwrap();
+        r.register(Box::new(crate::builtins::jobs::JobWait))
+            .unwrap();
+        r.register(Box::new(crate::builtins::jobs::JobExtend))
+            .unwrap();
+        r.register(Box::new(crate::builtins::jobs::JobResume))
+            .unwrap();
+        r.register(Box::new(crate::builtins::jobs::JobKill::new()))
+            .unwrap();
+        r.register(Box::new(crate::builtins::monitor::Monitor))
+            .unwrap();
         // And the delegation trio, for the same reason: `resolve_role` refuses a role naming a
         // tool the registry does not hold, so a fixture that left them out would be measuring
         // the gap rather than plan mode.

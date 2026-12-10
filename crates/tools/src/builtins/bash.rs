@@ -786,9 +786,10 @@ impl Tool for Bash {
              in twenty seconds, and it cannot be ended cleanly when it fails. A job is \
              stopped with `job_kill`. Every process lands in a cgroup owned by a scope, \
              so a foreground command dies with the turn and a background one with the \
-             session unless you name a `scope`. Do not write `pkill`, `pgrep` or a \
-             `while ... sleep` wait loop in a command: those match the process running \
-             them — `job_kill` and `job_wait` take a job id, and the `pkill` tool takes a pattern and kills by pid. \
+             session unless you name a `scope`. Do not match processes by pattern in a \
+             command — a shell pkill, pgrep or a `while ... sleep` wait loop — those match the \
+             process running them: `job_kill` and `job_wait` take a job id, which no pattern can \
+             match. \
              When this session has a boundary, the command runs in a filesystem view \
              rooted at the workspace: a path outside that view is absent rather than \
              denied, and a result that says a path is not in the view is a fact about \
@@ -811,7 +812,7 @@ impl Tool for Bash {
                     "command": {"type": "string", "description": "The command line, run by /bin/sh in the workspace."},
                     "cwd": {"type": "string", "description": "Directory to run in, relative to the workspace root. Defaults to the root."},
                     "timeout_ms": {"type": "integer", "description": timeout_arg(&self.foreground)},
-                    "background": {"type": "boolean", "description": "Start the command and return its job id at once instead of waiting. **It has no deadline of its own**: it runs until it ends, until `job_kill`, or until the dead check ends it — no output and no CPU for `[exec] job_dead_after_seconds` (thirty minutes by default), which is how a wedged run is told from a silent build. `job_extend` gives it a hard deadline, `job_output` reads what it has written, and its completion reaches you on its own. `letibot --restart` keeps it running, except in a VM. **A `nohup …` line inside a job does not outlive the job**: the end ends the job's process tree, and `nohup` only ignores SIGHUP. Measured: `setsid nohup …` — a session of its own — does survive it, which is the way to leave a daemon running from inside a job."},
+                    "background": {"type": "boolean", "description": "Start the command and return its job id at once instead of waiting. **It has no deadline of its own**: it runs until it ends, until `job_kill`, or until the dead check ends it — no output and no CPU for `[exec] job_dead_after_seconds` (thirty minutes by default), which is how a wedged run is told from a silent build. A hard deadline can be given to it afterwards with `job_extend`, `job_output` reads what it has written, and its completion reaches you on its own. `letibot --restart` keeps it running, except in a VM. **A `nohup …` line inside a job does not outlive the job**: the end ends the job's process tree, and `nohup` only ignores SIGHUP. Measured: `setsid nohup …` — a session of its own — does survive it, which is the way to leave a daemon running from inside a job."},
                     "wake": {"type": "string", "enum": ["now", "later"], "description": "With background: `later` says you do not need waking for it, so the result is shown at your next turn and a `wait` does not hold on it; use it for a server you leave running. `now`: the moment it ends, even mid-turn. Absent (the default): its end wakes you."},
                     "slug": {"type": "string", "description": "A short name for this job, in your own words — `release-build`, `fold-tests`. It is what the transcript calls this job (and what the jobs pane reads beside the job id), and what `job_output`, `job_kill` and `job_wait` accept in place of the id. It is your stated intent for the work and never a restatement of the command; omit it when you have no name, and no name is derived from the command line."},
                     "scope": {"type": "string", "description": "Which scope owns the process: `turn` (dies at the end of this turn), `session` (dies with the session), or `explicit` (survives the session; requires `scope_name`)."},
@@ -956,7 +957,7 @@ impl Tool for Bash {
                 return Invocation::failed(
                     "the command's process predicate matches the process that would \
                      run it, so it was not run",
-                    refusal(command, h),
+                    refusal(command, h, ctx.seat),
                 );
             }
             Verdict::Annotate(h) => notes.push(annotation(h)),
@@ -1159,10 +1160,12 @@ impl Tool for Bash {
                     "Its own window stays EMPTY: stdout goes to `{path}`. `read` that file once \
                      the completion says it ended, not the window for progress."
                 ),
-                None => format!(
-                    "`job_output` with job=\"{id}\" reads what it has written so far; \
-                     `job_kill` stops it."
-                ),
+                None => format!("{} {}", ctx.seat.look(&id.0), ctx.seat.stop(&id.0)),
+            };
+            let held = crate::builtins::held_and_wait(ctx);
+            let held = match held.is_empty() {
+                true => String::new(),
+                false => format!("\n{held}"),
             };
             // `wake: "now"` is said to the daemon here, where the handle first exists.
             if let Some(w) = wake {
@@ -1178,7 +1181,7 @@ impl Tool for Bash {
                 Duration::ZERO,
                 Backgrounding::Asked,
                 format!(
-                    "{read_it}{}",
+                    "{read_it}{}{held}",
                     crate::builtins::todo::attach_now(ctx, "job", &id.0)
                 ),
                 // The label carries both handles, and `job_*` take either half; the envelope
@@ -1282,7 +1285,7 @@ impl Tool for Bash {
                 Some(path) => format!(
                     "Its own window will be EMPTY: the command sends stdout to `{path}` — read that file with `read` when the completion tells you it ended."
                 ),
-                None => format!("`job_output` with job=\"{id}\" reads what it has written so far."),
+                None => format!("{} {}", ctx.seat.look(&id.0), ctx.seat.stop(&id.0)),
             } + &crate::builtins::todo::attach_now(ctx, "job", &id.0);
             // Said once, here, the only moment the caller learns the file.
             let file_line = match &p.output_file {
@@ -1320,9 +1323,9 @@ impl Tool for Bash {
             if capped || !out.complete() {
                 inv = inv.with_note(format!(
                     "output was capped inline at {MAX_INLINE_BYTES} bytes / \
-                     {MAX_INLINE_LINES} lines, keeping the TAIL. {} Call `job_output` \
-                     with job=\"{id}\" for the rest.",
-                    out.denominator(&id, &label)
+                     {MAX_INLINE_LINES} lines, keeping the TAIL. {} To see the rest, {}",
+                    out.denominator(&id, &label),
+                    ctx.seat.look(&id.0)
                 ));
             }
             for n in notes {
@@ -1347,7 +1350,7 @@ impl Tool for Bash {
         let used = job.as_ref().and_then(|j| j.memory_used());
         let killed_at_cap = used.is_some_and(|u| u.killed_at_cap());
         let mut inv = match &state {
-            _ if let Some(st) = &stopped => interrupted(&body, &label, &id, st),
+            _ if let Some(st) = &stopped => interrupted(&body, &label, &id, st, ctx.seat),
             // The deadline: the command outlived `timeout_ms`, so it is killed and not promoted.
             // The second way it arrives here is the host's watchdog having already ended the run,
             // settled as `Killed` with the deadline's own reason; both render the same sentence.
@@ -1389,8 +1392,8 @@ impl Tool for Bash {
                         "{body}\n\n[the wait for `{label}` ended while it was still running \
                          — no deadline applies to it, so it was NOT stopped]\n  \
                          command: {command}\n\nIt is the operator's own run: their console has its \
-                         output, their own acts are its stop. `job_output` with \
-                         job=\"{id}\" reads what it has written so far; `job_kill` ends it.",
+                         output, their own acts are its stop. {}",
+                        ctx.seat.look(&id.0)
                     ),
                 ),
             },
@@ -1536,10 +1539,15 @@ impl Tool for Bash {
         if capped || !out.complete() {
             inv = inv.with_note(format!(
                 "output was capped inline at {MAX_INLINE_BYTES} bytes / \
-                 {MAX_INLINE_LINES} lines, keeping the TAIL. {} Call `job_output` \
-                 with job=\"{id}\" — and `offset` if you want a different window — \
-                 for the rest.",
-                out.denominator(&id, &label)
+                 {MAX_INLINE_LINES} lines, keeping the TAIL. {} To see the rest, {}",
+                out.denominator(&id, &label),
+                match ctx.seat.job_output {
+                    true => format!(
+                        "call `job_output` with job=\"{id}\" — and `offset` if you want a \
+                         different window."
+                    ),
+                    false => ctx.seat.look(&id.0),
+                }
             ));
         }
         for n in notes {
@@ -1676,7 +1684,15 @@ fn operator_stop(
 }
 
 /// The result of a run the operator's stop reached: the output so far and what became of the run.
-fn interrupted(body: &str, label: &str, id: &crate::exec::JobId, st: &Stopped) -> Invocation {
+/// `seat` is what this session holds, so a sentence naming the verb that reads or ends the job is
+/// said only where the verb is (R513).
+fn interrupted(
+    body: &str,
+    label: &str,
+    id: &crate::exec::JobId,
+    st: &Stopped,
+    seat: crate::runtime::Seat,
+) -> Invocation {
     let what = match st {
         Stopped::Killed(Ok(_)) => format!(
             "[interrupted] the operator stopped the turn, so `{label}` was ended: SIGTERM, then \
@@ -1685,13 +1701,14 @@ fn interrupted(body: &str, label: &str, id: &crate::exec::JobId, st: &Stopped) -
         ),
         Stopped::Killed(Err(e)) => format!(
             "[interrupted] the operator stopped the turn and `{label}` was to be ended, but the \
-             kill did not complete: {e}. `job_kill` with job=\"{id}\" tries again."
+             kill did not complete: {e}. {}",
+            seat.stop(&id.0)
         ),
         Stopped::Left(scope) => format!(
             "[interrupted] the operator stopped the turn. `{label}` runs in the `{}` scope it \
-             was given, so it was NOT killed: `job_output` with job=\"{id}\" reads it and \
-             `job_kill` ends it.",
-            scope.as_str()
+             was given, so it was NOT killed. {}",
+            scope.as_str(),
+            seat.look(&id.0)
         ),
         // The operator's own stop of their own run, in the words the head's Esc stands for. The
         // ending rides the reason too, because the reason is the line a folded card shows: the
@@ -1734,10 +1751,10 @@ fn interrupted(body: &str, label: &str, id: &crate::exec::JobId, st: &Stopped) -
                     state.word(),
                     format!(
                         "[interrupted] the operator stopped `{label}` and it was to be SIGKILLed after \
-                         {}s, but the kill did not complete: {e}. It is {} now; `job_kill` with \
-                         job=\"{id}\" tries again.",
+                         {}s, but the kill did not complete: {e}. It is {} now. {}",
                         OPERATOR_GRACE.as_secs(),
-                        state.word()
+                        state.word(),
+                        seat.stop(&id.0)
                     ),
                 ),
                 // Any other ending the host recorded between the interrupt and this read: said as

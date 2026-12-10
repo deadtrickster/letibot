@@ -1183,14 +1183,30 @@ pub fn open_jobs_clause(jobs: &[letibot_tools::exec::JobView]) -> Option<String>
 }
 
 /// The message a child is turned back with, or `None` when nothing it started is still running:
-/// each job named, and the two ways out - wait on it, or end it.
-pub fn jobs_open_notice(jobs: &[letibot_tools::exec::JobView]) -> Option<String> {
+/// each job named, and the fact that the child is already held for it. Since the hold
+/// ([`waiting_on_jobs`]) a child that ends its turn over a job is NOT finished - its answer is kept
+/// back until the job ends and it replies again - so the notice must not tell it to wait or to
+/// answer again: doing nothing is the wait (R513, mac1 #4522). `seat` is what this child holds, so
+/// the one verb it may be told about (`job_kill`) is said only where it has it.
+pub fn jobs_open_notice(
+    jobs: &[letibot_tools::exec::JobView],
+    seat: letibot_tools::runtime::Seat,
+) -> Option<String> {
     let list = open_jobs_clause(jobs)?;
+    let kill = match seat.job_kill {
+        true => format!(
+            " If the work is not worth waiting for, `job_kill` {} ends it.",
+            jobs.iter()
+                .map(|j| format!("`{}`", j.id.0))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        false => String::new(),
+    };
     Some(format!(
         "[subagent jobs] this turn ended with {} background job(s) it started still running: \
-         {list}. Answer again once the work is done with: `job_wait` each one - it returns at \
-         once, and its completion is delivered to you - or `job_kill` it if the work is not worth \
-         waiting for. A job left running is work nobody is told about.",
+         {list}. You are held: nothing to do - you are woken when it ends, and your answer goes up \
+         then, so do not answer now.{kill}",
         jobs.len()
     ))
 }
@@ -1202,8 +1218,9 @@ pub fn turn_back_for_jobs(
     jobs: &[letibot_tools::exec::JobView],
     left: &mut u32,
     told: &mut Option<String>,
+    seat: letibot_tools::runtime::Seat,
 ) -> Option<String> {
-    let notice = jobs_open_notice(jobs)?;
+    let notice = jobs_open_notice(jobs, seat)?;
     if *left == 0 || told.as_deref() == Some(notice.as_str()) {
         return None;
     }
@@ -1326,7 +1343,8 @@ pub fn turned_back_for_its_jobs(
     let mut told: Option<String> = None;
     loop {
         let jobs = running(sub);
-        let Some(notice) = turn_back_for_jobs(&jobs, &mut left, &mut told) else {
+        let seat = sub.seat();
+        let Some(notice) = turn_back_for_jobs(&jobs, &mut left, &mut told, seat) else {
             break;
         };
         let list = open_jobs_clause(&jobs).unwrap_or_default();

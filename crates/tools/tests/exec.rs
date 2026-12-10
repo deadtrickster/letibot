@@ -558,20 +558,17 @@ fn the_exec_surface_of_each_role_is_exactly_what_was_decided() {
         letibot_tools::builtins::retrieval::Unavailable,
     ))
     .unwrap();
-    // The runner seats twelve; the ceiling is 17 for leticode's tool union and `recall`,
-    // so this role is under it rather than over.
+    // The runner seats fourteen since R513 gave it the rest of the job surface (`job_extend` and
+    // `job_resume`); the default ceiling is 17 for leticode's tool union and `recall`, so this role
+    // is still under it rather than over.
     let role = roles::m2_runner();
-    assert_eq!(role.max_tools, 12, "the runner's own number is 12");
+    assert_eq!(role.max_tools, 14, "the runner's own number is 14");
     assert_eq!(
         letibot_tools::runtime::DEFAULT_MAX_TOOLS,
         17,
         "the ceiling holds leticode's tool union and recall"
     );
-    for other in [
-        roles::m1_orchestrator(),
-        roles::m2_coder(),
-        roles::planner(),
-    ] {
+    for other in [roles::m1_orchestrator(), roles::planner()] {
         assert_eq!(
             other.max_tools,
             letibot_tools::runtime::DEFAULT_MAX_TOOLS,
@@ -579,8 +576,17 @@ fn the_exec_surface_of_each_role_is_exactly_what_was_decided() {
             other.name
         );
     }
+    // The coder child is the one seat that is NOT at the default: R513 gave it the seven verbs a
+    // `bash` call's follow-up needs (and took `hosts`, `task_model`, `task_resume` away), which is
+    // twenty-one against the default seventeen. The number is declared where somebody deciding
+    // reads it.
+    assert_eq!(
+        roles::m2_coder().max_tools,
+        21,
+        "the coder child's ceiling was raised by four for the job surface (R513)"
+    );
     let seated = reg.resolve_role(&role).unwrap();
-    assert_eq!(seated.len(), 12);
+    assert_eq!(seated.len(), 14);
     assert!(seated.names().contains(&"bash".to_string()));
     assert!(seated.names().contains(&"monitor".to_string()));
     assert!(seated.names().contains(&"fanout".to_string()));
@@ -595,9 +601,14 @@ fn the_exec_surface_of_each_role_is_exactly_what_was_decided() {
         );
     }
 
-    // `coder` names `bash` by decision, and this is an exact set rather than a
-    // contains-check: a role that quietly grew `job_kill` alongside it would pass the
-    // latter, which is precisely what this file exists to refuse.
+    // `coder` names the exec surface by decision, and this is an exact set rather than a
+    // contains-check: a role that quietly grew a tool alongside it would pass the latter,
+    // which is precisely what this file exists to refuse.
+    //
+    // R513 (mac1 #4520) widened it from `bash` alone to the whole job surface, and that IS the
+    // decision: 24 coder children in 48 hours held `bash` and not one job verb, so every message
+    // that told them to call `job_output` or `job_kill` named a tool they did not have. The verbs
+    // travel with the shell ([`letibot_tools::runtime::BESIDE_BASH`]) and go away with it.
     let coder = roles::m2_coder();
     let coder_exec: Vec<&str> = EXEC_TOOLS
         .iter()
@@ -606,9 +617,17 @@ fn the_exec_surface_of_each_role_is_exactly_what_was_decided() {
         .collect();
     assert_eq!(
         coder_exec,
-        vec!["bash"],
-        "`m2_coder`'s exec surface is one decision wide. Anything else here arrived \
-         without one"
+        vec![
+            "bash",
+            "job_kill",
+            "job_extend",
+            "job_wait",
+            "job_list",
+            "job_output",
+            "monitor"
+        ],
+        "`m2_coder`'s exec surface is the shell and the verbs that manage what it starts. \
+         Anything else here arrived without one"
     );
 
     // The seat is only the NAME of a permission: whether a session gets the tool is

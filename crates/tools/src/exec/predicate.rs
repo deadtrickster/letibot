@@ -395,7 +395,9 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
             // recursion).
             p.intent = match p.intent {
                 Intent::Kill => Intent::Kill,
-                _ if killing => Intent::Kill,
+                // A `ps | grep` reads whatever the local line does with the number: it is fed a
+                // pattern, never a pid, so only a `kill` here kills something a `pgrep` found (R513).
+                _ if killing && p.tool != "ps|grep" => Intent::Kill,
                 _ if looping => Intent::Wait,
                 other => other,
             };
@@ -457,13 +459,28 @@ fn predicates_over(
             "grep" | "egrep" | "fgrep" if saw_ps => {
                 let (pattern, _) = operand(&ws[i + 1..]);
                 let Some(pattern) = pattern else { continue };
+                // A `ps | grep` only READS. `killing` is a `kill` ANYWHERE in the line, and
+                // `ps aux | grep foo; kill -0 $!` is not a grep that kills. What decides is whether
+                // this stage's output is fed to a kill later in the SAME pipeline
+                // (`ps | grep x | xargs kill`) — the words after the pattern and before the next
+                // `;`/`&`/newline, so neither the pattern itself nor a later command counts (R513).
+                let after = &ws[i + 1..];
+                let at = after
+                    .iter()
+                    .position(|w| *w == pattern)
+                    .unwrap_or(after.len());
+                let fed_to_a_kill = after[at + 1..]
+                    .iter()
+                    .take_while(|w| !matches!(w.as_str(), ";" | "&&" | "&" | ")" | "\n"))
+                    .map(|w| basename(w))
+                    .any(|w| matches!(w, "kill" | "pkill" | "killall"));
                 out.push(Predicate {
                     tool: "ps|grep".into(),
                     pattern,
                     // `ps` prints whole command lines, so this one does see itself.
                     full_cmdline: true,
                     remote: false,
-                    intent: if killing {
+                    intent: if fed_to_a_kill {
                         Intent::Kill
                     } else if looping {
                         Intent::Wait
@@ -512,8 +529,9 @@ fn operand(rest: &[String]) -> (Option<String>, bool) {
 
 /// The refusal body: the diagnosis, what it currently matches, and the command that does what
 /// was meant. One function so the shape cannot drift between the kill and the wait case, since
-/// a refusal missing the third part is one the model routes around.
-pub fn refusal(command: &str, hazards: &[Hazard]) -> String {
+/// a refusal missing the third part is one the model routes around. `seat` is what this session
+/// holds, and the remedy names only those verbs (R513).
+pub fn refusal(command: &str, hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
     let mut s = String::new();
     s.push_str(
         "This command was NOT run: its process pattern matches the shell that runs it, \
@@ -550,7 +568,7 @@ pub fn refusal(command: &str, hazards: &[Hazard]) -> String {
         }
         s.push('\n');
     }
-    s.push_str(remedy(hazards));
+    s.push_str(&remedy(hazards, seat));
     s.push_str(&format!(
         "\n\nThe command as written was:\n  {}\n",
         clip(command, 400)
@@ -559,8 +577,30 @@ pub fn refusal(command: &str, hazards: &[Hazard]) -> String {
 }
 
 /// What to call instead, and the point of the whole module: the alternative has no pattern, so
-/// there is nothing that can match the caller.
-fn remedy(hazards: &[Hazard]) -> &'static str {
+/// there is nothing that can match the caller. Every verb named is one this seat holds: a child
+/// with `bash` has `job_wait`, `job_kill` and `job_list` ([`crate::runtime::BESIDE_BASH`]) and a
+/// narrowed seat is told what it can still do (R513).
+pub(crate) fn remedy(hazards: &[Hazard], seat: crate::runtime::Seat) -> String {
+    // The handle verbs as this seat spells them, so a sentence is never advice it cannot take.
+    let wait_tool = match seat.job_wait {
+        true => {
+            "`job_wait` takes `job` (a job id from `bash` or `job_list`) or `scope`, with a \
+                 deadline whose expiry is reported as its own outcome, never as completion. "
+        }
+        false => "",
+    };
+    let kill_tool = match seat.job_kill {
+        true => {
+            "`job_kill` takes `job` (a job id from `bash` or `job_list`) or `scope` (`turn`, \
+                 `session`, or an explicit scope's name) and kills that cgroup — every descendant \
+                 included, with no pattern, so nothing can match the caller. "
+        }
+        false => "",
+    };
+    let listing = match seat.job_list {
+        true => "`job_list` shows the ids. ",
+        false => "",
+    };
     let waiting = hazards.iter().any(|h| h.predicate.intent == Intent::Wait);
     if waiting {
         // A wait that an `ssh` ARTIFACT keeps alive (R458, mac1 #4225/#4227): the same rule, and
@@ -568,30 +608,33 @@ fn remedy(hazards: &[Hazard]) -> &'static str {
         if hazards.iter().any(|h| {
             h.predicate.intent == Intent::Wait && h.witnesses.iter().any(|w| w.ssh_artifact)
         }) {
-            "Wait on a HANDLE instead of a pattern — a background job you started is delivered \
-             to you when it ends, and `job_wait` takes `job` (a job id from `bash` or \
-             `job_list`) or `scope`, with a deadline whose expiry is reported as its own \
-             outcome, never as completion. When the wait is on the FAR side of an `ssh` the \
-             same rule holds, and the same two escapes work there: have the remote command \
-             leave a DONE-MARKER file and wait for the file rather than for the process \
-             (`until ssh h 'test -f /tmp/done'; do sleep 5; done`), or use the `[b]racket` \
-             trick inside the remote command (`pgrep -f '[m]y-pattern'`), so the pattern as \
-             written no longer matches the remote shell that runs it."
+            format!(
+                "Wait on a HANDLE instead of a pattern — a background job you started is \
+                 delivered to you when it ends. {wait_tool}When the wait is on the FAR side of an \
+                 `ssh` the same rule holds, and the same two escapes work there: have the remote \
+                 command leave a DONE-MARKER file and wait for the file rather than for the \
+                 process (`until ssh h 'test -f /tmp/done'; do sleep 5; done`), or use the \
+                 `[b]racket` trick inside the remote command (`pgrep -f '[m]y-pattern'`), so the \
+                 pattern as written no longer matches the remote shell that runs it."
+            )
         } else {
-            "Wait on a HANDLE instead of a pattern — or not at all: a background job you \
-             started is delivered to you when it ends. For anything else, `job_wait` takes \
-             `job` (a job id from `bash` or `job_list`) or `scope`, with a deadline whose \
-             expiry is reported as its own outcome, never as completion. There is no pattern \
-             in it, so there is nothing that can match the waiter. `job_list` answers \"is it \
-             still running\" without blocking at all."
+            format!(
+                "Wait on a HANDLE instead of a pattern — or not at all: a background job you \
+                 started is delivered to you when it ends. For anything else, {wait_tool}\
+                 There is no pattern in it, so there is nothing that can match the waiter. \
+                 {listing}"
+            )
         }
     } else {
-        "Kill by HANDLE instead of by pattern. `job_kill` takes `job` (a job id from \
-         `bash` or `job_list`) or `scope` (`turn`, `session`, or an explicit scope's \
-         name) and kills that cgroup — every descendant included, with no pattern, so \
-         nothing can match the caller. `job_list` shows the ids. A process this \
-         harness did not start belongs to the `pkill` tool: a pattern, a listing, then a pid. Don't reach for \
-         a shell `kill`."
+        format!(
+            "Kill by HANDLE instead of by pattern. {kill_tool}{listing}A process this harness did \
+             not start is found by pid and signalled, not matched by a pattern that also matches \
+             the shell running it{}. Don't reach for a shell `kill`.",
+            match seat.pkill {
+                true => ", or belongs to the `pkill` tool: a pattern, a listing, then a pid",
+                false => "",
+            }
+        )
     }
 }
 
@@ -690,7 +733,7 @@ mod tests {
         let Verdict::Refuse(h) = &v else {
             panic!("must refuse: {v:?}")
         };
-        let body = refusal(cmd, h);
+        let body = refusal(cmd, h, crate::runtime::Seat::default());
         // The diagnosis names WHAT IT CURRENTLY MATCHES, both the shell and the pid.
         assert!(
             body.contains("the shell that will evaluate this command"),
@@ -719,7 +762,7 @@ mod tests {
             panic!("must refuse: {v:?}")
         };
         assert_eq!(h[0].kind, HazardKind::Deadlock);
-        let body = refusal(cmd, h);
+        let body = refusal(cmd, h, crate::runtime::Seat::default());
         assert!(body.contains("CANNOT TERMINATE"), "{body}");
         assert!(body.contains("model server serving this session"), "{body}");
         // The remedy is the WAIT VERB, not a better loop.
@@ -770,7 +813,7 @@ mod tests {
             "the predicate is the far side's: {h:?}"
         );
         assert_eq!(h[0].predicate.pattern, "arangod");
-        let body = refusal(cmd, h);
+        let body = refusal(cmd, h, crate::runtime::Seat::default());
         assert!(body.contains("CANNOT TERMINATE"), "{body}");
         assert!(body.contains("the far side"), "{body}");
         // The same remedy, and the two escapes that work on a machine this harness cannot see.
@@ -953,6 +996,59 @@ mod tests {
         assert!(h.len() >= 2, "both probes are hazards: {h:?}");
         let note = annotation(h);
         assert_eq!(note.matches("the evaluating shell").count(), 1, "{note}");
+    }
+
+    /// A `ps | grep` READS (R513). It was classed as a kill whenever the word `kill` appeared
+    /// anywhere in the line, so `ps aux | grep foo; kill -0 $!` was reported as "it would kill
+    /// these" about a grep that only counted; the intent is what consumes this stage's output, in
+    /// the SAME pipeline. Red on the old rule for the first case (it answered `Kill`).
+    #[test]
+    fn a_ps_grep_that_reads_is_not_a_kill() {
+        // A read, with a `kill` in a later command that consumes nothing from it.
+        for command in [
+            "ps aux | grep harnessd; kill -0 1234",
+            "ps aux | grep kill",
+            "ps aux | grep -v grep",
+        ] {
+            let found = predicates(command);
+            let ps = found
+                .iter()
+                .find(|p| p.tool == "ps|grep")
+                .unwrap_or_else(|| panic!("`{command}` has a ps|grep: {found:?}"));
+            assert!(
+                matches!(ps.intent, Intent::Probe),
+                "`{command}` only reads, so it counts rather than kills: {:?}",
+                ps.intent
+            );
+        }
+        // And the pipeline that really does kill: `xargs kill` consumes the grep's output.
+        for command in [
+            "ps aux | grep my-server | xargs kill",
+            "ps aux | grep my-server | awk '{print $2}' | xargs -r kill -9",
+        ] {
+            let found = predicates(command);
+            let ps = found
+                .iter()
+                .find(|p| p.tool == "ps|grep")
+                .unwrap_or_else(|| panic!("`{command}` has a ps|grep: {found:?}"));
+            assert!(
+                matches!(ps.intent, Intent::Kill),
+                "`{command}` feeds the grep's output to a kill: {:?}",
+                ps.intent
+            );
+        }
+        // The far side is read by the same rule, and the local line's `killing` does not upgrade
+        // a `ps|grep` whose output nothing there consumes.
+        let found = predicates("ssh h 'ps aux | grep arango'; kill -0 99");
+        let ps = found
+            .iter()
+            .find(|p| p.tool == "ps|grep" && p.remote)
+            .expect("the far side's read is a predicate");
+        assert!(
+            matches!(ps.intent, Intent::Probe),
+            "a remote ps|grep reads: {:?}",
+            ps.intent
+        );
     }
 
     #[test]

@@ -238,7 +238,9 @@ fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
         },
     );
 
-    // The turn-back turn: an agent row naming the job, and the two ways out.
+    // The turn-back turn: an agent row naming the job, and the hold's own words. Since the child is
+    // HELD for the job it started (`children.rs::waiting_on_jobs`), the notice must not tell it to
+    // wait or to answer again - doing nothing is the wait (R513, mac1 #4522).
     let sent = rows_of(sub.hub(), Who::Agent);
     let notice = sent
         .iter()
@@ -249,8 +251,20 @@ fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
         "the notice names the job by handle, command and age: {notice}"
     );
     assert!(
-        notice.contains("`job_wait`") && notice.contains("`job_kill`"),
-        "and the two ways out of it: {notice}"
+        notice.contains("You are held") && notice.contains("woken when it ends"),
+        "and says the child is already held, so answering again is what would end the wait: {notice}"
+    );
+    assert!(
+        !notice.contains("Answer again") && !notice.contains("`job_wait`"),
+        "neither of the two things the hold makes wrong to say: {notice}"
+    );
+    // The one verb it MAY name - the way out of a job not worth waiting for - is named only where
+    // the seat holds it, which is what `Seat` exists for.
+    let seat = sub.seat();
+    assert_eq!(
+        notice.contains("`job_kill`"),
+        seat.job_kill,
+        "`job_kill` is named exactly when this child holds it: {notice}"
     );
 
     // And the answer that goes up is the one said AFTER it, not the one said over the job.
@@ -383,29 +397,52 @@ fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
 }
 
 /// The decision itself: nothing running is no notice, one job is one notice, and the same notice
-/// twice is not news - the metronome rule the plan check keeps, one subject over.
+/// twice is not news - the metronome rule the plan check keeps, one subject over. The notice's own
+/// words are the HOLD's (R513, mac1 #4522): a child that ends its turn over a job has not answered,
+/// so telling it to wait, or to answer again, tells it to do what ends the wait.
 #[test]
 fn a_running_job_is_turned_back_once_and_the_same_job_is_not_said_twice() {
+    use letibot_tools::runtime::Seat;
+
+    let full = Seat::default();
     let mut left = JOBS_TURN_BACKS;
     let mut told = None;
     assert!(
-        turn_back_for_jobs(&[], &mut left, &mut told).is_none(),
+        turn_back_for_jobs(&[], &mut left, &mut told, full).is_none(),
         "a child with nothing running holds for nothing"
     );
-    assert!(turn_back_for_jobs(&[a_job()], &mut left, &mut told).is_some());
+    let notice = turn_back_for_jobs(&[a_job()], &mut left, &mut told, full)
+        .expect("a job it started turns the child back");
+    assert!(
+        notice.contains("You are held") && notice.contains("woken when it ends"),
+        "the notice says the child is held, not that it should answer again: {notice}"
+    );
+    assert!(
+        !notice.contains("Answer again"),
+        "the hold is the point: answering again is what ends it: {notice}"
+    );
     assert_eq!(left, 0, "the budget is one, as the intent check's is");
     assert!(
-        turn_back_for_jobs(&[a_job()], &mut left, &mut told).is_none(),
+        turn_back_for_jobs(&[a_job()], &mut left, &mut told, full).is_none(),
         "a spent budget does not turn the child back again"
     );
     // The metronome half: the same notice is not said twice.
     let mut again = JOBS_TURN_BACKS;
     let mut said = None;
-    assert!(turn_back_for_jobs(&[a_job()], &mut again, &mut said).is_some());
+    assert!(turn_back_for_jobs(&[a_job()], &mut again, &mut said, full).is_some());
     assert!(
-        turn_back_for_jobs(&[a_job()], &mut again, &mut said).is_none(),
+        turn_back_for_jobs(&[a_job()], &mut again, &mut said, full).is_none(),
         "the same notice is not said twice"
     );
+    // And a seat narrowed below `job_kill` is not told about it (R513): the one verb the notice
+    // names is said only where the seat holds it.
+    let narrowed = Seat::of_names(["bash", "job_output", "job_wait"]);
+    let mut left = JOBS_TURN_BACKS;
+    let mut told = None;
+    let said = turn_back_for_jobs(&[a_job()], &mut left, &mut told, narrowed)
+        .expect("a held job is still a notice");
+    assert!(!said.contains("job_kill"), "{said}");
+    assert!(said.contains("You are held"), "{said}");
 }
 
 /// The whole vocabulary of the hold, in one place: what the parent's row says, what the answer

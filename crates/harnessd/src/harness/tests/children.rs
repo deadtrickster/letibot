@@ -2261,6 +2261,82 @@ fn a_waiting_childs_woken_turn_says_done_once() {
     );
 }
 
+/// The leak mac1 #4522 reported, as the shape it was: a child woken by job A's end ends its turn
+/// with words while job B is still open, and its answer reaches the parent.
+///
+/// The woken turn's own news is `Done` - it spoke - so the hold cannot rest on the turn's silence.
+/// It rests on `open`, read AFTER the turn: with `jB` still there the ending is the WAIT again, the
+/// slot keeps the child's newest words, and `has_settled()` stays false, which is the whole of what
+/// the parent's `task_result` can read. Measured on this tree it HOLDS (the first arm of
+/// [`turn_end_news`] returns [`waiting_on_jobs`] before `news` is looked at), so this is a guard
+/// against the leak coming back rather than a fix; the Dec 9 daemon that leaked is not what the
+/// tree does today.
+#[test]
+fn a_turn_woken_by_one_job_does_not_settle_while_another_runs() {
+    use letibot_tools::builtins::task::TaskStatus;
+
+    let first = "both started; waiting on them";
+    let slot = TaskSlot::new("s-parent");
+    {
+        let answer = AnswerOnce::new(&slot);
+        answer.say_waiting(&["jA".to_string(), "jB".to_string()], first);
+    }
+    assert!(slot.waiting_on_a_job());
+    assert!(!slot.has_settled(), "nobody has been told anything yet");
+
+    // Job A ends, and the turn it wakes SPEAKS - the case that has news of its own.
+    let spoke = Some(Ok(reply("A is done: it passed. B is still building.")));
+    let news = crate::harness::children::later_news(true, slot.news_is_a_later_turn(), &spoke);
+    assert!(
+        matches!(news, Some(TaskStatus::Done { .. })),
+        "the woken turn said something: {news:?}"
+    );
+    // `open` is read AFTER the turn: B is still running.
+    let status = turn_end_news(
+        news,
+        true,
+        &["jB".to_string()],
+        slot.waiting_answer().as_deref(),
+    )
+    .expect("a held job is a status");
+    match &status {
+        TaskStatus::Running {
+            note: Some(note), ..
+        } => assert!(note.contains("`jB`"), "the wait names what is left: {note}"),
+        other => panic!("a child whose second job still runs has not answered: {other:?}"),
+    }
+    // What `later_turn` and `a_child_turn_ended` do with it.
+    if let TaskStatus::Running { note, .. } = &status {
+        slot.wait_again(
+            note.clone().unwrap_or_default(),
+            Some("A is done: it passed. B is still building.".to_string()),
+        );
+    }
+    assert!(
+        !slot.has_settled(),
+        "the parent is owed no answer while job B runs: {} ",
+        "`task_result` would hand it this one"
+    );
+    assert_eq!(
+        slot.waiting_answer().as_deref(),
+        Some("A is done: it passed. B is still building."),
+        "the child's newest word is kept for the turn that ends the wait"
+    );
+
+    // And when B ends too, the answer goes up - the wait was never an answer.
+    let done = turn_end_news(
+        crate::harness::children::later_news(true, slot.news_is_a_later_turn(), &None),
+        true,
+        &[],
+        slot.waiting_answer().as_deref(),
+    )
+    .expect("nothing left to hold, so this turn ends the wait");
+    assert!(
+        matches!(done, TaskStatus::Done { .. }),
+        "with nothing open the wait settles: {done:?}"
+    );
+}
+
 /// A turn that ends over ANOTHER job is a wait again, never a `Done`: the child's answer is still
 /// owed, and the parent is told the ending once, when there is one.
 #[test]

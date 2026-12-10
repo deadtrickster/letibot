@@ -1674,6 +1674,10 @@ pub struct AdjudicatedGate {
     /// The spill directory the daemon opened for THIS session, handed in at open - see
     /// [`Self::with_session_spilldir`].
     own_spill: Option<std::path::PathBuf>,
+    /// Which tools this session actually holds, handed in at open: the own-job-poll refusal names the
+    /// verbs that read or wait on a job, and a seat narrowed below them is owed the sentence it can
+    /// act on (R513). The default is every verb, so a gate nobody told keeps the words it had.
+    seat: crate::runtime::Seat,
     /// The machine these files are on, when it is not this one: a card that named only
     /// `/run/letibot/work` would ask the operator to decide about a host it never mentioned.
     host: Option<String>,
@@ -1835,6 +1839,7 @@ impl AdjudicatedGate {
             own_roots: Vec::new(),
             own_tmp: None,
             own_spill: None,
+            seat: crate::runtime::Seat::default(),
             host: None,
             owned: None,
             own_resource: false,
@@ -1913,6 +1918,13 @@ impl AdjudicatedGate {
         self.own_spill = dir
             .filter(|d| !d.trim().is_empty())
             .map(std::path::PathBuf::from);
+        self
+    }
+
+    /// Which tools this session holds, as its registry seated them: every sentence a refusal says
+    /// about the call that would fix it names only these (R513).
+    pub fn with_seat(mut self, seat: crate::runtime::Seat) -> Self {
+        self.seat = seat;
         self
     }
 
@@ -4530,6 +4542,7 @@ impl Gate for AdjudicatedGate {
                     .and_then(|v| v.as_str())
                     .unwrap_or(""),
                 &job,
+                self.seat,
             );
             let d = AdjudicationDecision {
                 request_id: req.id.clone(),
@@ -5699,8 +5712,10 @@ fn spill_job_handle(word: &str, spill: &std::path::Path) -> Option<String> {
 }
 
 /// The refusal's words: what the call was doing, why it cannot help, and the calls that do — with
-/// the handle in them, since every tool that waits or reads properly takes one.
-fn own_job_poll_why(command: &str, job: &str) -> String {
+/// the handle in them, since every tool that waits or reads properly takes one. `seat` is what this
+/// session holds, so a seat narrowed below the job verbs is told the sentence it can act on rather
+/// than one naming a tool it has not got (R513).
+pub(crate) fn own_job_poll_why(command: &str, job: &str, seat: crate::runtime::Seat) -> String {
     // Quoted as the model wrote it, clipped: the shape is what it has to recognise, and a long
     // loop body would push the two calls it should use off the end of the sentence.
     let said: String = command.chars().take(90).collect();
@@ -5709,13 +5724,27 @@ fn own_job_poll_why(command: &str, job: &str) -> String {
     } else {
         said
     };
+    let mut ways: Vec<String> = Vec::new();
+    if seat.job_output {
+        ways.push(format!("`job_output {{\"job\": \"{job}\"}}`"));
+    }
+    if seat.job_wait {
+        ways.push(format!("`job_wait {{\"job\": \"{job}\"}}`"));
+    }
+    let instead = match ways.as_slice() {
+        [] => "End the turn and let the completion arrive, with what the job wrote.".to_string(),
+        [one] => format!("Use {one} — or end the turn and let the completion arrive."),
+        [first, second] => format!(
+            "Read it now with {first}, block on it with {second} — which returns the moment it \
+             ends — or end the turn and let the completion arrive."
+        ),
+        _ => unreachable!("two job verbs, and no third way to answer this refusal"),
+    };
     format!(
         "`{said}` waits on `{job}`, a job this session started, by sleeping between reads of \
          its output file. That file only grows when the job writes, and its end is delivered to \
          you whether or not you are looking at it: the wait buys nothing, and a foreground one \
-         ends at the foreground bound with no answer at all. Read it now with `job_output \
-         {{\"job\": \"{job}\"}}`, block on it with `job_wait {{\"job\": \"{job}\"}}` — which \
-         returns the moment it ends — or end the turn and let the completion arrive."
+         ends at the foreground bound with no answer at all. {instead}"
     )
 }
 

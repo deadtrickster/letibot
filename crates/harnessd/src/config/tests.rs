@@ -732,6 +732,10 @@ fn the_prompt_names_no_tool_the_seat_lacks() {
         "job_output",
         "job_wait",
         "job_kill",
+        // R513: the job surface travels with `bash`, so the no-shell fixture drops these too -
+        // the same list `harness::open::strip_the_shell` uses.
+        "job_extend",
+        "job_resume",
         "monitor",
         "pkill",
         "ps",

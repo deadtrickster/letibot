@@ -171,6 +171,22 @@ pub const DELIVERED: &str = "Its completion reaches you automatically — when y
 pub const NO_POLL: &str = "So do not build your own clock: no `sleep`, no polling loop, no `until \
      test -f` on its output file — the completion arrives whether or not you are waiting for it.";
 
+/// What a CHILD may do instead of waiting, said wherever a job is found still running on a
+/// subagent: its ending is the child's answer, and the parent is not handed one until the child
+/// has replied again (harnessd's `children.rs::waiting_on_jobs`, the `held` row the parent reads).
+/// Ending the turn is therefore not abandoning the job - it is the wait.
+pub const HELD_AND_WAIT: &str = "You may end your turn to wait: your parent gets no answer until \
+     your job ends and you reply again.";
+
+/// [`HELD_AND_WAIT`] for the seats it is true of, and nothing for a root session: a root's ending
+/// is the operator's answer, not a hold.
+pub fn held_and_wait(ctx: &crate::runtime::InvokeCtx<'_>) -> &'static str {
+    match ctx.child {
+        true => HELD_AND_WAIT,
+        false => "",
+    }
+}
+
 /// Where a command sends its own output instead of letting the job capture it, knowable from the text:
 /// ```text
 /// cargo build --release … > /tmp/release-build.log 2>&1

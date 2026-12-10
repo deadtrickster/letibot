@@ -3657,6 +3657,12 @@ impl Harness {
                     // backend for the same reason: a placement that runs the tools elsewhere
                     // answers `None` rather than naming a directory of this box's.
                     .with_session_spilldir(backend.scratch_dir())
+                    // Which tools this seat actually holds: the own-job-poll refusal names the verbs
+                    // that read or wait on a job, and a seat narrowed below them (a skill's
+                    // `allowed-tools`, a downgrade) is owed the sentence it can act on (R513).
+                    .with_seat(letibot_tools::runtime::Seat::of_names(
+                        schemas.iter().map(|s| s.name.as_str()),
+                    ))
                     // The machine, when it is not this one: a fact of the card, and never part of
                     // the workspace string a relative argument is joined to.
                     .with_host_label(backend.host_label())
@@ -3997,6 +4003,10 @@ impl Harness {
             // `background: true`: there is no later head and no daemon left watching when that
             // job's result arrives. See `InvokeCtx::one_shot`.
             .with_one_shot(cfg.one_shot)
+            // A child's answer is its parent's, and a job it leaves running holds that answer back
+            // (`children.rs::waiting_on_jobs`), so every sentence about a running job tells a child
+            // which hold it is under rather than a root session's version (R513).
+            .with_child(cfg.is_child())
             // Who wrote a layer's bytes, recorded at the write: a `write` or an `edit` landing a `plugin.toml` appends
             // to the trust book, so who put this here is a fact on disk rather than a guess from a path.
             .with_provenance(std::sync::Arc::new(crate::plugins::Provenance::new(
@@ -5741,6 +5751,14 @@ pub(crate) fn role_for_seat(seat: Seat, cfg: &Config) -> Role {
     r
 }
 
+/// `bash` and the verbs that only a shell can feed leave a role together: the job verbs, `monitor`
+/// and the process doors. A seat refused a shell has nothing to background, so telling it how to
+/// read, wait for or stop a job it can never start is advice it cannot take (R513).
+pub(crate) fn strip_the_shell(r: &mut Role) {
+    r.tools
+        .retain(|t| t != "bash" && !letibot_tools::runtime::BESIDE_BASH.contains(&t.as_str()));
+}
+
 pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
     // The review queue's own session is nobody's seat at a keyboard: its prompt prescribes reading
     // and correcting the reviewers the queue's clock starts, so it holds `task_result` and
@@ -5754,16 +5772,19 @@ pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
         Seat::Researcher => roles::m3_researcher(),
         Seat::Coder => {
             let mut r = roles::m2_coder();
-            // Same rule as the runner below: the role lists `bash`, the flag seats it.
+            // Same rule as the runner below: the role lists `bash`, the flag seats it - and the job
+            // verbs go with it, because a seat with no shell has nothing to wait on (R513).
             if !cfg.allow_bash {
-                r.tools.retain(|t| t != "bash");
+                strip_the_shell(&mut r);
             }
             r
         }
         Seat::Runner => {
             let mut r = roles::m2_runner();
             if !cfg.allow_bash {
-                r.tools.retain(|t| t != "bash");
+                // The same rule as the coder's below: a seat refused a shell is not told about
+                // the jobs one would have started (R513).
+                strip_the_shell(&mut r);
             }
             r
         }
@@ -5772,7 +5793,7 @@ pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
         Seat::Gatekeeper => {
             let mut r = roles::gatekeeper();
             if !cfg.allow_bash {
-                r.tools.retain(|t| t != "bash");
+                strip_the_shell(&mut r);
             }
             r
         }

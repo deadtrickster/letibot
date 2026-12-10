@@ -4,6 +4,7 @@ use crate::events::RecordingToolSink;
 mod job_still_running;
 mod monitor_until;
 mod own_resource;
+mod seat_tools;
 
 struct Probe {
     access: Access,

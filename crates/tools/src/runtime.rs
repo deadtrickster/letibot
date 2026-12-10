@@ -305,6 +305,167 @@ pub enum OperatorRun<'a> {
 /// run behaves as it does with nobody watching.
 pub type OperatorRuns = std::sync::Arc<dyn Fn(OperatorRun<'_>) + Send + Sync>;
 
+/// The whole job surface, seated with `bash` on every role that holds one (R513): read the job,
+/// wait for it, extend its deadline, resume it after a freeze, stop it, list it, watch it. Every
+/// sentence in this tree that names a job verb - `bash`'s own description, the `STILL_RUNNING`
+/// body, the dead-soon warning (`job_extend`), the disk floor's row (`job_resume`), the estate
+/// notice (`job_list`, `job_kill`), the gate's own-job-poll refusal - is then true wherever a seat
+/// could have started the job it is about.
+///
+/// Stripped with `bash` by the seats that are refused a shell, so a seat with no shell is not
+/// offered the verbs for one.
+pub const BESIDE_BASH: [&str; 7] = [
+    "job_list",
+    "job_output",
+    "job_wait",
+    "job_kill",
+    "job_extend",
+    "job_resume",
+    "monitor",
+];
+
+/// Which of the tools a message might name this seat actually holds. Every sentence a result says
+/// about a job is composed from it, because advice a seat cannot take is not advice: mac1 #4520
+/// measured a coder child reading "`job_output` reads what it has written" with no `job_output` in
+/// its tool list at all, and a model that then goes looking for a pid instead.
+///
+/// The default is every verb, and it is the caller that knows a narrower seat says so: the runtime
+/// answers from its registry on every call, the gate from the schemas seated at open, and a
+/// test-built gate keeps the words it always had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seat {
+    pub job_list: bool,
+    pub job_output: bool,
+    pub job_wait: bool,
+    pub job_kill: bool,
+    pub monitor: bool,
+    pub pkill: bool,
+    pub ps: bool,
+    pub read: bool,
+}
+
+impl Default for Seat {
+    fn default() -> Self {
+        Seat {
+            job_list: true,
+            job_output: true,
+            job_wait: true,
+            job_kill: true,
+            monitor: true,
+            pkill: true,
+            ps: true,
+            read: true,
+        }
+    }
+}
+
+impl Seat {
+    /// The seat as its registry holds it, read at the one door that has the tools.
+    pub fn of_registry(registry: &Registry) -> Seat {
+        Seat {
+            job_list: registry.has("job_list"),
+            job_output: registry.has("job_output"),
+            job_wait: registry.has("job_wait"),
+            job_kill: registry.has("job_kill"),
+            monitor: registry.has("monitor"),
+            pkill: registry.has("pkill"),
+            ps: registry.has("ps"),
+            read: registry.has("read"),
+        }
+    }
+
+    pub fn of_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Seat {
+        let mut seat = Seat {
+            job_list: false,
+            job_output: false,
+            job_wait: false,
+            job_kill: false,
+            monitor: false,
+            pkill: false,
+            ps: false,
+            read: false,
+        };
+        for name in names {
+            match name {
+                "job_list" => seat.job_list = true,
+                "job_output" => seat.job_output = true,
+                "job_wait" => seat.job_wait = true,
+                "job_kill" => seat.job_kill = true,
+                "monitor" => seat.monitor = true,
+                "pkill" => seat.pkill = true,
+                "ps" => seat.ps = true,
+                "read" => seat.read = true,
+                _ => {}
+            }
+        }
+        seat
+    }
+
+    /// How this seat looks at a running job now, in the verbs it has.
+    pub fn look(&self, job: &str) -> String {
+        match (self.job_output, self.job_list) {
+            (true, _) => {
+                format!("`job_output` with job=\"{job}\" reads what it has written so far.")
+            }
+            (false, true) => format!(
+                "`job_list` shows `{job}` and how much it has written so far, without blocking."
+            ),
+            (false, false) => format!(
+                "nothing this session holds can read `{job}` while it runs: its ending is \
+                 delivered to you, with its output."
+            ),
+        }
+    }
+
+    /// How this seat stops a job it started, in the verbs it has.
+    pub fn stop(&self, job: &str) -> String {
+        match self.job_kill {
+            true => format!("`job_kill` with job=\"{job}\" stops it."),
+            false => "nothing this session holds can stop it: it ends when its own scope does."
+                .to_string(),
+        }
+    }
+
+    /// How this seat blocks on a job, when it has a verb that does.
+    pub fn wait(&self, job: &str) -> String {
+        match self.job_wait {
+            true => format!("`job_wait` with job=\"{job}\" blocks until it ends."),
+            false => format!(
+                "there is no verb here that blocks on a job: end the turn and `{job}`'s ending \
+                 reaches you."
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod seat_tests {
+    use super::Seat;
+
+    /// Every sentence the seat composes names a tool it holds, and a seat that holds none names
+    /// none: the fallback is the whole point of the struct (R513).
+    #[test]
+    fn a_seat_names_only_the_verbs_it_holds() {
+        let all = Seat::default();
+        assert!(all.look("j1").contains("`job_output`"));
+        assert!(all.stop("j1").contains("`job_kill`"));
+        assert!(all.wait("j1").contains("`job_wait`"));
+
+        let list_only = Seat::of_names(["job_list"]);
+        assert!(list_only.look("j1").contains("`job_list`"));
+        assert!(!list_only.look("j1").contains("`job_output`"));
+        assert_eq!(
+            list_only.stop("j1"),
+            "nothing this session holds can stop it: it ends when its own scope does."
+        );
+
+        let none = Seat::of_names(std::iter::empty());
+        for said in [none.look("j1"), none.stop("j1"), none.wait("j1")] {
+            assert!(!said.contains("job_"), "{said}");
+        }
+    }
+}
+
 /// The file-writing tools a seat was given. A `bash` call that changed a file says which of them
 /// would have adjudicated and recorded the change, and names only the ones this seat has: advice
 /// a seat cannot take is not advice.
@@ -386,6 +547,12 @@ pub struct InvokeCtx<'a> {
     /// Which of the file-writing tools this seat was given, so a `bash` call that wrote a file can
     /// name the one that would have recorded it. See [`WritesWith`].
     pub writes_with: WritesWith,
+    /// Which of the tools a message might name this seat holds. Every sentence about a job is
+    /// composed from it, so a seat is never told to call a tool it does not have (R513).
+    pub seat: Seat,
+    /// Whether this session is a subagent: its ending is its parent's answer, so the sentence a
+    /// child is given about a running job is not the one a root session is given.
+    pub child: bool,
     /// Whether the session this call belongs to ends when this run ends, as a one-shot
     /// does. It is a fact about the run, carried here because the tool must act on it: a
     /// command left in the background would outlive the only thing that could read it.
@@ -1241,7 +1408,7 @@ pub mod roles {
     }
 
     pub fn coder() -> Role {
-        Role::new(
+        let mut r = Role::new(
             "coder",
             &[
                 "read",
@@ -1250,6 +1417,15 @@ pub mod roles {
                 "grep",
                 "glob",
                 "bash",
+                // The job surface a `bash` call's own text names: this role lists `bash`, so it
+                // holds them ([`super::BESIDE_BASH`], R513).
+                "job_list",
+                "job_output",
+                "job_wait",
+                "job_kill",
+                "job_extend",
+                "job_resume",
+                "monitor",
                 "read_spill",
                 "recall",
                 // A subagent seats this role and arrives with none of the conversation it is
@@ -1262,7 +1438,11 @@ pub mod roles {
                 "plugin",
                 "plugin_hooks",
             ],
-        )
+        );
+        // Eighteen with the job surface (R513): a coder that writes a test and runs it in the
+        // background needs the verbs to read, wait for and stop what it started.
+        r.max_tools = 18;
+        r
     }
 
     /// leticode's seat: opencode's toolset, by opencode's names, plus `skill`. Deliberately
@@ -1468,8 +1648,12 @@ pub mod roles {
     /// What M2 can seat: the `coder` table, with `bash` listed and then stripped unless the
     /// daemon was started with `--bash`. Listing it is what makes the flag mean something
     /// here; giving it a shell by default is how a capability arrives without a decision.
+    ///
+    /// The job verbs sit beside `bash` ([`super::BESIDE_BASH`], R513): a shell a seat can
+    /// background a command with, and no verb to read or stop it, leaves an ending the model
+    /// hunts a pid for instead (mac1 #4520).
     pub fn m2_coder() -> Role {
-        Role::new(
+        let mut r = Role::new(
             "coder",
             // `todo` is seated here and not for convenience: seated only by `planner`, which
             // has no `write` or `edit`, no role could both do the work and record what it meant
@@ -1484,6 +1668,15 @@ pub mod roles {
                 "recall",
                 "todo",
                 "bash",
+                // The job verbs, with `bash`: a backgrounded command with no way to look at it
+                // is a handle the model hunts a pid for instead.
+                "job_list",
+                "job_output",
+                "job_wait",
+                "job_kill",
+                "job_extend",
+                "job_resume",
+                "monitor",
                 // `notes` is seated beside `write`/`edit`, and nowhere else: a note is a write
                 // to the operator's tree, read into every later session's prompt, so it rides
                 // the write decision rather than arriving with a read-only seat.
@@ -1491,25 +1684,23 @@ pub mod roles {
                 "task",
                 "task_result",
                 "task_message",
-                // `task_model` with the family, and this seat is full after it: a coder that can
-                // start a child, read it, correct it and stop it can also find it answering on a
-                // model that cannot do the work. Seventeen against `DEFAULT_MAX_TOOLS` (17) — the
-                // next tool here is a ceiling decision, not an addition.
-                "task_model",
-                "task_resume",
                 "task_start",
-                // `hosts`, beside `task`: this seat can place a child on another machine, so it
-                // has to be able to see which machines there are. Read-only, and one of the two
-                // rows that fill the seat: with `task_model` it is seventeen against
-                // `DEFAULT_MAX_TOOLS` (17), which is why the entry above says what the next one costs.
-                "hosts",
+                // Three tools LEFT this table for the seven above (R513): `hosts`, `task_model`
+                // and `task_resume`. A child starts children and reads and corrects them; it does
+                // not arrange a placement on another machine or move a child's model, and both
+                // were here only to fill the seat beside `task`. Twenty-one against
+                // `DEFAULT_MAX_TOOLS` (17): the ceiling is raised by four, here, where somebody
+                // deciding can read the number.
             ],
-        )
+        );
+        r.max_tools = 21;
+        r
     }
 
     /// The only role that can run a command: the exec surface is five seats, `monitor` the
     /// sixth, and the rest read. `glob` is given up on purpose, because a shell has `find` and
-    /// nothing substitutes for `read_spill`. `max_tools` is 12 here and default elsewhere.
+    /// nothing substitutes for `read_spill`. `max_tools` is this role's own number, and it took
+    /// `job_extend` and `job_resume` with the rest of the job surface (R513).
     pub fn m2_runner() -> Role {
         let mut r = Role::new(
             "runner",
@@ -1523,12 +1714,14 @@ pub mod roles {
                 "job_output",
                 "job_wait",
                 "job_kill",
+                "job_extend",
+                "job_resume",
                 "monitor",
                 "fanout",
                 "scenario",
             ],
         );
-        r.max_tools = 12;
+        r.max_tools = 14;
         r
     }
 
@@ -1543,6 +1736,15 @@ pub mod roles {
                 "grep",
                 "glob",
                 "bash",
+                // The job verbs, with `bash` ([`super::BESIDE_BASH`], R513): a reviewer that runs
+                // the tests backgrounds them, and every notice a running job earns names these.
+                "job_list",
+                "job_output",
+                "job_wait",
+                "job_kill",
+                "job_extend",
+                "job_resume",
+                "monitor",
                 "read_spill",
                 "recall",
                 crate::builtins::verdict::TOOL,
@@ -1642,6 +1844,10 @@ impl std::error::Error for RoleError {}
 #[derive(Default)]
 pub struct Registry {
     tools: Vec<Box<dyn Tool>>,
+    /// The same tools' names, kept beside them so `has`/`names`/`get` cost a string compare rather
+    /// than a schema: every sentence a result says asks whether this seat holds a tool, and a
+    /// schema is a JSON value built from scratch.
+    names: Vec<String>,
     /// Descriptions that failed the lint but were registered anyway, from
     /// [`Registry::register_foreign`]. Surfaced rather than swallowed.
     pub foreign_findings: Vec<(String, Vec<crate::schema::DescriptionFinding>)>,
@@ -1676,6 +1882,7 @@ impl Registry {
                 findings,
             });
         }
+        self.names.push(schema.name.clone());
         self.tools.push(tool);
         Ok(())
     }
@@ -1692,19 +1899,37 @@ impl Registry {
         if !findings.is_empty() {
             self.foreign_findings.push((schema.name.clone(), findings));
         }
+        self.names.push(schema.name.clone());
         self.tools.push(tool);
         Ok(())
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
-        self.tools
-            .iter()
-            .find(|t| t.schema().name == name)
-            .map(|t| t.as_ref())
+        let i = self.names.iter().position(|n| n == name)?;
+        self.tools.get(i).map(|t| t.as_ref())
     }
 
     pub fn names(&self) -> Vec<String> {
-        self.tools.iter().map(|t| t.schema().name).collect()
+        self.names.clone()
+    }
+
+    /// Whether this seat holds `tool`: the question every sentence that names a tool asks, so that
+    /// advice a seat cannot take is never said to it (R513).
+    pub fn has(&self, tool: &str) -> bool {
+        self.names.iter().any(|n| n == tool)
+    }
+
+    /// Keep only the tools `f` accepts, names and tools in step.
+    fn retain(mut self, f: impl Fn(&str, crate::schema::Access) -> bool) -> Registry {
+        let names = std::mem::take(&mut self.names);
+        let tools = std::mem::take(&mut self.tools);
+        for (name, tool) in names.into_iter().zip(tools) {
+            if f(&name, tool.schema().access) {
+                self.names.push(name);
+                self.tools.push(tool);
+            }
+        }
+        self
     }
 
     pub fn len(&self) -> usize {
@@ -1734,23 +1959,20 @@ impl Registry {
     /// role is resolved: the tools leave the prompt entirely, so the model is not told it has
     /// a capability the gate would refuse.
     pub fn without_access(
-        mut self,
+        self,
         denied: &std::collections::BTreeSet<crate::schema::Access>,
     ) -> Registry {
         if denied.is_empty() {
             return self;
         }
-        self.tools.retain(|t| !denied.contains(&t.schema().access));
-        self
+        self.retain(|_, access| !denied.contains(&access))
     }
 
     /// Keep only the tools a set of declared skills allows: a session started with
     /// `skill.allowed-tools` may call those names and no others, so the rest leave the prompt.
     /// An empty set narrows to nothing, which is what a declaration of no tools means.
-    pub fn only_tools(mut self, allowed: &std::collections::BTreeSet<String>) -> Registry {
-        self.tools
-            .retain(|t| allowed.contains(&t.schema().name.clone()));
-        self
+    pub fn only_tools(self, allowed: &std::collections::BTreeSet<String>) -> Registry {
+        self.retain(|name, _| allowed.contains(name))
     }
 
     pub fn resolve_role(self, role: &Role) -> Result<Registry, RoleError> {
@@ -1774,7 +1996,7 @@ impl Registry {
         } else {
             role
         };
-        let have = self.names();
+        let have = &self.names;
         let missing: Vec<String> = role
             .tools
             .iter()
@@ -1800,8 +2022,10 @@ impl Registry {
         // Role order, not registration order: the role is what the prompt is built
         // from, and it is written down in one place.
         let mut tools = self.tools;
+        let mut names = self.names;
         for name in &role.tools {
-            if let Some(i) = tools.iter().position(|t| &t.schema().name == name) {
+            if let Some(i) = names.iter().position(|n| n == name) {
+                kept.names.push(names.remove(i));
                 kept.tools.push(tools.remove(i));
             }
         }
@@ -1844,6 +2068,10 @@ pub struct ToolRuntime {
     /// Whether this runtime belongs to a one-shot run, which ends with the process that
     /// started it. See [`InvokeCtx::one_shot`] for the rule a tool applies and why.
     pub one_shot: bool,
+    /// Whether this runtime belongs to a subagent. See [`InvokeCtx::child`]: the sentence a child
+    /// is given about a job it left running is not the one a root session is given, because the
+    /// parent is owed its answer and the hold is what keeps it back.
+    pub child: bool,
     /// The plugin layer's look at a call, before the gate. `None` in a runtime with no plugin
     /// stack, which is every test's and every session the daemon did not open, and then the
     /// call path is exactly what it was before there were plugins.
@@ -1947,6 +2175,7 @@ impl ToolRuntime {
             operator_runs: None,
             repairs_told: Default::default(),
             one_shot: false,
+            child: false,
             call_hook: None,
             digest_hook: None,
             provenance: None,
@@ -1992,6 +2221,13 @@ impl ToolRuntime {
     /// and a place for its result to land; a one-shot has neither, and `bash` says so by name.
     pub fn with_one_shot(mut self, yes: bool) -> Self {
         self.one_shot = yes;
+        self
+    }
+
+    /// Wire the fact that this runtime is a subagent's: its answer is its parent's, and the tools
+    /// that report a job left running say how the hold works rather than a root session's version.
+    pub fn with_child(mut self, yes: bool) -> Self {
+        self.child = yes;
         self
     }
 
@@ -2873,6 +3109,8 @@ impl ToolRuntime {
                     .and_then(|t| t.open_plan())
                     .unwrap_or(false),
                 writes_with: WritesWith::of(&self.registry),
+                seat: Seat::of_registry(&self.registry),
+                child: self.child,
                 one_shot: self.one_shot,
                 provenance: self.provenance.as_deref(),
                 recall: self.recall.as_deref(),

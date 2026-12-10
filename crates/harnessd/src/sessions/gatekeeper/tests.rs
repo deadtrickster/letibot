@@ -900,12 +900,15 @@ fn the_queue_seat_resolves_to_the_queue_role() {
         "a reviewer child is not the queue: {}",
         reviewer.session_id
     );
-    // Its own seat, `bash` behind the daemon's flag as `base_role_for_seat` filters it: the queue's
-    // check must not have taken the reviewer's seat over.
-    let mut expected = roles::gatekeeper().tools;
+    // Its own seat, with the shell - and the job verbs that travel with it (R513) - behind the
+    // daemon's flag as `base_role_for_seat` filters them: the queue's check must not have taken the
+    // reviewer's seat over. The filter is CALLED rather than retyped, so a change to it cannot
+    // leave this fixture measuring a seat nobody seats.
+    let mut filtered = roles::gatekeeper();
     if !reviewer.allow_bash {
-        expected.retain(|t| t != "bash");
+        crate::harness::open::strip_the_shell(&mut filtered);
     }
+    let expected = filtered.tools;
     assert_eq!(
         crate::harness::base_role_for_seat(crate::config::Seat::Gatekeeper, &reviewer).tools,
         expected,

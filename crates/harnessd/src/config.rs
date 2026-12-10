@@ -1086,8 +1086,9 @@ pub fn default_section(name: &str, f: &SeatFacts) -> Option<String> {
 /// The `working` section: how results arrive, asking, context, stopping, the queue.
 fn working(f: &SeatFacts) -> String {
     let mut rules: Vec<String> = Vec::new();
-    // A background job is a thing the seat can follow only with the job verbs: `bash`
-    // without `job_output` (a coder child, the gatekeeper) has nothing to wait for.
+    // A background job is a thing the seat can follow only with the job verbs: every role that
+    // holds `bash` holds them too ([`letibot_tools::runtime::BESIDE_BASH`], R513), and the two
+    // conditions are kept because a narrowed seat can still drop one.
     let jobs = f.has("bash") && f.has("job_output");
     let children = f.has("task") || f.has("task_start");
     if jobs || children {
@@ -1138,6 +1139,13 @@ fn working(f: &SeatFacts) -> String {
              what you did and found, or what blocks you."
                 .into(),
         );
+        // The hold: a child that ends its turn over a job it started has not answered, and the
+        // parent is given nothing until the job ends and the child replies again
+        // (`children.rs::waiting_on_jobs`). Said with the job verbs, since a child without them
+        // cannot look at what it started anyway (R513).
+        if jobs {
+            rules.push(letibot_tools::builtins::HELD_AND_WAIT.to_string());
+        }
     } else {
         let mut waits: Vec<&str> = Vec::new();
         if jobs {

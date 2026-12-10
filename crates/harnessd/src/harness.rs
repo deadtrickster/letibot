@@ -730,6 +730,13 @@ impl Harness {
         &self.hub
     }
 
+    /// Which of the tools a message might name this session actually holds (R513): read off the
+    /// registry that was seated, so a sentence composed about a job names only the verbs the seat
+    /// can call. Public because a test drives the same question through `Harness` alone.
+    pub fn seat(&self) -> letibot_tools::runtime::Seat {
+        letibot_tools::runtime::Seat::of_registry(&self.runtime.registry)
+    }
+
     /// The cell the daemon fills with this session's plugin host. `Sessions::open_plugins` is the only
     /// caller, so the `plugin` tool asks the very stack the head's panes are drawn from: two hosts would
     /// be two answers to what is in force.
