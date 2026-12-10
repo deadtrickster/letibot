@@ -525,8 +525,11 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         "the line typed in a head moved the session it was typed in"
     );
     let rows = ModeStore::load(&world.dir.path().join("sessions.db"));
+    // `set_at` is a MILLISECOND, and the typed line can land in the same one the baseline was
+    // read in: "not older" is all that clock can say. A head's write that never landed is still
+    // caught, because the opening row is older than a baseline read after it.
     assert!(
-        rows.project_set_at(&world.worktree) > before_head_write,
+        rows.project_set_at(&world.worktree) >= before_head_write,
         "a head's `/mode` stopped recording the project's standing point: {:?} after {:?}",
         rows.project_set_at(&world.worktree),
         before_head_write

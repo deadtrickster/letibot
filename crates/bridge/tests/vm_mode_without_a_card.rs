@@ -50,7 +50,10 @@ fn a_mode_on_a_vm_session_is_applied_without_a_card() {
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
         std::env::set_var("XDG_DATA_HOME", root.join("data"));
         std::env::set_var("LETIBOT_SOCKET", &socket);
-        std::env::remove_var("LETIBOT_STORE");
+        // The store is NAMED: `XDG_DATA_HOME` here IS this test's data directory, and a debug
+        // build refuses to open the store in the default one — `leticode_start` opens it to record
+        // the seat that opened the session.
+        std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
         std::env::remove_var("LETIBOT_HOSTS");
     }
     let registry = Registry::new();

@@ -502,6 +502,9 @@ mod tests {
     #[test]
     fn packages_of_other_workspaces_are_listed_and_a_dead_daemon_says_so() {
         let dir = std::env::temp_dir().join(format!("fleet-{}", std::process::id()));
+        // A pid is not a run: inside a pid namespace every test binary is handed the same one, so a
+        // leftover fixture from the last run is this run's database and its rows collide.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("sessions.db");
         let run = dir.join("run");
@@ -611,6 +614,9 @@ mod tests {
     #[test]
     fn a_renamed_operator_session_of_another_folder_is_listed_as_theirs() {
         let dir = std::env::temp_dir().join(format!("fleet-mine-{}", std::process::id()));
+        // A pid is not a run: inside a pid namespace every test binary is handed the same one, so a
+        // leftover fixture from the last run is this run's database and its rows collide.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("sessions.db");
         let run = dir.join("run");

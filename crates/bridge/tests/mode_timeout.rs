@@ -205,6 +205,9 @@ struct Person {
     frames: mpsc::Receiver<Inbound>,
     /// Every confirmation card this head has been shown, oldest first: `(req_id, name)`.
     shown: Vec<(String, String)>,
+    /// Settles read off the stream and not yet asked about. Every reader here drains ONE stream,
+    /// and a settle one of them threw away is the frame the assertion after it waits for.
+    settled: Vec<(String, Settled)>,
 }
 
 impl Person {
@@ -222,29 +225,55 @@ impl Person {
             client: Arc::new(Mutex::new(client)),
             frames,
             shown: Vec::new(),
+            settled: Vec::new(),
+        }
+    }
+
+    /// File a frame the stream handed over: a card and a settle go where an assertion looks for
+    /// them, once each, and anything else is dropped.
+    fn absorb(&mut self, inbound: Inbound) {
+        match inbound {
+            Inbound::Frame(ServerFrame::ModeConfirm { req_id, name, .. }) => {
+                if !self.shown.iter().any(|(seen, _)| seen == &req_id) {
+                    self.shown.push((req_id, name));
+                }
+            }
+            Inbound::Frame(ServerFrame::ModeSettled {
+                req_id,
+                applied,
+                answer,
+                said,
+                ..
+            }) => self.settled.push((
+                req_id,
+                Settled {
+                    applied,
+                    answer,
+                    said,
+                },
+            )),
+            _ => {}
         }
     }
 
     /// Take the cards that arrived by now and answer none of them, the way a person who walked
-    /// away does. Everything else that arrived is dropped with them.
+    /// away does. What else arrived is FILED, not dropped: the settle of the ask being taken back
+    /// is written at the moment this drain runs, and it is the next assertion's whole fact.
     fn leave_unanswered(&mut self) {
         while let Ok(inbound) = self.frames.try_recv() {
-            if let Inbound::Frame(ServerFrame::ModeConfirm { req_id, name, .. }) = inbound {
-                self.shown.push((req_id, name));
-            }
+            self.absorb(inbound);
         }
     }
 
-    /// Every settle frame still unread, as `(req_id, answer)`, dropped with everything else
-    /// that arrived: what the daemon said about asks this head did not watch for.
+    /// Every settle this head has read and not yet been asked about, as `(req_id, answer)`.
     fn settles_unread(&mut self) -> Vec<(String, String)> {
-        let mut out = Vec::new();
         while let Ok(inbound) = self.frames.try_recv() {
-            if let Inbound::Frame(ServerFrame::ModeSettled { req_id, answer, .. }) = inbound {
-                out.push((req_id, answer));
-            }
+            self.absorb(inbound);
         }
-        out
+        std::mem::take(&mut self.settled)
+            .into_iter()
+            .map(|(req_id, settled)| (req_id, settled.answer))
+            .collect()
     }
 
     /// How the card `req_id` ended, from the frame that takes it down. `None` when the daemon
@@ -252,25 +281,16 @@ impl Person {
     fn settled_of(&mut self, req_id: &str, within: Duration) -> Option<Settled> {
         let deadline = Instant::now() + within;
         loop {
+            if let Some(at) = self.settled.iter().position(|(of, _)| of == req_id) {
+                return Some(self.settled.remove(at).1);
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return None;
             }
-            match self.frames.recv_timeout(left) {
-                Ok(Inbound::Frame(ServerFrame::ModeSettled {
-                    req_id: of,
-                    applied,
-                    answer,
-                    said,
-                    ..
-                })) if of == req_id => {
-                    return Some(Settled {
-                        applied,
-                        answer,
-                        said,
-                    });
-                }
-                Ok(_) => continue,
+            let got = self.frames.recv_timeout(left);
+            match got {
+                Ok(inbound) => self.absorb(inbound),
                 // The patience ran out: no settle came, which is the answer `None` spells.
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(e) => panic!("the person's head heard nothing more: {e}"),
@@ -294,7 +314,8 @@ impl Person {
                 !left.is_zero(),
                 "the daemon said nothing about the answer to `{req_id}` within {within:?}"
             );
-            match self.frames.recv_timeout(left) {
+            let got = self.frames.recv_timeout(left);
+            match got {
                 Ok(Inbound::Frame(ServerFrame::Rejected { reason, .. })) => return reason,
                 Ok(Inbound::Frame(ServerFrame::ModeSettled {
                     req_id: of,
@@ -303,7 +324,7 @@ impl Person {
                 })) if of == req_id => {
                     panic!("an answer to `{req_id}` APPLIED the point: the ask was still open")
                 }
-                Ok(_) => continue,
+                Ok(other) => self.absorb(other),
                 Err(e) => panic!("the person's head heard nothing more: {e}"),
             }
         }
@@ -320,18 +341,18 @@ impl Person {
                 !left.is_zero(),
                 "no new confirmation card arrived within {within:?}"
             );
-            match self.frames.recv_timeout(left) {
-                Ok(Inbound::Frame(ServerFrame::ModeConfirm { req_id, name, .. })) => {
-                    if self.shown.iter().any(|(seen, _)| seen == &req_id) {
-                        continue;
-                    }
+            let got = self.frames.recv_timeout(left);
+            match got {
+                Ok(Inbound::Frame(ServerFrame::ModeConfirm { req_id, name, .. }))
+                    if !self.shown.iter().any(|(seen, _)| seen == &req_id) =>
+                {
                     self.shown.push((req_id.clone(), name.clone()));
                     let mut c = self.client.lock().unwrap_or_else(|e| e.into_inner());
                     c.mode_consent(0, &req_id, yes)
                         .expect("the answer goes out on this head's own socket");
                     return (req_id, name);
                 }
-                Ok(_) => continue,
+                Ok(other) => self.absorb(other),
                 Err(e) => panic!("the person's head heard nothing more: {e}"),
             }
         }

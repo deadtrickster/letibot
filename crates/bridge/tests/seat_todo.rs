@@ -511,14 +511,25 @@ fn a_row_waiting_on_a_seat_task_is_quiet_until_the_seat_reports_it_done() {
     assert_eq!(checks.len(), 1, "the row is work again: {after:?}");
     assert!(nag_text(checks[0]).contains("collect the build"));
 
-    // And an ended task is nothing to wait on.
+    // And an ended task is nothing to wait for: no edge is written, and the reply says which
+    // ending it was. Said, not refused — `[tools] todo_write_partial` governs a bad `todos` entry,
+    // not this path — and the seat's board is not handed that knob at all.
     let again = call(
         &bridge,
         "todo_write",
         json!({"wait_on": [{"content": "collect the build", "job": "b7c1d2e3a"}]}),
     )
-    .expect_err("an ended task is nothing to wait for");
-    assert!(again.contains("already ended"), "{again}");
+    .expect("an ended task is said, not refused, and the rest of the call is written");
+    let said = again["said"].as_str().unwrap_or_default();
+    assert!(
+        said.contains("`b7c1d2e3a` had already ended (you reported it done)")
+            && said.contains("was not put waiting on it"),
+        "the reply names the ending and the row it left alone: {again}"
+    );
+    assert!(
+        rows(&bridge).remove(0).needs.is_empty(),
+        "nothing waits on a task that has ended: {again}"
+    );
 }
 
 /// The shapes, refused by name at the seat's own table: a `job` that is no package's handle, no
