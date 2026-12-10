@@ -369,11 +369,41 @@ impl SpanClass {
 #[derive(Debug, Default)]
 pub struct FileLedger {
     seen: Mutex<BTreeMap<String, Seen>>,
+    /// Where a relative path starts, in the backend's own spelling, and what a leading `~` expands
+    /// to. `None` keys every path exactly as it was written (R512).
+    root: Option<String>,
+    home: Option<String>,
 }
 
 impl FileLedger {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A ledger whose keys are resolved paths (R512): a `grep` answers under the workspace-relative
+    /// spelling and a model that writes absolute paths (kimi among them) edits the same file as
+    /// `/…/x`, so without one resolution a hit never licenses the edit it was for. `root` is the
+    /// session's `workspace_path()` - the cwd, not the root, on a whole-host seat - and `home` what
+    /// a leading `~` expands to.
+    pub fn under(root: Option<String>, home: Option<String>) -> Self {
+        Self {
+            seen: Mutex::new(BTreeMap::new()),
+            root: root.filter(|r| !r.is_empty()),
+            home: home.filter(|h| !h.is_empty()),
+        }
+    }
+
+    /// The one key every spelling of a file is filed under: `~` expanded as the backend expands it
+    /// (so `~/x` and `/home/<who>/x` agree), a relative path resolved against the workspace root,
+    /// then lexically normalised. Resolving lexically only is deliberate - the bytes a tool showed
+    /// are the bytes a tool may edit, and the backend's `stat` is what resolves a symlink.
+    pub fn key(&self, path: &str) -> String {
+        let home = self.home.as_deref().unwrap_or("");
+        let expanded = crate::backend::expand_tilde(path, std::path::Path::new(home));
+        match &self.root {
+            Some(root) if !expanded.starts_with('/') => normalise(&format!("{root}/{expanded}")),
+            _ => normalise(&expanded),
+        }
     }
 
     fn entry(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Seen>> {
@@ -389,7 +419,7 @@ impl FileLedger {
         let text = String::from_utf8_lossy(content);
         let lines: Vec<&str> = display_lines(&text);
         let mut g = self.entry();
-        let s = g.entry(normalise(path)).or_default();
+        let s = g.entry(self.key(path)).or_default();
         s.digest = crate::spill::content_hash(content);
         s.bytes = content.len();
         s.table = Vec::new();
@@ -405,7 +435,7 @@ impl FileLedger {
         let text = String::from_utf8_lossy(content);
         let lines: Vec<&str> = display_lines(&text);
         let mut g = self.entry();
-        let s = g.entry(normalise(path)).or_default();
+        let s = g.entry(self.key(path)).or_default();
         s.digest = crate::spill::content_hash(content);
         s.bytes = content.len();
         for &n in shown {
@@ -417,7 +447,7 @@ impl FileLedger {
     /// since it holds the line and not the file.
     pub fn mark_line_part(&self, path: &str, n: usize, line: &str, from: usize, to: usize) {
         let mut g = self.entry();
-        let s = g.entry(normalise(path)).or_default();
+        let s = g.entry(self.key(path)).or_default();
         s.mark_line_part(n, line, from, to);
         s.shown_by_hit.insert(n);
     }
@@ -428,7 +458,7 @@ impl FileLedger {
         let text = String::from_utf8_lossy(content);
         let lines: Vec<&str> = display_lines(&text);
         let mut g = self.entry();
-        let s = g.entry(normalise(path)).or_default();
+        let s = g.entry(self.key(path)).or_default();
         s.digest = crate::spill::content_hash(content);
         s.bytes = content.len();
         s.shown_by_hit.remove(&n);
@@ -442,7 +472,7 @@ impl FileLedger {
             return;
         }
         let mut g = self.entry();
-        let s = g.entry(normalise(path)).or_default();
+        let s = g.entry(self.key(path)).or_default();
         for &(n, text) in lines {
             let total = s.table.len().max(n);
             s.table.resize(total, None);
@@ -467,7 +497,7 @@ impl FileLedger {
     ) {
         let lines: Vec<&str> = display_lines(after);
         let mut g = self.entry();
-        let s = g.entry(normalise(path)).or_default();
+        let s = g.entry(self.key(path)).or_default();
         s.digest = crate::spill::content_hash(on_disk);
         s.bytes = on_disk.len();
         s.reseat(before, after);
@@ -477,7 +507,7 @@ impl FileLedger {
     /// May an edit replace lines `first..=last` of `path`? `lines` are the
     /// file's current lines, so a change since the showing is caught here.
     pub fn check(&self, path: &str, lines: &[&str], first: usize, last: usize) -> Cover {
-        match self.entry().get(&normalise(path)) {
+        match self.entry().get(&self.key(path)) {
             Some(s) => s.check(lines, first, last),
             None => Cover::Never,
         }
@@ -490,7 +520,7 @@ impl FileLedger {
         lines: &[&str],
         (first, first_col, last, last_end): (usize, usize, usize, usize),
     ) -> Cover {
-        match self.entry().get(&normalise(path)) {
+        match self.entry().get(&self.key(path)) {
             Some(s) => s.check_span(lines, first, first_col, last, last_end),
             None => Cover::Never,
         }
@@ -504,7 +534,7 @@ impl FileLedger {
         lines: &[&str],
         (first, first_col, last, last_end): (usize, usize, usize, usize),
     ) -> SpanClass {
-        match self.entry().get(&normalise(path)) {
+        match self.entry().get(&self.key(path)) {
             Some(s) => s.classify_span(lines, first, first_col, last, last_end),
             None => SpanClass::never_span(first, last),
         }
@@ -515,7 +545,7 @@ impl FileLedger {
     /// a search has no whole-file fact: its entry exists, its digest does not.
     pub fn whole_of(&self, path: &str) -> Option<(String, usize)> {
         let g = self.entry();
-        g.get(&normalise(path))
+        g.get(&self.key(path))
             .filter(|s| !s.digest.is_empty())
             .map(|s| (s.digest.clone(), s.bytes))
     }
@@ -524,13 +554,13 @@ impl FileLedger {
     /// each step against the text as the steps before it left it, and mutates
     /// nothing until the whole batch has written.
     pub fn checkout(&self, path: &str) -> Option<Seen> {
-        self.entry().get(&normalise(path)).cloned()
+        self.entry().get(&self.key(path)).cloned()
     }
 
     /// [`Seen::last_shown_by_hit`] for `path`: were these lines last seen in a search answer?
     pub fn last_shown_by_hit(&self, path: &str, first: usize, last: usize) -> bool {
         let g = self.entry();
-        match g.get(&normalise(path)) {
+        match g.get(&self.key(path)) {
             Some(s) => s.last_shown_by_hit(first, last),
             None => false,
         }
@@ -540,7 +570,7 @@ impl FileLedger {
     /// the file's current line count, so the answer never names lines the file
     /// no longer has.
     pub fn describe(&self, path: &str, total: usize) -> String {
-        match self.entry().get(&normalise(path)) {
+        match self.entry().get(&self.key(path)) {
             Some(s) => {
                 let mut t = s.clone();
                 t.table.truncate(total);
@@ -560,8 +590,9 @@ impl FileLedger {
     }
 }
 
-/// The key two spellings of one path share, because a ledger keyed on the model's spelling would let a
-/// re-spelling walk past the guard. Lexical only: the backend's own `stat` resolves a symlink.
+/// The key two spellings of one path share once both are resolved: segments `.` and empty dropped and
+/// `..` applied, so `a//b`, `a/./b` and `a/c/../b` are one. Lexical only: the backend's own `stat`
+/// resolves a symlink, and the bytes a tool showed are the bytes a tool may edit.
 pub fn normalise(path: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for seg in path.split('/') {
@@ -579,6 +610,37 @@ pub fn normalise(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The one key every ledger entry is filed under (R512): a relative path is resolved against
+    /// the workspace root, an absolute one keeps its own meaning, a `~` expands to the home the
+    /// backend expands it to, and `..`/`.`/empty segments are applied - so the spellings a model
+    /// and a tool give one file are one key.
+    #[test]
+    fn a_ledger_key_is_the_resolved_path_whatever_it_spells() {
+        let l = FileLedger::under(
+            Some("/w/project".to_string()),
+            Some("/home/dead".to_string()),
+        );
+        assert_eq!(l.key("src/lib.rs"), "w/project/src/lib.rs");
+        assert_eq!(l.key("/w/project/src/lib.rs"), l.key("src/lib.rs"));
+        assert_eq!(l.key("./src/../src/lib.rs"), l.key("src/lib.rs"));
+        assert_eq!(l.key("~/notes.md"), l.key("/home/dead/notes.md"));
+        assert_eq!(
+            l.key("/etc/hosts"),
+            "etc/hosts",
+            "outside the root keeps its own path"
+        );
+        assert_ne!(l.key("src/lib.rs"), l.key("src/lib.rs2"));
+
+        // A whole-host seat (R489) hands over the workspace - the cwd - and never the root, so a
+        // relative path starts where the backend starts it.
+        let host = FileLedger::under(Some("/w/project".to_string()), None);
+        assert_eq!(host.key("a.rs"), host.key("/w/project/a.rs"));
+
+        // A ledger nobody gave a workspace keys the path as written, which is all it can know.
+        let bare = FileLedger::new();
+        assert_eq!(bare.key("./src//lib.rs"), "src/lib.rs");
+    }
 
     #[test]
     fn three_spellings_of_one_path_are_one_entry() {
@@ -706,5 +768,145 @@ mod tests {
         s.mark(&["a", "b", "c", "d", "e"], 1, 2);
         s.mark(&["a", "b", "c", "d", "e"], 5, 5);
         assert_eq!(s.describe(), "lines 1-2, 5");
+    }
+
+    /// A line long enough down a file that a hit on it reads like the one in the report (R512,
+    /// mac1 #4518: lines 254 and 267 of a probe report).
+    const PROBE: &str = "reports-finals/class-probe-unit04-v3.json";
+
+    fn probe_file() -> String {
+        let mut lines: Vec<String> = (1..=300).map(|i| format!("{{\"probe\": {i}}}")).collect();
+        lines[253] = "the needle lives here".to_string();
+        lines[266] = "a second needle sits at 267".to_string();
+        lines.join("\n") + "\n"
+    }
+
+    /// The reported defect: a search answers under the spelling it was given, a model that writes
+    /// absolute paths edits under another, and the ledger must not read that as two files. All
+    /// four combinations of the two spellings are one showing and one edit.
+    #[test]
+    fn a_hit_and_an_edit_of_one_file_meet_whatever_each_spells() {
+        for (grep_absolute, edit_absolute) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let mut h = crate::testing::writable_harness();
+            let root = h.root().to_string_lossy().into_owned();
+            h.write_file(PROBE, &probe_file());
+            let scope = match grep_absolute {
+                true => format!("{root}/{PROBE}"),
+                false => PROBE.to_string(),
+            };
+            let g = h.call(
+                "grep",
+                &format!(r#"{{"pattern":"the needle lives here","path":"{scope}"}}"#),
+            );
+            assert!(g.is_grounded(), "grep of `{scope}`: {}", g.render());
+            let path = match edit_absolute {
+                true => format!("{root}/{PROBE}"),
+                false => PROBE.to_string(),
+            };
+            let e = h.call(
+                "edit",
+                &format!(
+                    r#"{{"path":"{path}","old_string":"the needle lives here","new_string":"the needle moved"}}"#
+                ),
+            );
+            assert!(
+                e.is_grounded(),
+                "a grep of `{scope}` did not license an edit of `{path}`: {}",
+                e.render()
+            );
+            assert!(h.read_file(PROBE).contains("the needle moved"));
+        }
+    }
+
+    /// The same seam between `read` and `edit`: one of them may name the file the other's way.
+    #[test]
+    fn a_read_and_an_edit_of_one_file_meet_across_spellings() {
+        for (read_absolute, edit_absolute) in [(true, false), (false, true)] {
+            let mut h = crate::testing::writable_harness();
+            let root = h.root().to_string_lossy().into_owned();
+            h.write_file(PROBE, &probe_file());
+            let reading = match read_absolute {
+                true => format!("{root}/{PROBE}"),
+                false => PROBE.to_string(),
+            };
+            let r = h.call(
+                "read",
+                &format!(r#"{{"path":"{reading}","offset":254,"limit":1}}"#),
+            );
+            assert!(r.is_grounded(), "read of `{reading}`: {}", r.render());
+            let path = match edit_absolute {
+                true => format!("{root}/{PROBE}"),
+                false => PROBE.to_string(),
+            };
+            let e = h.call(
+                "edit",
+                &format!(
+                    r#"{{"path":"{path}","old_string":"the needle lives here","new_string":"the needle moved"}}"#
+                ),
+            );
+            assert!(
+                e.is_grounded(),
+                "a read of `{reading}` did not license an edit of `{path}`: {}",
+                e.render()
+            );
+        }
+    }
+
+    /// A whole-host seat (R489): the backend is rooted at `/` and the workspace is the cwd, so an
+    /// absolute path and a relative one are the same file only if the key is resolved against the
+    /// cwd - which is where the backend itself starts a relative path.
+    #[test]
+    fn a_whole_host_seat_keys_one_file_under_its_two_spellings() {
+        let dir = crate::backend::tempdir::TempDir::new();
+        let abs = dir.path().join(PROBE);
+        std::fs::create_dir_all(abs.parent().expect("parent")).expect("probe dir");
+        std::fs::write(&abs, probe_file()).expect("probe file");
+        let backend = crate::backend::HostBackend::writable("/")
+            .expect("root")
+            .with_cwd(dir.path())
+            .expect("cwd");
+        let mut h = crate::testing::harness_over(
+            Box::new(backend),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+        );
+        let absolute = abs.to_string_lossy().into_owned();
+
+        let g = h.call(
+            "grep",
+            &format!(r#"{{"pattern":"a second needle sits","path":"{PROBE}"}}"#),
+        );
+        assert!(g.is_grounded(), "{}", g.render());
+        let e = h.call(
+            "edit",
+            &format!(
+                r#"{{"path":"{absolute}","old_string":"a second needle sits at 267","new_string":"the second needle moved"}}"#
+            ),
+        );
+        assert!(
+            e.is_grounded(),
+            "a hit under `{PROBE}` did not license an edit of `{absolute}`: {}",
+            e.render()
+        );
+
+        // And the other way round: an absolute `read`, a relative `edit`.
+        let r = h.call(
+            "read",
+            &format!(r#"{{"path":"{absolute}","offset":254,"limit":1}}"#),
+        );
+        assert!(r.is_grounded(), "{}", r.render());
+        let e = h.call(
+            "edit",
+            &format!(
+                r#"{{"path":"{PROBE}","old_string":"the second needle moved","new_string":"a second needle sits at 267"}}"#
+            ),
+        );
+        assert!(
+            e.is_grounded(),
+            "a read of `{absolute}` did not license an edit of `{PROBE}`: {}",
+            e.render()
+        );
     }
 }

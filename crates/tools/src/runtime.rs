@@ -1924,6 +1924,12 @@ impl ToolRuntime {
         // Asked once, of the backend the session was opened with: the seat is settled by then, and
         // what it holds as secrets is what every result this runtime stores is masked against.
         let secret = backend.secret_env();
+        // One key per file for the whole session (R512): the workspace, not the root, is where a
+        // relative path starts - on a whole-host seat they differ, and the cwd is the truth (R489).
+        let files = crate::files::FileLedger::under(
+            backend.workspace_path().or_else(|| backend.root_path()),
+            backend.home_path(),
+        );
         ToolRuntime {
             registry,
             backend: std::sync::Arc::from(backend),
@@ -1933,7 +1939,7 @@ impl ToolRuntime {
             // non-read call rather than allowing it.
             gate: std::sync::Mutex::new(Box::new(NoBoundary) as Box<dyn Gate>),
             limits: Limits::default(),
-            files: crate::files::FileLedger::new(),
+            files,
             operator_waiting: None,
             completion_delivered: None,
             completion_wanted: None,

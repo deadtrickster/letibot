@@ -1308,8 +1308,9 @@ const MAX_SYMLINK_HOPS: usize = 40;
 
 /// A `realpath` for a path whose tail may not exist yet: a missing component ends the resolving,
 /// a symlink is replaced by its target and resolved in turn, and `..` past the root is a refusal.
-/// A leading `~` is the operator's home, read the way a shell reads it: `~/x` is `x` under it.
-fn expand_tilde(path: &str, home: &Path) -> String {
+/// A leading `~` is the operator's home, read the way a shell reads it - and a ledger key's
+/// expansion is this one ([`crate::files::FileLedger::key`]).
+pub(crate) fn expand_tilde(path: &str, home: &Path) -> String {
     if home.as_os_str().is_empty() {
         return path.to_string();
     }
