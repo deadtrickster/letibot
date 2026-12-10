@@ -1961,7 +1961,14 @@ impl Harness {
         if already {
             return None;
         }
-        match crate::slash::models_choice(&name, model.as_deref(), None, None) {
+        // The file THIS session reads: a row written by a session with its own `providers.toml`
+        // names a door that file carries, and the box's own file may never have heard of it.
+        match crate::slash::models_choice(
+            &name,
+            model.as_deref(),
+            None,
+            self.cfg.providers_file.as_deref(),
+        ) {
             Ok((crate::slash::ModelChoice::Metered(choice), _)) => {
                 match self.set_provider(Some(choice)) {
                     Ok(_) => Some(format!("restored to {stored}")),
@@ -2344,27 +2351,40 @@ pub(crate) fn told_once(
 }
 
 /// Does `pc`'s key fail to resolve: the one failure a pasted key fixes?
-pub(crate) fn key_is_missing(pc: &crate::config::ProviderConfig) -> bool {
-    let Ok(preset) = letibot_provider::registry::lookup(&pc.name, None) else {
+///
+/// `file` is the session's `providers.toml`, and it is load-bearing twice: `registry::lookup`
+/// answers for the (name, file) pair, and `keys::resolve` reads the entry out of the same file. A
+/// door the SESSION names, resolved against the box's own file, is a door this build does not
+/// know. And a `hosting = "self"` door in that position reads as one with a missing key, which is
+/// what turns a working session into "no provider, and a card asking for a key its server never
+/// had".
+pub(crate) fn key_is_missing(
+    pc: &crate::config::ProviderConfig,
+    file: Option<&std::path::Path>,
+) -> bool {
+    let Ok(preset) = letibot_provider::registry::lookup(&pc.name, file) else {
         return false;
     };
     matches!(
-        letibot_provider::keys::resolve(preset, pc.api_key.as_deref(), None),
+        letibot_provider::keys::resolve(preset, pc.api_key.as_deref(), file),
         Err(letibot_provider::keys::KeyError::Missing { .. })
     )
 }
 
 /// Would a key saved to providers.toml be the one used? Not when the command line (`--api-key`) or
 /// the environment supplies it: both come first in the resolution order, so asking would save a key
-/// that is then ignored.
-pub(crate) fn key_is_replaceable(pc: &crate::config::ProviderConfig) -> bool {
+/// that is then ignored. `file` is the session's `providers.toml`, for [`key_is_missing`]'s reason.
+pub(crate) fn key_is_replaceable(
+    pc: &crate::config::ProviderConfig,
+    file: Option<&std::path::Path>,
+) -> bool {
     if pc.api_key.is_some() {
         return false;
     }
-    let Ok(preset) = letibot_provider::registry::lookup(&pc.name, None) else {
+    let Ok(preset) = letibot_provider::registry::lookup(&pc.name, file) else {
         return false;
     };
-    match letibot_provider::keys::resolve(preset, None, None) {
+    match letibot_provider::keys::resolve(preset, None, file) {
         Ok(c) => !c.from.starts_with('$'),
         Err(_) => true,
     }

@@ -249,11 +249,54 @@ impl ProviderConfig {
     /// This provider's context window, from the catalogue - the same models.dev number
     /// `Harness::retune_window` moves to on `/models`, so a session that STARTS on a provider plans
     /// against the same wall. `None` when the catalogue has no number, which is honest, not large.
-    pub fn catalogue_window(&self, cat: &letibot_provider::catalogue::Catalogue) -> Option<u64> {
-        letibot_provider::registry::lookup(&self.name, None)
+    /// `file` is the session's `providers.toml`: a door's own `window` is in that file, and a
+    /// lookup against the box's default one answers about a door the session may not have.
+    pub fn catalogue_window(
+        &self,
+        file: Option<&std::path::Path>,
+        cat: &letibot_provider::catalogue::Catalogue,
+    ) -> Option<u64> {
+        letibot_provider::registry::lookup(&self.name, file)
             .ok()?
             .window(self.model.as_deref(), cat)
     }
+}
+
+/// The door a name builds on `file` - THE place a [`ProviderConfig`] is made from a
+/// `[provider.<name>]` entry.
+///
+/// Every other door fact is looked up by the pair this carries: `hosting` (`self_hosted`),
+/// `window`, `tail_share`, `url` and `mid_system` are all answered by
+/// `registry::<fact>(name, file)`. So a door built against a file the session does not read is a
+/// door with the wrong facts, and it fails in three ways at once: a `hosting = "self"` server
+/// reads as metered (no `X-Llama-Priority`, no cache key, a key asked for that it never needed),
+/// its fold pays the local 150 per mille of tail instead of 40, and its window comes from another
+/// file or from nothing. One constructor, called with the session's file, is what keeps a door a
+/// door whether a session starts on it, `/models` moves to it, a spawn names it, a child inherits
+/// it, or `task_model` moves a child onto it.
+pub fn door_named(
+    name: &str,
+    model: Option<&str>,
+    file: Option<&std::path::Path>,
+) -> Result<ProviderConfig, String> {
+    let preset = letibot_provider::registry::lookup(name.trim(), file)?;
+    // A bare door name IS the door's default model, named here rather than left `None` so every
+    // door downstream - the start line, the record, the stored row - says the model instead of
+    // the word that stood for it.
+    let model = match model.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => m.to_string(),
+        None => letibot_provider::name::default_model(
+            preset,
+            file,
+            &letibot_provider::catalogue::Catalogue::load(),
+        ),
+    };
+    Ok(ProviderConfig {
+        name: preset.name.to_string(),
+        model: Some(model),
+        api_key: None,
+        thinking: false,
+    })
 }
 
 /// Where the model that answers came from, as the startup disclosure says it: four levels

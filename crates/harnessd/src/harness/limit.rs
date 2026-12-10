@@ -634,9 +634,14 @@ impl Harness {
             return Some(kept_words(&back.model, pick));
         }
         let (provider, model) = crate::slash::split_model_name(&back.model);
-        let Ok((choice, _notes)) =
-            crate::slash::models_choice(&provider, model.as_deref(), None, None)
-        else {
+        // Through THIS session's providers file: the model it moved off is one that file carries,
+        // and coming home is the same door `/models` would take it back to.
+        let Ok((choice, _notes)) = crate::slash::models_choice(
+            &provider,
+            model.as_deref(),
+            None,
+            self.cfg.providers_file.as_deref(),
+        ) else {
             return Some(format!(
                 "the limit on {} lifted, and this build cannot resolve that name any more, so \
                  this session stays on {}",

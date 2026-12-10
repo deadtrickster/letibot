@@ -3780,7 +3780,7 @@ impl Harness {
                 && self.provider.is_some()
                 && *key_asks < 2
                 && let Some(pc) = self.cfg.provider.clone()
-                && key_is_replaceable(&pc)
+                && key_is_replaceable(&pc, self.cfg.providers_file.as_deref())
             {
                 *key_asks += 1;
                 let why = format!("{} refused the key ({code}): {body}", pc.name);
@@ -4839,11 +4839,15 @@ impl Harness {
         // The resolver's own notes are dropped on the success arm, deliberately: a
         // fallback is a switch nobody typed, so the sentence that has to be right is
         // `fallback_notice`'s, said by the caller with the provider's refusal in it.
-        let (choice, _notes) =
-            match crate::slash::models_choice(&provider, model.as_deref(), None, None) {
-                Ok(x) => x,
-                Err(lines) => return Err(lines.join(" ")),
-            };
+        let (choice, _notes) = match crate::slash::models_choice(
+            &provider,
+            model.as_deref(),
+            None,
+            self.cfg.providers_file.as_deref(),
+        ) {
+            Ok(x) => x,
+            Err(lines) => return Err(lines.join(" ")),
+        };
         let crate::slash::ModelChoice::Metered(pc) = choice else {
             return Err(
                 "a metered model is the only thing an automatic switch may land on, and \

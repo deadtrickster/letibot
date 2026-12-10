@@ -505,8 +505,8 @@ fn a_child_with_no_model_named_runs_on_its_parents_model() {
     // The parent's configuration as it is - its key with it, which no file holds here.
     let mut parent = on("deepseek", Some("deepseek-chat"));
     parent.as_mut().unwrap().api_key = Some("sk-only-in-memory".into());
-    let m =
-        inherited_spawn_model(&parent, Some(None)).expect("the parent's own model needs no lookup");
+    let m = inherited_spawn_model_in(None, &parent, Some(None))
+        .expect("the parent's own model needs no lookup");
     let pc = m.provider.as_ref().expect("a provider child");
     assert_eq!(pc.name, "deepseek");
     assert_eq!(pc.model.as_deref(), Some("deepseek-chat"));
@@ -515,7 +515,7 @@ fn a_child_with_no_model_named_runs_on_its_parents_model() {
     assert!(m.local.is_none(), "{}", m.label);
 
     // A parent on its own server gives `local` - the same model, which is the point.
-    let l = inherited_spawn_model(&None, Some(Some(32768))).expect("local");
+    let l = inherited_spawn_model_in(None, &None, Some(Some(32768))).expect("local");
     assert_eq!(l.label, "local");
     assert_eq!(l.window, Some(32768));
     assert!(l.provider.is_none());
@@ -548,13 +548,13 @@ fn a_child_inherits_the_model_its_parent_is_running_on_not_the_one_it_opened_on(
     let registry = letibot_sessionlog::registry::Registry::new();
     let runner = HarnessTaskRunner::for_enqueue(&parts, base, registry, Vec::new());
     // Opened on deepseek: that is what a child gets while nothing has moved the parent.
-    let m = inherited_spawn_model(&runner.the_parents_model(), Some(None))
+    let m = inherited_spawn_model_in(None, &runner.the_parents_model(), Some(None))
         .expect("the parent's own model needs no lookup");
     assert_eq!(m.label, "deepseek/deepseek-flash");
     // The parent's 402 moved it to glm-coding: `set_provider_now` writes the slot, and the
     // child follows the parent there rather than back onto the dead account.
     *runner.live_model.lock().unwrap_or_else(|e| e.into_inner()) = on("glm-coding", "glm-5.4");
-    let m = inherited_spawn_model(&runner.the_parents_model(), Some(None))
+    let m = inherited_spawn_model_in(None, &runner.the_parents_model(), Some(None))
         .expect("still its parent's own");
     assert_eq!(
         m.label, "glm-coding/glm-5.4",
@@ -569,7 +569,7 @@ fn a_child_inherits_the_model_its_parent_is_running_on_not_the_one_it_opened_on(
     // And `/models local` after that: the slot's `None` IS the server, never `base`'s opening
     // cloud door - which is the model this session left twice over now.
     *runner.live_model.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    let m = inherited_spawn_model(&runner.the_parents_model(), Some(Some(32768)))
+    let m = inherited_spawn_model_in(None, &runner.the_parents_model(), Some(Some(32768)))
         .expect("local needs no key");
     assert_eq!(
         m.label, "local",
@@ -3494,5 +3494,203 @@ fn a_finished_childs_jobs_read_its_recorded_end_not_running() {
         (rows[0].state.as_str(), rows[0].running),
         ("done", false),
         "a finished child's job still reads running: {rows:?}"
+    );
+}
+
+/// A `providers.toml` a SESSION names (`Config::providers_file`), carrying one door the operator
+/// runs. Nothing here is in the box's own file: the door, its window and its `hosting = "self"`
+/// are reachable only through the file the session handed the resolver, which is what makes a
+/// reader that passes `None` answer about a door this box has never heard of.
+fn a_self_hosted_door(tag: &str) -> (PathBuf, PathBuf) {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("child-door-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        "[provider.fleet]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:9/v1/chat/completions\"\n\
+         model = \"fleet-180b\"\nwindow = 32768\nhosting = \"self\"\n",
+    )
+    .expect("the fixture's providers");
+    (dir, file)
+}
+
+/// The child's config as the spawn builds it: its own model on `provider`, every other door fact
+/// inherited from the parent through `..base.clone()`, and the session's providers file with them.
+fn a_childs_config(parent: &Config, file: &std::path::Path, m: SubagentModel) -> Config {
+    Config {
+        session_id: "s-parent-sub-door".into(),
+        parent_session_id: Some(parent.session_id.clone()),
+        provider: m.provider,
+        providers_file: Some(file.to_path_buf()),
+        ..parent.clone()
+    }
+}
+
+/// A door given to a spawn by NAME (`model: fleet`) keeps the entry's facts: the window it plans
+/// against, and the `hosting = "self"` that decides three things at once - a fold's tail is the
+/// self-hosted 40 per mille, `build_provider` turns the door's `with_self_hosted(true)` on (which
+/// is what puts `X-Llama-Priority` on its requests), and no key is asked for.
+///
+/// THE DEFECT: `provider_model` resolved the name it was handed against the PROCESS-GLOBAL
+/// providers file instead of the session's, so a door the session names was a door this build did
+/// not know and the spawn refused - a child could not be given a model its parent was running on.
+#[test]
+fn a_child_given_a_self_hosted_door_by_name_keeps_its_hosting() {
+    let (dir, file) = a_self_hosted_door("named");
+    let mut parent = Config::for_this_box(&dir);
+    at_always_ask(&mut parent);
+    parent.session_id = "s-parent".into();
+    parent.providers_file = Some(file.clone());
+
+    let m = subagent_model_in(Some(&file), "fleet", Some(None))
+        .expect("`model: fleet` names a door the session's own file carries");
+    let pc = m.provider.clone().expect("a provider child");
+    assert_eq!(pc.name, "fleet");
+    assert_eq!(m.label, "fleet/fleet-180b");
+    assert_eq!(
+        m.window,
+        Some(32_768),
+        "the entry's own window, which is the one the child plans a fold against"
+    );
+    assert!(
+        pc.self_hosted(Some(&file)),
+        "the flag `build_provider` turns into `with_self_hosted` - X-Llama-Priority and the \
+         cache key both hang off it"
+    );
+
+    let child = a_childs_config(&parent, &file, m);
+    assert!(
+        child.own_server(),
+        "THE DEFECT: a child on a `hosting = \"self\"` door read as a door somebody else runs"
+    );
+    assert_eq!(
+        child.tail_share_per_mille(),
+        40,
+        "a fold's verbatim tail on a door the operator runs is 40 per mille, not the local 150 - \
+         the base is prefilled cold on their hardware"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A child that names NO model runs on its parent's door, and the door it inherits is the parent's
+/// NAME plus the session's providers file. THE DEFECT: the inheriting path resolved the parent's
+/// door against the process-global file, so a session with its own `providers.toml` could not
+/// spawn a child at all - and, on a box where the two files disagree about `hosting`, the child
+/// would have read the other file's answer for the same name.
+#[test]
+fn a_child_inherits_the_self_hosted_door_its_parent_is_on() {
+    let (dir, file) = a_self_hosted_door("inherit");
+    let mut parent = Config::for_this_box(&dir);
+    at_always_ask(&mut parent);
+    parent.session_id = "s-parent".into();
+    parent.providers_file = Some(file.clone());
+    let door = crate::config::door_named("fleet", Some("fleet-180b"), Some(&file))
+        .expect("the door the session's file carries");
+
+    let m = inherited_spawn_model_in(Some(&file), &Some(door.clone()), Some(None))
+        .expect("a child with no model named runs on its parent's");
+    let pc = m.provider.clone().expect("a provider child");
+    assert_eq!(pc.name, "fleet");
+    assert_eq!(pc.model.as_deref(), Some("fleet-180b"));
+    assert_eq!(
+        m.window,
+        Some(32_768),
+        "the entry's window, read off the file the session names"
+    );
+    let child = a_childs_config(&parent, &file, m);
+    assert!(
+        child.own_server(),
+        "THE DEFECT: the child inherited a door it read as one somebody else runs"
+    );
+    assert_eq!(child.tail_share_per_mille(), 40);
+    assert!(
+        pc.self_hosted(child.providers_file.as_deref()),
+        "and `hosting = \"self\"` is the one predicate the tail share, the cache key and \
+         X-Llama-Priority all hang off"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `task_model` moves a live child, and the line the parent queues is the child's own `/models`:
+/// both doors must resolve the name against the SESSION's providers file, or the parent refuses a
+/// name the child would have taken. THE DEFECT: the parent's half passed `None` for that file,
+/// while the comment above it said it used "the box's providers file - the file the child's
+/// answer will read".
+#[test]
+fn a_task_model_switch_to_a_self_hosted_door_keeps_its_hosting() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (dir, file) = a_self_hosted_door("task-model");
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-door-parent".into();
+    base.providers_file = Some(file.clone());
+    let mut parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let slots: crate::harness::children::TaskSlots = Default::default();
+    parts.tree_slots = Some(slots.clone());
+    let registry = letibot_sessionlog::registry::Registry::new();
+    let _parent_hub = registry
+        .create_under("s-door-parent", "the parent", Default::default(), None)
+        .expect("the parent's hub");
+    let child_id = "s-door-parent-sub-1";
+    let child_hub = registry
+        .create_under(
+            child_id,
+            "the child",
+            Default::default(),
+            Some("s-door-parent".into()),
+        )
+        .expect("the child's hub");
+    child_hub.owned_by_its_own_thread();
+    let runner = HarnessTaskRunner::for_enqueue(&parts, base.clone(), registry.clone(), vec![]);
+    *runner
+        .local_window
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Some(32_768));
+    slots.lock().expect("task slots").push((
+        child_id.into(),
+        Arc::new(crate::harness::children::TaskSlot::new("s-door-parent")),
+    ));
+    let mut child_cfg = base.clone();
+    child_cfg.session_id = child_id.into();
+    child_cfg.parent_session_id = Some("s-door-parent".into());
+    let mut child = Harness::open_with_registry(
+        &parts,
+        child_cfg,
+        child_hub.clone(),
+        None,
+        None,
+        registry.clone(),
+    )
+    .expect("the child opens");
+
+    let said = runner
+        .set_model(child_id, "fleet")
+        .expect("the child is live and the name is the session's own door");
+    assert!(said.contains("fleet"), "{said}");
+    // The child answers the queued line itself, which is the door its next turn answers on.
+    let work = child_hub.take_own_work_until(None);
+    let letibot_sessionlog::hub::OwnWork::Command(cmd) = work else {
+        panic!("the child's queue held no command: {work:?}");
+    };
+    let letibot_sessionlog::CommandKind::Slash { line } = &cmd.kind else {
+        unreachable!("a parent's model line is the child's own `/models`");
+    };
+    let reply = child.apply_a_models_line(line);
+    assert!(reply.ok, "{:?}", reply.lines);
+    let cfg = child.config();
+    assert_eq!(
+        cfg.tail_share_per_mille(),
+        40,
+        "THE DEFECT: the child moved onto a door it then read as one somebody else runs, so its \
+         folds paid the local 150 per mille of tail"
+    );
+    assert!(
+        cfg.provider
+            .as_ref()
+            .is_some_and(|p| p.self_hosted(cfg.providers_file.as_deref())),
+        "and the door's `hosting = \"self\"` is the flag X-Llama-Priority hangs off"
     );
 }

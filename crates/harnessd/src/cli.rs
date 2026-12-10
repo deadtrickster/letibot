@@ -1941,7 +1941,10 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             // A metered provider's window comes from the catalogue. It is not skipped
             // for a provider, although "a guessed window would either compact a
             // conversation that had room or fail to compact one that did not".
-            Some(pc) => pc.catalogue_window(&letibot_provider::catalogue::Catalogue::load()),
+            Some(pc) => pc.catalogue_window(
+                cfg.providers_file.as_deref(),
+                &letibot_provider::catalogue::Catalogue::load(),
+            ),
         };
     }
 

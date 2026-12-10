@@ -2371,12 +2371,18 @@ fn apply_spawn_parameters(
 /// The model a child runs on when nobody named one: its parent's. The parent's own provider configuration as
 /// it stands, key and all, so a parent given its key by the card does not leave a child that cannot find it
 /// again, and `local` when the parent is on this daemon's own server.
-pub(crate) fn inherited_spawn_model(
+///
+/// `file` is the session's `providers.toml` - the one its door's `hosting`, `window` and
+/// `tail_share` answer to. A parent's door is a name plus that file, so resolving it against the
+/// box's own file is how a child of a session with its own `providers.toml` was refused the door
+/// its parent was running on. `None` is the box's file, which is every daemon that never named one.
+pub(crate) fn inherited_spawn_model_in(
+    file: Option<&std::path::Path>,
     parent: &Option<crate::config::ProviderConfig>,
     local_window: Option<Option<u64>>,
 ) -> Result<SubagentModel, Vec<String>> {
     match parent {
-        Some(pc) => provider_model(pc.clone()),
+        Some(pc) => provider_model(file, pc.clone()),
         None => subagent_model("local", local_window),
     }
 }
@@ -2462,7 +2468,7 @@ pub fn subagent_model_in(
             )]);
         }
     };
-    provider_model(pc)
+    provider_model(file, pc)
 }
 
 /// Is this spawn's word the daemon's OWN server - `local`, and nothing else? A `[model."…"]` block
@@ -2578,10 +2584,16 @@ pub(super) fn host_instead(want: &str, hosts: &[String]) -> Option<String> {
 
 /// A child seated on a provider configuration already in hand: the label and window the
 /// catalogue gives it, and the configuration - key included - as it is.
+///
+/// `file` is the SESSION's `providers.toml`. The preset is where the window, the catalogue's id
+/// and the door's own `model` come from, and `registry::lookup` answers for the (name, file) pair:
+/// read against the box's own file instead, a door the session names is not there at all, and the
+/// spawn is refused for a model its parent is running on.
 pub(crate) fn provider_model(
+    file: Option<&std::path::Path>,
     pc: crate::config::ProviderConfig,
 ) -> Result<SubagentModel, Vec<String>> {
-    let preset = letibot_provider::registry::lookup(&pc.name, None).map_err(|e| vec![e])?;
+    let preset = letibot_provider::registry::lookup(&pc.name, file).map_err(|e| vec![e])?;
     let cat = letibot_provider::catalogue::Catalogue::load();
     let window = preset.window(pc.model.as_deref(), &cat);
     let label = format!(
@@ -2589,7 +2601,7 @@ pub(crate) fn provider_model(
         pc.name,
         pc.model
             .clone()
-            .unwrap_or_else(|| letibot_provider::name::default_model(preset, None, &cat))
+            .unwrap_or_else(|| letibot_provider::name::default_model(preset, file, &cat))
     );
     Ok(SubagentModel {
         label,
@@ -4411,14 +4423,17 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                     .to_string(),
             );
         }
-        // The same resolution the daemon's own door runs, with the box's providers file — the file
-        // the child's answer will read. A refusal here is `/models`'s refusal, fix line included.
+        // The same resolution the daemon's own door runs, with the SESSION's providers file - the
+        // one the child's answer will read, since a child inherits that file with its config. Two
+        // files here would be two doors: the parent's refusal would name a door the child cannot
+        // see, or take a name the child's own `/models` would have refused. A refusal here is
+        // `/models`'s refusal, fix line included.
         let (target, notes) = match crate::slash::models_request(
             &provider,
             want.as_deref(),
             key.as_deref(),
             false,
-            None,
+            self.base.providers_file.as_deref(),
         ) {
             Ok(crate::slash::ModelsRequest::Conversation(choice, notes)) => {
                 (choice.target(), notes)
@@ -5425,11 +5440,14 @@ impl HarnessTaskRunner {
         };
         // No model named is the parent's model - the one it is RUNNING on, not the one it opened
         // on - and a NAMED one goes through the same door `/models` uses. Both produce the four
-        // facts a spawn needs and neither is allowed to guess.
+        // facts a spawn needs and neither is allowed to guess. Both read the SESSION's providers
+        // file: a door is a name plus that file, and `hosting`, `window` and `tail_share` are
+        // answered by the pair.
+        let providers_file = self.base.providers_file.as_deref();
         let parents = self.the_parents_model();
         let chosen = match &named {
-            Some(want) => subagent_model(want, local_window),
-            None => inherited_spawn_model(&parents, local_window),
+            Some(want) => subagent_model_in(providers_file, want, local_window),
+            None => inherited_spawn_model_in(providers_file, &parents, local_window),
         };
         let (sub_model, sub_provider, sub_window, sub_local) = match chosen {
             Ok(m) => (m.label, m.provider, Some(m.window), m.local),

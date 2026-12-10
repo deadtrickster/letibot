@@ -1222,7 +1222,7 @@ pub fn models_choice(
             ),
         ]);
     }
-    // R511: the model half, checked before anything is sent to it. A door this box HOSTS answers the
+    // R509: the model half, checked before anything is sent to it. A door this box HOSTS answers the
     // ids its server was started with, and `darwin/darwin` used to reach it and come back
     // `404 Unknown model id` - a spawn spent on a model the door's own entry never named.
     if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty())
@@ -1230,25 +1230,10 @@ pub fn models_choice(
     {
         return Err(vec![why]);
     }
-    Ok((
-        ModelChoice::Metered(ProviderConfig {
-            name: preset.name.to_string(),
-            // A bare door name IS the door's default model, and it is named here rather than left
-            // `None` so every door downstream - the start line, the record, the stored row - says
-            // the model instead of the word that stood for it.
-            model: Some(match model.map(str::trim).filter(|m| !m.is_empty()) {
-                Some(m) => m.to_string(),
-                None => letibot_provider::name::default_model(
-                    preset,
-                    file,
-                    &letibot_provider::catalogue::Catalogue::load(),
-                ),
-            }),
-            api_key: None,
-            thinking: false,
-        }),
-        notes,
-    ))
+    // And the door itself through the one constructor: `R504`'s, which names the model the same way
+    // and is where every path that builds a door now goes.
+    let door = crate::config::door_named(preset.name, model, file).map_err(|e| vec![e])?;
+    Ok((ModelChoice::Metered(door), notes))
 }
 
 impl ModelChoice {

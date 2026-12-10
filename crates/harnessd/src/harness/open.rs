@@ -4295,7 +4295,7 @@ impl Harness {
                     marks_for_provider,
                     Some(persist_marks(cfg.store_at(), cfg.session_id.clone())),
                 )),
-                Err(_) if key_is_missing(pc) => {
+                Err(_) if key_is_missing(pc, cfg.providers_file.as_deref()) => {
                     key_wanted = Some(pc.clone());
                     None
                 }

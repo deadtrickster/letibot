@@ -630,20 +630,20 @@ fn a_metered_provider_takes_its_window_from_the_catalogue() {
         thinking: false,
     };
     assert_eq!(
-        pc(Some("deepseek-flash")).catalogue_window(&cat),
+        pc(Some("deepseek-flash")).catalogue_window(None, &cat),
         Some(1_000_000),
         "the wall the operator's session never had"
     );
     // A model the catalogue does not carry stays `None` - the old behaviour
     // for the case the old comment was actually about.
-    assert_eq!(pc(Some("no-such-model")).catalogue_window(&cat), None);
+    assert_eq!(pc(Some("no-such-model")).catalogue_window(None, &cat), None);
     // And a preset this build does not know.
     assert_eq!(
         ProviderConfig {
             name: "nope".into(),
             ..pc(None)
         }
-        .catalogue_window(&cat),
+        .catalogue_window(None, &cat),
         None
     );
     let _ = std::fs::remove_dir_all(&dir);
