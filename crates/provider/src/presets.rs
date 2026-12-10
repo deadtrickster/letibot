@@ -628,6 +628,26 @@ impl Preset {
         format!("{host}#{}", self.key_env)
     }
 
+    /// The family a door belongs to: `glm` for `glm`, `glm-coding`, `glm-coding-cn` and
+    /// `glm-anthropic`; `kimi` for the three of that name; the door's own name for the vendors that
+    /// sell one. The first `-` segment of the name, which is the word an operator says when they
+    /// mean the vendor rather than a bill (`start review children on glm`), and the word a door that
+    /// cannot pay is replaced by - see [`Preset::family_doors`].
+    pub fn family(&self) -> &'static str {
+        self.name.split('-').next().unwrap_or(self.name)
+    }
+
+    /// Every door of this one's family, in [`ALL`]'s order - which is the order a shared catalogue's
+    /// row is reached in, so a `glm` that cannot pay is replaced by `glm-coding` and not by the
+    /// mainland coding plan. `self` is in the list: what a caller wants is the OTHERS, and naming
+    /// them that way would be a second rule about `self`.
+    pub fn family_doors(&self) -> Vec<&'static Preset> {
+        ALL.iter()
+            .copied()
+            .filter(|p| p.family() == self.family())
+            .collect()
+    }
+
     /// The context window to plan compaction against, from the catalogue; `None` when it
     /// has no figure for this model. `None` means the caller leaves the window alone,
     /// because a window invented here would decide when a conversation is summarised.

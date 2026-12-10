@@ -212,6 +212,11 @@ pub(crate) struct TaskSlot {
     /// still opening, for a child whose backend starts no processes, and once its thread has ended —
     /// which is why a slot with nothing here is skipped rather than drawn as a child holding nothing.
     processes: std::sync::Mutex<Option<std::sync::Arc<dyn letibot_tools::exec::ProcessHost>>>,
+    /// R509: what the spawn's ANSWER has to add about where the child really went, when the door it
+    /// asked for could not pay and the child was started on a sibling door of the same vendor. Set
+    /// by `start` before the handle is handed back, read once by `task` (through
+    /// [`letibot_tools::builtins::task::TaskRunner::moved_at_spawn`]) and never looked at again.
+    spawn_note: std::sync::Mutex<Option<String>>,
 }
 
 /// What a slot's answer becomes once a reader has it, and what a second reader falls back to when the
@@ -278,7 +283,22 @@ impl TaskSlot {
             ending_claimed: std::sync::atomic::AtomicBool::new(false),
             objective: None,
             processes: std::sync::Mutex::new(None),
+            spawn_note: std::sync::Mutex::new(None),
         }
+    }
+
+    /// The sentence a spawn's answer carries about where the child was really started (R509), or
+    /// `None` for a child that went where the caller asked.
+    pub(crate) fn spawn_note(&self) -> Option<String> {
+        self.spawn_note
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Recorded once, by the spawn that moved the door.
+    pub(crate) fn set_spawn_note(&self, said: String) {
+        *self.spawn_note.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
     }
 
     /// The child's place under the caps, held until it first settles or its thread ends.
@@ -2427,6 +2447,93 @@ pub fn subagent_model_in(
     provider_model(pc)
 }
 
+/// R509: a spawn's model moved off a door this daemon has been told cannot pay, onto the SAME model
+/// on a sibling door of the same vendor that can - `glm/glm-5.4` answered by `glm-coding/glm-5.4`,
+/// `deepseek/deepseek-chat` by `deepseek-anthropic/deepseek-chat`. The operator met the alternative:
+/// four `task` spawns on a pay-as-you-go `glm` key died of `429 (1113)` - balance exhausted, no
+/// resource package - before anything said the account was empty, and the door that worked
+/// (`glm-coding`, the coding plan) had to be named by hand.
+///
+/// `Ok((model, None))` is the ordinary spawn; the `Some` is the sentence its answer carries. `Err` is
+/// why nothing on this vendor can serve `want`: the spawn is refused HERE, before a child is started
+/// to die, and the sentence names the way out.
+///
+/// A model the caller NAMED (`glm/glm-4.6`) only moves to a door that carries that same model -
+/// answering a different question with a different model is not a fix. A bare family word (`glm`) is
+/// a question about the VENDOR, so a sibling door's own model will do, and that is what makes
+/// `model: "glm"` land somewhere that answers.
+pub(crate) fn the_same_model_where_it_can_pay(
+    file: Option<&std::path::Path>,
+    want: &str,
+    m: SubagentModel,
+) -> Result<(SubagentModel, Option<String>), String> {
+    let Some(pc) = m.provider.clone() else {
+        return Ok((m, None));
+    };
+    if !super::door_limits::any_door_out_of_balance() && !super::door_limits::any_account_out() {
+        return Ok((m, None));
+    }
+    let account_of = |door: &str| {
+        letibot_provider::registry::lookup(door, file)
+            .ok()
+            .map(|p| p.account())
+    };
+    let Some(why) = super::door_limits::why_not(
+        &pc.name,
+        &|| account_of(&pc.name),
+        letibot_sessionlog::event::now_ms(),
+    ) else {
+        return Ok((m, None));
+    };
+    let Ok(door) = letibot_provider::registry::lookup(&pc.name, file) else {
+        return Ok((m, None));
+    };
+    let model = pc.model.clone().unwrap_or_else(|| {
+        let cat = letibot_provider::catalogue::Catalogue::load();
+        letibot_provider::name::default_model(door, None, &cat)
+    });
+    let named_a_model = want.contains('/');
+    for other in door
+        .family_doors()
+        .into_iter()
+        .filter(|p| p.name != door.name)
+    {
+        if super::door_limits::cannot_pay(other.name, &|| account_of(other.name)).is_some() {
+            continue;
+        }
+        let mut spellings = Vec::new();
+        if !named_a_model {
+            // The vendor's word was the question, so a sibling door's OWN model is the first answer
+            // - the model `glm` defaults to is the pay-as-you-go door's pick, and a coding plan is
+            // not obliged to serve it.
+            spellings.push(other.name.to_string());
+        }
+        spellings.push(format!("{}/{model}", other.name));
+        for spelling in spellings {
+            let Ok(candidate) = subagent_model_in(file, &spelling, None) else {
+                continue;
+            };
+            // A child is planned against a window, and `child_window_refusal` is the door that
+            // enforces it later: a sibling nobody can name a window for is not a sibling the spawn
+            // could have used, so it is not one this says it moved to.
+            if candidate.provider.is_none() || candidate.window.is_none() {
+                continue;
+            }
+            let said = format!(
+                "It runs on `{}`, not `{}`: {why}. Nothing else about the spawn changed, and the \
+                 next turn of it is on the same door.",
+                candidate.label, m.label
+            );
+            return Ok((candidate, Some(said)));
+        }
+    }
+    Err(format!(
+        "{why}, so nothing was spawned: no other door of that vendor serves `{model}` on an account \
+         that can pay. Top that key up, or name a door that can - `/models` lists them, and \
+         `where`/`model` keep a machine and a provider apart."
+    ))
+}
+
 /// The line a model-name refusal gains when the word the caller typed names a MACHINE instead.
 /// `where: host:NAME` and `model: PROVIDER/MODEL` are the same shape - a word, a slash at most -
 /// and until R484 a `model: lab2x1/...` was answered with "no provider by that name" and nothing
@@ -2828,6 +2935,64 @@ impl HarnessTaskRunner {
         self.registry
             .resumable(handle)
             .is_some_and(|b| b.parent_session_id.as_deref() == Some(self.base.session_id.as_str()))
+    }
+
+    /// R509: the model word this spawn names, before it is resolved - the call's `model:`, then what
+    /// the operator chose for this session's subagents, then the role's, then the tree's. One door,
+    /// because [`Self::relocate_a_spawn`] and `run_to_completion` must not disagree about which word
+    /// decides where a child lands.
+    fn the_word_this_spawn_names(
+        &self,
+        spec: &letibot_tools::builtins::task::TaskSpec,
+        profile: &letibot_tools::profiles::Profile,
+    ) -> Option<String> {
+        let session_choice = self
+            .subagent_choice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        spawn_model_named(
+            spec.model.as_deref(),
+            session_choice.as_deref(),
+            profile.model.as_deref(),
+        )
+        .map(str::to_string)
+        .or_else(|| {
+            self.base
+                .leticode
+                .spawn_model(profile.seat())
+                .map(str::to_string)
+        })
+    }
+
+    /// R509: this spawn's model moved off a door the daemon has been told cannot pay, or the words
+    /// that refuse it - see [`the_same_model_where_it_can_pay`]. `None` for the ordinary spawn,
+    /// which is every spawn on a door nothing is known against.
+    ///
+    /// A word that does not RESOLVE is not this door's business: the child's own thread says that
+    /// refusal in `/models`' words, and a spawn that answered it here would be answering a name the
+    /// caller may have meant a machine by (R484).
+    fn relocate_a_spawn(
+        &self,
+        spec: &letibot_tools::builtins::task::TaskSpec,
+        profile: &letibot_tools::profiles::Profile,
+    ) -> Result<Option<(String, String)>, String> {
+        if !super::door_limits::any_door_out_of_balance() && !super::door_limits::any_account_out()
+        {
+            return Ok(None);
+        }
+        let Some(want) = self.the_word_this_spawn_names(spec, profile) else {
+            // Nobody named one: the child inherits the model its parent is answering on, and a door
+            // this session is already using is one the turn's own check covers.
+            return Ok(None);
+        };
+        let Ok(m) = subagent_model(&want, None) else {
+            return Ok(None);
+        };
+        match the_same_model_where_it_can_pay(None, &want, m)? {
+            (_, None) => Ok(None),
+            (moved, Some(said)) => Ok(Some((moved.label, said))),
+        }
     }
 
     fn slot(&self, handle: &str) -> Option<Arc<TaskSlot>> {
@@ -3500,7 +3665,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         // reviewers): an unknown role, or one this seat's profile forbids, would otherwise report
         // "started" from a thread. The list is `crate::profiles::reach`, the one `task` describes.
         let role = spec.role.as_str();
-        {
+        let profile = {
             let name = if role.is_empty() { "coder" } else { role };
             let table = crate::profiles::table(&self.base);
             let reach = crate::profiles::reach(&self.base, &table);
@@ -3508,12 +3673,24 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             // And the SEAT its file names: a profile that names a seat this build has not is a
             // refusal here, where nothing has started yet, rather than a thread that dies after the
             // row said `started`.
-            Seat::parse(crate::profiles::resolve(&table, name)?.seat())?;
-        }
+            let profile = crate::profiles::resolve(&table, name)?;
+            Seat::parse(profile.seat())?;
+            profile
+        };
+        // R509: the door this spawn would land on, asked the same question a turn is. A refusal about
+        // MONEY is not something the child can do anything about - four spawns on a spent `glm` key
+        // died of `429 (1113)` in one morning - so the spawn is moved to the same model on a sibling
+        // door that can pay, or refused HERE with the words, before a thread exists to fail in.
+        let relocated = self.relocate_a_spawn(spec, &profile)?;
         // Recorded before the thread exists, so a daemon that dies while this child is opening knows it had
         // one. And the child's name, unique among this session's children: the caller's slug, else the
         // derivation, suffixed when a sibling answers to it. A worktree child keeps its branch's name.
         let mut spec = spec.clone();
+        if let Some((spelling, _)) = &relocated {
+            // The one thing the thread resolves is the NAME, so it is given the moved one: one
+            // resolution, one answer, and no second guess between the answer and the child.
+            spec.model = Some(spelling.clone());
+        }
         let own_branch = spec.worktree.as_ref().is_some_and(|w| !w.main_tree);
         if own_branch {
             if spec.slug.is_none() {
@@ -3533,7 +3710,15 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             ));
         }
         let record = self.record_start(&sub_id, prompt, &spec);
-        self.spawn_child(sub_id, prompt, &spec, record, None, admit)
+        let handle = self.spawn_child(sub_id, prompt, &spec, record, None, admit)?;
+        // The sentence the spawn's answer carries, set before the handle is handed back: the caller
+        // (`task`, `task_start`) reads it in the line right after this returns.
+        if let Some((_, said)) = relocated
+            && let Some(slot) = self.slot(&handle)
+        {
+            slot.set_spawn_note(said);
+        }
+        Ok(handle)
     }
 
     /// Bring back the children a daemon that is gone left mid-task - see
@@ -4334,6 +4519,13 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         self.slot(handle).is_some_and(|s| s.is_queued())
     }
 
+    /// R509: the sentence a spawn's answer adds when the door it asked for could not pay and the
+    /// child was started on a sibling door of the same vendor. Read off the slot, which `start` wrote
+    /// before it handed the handle back.
+    fn moved_at_spawn(&self, handle: &str) -> Option<String> {
+        self.slot(handle)?.spawn_note()
+    }
+
     fn started(&self) -> Vec<String> {
         self.slots
             .lock()
@@ -5111,18 +5303,9 @@ impl HarnessTaskRunner {
         // Publish the state on the parent's hub so a head attached there sees the spawn and finish. The
         // model is the call's, then what the operator chose for this session's subagents, then the role's
         // and the tree's; an absent `model:` must not keep the parent's window while the daemon's own
-        // server answered.
-        let session_choice = self
-            .subagent_choice
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let named = spawn_model_named(
-            spec.model.as_deref(),
-            session_choice.as_deref(),
-            profile.model.as_deref(),
-        )
-        .or_else(|| self.base.leticode.spawn_model(seat.as_str()));
+        // server answered. One door for that word, so `start`'s check and this resolution cannot
+        // disagree about where the child lands.
+        let named = self.the_word_this_spawn_names(spec, &profile);
         // And measure the local window when nobody remembered one: `retune_window` fills it only on the way
         // out to a first provider, so a session that STARTED on one never measured its own server. `served_ctx`
         // is the same `/props` read the daemon's start makes.
@@ -5137,7 +5320,7 @@ impl HarnessTaskRunner {
         // on - and a NAMED one goes through the same door `/models` uses. Both produce the four
         // facts a spawn needs and neither is allowed to guess.
         let parents = self.the_parents_model();
-        let chosen = match named {
+        let chosen = match &named {
             Some(want) => subagent_model(want, local_window),
             None => inherited_spawn_model(&parents, local_window),
         };
@@ -5146,7 +5329,7 @@ impl HarnessTaskRunner {
             Err(why) => return Err(why.join("; ")),
         };
         // The name the refusals below use: what was asked for, or what was inherited.
-        let want: &str = named.unwrap_or(&sub_model);
+        let want: &str = named.as_deref().unwrap_or(&sub_model);
         // A declared local model: one `/props` probe decides the weights, and other weights mean the child gets
         // THEIR vocabulary and dialect, or it would render one template onto another's weights. The window is
         // this box's, so a block stating none is probed rather than inherited.

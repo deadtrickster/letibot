@@ -46,15 +46,66 @@ pub(crate) fn answered(door: &str) {
     trouble().remove(door);
 }
 
+/// A refusal the daemon keeps, in the shape it can read again: the status, the provider's own body
+/// and when it arrived. `HttpError` owns an `io::Error` and is not `Clone`, so what is kept is the
+/// half a sentence is made of, and [`Kept::again`] gives the failure back to a caller that has an
+/// ending to make of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub(crate) status: u16,
+    pub(crate) body: String,
+    pub(crate) at_ms: u64,
+}
+
+impl Kept {
+    /// The refusal `e` is, or `None` for a failure no provider answered.
+    pub(crate) fn of(e: &letibot_http::HttpError, at_ms: u64) -> Option<Kept> {
+        let letibot_http::HttpError::Status { code, body, .. } = e else {
+            return None;
+        };
+        Some(Kept {
+            status: *code,
+            body: body.clone(),
+            at_ms,
+        })
+    }
+
+    /// The GLM business code the refusal carried, when it carried one.
+    pub(crate) fn code(&self) -> Option<u16> {
+        letibot_http::zai::code(&self.body)
+    }
+
+    /// The refusal as a failure again, for the caller that has an ending to make of it.
+    pub(crate) fn again(&self) -> letibot_http::HttpError {
+        letibot_http::HttpError::Status {
+            code: self.status,
+            body: self.body.clone(),
+            retry_after: None,
+        }
+    }
+}
+
 /// The accounts whose key cannot pay, and when each last said so - keyed by
 /// [`letibot_provider::presets::Preset::account`], the host and the key variable, so every preset
 /// that routes to one account is one entry. A `402` is the ACCOUNT's, not one model's: the fallback
 /// skips every name behind that key until a call on the account succeeds ([`account_answered`]).
 /// Daemon-wide like the doors, for the same reason - the box holds one key per account.
-static OUT: Mutex<BTreeMap<String, (Option<u16>, u64)>> = Mutex::new(BTreeMap::new());
+static OUT: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
 
-fn out() -> std::sync::MutexGuard<'static, BTreeMap<String, (Option<u16>, u64)>> {
+/// The DOORS known to be out of balance, and when each said so - keyed by the door's own name,
+/// because a door is what a spawn or a turn is refused on (R509). A billing refusal is the one fact
+/// about a provider that no wait and no retry changes: `429 (1113)` on `glm` is the pay-as-you-go
+/// key's wallet, and four `task` spawns were started onto it and died before anything said so. The
+/// mark lasts the daemon's life - time does not lift a balance - and is dropped only where the whole
+/// table is ([`forget_daemon_wide_limits`]) or by a call on the account succeeding.
+static BALANCE: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
+
+fn out() -> std::sync::MutexGuard<'static, BTreeMap<String, Kept>> {
     OUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn balance() -> std::sync::MutexGuard<'static, BTreeMap<String, Kept>> {
+    BALANCE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A daemon starts knowing none of this, and a test that runs many daemons' worth of scenarios
@@ -63,16 +114,34 @@ fn out() -> std::sync::MutexGuard<'static, BTreeMap<String, (Option<u16>, u64)>>
 pub fn forget_daemon_wide_limits() {
     trouble().clear();
     out().clear();
+    balance().clear();
 }
 
-/// The account behind a door refused a call for want of money, as of `at_ms`.
-pub(crate) fn note_account_out(account: &str, code: Option<u16>, at_ms: u64) {
-    out().insert(account.to_string(), (code, at_ms));
+/// The account behind a door refused a call for want of money.
+pub(crate) fn note_account_out(account: &str, at: Kept) {
+    out().insert(account.to_string(), at);
 }
 
-/// A call on `account` succeeded: it can pay again, and every door behind it is back in.
+/// `door` refused a call because the account behind it cannot pay.
+pub(crate) fn note_out_of_balance(door: &str, at: Kept) {
+    balance().insert(door.to_string(), at);
+}
+
+/// A call on `account` succeeded: it can pay again, and every door behind it is back in. The doors
+/// are the ones [`letibot_provider::presets::ALL`] routes to that account; a door a `providers.toml`
+/// added is not in that list and keeps its mark until the daemon restarts, which is the safe way
+/// round for a mark that only ever means *do not spend a call here*.
 pub(crate) fn account_answered(account: &str) {
     out().remove(account);
+    let doors: Vec<&'static str> = letibot_provider::presets::ALL
+        .iter()
+        .filter(|p| p.account() == account)
+        .map(|p| p.name)
+        .collect();
+    let mut g = balance();
+    for door in doors {
+        g.remove(door);
+    }
 }
 
 /// Is any account out? The cheap question an answered round asks before it resolves its own
@@ -81,21 +150,70 @@ pub(crate) fn any_account_out() -> bool {
     !out().is_empty()
 }
 
-/// When the account behind `account` last said it cannot pay, and the GLM code it carried.
-/// `None` when that account can pay - never refused, or answered since.
-pub(crate) fn account_out(account: &str) -> Option<(Option<u16>, u64)> {
-    out().get(account).copied()
+/// Is any door marked out of balance? The same cheap question, asked before a spawn resolves a door.
+pub(crate) fn any_door_out_of_balance() -> bool {
+    !balance().is_empty()
+}
+
+/// When the account behind `account` last said it cannot pay. `None` when that account can pay -
+/// never refused, or answered since.
+pub(crate) fn account_out(account: &str) -> Option<Kept> {
+    out().get(account).cloned()
+}
+
+/// When `door` last said the account behind it cannot pay, and what it said. `None` for a door that
+/// has never been refused for money, or one an account's success has let back in.
+pub(crate) fn out_of_balance(door: &str) -> Option<Kept> {
+    balance().get(door).cloned()
+}
+
+/// The refusal that says `door` cannot pay, when the daemon has been told it cannot: the door's own
+/// mark first, then the ACCOUNT's, which is the wider fact - a `providers.toml` door is not in
+/// `presets::ALL`, and a door nobody marked may still be behind a key another door spent. `account`
+/// is asked only when the door itself is clear, because resolving it reads the providers file.
+pub(crate) fn cannot_pay(door: &str, account: &dyn Fn() -> Option<String>) -> Option<Kept> {
+    if let Some(said) = out_of_balance(door) {
+        return Some(said);
+    }
+    if !any_account_out() {
+        return None;
+    }
+    account_out(&account()?)
+}
+
+/// [`cannot_pay`], as the sentence a refusal or a spawn's answer says.
+pub(crate) fn why_not(
+    door: &str,
+    account: &dyn Fn() -> Option<String>,
+    now_ms: u64,
+) -> Option<String> {
+    if let Some(said) = out_of_balance(door) {
+        return Some(out_of_balance_words(door, &said, now_ms));
+    }
+    let said = cannot_pay(door, account)?;
+    Some(account_out_words(door, &said, now_ms))
 }
 
 /// Why a fallback name on `door` is skipped for its account's sake, in the picker's own words for
-/// the refusal: `the account behind deepseek said no balance - will refuse (30m ago), and every
-/// model on that key fails the same way until a call on it succeeds`.
-pub(crate) fn account_out_words(door: &str, code: Option<u16>, at_ms: u64, now_ms: u64) -> String {
+/// the refusal: `the account behind deepseek said balance exhausted - top up (402), 30m ago, and
+/// every model on that key fails the same way until a call on it succeeds`.
+pub(crate) fn account_out_words(door: &str, said: &Kept, now_ms: u64) -> String {
     format!(
         "the account behind {door} said {}{}, and every model on that key fails the same way \
          until a call on it succeeds",
-        refusal_words(code),
-        usage_poll::age(at_ms, now_ms, usage_poll::EVERY)
+        refusal_words(said.code()),
+        usage_poll::age(said.at_ms, now_ms, usage_poll::EVERY)
+    )
+}
+
+/// Why a spawn or a turn is not sent to `door`: `the door glm said balance exhausted / no resource
+/// package - top up (1113) 5m ago, and no turn goes to it again while this daemon lives`.
+pub(crate) fn out_of_balance_words(door: &str, said: &Kept, now_ms: u64) -> String {
+    format!(
+        "the door `{door}` said {}{}, and this daemon sends it no turn or spawn again while it \
+         runs",
+        refusal_words(said.code()),
+        usage_poll::age(said.at_ms, now_ms, usage_poll::EVERY)
     )
 }
 
@@ -104,15 +222,16 @@ pub(crate) fn snapshot() -> BTreeMap<String, Trouble> {
 }
 
 /// The words for a refusal no wait lifts, by the GLM code that named it; a refusal without one
-/// was about money.
+/// was about money. A code the vendor table can translate says the vendor's own message in
+/// English (`1113` is 余额不足或无可用资源包,请充值, which a person cannot act on in the row it
+/// arrives in); the rest keeps this file's short name for it, because those are about a plan rather
+/// than a wallet and the sentence already says what to do.
 fn refusal_words(code: Option<u16>) -> String {
-    let what = match code {
-        Some(1309 | 1314) => "plan expired",
-        Some(1311) => "model not in plan",
-        Some(1313) => "fair-use restricted",
-        Some(1315) => "wrong key type",
-        _ => "no balance",
-    };
+    // The vendor's own message, in English, where the table carries the code: a row that says
+    // `余额不足或无可用资源包,请充值` is one the operator cannot act on.
+    let what = code
+        .and_then(letibot_http::zai::meaning)
+        .unwrap_or("no balance - top up");
     match code {
         Some(c) => format!("{what} ({c}) - will refuse"),
         None => format!("{what} - will refuse"),
@@ -269,20 +388,26 @@ mod tests {
     }
 
     #[test]
-    fn a_billing_refusal_says_no_balance() {
+    fn a_billing_refusal_says_what_the_vendor_said_in_english() {
         let t = Trouble {
             limited_until_ms: None,
             refused: Some((Some(1113), NOW)),
         };
         assert_eq!(
             words(None, Some(&t)),
-            (2, "no balance (1113) - will refuse".into())
+            (
+                2,
+                "balance exhausted / no resource package - top up (1113) - will refuse".into()
+            )
         );
         let money = Trouble {
             limited_until_ms: None,
             refused: Some((None, NOW)),
         };
-        assert_eq!(words(None, Some(&money)).1, "no balance - will refuse");
+        assert_eq!(
+            words(None, Some(&money)).1,
+            "no balance - top up - will refuse"
+        );
     }
 
     #[test]
@@ -303,7 +428,7 @@ mod tests {
         assert_eq!(
             r.choices,
             [
-                "glm 2 no balance (1113) - will refuse",
+                "glm 2 balance exhausted / no resource package - top up (1113) - will refuse",
                 "kimi-code 0 5h 10%"
             ]
         );

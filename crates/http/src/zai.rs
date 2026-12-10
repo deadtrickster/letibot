@@ -41,6 +41,22 @@ pub fn limit_of(code: u16) -> Option<Limit> {
     }
 }
 
+/// What a code MEANS, in English. Zhipu's own message for `1113` is 余额不足或无可用资源包,请充值,
+/// and a person reading a row has to be told that the answer is *top up* and not *try again*. `None`
+/// for every code this table does not carry - the limit codes above all, which the retry rule
+/// already reads and no operator acts on.
+pub fn meaning(code: u16) -> Option<&'static str> {
+    Some(match code {
+        1113 => "balance exhausted / no resource package - top up",
+        1309 => "the plan has expired - renew it",
+        1311 => "this model is not in the plan",
+        1313 => "fair-use restricted",
+        1314 => "the enterprise plan has expired",
+        1315 => "this is the wrong key type for this door",
+        _ => return None,
+    })
+}
+
 /// What the GLM code in `body` says, if it names one.
 pub fn limit(body: &str) -> Option<Limit> {
     code(body).and_then(limit_of)

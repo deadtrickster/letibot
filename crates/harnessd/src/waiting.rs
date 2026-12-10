@@ -49,6 +49,13 @@ impl PersonWaiting {
         self.state.store(NOBODY, Ordering::Relaxed);
     }
 
+    /// The line that opened this turn is a person's own typing. Read by the balance rule (R509): a
+    /// door this daemon has been told cannot pay is not sent a turn UNBIDDEN, and a person's own
+    /// prompt is the one call that can prove a top-up - it is their act, not the daemon's.
+    pub(crate) fn a_person_opened_this_turn(&self) -> bool {
+        self.state.load(Ordering::Relaxed) == A_PERSON
+    }
+
     /// The line that opened this turn is a person's own typing - at one of their heads, or on
     /// their own command line - so somebody is waiting on the answer even with no head attached to
     /// this session. A seat's line never comes here: see [`a_persons_head`].

@@ -901,6 +901,85 @@ fn the_tool_parses_access_and_where_and_refuses_the_unknown() {
     assert!(!p.contains("started subagent `sub-2`"), "{p}");
 }
 
+/// R509: a spawn whose door could not pay and which the runner moved onto a sibling door says so in
+/// ITS OWN answer. The caller read `model: glm` and the child runs on `glm-coding/glm-5.4`; a spawn
+/// answer that named only what was asked for is a caller who goes on believing the wrong thing.
+#[test]
+fn a_spawn_moved_off_a_door_that_cannot_pay_says_so_in_its_answer() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::ToolCall;
+
+    /// A runner that starts children and, for the first one only, reports that it was moved.
+    struct Moved(std::sync::atomic::AtomicUsize);
+
+    impl TaskRunner for Moved {
+        fn start(&self, _prompt: &str, _spec: &TaskSpec) -> Result<String, String> {
+            Ok(format!(
+                "sub-{}",
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+            ))
+        }
+
+        fn collect(&self, _handle: &str, _t: std::time::Duration) -> TaskStatus {
+            TaskStatus::Running {
+                note: None,
+                child: None,
+            }
+        }
+
+        fn moved_at_spawn(&self, handle: &str) -> Option<String> {
+            (handle == "sub-1").then(|| {
+                "It runs on `glm-coding/glm-5.4`, not `glm/glm-5.4`: the door `glm` said balance \
+                 exhausted / no resource package - top up (1113), and this daemon sends it no turn \
+                 or spawn again while it runs."
+                    .to_string()
+            })
+        }
+    }
+
+    let runner: Arc<dyn TaskRunner> = Arc::new(Moved(Default::default()));
+    let d = crate::backend::tempdir::TempDir::new();
+    let mut reg = Registry::new();
+    reg.register(Box::new(TaskTool::new(runner.clone())))
+        .unwrap();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let mut rt = ToolRuntime::new(reg, Box::new(backend));
+    let mut sink = crate::NullToolSink;
+    let spawn = |rt: &mut ToolRuntime, sink: &mut crate::NullToolSink| {
+        rt.invoke(
+            "t1",
+            &ToolCall {
+                id: "c0".into(),
+                name: "task".into(),
+                arguments: r#"{"prompt": "review the branch", "model": "glm/glm-5.4"}"#.into(),
+            },
+            sink,
+        )
+        .render()
+    };
+    let moved = spawn(&mut rt, &mut sink);
+    assert!(moved.contains("started subagent `sub-1`"), "{moved}");
+    assert!(
+        moved.contains("glm/glm-5.4"),
+        "the answer still says what the CALLER asked for: {moved}"
+    );
+    assert!(
+        moved.contains("It runs on `glm-coding/glm-5.4`"),
+        "and where the child really went: {moved}"
+    );
+    assert!(
+        moved.contains("balance exhausted / no resource package - top up"),
+        "with the vendor's own words, in English: {moved}"
+    );
+    // A child that went where it was asked for adds no such line: the answer already names it.
+    let plain = spawn(&mut rt, &mut sink);
+    assert!(plain.contains("started subagent `sub-2`"), "{plain}");
+    assert!(
+        !plain.contains("It runs on"),
+        "an ordinary spawn owes nobody a second sentence: {plain}"
+    );
+}
+
 /// The seam line for a VM placement says where the work comes back: the work comes back as a
 /// sibling directory, not as a branch, and a confidently wrong line in a tool's own output is worse
 /// than no line.

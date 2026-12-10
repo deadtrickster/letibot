@@ -93,6 +93,7 @@ fn done_job(sid: &str, handle: &str, slug: &str) -> JobCompletion {
 }
 
 mod auto_reseat;
+mod billing_door;
 mod card_fixtures;
 mod cheap_wake;
 mod child_mode;

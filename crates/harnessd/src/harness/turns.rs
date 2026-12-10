@@ -318,6 +318,14 @@ impl Harness {
         self.waiting.a_person_spoke();
     }
 
+    /// Did a person's own line open this turn? A seat types with the operator's signature but is not
+    /// one, so this is the door's own fact and not the row's signature. Read by the balance rule
+    /// (R509): an unbid turn is not sent to a door known to be out of money, and a person's own
+    /// prompt is the one call that can prove a top-up.
+    pub(crate) fn a_person_opened_this_turn(&self) -> bool {
+        self.waiting.a_person_opened_this_turn()
+    }
+
     /// A side call runs inside this turn. Until the guard drops, this session's requests claim
     /// `batch` whatever the turn is doing.
     pub(crate) fn a_side_call(&self) -> crate::waiting::SideCall {
@@ -3518,6 +3526,56 @@ impl Harness {
             if self.read_the_asked_switch(ReadAs::Boundary)? {
                 self.stop_the_turn_at_the_wall(round)?;
             }
+            // R509: a door this daemon has already been told cannot pay is not worth a request. The
+            // refusal is the one it gave - kept, so the sentence carries the vendor's own words - and
+            // what happens next is R479's shape: the same model on a sibling door, asked again INSIDE
+            // this turn, or an ending here with nothing sent at all.
+            //
+            // A PERSON's own prompt is the exception, and it is not a loophole: it is the one call
+            // that can prove a top-up, and a mark nothing could lift would lock a session out of a
+            // door the operator had just paid for. Every unbid turn - a child's, a continuation, a
+            // nag, a seat's line - is refused at once.
+            if !self.a_person_opened_this_turn()
+                && let Some((why, kept)) = self.a_door_that_cannot_pay()
+            {
+                match self.fall_back_from(&kept, &mut tried_fallbacks) {
+                    Some(next) if self.take_the_fallbacks_move_now(&next) => {
+                        // This turn is the round a fallback would be owed: the switch is made and
+                        // the round is asked again here, so the continuation armed for it must not
+                        // open a second turn that asks the same work twice.
+                        self.take_fallback_continuation();
+                        let notice = out_of_balance_notice(&why, &next);
+                        self.hub.warn("model_fallback", notice);
+                        // The new window's wall, before a call goes out against it: the same door a
+                        // limit's move and a boundary switch use.
+                        self.stop_the_turn_at_the_wall(round)?;
+                        ladder = letibot_http::retry::Ladder::new(
+                            letibot_http::retry::Policy::new(self.cfg.http_retries)
+                                .offline_for(self.cfg.http_offline_budget),
+                        );
+                        continue;
+                    }
+                    _ => {
+                        // A move that could not be taken now - an operator's own line took the
+                        // pending switch - is not owed a continuation either, or the ending below
+                        // would be followed by a turn the sentence never promised.
+                        self.take_fallback_continuation();
+                        // Published under this id: a stale one leaves the round running in the hub's
+                        // view, and the head's spinner with it.
+                        self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
+                        return Err(HarnessError::Endpoint {
+                            said: format!(
+                                "{why}, so this round was NOT sent: the daemon refuses at once \
+                                 rather than spending a call on a bill that cannot be paid, and no \
+                                 other door here serves that model. Nothing was recorded by the \
+                                 round that did not happen; `/models` moves this session to a door \
+                                 whose key can pay."
+                            ),
+                            cause: kept,
+                        });
+                    }
+                }
+            }
             // Start watching BEFORE the round, so the wait itself is covered.
             // The host is `Some` only on the metered route - a local prefill's
             // silence is progress, not a hang; see `SilenceWatch`.
@@ -4413,14 +4471,22 @@ impl Harness {
                 _ => None,
             };
             let now = letibot_sessionlog::event::now_ms();
+            let kept = super::door_limits::Kept::of(e, now);
             super::door_limits::note_refused(&pc.name, code, now);
-            // And the ACCOUNT, when it is the account's: a `402` is the key's, not one model's, so
-            // every preset that routes to it is out until a call on it succeeds. This is the fact
-            // `fall_back_from` filters by, and it is written before the chooser runs.
+            // And the DOOR, when it is money: R509. A balance is the one refusal no wait and no
+            // second call changes, so the fact is kept for the daemon's life and every later spawn
+            // and turn asks it before spending a request - four `task` spawns were started onto a
+            // pay-as-you-go `glm` and died of `429 (1113)` before anything said so.
             if letibot_http::retry::Policy::is_out_of_money(e)
-                && let Some(account) = self.account_of(&pc.name)
+                && let Some(kept) = kept.clone()
             {
-                super::door_limits::note_account_out(&account, code, now);
+                super::door_limits::note_out_of_balance(&pc.name, kept.clone());
+                // And the ACCOUNT, which is the wider half: a `402` is the key's, not one model's,
+                // so every preset that routes to it is out until a call on it succeeds. This is the
+                // fact `fall_back_from` filters by, and it is written before the chooser runs.
+                if let Some(account) = self.account_of(&pc.name) {
+                    super::door_limits::note_account_out(&account, kept);
+                }
             }
         }
         let worth = letibot_http::retry::Policy::trouble(e).is_some()
@@ -4529,9 +4595,19 @@ impl Harness {
         tried: &mut Vec<String>,
     ) -> Option<String> {
         let here = self.model_name();
-        let list =
+        let mut list =
             crate::leticode_config::fallback_for(&self.cfg.fallback_for, &self.cfg.fallback, &here)
                 .to_vec();
+        // R509: a refusal about MONEY is the same model's question, not another model's. The account
+        // behind this door cannot pay, and a sibling door of the same vendor (`glm-coding` for `glm`,
+        // `deepseek-anthropic` for `deepseek`) is the SAME model on a different bill - the move that
+        // keeps the conversation together and the one the operator made by hand when four spawns
+        // died on `429 (1113)`. Ahead of `[fallback]`'s names, which are about a model being out.
+        if letibot_http::retry::Policy::is_out_of_money(e) {
+            let mut siblings = self.the_same_model_elsewhere();
+            siblings.append(&mut list);
+            list = siblings;
+        }
         if !self.worth_moving_for(e) || list.is_empty() {
             return None;
         }
@@ -4562,6 +4638,13 @@ impl Harness {
                 self.fallback_skip(&name, &why);
                 continue;
             }
+            // And a door already marked out of balance in its own name: the account is the wider
+            // fact, and a `providers.toml` door is not in `presets::ALL`, so this is the half the
+            // account rule cannot see (R509).
+            if let Some(why) = self.door_out_of_balance(&name) {
+                self.fallback_skip(&name, &why);
+                continue;
+            }
             tried.push(name.clone());
             match self.switch_on_a_refusal(&name, e) {
                 Ok(target) => return Some(target),
@@ -4589,13 +4672,62 @@ impl Harness {
         }
         let door = super::door_limits::door_of(name);
         let account = self.account_of(door)?;
-        let (code, at) = super::door_limits::account_out(&account)?;
+        let said = super::door_limits::account_out(&account)?;
         Some(super::door_limits::account_out_words(
             door,
-            code,
-            at,
+            &said,
             letibot_sessionlog::event::now_ms(),
         ))
+    }
+
+    /// Why a round must not be sent to `name`'s door: this daemon has already been told the account
+    /// behind it cannot pay. Both halves, the door's own mark and the account's - the door is what a
+    /// spawn or a turn names, and the account is what every door on one key shares (R509).
+    pub(crate) fn door_out_of_balance(&self, name: &str) -> Option<String> {
+        let door = super::door_limits::door_of(name);
+        super::door_limits::why_not(
+            door,
+            &|| self.account_of(door),
+            letibot_sessionlog::event::now_ms(),
+        )
+    }
+
+    /// R509: why this session's own door must not be sent a request, with the refusal the daemon kept
+    /// so the sentence can carry the vendor's own words. `None` in the ordinary case - and the cheap
+    /// question first, since nothing here reads the providers file while no door is out.
+    fn a_door_that_cannot_pay(&self) -> Option<(String, letibot_turn::HttpError)> {
+        let pc = self.cfg.provider.as_ref()?;
+        if !super::door_limits::any_door_out_of_balance() && !super::door_limits::any_account_out()
+        {
+            return None;
+        }
+        let why = self.door_out_of_balance(&pc.name)?;
+        let kept = super::door_limits::cannot_pay(&pc.name, &|| self.account_of(&pc.name))?;
+        Some((why, kept.again()))
+    }
+
+    /// The same model on another door of the same vendor, as `/models` spellings - empty when this
+    /// session is not on a metered model. `glm/glm-5.4` answers `glm-coding/glm-5.4` and
+    /// `glm-coding-cn/glm-5.4`, in `presets::ALL`'s order; which of them CAN take it is the
+    /// chooser's to say, since only the door's key and its catalogue window can answer that.
+    fn the_same_model_elsewhere(&self) -> Vec<String> {
+        let Some(pc) = &self.cfg.provider else {
+            return Vec::new();
+        };
+        let Ok(door) =
+            letibot_provider::registry::lookup(&pc.name, self.cfg.providers_file.as_deref())
+        else {
+            return Vec::new();
+        };
+        let model = pc.model.clone().unwrap_or_else(|| {
+            let cat = letibot_provider::catalogue::Catalogue::load();
+            letibot_provider::name::default_model(door, None, &cat)
+        });
+        door.family_doors()
+            .into_iter()
+            .filter(|p| p.name != door.name)
+            .map(|p| format!("{}/{model}", p.name))
+            .collect()
     }
 
     /// Move this session to `name` after a refusal, and arm the continuation that carries the
@@ -5852,9 +5984,17 @@ fn fallback_notice(
     } else {
         format!("the retry ladder has nothing left to wait for{after}")
     };
+    // The provider's own words, and - for a refusal about money - what they mean in English: the
+    // vendor's message often arrives in another language, and a row a person reads has to say whether
+    // the answer is *wait* or *top up* (R509).
+    let said = match super::refusal::billing_words(e) {
+        Some(words) => format!("{e} — {words}"),
+        None => e.to_string(),
+    };
     format!(
-        "the model at {was} is out — {e} — and {ran_out}, so this turn ends here and the session \
-         moves to {now}, the first name in `[fallback]` that answers. The switch takes when the \
+        "the model at {was} is out — {said} — and {ran_out}, so this turn ends here and the session \
+         moves to {now}, the first name that answers: the same model on another door of that vendor \
+         when the refusal was money (R509), else the first in `[fallback]`. The switch takes when the \
          turn ends and not inside it, because a new model's first request has to follow a user \
          message: {on} Nothing was recorded by the turn that failed. `/models` moves the session \
          back, and the list is in `[fallback] models` in providers.toml."
@@ -5872,6 +6012,17 @@ fn limit_fallback_notice(why: &str, goes: WorkGoes) -> String {
         }
     };
     format!("[fallback] {why}. {on}")
+}
+
+/// R509: the row for a round that was NOT SENT to a door this daemon already knows cannot pay, and is
+/// asked again on `now` inside the same turn. The limit's own notice cannot be borrowed: it says the
+/// round HIT something, and a sentence about a call that never went out would send the reader looking
+/// for it.
+fn out_of_balance_notice(why: &str, now: &str) -> String {
+    format!(
+        "[fallback] {why}, so this round was not sent to it at all and is asked again on {now} now, \
+         in this same turn. Nothing was recorded by a call that never happened."
+    )
 }
 
 /// Where a `[fallback]` notice says the work goes. Three claims, not a bool: a row that
@@ -5968,11 +6119,16 @@ fn stopped_in_the_wait(
 /// The register is the harness's, so a reader can tell it from the operator's words, and it carries what the model
 /// cannot recover from the transcript: what refused, where it is now, and that nothing was lost.
 fn fallback_continuation_notice(was: &str, now: &str, e: &letibot_turn::HttpError) -> String {
+    // A refusal about money says what the vendor said and what it MEANS: the model's own copy of the
+    // news has to name the wallet and not a status code (R509).
+    let said = match super::refusal::billing_words(e) {
+        Some(words) => format!("{}; {words}", refusal_word(e)),
+        None => refusal_word(e),
+    };
     format!(
-        "[fallback] {was} refused ({}); continuing this task on {now}. The turn before this one \
+        "[fallback] {was} refused ({said}); continuing this task on {now}. The turn before this one \
          ended on that refusal and nothing it did was lost — its tool results are above. Pick the \
-         work up where it stopped and carry on; do not repeat what is already done.",
-        refusal_word(e)
+         work up where it stopped and carry on; do not repeat what is already done."
     )
 }
 

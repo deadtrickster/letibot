@@ -31,16 +31,39 @@ impl Refusal {
         })
     }
 
-    /// `status 429 · code 1308 · message ...`, the one shape the log and the warning share.
+    /// `status 429 · code 1308 · message ...`, the one shape the log and the warning share. A money
+    /// refusal the vendor table can translate adds what it MEANS: this line is where a diagnosis of
+    /// `余额不足` is made, and the English half is the difference between a row that names a wallet
+    /// and one that names a status (R509).
     pub(crate) fn line(&self) -> String {
-        match &self.code {
+        let base = match &self.code {
             Some(c) => format!(
                 "status {} · code {c} · message {}",
                 self.status, self.message
             ),
             None => format!("status {} · message {}", self.status, self.message),
+        };
+        let meaning = self
+            .code
+            .as_deref()
+            .and_then(|c| c.parse::<u16>().ok())
+            .and_then(letibot_http::zai::meaning);
+        match meaning {
+            Some(why) => format!("{base} — {why}"),
+            None => base,
         }
     }
+}
+
+/// See [`Refusal::line`]: the same translation, for the sentences that have no `Refusal` in hand -
+/// a move's notice, and the model's own copy of one.
+pub(crate) fn billing_words(e: &HttpError) -> Option<String> {
+    let HttpError::Status { body, .. } = e else {
+        return None;
+    };
+    let code = letibot_http::zai::code(body)?;
+    let words = letibot_http::zai::meaning(code)?;
+    Some(format!("{words} ({code})"))
 }
 
 /// The message and the provider's code: a JSON error object's `message` and `code`, or the

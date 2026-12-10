@@ -933,6 +933,14 @@ pub trait TaskRunner: Send + Sync {
         None
     }
 
+    /// R509: what this spawn's answer has to add about where the child really went, when the runner
+    /// had to move it off a door that cannot pay onto the same model on a sibling door. `None` for
+    /// the ordinary spawn - a caller that asked for `glm` and got `glm` owes nobody a sentence, and
+    /// the answer already names the model it was given.
+    fn moved_at_spawn(&self, _handle: &str) -> Option<String> {
+        None
+    }
+
     /// `slug · handle` for one child, or the handle - [`subagent_label`] over [`Self::slug_of`].
     fn label_of(&self, handle: &str) -> String {
         subagent_label(self.slug_of(handle).as_deref(), handle)
@@ -1471,6 +1479,14 @@ impl Tool for TaskTool {
             ),
             None => String::new(),
         };
+        // R509: where the child really went, when the runner had to move off a door that cannot
+        // pay. The answer names the model the CALLER asked for above, so the two lines together say
+        // both halves - and a caller who is not told would go on believing the child is on the door
+        // it named.
+        let moved = match self.runner.moved_at_spawn(&handle) {
+            Some(said) => format!("\n\n{said}"),
+            None => String::new(),
+        };
         // `Backgrounded`, not `Ok`: the outcome names a fact about the world, this is running and
         // has not answered yet, and an `Ok` here would be grounding for an answer nothing produced.
         Invocation::backgrounded(
@@ -1493,7 +1509,8 @@ impl Tool for TaskTool {
                 },
                 first_line(prompt),
                 super::DELIVERED,
-            ) + &queued_line(self.runner.as_ref(), &handle),
+            ) + &queued_line(self.runner.as_ref(), &handle)
+                + &moved,
         )
     }
 }
