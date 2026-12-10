@@ -5822,6 +5822,11 @@ impl HarnessTaskRunner {
         // rather than spending the same refusal again. A fresh child has no row, so both are no-ops.
         sub.restore_provider_choice();
         sub.restore_limit_state();
+        // And the door it is on is written down, which is the row the restore above reads: a child
+        // spawned with no `model:` has no switch to record, so without this its own door lived only
+        // in `model_id` and a session the daemon's worker reopened for it kept the DAEMON's model
+        // instead (mac1 #4508).
+        sub.keep_the_door_it_runs_on();
         // Open. Now it is a session a head can switch into, and now it is running. Adopted into the REGISTRY and
         // not into `Sessions::open`, which is the constraint: a head can peek and attach while the daemon holds
         // no harness for it, and the daemon serves it by handing the wake to the thread that owns it.

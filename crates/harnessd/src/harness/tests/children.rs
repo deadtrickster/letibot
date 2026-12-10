@@ -3694,3 +3694,96 @@ fn a_task_model_switch_to_a_self_hosted_door_keeps_its_hosting() {
         "and the door's `hosting = \"self\"` is the flag X-Llama-Priority hangs off"
     );
 }
+
+/// A child's door lives nowhere but its row, and the row said only `model_id`.
+///
+/// mac1 #4508's shape, exactly: the daemon is started `--model qwen-3.8-flash-next` with NO `--url`
+/// (so `provider: None`, the daemon's own server), `providers.toml`'s `[default]` never applies
+/// because the flag level won, and the session's `subagent_model` names a `hosting = "self"` door.
+/// Every darwin child's row reads `model_id darwin-lab2x1/darwin-180b` with `provider_choice NULL`.
+/// Then a session the daemon's worker reopens for that child (`Sessions::open`) had nothing to
+/// restore, kept the daemon's `provider: None`, and its folds paid the in-process 150 per mille -
+/// while the child's turns were meant for the door.
+///
+/// Both halves are asserted: the child's open writes the door down, and a row that has only
+/// `model_id` comes back on it.
+#[test]
+fn a_child_on_a_self_hosted_subagent_choice_keeps_its_door_across_a_reopen() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("child-door-model-id-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let db = dir.join("sessions.db");
+    let (_, file) = a_self_hosted_door("model-id");
+    let parent = Config::for_this_box(&dir);
+    let parts = Parts::load(&parent).expect("the byte vocabulary needs no file");
+
+    // ── the spawn half: the session's `subagent_model` is a self-hosted door, and the child's own
+    // config is on it (the daemon's `provider: None` is what the parent's config carries).
+    let mut parent_cfg = parent.clone();
+    at_always_ask(&mut parent_cfg);
+    parent_cfg.session_id = "s-door-parent".into();
+    parent_cfg.providers_file = Some(file.clone());
+    parent_cfg.model = "qwen-3.8-flash-next".into();
+    assert!(parent_cfg.provider.is_none(), "`--model X`, no `--url`");
+    let named = crate::harness::children::spawn_model_named(None, Some("fleet/fleet-180b"), None)
+        .expect("the session's choice for its subagents");
+    let m = subagent_model_in(Some(&file), named, Some(None)).expect("a door the file carries");
+    let child_cfg = a_childs_config(&parent_cfg, &file, m);
+    assert_eq!(
+        child_cfg.tail_share_per_mille(),
+        40,
+        "a child spawned on the session's self-hosted choice plans its folds at 40 per mille"
+    );
+
+    // ── the reopen half: the row says which door the child was on and nothing more.
+    let child_id = "s-door-parent-sub-1";
+    let mut first = child_cfg.clone();
+    first.session_id = child_id.into();
+    first.parent_session_id = Some("s-door-parent".into());
+    first.store = Some(db.clone());
+    let door = first.provider.clone().expect("the door");
+    let child = Harness::open(&parts, first.clone(), Hub::new(child_id)).expect("the child opens");
+    // The child's open writes it down, beside `model_id` and not instead of it.
+    child.keep_the_door_it_runs_on();
+    let store = letibot_tokencore::store::Store::open(&db).expect("the store");
+    assert_eq!(
+        store.provider_choice(child_id).unwrap().as_deref(),
+        Some("fleet/fleet-180b"),
+        "THE DEFECT: a child's own door was never written, so only `model_id` named it"
+    );
+    drop(child);
+    // A row as mac1 #4508 found it: `model_id` names the door, `provider_choice` is NULL.
+    store
+        .set_provider_choice(child_id, None)
+        .expect("the row goes back to NULL");
+    assert_eq!(
+        store.session(child_id).unwrap().unwrap().model_id,
+        "fleet/fleet-180b"
+    );
+    // The daemon's worker reopens it: the Config is the DAEMON's (`provider: None`, its own model).
+    let mut reopened = parent_cfg;
+    reopened.session_id = child_id.into();
+    reopened.parent_session_id = Some("s-door-parent".into());
+    reopened.store = Some(db.clone());
+    assert!(reopened.provider.is_none());
+    assert_eq!(
+        reopened.tail_share_per_mille(),
+        150,
+        "the daemon's own server is what a session with nothing recorded would keep"
+    );
+    let mut h = Harness::open(&parts, reopened, Hub::new(child_id)).expect("the session reopens");
+    let said = h.restore_provider_choice();
+    assert!(said.is_some(), "the row's `model_id` is read at the open");
+    assert_eq!(
+        h.config().provider.as_ref().map(|p| p.name.as_str()),
+        Some(door.name.as_str()),
+        "THE DEFECT: the session kept the daemon's own model while its row named a door"
+    );
+    assert_eq!(
+        h.config().tail_share_per_mille(),
+        40,
+        "and its folds were paying the in-process 150 for a door the operator runs"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

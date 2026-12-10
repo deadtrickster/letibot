@@ -1937,15 +1937,81 @@ impl Harness {
             .map_err(|e| format!("the choice was not written to the session row: {e}"))
     }
 
+    /// The door this session is running on, written down as its own: what
+    /// [`Self::restore_provider_choice`] comes back to.
+    ///
+    /// A switch writes itself (`persist_provider_choice`, where `publish_settings` is). A CHILD
+    /// spawned with no `model:` inherited its parent's door and has no switch to write, so the only
+    /// place its door appeared was `model_id` - a display field - and `provider_choice` stayed NULL
+    /// (mac1 #4508: every darwin child's row reads `model_id darwin-lab2x1/darwin-180b`,
+    /// `provider_choice NULL`). A session reopened by the daemon's worker (`Sessions::open`) then
+    /// had nothing to restore and kept the DAEMON's own model - `--model qwen-3.8-flash-next` and
+    /// no `--url`, so `provider: None` - and its folds paid the in-process 150 per mille while its
+    /// turns were meant for a door. Said once, at the child's open; a store that refuses is named
+    /// and swallowed, because the child is running and what is lost is one restore's fidelity.
+    pub fn keep_the_door_it_runs_on(&self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let stored = self.model_name();
+        if let Err(why) = store.set_provider_choice(&self.cfg.session_id, Some(&stored)) {
+            self.hub.warn(
+                "child_door_unrecorded",
+                format!(
+                    "this session's own row could not be told which model it is on ({why}), so a \
+                     restart will not bring it back on `{stored}` - it will come back on whatever \
+                     its parent is running by then. It is on `{stored}` now."
+                ),
+            );
+        }
+    }
+
+    /// The door the row's `model_id` names, when it names one: the fallback for a session whose
+    /// `provider_choice` is NULL because nothing ever wrote it (a child, before this).
+    ///
+    /// Only a DOOR counts. `model_id` on a session of the daemon's own server is that server's
+    /// alias, which `models_choice` refuses - and a refusal here says nothing and changes nothing,
+    /// so an in-process session is left exactly where it was.
+    fn door_from_model_id(&self) -> Option<String> {
+        let model_id = self
+            .store
+            .as_ref()?
+            .session(&self.cfg.session_id)
+            .ok()
+            .flatten()?
+            .model_id;
+        if model_id.trim().is_empty() {
+            return None;
+        }
+        let (name, model) = crate::slash::split_model_name(&model_id);
+        let (choice, _) = crate::slash::models_choice(
+            &name,
+            model.as_deref(),
+            None,
+            self.cfg.providers_file.as_deref(),
+        )
+        .ok()?;
+        matches!(choice, crate::slash::ModelChoice::Metered(_)).then_some(model_id)
+    }
+
     /// A resume restores the session's own model, from the row the switch wrote, at both open paths. `None` is never
     /// switched, so the daemon's default stands; `local` is the deliberate switch back, restored as an ACT; a name is
     /// resolved through the same door the switch went through. A preset this build no longer knows leaves the row alone.
+    ///
+    /// A row with NO recorded switch still says which model the session was on (`model_id`), and that
+    /// is the only place a child's door was ever written down - so it is read here rather than left
+    /// to the daemon's default (mac1 #4508).
     pub fn restore_provider_choice(&mut self) -> Option<String> {
-        let stored = self
+        let recorded = self
             .store
             .as_ref()
             .and_then(|s| s.provider_choice(&self.cfg.session_id).ok())
-            .flatten()?;
+            .flatten()
+            .filter(|c| !c.trim().is_empty());
+        let stored = match recorded {
+            Some(stored) => stored,
+            None => self.door_from_model_id()?,
+        };
         if stored == "local" {
             self.cfg.provider.as_ref()?;
             return match self.set_provider(None) {
