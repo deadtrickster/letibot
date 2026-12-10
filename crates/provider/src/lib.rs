@@ -6,6 +6,7 @@ pub mod agent;
 pub mod anthropic;
 pub mod budget;
 pub mod catalogue;
+pub mod doors;
 pub mod effort;
 pub mod gemini;
 pub mod keys;

@@ -980,6 +980,64 @@ fn a_spawn_moved_off_a_door_that_cannot_pay_says_so_in_its_answer() {
     );
 }
 
+/// R511: the description lists the doors this box answers on, with the model a bare word for each
+/// sends, and what a child runs on when nobody names one. A model told "use darwin subagents" spent
+/// three spawns guessing at exactly this, so it goes in the prompt rather than in a refusal.
+#[test]
+fn the_description_names_the_doors_and_the_default_a_child_runs_on() {
+    /// A runner that knows the box's doors, and nothing else.
+    struct Doors;
+
+    impl TaskRunner for Doors {
+        fn start(&self, _prompt: &str, _spec: &TaskSpec) -> Result<String, String> {
+            Ok("sub-1".into())
+        }
+
+        fn collect(&self, _handle: &str, _t: std::time::Duration) -> TaskStatus {
+            TaskStatus::Unknown
+        }
+
+        fn doors(&self) -> Vec<DoorOffer> {
+            vec![
+                DoorOffer {
+                    name: "darwin-lab2x1".into(),
+                    model: "darwin-180b".into(),
+                },
+                DoorOffer {
+                    name: "glm".into(),
+                    model: "glm-5.4".into(),
+                },
+            ]
+        }
+
+        fn children_default(&self) -> Option<String> {
+            Some("darwin-lab2x1/darwin-180b".into())
+        }
+    }
+
+    let runner: Arc<dyn TaskRunner> = Arc::new(Doors);
+    let description = TaskTool::new(runner).schema().description;
+    assert!(
+        description.contains("darwin-lab2x1/darwin-180b, glm/glm-5.4"),
+        "the doors, each with the model a bare word for it sends: {description}"
+    );
+    assert!(
+        description.contains("Children default to `darwin-lab2x1/darwin-180b`"),
+        "{description}"
+    );
+    assert!(
+        description.contains("refused before a child starts"),
+        "and that a name no door answers costs nothing: {description}"
+    );
+
+    // A runner with no configuration writes no line at all: a fixture's `task` must not promise
+    // doors its box cannot answer on.
+    let plain = TaskTool::new(Arc::new(Echo::default()))
+        .schema()
+        .description;
+    assert!(!plain.contains("doors this box can answer on"), "{plain}");
+}
+
 /// The seam line for a VM placement says where the work comes back: the work comes back as a
 /// sibling directory, not as a branch, and a confidently wrong line in a tool's own output is worse
 /// than no line.

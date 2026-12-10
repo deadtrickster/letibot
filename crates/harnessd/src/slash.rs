@@ -1175,8 +1175,33 @@ pub fn models_choice(
         }
         return Ok((ModelChoice::Local(m), notes));
     }
-    let preset = letibot_provider::registry::lookup(provider, file)
-        .map_err(|e| unknown_name_refusal(e, provider, file))?;
+    // R511: a word no door answers by name, tried as a PREFIX of the doors this box can answer on
+    // (`darwin-lab` among `darwin-lab2x1`). One match is what the word meant and is said; more than
+    // one is a question the word did not answer, and every candidate is named rather than the first
+    // taken - picking for the caller is how `darwin` reached a server nobody chose.
+    let mut provider = provider.to_string();
+    if letibot_provider::registry::lookup(&provider, file).is_err() {
+        let mut candidates = letibot_provider::doors::starting_with(&provider, file);
+        match candidates.len() {
+            1 => {
+                let one = candidates.remove(0);
+                notes.push(format!(
+                    "`{provider}` -> {}: the only door this box has whose name starts with it",
+                    one.spec()
+                ));
+                provider = one.name;
+            }
+            0 => {}
+            _ => {
+                return Err(vec![letibot_provider::doors::ambiguous_sentence(
+                    &provider,
+                    &candidates,
+                )]);
+            }
+        }
+    }
+    let preset = letibot_provider::registry::lookup(&provider, file)
+        .map_err(|e| unknown_name_refusal(e, &provider, file))?;
     if let Some(k) = key {
         match letibot_provider::keys::store_key(file, preset.name, k) {
             Ok(f) => notes.push(format!(
@@ -1196,6 +1221,14 @@ pub fn models_choice(
                 model.map(|m| format!("/{m}")).unwrap_or_default()
             ),
         ]);
+    }
+    // R511: the model half, checked before anything is sent to it. A door this box HOSTS answers the
+    // ids its server was started with, and `darwin/darwin` used to reach it and come back
+    // `404 Unknown model id` - a spawn spent on a model the door's own entry never named.
+    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty())
+        && let Some(why) = letibot_provider::name::not_the_doors_model(preset, m, file)
+    {
+        return Err(vec![why]);
     }
     Ok((
         ModelChoice::Metered(ProviderConfig {

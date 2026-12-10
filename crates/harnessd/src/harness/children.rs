@@ -2447,6 +2447,13 @@ pub fn subagent_model_in(
     provider_model(pc)
 }
 
+/// Is this spawn's word the daemon's OWN server - `local`, and nothing else? A `[model."…"]` block
+/// is a local model the file declares, and it is seated by that declaration; `local` alone is a
+/// server this session must already have (R511).
+fn wants_local(want: &str) -> bool {
+    want.trim().eq_ignore_ascii_case("local")
+}
+
 /// R509: a spawn's model moved off a door this daemon has been told cannot pay, onto the SAME model
 /// on a sibling door of the same vendor that can - `glm/glm-5.4` answered by `glm-coding/glm-5.4`,
 /// `deepseek/deepseek-chat` by `deepseek-anthropic/deepseek-chat`. The operator met the alternative:
@@ -2965,34 +2972,75 @@ impl HarnessTaskRunner {
         })
     }
 
-    /// R509: this spawn's model moved off a door the daemon has been told cannot pay, or the words
-    /// that refuse it - see [`the_same_model_where_it_can_pay`]. `None` for the ordinary spawn,
-    /// which is every spawn on a door nothing is known against.
+    /// R511: the model word this spawn names, RESOLVED and checked before the child exists.
     ///
-    /// A word that does not RESOLVE is not this door's business: the child's own thread says that
-    /// refusal in `/models`' words, and a spawn that answered it here would be answering a name the
-    /// caller may have meant a machine by (R484).
+    /// A word no door answers is refused HERE and not on the child's thread: three spawns were spent
+    /// on the Mac finding that out - `darwin` read as a machine, `local` on a daemon with no local
+    /// vocabulary, and `darwin/darwin`, which started and died of `404 Unknown model id`. The thread
+    /// cannot answer it better than this one: it has the same word and no more time.
+    ///
+    /// `Ok(None)` is the ordinary spawn. `Ok(Some(..))` is R509's move, with the sentence the answer
+    /// carries. `Err` is the refusal, before a handle is minted.
     fn relocate_a_spawn(
         &self,
         spec: &letibot_tools::builtins::task::TaskSpec,
         profile: &letibot_tools::profiles::Profile,
     ) -> Result<Option<(String, String)>, String> {
-        if !super::door_limits::any_door_out_of_balance() && !super::door_limits::any_account_out()
-        {
-            return Ok(None);
-        }
         let Some(want) = self.the_word_this_spawn_names(spec, profile) else {
             // Nobody named one: the child inherits the model its parent is answering on, and a door
             // this session is already using is one the turn's own check covers.
             return Ok(None);
         };
-        let Ok(m) = subagent_model(&want, None) else {
-            return Ok(None);
-        };
+        // `local` when this session's engine tokenizes with the BYTE vocabulary: no local model can
+        // be seated, and the child's first turn would die of it. The same fact `set_provider_now`
+        // refuses a `/models local` on.
+        if wants_local(&want)
+            && let Some(why) = self.no_local_model_seated()
+        {
+            return Err(why);
+        }
+        let m = subagent_model(&want, None).map_err(|lines| {
+            let mut said = lines;
+            said.push(format!(
+                "Nothing was spawned. The doors this box can answer on: {}.",
+                letibot_provider::doors::seated_line(self.base.providers_file.as_deref())
+            ));
+            said.join("; ")
+        })?;
+        // The word resolved to a spelling that is not the one typed - a bare door, or a prefix of
+        // one door's name. Said, so the pick is never hidden: the operator's report was a spawn
+        // answer reading `as darwin/darwin` about something else entirely (R511).
+        let resolved = (m.label != want.trim()).then(|| {
+            let said = format!(
+                "It runs on `{}`: `{want}` names that door rather than a model of its own. Nothing \
+                 else about the spawn changed, and the next turn of it is on the same door.",
+                m.label
+            );
+            (m.label.clone(), said)
+        });
+        if !super::door_limits::any_door_out_of_balance() && !super::door_limits::any_account_out()
+        {
+            return Ok(resolved);
+        }
         match the_same_model_where_it_can_pay(None, &want, m)? {
-            (_, None) => Ok(None),
+            (_, None) => Ok(resolved),
             (moved, Some(said)) => Ok(Some((moved.label, said))),
         }
+    }
+
+    /// Why `local` is no model for a child of this session, or `None` when it is one: a session whose
+    /// engine tokenizes with the byte vocabulary has no local server to seat a child on, which is
+    /// `NO_VOCAB_FOR_LOCAL`'s fact read at the spawn (R511).
+    fn no_local_model_seated(&self) -> Option<String> {
+        if !self.vocab.is_bytes() {
+            return None;
+        }
+        let doors = letibot_provider::doors::seated_line(self.base.providers_file.as_deref());
+        Some(format!(
+            "`local` is no model this session can give a child: {why} Nothing was spawned, and the \
+             doors this box can answer on are: {doors}.",
+            why = super::models::NO_VOCAB_FOR_LOCAL
+        ))
     }
 
     fn slot(&self, handle: &str) -> Option<Arc<TaskSlot>> {
@@ -4524,6 +4572,47 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
     /// before it handed the handle back.
     fn moved_at_spawn(&self, handle: &str) -> Option<String> {
         self.slot(handle)?.spawn_note()
+    }
+
+    /// R511: the doors this box can answer on, read from the providers file at the call - a door the
+    /// operator appended under a running daemon is here, which is the point of asking rather than
+    /// writing a list into the prompt at open.
+    fn doors(&self) -> Vec<letibot_tools::builtins::task::DoorOffer> {
+        letibot_provider::doors::seated(self.base.providers_file.as_deref())
+            .into_iter()
+            .map(|d| letibot_tools::builtins::task::DoorOffer {
+                name: d.name,
+                model: d.model,
+            })
+            .collect()
+    }
+
+    /// R511: what a child of this session runs on when nobody names a model - the operator's choice
+    /// for this session's subagents, the tree's `[subagents] model`, else the model this session is
+    /// answering on.
+    fn children_default(&self) -> Option<String> {
+        self.subagent_choice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .or_else(|| {
+                self.base
+                    .leticode
+                    .spawn_model("subagent")
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                // The model this session is RUNNING on, which is what a child inherits when nobody
+                // names one and the tree says nothing either.
+                self.live_model
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                    .map(|pc| match pc.model {
+                        Some(m) => format!("{}/{m}", pc.name),
+                        None => pc.name,
+                    })
+            })
     }
 
     fn started(&self) -> Vec<String> {

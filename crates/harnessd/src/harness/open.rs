@@ -3058,11 +3058,23 @@ impl Harness {
         // rewritten by every door that moves the model.
         let model_door: crate::facts::ModelDoorSlot = Default::default();
         if registry.get("harness").is_none() {
-            let facts = std::sync::Arc::new(crate::facts::DaemonFacts::new(
-                hub.clone(),
-                disclosure_slot.clone(),
-                model_door.clone(),
-            ));
+            // R511: the doors, read at the call from the session's own providers file, and what a
+            // child of this session runs on when nobody names one - the tree's `[subagents] model`,
+            // which is the `subagent_model` an operator means when they say "use X subagents".
+            let doors_file = cfg.providers_file.clone();
+            let doors: std::sync::Arc<dyn Fn() -> String + Send + Sync> =
+                std::sync::Arc::new(move || {
+                    letibot_provider::doors::seated_line(doors_file.as_deref())
+                });
+            let child_default = cfg.leticode.spawn_model("subagent").map(str::to_string);
+            let facts = std::sync::Arc::new(
+                crate::facts::DaemonFacts::new(
+                    hub.clone(),
+                    disclosure_slot.clone(),
+                    model_door.clone(),
+                )
+                .with_doors(doors, child_default),
+            );
             registry
                 .register(Box::new(
                     letibot_tools::builtins::harness_view::HarnessView::new(facts),

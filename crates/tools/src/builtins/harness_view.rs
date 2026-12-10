@@ -25,6 +25,12 @@ pub trait HarnessFacts: Send + Sync {
     /// answered in time. Asked of the heads because only the process that drew the bytes knows the
     /// width, the scroll position and which folds are open.
     fn screen(&self) -> Option<(usize, usize, Vec<String>)>;
+    /// The doors this session can answer on and the model a bare word for each sends, plus what a
+    /// child runs on when nobody names one (R511). `None` for an implementation that has no
+    /// configuration of its own - a fixture - and the section is then not drawn at all.
+    fn doors(&self) -> Option<(String, Option<String>)> {
+        None
+    }
 }
 
 pub struct HarnessView {
@@ -89,7 +95,10 @@ impl Tool for HarnessView {
         match what {
             "status" => {
                 let d = self.facts.disclosures();
-                if d.is_empty() {
+                let doors = self.facts.doors();
+                // A session with neither is one the daemon supplied nothing for: said as that,
+                // and not as "no doors exist".
+                if d.is_empty() && doors.is_none() {
                     return Invocation::ok(
                         "this harness reported no disclosures, which means the daemon did \
                          not supply them rather than that the session has none."
@@ -97,6 +106,17 @@ impl Tool for HarnessView {
                     );
                 }
                 let mut out = String::from("this session, as the operator's banner shows it:\n");
+                // R511: the doors go FIRST, because they are the one fact a model told "use X
+                // subagents" needs and cannot derive - the disclosures below say where THIS session
+                // answers, which is a different question.
+                if let Some((doors, default)) = doors {
+                    out.push_str("\n[doors]\n");
+                    out.push_str(&doors);
+                    if let Some(default) = default {
+                        out.push_str(&format!("\nchildren default to {default}"));
+                    }
+                    out.push('\n');
+                }
                 for (subject, state, detail) in d {
                     let head = if state.is_empty() {
                         subject.clone()
@@ -432,5 +452,88 @@ mod tests {
         assert!(h.payload.contains("refuse with `not_run`"), "{}", h.payload);
         let s = ask(e, r#"{"what":"status"}"#);
         assert!(s.payload.contains("did not supply them"), "{}", s.payload);
+    }
+
+    /// R511: "use darwin subagents" needs two facts a model cannot derive - which doors this box
+    /// answers on, and what a child runs on when nobody names one. They come FIRST in the status
+    /// view, because the disclosures below say where THIS session answers, a different question.
+    #[test]
+    fn the_doors_and_the_childs_default_are_the_first_thing_status_says() {
+        struct Doors;
+        impl HarnessFacts for Doors {
+            fn disclosures(&self) -> Vec<(String, String, String)> {
+                vec![("mode".into(), String::new(), "writes allowed".into())]
+            }
+            fn warnings(&self) -> Vec<(String, String, u64)> {
+                Vec::new()
+            }
+            fn turn(&self) -> Option<(bool, usize, String)> {
+                None
+            }
+            fn heads(&self) -> Vec<(String, String)> {
+                Vec::new()
+            }
+            fn screen(&self) -> Option<(usize, usize, Vec<String>)> {
+                None
+            }
+            fn doors(&self) -> Option<(String, Option<String>)> {
+                Some((
+                    "darwin-lab2x1/darwin-180b, glm/glm-5.4".into(),
+                    Some("darwin-lab2x1/darwin-180b".into()),
+                ))
+            }
+        }
+        let s = ask(Arc::new(Doors), r#"{"what":"status"}"#);
+        assert!(s.payload.contains("[doors]"), "{}", s.payload);
+        assert!(
+            s.payload.contains("darwin-lab2x1/darwin-180b, glm/glm-5.4"),
+            "the doors, each with the model a bare word for it sends: {}",
+            s.payload
+        );
+        assert!(
+            s.payload
+                .contains("children default to darwin-lab2x1/darwin-180b"),
+            "{}",
+            s.payload
+        );
+        assert!(
+            s.payload.find("[doors]").unwrap() < s.payload.find("[mode]").unwrap(),
+            "before the banner's own rows: {}",
+            s.payload
+        );
+    }
+
+    /// A daemon that supplies the doors and no disclosures still says the doors: the two are
+    /// separate supplies, and one missing must not hide the other.
+    #[test]
+    fn the_doors_are_said_even_with_no_disclosures() {
+        struct OnlyDoors;
+        impl HarnessFacts for OnlyDoors {
+            fn disclosures(&self) -> Vec<(String, String, String)> {
+                Vec::new()
+            }
+            fn warnings(&self) -> Vec<(String, String, u64)> {
+                Vec::new()
+            }
+            fn turn(&self) -> Option<(bool, usize, String)> {
+                None
+            }
+            fn heads(&self) -> Vec<(String, String)> {
+                Vec::new()
+            }
+            fn screen(&self) -> Option<(usize, usize, Vec<String>)> {
+                None
+            }
+            fn doors(&self) -> Option<(String, Option<String>)> {
+                Some(("glm/glm-5.4".into(), None))
+            }
+        }
+        let s = ask(Arc::new(OnlyDoors), r#"{"what":"status"}"#);
+        assert!(s.payload.contains("glm/glm-5.4"), "{}", s.payload);
+        assert!(
+            !s.payload.contains("children default to"),
+            "a default nobody can name is left out rather than guessed: {}",
+            s.payload
+        );
     }
 }

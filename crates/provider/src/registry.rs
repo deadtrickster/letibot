@@ -113,6 +113,9 @@ struct Entry {
 #[derive(Debug, Clone)]
 pub struct Registry {
     entries: Vec<Entry>,
+    /// The file these entries were read from, so a sentence about an ambiguous alias can name each
+    /// entry's own model without reading a DIFFERENT file.
+    path: Option<std::path::PathBuf>,
 }
 
 impl Registry {
@@ -185,23 +188,64 @@ impl Registry {
                 tail_share: stated_tail_share(kv),
             });
         }
-        Registry { entries }
+        Registry {
+            entries,
+            path: Some(path),
+        }
     }
 
-    /// The door a name or alias calls: an entry first, then a built-in's own aliases. A refused
-    /// entry is refused here by name; an unknown name lists every door there is.
+    /// Every entry this word names, by its own name or by one of its aliases.
+    ///
+    /// More than one is a REAL answer and not a list to pick from (R511): the Mac's file gave
+    /// `darwin-local` and `darwin-lab2x1` the same alias `darwin`, and the first in file order won
+    /// silently - so `darwin/darwin` was sent to a server nobody chose. Every reader of a word goes
+    /// through this, so no one of them can be the one that guesses.
+    fn answering(&self, want: &str) -> Vec<&Entry> {
+        self.entries
+            .iter()
+            .filter(|e| {
+                e.name.eq_ignore_ascii_case(want)
+                    || e.aliases.iter().any(|a| a.eq_ignore_ascii_case(want))
+            })
+            .collect()
+    }
+
+    /// The one entry this word names, when exactly one does: a refused entry is not one, since a
+    /// door this box cannot build is no answer to a question about where to send a turn.
+    fn the_one(&self, want: &str) -> Option<&Entry> {
+        let mut usable: Vec<&Entry> = self
+            .answering(want)
+            .into_iter()
+            .filter(|e| e.door.is_ok())
+            .collect();
+        match usable.len() {
+            1 => usable.pop(),
+            _ => None,
+        }
+    }
+
+    /// The door a name or alias calls: an entry first, then a built-in's own aliases. A word TWO
+    /// entries answer is refused with both, naming each entry's model - the word did not choose,
+    /// and choosing for it is how a spawn reached the wrong server. An unknown name lists every
+    /// door there is.
     pub fn find(&self, name: &str) -> Result<&'static Preset, String> {
         let want = name.trim().to_ascii_lowercase();
+        let answering = self.answering(&want);
+        if answering.len() > 1
+            && let Some(why) = self.answered_by_many(&want, &answering)
+        {
+            return Err(why);
+        }
         let hit = self
-            .entries
-            .iter()
-            .find(|e| {
-                e.name.eq_ignore_ascii_case(&want)
-                    || e.aliases.iter().any(|a| a.eq_ignore_ascii_case(&want))
-            })
+            .the_one(&want)
             .or_else(|| {
                 let builtin = Preset::parse(&want).ok()?;
                 self.entries.iter().find(|e| e.name == builtin.name)
+            })
+            .or_else(|| {
+                // Two entries name it and neither could be built: the first refusal is the one a
+                // person can act on, and it is the entry's own.
+                answering.first().copied()
             });
         match hit {
             Some(e) => e.door.clone(),
@@ -215,6 +259,28 @@ impl Registry {
                     .join(", ")
             )),
         }
+    }
+
+    /// The refusal for a word more than one entry answers: every candidate, with the model its own
+    /// table names, so the sentence says which server each door is.
+    fn answered_by_many(&self, want: &str, answering: &[&Entry]) -> Option<String> {
+        let usable: Vec<&&Entry> = answering.iter().filter(|e| e.door.is_ok()).collect();
+        if usable.len() < 2 {
+            return None;
+        }
+        let rows: Vec<String> = usable
+            .iter()
+            .map(
+                |e| match crate::keys::preset_model(&e.name, self.path.as_deref()) {
+                    Some(m) => format!("{}/{m}", e.name),
+                    None => e.name.clone(),
+                },
+            )
+            .collect();
+        Some(format!(
+            "`{want}` is more than one door this box knows: {}. Write the one you mean",
+            rows.join(", ")
+        ))
     }
 
     /// Whether the door a name or alias calls is one the operator hosts (`hosting = "self"`).

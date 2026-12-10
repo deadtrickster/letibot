@@ -962,33 +962,69 @@ fn the_childs_rows(hub: &letibot_sessionlog::Hub, handle: &str) -> Vec<(String, 
 /// A child refused in setup never opens a session, so no turn ever published its ending: the pane
 /// had no row for it (or `queued` for ever) while `task_result` already said why. The thread's exit
 /// publishes the ending the slot settles with - once, and carrying the refusal's own words.
+///
+/// The inducement is a perimeter table nobody declared, and not a model word: since R511 a name no
+/// door answers is refused by `start`, BEFORE the thread exists, so it would say nothing about a
+/// thread's exit. The perimeter is composed on the thread, which is what this pins.
 #[test]
 fn a_child_refused_in_setup_publishes_its_failure_on_the_parents_hub() {
     use letibot_tools::builtins::task::{TaskRunner as _, TaskStatus};
     let (runner, hub, dir) = a_parent_with_a_hub("child-refused-in-setup");
     let spec = TaskSpec {
-        model: Some("no-such-model".into()),
+        perimeter: Some("no-such-table".into()),
         ..a_host_spec()
     };
     let handle = runner
         .start("count the files", &spec)
-        .expect("the spawn is admitted; the model is the thread's refusal");
+        .expect("the spawn is admitted; the perimeter is the thread's refusal");
     let slot = the_slot(&runner, &handle);
     assert!(
         slot.wait_until_exited(std::time::Duration::from_secs(20)),
         "the child's thread ended"
     );
     let rows = the_childs_rows(&hub, &handle);
-    assert_eq!(rows.len(), 1, "one row, and it is the ending: {rows:?}");
-    assert_eq!(rows[0].0, "failed", "{rows:?}");
+    let failed: Vec<&(String, String)> = rows.iter().filter(|(s, _)| s == "failed").collect();
+    assert_eq!(failed.len(), 1, "one row, and it is the ending: {rows:?}");
     assert!(
-        rows[0].1.contains("nothing was spawned on `no-such-model`"),
+        failed[0].1.contains("no `[perimeter.no-such-table]` table"),
         "the row carries the refusal's words: {rows:?}"
     );
     assert!(
-        matches!(slot.status(), TaskStatus::Failed { ref why } if *why == rows[0].1),
+        matches!(slot.status(), TaskStatus::Failed { ref why } if *why == failed[0].1),
         "the row says what the slot settled with: {:?}",
         slot.status()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// R511, the mirror half of this file's oldest model fixture: a model word no door answers is
+/// refused by `start` ITSELF, before a handle is minted, and the sentence names the doors there are.
+#[test]
+fn a_model_word_no_door_answers_is_refused_before_a_child_exists() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, hub, dir) = a_parent_with_a_hub("child-refused-at-the-call");
+    let spec = TaskSpec {
+        model: Some("no-such-model".into()),
+        ..a_host_spec()
+    };
+    let why = runner
+        .start("count the files", &spec)
+        .expect_err("no door answers `no-such-model`");
+    assert!(
+        why.contains("nothing was spawned on `no-such-model`"),
+        "the refusal is `/models`' own, fix line included: {why}"
+    );
+    assert!(
+        why.contains("The doors this box can answer on"),
+        "and it names the doors that exist: {why}"
+    );
+    assert!(
+        runner.slots.lock().expect("task slots").is_empty(),
+        "nothing was minted, so there is no handle and no row"
+    );
+    assert!(
+        hub.retained().is_empty(),
+        "and nothing on the parent's pane"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

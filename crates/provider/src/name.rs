@@ -128,6 +128,20 @@ pub fn resolve(spec: &str, file: Option<&Path>, cat: &Catalogue) -> Resolved {
             true => default_model(preset, file, cat),
             false => model.to_string(),
         };
+        // R511: the model half, checked against what the door says it serves. A door this box HOSTS
+        // answers the ids its server was started with and nothing else, so `darwin/darwin` used to
+        // reach the server and come back `404 Unknown model id` - a spawn spent, and a session told
+        // `as darwin/darwin` about a model that does not exist. A cloud door states a DEFAULT and
+        // not a list, so nothing is refused there.
+        if let Some(why) = not_the_doors_model(preset, &model, file) {
+            return Resolved {
+                name: Name::Unresolved {
+                    provider: preset.name.to_string(),
+                    model: Some(model),
+                },
+                said: Some(why),
+            };
+        }
         let said = (asked != format!("{}/{model}", preset.name)).then(|| {
             format!(
                 "`{asked}` names no model on {0}, so the door's default is sent: `{0}/{model}`",
@@ -226,9 +240,37 @@ pub fn serving_sentence(word: &str, names: &[String]) -> String {
     }
 }
 
-/// The sentence for a model a door refused that this box's catalogue does not carry: what the
-/// door does carry, and the name a bare word for it would have sent. `None` when the catalogue
-/// says nothing about the door - an empty list is not evidence about a model.
+/// The sentence for a model that is not one the door says it serves: `None` when the door states no
+/// model (every cloud door - its `model` key is a default, not the list it serves), and `None` when
+/// this one IS the model it states.
+///
+/// R511: `darwin/darwin` used to reach the server and come back `404 Unknown model id`. A door this
+/// box HOSTS answers the ids its server was started with and nothing else, so the wrong half of a
+/// name is answerable here, before a spawn is spent on it.
+pub fn not_the_doors_model(preset: &Preset, model: &str, file: Option<&Path>) -> Option<String> {
+    let stated = crate::doors::stated_models(preset, file);
+    if stated.is_empty() || stated.iter().any(|m| m == model.trim()) {
+        return None;
+    }
+    Some(format!(
+        "`{}/{}` is not a model {} serves: its providers.toml entry names {}. Write {}",
+        preset.name,
+        model.trim(),
+        preset.name,
+        stated.join(", "),
+        stated
+            .iter()
+            .map(|m| format!("`{}/{m}`", preset.name))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    ))
+}
+
+/// The sentence for a model a door refused: what the door DOES carry, and the name a bare word for
+/// it would have sent. Two lists, because the two kinds of door keep their answer in two places - a
+/// cloud door is described by the catalogue, and a door this box hosts by its own `model` key, which
+/// is what a `404 Unknown model id` from a llama-server has to be answered with: the catalogue
+/// carries nothing for a server nobody publishes. `None` when neither list exists.
 pub fn unknown_model(
     preset: &Preset,
     model: &str,
@@ -236,7 +278,25 @@ pub fn unknown_model(
     cat: &Catalogue,
 ) -> Option<String> {
     let carries = cat.model_names(preset.catalogue_id);
-    if carries.is_empty() || carries.iter().any(|m| m == model) {
+    if carries.is_empty() {
+        let stated = crate::doors::stated_models(preset, file);
+        if stated.is_empty() || stated.iter().any(|m| m == model) {
+            return None;
+        }
+        return Some(format!(
+            "`{}/{model}` is not the model {} serves: its providers.toml entry names {}. Write \
+             {}",
+            preset.name,
+            preset.name,
+            stated.join(", "),
+            stated
+                .iter()
+                .map(|m| format!("`{}/{m}`", preset.name))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ));
+    }
+    if carries.iter().any(|m| m == model) {
         return None;
     }
     Some(format!(

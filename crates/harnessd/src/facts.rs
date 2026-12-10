@@ -29,6 +29,12 @@ pub struct DaemonFacts {
     hub: Arc<Hub>,
     disclosures: DisclosureSlot,
     model_door: ModelDoorSlot,
+    /// The doors this box answers on, rendered at the call (R511): a closure and not a String, so a
+    /// door the operator appended to providers.toml under a running daemon is here, and so the
+    /// `harness` tool costs one file read rather than a prompt that goes stale.
+    doors: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+    /// What a child of this session runs on when nobody names a model (R511).
+    child_default: Option<String>,
 }
 
 impl DaemonFacts {
@@ -37,11 +43,32 @@ impl DaemonFacts {
             hub,
             disclosures,
             model_door,
+            doors: None,
+            child_default: None,
         }
+    }
+
+    /// The doors section: what this box can answer on, and where a child goes by default.
+    pub fn with_doors(
+        mut self,
+        doors: Arc<dyn Fn() -> String + Send + Sync>,
+        child_default: Option<String>,
+    ) -> Self {
+        self.doors = Some(doors);
+        self.child_default = child_default;
+        self
     }
 }
 
 impl HarnessFacts for DaemonFacts {
+    /// R511: "use X subagents" is answered with the doors this box can answer on, each with the
+    /// model a bare word for it sends, and what a child runs on when nobody names one. A model
+    /// cannot derive any of it, and three spawns on the Mac went on guessing at it.
+    fn doors(&self) -> Option<(String, Option<String>)> {
+        let doors = self.doors.as_ref()?();
+        Some((doors, self.child_default.clone()))
+    }
+
     fn disclosures(&self) -> Vec<(String, String, String)> {
         let slot = self
             .disclosures

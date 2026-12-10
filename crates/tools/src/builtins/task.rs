@@ -941,6 +941,21 @@ pub trait TaskRunner: Send + Sync {
         None
     }
 
+    /// The doors this session can answer on, each with the model a bare word for it sends (R511).
+    /// `task`'s description is built from this, so a model that has been told "use X subagents" can
+    /// name a door it can see instead of guessing at one and spending a spawn on it. Empty for a
+    /// runner with no configuration of its own, and the description then says nothing at all.
+    fn doors(&self) -> Vec<DoorOffer> {
+        Vec::new()
+    }
+
+    /// What a child of this session runs on when the caller names no model: the operator's choice
+    /// for this session's subagents, the tree's `[subagents] model`, else the model this session is
+    /// on. `None` for a runner that cannot say, and the description then leaves the line out.
+    fn children_default(&self) -> Option<String> {
+        None
+    }
+
     /// `slug · handle` for one child, or the handle - [`subagent_label`] over [`Self::slug_of`].
     fn label_of(&self, handle: &str) -> String {
         subagent_label(self.slug_of(handle).as_deref(), handle)
@@ -1195,6 +1210,28 @@ impl Tool for TaskTool {
                     .unwrap_or(self.roles[0].name.as_str())
             )
         };
+        // R511: and the doors, with the model a bare word for each sends. A model told "use darwin
+        // subagents" had no way to see which door that is: it read the word as a machine, tried
+        // `local`, and then `darwin/darwin`, which died of `404 Unknown model id`. Three spawns for
+        // one line. The runner answers live, so a door appended to providers.toml is here.
+        let doors = {
+            let doors = self.runner.doors();
+            if doors.is_empty() {
+                String::new()
+            } else {
+                let rows: Vec<String> = doors.iter().map(DoorOffer::spec).collect();
+                let default = self
+                    .runner
+                    .children_default()
+                    .unwrap_or_else(|| "the model this session is on".to_string());
+                format!(
+                    " The doors this box can answer on, each with the model a bare word for it \
+                     sends: {}. Children default to `{default}`; `model` names one of those, and a \
+                     name no door answers to is refused before a child starts.",
+                    rows.join(", ")
+                )
+            }
+        };
         ToolSchema::new(
             "task",
             "Start a subtask in a subagent. Give `prompt` (the subtask); optionally \
@@ -1211,6 +1248,7 @@ impl Tool for TaskTool {
              while it does. "
                 .to_string()
                 + &roles
+                + &doors
                 + super::DELIVERED
                 + " `task_result` shows its state or re-reads its answer. When the work is in \
               ANOTHER repository than the one this session is in, give `worktree`: the child then \
@@ -2196,6 +2234,21 @@ pub struct RoleOffer {
     pub name: String,
     /// The profile's one line, so the model chooses a role instead of finding out from a refusal.
     pub purpose: String,
+}
+
+/// One door this session can answer on, as `task`'s description lists it (R511): the name a `model`
+/// argument writes, and the model a bare word for that door sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoorOffer {
+    pub name: String,
+    pub model: String,
+}
+
+impl DoorOffer {
+    /// The spelling a caller writes: `darwin-lab2x1/darwin-180b`.
+    pub fn spec(&self) -> String {
+        format!("{}/{}", self.name, self.model)
+    }
 }
 
 impl TaskReach {
