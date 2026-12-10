@@ -112,6 +112,7 @@ mod follow_providers;
 mod fork_carry;
 mod import_rows;
 mod intent;
+mod item_pairing;
 mod jobs;
 mod kept_jobs;
 mod late_notice;

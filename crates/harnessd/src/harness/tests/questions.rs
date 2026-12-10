@@ -124,8 +124,8 @@ fn a_recorded_job_says_what_happened_and_where_its_bytes_went() {
 }
 
 /// A row announced through a capturing sink is filled by the pairing rule, and body-less without it: a sink announces on
-/// `emit` and carries the id, so a caller that drops the sink has announced a row it never filled, which is what the
-/// daemon's view then serves to every head and every `/resync`.
+/// `emit` and carries the id and the row, so a caller that drops the sink has announced a row it never filled, which is
+/// what the daemon's view then serves to every head and every `/resync`.
 #[test]
 fn an_announced_row_is_filled_by_the_pairing_rule_and_body_less_without_it() {
     use super::*;

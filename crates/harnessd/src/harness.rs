@@ -8,9 +8,11 @@
 //!   ToolResult item <──transcript_item── ToolRuntime::invoke ── yes
 //! ```
 //!
-//! Item ids are minted by two rules, so [`CapturingSink`] reads the id off the event. A failed
-//! turn commits nothing, so the salvage notice is a plain user item. Tool results are appended in
-//! call order: GLM's template sorts them so, and any other order rewrites bytes in the KV cache.
+//! Item ids are minted by two rules, so [`CapturingSink`] reads the id off the event - and the row
+//! with it, from the same event, so a head's copy of a row never depends on a second list being in
+//! the same order. A failed turn commits nothing, so the salvage notice is a plain user item. Tool
+//! results are appended in call order: GLM's template sorts them so, and any other order rewrites
+//! bytes in the KV cache.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

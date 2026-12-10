@@ -999,7 +999,7 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // `prefix_check_skipped` in the routine half.
     ("prefix_divergence", Class::Failure, Action::Developer),
     // The token chain does not agree with the ledger, or rows are missing from the
-    // store's coverage, or N row events arrived for M items.
+    // store's coverage, or a row a round reports was never announced to the head.
     ("ledger_chain_mismatch", Class::Failure, Action::Developer),
     ("row_coverage_gap", Class::Failure, Action::Developer),
     ("record_item_pairing", Class::Failure, Action::Developer),

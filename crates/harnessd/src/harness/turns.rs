@@ -67,13 +67,17 @@ pub(crate) fn busy_after(w: Waited) -> BusyWait {
     }
 }
 
-/// A `LogSink` that also hands back the item ids it saw, so a row's body can be paired with the
-/// id the event named. A sink that filtered would make the head's view depend on which daemon
-/// published it, so the one event it can hold is the round loop's to ask for.
+/// A sink that also hands back the rows it announced, each with the id the same event named, so a
+/// head's copy of a row is the announcement's own and never a second list's. A sink that filtered
+/// would make the head's view depend on which daemon published it, so the one event it can hold is
+/// the round loop's to ask for.
 pub(crate) struct CapturingSink {
     inner: LogSink,
     hub: Arc<Hub>,
-    ids: Vec<String>,
+    /// Every row this sink announced, with the id it was announced under. One round can take more
+    /// than one attempt and each attempt announces to this same sink, so this is the only account
+    /// of a round that is complete: see [`reconcile_rows`].
+    announced: Vec<(String, TranscriptItem)>,
     /// The last `turn_id` this sink saw start, taken off the event on its way past: a failure has
     /// to publish a terminal event for its turn, and `HarnessError` does not carry an id.
     turn_id: Option<String>,
@@ -101,12 +105,12 @@ pub(crate) struct CapturingSink {
 }
 
 impl CapturingSink {
-    /// Forwards everything, as `LogSink` does, and keeps the ids on the way past.
+    /// Forwards everything, as `LogSink` does, and keeps the rows on the way past.
     pub(crate) fn new(hub: Arc<Hub>) -> Self {
         CapturingSink {
             inner: LogSink::new(hub.clone()),
             hub,
-            ids: Vec::new(),
+            announced: Vec::new(),
             turn_id: None,
             hold_end: false,
             finish: None,
@@ -157,8 +161,8 @@ impl CapturingSink {
         sink
     }
 
-    fn take_ids(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.ids)
+    fn take_announced(&mut self) -> Vec<(String, TranscriptItem)> {
+        std::mem::take(&mut self.announced)
     }
 
     /// Publish the round's ending, saying whether another round follows. A round that emitted no
@@ -177,7 +181,9 @@ impl CapturingSink {
 impl EventSink for CapturingSink {
     fn emit(&mut self, event: TurnEvent) {
         match &event {
-            TurnEvent::TranscriptAppended { item_id, .. } => self.ids.push(item_id.clone()),
+            TurnEvent::TranscriptAppended { item_id, item, .. } => {
+                self.announced.push((item_id.clone(), (**item).clone()))
+            }
             TurnEvent::TurnStarted { turn_id, .. } => {
                 self.turn_id = Some(turn_id.clone());
                 if let Some(slot) = &self.started
@@ -222,30 +228,54 @@ impl EventSink for CapturingSink {
     }
 }
 
-/// Pair every id a sink captured with its row's body: the free half of `Harness::reconcile`, so the
-/// summary-turn helper pairs rows by the same rule. A count mismatch is a bug in the pairing, and it
-/// is announced rather than papered over.
+/// Pair every row a sink announced with the id it was announced under: the free half of
+/// `Harness::reconcile`, so the summary-turn helper pairs rows by the same rule. Both facts arrive on
+/// one event, so this is the announcement's own pairing and no list is zipped against another.
+///
+/// `items` is the caller's account of what it appended, and the check below is one-directional on
+/// purpose. A round can take more than one attempt - a reply cut at the door's cap and asked for the
+/// rest of, an empty reply asked again, a switch cancelling the call it interrupts, an endpoint
+/// failure retrying the round - and every attempt announces to this same sink, so the announcements
+/// are the complete account while a `TurnOk` names at most the attempt that ended the round. The
+/// direction that would be a daemon bug is the other one: a row the caller reports that no event
+/// announced is a row the model has and the head has never been told about.
 pub(crate) fn reconcile_rows(
     hub: &Arc<Hub>,
     sink: &mut CapturingSink,
     items: &[TranscriptItem],
-) -> Vec<String> {
-    let ids = sink.take_ids();
-    if ids.len() != items.len() {
+) -> Vec<(String, TranscriptItem)> {
+    let announced = sink.take_announced();
+    let unannounced = unannounced_rows(items, &announced);
+    if unannounced > 0 {
         hub.warn(
             "record_item_pairing",
             format!(
-                "{} TranscriptAppended events for {} items; the head will show \
-                 empty rows. This is a daemon bug, not a transport one.",
-                ids.len(),
+                "{unannounced} of the {} row(s) this round reports were never announced, so the \
+                 head cannot draw them. This is a daemon bug, not a transport one.",
                 items.len()
             ),
         );
     }
-    for (id, item) in ids.iter().zip(items) {
+    for (id, item) in &announced {
         hub.record_item(id, item.clone());
     }
-    ids
+    announced
+}
+
+/// How many of the caller's rows no announcement carries, by multiset: a row of the same shape that
+/// WAS announced answers for one of them, since a round may append two rows that say the same thing.
+fn unannounced_rows(items: &[TranscriptItem], announced: &[(String, TranscriptItem)]) -> usize {
+    let mut told: Vec<&TranscriptItem> = announced.iter().map(|(_, item)| item).collect();
+    let mut missing = 0;
+    for item in items {
+        match told.iter().position(|a| *a == item) {
+            Some(at) => {
+                told.remove(at);
+            }
+            None => missing += 1,
+        }
+    }
+    missing
 }
 
 // ---------------------------------------------------------------------------
@@ -2748,13 +2778,12 @@ impl Harness {
                 }
             };
 
-            // Pair against everything the ledger took, not just the model's rows: a steering message goes through
-            // the same sink but is reported in `steering_applied`, so reconciling against `items` left an unmatched id
-            // per message. Three groups, in transcript order: the tool's, the model's, then what arrived as it spoke.
-            let mut appended = ok.steering_before.clone();
-            appended.extend(ok.items.iter().cloned());
-            appended.extend(ok.steering_applied.iter().cloned());
-            self.reconcile(&mut sink, &appended);
+            // What this round appended, as the events announced it. A round can take more than one
+            // attempt - a reply cut and asked for the rest of, an empty reply asked again, a switch
+            // cancelling the call it interrupts, an endpoint failure retrying the round - and every
+            // attempt's rows go to this same sink, so the sink's own announcements are the only
+            // complete account of the round: the `TurnOk` describes the attempt that ended it.
+            let appended = self.reconcile(&mut sink, &ok.items);
             // The last round's prompt size is the session's context size, and the row is the only place it survives
             // a restart. Measured every round and for a local session too, and paired with the ledger the PROMPT had
             // rather than the one after the reply, or the ratio is of two moments and mostly reasoning.
@@ -5129,31 +5158,37 @@ impl Harness {
         Ok(())
     }
 
-    /// Attach content to the rows the log already announced: the ids come off the events rather than being
-    /// recomputed, and a count mismatch is a bug in the pairing, so it is announced rather than papered over.
-    pub(crate) fn reconcile(&self, sink: &mut CapturingSink, items: &[TranscriptItem]) {
+    /// Attach content to the rows the log already announced, and say what this round appended: the
+    /// sink holds each row with its id off the one event, so nothing is paired by position.
+    pub(crate) fn reconcile(
+        &self,
+        sink: &mut CapturingSink,
+        items: &[TranscriptItem],
+    ) -> Vec<TranscriptItem> {
         // What this session now holds, restated here because this is the one function every append goes through,
         // so the census's number is a walk of the transcript as it is and not a counter that can drift from it.
         self.restate_footprint();
+        let announced = reconcile_rows(&self.hub, sink, items);
         // The trail's denominator, counted where every appended batch passes.
         // `messages_scanned` has to be what was looked at, and this is the one
         // place that knows how much there is.
-        self.trail.note_items(items.len());
-        self.forget_what_was_read(items);
-        let ids = reconcile_rows(&self.hub, sink, items);
+        self.trail.note_items(announced.len());
+        self.forget_what_was_read(&announced);
         // And what each reply cited, read now - the moment it landed.
-        for (id, item) in ids.iter().zip(items) {
+        for (id, item) in &announced {
             self.publish_citations(id, item);
         }
+        announced.into_iter().map(|(_, item)| item).collect()
     }
 
     /// A `job_output` that answered is the model reading the job itself: the job's completion, if it
-    /// ended and is still owed, is not said to it again later.
-    fn forget_what_was_read(&self, items: &[TranscriptItem]) {
+    /// ended and is still owed, is not said to it again later. Read over the rows the round
+    /// ANNOUNCED, so a result appended by an attempt that a retry then replaced still counts as read.
+    fn forget_what_was_read(&self, rows: &[(String, TranscriptItem)]) {
         let Some(watch) = self.job_watch.as_ref() else {
             return;
         };
-        for item in items {
+        for (_, item) in rows {
             let TranscriptItem::ToolResult {
                 call_id,
                 name,
