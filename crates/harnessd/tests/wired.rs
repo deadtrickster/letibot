@@ -860,16 +860,24 @@ fn a_denial_is_replayed_to_a_head_that_was_not_there() {
 // ---------------------------------------------------------------------------
 
 /// A leticode session, as the daemon opens one: unconfined, `bash` seated, the point it actually
-/// starts at.
-fn leticode_cfg(session: &str) -> Config {
+/// starts at - or `None` when no model answers at the oracle, because automode's point IS a model
+/// and a session told to reach one that is not there asserts nothing but a socket.
+fn leticode_cfg(session: &str) -> Option<Config> {
     let mut cfg = config(Seat::Leticode);
     cfg.session_id = session.into();
     cfg.allow_bash = true;
     cfg.mode = letibot_tools::mode::Mode::AUTO_EDITS;
-    // automode-edits needs an oracle to open; the endpoint is never contacted
-    // here (reachability is deliberately not probed at open).
-    cfg.oracle = Some(letibot_turn::Endpoint::parse("127.0.0.1:8080").expect("endpoint"));
-    cfg
+    // automode-edits needs an oracle to open, and open does not probe it (reachability is
+    // deliberately not probed at open) - so the probe is here, once, and it SKIPS with the
+    // sentence `serving` keeps. Without it a call under automode answers `nothing at
+    // 127.0.0.1:8080` after the adjudicator's own deadline, and the test reads that as the
+    // behaviour it came to assert.
+    let oracle = letibot_turn::Endpoint::parse("127.0.0.1:8080").expect("endpoint");
+    if letibot_turn::serving::skip_live_test(&oracle, "A leticode session's automode oracle") {
+        return None;
+    }
+    cfg.oracle = Some(oracle);
+    Some(cfg)
 }
 
 #[test]
@@ -877,7 +885,9 @@ fn consenting_to_allow_all_admits_a_shell_command_unasked() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
-    let cfg = leticode_cfg("allow-all-exec");
+    let Some(cfg) = leticode_cfg("allow-all-exec") else {
+        return;
+    };
     let p = parts(&cfg);
     let hub = Hub::new(&cfg.session_id);
     let mut h = Harness::open_with(&p, cfg, hub, Some(Box::new(Attached)), None)
@@ -912,7 +922,9 @@ fn a_leticode_session_asks_the_person_and_the_answer_reaches_the_model() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
-    let cfg = leticode_cfg("ask-choice");
+    let Some(cfg) = leticode_cfg("ask-choice") else {
+        return;
+    };
     let p = parts(&cfg);
     let hub = Hub::new(&cfg.session_id);
     let h = Harness::open_with(&p, cfg, hub.clone(), None, None)
@@ -934,30 +946,45 @@ fn a_leticode_session_asks_the_person_and_the_answer_reaches_the_model() {
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop2 = stop.clone();
     let answerer = std::thread::spawn(move || {
-        while !stop2.load(std::sync::atomic::Ordering::SeqCst) {
-            let open = hub2.snapshot().open_decisions;
-            if let Some(d) = open.first() {
-                // The card a person would be looking at: a question, the model's own
-                // choices, and the one line saying what it is stuck on.
-                assert_eq!(d.kind, "question", "the head was shown a permission");
-                assert_eq!(d.choices, vec!["postgres", "sqlite"]);
-                hub2.submit(
-                    &head_id,
-                    "c1",
-                    0,
-                    letibot_sessionlog::hub::CommandKind::Answer {
-                        req_id: d.req_id.clone(),
-                        reply: letibot_sessionlog::hub::Reply::Question(
-                            letibot_sessionlog::question::QuestionAnswer::choosing(1)
-                                .with_note("only for the CUDA box"),
-                        ),
-                    },
-                );
+        // Bounded: the card is what this thread waits for, so a card that never comes fails the
+        // test that asked for it instead of leaving a thread spinning under a run that merely
+        // looks slow.
+        let mut answered = false;
+        let in_time = support::wait::wait_until(support::wait::PATIENCE, || {
+            if stop2.load(std::sync::atomic::Ordering::SeqCst) {
                 return true;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        false
+            let open = hub2.snapshot().open_decisions;
+            match open.first() {
+                // The card a person would be looking at: a question, the model's own
+                // choices, and the one line saying what it is stuck on.
+                Some(d) => {
+                    assert_eq!(d.kind, "question", "the head was shown a permission");
+                    assert_eq!(d.choices, vec!["postgres", "sqlite"]);
+                    hub2.submit(
+                        &head_id,
+                        "c1",
+                        0,
+                        letibot_sessionlog::hub::CommandKind::Answer {
+                            req_id: d.req_id.clone(),
+                            reply: letibot_sessionlog::hub::Reply::Question(
+                                letibot_sessionlog::question::QuestionAnswer::choosing(1)
+                                    .with_note("only for the CUDA box"),
+                            ),
+                        },
+                    );
+                    answered = true;
+                    true
+                }
+                None => false,
+            }
+        });
+        assert!(
+            in_time,
+            "waited {:?} for the question to reach the head and no card ever came up",
+            support::wait::PATIENCE
+        );
+        answered
     });
 
     // The call, as the engine would make it.

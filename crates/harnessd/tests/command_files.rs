@@ -66,6 +66,11 @@ fn config(f: &Fixture) -> Config {
     // No model answers: the prompt is what is checked, and the turn fails at once.
     cfg.endpoint = Endpoint::new("127.0.0.1", 1);
     cfg.http_retries = 0;
+    // ...and "at once" is only true with the outage ladder off: `for_this_box` carries the
+    // daemon's own (1+2+5+10+30+30+30 minutes), so a round that fails on a dead port is RE-TAKEN
+    // after each of those waits, and this fixture would sit in it for over an hour instead of
+    // failing where it stands. Empty = no rungs, so the refusal the test asserts is the answer.
+    cfg.endpoint_waits = Vec::new();
     cfg.vocab_gguf = support::vocab::gguf();
     cfg.box_dirs.config = f.user.clone();
     cfg

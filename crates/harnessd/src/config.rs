@@ -657,6 +657,12 @@ pub struct Config {
     /// The waits before a round is taken again after its retries were spent on a server that kept
     /// failing (5xx, refused connections), one per try: a turn left while the operator is away is
     /// not lost to an outage that passes.
+    ///
+    /// **A fixture that names an endpoint it expects to FAIL must empty this.** A refused connection
+    /// is retryable, so a test that leaves the daemon's ladder in place sits in it (1+2+5+10+30+30+30
+    /// minutes) instead of failing where it stands - R516, where two harnessd targets hung for that
+    /// long under `--features local`. `Vec::new()` = no rungs: the failure is the answer. The ladder
+    /// itself is `first_byte_retry`'s and `model_outage`'s subject, and they set their own.
     pub endpoint_waits: Vec<std::time::Duration>,
     /// The steps a park re-tries its request on before the reset, the last repeating:
     /// `[provider] limit_probe`. Empty waits for the reset alone.

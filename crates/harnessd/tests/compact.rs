@@ -25,6 +25,13 @@ fn config(store: &std::path::Path, session_id: &str) -> Config {
     // endpoint that does not answer is the expected state. Left at the default, the one test that
     // does reach for the endpoint walked the whole retry ladder: 1+2+4+8+16+32 seconds.
     cfg.http_retries = 0;
+    // And the ladder after it: `for_this_box` carries the daemon's outage waits (1+2+5+10+30+30+30
+    // minutes), so a round that fails on a dead endpoint - a named `127.0.0.1:1`, or a canned
+    // server whose script ran out - is RE-TAKEN after each of those, and the test sits in them for
+    // over an hour. Empty = no rungs: the turn fails where it stands, which is what every test here
+    // asserts. The ladder itself is `model_outage`'s and `first_byte_retry`'s subject, and they set
+    // their own.
+    cfg.endpoint_waits = Vec::new();
     cfg.store = Some(store.to_path_buf());
     cfg.session_id = session_id.to_string();
     // `Config::for_this_box` carries no vocabulary default any more (a daemon on the byte
