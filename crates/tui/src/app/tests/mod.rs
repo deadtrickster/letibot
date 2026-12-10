@@ -1421,6 +1421,7 @@ mod cite;
 mod clickables;
 mod command_layer;
 mod commands;
+mod compaction_switch;
 mod composer;
 mod decisions;
 mod detected;

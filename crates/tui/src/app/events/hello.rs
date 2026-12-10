@@ -26,6 +26,16 @@ impl App {
                 ..
             } => {
                 let moved = !self.session_id.is_empty() && self.session_id != session_id;
+                // A fold is the SESSION's and not this head's: `compacting`, its clock and its why,
+                // and a compaction announced but not yet running were set by one session's own
+                // warning and are ended only by that session's report. Carried across a `Hello`
+                // that moves the head, every view said `Compacting` over a fold that was never its
+                // own (mac1 #4458). What THIS session is folding is read from its own snapshot in
+                // `load`; a `Hello` for the session the head is already in is a re-attach, and
+                // keeps what this head watched.
+                if self.session_id != session_id {
+                    self.fold_ends();
+                }
                 // The resume this seating may be the end of, taken whatever this `Hello` is: it is a
                 // fact about one trip, and a `Hello` for another session is not that trip's end.
                 let resuming = self.resuming.take();

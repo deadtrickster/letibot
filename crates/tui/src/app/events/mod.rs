@@ -244,6 +244,12 @@ impl App {
             // place taken in THIS conversation's rows, and a place in another session's
             // transcript is not a place to look for here. See [`App::carry`].
             self.carry = None;
+            // The fold too, and here rather than from memory: a warning is the only thing that says
+            // a session is compacting, and this snapshot is that session's OWN - its last word of
+            // the `compacting`/`compacted` family decides. A same-session snapshot leaves what this
+            // head watched standing, because a head that was there knows better than a bounded ring
+            // of warnings does.
+            self.fold_from_snapshot(&s.warnings);
         }
         self.session_id = s.session_id;
         self.seq = s.seq;

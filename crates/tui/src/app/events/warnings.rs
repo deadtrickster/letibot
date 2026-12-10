@@ -45,6 +45,68 @@ impl App {
         }
     }
 
+    /// A fold has been announced and is running, in the daemon's words for why. One door for the
+    /// live warning and for a snapshot's copy of it, so a head that arrives mid-fold draws the
+    /// line a head that watched it does. The running phase starts on the announcement, so the
+    /// line and its clock are up before the summary turn's first progress, which a cloud model
+    /// may take minutes to send.
+    pub(crate) fn fold_begins(&mut self, why: &str) {
+        self.compacting_why = Some(why.to_string());
+        self.compaction_pending = None;
+        if self.compacting.is_none() {
+            self.compacting_since = self.now_ms;
+            self.compacting = Some(CompactionLine {
+                half: 1,
+                halves: 1,
+                prompt_tokens: 0,
+                // Nothing is known about the prompt yet — not its size in either unit.
+                // The first progress frame brings both, and the row says no count until then.
+                model_prompt: None,
+                prefill: letibot_sessionlog::prefill::PrefillWindow::new(),
+                written: 0,
+                unit: "tokens".into(),
+            });
+        }
+    }
+
+    /// A compaction asked for and not yet running, in the daemon's words for what it waits on.
+    pub(crate) fn fold_pending(&mut self, waits: &str) {
+        self.compaction_pending = Some((waits.to_string(), self.now_ms));
+    }
+
+    /// No fold: it was reported, re-seated or cleared, or it failed. The three fields go
+    /// together, so no view keeps a reason for a line that is not drawn.
+    pub(crate) fn fold_ends(&mut self) {
+        self.compacting = None;
+        self.compacting_why = None;
+        self.compaction_pending = None;
+    }
+
+    /// The fold a session this head has not been watching is in, read from that session's OWN
+    /// snapshot. A head hears only the session it is seated in, so after a switch its memory says
+    /// nothing; and `CompactionProgress` is live-only, so no snapshot can say "still running"
+    /// either. What a snapshot can say is the ORDER of the family, and its last word is the
+    /// answer: announced and not yet reported is a fold, and one reported while this head was
+    /// elsewhere is over however many times it was announced first. The clock starts at the
+    /// seating, which is when this head began watching. The family is the live arm's
+    /// ([`App::on_warning`]): a code that starts or ends a fold there is one this reader owes too.
+    pub(crate) fn fold_from_snapshot(&mut self, warnings: &[Warned]) {
+        self.fold_ends();
+        for w in warnings {
+            match w.code.as_str() {
+                "compacting" => self.fold_begins(&w.detail),
+                "compaction_pending" => self.fold_pending(&w.detail),
+                "compacted"
+                | "reseated"
+                | "cleared"
+                | "auto_compact_failed"
+                | "compact_failed"
+                | "summary_refused" => self.fold_ends(),
+                _ => {}
+            }
+        }
+    }
+
     /// A warning the daemon raised. One family of
     /// [`App::event`]'s arms, moved here verbatim; `event` hands it only these variants.
     pub(crate) fn on_warning(&mut self, e: SessionEvent, ts: u64) -> Disposition {
@@ -96,31 +158,12 @@ impl App {
                 // echo saying `queued` over a row the fork summarised away. An announcement or a
                 // pending compaction is state drawn on the status row, not a conversation row.
                 if code == "compaction_pending" {
-                    self.compaction_pending = Some((detail.clone(), self.now_ms));
+                    self.fold_pending(&detail);
                     return Disposition::Filtered;
                 }
                 if code == "compacting" {
                     self.mark_fork();
-                    self.compacting_why = Some(detail.clone());
-                    self.compaction_pending = None;
-                    // The running phase starts on the announcement, so the line and its clock are
-                    // up before the summary turn's first progress, which a cloud model may take
-                    // minutes to send.
-                    if self.compacting.is_none() {
-                        self.compacting_since = self.now_ms;
-                        self.compacting = Some(CompactionLine {
-                            half: 1,
-                            halves: 1,
-                            prompt_tokens: 0,
-                            // Nothing is known about the prompt yet — not its size in either unit.
-                            // The first progress frame brings both, and the row says no count until
-                            // then.
-                            model_prompt: None,
-                            prefill: letibot_sessionlog::prefill::PrefillWindow::new(),
-                            written: 0,
-                            unit: "tokens".into(),
-                        });
-                    }
+                    self.fold_begins(&detail);
                     return Disposition::Filtered;
                 }
                 // An older daemon sends the same announcement under this code: mark the fork and
@@ -147,8 +190,7 @@ impl App {
                     // The progress event is ephemeral - it carries no "done" - so the
                     // durable warning that the fork landed is what ends the walking line.
                     // A fold that failed ends it too, below: not a fold still running.
-                    self.compacting = None;
-                    self.compacting_why = None;
+                    self.fold_ends();
                 }
                 if matches!(
                     code.as_str(),
@@ -157,19 +199,7 @@ impl App {
                     // The turn stopped and said why. The view keeps the tail it had: *written where*
                     // after a failure is honestly answered by the last of it there was.
                     self.summary_failed(&detail);
-                    self.compacting = None;
-                    self.compacting_why = None;
-                }
-                if matches!(
-                    code.as_str(),
-                    "compacted"
-                        | "reseated"
-                        | "cleared"
-                        | "auto_compact_failed"
-                        | "compact_failed"
-                        | "summary_refused"
-                ) {
-                    self.compaction_pending = None;
+                    self.fold_ends();
                 }
                 // The "N rows are being loaded" line is this head's own claim, and the daemon's refusal of the
                 // open behind it is the one fact that ends it without rows. Held for the seating to say when a
