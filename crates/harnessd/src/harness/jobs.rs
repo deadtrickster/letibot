@@ -530,7 +530,7 @@ impl Harness {
 /// pushed table, the head's live read and the model's `job_list` cannot become three listings of one
 /// tree. `child` is what makes each row safe to read: the handle belongs to the child's session, and
 /// a row without the tag invites a `job_kill` that must be, and is, refused.
-fn append_child_jobs(
+pub(super) fn append_child_jobs(
     rows: &mut Vec<letibot_sessionlog::protocol::JobEntry>,
     tasks: &dyn letibot_tools::builtins::task::TaskRunner,
 ) {
@@ -538,6 +538,13 @@ fn append_child_jobs(
         for j in ch.host.jobs().iter().filter(|j| Harness::worth_listing(j)) {
             let mut entry = Harness::job_entry(j);
             entry.child = ch.label.clone();
+            // A child whose record says it is over is running nothing: its rows take that end, and
+            // a `running` job row left by a daemon that stopped before the settle stops drawing as
+            // live work under a finished child (mac1 #4478).
+            if let Some(end) = &ch.ended {
+                entry.state = end.clone();
+                entry.running = false;
+            }
             rows.push(entry);
         }
     }

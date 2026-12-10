@@ -135,6 +135,7 @@ mod prompt_rides_reingest;
 mod prune;
 mod questions;
 mod recall;
+mod restart_jobs;
 mod restart_notice;
 mod restart_reseat;
 mod reviewer_guard;

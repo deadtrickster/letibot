@@ -66,7 +66,14 @@ fn the_tuis_restart_card_fixtures_are_what_the_daemon_writes() {
     // The operator's restart: the first start on a new build, whose old daemon kept no
     // record - and one job.
     let unknown = Stopped::Unknown { seen_ms: 0 };
-    let lines = vec![job_line(&running("j46", ACCEPTANCE), None, None, None, &[])];
+    let lines = vec![job_line(
+        &running("j46", ACCEPTANCE),
+        None,
+        None,
+        None,
+        &[],
+        None,
+    )];
     let text = notice(
         &header(&unknown, BACK, BACK, RESTORE_WITHIN, Outcome::Reminded),
         &lines,
@@ -102,6 +109,7 @@ fn the_tuis_restart_card_fixtures_are_what_the_daemon_writes() {
             Some("/w"),
             Some(95_000),
             &["`ship once the build is done`".into()],
+            None,
         ),
     ];
     let text = notice(
@@ -136,7 +144,14 @@ fn the_tuis_restart_card_fixtures_are_what_the_daemon_writes() {
             Some("agent/flaky"),
         ),
         monitor_reminded_line(&built),
-        job_line(&running("j9", "cargo build"), None, Some("/w"), None, &[]),
+        job_line(
+            &running("j9", "cargo build"),
+            None,
+            Some("/w"),
+            None,
+            &[],
+            None,
+        ),
     ];
     let text = notice(
         &header(&crash, BACK, BACK, RESTORE_WITHIN, Outcome::Reminded),
@@ -167,6 +182,7 @@ fn the_tuis_restart_card_fixtures_are_what_the_daemon_writes() {
         None,
         Some(61_000),
         &[],
+        None,
     )];
     let text = notice(
         &header(

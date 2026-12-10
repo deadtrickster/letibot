@@ -3321,3 +3321,66 @@ fn a_running_child_hands_its_table_up_and_no_other_childs_is_read() {
         "so `monitor_entries` has the child's watch to read"
     );
 }
+
+/// A child's rows in the parent's job table take the state its RECORD ended with: a child that
+/// finished before a restart is not running anything, whatever its job table still says, and a row
+/// reading `running` under a `done` child is the defect a restart used to leave on the pane.
+#[test]
+fn a_finished_childs_jobs_read_its_recorded_end_not_running() {
+    use crate::testing::{ChildTable, a_running_job};
+    use letibot_tools::builtins::task::TaskRunner as _;
+
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("r506-child-end-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-parent".into();
+    // The record lives in a store: this is the row a restart reads a child's end from.
+    base.store = Some(dir.join("sessions.db"));
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    let runner = HarnessTaskRunner::for_enqueue(&parts, base, registry, Vec::new());
+    let child = "s-parent-sub-1";
+    let store = Store::open(&dir.join("sessions.db")).expect("the store");
+    store
+        .put_subagent_run(&letibot_tokencore::store::SubagentRun {
+            child_id: child.into(),
+            parent_id: "s-parent".into(),
+            state: "done".into(),
+            prompt: "count the rows".into(),
+            spec_json: String::new(),
+            instance: "d-the-earlier-one".into(),
+            resumes: 0,
+            outcome: Some("counted".into()),
+            later_answer: None,
+            delivered: false,
+            started_ms: 1,
+            updated_ms: 2,
+        })
+        .expect("the child's record");
+    let slot = Arc::new(TaskSlot::new("s-parent"));
+    // Its table still says one job is running: the row a daemon that stopped before the settle
+    // left behind.
+    slot.set_processes(Some(ChildTable::holding(vec![a_running_job("j-run")])));
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((child.into(), slot));
+
+    let hosts = runner.child_hosts();
+    assert_eq!(
+        hosts.first().and_then(|h| h.ended.as_deref()),
+        Some("done"),
+        "the child's record is what its table is read against"
+    );
+    let mut rows = Vec::new();
+    crate::harness::jobs::append_child_jobs(&mut rows, &runner);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (rows[0].state.as_str(), rows[0].running),
+        ("done", false),
+        "a finished child's job still reads running: {rows:?}"
+    );
+}

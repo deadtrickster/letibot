@@ -4440,6 +4440,13 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                         handle,
                     ),
                     host: slot.processes()?,
+                    // The end its own record holds, when the child is over: a job cut off by the
+                    // daemon's stop leaves a `running` row under a child that has finished, and
+                    // the parent's table must read the child's end, not that stale row.
+                    ended: self
+                        .record_of(handle)
+                        .map(|r| r.state)
+                        .filter(|s| !s.is_empty() && s != "running"),
                 })
             })
             .collect()

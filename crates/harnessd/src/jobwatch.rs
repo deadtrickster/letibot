@@ -847,6 +847,21 @@ impl JobWatchers {
         self.watched.rebuild();
     }
 
+    /// The model has read this handle's output through `job_output`. An ended job's output IS its
+    /// ending, so the delivery is recorded here - once, at the read - and a restart does not list
+    /// the job as a result nobody was told about (mac1 #4480).
+    pub fn read_job(&self, handle: &str) {
+        let recorder = self.recorder.lock().expect("job recorder").clone();
+        if let Some(rec) = recorder {
+            rec.job_delivered(handle);
+        }
+        // And it is not news any more: the read record is what `queue_unless_owed` asks, so a
+        // settlement that lands later is not queued as an ending the model has not heard.
+        let mut r = self.read.lock().expect("read record");
+        let at = r.turns_ended;
+        r.seen.insert(handle.to_string(), (SystemTime::now(), at));
+    }
+
     /// A door has TAKEN these and the row that says them is being written. Recorded at the take,
     /// because `queue_unless_owed` answers from `seen` and the store still says `delivered = 0`
     /// until that row lands - the re-arm a fork runs would otherwise queue the same ending again.

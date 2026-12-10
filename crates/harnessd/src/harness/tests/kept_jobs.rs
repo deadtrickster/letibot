@@ -260,6 +260,135 @@ fn a_new_daemon_adopts_a_kept_job_and_says_so_once() {
     );
 }
 
+/// The daemon that takes a kept job back WATCHES it: the end it reaches under this daemon is
+/// noticed here - the row stops reading `running`, the pane stops drawing it, and the store holds
+/// the ending as one owed to the model - so a later restart does not find an ending nobody was
+/// told about. Measured on mac1 #4481: a job reattached at one restart and ended a moment later was
+/// still `running` at the next one.
+#[test]
+fn a_reattached_jobs_end_is_noticed_by_the_daemon_that_adopted_it() {
+    let dir = Scratch::new("kept-end-noticed");
+    let sid = "s-kept-end-noticed";
+    // Still running when the new daemon takes it back, and its end comes only when this test says
+    // so: the ending is the ADOPTING daemon's to notice, not the earlier one's to have written.
+    let Some(d) = kept_by_an_earlier_daemon(
+        &dir,
+        "while [ ! -f let-go ]; do sleep 0.1; done; echo finished; exit 0",
+        Duration::from_millis(200),
+    ) else {
+        return;
+    };
+    let _end = EndsTree::of(&d.cgroup);
+    left_behind(&dir, sid, &d);
+    let mut h = opened(&dir, sid);
+    let store = Store::open(&dir.0.join("sessions.db")).unwrap();
+    assert_eq!(
+        job_state(&store, sid, &d.handle),
+        "running",
+        "the job was not taken back by this daemon"
+    );
+    // Now it ends, under the daemon that adopted it.
+    std::fs::write(dir.0.join("let-go"), b"go").expect("the job is let go");
+    // The row stops reading `running` - the settle's own write, from the watcher that adopted it.
+    assert!(
+        until(|| !matches!(
+            job_state(&store, sid, &d.handle).as_str(),
+            "running" | crate::kept_jobs::DETACHED
+        )),
+        "the reattached job's end was never noticed (the row reads `{}`)",
+        job_state(&store, sid, &d.handle)
+    );
+    // The pane reads the host's own table, and it says the job is over.
+    let host = h.runtime.backend.processes().expect("a process host");
+    assert!(
+        until(|| host
+            .job(&letibot_tools::exec::JobId(d.handle.clone()))
+            .is_none_or(|v| !v.state.is_running())),
+        "the jobs pane still draws the reattached job running"
+    );
+    // And the ending is the model's to hear: the turn the settlement wakes carries it, exactly as
+    // for a job this daemon started. That is the half mac1 #4481 saw missing - no `[job] … ended`
+    // ever reached the model - so the wake is drained here and the row it stores is read back.
+    h.provider = Some(Box::new(Says("noted")));
+    let _ = h.wake().expect("the wake runs");
+    let told = h
+        .items()
+        .iter()
+        .filter_map(|i| match i {
+            TranscriptItem::User { parts, .. } => Some(
+                parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        UserPart::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            _ => None,
+        })
+        .find(|t| t.contains(&d.handle))
+        .unwrap_or_else(|| panic!("no turn carried the reattached job's end: {:?}", h.items()));
+    assert!(
+        told.contains(&d.handle),
+        "the ending reached no turn: {told}"
+    );
+    // Once the model has it, a later restart does not list it: an ending told is not an ending
+    // never delivered. Read as the next daemon reads it - its own harness over the same store.
+    assert!(
+        until(|| store.undelivered_jobs(sid).unwrap_or_default().is_empty()),
+        "the ending the model was told is still owed"
+    );
+    drop(h);
+    let mut next = opened(&dir, sid);
+    let notice = next.restore_after_restart().unwrap_or_default();
+    assert!(
+        !notice.contains(&d.handle),
+        "a delivered ending was listed by the next restart: {notice}"
+    );
+}
+
+/// A model that answers the same words to every request - enough to run one wake's turn on the
+/// byte vocabulary, which is all the delivery of a settlement needs.
+struct Says(&'static str);
+
+impl letibot_backend::MessagesBackend for Says {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "deepseek"
+    }
+    fn model(&self) -> &str {
+        "not-called"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        _req: &letibot_backend::TurnRequest<'_>,
+        _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        Ok(letibot_backend::Completion {
+            text: self.0.into(),
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: letibot_backend::Finish::Stop,
+            cost: letibot_backend::TurnCost {
+                meter: letibot_backend::Meter::Metered,
+                prompt_tokens: 10,
+                cached_tokens: 0,
+                generated_tokens: 1,
+                wall_ms: 1,
+                micros_usd: None,
+            },
+            raw_usage: None,
+            thoughts: Vec::new(),
+        })
+    }
+}
+
 /// A kept job that ended while no daemon watched is settled from its status file with its own
 /// exit code, and its ending is owed to the model, not reminded as lost.
 #[test]

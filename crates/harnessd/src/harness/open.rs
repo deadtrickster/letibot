@@ -3934,6 +3934,9 @@ impl Harness {
         // tells the same set the result is wanted the moment it ends, so it is not held for the
         // next break. See `crate::delivery`.
         let wanting = job_watch.clone();
+        // And the same set again for the model READING an ended job's output through `job_output`:
+        // that read is the delivery, and the store is what a restart reads it back from.
+        let reading = job_watch.clone();
         // And where a spawned job's change snapshot goes, read by the same set at the settlement.
         let sweeping = job_watch.clone();
         // Policy skills the prompt already carries whole (pinned or declared) are held from the
@@ -3998,6 +4001,14 @@ impl Harness {
                     }
                 },
             ))
+            // And the reading that closes the other end: `job_output` on a job that has ENDED hands
+            // the model its result, so the same set records that delivery and a restart does not
+            // list the job as one nobody was told about (mac1 #4480).
+            .with_completion_read(std::sync::Arc::new(move |job: &str| {
+                if let Some(w) = &reading {
+                    w.read_job(job);
+                }
+            }))
             // The snapshot a background job's `bash` call takes at the spawn, handed to the set that
             // settles it: only the watcher sees both ends of a job, so only it can read the change
             // back. `None` when the backend cannot start processes, and then nothing is kept.

@@ -563,12 +563,21 @@ fn down_span(stop: &Stopped, back_ms: u64) -> String {
 /// boundaries: they change nothing, because one filed after a finished turn is exactly the shape
 /// that used to wake a session at every restart for work it had already done.
 pub fn mid_turn(items: &[TranscriptItem]) -> bool {
+    open_turn_began(items).is_some()
+}
+
+/// Where the turn the rows stop in BEGAN: the index of the row that opened it, `None` when no turn
+/// is open. A restart that cut a turn off is measured from this row - the jobs live at that
+/// interruption are what the session was running, and one that ended before the row is history.
+pub fn open_turn_began(items: &[TranscriptItem]) -> Option<usize> {
     let mut open = false;
-    for item in items {
+    let mut began = None;
+    for (i, item) in items.iter().enumerate() {
         // Display-only rows never reach the model, so no reader of the turn can see them either.
         if display_only(item) {
             continue;
         }
+        let was = open;
         open = match item {
             TranscriptItem::User { speaker, .. } => match speaker {
                 Speaker::Operator | Speaker::Peer { .. } => true,
@@ -583,8 +592,11 @@ pub fn mid_turn(items: &[TranscriptItem]) -> bool {
             TranscriptItem::Notice { .. } | TranscriptItem::System { .. } => open,
             TranscriptItem::Offer { .. } | TranscriptItem::SegmentMark { .. } => open,
         };
+        if open && !was {
+            began = Some(i);
+        }
     }
-    open
+    open.then_some(began).flatten()
 }
 
 /// Whether a row is the harness's own sentence ending the turn a park left parked - the operator's
@@ -1139,6 +1151,7 @@ pub fn job_line(
     cwd: Option<&str>,
     ran_ms: Option<u64>,
     waiting: &[String],
+    spill: Option<&std::path::Path>,
 ) -> String {
     let mut about: Vec<String> = Vec::new();
     if let Some(s) = slug {
@@ -1170,12 +1183,7 @@ pub fn job_line(
     }
     // Where its output went, read out of the command as well: an older record's `redirect` may
     // be empty for a running row.
-    let mut files: Vec<String> = job.redirect.iter().cloned().collect();
-    for f in letibot_tools::builtins::output_redirect_paths(&job.command) {
-        if !files.contains(&f) {
-            files.push(f);
-        }
-    }
+    let files = output_files(job, spill);
     if files.is_empty() {
         line.push_str(" Its output was in the old daemon's memory and is gone.");
     } else {
@@ -1214,10 +1222,40 @@ pub fn job_line(
     line
 }
 
+/// Where a job's output can still be read: the redirect its command names, and - when neither
+/// names one - the spill file the session's own host wrote, `<scratch>/job-<handle>.out`. The file
+/// is checked, not assumed: a notice may say an output is gone only when nothing holds it.
+pub fn output_files(job: &JobRecord, spill: Option<&std::path::Path>) -> Vec<String> {
+    let mut files: Vec<String> = job.redirect.iter().cloned().collect();
+    for f in letibot_tools::builtins::output_redirect_paths(&job.command) {
+        if !files.contains(&f) {
+            files.push(f);
+        }
+    }
+    if files.is_empty()
+        && let Some(dir) = spill
+    {
+        // `HostProcesses::spill_output` names it `job-<id>.out` in the session's scratch
+        // directory, and `exec::detach` puts `.raw` and `.status` beside a detached job's.
+        for suffix in ["out", "raw"] {
+            let path = dir.join(format!("job-{}.{suffix}", job.handle));
+            if path.is_file() {
+                files.push(path.display().to_string());
+                break;
+            }
+        }
+    }
+    files
+}
+
 /// Ended jobs the session ran a whole turn past without being told, said as one row: a record
 /// of what happened, not news to act on. Each entry names how it ended, how long ago, and where
 /// its output is.
-pub fn backlog_jobs_line(jobs: &[(&JobRecord, u64)], now_ms: u64) -> String {
+pub fn backlog_jobs_line(
+    jobs: &[(&JobRecord, u64)],
+    now_ms: u64,
+    spill: Option<&std::path::Path>,
+) -> String {
     let mut line = format!(
         "- job results never delivered, {} of them. Each ended before your last finished turn, \
          so this is a record, not news - act on one only if it still matters:",
@@ -1225,12 +1263,7 @@ pub fn backlog_jobs_line(jobs: &[(&JobRecord, u64)], now_ms: u64) -> String {
     );
     for (job, ended_ms) in jobs {
         let ago = span(Duration::from_millis(now_ms.saturating_sub(*ended_ms)));
-        let mut files: Vec<String> = job.redirect.iter().cloned().collect();
-        for f in letibot_tools::builtins::output_redirect_paths(&job.command) {
-            if !files.contains(&f) {
-                files.push(f);
-            }
-        }
+        let files = output_files(job, spill);
         let output = if files.is_empty() {
             "output gone with the old daemon".to_string()
         } else {
@@ -1247,7 +1280,11 @@ pub fn backlog_jobs_line(jobs: &[(&JobRecord, u64)], now_ms: u64) -> String {
 
 /// One background job that had ENDED at the stop and whose ending never reached the model - held under while a turn ran, or queued, when the daemon went down. The row's own
 /// record is all that is left.
-pub fn settled_job_line(job: &JobRecord, slug: Option<&str>) -> String {
+pub fn settled_job_line(
+    job: &JobRecord,
+    slug: Option<&str>,
+    spill: Option<&std::path::Path>,
+) -> String {
     let mut line = format!("- job `{}`", job.handle);
     if let Some(s) = slug {
         line.push_str(&format!(" (slug `{s}`)"));
@@ -1259,12 +1296,7 @@ pub fn settled_job_line(job: &JobRecord, slug: Option<&str>) -> String {
         job.produced,
         span(Duration::from_millis(job.elapsed_ms))
     ));
-    let mut files: Vec<String> = job.redirect.iter().cloned().collect();
-    for f in letibot_tools::builtins::output_redirect_paths(&job.command) {
-        if !files.contains(&f) {
-            files.push(f);
-        }
-    }
+    let files = output_files(job, spill);
     if files.is_empty() {
         line.push_str(" Its output was in the old daemon's memory and is gone.");
     } else {
@@ -2082,6 +2114,7 @@ mod tests {
             Some("/w"),
             Some(125_000),
             &["`ship it`".into()],
+            None,
         );
         assert!(line.contains("had run 2m05s"), "{line}");
         assert!(
@@ -2105,7 +2138,7 @@ mod tests {
     fn a_job_the_stop_ended_is_said_to_be_ended() {
         let mut j = job("bash criterion-slt.sh > run0/out.txt 2>&1", None);
         j.state = STOPPED_WITH_THE_DAEMON.into();
-        let line = job_line(&j, Some("slt-sweep"), Some("/w"), Some(468_000), &[]);
+        let line = job_line(&j, Some("slt-sweep"), Some("/w"), Some(468_000), &[], None);
         assert!(
             line.contains("ENDED by the old daemon's orderly stop"),
             "{line}"
@@ -2120,7 +2153,7 @@ mod tests {
     #[test]
     fn a_job_reminder_finds_the_redirect_in_a_compound_command() {
         let cmd = "cd /tmp/letibot-scratch-1023699/harness && LETIDB_MODE=memory ./run_acceptance.sh > /tmp/acceptance-child.log 2>&1; echo \"exit=$?\"";
-        let line = job_line(&job(cmd, None), None, None, None, &[]);
+        let line = job_line(&job(cmd, None), None, None, None, &[], None);
         assert!(
             line.contains("Its output went to `/tmp/acceptance-child.log`, which survives"),
             "{line}"
@@ -2128,13 +2161,20 @@ mod tests {
         assert!(!line.contains("no file"), "{line}");
         assert!(!line.contains("is gone"), "{line}");
 
-        let two = job_line(&job("a > x.log && b >> y.log", None), None, None, None, &[]);
+        let two = job_line(
+            &job("a > x.log && b >> y.log", None),
+            None,
+            None,
+            None,
+            &[],
+            None,
+        );
         assert!(
             two.contains("Its output went to `x.log`, `y.log`, which survive"),
             "{two}"
         );
 
-        let none = job_line(&job("cargo test", None), None, None, None, &[]);
+        let none = job_line(&job("cargo test", None), None, None, None, &[], None);
         assert!(
             none.contains("Its output was in the old daemon's memory and is gone."),
             "{none}"
@@ -2636,6 +2676,43 @@ mod journal_tests {
             !retired.live,
             "a retired monitor left the restore set: {retired:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A job whose output is still on disk is never said to be gone: the spill file the session's
+    /// own host wrote is named, so the model can read it rather than being told the bytes died with
+    /// the daemon. Measured on mac1 #4480, where both jobs the notice called gone still had
+    /// `tmp/spill/job-<id>.out`.
+    #[test]
+    fn a_spilled_jobs_notice_names_its_file_and_never_says_gone() {
+        use letibot_tokencore::store::JobRecord;
+        let dir = std::env::temp_dir().join(format!("restart-spill-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let job = JobRecord {
+            handle: "j9".into(),
+            command: "make".into(),
+            how: String::new(),
+            state: "exited 1".into(),
+            produced: 40,
+            elapsed_ms: 1_000,
+            redirect: None,
+        };
+        let spill = dir.join("job-j9.out");
+        std::fs::write(&spill, b"a line\n").unwrap();
+        let named = spill.display().to_string();
+        let settled = super::settled_job_line(&job, None, Some(&dir));
+        assert!(settled.contains(&named), "{settled}");
+        assert!(!settled.contains("gone"), "{settled}");
+        let backlog = super::backlog_jobs_line(&[(&job, 0)], 60_000, Some(&dir));
+        assert!(backlog.contains(&named), "{backlog}");
+        assert!(!backlog.contains("gone"), "{backlog}");
+        let running = super::job_line(&job, None, None, None, &[], Some(&dir));
+        assert!(running.contains(&named), "{running}");
+        assert!(!running.contains("gone"), "{running}");
+        // And with no file there the old sentence stands: an output nothing can name is gone.
+        std::fs::remove_file(&spill).unwrap();
+        let settled = super::settled_job_line(&job, None, Some(&dir));
+        assert!(settled.contains("is gone"), "{settled}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -255,6 +255,49 @@ fn a_running_job_with_no_output_says_the_same() {
     );
 }
 
+/// An ENDED job's output read by the model IS its ending reaching the model, and the runtime is
+/// told so: a daemon records that delivery, and a restart does not list the job as one whose result
+/// never reached it (mac1 #4480). A running job's window is not its ending, so reading it reports
+/// nothing.
+#[test]
+fn a_read_of_an_ended_jobs_output_is_reported_and_a_running_ones_is_not() {
+    let read: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let read_it = |table: Table| {
+        let seen = Arc::clone(&read);
+        let mut reg = Registry::new();
+        reg.register(Box::new(JobOutput)).unwrap();
+        let rt = ToolRuntime::new(reg, Box::new(On(table))).with_completion_read(Arc::new(
+            move |job: &str| {
+                seen.lock().expect("the reads").push(job.to_string());
+            },
+        ));
+        let mut sink = RecordingToolSink::default();
+        let _ = rt.invoke(
+            "t1",
+            &ToolCall {
+                id: "call_1".into(),
+                name: "job_output".into(),
+                arguments: r#"{"job":"j7988"}"#.into(),
+            },
+            &mut sink,
+        );
+    };
+    read_it(Table::running("compiling 12 crates\n"));
+    assert!(
+        read.lock().expect("the reads").is_empty(),
+        "a running job's window was reported as its ending"
+    );
+    let mut ended = Table::running("done\n");
+    ended.job.state = JobState::Exited { code: 0 };
+    ended.job.ran_for = Some(Duration::from_secs(252));
+    read_it(ended);
+    assert_eq!(
+        *read.lock().expect("the reads"),
+        vec!["j7988".to_string()],
+        "the reading of an ended job's output was not reported"
+    );
+}
+
 /// The two sentences are one rule, not two vocabularies: the wording the gate refuses a poll with
 /// is the wording the tools promise with.
 #[test]

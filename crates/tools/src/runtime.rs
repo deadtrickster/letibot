@@ -253,6 +253,12 @@ impl WantedNow {
 /// over the fact and never learns what a watcher is.
 pub type CompletionWanted = std::sync::Arc<dyn Fn(&str, WantedNow) + Send + Sync>;
 
+/// Tell the daemon the model has READ a handle's output through `job_output`. An ended job's
+/// output is its ending, so the daemon records that delivery: a restart does not list the job as
+/// one whose result never reached the model (mac1 #4480). Same shape as [`CompletionWanted`]: the
+/// daemon owns the store, and `crates/tools` never learns what a delivery is.
+pub type CompletionRead = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
 /// What the daemon is told about the operator's own run, while it runs. The `!` line is
 /// the one run whose stdin the daemon holds, so it is the one run a person can answer:
 /// the tool reports and the daemon decides. No secret travels here, and none may.
@@ -358,6 +364,8 @@ pub struct InvokeCtx<'a> {
     completion_delivered: Option<&'a CompletionDelivered>,
     /// See [`CompletionWanted`]. `None` in a runtime with no daemon behind it.
     completion_wanted: Option<&'a CompletionWanted>,
+    /// See [`CompletionRead`]. `None` in a runtime with no daemon behind it.
+    completion_read: Option<&'a CompletionRead>,
     /// See [`OperatorRun`]. `None` in a runtime with no daemon behind it.
     operator_runs: Option<&'a OperatorRuns>,
     /// Where a spawned job's change snapshot waits for its settlement: the daemon's watcher sees both
@@ -600,6 +608,14 @@ impl InvokeCtx<'_> {
     pub fn want_completion(&self, handle: &str, why: WantedNow) {
         if let Some(f) = self.completion_wanted {
             f(handle, why);
+        }
+    }
+
+    /// Say that the model has READ this handle's output through `job_output`, see
+    /// [`CompletionRead`]. A no-op when nobody wired it.
+    pub fn read_a_completion(&self, handle: &str) {
+        if let Some(f) = self.completion_read {
+            f(handle);
         }
     }
 
@@ -1817,6 +1833,8 @@ pub struct ToolRuntime {
     pub completion_delivered: Option<CompletionDelivered>,
     /// See [`CompletionWanted`]. `None` in a runtime with no daemon behind it.
     pub completion_wanted: Option<CompletionWanted>,
+    /// See [`CompletionRead`]. `None` in a runtime with no daemon behind it.
+    pub completion_read: Option<CompletionRead>,
     /// See [`OperatorRun`]. `None` in a runtime with no daemon behind it, and the
     /// operator's own run then raises no card at all; the manual way in is unaffected.
     pub operator_runs: Option<OperatorRuns>,
@@ -1919,6 +1937,7 @@ impl ToolRuntime {
             operator_waiting: None,
             completion_delivered: None,
             completion_wanted: None,
+            completion_read: None,
             operator_runs: None,
             repairs_told: Default::default(),
             one_shot: false,
@@ -2027,6 +2046,12 @@ impl ToolRuntime {
     /// Wire where a call says it wants a result at once, see [`CompletionWanted`].
     pub fn with_completion_wanted(mut self, f: CompletionWanted) -> Self {
         self.completion_wanted = Some(f);
+        self
+    }
+
+    /// Wire where a call says the model has READ a job's output, see [`CompletionRead`].
+    pub fn with_completion_read(mut self, f: CompletionRead) -> Self {
+        self.completion_read = Some(f);
         self
     }
 
@@ -2829,6 +2854,7 @@ impl ToolRuntime {
                 operator_waiting: self.operator_waiting.as_ref(),
                 completion_delivered: self.completion_delivered.as_ref(),
                 completion_wanted: self.completion_wanted.as_ref(),
+                completion_read: self.completion_read.as_ref(),
                 operator_runs: self.operator_runs.as_ref(),
                 job_sweeps: self.job_sweeps.as_deref(),
                 // The operator's own run, and only it. `run`'s flag is the whole distinction

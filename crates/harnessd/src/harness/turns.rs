@@ -1193,6 +1193,14 @@ impl Harness {
         // opened hours after the daemon came back is exactly the case the threshold exists for.
         let opened_ms = letibot_sessionlog::event::now_ms();
         let sid = self.cfg.session_id.clone();
+        // Where this session's own job output lands (`<owner root>/tmp/spill/job-<id>.out`): a job
+        // the notice names is one whose bytes may still be there, and a file a session still holds
+        // is never said to be gone.
+        let spill = self
+            .runtime
+            .backend
+            .scratch_dir()
+            .map(std::path::PathBuf::from);
         // Before anything about a restart, the settlements THIS daemon dropped: this is the door every open
         // passes through, and its own ring is what turns a queued settlement into a turn. The count is kept
         // because a settlement nobody was told about is one thing that makes an empty restart a TURN.
@@ -1485,6 +1493,7 @@ impl Harness {
                 Some(ctx.cwd.as_str()),
                 ran,
                 &waiting,
+                spill.as_deref(),
             ));
             said.push(crate::restart::said::job(&job.handle, waiting.len()));
             // Said once: the row stops reading `running`, so the next open does not remind
@@ -1504,18 +1513,41 @@ impl Harness {
         let ended = |job: &JobRecord, ctx: &letibot_tokencore::store::JobContext| {
             ctx.started_ms.saturating_add(job.elapsed_ms)
         };
+        // A job that ended BEFORE the turn this restart cut off began is not what the session was
+        // running - it is history - so the notice does not list it (mac1 #4478: a notice listed a
+        // job that ended 2h58m before the stop). Its delivery is recorded on the way out, so the
+        // next open does not list it either: an ending nobody can act on is not owed to anyone.
+        let interrupted_at = self.open_turn_began_ms(&store);
+        let settled: Vec<_> = settled
+            .into_iter()
+            .filter(|(job, ctx)| {
+                let stale = interrupted_at.is_some_and(|t| ended(job, ctx) < t);
+                if stale {
+                    let _ = store.deliver_job(&sid, &job.handle);
+                }
+                !stale
+            })
+            .collect();
         let (backlog, fresh): (Vec<_>, Vec<_>) = settled
             .into_iter()
             .partition(|(job, ctx)| since.is_some_and(|t| ended(job, ctx) < t));
         for (job, ctx) in fresh {
             restored_any |= restore;
-            lines.push(crate::restart::settled_job_line(&job, ctx.slug.as_deref()));
+            lines.push(crate::restart::settled_job_line(
+                &job,
+                ctx.slug.as_deref(),
+                spill.as_deref(),
+            ));
             said.push(crate::restart::said::job_settled(&job.handle));
             self.restart_owed.push(job.handle.clone());
         }
         if !backlog.is_empty() {
             let rows: Vec<_> = backlog.iter().map(|(j, c)| (j, ended(j, c))).collect();
-            lines.push(crate::restart::backlog_jobs_line(&rows, opened_ms));
+            lines.push(crate::restart::backlog_jobs_line(
+                &rows,
+                opened_ms,
+                spill.as_deref(),
+            ));
             said.push(crate::restart::said::jobs_backlog(backlog.len()));
             self.restart_owed
                 .extend(backlog.iter().map(|(j, _)| j.handle.clone()));
@@ -1555,6 +1587,17 @@ impl Harness {
             .warn(outcome.code(), crate::restart::warning_detail(&text, &said));
         self.restart_notices.push(text.clone());
         Some(text)
+    }
+
+    /// When the turn the session's rows stop in began, on the store's clock: `None` for a session
+    /// that was not mid-turn. The row it began on is what a restart measures "what was running"
+    /// from - see `crate::restart::open_turn_began`.
+    fn open_turn_began_ms(&self, store: &Store) -> Option<u64> {
+        let at = crate::restart::open_turn_began(self.items())?;
+        let at = store
+            .item_created_at(&self.session.transcript_id, at as u64)
+            .ok()??;
+        Some(at.max(0) as u64)
     }
 
     /// When the session's last finished turn began: the newest `User` row with an `Assistant` row

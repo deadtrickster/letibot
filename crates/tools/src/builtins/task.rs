@@ -462,6 +462,10 @@ pub struct ChildName {
 pub struct ChildHost {
     pub label: String,
     pub host: std::sync::Arc<dyn crate::exec::ProcessHost>,
+    /// The end this child's own RECORD holds, when it has one: `done`, `failed`, `abandoned`,
+    /// `paused`. A child that finished is running nothing, whatever its process table still says -
+    /// a job cut off by the daemon's stop can leave a `running` row under a child that is over.
+    pub ended: Option<String>,
 }
 
 /// How far a child with no record got: the class both the listing and the single-handle answer

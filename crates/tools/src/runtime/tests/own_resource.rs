@@ -598,6 +598,7 @@ fn child(
             watches,
             ..Default::default()
         }),
+        ended: None,
     }
 }
 

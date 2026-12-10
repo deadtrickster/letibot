@@ -996,6 +996,12 @@ impl Tool for JobOutput {
             Err(e) => return Invocation::failed(e.to_string(), String::new()),
         };
         let denominator = slice.denominator(&jid, &label);
+        // The model has read this job's output. An ENDED job's output is its ending, so the daemon
+        // records that delivery here and a restart does not list the job as a result nobody was
+        // told about (mac1 #4480). A running job's window is not its ending, so it reports nothing.
+        if !view.state.is_running() {
+            ctx.read_a_completion(&jid.0);
+        }
 
         // A job that has written nothing is not an empty answer about its output: whether
         // it is still running decides what that means. Three cases, not two.
