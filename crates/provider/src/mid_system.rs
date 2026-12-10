@@ -24,6 +24,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
+use letibot_transcript::{SystemOrigin, TranscriptItem};
+
 use crate::presets::Protocol;
 
 /// How a system item that is not the first is sent on one door.
@@ -105,6 +107,32 @@ impl MidSystem {
         }
         MidSystem::Native
     }
+}
+
+/// Whether the transcript's first row IS the system prompt, so a door may leave its own prompt
+/// string out of the request in favour of it.
+///
+/// The ORIGIN is the fact and the position is not. `SystemOrigin::Bootstrap` is the row a resumed
+/// or imported transcript carries as message 0 — the type's own words are "the system prompt the
+/// session opened with; part of the stable prefix". Every note the harness writes at the head of a
+/// NEW transcript is `SystemOrigin::Update`, which the type defines as "a later change, appended
+/// after the cached history": a compaction's summary, a prune, a re-seat, and the `system` message
+/// an HTTP caller sends to this daemon's own head (`harnessd::httphead`).
+///
+/// Reading the position instead cost both things that rule was written to protect. The note stays
+/// row 1 for the rest of the session, so the harness's instructions left every later request; and
+/// the request's head moved off the prefix it shares with every other turn to text only this
+/// session has. On darwin (R488) the divergence landed at token 25 718 of 248 940 — the end of the
+/// tool preamble — so a fork re-prefilled the whole conversation, and 86 of them cost about 2.4
+/// GPU-hours on the box that answers the operator's own heads.
+pub fn leads_with_the_prompt(items: &[TranscriptItem]) -> bool {
+    matches!(
+        items.first(),
+        Some(TranscriptItem::System {
+            origin: SystemOrigin::Bootstrap,
+            ..
+        })
+    )
 }
 
 /// What this process has learned about its doors, for the daemon's life: the flips a refusal
@@ -278,5 +306,42 @@ mod tests {
                 preset.name
             );
         }
+    }
+
+    /// A `Bootstrap` row at the head is the prompt and takes its place. A fork's note at the head
+    /// is not: it is an `Update`, and the prompt keeps the head.
+    #[test]
+    fn only_a_bootstrap_row_at_the_head_is_the_prompt() {
+        let note = |origin: SystemOrigin| {
+            vec![
+                TranscriptItem::System {
+                    text: "Earlier conversation is replaced by this summary.".into(),
+                    origin,
+                },
+                TranscriptItem::User {
+                    speaker: Default::default(),
+                    parts: vec![letibot_transcript::UserPart::Text { text: "go".into() }],
+                },
+            ]
+        };
+        assert!(
+            leads_with_the_prompt(&note(SystemOrigin::Bootstrap)),
+            "a resumed transcript's message 0 is the prompt"
+        );
+        assert!(
+            !leads_with_the_prompt(&note(SystemOrigin::Update)),
+            "a compaction note is row 1 of a new transcript and is not the prompt"
+        );
+        assert!(
+            !leads_with_the_prompt(&[]),
+            "an empty transcript leads with nothing"
+        );
+        assert!(
+            !leads_with_the_prompt(&[TranscriptItem::User {
+                speaker: Default::default(),
+                parts: vec![letibot_transcript::UserPart::Text { text: "go".into() }],
+            }]),
+            "and neither does an operator's row"
+        );
     }
 }

@@ -72,15 +72,19 @@ pub(super) struct Policy<'a> {
     pub replay_thoughts: bool,
 }
 
-/// The `system` field: the request's prompt first, then a leading `System` item's text, the two
-/// carriers this tree has. The cache breakpoint goes on the last block, since the system prompt is
-/// the front of every request's prefix.
+/// The `system` field: the request's prompt, plus a leading `System` item ONLY when that item is
+/// the prompt itself (`Bootstrap`, a resumed or imported transcript's message 0) — see
+/// [`crate::mid_system::leads_with_the_prompt`]. The cache breakpoint goes on the last block, so
+/// this field is exactly the part of the prefix every request of the conversation shares: joining a
+/// fork's note into it moved the breakpoint's own block at the fork, which is R488. A note is a
+/// turn, and `messages` gives it the shape every other `System` item gets here.
 pub(super) fn system(system: &str, items: &[TranscriptItem], cache: bool) -> Option<Value> {
     let mut blocks: Vec<Value> = Vec::new();
     if !system.trim().is_empty() {
         blocks.push(json!({"type": "text", "text": system}));
     }
     if let Some(TranscriptItem::System { text, .. }) = items.first()
+        && crate::mid_system::leads_with_the_prompt(items)
         && !text.trim().is_empty()
     {
         blocks.push(json!({"type": "text", "text": text}));
@@ -105,8 +109,9 @@ pub(super) fn messages(
     // Results whose author the operator is, by `call_id`: collected in the walk, and read by the
     // pairing pass, which is where a result with nothing above it is decided.
     let mut own_author: Vec<String> = Vec::new();
-    // The leading `System` item is part of the top-level `system` field, so it is not also a turn.
-    let skip_leading_system = matches!(items.first(), Some(TranscriptItem::System { .. }));
+    // A `Bootstrap` lead is part of the top-level `system` field, so it is not also a turn — and
+    // `system` above makes exactly the same test, which is the only reason the two agree.
+    let skip_leading_system = crate::mid_system::leads_with_the_prompt(items);
     // The tail is what this request adds, so the breakpoint goes at the end of the transcript - the
     // prefix every request of this conversation shares - and only once, at the boundary.
     let mut marked = false;
@@ -121,8 +126,9 @@ pub(super) fn messages(
             continue;
         }
         match item {
-            // The leading one became part of `system`; a later one is an instruction that arrived
-            // after the conversation, and the protocol has no role for it here.
+            // A `Bootstrap` lead became part of `system` and never reaches here; anything else is an
+            // instruction that arrived after the conversation started, and the protocol has no role
+            // for it.
             TranscriptItem::System { text, .. } => {
                 if text.trim().is_empty() {
                     continue;

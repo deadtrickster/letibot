@@ -646,8 +646,12 @@ pub fn convert_with_tail(
     let budget_said = (kept_count < kept.len()).then(|| budget.said(kept_count, kept.len()));
     let mut at_picture = 0usize;
     let mut out = Vec::with_capacity(items.len() + tail.len() + 1);
-    let leads_with_system = matches!(items.first(), Some(TranscriptItem::System { .. }));
-    if !system.trim().is_empty() && !leads_with_system {
+    // The head of the request is the prefix's own bytes, and they are there on EVERY turn. A
+    // leading `System` row displaces the prompt only when its origin says it is the prompt: a
+    // fork's note is row 1 of the new transcript and is an `Update`, and taking it for the prompt
+    // sent the harness's instructions out of every later request while moving the head onto
+    // session-specific text — `mid_system::leads_with_the_prompt`, which is why it exists.
+    if !system.trim().is_empty() && !crate::mid_system::leads_with_the_prompt(items) {
         out.push(json!({"role": "system", "content": system}));
     }
     // The open turn's reasoning, held for the assistant it belongs to and ACROSS intervening

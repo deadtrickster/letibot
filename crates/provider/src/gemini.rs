@@ -818,15 +818,19 @@ fn one_part(p: &Value) -> String {
     "?".to_string()
 }
 
-/// `systemInstruction`: the caller's system string, and any System item the transcript LEADS
-/// with, joined. Gemini has one instruction field and no system ROLE, so a system item that
-/// arrives mid-history becomes a user turn instead — see [`contents`].
+/// `systemInstruction`: the caller's system string, and a leading System item joined to it ONLY
+/// when that item is the prompt (`Bootstrap`) rather than a note the harness wrote at the head of a
+/// new transcript — see [`crate::mid_system::leads_with_the_prompt`]. Gemini has one instruction
+/// field and no system ROLE, so a system item that is not the prompt becomes a user turn instead,
+/// here or mid-history — see [`contents`]. Joining a note in here moved the head of every request
+/// after a fork onto text only that session has, which is the cost R488 is about.
 fn system_instruction(req: &TurnRequest<'_>) -> Option<Value> {
     let mut said = String::new();
     if !req.system.trim().is_empty() {
         said.push_str(req.system);
     }
     if let Some(TranscriptItem::System { text, .. }) = req.items.first()
+        && crate::mid_system::leads_with_the_prompt(req.items)
         && !text.trim().is_empty()
     {
         if !said.is_empty() {
@@ -850,10 +854,12 @@ fn contents(
     sigs: &Signatures,
 ) -> Vec<Value> {
     let mut out = Contents::default();
-    // The transcript's leading System item is the system instruction, not a turn.
-    let items = match req.items.first() {
-        Some(TranscriptItem::System { .. }) => &req.items[1..],
-        _ => req.items,
+    // A leading System item is the system instruction, not a turn — but only a `Bootstrap` one.
+    // A fork's note is a turn and stays here, where every other System item already goes.
+    let items = if crate::mid_system::leads_with_the_prompt(req.items) {
+        &req.items[1..]
+    } else {
+        req.items
     };
     for item in items.iter().chain(req.tail.iter()) {
         match item {

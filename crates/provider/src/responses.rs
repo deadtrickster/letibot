@@ -320,21 +320,24 @@ struct Input {
     own_author: bool,
 }
 
-/// The `instructions` string and the `input` array, from the transcript. A transcript that leads
-/// with a `System` row keeps it as a message and leaves `instructions` empty, as `messages::convert`
-/// does, because the prefix cache is keyed on the bytes.
+/// The `instructions` string and the `input` array, from the transcript. `instructions` is a
+/// top-level field, so the prompt has no place it can be pushed out of: it goes on every turn, and
+/// only a leading `System` row whose origin says it IS the prompt (`Bootstrap` — a resumed or
+/// imported transcript's message 0) replaces it. A fork's note leads the new transcript and is an
+/// `Update`, so it stays an item of `input`: that is the byte-stability the prefix cache is keyed
+/// on, not an exception to it. See [`crate::mid_system::leads_with_the_prompt`].
 fn input_items(
     req: &TurnRequest<'_>,
     senses: crate::messages::Senses<'_>,
     withheld: Withheld<'_>,
     ledger: &[Issued],
 ) -> (Option<String>, Vec<Value>) {
-    let leads_with_system = matches!(req.items.first(), Some(TranscriptItem::System { .. }));
-    let instructions = if leads_with_system || req.system.trim().is_empty() {
-        None
-    } else {
-        Some(req.system.to_string())
-    };
+    let instructions =
+        if crate::mid_system::leads_with_the_prompt(req.items) || req.system.trim().is_empty() {
+            None
+        } else {
+            Some(req.system.to_string())
+        };
     let mut rows: Vec<Input> = Vec::with_capacity(req.items.len() + req.tail.len());
     // The cursor is what keeps a record from answering two rows: a row may only pair with a
     // record at or after the one the previous row took, because both are in stream order.

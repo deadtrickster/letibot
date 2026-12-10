@@ -540,8 +540,8 @@ fn a_request_that_ends_on_an_instruction_ends_on_a_message() {
     assert_eq!(body["instructions"], "be terse");
 }
 
-/// A transcript that leads with a System row keeps it as a message: the prompt must not move
-/// between the two places, because the prefix cache is keyed on the bytes.
+/// A `Bootstrap` lead IS the prompt, so it stays the message and `instructions` is left empty: the
+/// prompt must not appear in both places, because the prefix cache is keyed on the bytes.
 #[test]
 fn a_transcript_that_leads_with_a_system_row_keeps_it_in_place() {
     let items = vec![
@@ -565,6 +565,42 @@ fn a_transcript_that_leads_with_a_system_row_keeps_it_in_place() {
         .expect("a body");
     assert!(body.get("instructions").is_none(), "{body:#?}");
     assert_eq!(body["input"][0]["role"], "developer");
+}
+
+/// The same rule where it cost 2.4 GPU-hours (R488): a fork's note leads the new transcript, and it
+/// is an `Update`, not the prompt. `instructions` is a top-level field, so there was never an
+/// ordering reason to leave it out — and leaving it out moved the head of every later request off
+/// the bytes the prefix cache is keyed on, and took the harness's instructions with it.
+#[test]
+fn a_leading_fork_note_does_not_take_the_instructions() {
+    let note =
+        "Earlier conversation is replaced by this summary (full history: `transcript` tool).";
+    let items = vec![
+        TranscriptItem::System {
+            text: note.into(),
+            origin: letibot_transcript::SystemOrigin::Update,
+        },
+        user("go"),
+    ];
+    let p = provider(Some("gpt-6-astra"));
+    let body = p
+        .body(&TurnRequest {
+            system: "be terse",
+            tools_json: &[],
+            items: &items,
+            tail: &[],
+            max_output_tokens: None,
+            thinking: None,
+            json: false,
+        })
+        .expect("a body");
+    assert_eq!(
+        body["instructions"], "be terse",
+        "the prompt kept the head: {body:#?}"
+    );
+    // And the note is placed, not dropped.
+    assert_eq!(body["input"][0]["role"], "developer", "{body:#?}");
+    assert_eq!(body["input"][0]["content"], note);
 }
 
 /// A picture is SENT to a model that takes pictures and NAMED to one the catalogue says is

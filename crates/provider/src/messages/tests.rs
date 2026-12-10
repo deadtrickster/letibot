@@ -92,9 +92,10 @@ fn a_system_item_after_the_first_is_a_user_turn_on_a_door_that_cannot_take_one()
     );
 }
 
-/// The head itself is a `system` turn on either door: a transcript that leads with the system
-/// prompt (a resumed store, a fork's base) does not become a user turn just because the door
-/// refuses a LATER one.
+/// The head itself is a `system` turn on either door: a transcript whose ORIGIN says its row 0 IS
+/// the system prompt (a resumed store, an imported transcript) does not become a user turn just
+/// because the door refuses a LATER one, and the prompt string stands for that row rather than
+/// going beside it.
 #[test]
 fn a_leading_system_item_stays_a_system_turn_whatever_the_door_says() {
     for mid in [
@@ -123,6 +124,93 @@ fn a_leading_system_item_stays_a_system_turn_whatever_the_door_says() {
             2,
             "the prompt string was sent beside it: {mid:?}"
         );
+    }
+}
+
+/// R488. What sits between the tool preamble and the first history message is the request's stable
+/// prefix, and it must be the SAME BYTES on every turn. It was not: a fork writes its note as row 1
+/// of the new transcript, and any leading `System` row was taken for the prompt — so at the fork
+/// the head flipped from the prefix's bytes to that note, the harness's instructions left every
+/// later request, and the head became text only this session has. Measured on darwin: the
+/// divergence landed at token 25 718 of 248 940, the end of the tool preamble, so each of 86 forks
+/// re-prefilled a whole conversation (~2.4 GPU-hours) instead of its note.
+#[test]
+fn the_head_is_the_same_bytes_before_and_after_a_fork_note() {
+    const SYSTEM: &str = "You are a careful software engineering assistant.";
+    const NOTE: &str = "Earlier conversation is replaced by this summary (full history: \
+                        `transcript` tool). The most recent messages follow verbatim.";
+
+    let conversation = || {
+        vec![
+            user_item("read the notes"),
+            TranscriptItem::Assistant {
+                text: "read".into(),
+                tool_calls: vec![],
+                truncated: false,
+            },
+        ]
+    };
+    // Turn N: a session that has never forked, so its first row is the operator's.
+    let turn_n = conversation();
+    // Turn N+1: the same session after a compaction. The note leads and the carried rows follow it
+    // verbatim; nothing else about the request changed.
+    let mut turn_n_plus_1 = vec![TranscriptItem::System {
+        text: NOTE.into(),
+        origin: SystemOrigin::Update,
+    }];
+    turn_n_plus_1.extend(turn_n.iter().cloned());
+
+    for mid in [
+        crate::mid_system::MidSystem::Native,
+        crate::mid_system::MidSystem::AsUser,
+    ] {
+        let head = |items: &[TranscriptItem]| {
+            serde_json::to_string(
+                &with_mid(
+                    mid,
+                    SYSTEM,
+                    items,
+                    false,
+                    Senses::of(Eyes::Sees),
+                    Withheld::nothing(),
+                )[0],
+            )
+            .expect("a message is serialisable")
+        };
+        assert_eq!(
+            head(&turn_n),
+            head(&turn_n_plus_1),
+            "the bytes up to the first history message changed between two turns ({mid:?})"
+        );
+    }
+
+    // The note is placed, not dropped: it is the first HISTORY message, in the role the door takes.
+    let note_row = |mid: crate::mid_system::MidSystem| {
+        with_mid(
+            mid,
+            SYSTEM,
+            &turn_n_plus_1,
+            false,
+            Senses::of(Eyes::Sees),
+            Withheld::nothing(),
+        )[1]
+        .clone()
+    };
+    assert_eq!(
+        note_row(crate::mid_system::MidSystem::Native)["role"],
+        "system",
+        "a door that takes one keeps the role"
+    );
+    assert_eq!(
+        note_row(crate::mid_system::MidSystem::AsUser)["role"],
+        "user",
+        "a door that cannot takes the harness's words in a user turn"
+    );
+    for mid in [
+        crate::mid_system::MidSystem::Native,
+        crate::mid_system::MidSystem::AsUser,
+    ] {
+        assert_eq!(note_row(mid)["content"], NOTE, "{mid:?}");
     }
 }
 
