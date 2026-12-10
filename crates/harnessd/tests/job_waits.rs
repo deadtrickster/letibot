@@ -24,6 +24,10 @@ fn config(store: &std::path::Path, session_id: &str) -> Config {
     // Never this box's model server: a turn that ran would be the defect.
     cfg.endpoint = Endpoint::new("127.0.0.1", 1);
     cfg.http_retries = 0;
+    // ...and no outage ladder behind them: a refused connection is retryable, so the daemon's own
+    // waits (1+2+5+10+30+30+30 minutes) would re-take the round rung by rung and park the test for
+    // over an hour where it means to fail at once (R516). Empty = the failure is the answer.
+    cfg.endpoint_waits = Vec::new();
     cfg.vocab_gguf = support::vocab::gguf();
     cfg
 }
@@ -222,8 +226,17 @@ fn the_nag_tick_resolves_a_wait_no_job_end_reached() {
     let (path, id) = seeded("tick", &[], &[job("j7", "exited 0")]);
     let parts = Parts::load(&config(&path, &id)).expect("the vocabulary must load");
     let (mut sessions, registry) = opened(&parts, &path, &id);
-    // The wake a restore rings at open, so the one asserted below is the sweep's.
-    while woken(&registry, &id) {}
+    // The wake a restore rings at open, so the one asserted below is the sweep's. Bounded: a
+    // registry that keeps ringing a wake would otherwise spin here for ever.
+    let mut drained = 0usize;
+    while woken(&registry, &id) {
+        drained += 1;
+        assert!(
+            drained < 1000,
+            "1000 wakes taken off the registry and it still holds one for {id}: a wake nobody was \
+             waiting for is being re-published"
+        );
+    }
     let out = sessions.dispatch(
         &id,
         &QueuedCommand {

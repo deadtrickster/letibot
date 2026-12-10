@@ -252,6 +252,11 @@ fn config(
     cfg.http_retries = 0;
     cfg.limit_retry_wait = Duration::from_millis(20);
     cfg.limit_retry_rounds = 2;
+    // And the ladder BEHIND them is off: a scenario whose round fails on a refused connection (a
+    // stub that is not there, a refusal with no fallback left) is re-taken after each of the daemon's
+    // endpoint waits, which are minutes, so what these tests mean to happen at once parks for hours
+    // instead (R516). Empty = no rungs.
+    cfg.endpoint_waits = Vec::new();
     // A park waits for the reset alone unless a scenario is about the early re-tries.
     cfg.limit_probe = Vec::new();
     let (clock, _handle) = letibot_harnessd::config::LimitClock::fixed(T0);
