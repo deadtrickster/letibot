@@ -60,11 +60,13 @@ enabled = false
   nothing is delivered to them. Hearing it again makes it live again.
 - Over a live link, only these travel: the two handshake proofs, the ping, the list of the other
   box's seats - their **ids**, the **repository identity** they are on (the repository's first
-  commit plus the URL its remote names, never a path), their branch and the one line each is working
-  on - and the chat messages addressed to a seat on the other box.
+  commit plus the URL its remote names, never a path), their branch, the one line each is working
+  on and the one **name** each answers to on its own box (`cc@dead`, or the handle a session's title
+  gives it) - and the chat messages addressed to a seat on the other box.
 
 What never crosses: the cookie, a file path, a transcript, the queue, the session store, a nick. A
-seat is addressed on the wire by its id, which is what lead 70 says an address is.
+seat is addressed on the wire by its id, which is what lead 70 says an address is; the name it is
+resolved BY is a reading of that id and nothing else, and the room still sends to the id.
 
 Two boxes with the same cookie refuse nothing else, so the LAN is the trust boundary. If that is not
 enough for a network, do not put the cookie on it.
@@ -138,22 +140,27 @@ elsewhere, and nobody else's seats are announced here either.
 Address the seat by its id, which carries the host: `room {"verb": "say", "to":
 "lab2x1/s-1792687430252160872", "text": "..."}`, or a `dm` from the head.
 
-A box that is ANSWERING says which seats it holds, so an id it has not announced is refused by name.
-A box that is not answering - down, restarting, or linked but not yet announced - cannot be asked, and
-its id is taken and kept in this box's queue for that host, in the chat store, crossing the link when
-the box returns. A line kept past an hour is dropped and its sender is told by a dm from the room:
-`lab2x1's room is unreachable; held 3720s, not delivered`.
+A seat's NAME works too, because each box announces the one each of its seats answers to (`cc@dead`
+for a bridge, the handle a session's title gives it). `<box>/<handle>` - `lab2x1/cc@dead` - always
+names that box's seat. A bare name is looked for here and on every linked box: one seat answering is
+that seat, and a name both answers to is refused with every id it fits, as two of this box's own
+seats are. An id is still the address a message goes by; the name is what a person writes.
+
+A box that is ANSWERING says which seats it holds, so an id it has not announced is refused by name,
+and so is a name it did not announce. A box that is not answering - down, restarting, or linked but
+not yet announced - cannot be asked, and its id is taken and kept in this box's queue for that host,
+in the chat store, crossing the link when the box returns. A line kept past an hour is dropped and
+its sender is told by a dm from the room: `lab2x1's room is unreachable; held 3720s, not delivered`.
 
 ## What this slice does not do
 
-- **Asks do not cross.** A `kind: ask` to another box's seat is refused as an unknown addressee;
-  answering a question across the mesh is the next slice.
 - **Room history is not replicated.** A project room is one box's chat with that box's seats and
   the seats the mesh introduced; a line said into it is not carried to the other box.
 - **Attachments stay on their box.** A blob id means nothing on the other side, so a picture is
   delivered as the text alone.
-- **A nick is a label, not an address.** It crosses in a seat's profile and a peer draws it beside
-  the id, but a send still takes the id.
+- **A nick is drawn, not addressed.** It crosses in a seat's profile and a peer draws it beside
+  the id; a send takes the id or the handle, and a nick resolves only because it is matched as a
+  name, like a handle is.
 - **A box that is the smaller host name dials.** Two boxes that hear each other make one link; the
   one whose host name sorts first dials, so nobody has to negotiate it.
 

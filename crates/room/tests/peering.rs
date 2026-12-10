@@ -111,6 +111,25 @@ impl Box {
         self.peer.publish(vec![seat]);
     }
 
+    /// Announce this box's seats the way its daemon does on every change: its own `seat_rows`, each
+    /// with the repository identity of the project it is in. A name a person writes is not in these
+    /// rows by accident - `handle` is what the seat answers to here, which is what the far box is
+    /// being told.
+    fn announces(&self, identity: &str) {
+        let identity = RepoIdentity::named(identity);
+        let seats: Vec<SeatProfile> = self
+            .server
+            .seat_rows()
+            .into_iter()
+            .map(|row| {
+                SeatProfile::new(row.id, &identity, &row.branch, &row.task)
+                    .with_nick(&row.nick)
+                    .with_handle(&row.handle)
+            })
+            .collect();
+        self.peer.publish(seats);
+    }
+
     fn seat(&self, name: &str) -> Seated {
         seat(&self.server, name, &self.project)
     }
@@ -136,7 +155,6 @@ struct Seated {
 }
 
 fn seat(server: &Server, name: &str, project: &str) -> Seated {
-    let (tx, heard) = mpsc::channel();
     let wake = Arc::new(|_: &Event| {});
     let client = Client::connect_as(
         server.path(),
@@ -146,6 +164,29 @@ fn seat(server: &Server, name: &str, project: &str) -> Seated {
         wake,
     )
     .unwrap_or_else(|e| panic!("`{name}` must connect: {e}"));
+    seated(client)
+}
+
+/// A seat that is a BRIDGE: an external connection under the id its box minted, speaking as
+/// `name` (`cc@dead`). The id is what a message goes by; the name is what a person writes.
+fn bridge(server: &Server, name: &str, id: &str, project: &str) -> Seated {
+    let wake = Arc::new(|_: &Event| {});
+    let client = Client::connect_seated(
+        server.path(),
+        Speaker::top_level(name),
+        letibot_room::room_name(&server.name(), project),
+        Seat::External,
+        id,
+        "",
+        wake,
+    )
+    .unwrap_or_else(|e| panic!("`{name}` must connect: {e}"));
+    seated(client)
+}
+
+/// A connected seat, with everything pushed to it collected for the test to read.
+fn seated(client: Client) -> Seated {
+    let (tx, heard) = mpsc::channel();
     let tx = Mutex::new(tx);
     client.on_chat(Arc::new(move |m, names| {
         let _ = tx.lock().unwrap().send((m.clone(), names));
@@ -1492,5 +1533,135 @@ fn an_ask_of_a_seat_on_an_away_box_is_kept_and_escalates_on_the_link() {
         a.server.held_away(),
         vec![("lab2".to_string(), 1)],
         "the ask is kept for the box that is away"
+    );
+}
+
+/// Two linked boxes, each announcing what its own `seat_rows` say: `lab1` has the session `s-a1` in
+/// project A, `lab2` the bridge `cc@dead` at `lab2/cc-a2` in project B. The name is what a person
+/// writes and the id is what a message goes by, which is the whole of what a `to` has to bridge.
+fn a_bridge_across_the_lan(tag: &str) -> (Box, Box, Seated, Seated) {
+    let identity = an_identity("555566667777");
+    let a = Box::open(&format!("{tag}-a"), "lab1", A);
+    let b = Box::open(&format!("{tag}-b"), "lab2", B);
+    a.project_identity(&identity, true);
+    b.project_identity(&identity, true);
+    let sender = a.seat("s-a1");
+    let target = bridge(&b.server, "cc@dead", "lab2/cc-a2", B);
+    a.announces(&identity);
+    b.announces(&identity);
+    a.peer.connect_at(b.peer.addr());
+    a.wait_link("lab2");
+    b.wait_link("lab1");
+    wait_until("lab2's bridge to be in this box's roster", || {
+        a.peer.holds("lab2/cc-a2")
+    });
+    (a, b, sender, target)
+}
+
+/// The sighting (mac1 #4468): from the Mac, a dm to `cc@dead` - a bridge of the box next to it - was
+/// refused as an unknown addressee, though the box had announced that seat. A bare name resolves
+/// through the link's own roster, to the id that box minted.
+#[test]
+fn a_dm_to_a_linked_boxes_bridge_by_its_handle_reaches_it() {
+    let (_a, _b, sender, target) = a_bridge_across_the_lan("name-bare");
+    match sender.dm("name-1", "cc@dead", "the queue is clear, land it") {
+        Response::Said { message, .. } => assert_eq!(
+            message.to.as_deref(),
+            Some("lab2/cc-a2"),
+            "the name resolves to the id the far box minted"
+        ),
+        other => panic!("a dm to a linked box's bridge was refused: {other:?}"),
+    }
+    let pushed = target.pushed(3_000);
+    let got = pushed
+        .iter()
+        .find(|m| m.text.contains("the queue is clear"))
+        .unwrap_or_else(|| panic!("the far bridge was pushed nothing: {pushed:?}"));
+    assert_eq!(
+        got.to.as_deref(),
+        Some("cc@dead"),
+        "it is addressed here by the name it speaks as"
+    );
+    assert!(matches!(
+        sender.dm("name-also", "lab2/cc@dead", "and once more, boxed"),
+        Response::Said { .. }
+    ));
+}
+
+/// The same seat named with the box it is on: `<box>/<handle>` always names that box's seat, and is
+/// the spelling a person uses when the bare name fits more than one.
+#[test]
+fn a_dm_to_a_linked_boxes_bridge_by_box_and_handle_reaches_it() {
+    let (_a, _b, sender, target) = a_bridge_across_the_lan("name-boxed");
+    match sender.dm("name-2", "lab2/cc@dead", "written with the box on it") {
+        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("lab2/cc-a2")),
+        other => panic!("`lab2/cc@dead` named nobody: {other:?}"),
+    }
+    let pushed = target.pushed(3_000);
+    assert!(
+        pushed
+            .iter()
+            .any(|m| m.text.contains("written with the box on it")),
+        "the far seat was pushed nothing: {pushed:?}"
+    );
+}
+
+/// A bare name is looked for here AND on every linked box, so a name two seats answer to is two
+/// addresses: neither is guessed, and the refusal names both - exactly what two of this box's own
+/// seats make of one handle.
+#[test]
+fn a_handle_two_boxes_answer_to_is_refused_with_both_ids() {
+    let (a, _b, sender, _target) = a_bridge_across_the_lan("name-both");
+    // The same handle at a seat of this box: one name, two seats, and one of them is not nearer.
+    let _mine = bridge(&a.server, "cc@dead", "lab1/cc-a1", A);
+    match sender.dm("name-3", "cc@dead", "which of you?") {
+        Response::Refused {
+            why: Refused::Ambiguous {
+                name, candidates, ..
+            },
+            ..
+        } => {
+            assert_eq!(name, "cc@dead");
+            assert_eq!(
+                candidates,
+                vec!["lab1/cc-a1".to_string(), "lab2/cc-a2".to_string()],
+                "both ids, and nothing guessed between them"
+            );
+        }
+        other => panic!("a handle two boxes answer to named one of them: {other:?}"),
+    }
+    // Each is still reached by the address that is unambiguous.
+    assert!(matches!(
+        sender.dm("name-here", "lab1/cc-a1", "you then"),
+        Response::Said { .. }
+    ));
+    assert!(matches!(
+        sender.dm("name-there", "lab2/cc-a2", "and you"),
+        Response::Said { .. }
+    ));
+}
+
+/// A box that is linked and answering has said what its seats are, so a name it did not announce is
+/// nobody: the roster is what a name is resolved against, and a stranger is not held for a box that
+/// could have answered.
+#[test]
+fn a_name_a_linked_box_did_not_announce_is_refused() {
+    let (a, _b, sender, _target) = a_bridge_across_the_lan("name-stranger");
+    for (n, to) in ["cc@stranger", "lab2/cc@stranger", "lab2/cc@dead:other"]
+        .into_iter()
+        .enumerate()
+    {
+        match sender.dm(&format!("name-stranger-{n}"), to, "anybody there?") {
+            Response::Refused {
+                why: Refused::UnknownAddressee { name, .. },
+                ..
+            } => assert_eq!(name, to, "the refusal quotes what was written"),
+            other => panic!("`{to}` was answered with {other:?}"),
+        }
+    }
+    assert!(
+        a.server.held_away().is_empty(),
+        "a name nobody answers to was held: {:?}",
+        a.server.held_away()
     );
 }

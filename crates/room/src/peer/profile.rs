@@ -137,6 +137,11 @@ pub struct SeatProfile {
     /// stays the address. A peer's roster row is drawn by it and a send still takes the id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub nick: String,
+    /// The name the seat answers to in its own box's room - `cc@dead` for a bridge, the handle a
+    /// session's title gives it. It is what another box resolves a written name against, and the id
+    /// stays the address; empty for a build that did not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub handle: String,
 }
 
 impl SeatProfile {
@@ -154,6 +159,7 @@ impl SeatProfile {
             branch: branch.trim().to_string(),
             task: task.trim().to_string(),
             nick: String::new(),
+            handle: String::new(),
         }
     }
 
@@ -161,6 +167,13 @@ impl SeatProfile {
     /// [`SeatProfile::id`].
     pub fn with_nick(mut self, nick: &str) -> SeatProfile {
         self.nick = nick.trim().to_string();
+        self
+    }
+
+    /// The same profile with the name the seat answers to on its own box. Also not an address: it is
+    /// what a person writes, and the room turns it back into the id the way it does a local name.
+    pub fn with_handle(mut self, handle: &str) -> SeatProfile {
+        self.handle = handle.trim().to_string();
         self
     }
 

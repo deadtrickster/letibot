@@ -3160,6 +3160,16 @@ impl Chat {
         self.peers.get(host).cloned()
     }
 
+    /// Every box's last announcement, by host: what a coordinator that restarted re-reads, because
+    /// the mesh the seats came from is memory. A reader applies [`PEER_SEAT_KEEP_MS`] itself - the
+    /// bound is the age of an announcement, and it is a clock this store does not own.
+    pub fn peer_seat_rows(&self) -> Vec<(String, PeerSeats)> {
+        self.peers
+            .iter()
+            .map(|(host, known)| (host.clone(), known.clone()))
+            .collect()
+    }
+
     /// The store's half of an announcement: no write, because a replay is not a change.
     fn put_peer(&mut self, host: &str, seats: Vec<crate::peer::SeatProfile>, at: u64) {
         self.peers.insert(host.to_string(), PeerSeats { seats, at });

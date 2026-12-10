@@ -338,6 +338,10 @@ pub struct SeatRow {
     /// The label the seat is drawn by here ([`crate::SeatId`]'s neighbour, never an address): a
     /// peer draws it beside the id, and a send still takes the id.
     pub nick: String,
+    /// The name the seat answers to here, which is the word a person writes for it: a bridge's
+    /// handle (`cc@dead`), else the handle its title gives it, else the name it speaks as. A peer
+    /// resolves a written name against it and still sends to [`SeatRow::id`].
+    pub handle: String,
 }
 
 /// A principal's chat while it has no connection - see [`Inner::pending`]. `dropped` is what did
@@ -1215,6 +1219,18 @@ impl Server {
             .map(|(name, (facts, _))| (name.clone(), facts.clone()))
             .collect();
         let mut rows: BTreeMap<String, SeatRow> = BTreeMap::new();
+        // The name each session's own title gives it - what the room takes for it, and so what
+        // another box resolves it by. A bridge has no tree member and answers by the name it speaks
+        // as, which is the `else` below.
+        let handles: BTreeMap<String, String> = {
+            let rooms = self.inner.rooms.lock().expect("the rooms lock");
+            rooms
+                .values()
+                .flat_map(|r| r.members().iter())
+                .filter(|m| m.group == crate::Group::Top && !m.handle.is_empty())
+                .map(|m| (m.session.clone(), m.handle.clone()))
+                .collect()
+        };
         for c in self
             .conn_list()
             .into_iter()
@@ -1246,6 +1262,10 @@ impl Server {
                     } else {
                         c.nick.clone()
                     },
+                    handle: handles
+                        .get(&c.who.session)
+                        .cloned()
+                        .unwrap_or_else(|| c.who.session.clone()),
                 },
             );
         }
@@ -2211,10 +2231,14 @@ impl Server {
     ///
     /// Precedence is `resolve_handle`'s: a word that IS a handle is that member's, and only when no
     /// handle answers does a title count.
+    ///
+    /// THIS BOX's seats only: another box's are what that box announced, and they are
+    /// [`Server::remote_behind_label`]'s. The two are added together in [`Server::resolve_name`],
+    /// which is where a name both boxes answer to becomes one refusal naming both ids.
     fn seats_behind_label(&self, project: &str, written: &str) -> Vec<(String, String)> {
         let word = written.trim().trim_start_matches('@').trim();
         // `<box>/<name>` is a name written with the box a person expects it on: the half after the
-        // slash is the name. Another box's seats are minted there and answer nobody here.
+        // slash is the name. A box that is not this one is the link's half, above.
         let word = match word.split_once('/') {
             Some((box_half, rest)) if box_half == self.seat_host() => rest.trim(),
             Some(_) => return Vec::new(),
@@ -2356,7 +2380,166 @@ impl Server {
     /// word that is a seat's NAME - a handle, a title, a bridge's nick, or any of those behind
     /// `<box>/` - is that seat when exactly one answers to it, and a refusal naming the candidates
     /// when several do.
+    ///
+    /// A name is looked for HERE first and then in what the linked boxes announced
+    /// ([`Server::remote_behind_label`]): one seat answering is that seat, two are two addresses and
+    /// neither is guessed - a word this box's own seats already fit several of keeps its refusal and
+    /// gains the far seat in it.
     fn resolve_name(
+        &self,
+        project: &str,
+        name: &str,
+        reach: Reach,
+        labels: Labels,
+    ) -> Result<String, Miss> {
+        let here = self.resolve_name_here(project, name, reach, labels);
+        // A mention and an invite are names the room DRAWS, not addresses it invents: `Rewrite`
+        // leaves the sentence as it was written, so a far seat's id is not written into it.
+        if labels != Labels::Refuse {
+            return here;
+        }
+        let mut theirs: Vec<String> = self
+            .remote_behind_label(name)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        if theirs.is_empty() {
+            return here;
+        }
+        match here {
+            Ok(answered) => {
+                // This box's own seat answers to the word as well, and it is one of the two.
+                theirs.push(self.principal_of(&answered));
+                theirs.sort();
+                theirs.dedup();
+                if theirs.len() == 1 {
+                    Ok(answered)
+                } else {
+                    Err(Miss::Ambiguous(theirs))
+                }
+            }
+            // Nobody here: what the links announced is the whole answer.
+            Err(Miss::Unknown) => match theirs.len() {
+                1 => Ok(theirs.remove(0)),
+                _ => Err(Miss::Ambiguous(theirs)),
+            },
+            // A word this box already fits several seats to, one of which a far box named too.
+            Err(Miss::Ambiguous(mut candidates)) => {
+                candidates.extend(theirs);
+                candidates.sort();
+                candidates.dedup();
+                Err(Miss::Ambiguous(candidates))
+            }
+            // Another project's handle, and a label the room draws, are this box's own rules about
+            // its own seats: a far seat named the same changes neither.
+            Err(miss) => Err(miss),
+        }
+    }
+
+    /// The seats a written word names among what the linked boxes announced, as `(id, project here)`.
+    ///
+    /// `<box>/<name>` names that box's seat and no local one - this box's own half is
+    /// [`Server::seats_behind_label`]'s. A bare name is looked for on every box, and the project is
+    /// the one this box holds for the far seat's repository, so a door that keeps to its own project
+    /// reads a far seat by the rule it reads a local one by.
+    fn remote_behind_label(&self, written: &str) -> Vec<(String, String)> {
+        let word = written.trim().trim_start_matches('@').trim();
+        let (only, word) = match word.split_once('/') {
+            Some((box_half, rest)) => {
+                let box_half = box_half.trim();
+                if box_half == self.seat_host() {
+                    return Vec::new();
+                }
+                (Some(box_half), rest.trim())
+            }
+            None => (None, word),
+        };
+        // The words a local name is not: an address, a session id, a bridge's short name.
+        if word.is_empty()
+            || word.contains('/')
+            || crate::SeatId::parse(word).is_some()
+            || word.starts_with(crate::id::SESSION)
+            || chat::BRIDGE_ALIASES.contains(&word)
+        {
+            return Vec::new();
+        }
+        // A label is written the way a person reads it, so `Rano Session` and `rano-session` are one
+        // name: the exact spelling decides first, the folded one after it.
+        let want = word.to_lowercase();
+        let key = name_key(word);
+        let peer = self.peer();
+        let mut exact: Vec<(String, String)> = Vec::new();
+        let mut folded: Vec<(String, String)> = Vec::new();
+        for seat in self.announced_seats() {
+            if only.is_some_and(|b| b != seat.host()) {
+                continue;
+            }
+            let at = peer
+                .as_ref()
+                .and_then(|p| p.project_of(seat.identity()))
+                .map(|p| p.key)
+                .unwrap_or_default();
+            let handle = seat.handle.trim();
+            let nick = seat.nick.trim();
+            if handle == want || nick == want {
+                exact.push((seat.id.clone(), at));
+            } else if !key.is_empty()
+                && ((!handle.is_empty() && name_key(handle) == key)
+                    || (!nick.is_empty() && name_key(nick) == key))
+            {
+                folded.push((seat.id.clone(), at));
+            }
+        }
+        let mut rows = if exact.is_empty() { folded } else { exact };
+        rows.sort();
+        rows.dedup_by(|later, kept| later.0 == kept.0);
+        rows
+    }
+
+    /// Every seat another box announced it holds, by id: what a name on a link resolves against.
+    ///
+    /// The mesh is memory and a restart empties it, so the list is also read from the chat store -
+    /// only for a box this one has no LIVE link to, whose last announcement is then all there is,
+    /// and only while the store's own bound says the seat is still an addressee.
+    fn announced_seats(&self) -> Vec<SeatProfile> {
+        let Some(peer) = self.peer() else {
+            return Vec::new();
+        };
+        let host = self.seat_host();
+        let mut rows: BTreeMap<String, SeatProfile> = BTreeMap::new();
+        for (seat, _) in peer.seats_with_state() {
+            // A seat claiming this box's name is this box's own business, not a link's.
+            if seat.host() == host {
+                continue;
+            }
+            rows.insert(seat.id.clone(), seat);
+        }
+        let stored = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .peer_seat_rows();
+        let now = now_ms();
+        for (from, announced) in stored {
+            // A box with a live link has answered about its seats in this generation, and an
+            // announcement past the bound is a box that never came back.
+            if peer.alive(&from) || announced.at < now.saturating_sub(chat::PEER_SEAT_KEEP_MS) {
+                continue;
+            }
+            for seat in announced.seats {
+                if seat.host() == host {
+                    continue;
+                }
+                rows.entry(seat.id.clone()).or_insert(seat);
+            }
+        }
+        rows.into_values().collect()
+    }
+
+    /// What a name means among THIS box's seats: the half of [`Server::resolve_name`] that reads no
+    /// link, and the rule a far seat's name is added to.
+    fn resolve_name_here(
         &self,
         project: &str,
         name: &str,

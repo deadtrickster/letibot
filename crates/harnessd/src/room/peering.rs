@@ -215,7 +215,9 @@ pub fn publish(server: &Server, peer: &Peer) {
                 .find(|p| p.key == row.project)
                 .map(|p| p.identity.clone())
                 .unwrap_or_default();
-            SeatProfile::new(row.id, &identity, &row.branch, &row.task).with_nick(&row.nick)
+            SeatProfile::new(row.id, &identity, &row.branch, &row.task)
+                .with_nick(&row.nick)
+                .with_handle(&row.handle)
         })
         .collect();
     peer.publish_projects(projects);
