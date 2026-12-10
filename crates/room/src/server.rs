@@ -3472,7 +3472,10 @@ impl Server {
     }
 
     /// Take `nick` for the caller's seat, or say who holds it. The seat keeps its id either way: a
-    /// nick is a label, and the one thing a rename must not do is make the seat somebody else.
+    /// nick is a label, and the one thing a rename must not do is make the seat somebody else. A word
+    /// written as the room draws a Claude seat (`cc@<folder>`, `cc-<folder>`) names that folder rather
+    /// than a label: it takes the label that folder's seat can have, and says which word it read.
+    /// Every refusal that is not about the seat names ONE free label the caller can take instead.
     fn take_nick(
         &self,
         project: &str,
@@ -3491,18 +3494,42 @@ impl Server {
                 yours: mine,
             });
         }
-        let nick = nick.trim().trim_start_matches('@').to_lowercase();
-        if !chat::valid_nick(&nick) {
-            return refuse(crate::Refused::BadNick { nick });
-        }
-        if let Some(held_by) = self.nick_holder(&nick, &mine) {
-            let next = chat::next_nick(&nick, |c| self.nick_holder(c, &mine).is_some());
-            return refuse(crate::Refused::NickTaken {
-                nick,
-                held_by,
-                next,
+        let wrote = nick.trim().trim_start_matches('@').to_lowercase();
+        // The folder this connection is a Claude seat of, when it is one: the name it speaks as is
+        // the room's own handle, `cc@<folder>` or `cc@<folder>:<name>`.
+        let folder = chat::bridge_parts(name).map(|(folder, _)| folder.to_string());
+        let held = |c: &str| self.nick_holder(c, &mine).is_some();
+        let offer = |wrote: &str| chat::suggest_nick(wrote, folder.as_deref(), held);
+        // A Claude seat written the way the room shows it - `cc@arangodb`, `cc-arangodb` - names a
+        // folder and not a label: it is taken as that folder's seat, and answered with the label
+        // that seat can have. The word it wrote rides back, so the answer can say what it read.
+        let (nick, written) = if chat::nick_folder(&wrote).is_some() {
+            match offer(&wrote) {
+                Some(taken) => (taken, Some(wrote)),
+                None => {
+                    return refuse(crate::Refused::BadNick {
+                        nick: wrote,
+                        next: None,
+                    });
+                }
+            }
+        } else if !chat::valid_nick(&wrote) {
+            return refuse(crate::Refused::BadNick {
+                next: offer(&wrote),
+                nick: wrote,
             });
-        }
+        } else {
+            match self.nick_holder(&wrote, &mine) {
+                Some(held_by) => {
+                    return refuse(crate::Refused::NickTaken {
+                        next: offer(&wrote),
+                        nick: wrote,
+                        held_by,
+                    });
+                }
+                None => (wrote, None),
+            }
+        };
         let previous = self
             .inner
             .nicks
@@ -3516,6 +3543,7 @@ impl Server {
                 id: mine,
                 nick,
                 previous,
+                asked: written,
             };
         }
         self.inner
@@ -3526,10 +3554,13 @@ impl Server {
         // Said once in each room the seat is in, because a reader who saw the old label has no
         // other way to learn it moved: the log is what history is read from.
         for room in self.rooms_of(seat, project) {
-            let text = if previous.is_empty() {
-                format!("{name} is now {nick}")
-            } else {
-                format!("{name} is now {nick}, and was {previous}")
+            let text = match (previous.is_empty(), &written) {
+                (true, None) => format!("{name} is now {nick}"),
+                (false, None) => format!("{name} is now {nick}, and was {previous}"),
+                (true, Some(w)) => format!("{name} is now {nick}, the label `{w}` names"),
+                (false, Some(w)) => {
+                    format!("{name} is now {nick}, and was {previous}; the label `{w}` names")
+                }
             };
             let _ = self.append_and_push(
                 &format!("nick:{mine}:{nick}:{now}"),
@@ -3548,6 +3579,7 @@ impl Server {
             id: mine,
             nick,
             previous,
+            asked: written,
         }
     }
 

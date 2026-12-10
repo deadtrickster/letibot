@@ -337,13 +337,18 @@ pub enum Refused {
         id: String,
     },
     /// A nick that is not a label: 1-24 of `[a-z0-9-]`, no edge `-`, not `operator`, a bridge
-    /// alias, or a prefix that reads as a session's or a bridge's id.
+    /// alias, or a prefix that reads as a session's or a bridge's id. `next` is one free label the
+    /// seat can take instead - `arangodb-claude` for a folder's own Claude seat, else a numbered
+    /// one - so a refusal never leaves a seat guessing at the rule.
     BadNick {
         nick: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next: Option<String>,
     },
     /// A nick a live seat already answers to. `held_by` is who holds it, drawn as that seat names
-    /// itself, and `next` is the next counter nobody has (`db-fuzz-fable-2`) - `None` when every
-    /// number [`crate::chat::NICK_TRIES`] offers is taken too.
+    /// itself, and `next` is one free label the seat can take: a Claude seat asking for its own
+    /// folder's name is offered `<folder>-claude` first, then the next counter nobody has
+    /// (`db-fuzz-fable-2`) - `None` when nothing is free.
     NickTaken {
         nick: String,
         held_by: String,
@@ -686,13 +691,19 @@ impl fmt::Display for Refused {
                  and the local half `[a-z0-9-]` (`lab2x1/s-1792687430252160872`, \
                  `lab2x1/cc-<Claude Code session id>`). It is minted when the seat is, never here"
             ),
-            Refused::BadNick { nick } => write!(
-                f,
-                "`{nick}` is not a nick: 1-{} of a-z, 0-9 and `-`, no leading or trailing `-`, and \
-                 not `operator`, `cc`, `claude-code`, `s-…` or `cc-…` - those would read as a name \
-                 the room already means",
-                crate::chat::NICK_MAX
-            ),
+            Refused::BadNick { nick, next } => {
+                write!(
+                    f,
+                    "`{nick}` is not a nick: 1-{} of a-z, 0-9 and `-`, no leading or trailing `-`, \
+                     and not `operator`, `cc`, `claude-code`, `s-…` or `cc-…` - those would read \
+                     as a name the room already means",
+                    crate::chat::NICK_MAX
+                )?;
+                match next {
+                    Some(next) => write!(f, ". `{next}` is free"),
+                    None => Ok(()),
+                }
+            }
             Refused::NickTaken {
                 nick,
                 held_by,
@@ -705,8 +716,7 @@ impl fmt::Display for Refused {
                 ),
                 None => write!(
                     f,
-                    "`{nick}` is `{held_by}`'s, and every number up to {} is taken too",
-                    crate::chat::NICK_TRIES
+                    "`{nick}` is `{held_by}`'s, and nothing the room can build from it is free"
                 ),
             },
             Refused::NotYourSeat { id, yours } => write!(

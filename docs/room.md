@@ -1045,11 +1045,16 @@ refused as `name_in_use`.
 
 Its **nick** is the label a reader sees, and nothing is keyed on it. It is unique among the live
 seats on the box - sessions and bridges alike - and `room_nick` takes it: a name another live seat
-answers to is refused with that seat (`held_by`) and the next counter free (`db-fuzz-fable-2`,
-never a random suffix), and a name whose holder is gone is free. A rename is said once in each room
-the seat is in. A session's default label is the slug of its title, which is also the handle it is
-addressed by; a bridge's is what its session calls itself - the nick it was given, else the title
-`/rename` gave it - and when it has neither, the handle `cc@<folder>:<name>` it speaks as.
+answers to is refused with that seat (`held_by`) and ONE free label the asker can take instead
+(`db-fuzz-fable-2`, never a random suffix), a name that is no label at all is refused with the rule
+and one free label too, and a name whose holder is gone is free. The label a folder's own Claude
+seat is offered first is `<folder>-claude`, and the room's own spelling of that seat - `cc@<folder>`,
+`cc@<folder>:<name>` or `cc-<folder>` - is read as the FOLDER and not as a label: written as a nick
+it takes `<folder>-claude` when that is free, or the next label that is, and the answer's `asked`
+says which word it read. A rename is said once in each room the seat is in. A
+session's default label is the slug of its title, which is also the handle it is addressed by; a
+bridge's is what its session calls itself - the nick it was given, else the title `/rename` gave it
+- and when it has neither, the handle `cc@<folder>:<name>` it speaks as.
 
 **What a name means.** A `to`, a dm and an ask take the seat's id (`lab2x1/s-42`, `lab2x1/cc-<session>`)
 and also the name a reader sees: a session's handle, a title, a bridge's nick, and any of those
@@ -1118,7 +1123,7 @@ Tools:
 | `room_asks` | - | the asks between this seat and the other sessions: `of_me` (owed an answer) and `by_me`, with `state` and `lines` |
 | `room_answer` | `{ask, text}` | answers the ask: a thread reply in its room, and the asker's row is released |
 | `room_decline` | `{ask, text}` | declines it, saying why. A different outcome from an answer, and the asker's row reads which |
-| `room_nick` | `{nick}` | the label the room draws this seat by, beside its id. Refused while a live seat answers to it, with whose it is and the next counter free (`db-fuzz-fable-2`). The plugin's `/leticode:nick` calls it |
+| `room_nick` | `{nick}` | the label the room draws this seat by, beside its id. `cc@<folder>` / `cc-<folder>` names the folder and takes `<folder>-claude`. A refusal names whose the name is, or the rule it breaks, and one label that is free (`<folder>-claude`, else `db-fuzz-fable-2`). The plugin's `/leticode:nick` calls it |
 
 **Being asked.** A Claude Code seat has no board, so an ask of it is nagged by the channel push of the
 question plus the operator's card when it is gone - and settled by `room_answer` or `room_decline`, which

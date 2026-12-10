@@ -1586,23 +1586,33 @@ impl RoomLink {
     /// asks again with what was given.
     pub fn nick(&self, nick: &str) -> Result<Value, String> {
         let nick = nick.trim().to_lowercase();
-        valid_nick(&nick)?;
+        // Nothing is judged here: the room is the one place that sees every live seat, and it is what
+        // says a word is no label - with one that is free in the same breath. A bridge refusing a set
+        // of its own would be a second rule about a table it cannot read, and the room's own spelling
+        // of a Claude seat (`cc@arangodb`) is one only the room can read as a folder.
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let first = handle();
         let reply = self.request(&json!({ "type": "nick", "nick": nick }))?;
         if reply["type"] != "nicked" {
             return Err(format!("the room did not take the nick: {reply}"));
         }
-        write_nick(&data_dir(), &cwd, &nick)?;
+        // What the room holds, which is what was asked for unless it read the word as a folder: the
+        // label that survives a restart is the one the room gave, not the one that was written.
+        let taken = match reply["nick"].as_str() {
+            Some(t) if !t.is_empty() && t != nick.as_str() => t.to_string(),
+            _ => nick.clone(),
+        };
+        write_nick(&data_dir(), &cwd, &taken)?;
         // The session's own record too: two sessions in one folder are two seats, and a label one
         // of them chose is not the other's to be drawn by.
         if let Some(session) = session_env() {
-            let _ = write_session_nick(&data_dir(), &session, &nick);
+            let _ = write_session_nick(&data_dir(), &session, &taken);
         }
-        take_told(Some(nick.clone()));
+        take_told(Some(taken.clone()));
         Ok(json!({
             "type": "nick",
-            "nick": nick,
+            "nick": taken,
+            "asked": nick,
             "previous": reply["previous"],
             "seat": self.seat(),
             "handle": first,

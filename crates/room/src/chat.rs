@@ -87,7 +87,9 @@ pub fn valid_nick(nick: &str) -> bool {
 
 /// The nick to offer when `nick` is held: `db-fuzz-fable-2`, then `-3`, and when the wanted name is
 /// already numbered, the next number (`db-fuzz-fable-2` asks for `-3`, never `-2-2`). `held` answers
-/// whether a candidate is somebody's. `None` when [`NICK_TRIES`] numbers are all held.
+/// whether a candidate is somebody's. Every candidate is a label the room would take ([`valid_nick`])
+/// or it is skipped: the counter on a name whose prefix means something (`cc`, `s-…`) is no label.
+/// `None` when [`NICK_TRIES`] numbers are all held.
 pub fn next_nick(nick: &str, held: impl Fn(&str) -> bool) -> Option<String> {
     let (base, from) = split_number(nick);
     for n in from.saturating_add(1)..=from.saturating_add(NICK_TRIES) {
@@ -99,11 +101,113 @@ pub fn next_nick(nick: &str, held: impl Fn(&str) -> bool) -> Option<String> {
         // A base cut to fit loses its tail, never the number that says which of them it is.
         let head: String = base.chars().take(room).collect();
         let candidate = format!("{}{tail}", head.trim_end_matches('-'));
-        if !held(&candidate) {
+        if valid_nick(&candidate) && !held(&candidate) {
             return Some(candidate);
         }
     }
     None
+}
+
+/// The folder a written word names when it is spelled the way this box shows a Claude seat:
+/// `cc@<folder>`, `cc@<folder>:<name>` (the folder half of the handle) or `cc-<folder>`. `None` for
+/// an ordinary label - and for `cc-<hex>`, which is a seat's own local half rather than a folder.
+pub fn nick_folder(word: &str) -> Option<&str> {
+    if let Some(rest) = word.strip_prefix("cc@") {
+        let (folder, _) = rest.split_once(':').unwrap_or((rest, rest));
+        return (!folder.is_empty()).then_some(folder);
+    }
+    let rest = word.strip_prefix("cc-").filter(|r| !r.is_empty())?;
+    let shaped = rest.chars().any(|c| c.is_ascii_alphabetic())
+        && !(rest.len() >= 8 && rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
+    shaped.then_some(rest)
+}
+
+/// A word made into the stem of a label: lowercase `[a-z0-9-]`, runs of `-` folded into one, no edge
+/// `-`, at most [`NICK_MAX`]. Empty when nothing of it survives.
+pub fn nick_stem(word: &str) -> String {
+    let mut out = String::with_capacity(word.len().min(NICK_MAX));
+    for c in word.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            if out.len() < NICK_MAX {
+                out.push(c);
+            }
+        } else {
+            push_dash(&mut out);
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+/// A `-` unless one is already there, or there is no room left: the word's own punctuation and a
+/// run of it fold into one.
+fn push_dash(out: &mut String) {
+    if !out.is_empty() && !out.ends_with('-') && out.len() < NICK_MAX {
+        out.push('-');
+    }
+}
+
+/// The label a folder's own Claude seat goes by: `<folder>-claude`, cut to fit, `None` when that is
+/// no label at all (a folder whose own prefix means something: `s`, `cc`).
+pub fn claude_label(folder: &str) -> Option<String> {
+    let tail = "-claude";
+    let room = NICK_MAX.checked_sub(tail.len())?;
+    let head = nick_stem(folder);
+    let head: String = head.chars().take(room).collect();
+    let head = head.trim_end_matches('-');
+    if head.is_empty() {
+        return None;
+    }
+    let candidate = format!("{head}{tail}");
+    valid_nick(&candidate).then_some(candidate)
+}
+
+/// The one free, valid label to offer a seat whose `wrote` cannot be taken - whichever way it could
+/// not be: held already, or not a label at all. `folder` is the seat's own, when it is a Claude seat
+/// (`cc@<folder>`), and it is what a label for THIS seat is built on.
+///
+/// The ladder, in order: the folder's own Claude label (`arangodb-claude`) when the word written IS
+/// that folder's name, plainly or in the room's spelling - because a folder's Claude seat is what
+/// that name is for; the clean form of a word that is no label (`Arangodb_Bad` -> `arangodb-bad`);
+/// the numbered variants of what was written (`arangodb-2`, `-3`, ...); and, when nothing of the word
+/// can be a label, the numbered variants of the seat's own folder. Every candidate is checked with
+/// [`valid_nick`] and against `held` before it is offered, so a suggestion is always one the seat can
+/// take. `None` when there is nothing left to offer.
+pub fn suggest_nick(
+    wrote: &str,
+    folder: Option<&str>,
+    held: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let seat = folder.map(nick_stem).filter(|f| !f.is_empty());
+    let (stem, own) = asked_of(wrote, seat.as_deref());
+    let own = own.as_deref().and_then(claude_label);
+    if let Some(own) = own.filter(|own| !held(own)) {
+        return Some(own);
+    }
+    // A word that is not a label at all is offered its clean form, when that is one nobody has.
+    let cleaned = nick_stem(wrote);
+    if cleaned != wrote && valid_nick(&cleaned) && !held(&cleaned) {
+        return Some(cleaned);
+    }
+    if let Some(free) = next_nick(&stem, &held) {
+        return Some(free);
+    }
+    let own_folder = seat.filter(|seat| *seat != stem);
+    own_folder.and_then(|seat| next_nick(&seat, &held))
+}
+
+/// What a written word was asking to be: the stem a label is numbered from, and the folder whose own
+/// name it is - written plainly by that folder's Claude seat, or spelled the room's way.
+fn asked_of(wrote: &str, seat: Option<&str>) -> (String, Option<String>) {
+    if let Some(folder) = nick_folder(wrote).map(nick_stem).filter(|f| !f.is_empty()) {
+        return (folder.clone(), Some(folder));
+    }
+    let stem = nick_stem(wrote);
+    let (base, from) = split_number(&stem);
+    match seat {
+        Some(seat) if from == 1 && base == seat => (stem, Some(seat.to_string())),
+        _ => (stem, None),
+    }
 }
 
 /// A nick without a trailing `-<n>`, and that `n` - `1` when there is none, so the first number
@@ -3312,6 +3416,73 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The spelling a Claude seat is shown by names a folder, and a seat's own local half is not that
+    /// spelling: `cc-<hex>` is an id, so it maps to nothing.
+    #[test]
+    fn a_seats_spelling_names_its_folder_and_an_id_does_not() {
+        assert_eq!(nick_folder("cc@arangodb"), Some("arangodb"));
+        assert_eq!(nick_folder("cc@etcd:etcd-a36"), Some("etcd"));
+        assert_eq!(nick_folder("cc-arangodb"), Some("arangodb"));
+        assert_eq!(
+            nick_folder("cc-2e4a9c1b"),
+            None,
+            "a bridge's own local half"
+        );
+        assert_eq!(nick_folder("cc-1111"), None, "a number is not a folder");
+        assert_eq!(nick_folder("cc@"), None);
+        assert_eq!(nick_folder("cc"), None);
+        assert_eq!(nick_folder("arangodb"), None);
+    }
+
+    /// A word becomes a stem a label can be built on, and a folder that is too long is cut with room
+    /// left for the suffix it is being given.
+    #[test]
+    fn a_stem_is_a_label_and_a_claude_label_fits_the_rule() {
+        assert_eq!(nick_stem("Arangodb_Bad"), "arangodb-bad");
+        assert_eq!(nick_stem("--lead--"), "lead");
+        assert_eq!(nick_stem("a--b"), "a-b");
+        assert_eq!(nick_stem("!!!"), "");
+        assert_eq!(nick_stem(&"x".repeat(NICK_MAX + 4)).len(), NICK_MAX);
+        assert_eq!(claude_label("arangodb").as_deref(), Some("arangodb-claude"));
+        assert_eq!(claude_label("s"), None, "`s-` is a session id's prefix");
+        assert_eq!(claude_label("cc"), None, "`cc-` is a bridge seat's");
+        let long = claude_label(&"y".repeat(NICK_MAX)).expect("a cut one");
+        assert_eq!(long.len(), NICK_MAX);
+        assert!(valid_nick(&long), "{long}");
+    }
+
+    /// A suggestion is a label nobody holds, whichever way the word failed to be one, and a taken
+    /// name whose prefix is no label at all (`cc`) is not offered a counter that is none either.
+    #[test]
+    fn a_suggestion_is_always_a_label_nobody_holds() {
+        let free = |_: &str| false;
+        assert_eq!(
+            suggest_nick("arangodb", Some("arangodb"), free).as_deref(),
+            Some("arangodb-claude")
+        );
+        assert_eq!(
+            suggest_nick("cc@arangodb", None, free).as_deref(),
+            Some("arangodb-claude")
+        );
+        assert_eq!(
+            suggest_nick("Arangodb_Bad", None, free).as_deref(),
+            Some("arangodb-bad")
+        );
+        assert_eq!(
+            suggest_nick("db-fuzz-fable", Some("app"), free).as_deref(),
+            Some("db-fuzz-fable-2")
+        );
+        // Everything an offered label could be, held: the next one is offered, not the same one.
+        let held = |c: &str| c == "arangodb-claude" || c == "arangodb-2";
+        assert_eq!(
+            suggest_nick("arangodb", Some("arangodb"), held).as_deref(),
+            Some("arangodb-3")
+        );
+        // A counter on a name whose prefix means something is no label, so it is skipped.
+        assert_eq!(next_nick("cc", |_| false), None);
+        assert_eq!(next_nick("s-1", |_| false), None);
+    }
 
     fn say(c: &mut Chat, id: &str, room: &str, who: &str, kind: Seat, text: &str) -> Message {
         c.append(

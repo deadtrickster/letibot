@@ -650,12 +650,15 @@ pub enum Response {
     },
     /// The label the room now holds for the seat, and what it was before (`previous` is empty for a
     /// first nick). The seat's name is unchanged: a nick is display, and everything keyed on the
-    /// seat keys on its id.
+    /// seat keys on its id. `asked` is what the caller wrote when the room took another label for
+    /// it - a Claude seat's own spelling (`cc@arangodb`) names a folder, not a label.
     Nicked {
         id: String,
         nick: String,
         #[serde(default)]
         previous: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asked: Option<String>,
     },
     Finished {
         id: String,

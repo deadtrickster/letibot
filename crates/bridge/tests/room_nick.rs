@@ -92,9 +92,20 @@ fn a_nick_is_the_label_the_room_draws_and_the_seat_keeps_its_id() {
         link.request(&json!({"type": "rooms"})).is_ok(),
         "and still connected"
     );
-    // A label that is not one is refused before it reaches the room.
+    // A word that is not a label is the room's to refuse - and it refuses with one that is free, so
+    // a seat is never left guessing at the rule.
     let bad = rooms::call(&link, "room_nick", &json!({ "nick": "Bad Nick" })).unwrap_err();
     assert!(bad.contains("not a nick"), "{bad}");
+    assert!(
+        bad.contains("is free"),
+        "a refusal names one label that is free: {bad}"
+    );
+    // The room's own spelling of this seat - `cc@stroppy-io` - names the folder, not a label: it is
+    // read as the folder's Claude seat and answered with the label that seat can take.
+    let mapped = rooms::call(&link, "room_nick", &json!({ "nick": "cc@stroppy-io" })).unwrap();
+    assert_eq!(mapped["nick"], "stroppy-io-claude", "{mapped}");
+    assert_eq!(mapped["asked"], "cc@stroppy-io", "{mapped}");
+    assert_eq!(rooms::handle(), "cc@stroppy-io", "the handle is kept");
     drop(holder);
 
     let done = rooms::call(&link, "room_nick", &json!({ "nick": "conformity" })).unwrap();

@@ -133,10 +133,16 @@ fn a_seat_keeps_its_id_and_takes_its_label() {
         roster(&server, HOST_ROOM)
     );
     match bridge.nick("db-fuzz-fable") {
-        Response::Nicked { id, nick, previous } => {
+        Response::Nicked {
+            id,
+            nick,
+            previous,
+            asked,
+        } => {
             assert_eq!(id, "lab2x1/cc-2e4a9c1b", "the seat is the id, unchanged");
             assert_eq!(nick, "db-fuzz-fable");
             assert_eq!(previous, "", "a first nick has nothing before it");
+            assert_eq!(asked, None, "a label written as a label is taken as one");
         }
         other => panic!("a free nick is granted: {other:?}"),
     }
@@ -307,6 +313,164 @@ fn a_taken_nick_names_its_holder_and_the_next_counter() {
     // A name that is already numbered asks for the next number, never `-2-2`.
     match second.nick("db-fuzz-fable-2") {
         Response::Nicked { nick, .. } => assert_eq!(nick, "db-fuzz-fable-2", "its own, unchanged"),
+        other => panic!("{other:?}"),
+    }
+    server.stop();
+}
+
+/// A Claude seat's own folder, taken: the label it is offered is `<folder>-claude` before any
+/// counter, and it is a label the room takes. A session asking for the same name is offered the
+/// counter, because a session has no folder of its own.
+#[test]
+fn a_taken_folder_offers_its_claude_seat_the_folder_claude_label() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let holder = seated(&server, "s-a", "", "", Seat::Session, "");
+    assert!(matches!(holder.nick("arangodb"), Response::Nicked { .. }));
+    let claude = seated(
+        &server,
+        "cc@arangodb",
+        "lab2x1/cc-1111",
+        "",
+        Seat::External,
+        "",
+    );
+    match claude.nick("arangodb") {
+        Response::Refused {
+            why:
+                Refused::NickTaken {
+                    nick,
+                    held_by,
+                    next,
+                },
+            ..
+        } => {
+            assert_eq!(nick, "arangodb");
+            assert_eq!(held_by, "s-a");
+            assert_eq!(
+                next.as_deref(),
+                Some("arangodb-claude"),
+                "the folder's own Claude label comes before a counter"
+            );
+        }
+        other => panic!("a taken folder is refused as taken: {other:?}"),
+    }
+    // The label it was offered is one nobody holds: taking it is what the refusal asked for.
+    match claude.nick("arangodb-claude") {
+        Response::Nicked { nick, .. } => assert_eq!(nick, "arangodb-claude"),
+        other => panic!("the offered label is free: {other:?}"),
+    }
+    // A session is offered the counter for the same taken name: it has no Claude label to prefer.
+    let other = seated(&server, "s-b", "", "", Seat::Session, "");
+    match other.nick("arangodb") {
+        Response::Refused {
+            why: Refused::NickTaken { next, .. },
+            ..
+        } => assert_eq!(next.as_deref(), Some("arangodb-2")),
+        other => panic!("{other:?}"),
+    }
+    server.stop();
+}
+
+/// The way a Claude seat is shown in the room - `cc@arangodb`, `cc-arangodb` - is not a label but
+/// the folder it is that folder's seat of. Written as a nick it is taken as that folder, answered
+/// with a label, and the answer says which word it read.
+#[test]
+fn a_claude_seats_own_spelling_names_its_folder_not_a_label() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let claude = seated(
+        &server,
+        "cc@arangodb",
+        "lab2x1/cc-1111",
+        "",
+        Seat::External,
+        "",
+    );
+    match claude.nick("cc@arangodb") {
+        Response::Nicked {
+            id,
+            nick,
+            previous,
+            asked,
+        } => {
+            assert_eq!(id, "lab2x1/cc-1111", "the seat is the id, unchanged");
+            assert_eq!(nick, "arangodb-claude");
+            assert_eq!(previous, "", "a first label has nothing before it");
+            assert_eq!(
+                asked.as_deref(),
+                Some("cc@arangodb"),
+                "the answer says which word it read"
+            );
+        }
+        other => panic!("a seat's own spelling names its folder: {other:?}"),
+    }
+    // `cc-<folder>` is the same spelling with a seat's local half in front of it, and the label it
+    // names is the one that is free - `arangodb-claude` is a live seat's now.
+    let other = seated(
+        &server,
+        "cc@other",
+        "lab2x1/cc-2222",
+        "",
+        Seat::External,
+        "",
+    );
+    match other.nick("cc-arangodb") {
+        Response::Nicked { nick, asked, .. } => {
+            assert_eq!(nick, "arangodb-2");
+            assert_eq!(asked.as_deref(), Some("cc-arangodb"));
+        }
+        other => panic!("{other:?}"),
+    }
+    server.stop();
+}
+
+/// A word that is not a label at all is refused with one that is - free and valid - so a seat is
+/// never left guessing at the rule, and a reserved word is answered the same way.
+#[test]
+fn a_word_that_is_not_a_label_is_refused_with_one_that_is_free() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let claude = seated(
+        &server,
+        "cc@arangodb",
+        "lab2x1/cc-1111",
+        "",
+        Seat::External,
+        "",
+    );
+    match claude.nick("Arangodb_Bad") {
+        Response::Refused { why, .. } => {
+            let said = why.to_string();
+            match why {
+                Refused::BadNick { nick, next } => {
+                    assert_eq!(nick, "arangodb_bad", "the word it was given, lowercased");
+                    assert_eq!(
+                        next.as_deref(),
+                        Some("arangodb-bad"),
+                        "the clean form of the word, which nobody holds"
+                    );
+                }
+                other => panic!("a word that is no label is refused as one: {other:?}"),
+            }
+            assert!(said.contains("not a nick"), "{said}");
+            assert!(
+                said.contains("arangodb-bad") && said.contains("is free"),
+                "the refusal offers the clean form: {said}"
+            );
+        }
+        other => panic!("a word that is no label is refused as one: {other:?}"),
+    }
+    // A reserved word is no different: a seat that says `cc` is told what it can be called.
+    match claude.nick("cc") {
+        Response::Refused { why, .. } => {
+            let said = why.to_string();
+            assert!(
+                matches!(&why, Refused::BadNick { next: Some(next), .. } if next == "arangodb-2"),
+                "a reserved word is answered with the seat's own folder: {why:?}"
+            );
+            assert!(said.contains("arangodb-2"), "what it can be called: {said}");
+        }
         other => panic!("{other:?}"),
     }
     server.stop();

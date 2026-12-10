@@ -1748,11 +1748,20 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
         }
         Response::Watches { rows, note } => watch_sentence(rows, note),
         Response::Acked { cursor } => format!("read up to #{cursor}"),
-        Response::Nicked { id, nick, previous } => {
+        Response::Nicked {
+            id,
+            nick,
+            previous,
+            asked,
+        } => {
+            let written = match asked {
+                Some(wrote) => format!(", written `{wrote}`"),
+                None => String::new(),
+            };
             if previous.is_empty() {
-                format!("`{nick}` is this seat's label now ({id})")
+                format!("`{nick}` is this seat's label now ({id}{written})")
             } else {
-                format!("`{nick}` is this seat's label now ({id}, was `{previous}`)")
+                format!("`{nick}` is this seat's label now ({id}, was `{previous}`{written})")
             }
         }
         Response::Signals { card } => {
