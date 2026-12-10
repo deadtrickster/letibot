@@ -248,6 +248,57 @@ fn a_headingless_note_is_indexed_by_its_paragraphs() {
     let _ = std::fs::remove_dir_all(&ws);
 }
 
+/// A note this seat's own `read` cannot open is never handed out as "`read` this path": mac1
+/// #4491, a reviewer child (role reviewer) was given an index entry for a note in the letibot
+/// store, ran `read` on the path and was refused with "inside the letibot store ... on the
+/// never-grant list". The sentence names the door that is open instead, and the index itself - the
+/// headings, the ranges, the leads - is unchanged, because it is what the prompt has of the note.
+#[test]
+fn an_index_names_the_door_a_seat_can_actually_open() {
+    let ws = dir("door");
+    let file = format!(
+        "# Title\n\nThe lead sentence.\n\n{body}\n",
+        body = over_budget()
+    );
+    // The project's notes live in the notes checkout, outside any session's filesystem view.
+    write(&notes(&ws).join("stored.md"), &file);
+    let s = section(&ws, &dir("none"), &no_box(), &vocab()).expect("a section");
+    let entry = s
+        .lines()
+        .find(|l| l.starts_with(&format!("### {}/stored.md", notes(&ws).display())))
+        .unwrap_or_else(|| panic!("the note has its entry: {s}"));
+    assert!(
+        !entry.contains("`read` this path"),
+        "the seat's `read` cannot open it, so the entry cannot say so: {entry}"
+    );
+    assert!(
+        entry.contains("notes` action=\"read\""),
+        "and it names the door that does open it: {entry}"
+    );
+    assert!(
+        entry.contains("indexed:"),
+        "the index itself stands: {entry}"
+    );
+
+    // And a file inside the workspace is the session's own: `read` is the door, as it always was.
+    let ws2 = dir("door-ws");
+    write(
+        &ws2.join("AGENTS.md"),
+        &format!("# Title\n\n{body}\n", body = over_budget()),
+    );
+    let s2 = section(&ws2, &dir("none"), &no_box(), &vocab()).expect("a section");
+    let entry = s2
+        .lines()
+        .find(|l| l.starts_with(&format!("### {}/AGENTS.md", ws2.display())))
+        .unwrap_or_else(|| panic!("the file has its entry: {s2}"));
+    assert!(
+        entry.contains("`read` this path with a range for the full text"),
+        "a file the seat's own view holds keeps the plain door: {entry}"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+    let _ = std::fs::remove_dir_all(&ws2);
+}
+
 /// A period inside a filename is not a sentence end either: a rule that counted every period ends
 /// the lead at `merge_review.attempts,.`.
 #[test]

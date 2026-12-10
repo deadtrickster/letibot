@@ -3292,3 +3292,119 @@ fn task_result_on_a_guessed_name_names_the_children_there_are() {
     );
     assert!(text.contains("sub-a") && text.contains("sub-b"), "{text}");
 }
+
+/// A brief that points a child at a sibling unit's artifacts is THREE refused reads the parent never
+/// hears about: a reviewer child is confined to its unit worktree, and mac1 #4491's parent learned it
+/// only from the child's answer (R508). The spawn's answer says which paths the child cannot reach,
+/// so the parent copies them in or rephrases; nothing is widened.
+#[test]
+fn a_brief_that_names_paths_outside_the_childs_tree_is_said_in_the_answer() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::ToolCall;
+
+    let d = crate::backend::tempdir::TempDir::new();
+    let root = d.path();
+    let unit = root.join("wt").join("agent-review");
+    std::fs::create_dir_all(&unit).unwrap();
+    let sibling = root.join("artifacts").join("unit-2").join("report.md");
+
+    struct Placed(WorktreePlacement);
+    impl TaskRunner for Placed {
+        fn start(&self, _p: &str, _s: &TaskSpec) -> Result<String, String> {
+            Ok("sub-1".into())
+        }
+        fn collect(&self, _h: &str, _t: std::time::Duration) -> TaskStatus {
+            TaskStatus::Unknown
+        }
+        fn start_worktree(
+            &self,
+            _p: &str,
+            _s: &TaskSpec,
+            _w: &WorktreeSpec,
+        ) -> Result<WorktreeHandle, String> {
+            std::fs::create_dir_all(&self.0.path).map_err(|e| e.to_string())?;
+            Ok(WorktreeHandle {
+                handle: "sub-1".into(),
+                placement: self.0.clone(),
+            })
+        }
+    }
+
+    let runner: Arc<dyn TaskRunner> = Arc::new(Placed(WorktreePlacement {
+        path: unit.display().to_string(),
+        branch: "agent/review".into(),
+        base_sha: "deadbeef".into(),
+        main_tree: false,
+    }));
+    let mut reg = Registry::new();
+    reg.register(Box::new(TaskStartTool::new(runner))).unwrap();
+    let backend = crate::backend::HostBackend::new(root).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(backend));
+    let prompt = format!(
+        "Review the unit's work. The context is in `{}` and the checklist in ../shared/checklist.md.",
+        sibling.display()
+    );
+    let r = rt.invoke(
+        "t1",
+        &ToolCall {
+            id: "c1".into(),
+            name: "task_start".into(),
+            arguments: serde_json::json!({ "prompt": prompt, "slug": "review" }).to_string(),
+        },
+        &mut crate::NullToolSink,
+    );
+    assert!(
+        r.payload.contains(&sibling.display().to_string()),
+        "the path the child cannot reach is named: {}",
+        r.payload
+    );
+    assert!(
+        r.payload.contains("../shared/checklist.md"),
+        "and so is the relative one that climbs out of its tree: {}",
+        r.payload
+    );
+    assert!(
+        r.payload.contains("will not hold"),
+        "said as a fact about its view: {}",
+        r.payload
+    );
+    assert!(
+        r.payload.contains("not widened"),
+        "and never as a widening: {}",
+        r.payload
+    );
+}
+
+/// The scan itself: what counts as a path in a brief, and what does not. A URL, a program under a
+/// system root and a bare word are not things a parent can copy into the child's tree, and the
+/// paths a child's own tree holds are not worth a line of the answer.
+#[test]
+fn the_brief_scan_reads_paths_and_ignores_everything_else() {
+    let d = crate::backend::tempdir::TempDir::new();
+    let root = d.path();
+    let tree = root.join("wt").join("agent-unit");
+    std::fs::create_dir_all(&tree).unwrap();
+    let backend = crate::backend::HostBackend::new(root).unwrap();
+    let prompt = format!(
+        "Read {}, skip `{}`, and see https://example.com/a/b. Build with \
+         CARGO_TARGET_DIR={}/build {}, run /usr/bin/env.",
+        tree.join("own.md").display(),
+        root.join("elsewhere/notes.md").display(),
+        root.display(),
+        "cargo test"
+    );
+    let outside = super::outside_the_childs_view(&prompt, &backend, &tree.display().to_string());
+    assert_eq!(
+        outside,
+        vec![
+            root.join("elsewhere/notes.md").display().to_string(),
+            // An assignment's VALUE is a path the brief hands over.
+            root.join("build").display().to_string(),
+        ],
+        "{outside:?}"
+    );
+    assert!(
+        !super::outside_the_childs_view_line(&[]).contains("will not hold"),
+        "a brief whose paths are the child's own adds nothing"
+    );
+}

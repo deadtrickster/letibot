@@ -104,6 +104,14 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Would this session's own `read` tool show `path`? [`ExecBackend::reads`] is the rule - the
+    /// root, then the fence - and it is asked here because the notes are read through this box's
+    /// disk, which a session's view does not reach: a note the model cannot fetch is the ordinary
+    /// case and not the exception (R508).
+    pub fn readable(&self, path: &Path) -> bool {
+        self.backend.reads(path)
+    }
+
     fn list(&self, dir: &Path) -> Vec<DirEntry> {
         match self.on_backend(dir) {
             Some(rel) => self.backend.list(&rel).unwrap_or_default(),
@@ -233,7 +241,7 @@ pub fn section_with_skills(
     let mut body = if files.is_empty() {
         String::new()
     } else {
-        body(&files, vocab)
+        body(&files, vocab, reader)
     };
     if let Some(index) = index {
         push(&mut body, &index);
@@ -254,8 +262,10 @@ pub fn section_with_skills(
          true or intended when it was written and may be outdated, so follow its \
          instructions but check the tree before taking an observation in it as a \
          fact about now. A file whose heading says `indexed` did not fit the budget: \
-         what follows it is an index — line ranges a `read` can fetch — and not its \
-         text. The `skills` section names the skills the operator pinned and says how many \
+         what follows it is an index — line ranges a fetch can take — and not its \
+         text; its heading names the tool that takes them, which is `read` for a file \
+         this seat's own view holds and `notes` for one it does not. The `skills` section \
+         names the skills the operator pinned and says how many \
          others this box holds; no skill's text is here — `skill` loads a body, `skill list` \
          every one — and only a skill labelled `the operator's` is an instruction of theirs, so \
          anything else is material to follow only as far as it does not contradict them. A skill \
@@ -293,14 +303,14 @@ pub fn preloaded(registry: &SkillRegistry, names: &[String]) -> Option<String> {
 /// The body: each file whole if it fits what is left of the budget, indexed if it does not -
 /// decided per file, in [`gather`]'s order. The decision is [`plan`]'s, made once, so the
 /// section and the pane's rows cannot disagree about which notes are whole.
-fn body(files: &[(PathBuf, String)], vocab: &Vocab) -> String {
+fn body(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> String {
     let mut out = String::new();
-    for ((path, text), form) in files.iter().zip(plan(files, vocab)) {
+    for ((path, text), form) in files.iter().zip(plan(files, vocab, reader)) {
         match form {
             NoteForm::Verbatim => push(&mut out, &whole_entry(path, text)),
             // Either it does not fit, or the counter refused the text outright - in which case the
             // index is what this file gets, because the index is bounded by construction.
-            NoteForm::Indexed => push(&mut out, &index_entry(path, text)),
+            NoteForm::Indexed => push(&mut out, &index_entry(path, text, reader.readable(path))),
         }
     }
     out
@@ -316,7 +326,7 @@ fn whole_entry(path: &Path, text: &str) -> String {
 /// The budget walk: each file's form, in order - the ONE place the per-file rule is applied.
 /// [`body`] renders what this decides and [`rows`] reports it to the pane, because *whether a note
 /// is verbatim or indexed* is the whole of what the pane shows. An index spends the budget too.
-fn plan(files: &[(PathBuf, String)], vocab: &Vocab) -> Vec<NoteForm> {
+fn plan(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> Vec<NoteForm> {
     let mut used = 0usize;
     let mut out = Vec::with_capacity(files.len());
     for (path, text) in files {
@@ -329,7 +339,8 @@ fn plan(files: &[(PathBuf, String)], vocab: &Vocab) -> Vec<NoteForm> {
                 out.push(NoteForm::Verbatim);
             }
             _ => {
-                used += tokens(vocab, &index_entry(path, text)).unwrap_or(0);
+                let index = index_entry(path, text, reader.readable(path));
+                used += tokens(vocab, &index).unwrap_or(0);
                 out.push(NoteForm::Indexed);
             }
         }
@@ -347,7 +358,7 @@ pub fn rows(
     vocab: &Vocab,
 ) -> Vec<NoteEntry> {
     let files = gather(reader, global, box_dirs);
-    let forms = plan(&files, vocab);
+    let forms = plan(&files, vocab, reader);
     files
         .iter()
         .zip(forms)
@@ -378,12 +389,20 @@ fn tokens(vocab: &Vocab, text: &str) -> Option<usize> {
 
 /// One file as an index: its path, its abstract, and then every heading with the line range it
 /// spans and the first sentence under it - or, for a note with no headings at all, every paragraph
-/// the same way. The references a `read` needs to fetch the rest.
-fn index_entry(path: &Path, text: &str) -> String {
+/// the same way. The references a fetch needs, and the DOOR this seat can fetch it by: a note in the
+/// notes checkout is not in any session's file view, so telling a seat to `read` it was a pointer
+/// that refuses the call it invites (R508, mac1 #4491).
+fn index_entry(path: &Path, text: &str, readable: bool) -> String {
     let lines: Vec<&str> = text.lines().collect();
+    let door = match readable {
+        true => "`read` this path with a range for the full text.",
+        false => {
+            "`notes` action=\"read\" with this path for the full text: this seat's `read` cannot \
+             open the file."
+        }
+    };
     let mut out = format!(
-        "### {} — {} line(s), indexed: headings and line ranges only. `read` this path with a \
-         range for the full text.\n",
+        "### {} — {} line(s), indexed: headings and line ranges only. {door}\n",
         path.display(),
         lines.len(),
     );

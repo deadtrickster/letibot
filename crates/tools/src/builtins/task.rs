@@ -732,6 +732,145 @@ fn patched_crates(text: &str) -> Vec<String> {
     out
 }
 
+/// The paths a brief names that the child's OWN view will not hold, so the spawn's answer can say
+/// so while the parent still has the words in front of it.
+///
+/// A `task_start` child is confined to the worktree it was given, and a parent's brief that points
+/// it at a sibling unit's artifacts is three refused reads with nothing in the answer to say why
+/// (R508, mac1 #4491: "not in this session's filesystem view", three times, and the parent only
+/// learned it from the child). Nothing is widened here - the child's view is not this function's to
+/// move - and nothing is refused: an existence check on a path that is ABOUT to be refused is not
+/// worth a failed spawn. The parent either copies the file into the child's tree or rephrases.
+///
+/// A child working in the parent's own tree inherits the parent's view, so the fence answers
+/// instead: a path the parent's own `read` cannot see is one the child cannot either. The system
+/// roots every view binds (`/usr`, `/etc`, …) are never named, because no parent can copy those in.
+pub fn outside_the_childs_view(
+    prompt: &str,
+    backend: &dyn crate::backend::ExecBackend,
+    child_root: &str,
+) -> Vec<String> {
+    let tree = std::path::Path::new(child_root);
+    // A caller with no path for the child - a backend that does not name its workspace - has
+    // nothing to compare against, and a guess here would be a warning about a tree nothing saw.
+    if child_root.is_empty() {
+        return Vec::new();
+    }
+    // Its own tree or the parent's: a child in the parent's workspace is judged by the fence,
+    // because that is the view it inherits.
+    let own_tree = backend.workspace_path().as_deref() != Some(child_root);
+    let mut out: Vec<String> = Vec::new();
+    for word in path_words(prompt) {
+        let abs = absolute(&word, tree, backend.home_path().as_deref());
+        let held = match own_tree {
+            true => abs.starts_with(tree) || under_a_system_root(&abs),
+            false => backend.reads(&abs),
+        };
+        if !held && !out.iter().any(|seen| seen == &word) {
+            out.push(word);
+        }
+    }
+    out
+}
+
+/// The sentence a spawn's answer adds for [`outside_the_childs_view`]: none when the brief names
+/// nothing the child cannot reach, which is the ordinary case.
+pub fn outside_the_childs_view_line(outside: &[String]) -> String {
+    const NAMED: usize = 4;
+    if outside.is_empty() {
+        return String::new();
+    }
+    let named: Vec<String> = outside
+        .iter()
+        .take(NAMED)
+        .map(|p| format!("`{p}`"))
+        .collect();
+    let more = match outside.len() > NAMED {
+        true => format!(" and {} more", outside.len() - NAMED),
+        false => String::new(),
+    };
+    format!(
+        "\n\nThe brief names {} path(s) this child's own view will not hold: {}{more}. A `read` of \
+         one is refused as outside its view — copy it into the child's tree, or have the child \
+         work from something inside it. Its view was not widened.",
+        outside.len(),
+        named.join(", ")
+    )
+}
+
+/// The words of `text` that read as a path: one containing `/`, not a URL, not an option, and with
+/// the punctuation a sentence puts around one stripped off. `KEY=/path` contributes the path, which
+/// is how a brief spells a directory it hands over.
+fn path_words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let word = match word.split_once('=') {
+            // An assignment's VALUE is the path; `CARGO_TARGET_DIR=/build/x` named one.
+            Some((head, tail)) if !head.contains('/') && tail.contains('/') => tail,
+            _ => word,
+        };
+        let word = word.trim_matches(|c: char| {
+            matches!(
+                c,
+                '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | ':'
+            )
+        });
+        let word = word.trim_end_matches(['.', '!', '?']);
+        if word.len() < 3
+            || !word.contains('/')
+            || word.contains("://")
+            || word.contains('*')
+            || word.contains('$')
+            || word.starts_with('-')
+        {
+            continue;
+        }
+        if !out.iter().any(|seen| seen == word) {
+            out.push(word.to_string());
+        }
+    }
+    out
+}
+
+/// A brief's path as one this box can compare: `~` is the session's home, and a relative path
+/// starts in the child's tree - so `../other-unit/x` is answered where it actually lands.
+fn absolute(word: &str, tree: &std::path::Path, home: Option<&str>) -> std::path::PathBuf {
+    let joined = match word.strip_prefix("~/") {
+        Some(rest) => match home {
+            Some(home) => std::path::Path::new(home).join(rest),
+            None => std::path::PathBuf::from(word),
+        },
+        None => match std::path::Path::new(word).is_absolute() {
+            true => std::path::PathBuf::from(word),
+            false => tree.join(word),
+        },
+    };
+    // Lexical only: `..` is worked out as the words say it, because the path it climbs to may not
+    // exist yet and a canonicalise would answer about the wrong directory.
+    let mut out = std::path::PathBuf::new();
+    for part in joined.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// The roots every view binds read-only: a brief naming one is naming a program, not an artifact.
+fn under_a_system_root(path: &std::path::Path) -> bool {
+    const SYSTEM: &[&str] = &[
+        "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/dev", "/proc", "/sys",
+        "/run", "/opt", "/nix", "/System", "/Library",
+    ];
+    SYSTEM
+        .iter()
+        .any(|root| path.starts_with(root) && path != std::path::Path::new(root))
+}
+
 /// Where a spawned subagent has got to: the variant is the child's first turn's record, `child` is
 /// its present, and the difference is what lets a parent tell a child working from one parked
 /// between turns from one wedged mid-call. `None` means this runner keeps no such record.
@@ -1525,6 +1664,17 @@ impl Tool for TaskTool {
             Some(said) => format!("\n\n{said}"),
             None => String::new(),
         };
+        // A child in a tree of its own sees that tree only, so a brief that points it at a sibling's
+        // artifacts is refused reads the parent never hears about (R508).
+        let child_root = match &placed {
+            Some(p) => p.path.clone(),
+            None => ctx.backend.workspace_path().unwrap_or_default(),
+        };
+        let unseen = outside_the_childs_view_line(&outside_the_childs_view(
+            prompt,
+            ctx.backend,
+            &child_root,
+        ));
         // `Backgrounded`, not `Ok`: the outcome names a fact about the world, this is running and
         // has not answered yet, and an `Ok` here would be grounding for an answer nothing produced.
         Invocation::backgrounded(
@@ -1548,7 +1698,8 @@ impl Tool for TaskTool {
                 first_line(prompt),
                 super::DELIVERED,
             ) + &queued_line(self.runner.as_ref(), &handle)
-                + &moved,
+                + &moved
+                + &unseen,
         )
     }
 }
@@ -2177,6 +2328,11 @@ impl Tool for TaskStartTool {
         };
         // `Backgrounded`, not `Ok` - the same reason `task` gives: the outcome
         // names a fact about the world, *this is running and has not answered yet*.
+        let unseen = outside_the_childs_view_line(&outside_the_childs_view(
+            prompt,
+            ctx.backend,
+            &handle.placement.path,
+        ));
         Invocation::backgrounded(
             handle.handle.clone(),
             std::time::Duration::ZERO,
@@ -2202,7 +2358,8 @@ impl Tool for TaskStartTool {
                 handle.placement.branch,
                 handle.placement.base_sha,
                 super::DELIVERED,
-            ) + &queued_line(self.runner.as_ref(), &handle.handle),
+            ) + &queued_line(self.runner.as_ref(), &handle.handle)
+                + &unseen,
         )
     }
 }

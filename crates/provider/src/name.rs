@@ -310,6 +310,66 @@ pub fn unknown_model(
     ))
 }
 
+/// The nearest name this box would take for a model a door cannot answer.
+///
+/// A model the catalogue has no row for has no window either, and a session planned against no
+/// window is a session nothing compacts: the refusal for one is right, and `task
+/// model="deepseek/deepseek-chat"` was refused with nothing to try next (mac1 #4491). This is the
+/// one thing a reader needs beside that refusal - the closest `PROVIDER/MODEL` the door carries and
+/// `/models` would accept - picked by how near the word is, never by a range of guesses: a name too
+/// far away to be the word's own spelling is `None`, because a wrong suggestion costs a round trip
+/// and teaches the wrong name.
+pub fn nearest_model(spec: &str, file: Option<&Path>, cat: &Catalogue) -> Option<String> {
+    let (door, model) = spec.trim().split_once('/')?;
+    let preset = crate::registry::lookup(door, file).ok()?;
+    let carried = cat.models(preset.catalogue_id);
+    // A model the door carries needs no suggestion, and a door the catalogue says nothing about is
+    // not evidence about any model.
+    if carried.is_empty() || carried.iter().any(|(m, _)| m == model) {
+        return None;
+    }
+    let want = model.to_ascii_lowercase();
+    let mut best: Option<(usize, &String)> = None;
+    for (name, _) in &carried {
+        let d = distance(&want, &name.to_ascii_lowercase());
+        let better = match best {
+            // Shorter, then alphabetical: one word spelled two ways must not depend on the
+            // catalogue's own order.
+            Some((was, held)) => {
+                d < was || (d == was && (name.len(), name.as_str()) < (held.len(), held.as_str()))
+            }
+            None => true,
+        };
+        if better {
+            best = Some((d, name));
+        }
+    }
+    let (d, name) = best?;
+    // Near enough is the word's own spelling: a third of the longer of the two, plus one, so a
+    // typo suggests and a different model does not.
+    let longest = want.chars().count().max(name.chars().count());
+    if d > longest / 3 + 1 {
+        return None;
+    }
+    Some(format!("{}/{name}", preset.name))
+}
+
+/// Levenshtein over characters, two rows: what "near" means here, and nothing more.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for (i, ca) in a.chars().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +411,39 @@ mod tests {
                  catalogue = \"probe\"\nkey = \"sk-t\"\n{extra}"
             ),
         )
+    }
+
+    /// The suggestion beside "nobody can name a window for it": what the door carries, nearest to
+    /// the word, and nothing at all when the word is a different model rather than a misspelling.
+    #[test]
+    fn the_nearest_model_is_the_one_a_mistyped_word_meant() {
+        let cat = catalogue("nearest");
+        let file = door("nearest", "");
+        assert_eq!(
+            nearest_model("probe/probe-flsh", Some(&file), &cat).as_deref(),
+            Some("probe/probe-flash"),
+            "one letter short, and the door's cheap model is the word it meant"
+        );
+        assert_eq!(
+            nearest_model("probe/probe-pro", Some(&file), &cat),
+            None,
+            "a model the door carries needs no suggestion"
+        );
+        assert_eq!(
+            nearest_model("nothing-here/probe-flash", Some(&file), &cat),
+            None,
+            "no door, no suggestion - a guess across doors teaches the wrong name"
+        );
+        assert_eq!(
+            nearest_model("probe/entirely-another-model", Some(&file), &cat),
+            None,
+            "a different model is not a misspelling"
+        );
+        assert_eq!(
+            nearest_model("probe-flash", Some(&file), &cat),
+            None,
+            "a bare word names no model to correct"
+        );
     }
 
     #[test]

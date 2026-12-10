@@ -2331,16 +2331,39 @@ pub struct SubagentModel {
 /// The child's window, or the refusal that names the knob: pure, so both halves are testable without a
 /// harness. It refuses by NAME rather than by absence, so the model always sees `task` and the sentence
 /// says which knob moves. Without it a child inherited the PARENT's window and never compacted.
-fn child_window_refusal(label: &str, window: Option<Option<u64>>) -> Option<String> {
+///
+/// `near` is the suggestion a search wants beside a "no": the nearest name this door does carry (see
+/// [`letibot_provider::name::nearest_model`]). `task model="deepseek/deepseek-chat"` was refused with
+/// nothing to try next, and a model that guessed a name once guesses again (R508, mac1 #4491).
+fn child_window_refusal(
+    label: &str,
+    window: Option<Option<u64>>,
+    near: Option<&str>,
+) -> Option<String> {
     match window {
         Some(Some(_)) => None,
         _ => Some(format!(
             "nothing was spawned on `{label}`: nobody can name a window for it — not this \
              daemon's own server and not the catalogue `/models` reads — and a child planned \
              against no window is not a child with room: nothing would compact it and it would \
-             run to the server's own limit. Name a model that has one"
+             run to the server's own limit. Name a model that has one{}",
+            match near {
+                Some(near) => format!("; the nearest name this door carries here is `{near}`"),
+                None => String::new(),
+            }
         )),
     }
+}
+
+/// The suggestion [`child_window_refusal`] carries for `want`, from the catalogue it is handed (the
+/// box's, at the call site): `None` for `local`, for a door the catalogue does not answer, and for a
+/// name nothing near is worth guessing.
+fn nearest_named(
+    want: &str,
+    providers: Option<&std::path::Path>,
+    cat: &letibot_provider::catalogue::Catalogue,
+) -> Option<String> {
+    letibot_provider::name::nearest_model(want, providers, cat)
 }
 
 /// Whether a child will be answered by the same model as its parent: the one condition under which the
@@ -5491,7 +5514,16 @@ impl HarnessTaskRunner {
             }
             _ => sub_window,
         };
-        if let Some(why) = child_window_refusal(want, sub_window) {
+        if let Some(why) = child_window_refusal(
+            want,
+            sub_window,
+            nearest_named(
+                want,
+                self.base.providers_file.as_deref(),
+                &letibot_provider::catalogue::Catalogue::load(),
+            )
+            .as_deref(),
+        ) {
             return Err(why);
         }
         let task = prompt.to_string();
@@ -6562,16 +6594,72 @@ mod subagent_model_tests {
     #[test]
     fn a_child_with_no_window_at_all_is_refused_by_name() {
         for unknown in [Some(None), None] {
-            let why = child_window_refusal("local", unknown).expect("no window is a refusal");
+            let why = child_window_refusal("local", unknown, None).expect("no window is a refusal");
             assert!(why.contains("`local`"), "names the model: {why}");
             assert!(why.contains("no window"), "says what is wrong: {why}");
             assert!(why.contains("/models"), "and the knob: {why}");
+            assert!(
+                !why.contains("nearest"),
+                "and guesses nothing when there is nothing to guess: {why}"
+            );
         }
         assert!(
-            child_window_refusal("local", Some(Some(262_144))).is_none(),
+            child_window_refusal("local", Some(Some(262_144)), None).is_none(),
             "the server's own window is a child with a wall, so it is spawned"
         );
-        assert!(child_window_refusal("deepseek/deepseek-flash", Some(Some(1_000_000))).is_none());
+        assert!(
+            child_window_refusal("deepseek/deepseek-flash", Some(Some(1_000_000)), None).is_none()
+        );
+    }
+
+    /// The refusal for a model nobody can name a window for carries the nearest name this door does
+    /// carry: `task model="deepseek/deepseek-chat"` was refused with nothing to try next (R508,
+    /// mac1 #4491), and the model's next move was another guess. `nearest_named` is the door
+    /// `/models` resolves against, so the suggestion is a name `/models` takes.
+    #[test]
+    fn a_window_refusal_suggests_the_nearest_model_the_door_carries() {
+        let d = std::env::temp_dir().join(format!(
+            "letibot-nearest-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&d).expect("scratch");
+        let cat = d.join("models.json");
+        std::fs::write(
+            &cat,
+            r#"{"probe":{"models":{
+                "probe-flash":{"limit":{"context":8000000}},
+                "probe-pro":{"limit":{"context":4000000}}}}}"#,
+        )
+        .expect("a catalogue");
+        let file = d.join("providers.toml");
+        std::fs::write(
+            &file,
+            "[provider.probe]\nprotocol = \"chat-completions\"\n\
+             url = \"https://probe.invalid/v1\"\nmodel = \"probe-pro\"\n\
+             catalogue = \"probe\"\nkey = \"sk-t\"\n",
+        )
+        .expect("a providers file");
+        // The catalogue is READ here rather than loaded from the box: `Catalogue::load` reads the
+        // process's own override, which every test in this binary moves.
+        let cat =
+            letibot_provider::catalogue::Catalogue::read(&cat).expect("the fixture's catalogue");
+
+        let near = nearest_named("probe/probe-flsh", Some(&file), &cat);
+        assert_eq!(near.as_deref(), Some("probe/probe-flash"));
+        let why = child_window_refusal("probe/probe-flsh", Some(None), near.as_deref())
+            .expect("no window is a refusal");
+        assert!(
+            why.contains("the nearest name this door carries here is `probe/probe-flash`"),
+            "and names it: {why}"
+        );
+        // A door the catalogue does not answer, and `local`, suggest nothing at all.
+        assert_eq!(
+            nearest_named("nothing/probe-flash", Some(&file), &cat),
+            None
+        );
+        assert_eq!(nearest_named("local", Some(&file), &cat), None);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The parent's window is the child's only on the parent's own model, so the refusal stays the width of the

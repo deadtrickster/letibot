@@ -196,6 +196,22 @@ pub trait ExecBackend: Send + Sync {
         None
     }
 
+    /// Would this session's own `read` show `path`? Two facts, because either alone lies:
+    /// [`Self::file_refusal`] is silent about a path outside a confined root (its `resolve`
+    /// answers `Outside`, which a caller reading it as "no refusal" takes for a yes), and a wide
+    /// root's fence refuses the letibot store by name. A harness that hands the model a note to
+    /// fetch must ask this first: the notes are read off the daemon's disk, which no session's
+    /// view reaches, so a `read` of one is refused (R508).
+    fn reads(&self, path: &std::path::Path) -> bool {
+        if let Some(root) = self.root_path() {
+            let root = std::path::Path::new(&root);
+            if root.is_absolute() && root != std::path::Path::new("/") && !path.starts_with(root) {
+                return false;
+            }
+        }
+        self.file_refusal(&path.display().to_string()).is_none()
+    }
+
     /// The backend's root as a path a caller may compare an argument against. `None` by
     /// default, because a substrate with no host path would make
     /// [`crate::runtime::GateCall::path_is_inside`] answer about a filesystem it is not looking at.
