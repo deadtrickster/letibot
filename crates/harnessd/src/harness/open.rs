@@ -3047,10 +3047,14 @@ impl Harness {
         // with nothing behind it: the tool says "no seat". The `harness` view is read-only and is
         // seated for every session, a subagent included, because it is the one most likely to guess.
         let disclosure_slot: crate::facts::DisclosureSlot = Default::default();
+        // The live door (R481): what the turns go to now, seeded once the harness exists and
+        // rewritten by every door that moves the model.
+        let model_door: crate::facts::ModelDoorSlot = Default::default();
         if registry.get("harness").is_none() {
             let facts = std::sync::Arc::new(crate::facts::DaemonFacts::new(
                 hub.clone(),
                 disclosure_slot.clone(),
+                model_door.clone(),
             ));
             registry
                 .register(Box::new(
@@ -4439,6 +4443,7 @@ impl Harness {
             // `plugin scaffold`/`build` only, and says so by name (see the field).
             plugin_slot: plugin_slot.clone(),
             live_model: live_model.clone(),
+            model_door: model_door.clone(),
             subagent_choice,
             tree_slots: tree_slots.clone(),
             // Nothing has asked for a confirmation yet - and a request outlives no restart by
@@ -4468,6 +4473,8 @@ impl Harness {
             shadow_during: Default::default(),
             tree_shadow,
         };
+        // The live door (R481) starts at the model this session opens on, before a switch moves it.
+        h.note_the_model_door();
         h.announce_the_open(stale, stale_for_model);
         h.import_the_foreign_conversation();
         Ok(h)

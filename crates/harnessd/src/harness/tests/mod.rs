@@ -143,6 +143,7 @@ mod seat_inherits;
 mod seat_waits;
 mod shadow_during;
 mod shadow_turn_end;
+mod status_model;
 mod steer_door;
 mod store_writes;
 mod unbounded;

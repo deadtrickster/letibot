@@ -572,6 +572,12 @@ pub struct Harness {
     /// child with no model named follows a fallback's move instead of inheriting the model the
     /// session opened on - which, when that was a dead account, is the model it just left.
     live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>>,
+    /// The model this session's turns ACTUALLY go to now, in the spelling `provider_line` gives
+    /// (R481): written by every door that moves the model, read by the `harness` view's
+    /// `[session model]` disclosure. The disclosure slot itself is filled once at open with the
+    /// CONFIGURED precedence, which no switch moves — without this cell the line a seat acts on
+    /// would name the config, not the door.
+    model_door: crate::facts::ModelDoorSlot,
     /// The model this session's SUBAGENTS run on, when the operator chose one
     /// (`/models NAME --subagents`): the slot the runner holds (`HarnessTaskRunner::subagent_choice`),
     /// seeded from the session row at open so a restart brings the choice back. `None` = no choice,

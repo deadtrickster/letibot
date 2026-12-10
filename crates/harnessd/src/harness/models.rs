@@ -332,6 +332,8 @@ impl Harness {
                 format!(", sampling {}", render_sampling(&m.profile.sampling))
             }
         );
+        // The endpoint moved, so the door the turns go through moved with it (R481).
+        self.note_the_model_door();
         Ok(line)
     }
 
@@ -563,6 +565,8 @@ impl Harness {
             note
         );
         self.publish_settings();
+        // The weights moved, so the door the turns go through moved with it (R481).
+        self.note_the_model_door();
         Ok(line)
     }
 
@@ -760,6 +764,14 @@ impl Harness {
         // `/models` typed at the child, after a session-wide choice, after a fallback. This is the
         // one function every arm of a switch calls, so every one of them is covered.
         self.tell_its_parent_the_model();
+    }
+
+    /// The twin of `note_the_live_model` at the session's own level (R481): the `harness` view's
+    /// `[session model]` disclosure headlines the door the turns go to NOW rather than the
+    /// configured precedence, because a config line no `/models` switch moves is the one that
+    /// made a seat act on a model it was not on. Called wherever the model moves.
+    pub(crate) fn note_the_model_door(&self) {
+        *self.model_door.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.provider_line());
     }
 
     /// Say this child's model on its PARENT's hub, so the pane that draws the tree re-reads it.
@@ -1033,6 +1045,8 @@ impl Harness {
                 // Say it, or the head goes on drawing the old name: the header reads the model
                 // from the daemon's word, and that word was sent once at attach.
                 self.publish_settings();
+                // And the harness view's `[session model]` line names THIS, not the config (R481).
+                self.note_the_model_door();
                 Ok(line)
             }
         }
@@ -1508,6 +1522,8 @@ impl Harness {
         }
         line.push_str(&reseat);
         self.publish_settings();
+        // The return re-seats the session on its own server, so the door moves with it (R481).
+        self.note_the_model_door();
         Ok(line)
     }
 
