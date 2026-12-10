@@ -368,16 +368,15 @@ fn basename(w: &str) -> &str {
 pub fn predicates(command: &str) -> Vec<Predicate> {
     let ws = words(command);
     let lowered: Vec<String> = ws.iter().map(|w| basename(w).to_string()).collect();
-    // A loop keyword anywhere makes a predicate inside it a WAIT. Coarse on purpose: an
-    // `until`, a `while` and a retry `for` are the same hazard, and telling them apart would
-    // need a real parser to buy nothing.
-    let looping = lowered
-        .iter()
-        .any(|w| w == "until" || w == "while" || w == "done");
+    // A predicate is a WAIT only where a `while`/`until` POLLS it - its condition, or its body.
+    // A `for` over a fixed list is not a wait: it runs its body once per item and finishes, and a
+    // `pgrep` after it is a look (mac1 #4535 refused `for p in 1916730; do ps …; done; … pgrep -af X`
+    // as "this loop cannot terminate").
+    let waits = wait_positions(&lowered);
     // A `kill` anywhere makes a `pgrep` in the same command a KILL: `kill $(pgrep
     // -f x)` is `pkill -f x` with more steps.
     let killing = lowered.iter().any(|w| w == "kill" || w == "xargs");
-    let mut out = predicates_over(&ws, &lowered, looping, killing);
+    let mut out = predicates_over(&ws, &lowered, &waits, killing);
     // The far side of every `ssh` in the line, once each. Its words are the operand's own -
     // `words` already removed the quoting - so the reader sees the command, not the quotes.
     for (i, w) in lowered.iter().enumerate() {
@@ -398,7 +397,7 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
                 // A `ps | grep` reads whatever the local line does with the number: it is fed a
                 // pattern, never a pid, so only a `kill` here kills something a `pgrep` found (R513).
                 _ if killing && p.tool != "ps|grep" => Intent::Kill,
-                _ if looping => Intent::Wait,
+                _ if waits.get(i).copied().unwrap_or(false) => Intent::Wait,
                 other => other,
             };
             out.push(p);
@@ -407,16 +406,64 @@ pub fn predicates(command: &str) -> Vec<Predicate> {
     out
 }
 
+/// Which words of one command are POLLED - inside a `while`/`until`'s condition, or inside a
+/// `while`/`until`'s body - and are therefore a wait when a predicate sits there. A `for`/`select`
+/// body is not a poll: it iterates a list and ends.
+///
+/// The shape is a small stack over the token stream, not a parser: `while`/`until` open a
+/// condition that a `do` turns into a body, `for`/`select` open a body that is never a wait, and
+/// `done` closes whichever is innermost. Nested means the OUTER while still counts (a `for` inside
+/// a `while` body is polled).
+fn wait_positions(lowered: &[String]) -> Vec<bool> {
+    #[derive(Clone, Copy)]
+    enum Frame {
+        /// A `while`/`until` before its `do`: `true` for a wait, `false` for a `for`/`select`.
+        Condition(bool),
+        /// Between `do` and `done`.
+        Body(bool),
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut out = vec![false; lowered.len()];
+    for (i, w) in lowered.iter().enumerate() {
+        match w.as_str() {
+            "while" | "until" => stack.push(Frame::Condition(true)),
+            "for" | "select" => stack.push(Frame::Condition(false)),
+            "do" => {
+                let waits = match stack.pop() {
+                    Some(Frame::Condition(waits)) => waits,
+                    other => {
+                        if let Some(f) = other {
+                            stack.push(f);
+                        }
+                        false
+                    }
+                };
+                stack.push(Frame::Body(waits));
+            }
+            "done" => {
+                stack.pop();
+            }
+            _ => {}
+        }
+        out[i] = stack.iter().any(|f| match f {
+            Frame::Condition(waits) | Frame::Body(waits) => *waits,
+        });
+    }
+    out
+}
+
 /// Every predicate in one command's own words, with no ssh operand read.
 fn predicates_over(
     ws: &[String],
     lowered: &[String],
-    looping: bool,
+    waits: &[bool],
     killing: bool,
 ) -> Vec<Predicate> {
     let mut out = Vec::new();
     let mut saw_ps = false;
     for (i, w) in lowered.iter().enumerate() {
+        // Whether THIS word sits where a `while`/`until` polls it (see [`wait_positions`]).
+        let polled = waits.get(i).copied().unwrap_or(false);
         match w.as_str() {
             "ps" => saw_ps = true,
             "pgrep" | "pkill" => {
@@ -424,7 +471,7 @@ fn predicates_over(
                 let Some(pattern) = pattern else { continue };
                 let intent = if w == "pkill" || killing {
                     Intent::Kill
-                } else if looping {
+                } else if polled {
                     Intent::Wait
                 } else {
                     Intent::Probe
@@ -449,7 +496,7 @@ fn predicates_over(
                     remote: false,
                     intent: if w == "killall" {
                         Intent::Kill
-                    } else if looping {
+                    } else if polled {
                         Intent::Wait
                     } else {
                         Intent::Probe
@@ -482,7 +529,7 @@ fn predicates_over(
                     remote: false,
                     intent: if fed_to_a_kill {
                         Intent::Kill
-                    } else if looping {
+                    } else if polled {
                         Intent::Wait
                     } else {
                         Intent::Probe
@@ -984,6 +1031,53 @@ mod tests {
         let note = annotation(h);
         assert!(note.contains("inflated by at least one"), "{note}");
         assert!(note.contains("job_list"), "{note}");
+    }
+
+    /// A one-shot LOOK is not a wait, whatever loops sit beside it (mac1 #4535). A child asked
+    /// what one pid was doing with `for p in 1916730; do ps …; done; … pgrep -af X | grep -v
+    /// pgrep | head -5` and was refused as "it would wait for these to go away … THIS LOOP CANNOT
+    /// TERMINATE": the `for` iterates a FIXED list and ends, and the `pgrep` is after it. Red on
+    /// the old rule, which made every predicate in a line containing `for`/`while`/`until` a wait.
+    #[test]
+    fn a_one_shot_look_beside_a_fixed_for_loop_is_not_a_wait() {
+        let command = "for p in 1916730; do ps -o pid=,args= -p $p; done; \
+                       pgrep -af \"build-unit-03-collapse-v4\" | grep -v pgrep | head -5";
+        // Every predicate in it READS: the loop's own `ps`, the `pgrep`, the `grep` after it.
+        let found = predicates(command);
+        assert!(!found.is_empty(), "the command has predicates: {found:?}");
+        for p in &found {
+            assert!(
+                !matches!(p.intent, Intent::Kill | Intent::Wait),
+                "a one-shot look is neither a kill nor a wait: {p:?} in `{command}`"
+            );
+        }
+        // And what a reader gets is the self-match NOTE, not a refusal: the pattern is in the
+        // shell's own command line, which is worth saying and is not a deadlock.
+        let v = examine(command, &[]);
+        let Verdict::Annotate(h) = &v else {
+            panic!("a one-shot look runs with a note: {v:?}")
+        };
+        assert!(h.iter().any(|h| h.kind == HazardKind::SelfMatch), "{h:?}");
+        assert!(
+            !h.iter().any(|h| h.kind == HazardKind::Deadlock),
+            "nothing in it cannot terminate: {h:?}"
+        );
+    }
+
+    /// A `for` over a fixed list is not a poll, so a predicate in its body is a look too - while a
+    /// `while` body IS one, which is the half the rule exists for.
+    #[test]
+    fn a_fixed_for_body_is_not_a_poll_and_a_while_body_is() {
+        let v = examine("for d in /a /b; do pgrep -f my-daemon; done", &[]);
+        assert!(
+            matches!(v, Verdict::Annotate(_)),
+            "a fixed list ends: {v:?}"
+        );
+        let v = examine("while true; do pgrep -f my-daemon; sleep 5; done", &[]);
+        assert!(
+            matches!(v, Verdict::Refuse(_)),
+            "a poll inside a while body waits: {v:?}"
+        );
     }
 
     /// Two probes in one command name the evaluating shell once.
