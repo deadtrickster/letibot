@@ -945,6 +945,18 @@ pub trait TaskRunner: Send + Sync {
         ))
     }
 
+    /// Move a live subagent onto another model, in `/models`' own words. A runner that holds no
+    /// session of its own refuses: a child's model is the answer of the session that answers with
+    /// it, and only the runner that started one can put a new one in place. Nothing is changed on
+    /// the refusal.
+    fn set_model(&self, handle: &str, _model: &str) -> Result<String, String> {
+        Err(format!(
+            "this session's runner cannot move `{handle}` to another model: a subagent answers \
+             on the model its own session resolved, which only the runner that started it can \
+             change. Nothing was moved, and the child is still on the model it was on."
+        ))
+    }
+
     /// Stop every child this session still owns: a parent being stopped stops its children first,
     /// so the tree never leaves work computing for nobody. The children, not the subtree, so the
     /// walk down is one level per session, one result each.
@@ -2700,6 +2712,117 @@ impl Tool for TaskMessageTool {
             // that knows whether the child heard it, and a refusal reformatted into a success
             // would report a state change nothing made.
             Err(why) => Invocation::failed(format!("subagent `{handle}` was not messaged"), why),
+        }
+    }
+}
+
+/// `task_model`: move a live subagent onto another model, from the parent's seat. It is not a
+/// second way to choose a model: the name is resolved by the same door `/models` resolves a typed
+/// line, and what travels to the child is that line, which the child answers as itself. So the
+/// moment the switch takes is the child's own answer, not a rule invented here: a metered provider
+/// is taken at the child's next round boundary, and a model whose weights have to be re-seated
+/// waits for its current turn to end. Either way a call already running is never re-seated under.
+pub struct TaskModelTool {
+    runner: Arc<dyn TaskRunner>,
+    reach: TaskReach,
+}
+
+impl TaskModelTool {
+    pub fn new(runner: Arc<dyn TaskRunner>) -> Self {
+        TaskModelTool {
+            runner,
+            reach: TaskReach::anywhere(),
+        }
+    }
+
+    /// Narrow who this seat may address to the children it started - see [`TaskReach`]. A peer's
+    /// model is not this seat's to move, and `Reach::OwnChildren` is the scope this tool is for.
+    pub fn with_reach(mut self, reach: TaskReach) -> Self {
+        self.reach = reach;
+        self
+    }
+}
+
+impl Tool for TaskModelTool {
+    fn schema(&self) -> ToolSchema {
+        // Same rule as `task_message`'s: the seat that may address only its own children says so in
+        // its own description rather than promising a door onto every session and refusing it.
+        let (who, only_its_own) = match self.reach.scope {
+            Reach::Anywhere => ("the id of any live session", ""),
+            Reach::OwnChildren => (
+                "the handle of one of this session's children",
+                " Only the children this session started may be moved: another session's model is \
+                 that session's answer, and any other handle is refused by name.",
+            ),
+        };
+        ToolSchema::new(
+            "task_model",
+            format!(
+                "Move a live subagent onto another model — `/models` at that child, from your seat. \
+                 Give `task` (the handle `task` returned, {who}, or `parent` for the session that \
+                 started this one) and `model` (the same word `/models` takes: a provider, \
+                 `provider/model`, or a model this fleet declares). The name is resolved before \
+                 anything is queued, so an unknown provider, an ambiguous one, or a provider with \
+                 no key is refused with the fix `/models` gives and nothing moves. The line is \
+                 queued at the child and answered by the child, at its own boundary: a metered \
+                 provider is taken at its next round, a model that re-seats weights waits for its \
+                 current turn to end, and a call already in flight is never re-seated under. The \
+                 child's row in `task_result` says which model it is on, and its own `/models` \
+                 lists what it could take next.{only_its_own}"
+            ),
+            json!({
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string", "description": format!("The handle `task` returned (or the child's slug), {who} to move, or `parent` — the session that started this one.")},
+                    "model": {"type": "string", "description": "What the child should answer on, in the words `/models` takes: a provider door, `provider/model`, or a model this fleet declares."}
+                },
+                "required": ["task", "model"]
+            }),
+            // `Session`, as the rest of the family is: this reaches a child's own session and
+            // nothing on the host. The child's gate still governs whatever it does next - a parent
+            // cannot buy a capability by choosing the model its child answers on.
+            Access::Session,
+        )
+    }
+
+    fn invoke(&self, _ctx: &mut InvokeCtx<'_>, args: &serde_json::Value) -> Invocation {
+        let Some(handle) = args.get("task").and_then(|v| v.as_str()) else {
+            return Invocation::failed(
+                "task_model needs the `task` handle",
+                "call `task_model` with `task` set to the handle `task` returned.",
+            );
+        };
+        let Some(model) = args.get("model").and_then(|v| v.as_str()) else {
+            return Invocation::failed(
+                "task_model needs `model`",
+                "call `task_model` with `model` set to the model the child should answer on. \
+                 `models` at that child lists what it can take.",
+            );
+        };
+        let model = model.trim();
+        if model.is_empty() {
+            return Invocation::failed(
+                "no model was named",
+                "an empty model is not a switch: nothing was queued at the child. Name one, or \
+                 ask the child what it can answer on with `/models`.",
+            );
+        }
+        let handle = match addressed(self.runner.as_ref(), handle) {
+            Ok(h) => h,
+            Err(refused) => return refused,
+        };
+        let handle = handle.as_str();
+        if let Some(refused) =
+            outside_its_children(&self.reach, self.runner.as_ref(), handle, "task_model")
+        {
+            return refused;
+        }
+        match self.runner.set_model(handle, model) {
+            Ok(said) => Invocation::ok(said),
+            // A refusal comes back unchanged, like `task_message`'s: the runner is the only thing
+            // that knows whether the child took the line, and a refusal dressed as a success would
+            // report a model the child never answered on.
+            Err(why) => Invocation::failed(format!("subagent `{handle}` was not moved"), why),
         }
     }
 }

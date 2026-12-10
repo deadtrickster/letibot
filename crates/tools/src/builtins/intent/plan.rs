@@ -225,6 +225,14 @@ mod tests {
             no_runner.clone(),
         )))
         .unwrap();
+        // `task_model` with the family: plan mode keeps it (it is `Access::Session`, not a write to
+        // the work — moving which model a child answers on plants nothing), and `resolve_role`
+        // refuses a role naming a tool the fixture does not hold, so leaving it out would measure
+        // the gap rather than plan mode.
+        r.register(Box::new(crate::builtins::task::TaskModelTool::new(
+            no_runner.clone(),
+        )))
+        .unwrap();
         // And `task_start`, for the same reason: `resolve_role` refuses a role naming a tool
         // the registry does not hold, and `m2_coder` seats it beside `task`.
         r.register(Box::new(crate::builtins::task::TaskStartTool::new(

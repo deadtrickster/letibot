@@ -4018,6 +4018,178 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         }
     }
 
+    /// Move a live child onto another model: `/models` typed AT the child, from the parent's seat.
+    /// The name is resolved on this thread before anything is queued, through the same function the
+    /// daemon's own `/models` door uses and the same providers file (`None` is the box's, which is
+    /// what the child's own answer reads), so a word this box cannot answer to, a word two doors
+    /// serve and a door with no key behind it each come back with `/models`'s own fix and the
+    /// child's queue never saw the attempt. What travels is the LINE, and the child answers it as
+    /// itself (`ChildCommand::Models`, on the thread that owns its harness) — which is what makes
+    /// the MOMENT the child's answer rather than a rule invented here: a metered provider is taken
+    /// at its next round boundary, a model whose weights must be re-seated waits for the turn in
+    /// flight to end, and a call already running is never re-seated under it.
+    fn set_model(&self, handle: &str, model: &str) -> Result<String, String> {
+        // WHICH child first, and nothing else until that is settled: the resolution below stores a
+        // pasted key, so a handle that names nobody must fail before a credential is written.
+        let Some(slot) = self.slot(handle) else {
+            return Err(match self.unrecorded_child(handle) {
+                Some(child) => format!(
+                    "nothing is running `{handle}`: this daemon holds no turn of it, and {}. A \
+                     model is moved by the session that answers with it, and there is none. \
+                     Nothing was queued and the model has not moved.",
+                    crate::subagent_record::no_record_cause(child.why)
+                ),
+                None => format!(
+                    "no subagent `{handle}` in this session, so there is no model of it to move; \
+                     `task_result` with no argument lists the ones there are. Nothing was queued."
+                ),
+            });
+        };
+        // The child's model belongs to the session that started it. `task_result` reads the whole
+        // tree on purpose; moving a model is the other direction, and goes to the parent — the same
+        // rule `kill` keeps for the same reason.
+        if slot.owner != self.base.session_id {
+            return Err(format!(
+                "`{handle}` was started by `{}` and not by this session, so its model is not \
+                 this one to move: a child answers on the model its own parent chose. Nothing was \
+                 queued.",
+                slot.owner
+            ));
+        }
+        // A thread that has ended takes no line: there is no reader for it, and a queue no thread
+        // drains is a switch that looks made and is not. A PARKED child is that case exactly — its
+        // session is in the store and its thread is gone, and what reopens it is a message.
+        if slot.has_exited() && !slot.is_parked() {
+            return Err(format!(
+                "`{handle}`'s own thread has ended, so nothing would read a model queued for it. \
+                 Nothing was queued, and no model was written for a session that is not there. \
+                 `task_result` reads what it answered; a new subagent is how to say something more."
+            ));
+        }
+        let Some(hub) = self.registry.get(handle) else {
+            return Err(if slot.is_parked() {
+                format!(
+                    "`{handle}` is parked — its session is in the store and its thread is gone — \
+                     so there is no queue to leave a model on. Nothing was queued. `task_message` \
+                     reopens it and starts a turn; move the model then, or name the model on the \
+                     spawn of the child you start next."
+                )
+            } else {
+                format!(
+                    "`{handle}` has not opened its session yet — it is queued for a `[subagents]` \
+                     place or opening its placement — so there is nothing to tell. Nothing was \
+                     queued. Which model it STARTS on is the spawn's `model:`; once it is running, \
+                     this moves it."
+                )
+            });
+        };
+        // The name, now that a reader exists. Parsed as the line it will become, so the grammar the
+        // tool accepts is `/models`'s grammar and not a second one: a provider, `provider/model`, a
+        // model this fleet declares, and the same `--key` and moment words.
+        let line = format!("models {}", model.trim());
+        let (provider, want, key, when, subagents) = match crate::slash::Slash::parse(&line) {
+            crate::slash::Slash::ModelsSet {
+                provider,
+                model,
+                key,
+                when,
+                subagents,
+            } => (provider, model, key, when, subagents),
+            // `models` with no name is the listing. Answered at the child it prints a card the
+            // parent asked for and cannot read, so the ask is refused rather than forwarded.
+            crate::slash::Slash::Models => {
+                return Err(format!(
+                    "`task_model` needs the model to move `{handle}` to: `model` is the word \
+                     `/models NAME` takes, and a bare `models` is the listing. Nothing was queued; \
+                     `/models` at the child lists what it can answer on."
+                ));
+            }
+            other => {
+                return Err(format!(
+                    "`{model}` is not a model `/models` takes (`{other:?}` is what the line read \
+                     as). Nothing was queued at `{handle}`, and its model has not moved."
+                ));
+            }
+        };
+        if subagents {
+            return Err(format!(
+                "`--subagents` is the scope of a session's OWN children, and `{handle}` is a \
+                 child, not a parent of the model being chosen: name the model here to move this \
+                 one, or type `/models NAME --subagents` at the session whose children you mean. \
+                 Nothing was queued."
+            ));
+        }
+        if matches!(when, crate::slash::ModelsWhen::Ask) {
+            // Nothing is interpolated into this one, so it is a string and not a `format!`: the
+            // sentence is the same whatever the call named, because the call named nothing.
+            return Err(
+                "`when` asks a person which moment to take, and a tool call has no person in \
+                 front of it: name one (`turn-end`, `next-round`, `now`) or leave the word off and \
+                 the child answers at its own boundary. Nothing was queued."
+                    .to_string(),
+            );
+        }
+        // The same resolution the daemon's own door runs, with the box's providers file — the file
+        // the child's answer will read. A refusal here is `/models`'s refusal, fix line included.
+        let (target, notes) = match crate::slash::models_request(
+            &provider,
+            want.as_deref(),
+            key.as_deref(),
+            false,
+            None,
+        ) {
+            Ok(crate::slash::ModelsRequest::Conversation(choice, notes)) => {
+                (choice.target(), notes)
+            }
+            Ok(crate::slash::ModelsRequest::Subagents { .. }) => unreachable!(
+                "`models_request` answers the subagents scope only when it is asked for, and the \
+                 arm above refuses that word before this call"
+            ),
+            Err(why) => return Err(why.join("\n")),
+        };
+        // The moment the parent named rides into the line; an unnamed one has no word, which is
+        // the plain switch the child reads at whatever boundary it stands at.
+        let queued = match when.word() {
+            "" => format!("models {target}"),
+            w => format!("models {target} {w}"),
+        };
+        // Whether a turn is in flight is read BEFORE the submit, which is the same reading `send`
+        // uses: it says what the child will do with the line, and the queue itself cannot.
+        let running = hub.turn_in_flight();
+        // The daemon's own hand at the door, the parent named in the identity — exactly how a
+        // session forwards its choice to its children (`Harness::tell_the_children`), so the child
+        // sees one kind of line from either direction.
+        if !hub.submit_daemon(
+            format!("agent:{}", self.base.session_id),
+            "task_model",
+            letibot_sessionlog::CommandKind::Slash { line: queued },
+        ) {
+            return Err(format!(
+                "`task_model` did NOT reach `{handle}`: its queue is closed, so no turn will read \
+                 the line. Nothing was moved — do not read this as a switch, and the child is \
+                 still answering on the model it was on."
+            ));
+        }
+        let mut said = if running {
+            format!(
+                "`{handle}` was told to answer on `{target}`: its turn is running, so it takes the \
+                 line at its own boundary — a metered provider at its next round, a model that \
+                 re-seats weights when this turn ends. A call already in flight is not re-seated \
+                 under; the child's row in `task_result` says which model it is on."
+            )
+        } else {
+            format!(
+                "`{handle}` was told to answer on `{target}`: it was between turns, so its idle \
+                 loop reads the line now and its next turn answers on the new model. Its row in \
+                 `task_result` says which model it is on."
+            )
+        };
+        for note in notes {
+            said.push_str(&format!(" {note}"));
+        }
+        Ok(said)
+    }
+
     /// Where the child has got to, which is two facts: the SLOT is the record of its first turn, and the
     /// READING is its present, taken when asked. A child that answered and parked, one running a second turn
     /// and one wedged mid-call all read the same slot, so the reading is attached rather than settled in.

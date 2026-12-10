@@ -235,6 +235,21 @@ impl App {
                 if let Some(said) = self.open_refused.take() {
                     self.say(&said);
                 }
+                // A model card asked for while this head sat in ANOTHER session — the subagents pane's
+                // `m` (R482) — is opened here or not at all. The card lists, prices and addresses the
+                // session the head is seated in, so it can only be built once the switch has landed;
+                // opened over the parent it would have offered to move the parent's model while saying
+                // it was the child's. A `Hello` for any other session spends the ask and opens nothing:
+                // the operator ended up somewhere else, and the ask was for one child.
+                if let Some(asked) = self.model_card_for.take() {
+                    if asked == self.session_id {
+                        if self.open_model_pick() {
+                            self.queued.push(Action::Settings);
+                        }
+                    } else {
+                        self.say("that child was not seated — nothing was offered to switch");
+                    }
+                }
                 // And the starter todos, on the one moment a head learns its project: the HELLO. A
                 // switch lands here too, so each project is checked in its own right, and the seed
                 // itself waits for the board (`todo_seed_pending`) - this head keeps no second list.

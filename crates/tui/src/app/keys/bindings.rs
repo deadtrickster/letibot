@@ -107,6 +107,11 @@ pub(crate) enum Act {
     Alt,
     /// Read a subagent's output without leaving.
     Peek,
+    /// The subagents pane's `M`: go into that child and put the model card in front of it (R482).
+    /// The card is aimed at the session the head is seated in, so this is the switch and then the
+    /// card - not a card drawn from over here, which would list the parent's models. Capital
+    /// because `m` is the rooms view's DM key and one letter means one act everywhere (R289).
+    Model,
     /// Read the open output again.
     Reread,
     /// The next page of a job's output (→, enter) or back the way it came (←).
@@ -497,6 +502,12 @@ const SUBAGENTS: &[Binding] = &[
     LIST,
     b(&[On::Enter], Always, Act::Open, Row),
     b(&[On::Char('p')], Empty, Act::Peek, Text("reads its output")),
+    b(
+        &[On::Char('M')],
+        Empty,
+        Act::Model,
+        Text("goes into it and offers the models to answer on"),
+    ),
     LIST_PAGE,
     WHEEL,
 ];

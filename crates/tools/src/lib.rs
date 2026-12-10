@@ -216,6 +216,12 @@ pub fn with_session_tools(
     reg.register(Box::new(
         builtins::task::TaskMessageTool::new(task_runner.clone()).with_reach(reach.clone()),
     ))?;
+    // And `task_model`, the fourth remedy: a child answering on the wrong model is neither a
+    // message nor a kill - the work is right and the model under it is not. Same runner, same
+    // reach: it moves a child this seat may already read, correct and stop, and no other's.
+    reg.register(Box::new(
+        builtins::task::TaskModelTool::new(task_runner.clone()).with_reach(reach.clone()),
+    ))?;
     // And so is `task_start`, with the same runner as `task` because it is the same spawn
     // with the placement arranged first: a second runner would hand out handles that
     // `task_result` cannot collect.

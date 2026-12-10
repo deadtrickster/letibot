@@ -400,6 +400,12 @@ pub struct App {
     pub(crate) fork_pending: Vec<String>,
     /// Set when this head asked for a session and is waiting to be told its id.
     pub(crate) want_new_session: bool,
+    /// The session the operator asked to have its MODEL picked, and is not seated in yet (R482, the
+    /// subagents pane's `m`). A model card is aimed at the session the head sits in, so the ask has
+    /// to outlive the switch into that session: it is spent by the `Hello` that lands there, and
+    /// dropped by any other - a card opened over the wrong session would offer to move a model that
+    /// is nobody's child.
+    pub(crate) model_card_for: Option<String>,
     /// The last turn's `usage`, kept past the end of the turn so the header can
     /// say how much context this session is carrying while nothing is running.
     pub(crate) usage: Option<Usage>,
@@ -1617,6 +1623,7 @@ impl App {
             bound_prompts: std::collections::HashMap::new(),
             fork_pending: Vec::new(),
             want_new_session: false,
+            model_card_for: None,
             usage: None,
             usage_cache_measured: true,
             turn_ended_ts: 0,

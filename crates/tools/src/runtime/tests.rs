@@ -1042,8 +1042,10 @@ fn the_leticode_seat_carries_ask_user_question() {
     // has no deadline of its own, and the warning before a dead check names the way out.
     // 39 with `screen`. 40 with `job_resume` (R269): the disk floor freezes a job, and its row
     // names the way out. 41 with `config`: a setting that is wrong is the model's to see and the
-    // operator's to change, and the card is the only door to one.
-    assert_eq!(seat.tools.len(), 41, "{:?}", seat.tools);
+    // operator's to change, and the card is the only door to one. 42 with `task_model` (R482): the
+    // fourth thing a parent does to a child it started, and the one no other tool reaches - a child
+    // answering on the wrong model is neither a wrong answer nor a run to be stopped.
+    assert_eq!(seat.tools.len(), 42, "{:?}", seat.tools);
     assert!(
         seat.tools.len() <= seat.max_tools,
         "the seat is over its own ceiling: {} > {}",

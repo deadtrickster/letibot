@@ -408,6 +408,73 @@ fn enter_into_a_subagent_and_one_esc_goes_back_up_to_the_list_it_came_from() {
     assert!(screen.contains("1 subagent running"), "{screen}");
 }
 
+/// `M` on a child: the switch into it, and THEN its model card. The card lists, prices and addresses
+/// the session the head is seated in, so it cannot be drawn over the parent — there it would offer to
+/// move the parent's model while saying it was the child's. The ask is therefore held across the
+/// switch and spent by the `Hello` that lands in the child.
+#[test]
+fn m_in_the_subagents_pane_switches_into_the_child_and_offers_its_models() {
+    let mut a = app();
+    a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
+    a.key(Key::CtrlG);
+
+    assert_eq!(
+        a.key(Key::Char('M')),
+        Some(Action::Switch("s-sub-1".into()))
+    );
+    assert_eq!(
+        a.model_card_for.as_deref(),
+        Some("s-sub-1"),
+        "the ask has to outlive the switch it waits for"
+    );
+    assert!(a.pick.is_none(), "a card was drawn over the parent");
+    assert!(
+        !a.is_open(Surface::Subagents),
+        "the pane closes the way Enter closes it"
+    );
+
+    // The child's `Hello` is the answer to the switch, and the first moment a card about this
+    // session can be built at all.
+    a.apply(hello("s-sub-1", a_family(), Hub::new("s-sub-1").snapshot()));
+    assert_eq!(a.session_id, "s-sub-1");
+    assert_eq!(a.pick, Some(Pick::Model), "the card did not open");
+    assert!(
+        a.queued.contains(&Action::Settings),
+        "the card opened without asking the daemon for the rows it lists: {:?}",
+        a.queued
+    );
+    assert!(a.model_card_for.is_none(), "the ask is spent, not carried");
+    // Aimed at THIS child, not at the children it might spawn: the scope the card opens on is the
+    // difference between moving this session and moving a whole family.
+    assert_eq!(
+        a.model_scope,
+        ModelScope::Conversation,
+        "the card opened on the wrong scope"
+    );
+}
+
+/// The ask is for ONE child. A `Hello` that seats this head somewhere else — the switch refused, a
+/// reconnect that landed elsewhere — spends it and opens nothing, because a card about a session the
+/// head is not in is a card about nobody.
+#[test]
+fn a_model_ask_held_across_a_switch_is_spent_by_a_hello_for_another_session() {
+    let mut a = app();
+    a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
+    a.key(Key::CtrlG);
+    assert_eq!(
+        a.key(Key::Char('M')),
+        Some(Action::Switch("s-sub-1".into()))
+    );
+
+    a.apply(hello("s-other", a_family(), Hub::new("s-other").snapshot()));
+    assert_eq!(a.session_id, "s-other");
+    assert!(
+        a.pick.is_none(),
+        "a card opened over a session nobody asked about"
+    );
+    assert!(a.model_card_for.is_none(), "the ask was kept alive");
+}
+
 /// Esc's other meanings inside a subagent, and the two it gave up: the descent arm sits below every
 /// arm that already owns Esc, so a pane closes, a half-typed line keeps Esc for the composer, and
 /// an open decision keeps it away from the tree.
@@ -672,6 +739,15 @@ fn an_opening_subagent_is_listed_but_cannot_be_entered() {
         a.key(Key::Char('p')),
         None,
         "`p` read a session that is not open"
+    );
+    assert_eq!(
+        a.key(Key::Char('M')),
+        None,
+        "`M` offered a model card for a session that is not open"
+    );
+    assert!(
+        a.model_card_for.is_none(),
+        "an ask was held for a child with no session to seat"
     );
     assert!(
         a.is_open(Surface::Subagents),

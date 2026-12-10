@@ -1201,6 +1201,10 @@ pub mod roles {
                 "task",
                 "task_result",
                 "task_message",
+                // `task_model`, beside the other three: a child answering on the wrong model is
+                // not a child that needs correcting or stopping, and a seat holding only those two
+                // has no answer to a third kind of wrong.
+                "task_model",
                 "task_resume",
                 "task_start",
                 "hosts",
@@ -1268,6 +1272,10 @@ pub mod roles {
                 "task",
                 "task_result",
                 "task_message",
+                // `task_model` with the family: the seat that runs the operator's own sessions is
+                // the seat that hands a long job to a child and finds out, an hour in, that the
+                // model under it is the wrong one. It took the ceiling below with it.
+                "task_model",
                 "task_resume",
                 // `hosts`: which machines exist, and which is least loaded. Read from the
                 // operator's file at the call, because the list is theirs and the prompt is a
@@ -1357,7 +1365,11 @@ pub mod roles {
         // The declared ceiling is this list's own count and not DEFAULT_MAX_TOOLS: the
         // number is written down where somebody deciding can read it, and a ceiling
         // quietly raised for everybody is not a ceiling.
-        r.max_tools = 41;
+        //
+        // 42 with `task_model` (R482): moving a child's model is the fourth thing a parent does to
+        // work it handed off — start it, read it, correct it, stop it — and none of the three that
+        // were here reaches which model the child answers on. Nothing left the list for it.
+        r.max_tools = 42;
         r
     }
 
@@ -1463,11 +1475,17 @@ pub mod roles {
                 "task",
                 "task_result",
                 "task_message",
+                // `task_model` with the family, and this seat is full after it: a coder that can
+                // start a child, read it, correct it and stop it can also find it answering on a
+                // model that cannot do the work. Seventeen against `DEFAULT_MAX_TOOLS` (17) — the
+                // next tool here is a ceiling decision, not an addition.
+                "task_model",
                 "task_resume",
                 "task_start",
                 // `hosts`, beside `task`: this seat can place a child on another machine, so it
-                // has to be able to see which machines there are. Read-only, and the seat has the
-                // room for it: sixteen tools against `DEFAULT_MAX_TOOLS` (17).
+                // has to be able to see which machines there are. Read-only, and one of the two
+                // rows that fill the seat: with `task_model` it is seventeen against
+                // `DEFAULT_MAX_TOOLS` (17), which is why the entry above says what the next one costs.
                 "hosts",
             ],
         )

@@ -1715,6 +1715,10 @@ impl TaskRunner for Named {
         self.asked.lock().unwrap().push(handle.to_string());
         Ok(format!("stopped `{handle}`"))
     }
+    fn set_model(&self, handle: &str, model: &str) -> Result<String, String> {
+        self.asked.lock().unwrap().push(handle.to_string());
+        Ok(format!("`{handle}` is set to answer on `{model}`"))
+    }
 }
 
 /// A child is named by its handle or its slug, the job rule case by case: the handle wins, a name
@@ -1810,8 +1814,8 @@ fn a_task_childs_slug_is_given_or_derived_and_made_unique() {
 }
 
 /// The tools take the slug where they took the handle, and say the name back: `task` labels the
-/// child it started, `task_result`, `task_message` and `task_resume` reach the runner with the
-/// handle the slug stands for, and a shared name reaches nothing.
+/// child it started, `task_result`, `task_message`, `task_resume` and `task_model` reach the runner
+/// with the handle the slug stands for, and a shared name reaches nothing.
 #[test]
 fn the_task_tools_take_a_slug_and_name_the_child_by_it() {
     use crate::runtime::{Registry, ToolRuntime};
@@ -1826,6 +1830,8 @@ fn the_task_tools_take_a_slug_and_name_the_child_by_it() {
     reg.register(Box::new(TaskMessageTool::new(runner.clone())))
         .unwrap();
     reg.register(Box::new(TaskResumeTool::new(runner.clone())))
+        .unwrap();
+    reg.register(Box::new(TaskModelTool::new(runner.clone())))
         .unwrap();
     let d = crate::backend::tempdir::TempDir::new();
     let backend = crate::backend::HostBackend::new(d.path()).unwrap();
@@ -1900,9 +1906,18 @@ fn the_task_tools_take_a_slug_and_name_the_child_by_it() {
         "{:?}",
         back.outcome
     );
+    let moved = call(
+        "task_model",
+        r#"{"task": "bench-2", "model": "deepseek/deepseek-flash"}"#,
+    );
+    assert!(
+        moved.payload.contains("`s-1-sub-7` is set to answer on"),
+        "{}",
+        moved.payload
+    );
     assert_eq!(
         runner.asked.lock().unwrap().as_slice(),
-        ["s-1-sub-1", "s-1-sub-7", "s-1-sub-1-sub-2"],
+        ["s-1-sub-1", "s-1-sub-7", "s-1-sub-1-sub-2", "s-1-sub-7"],
         "each tool reached the runner with the handle the name stands for"
     );
 
@@ -1912,6 +1927,7 @@ fn the_task_tools_take_a_slug_and_name_the_child_by_it() {
         ("task_result", r#"{"task": "bench"}"#),
         ("task_message", r#"{"task": "bench", "text": "x"}"#),
         ("task_resume", r#"{"task": "bench"}"#),
+        ("task_model", r#"{"task": "bench", "model": "x"}"#),
     ] {
         let refused = call(tool, args);
         assert!(

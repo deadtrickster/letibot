@@ -2792,6 +2792,309 @@ fn a_forwarded_turn_end_line_waits_for_the_childs_turn_to_end() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A box whose `providers.toml` is the test's own, and the guard that keeps the pointer held for
+/// the whole test. Both `/models` doors - the one a head types into and the one a parent's tool
+/// resolves through - read the BOX's file (`models_request(…, None)`), so the pointer is the only
+/// hermetic way in. Here `deepseek` has a key and `glm-coding` has none, which is the whole
+/// difference between the switch that lands and the one that comes back with
+/// `/models glm-coding --key PASTE`; on a machine with no keys at all, these tests say the same
+/// thing, which the standing harnessd reds on this box's own file are what this avoids.
+fn a_box_with_its_own_providers(tag: &str) -> (letibot_testenv::EnvGuard, PathBuf) {
+    let mut env = letibot_testenv::EnvGuard::lock();
+    let dir =
+        letibot_sessionlog::testing::scratch_root().join(format!("{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = dir.join("config").join("letibot");
+    std::fs::create_dir_all(&config).expect("the scratch config directory");
+    std::fs::write(
+        config.join("providers.toml"),
+        "[deepseek]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
+    )
+    .expect("the fixture's providers");
+    env.set("XDG_CONFIG_HOME", dir.join("config"));
+    (env, dir)
+}
+
+/// A parent with a runner, and the one child it started: a hub in the parent's registry, a slot
+/// owned by the parent, and a harness over that hub - the three pieces the daemon keeps on three
+/// threads and a test has to hold in one. The child answers on `local`, which is what makes
+/// `deepseek/deepseek-flash` a move rather than a no-op.
+struct ParentAndChild {
+    /// Held, not used: the pointer to this test's own `providers.toml` is what both doors read, and
+    /// the guard puts the box's back when the test ends.
+    _env: letibot_testenv::EnvGuard,
+    dir: PathBuf,
+    /// The parent's own hub, where a child's row is published.
+    parent_hub: Arc<letibot_sessionlog::Hub>,
+    /// The child's hub: the queue the parent's line lands on, and the reader of it between turns.
+    child_hub: Arc<letibot_sessionlog::Hub>,
+    /// The shared tree slot list, which is what makes one child's handle knock on the same slot for
+    /// its parent's runner and for a second runner over the same parts.
+    slots: crate::harness::children::TaskSlots,
+    parts: Parts,
+    runner: HarnessTaskRunner,
+    child: Harness,
+}
+
+const A_CHILD_OF_S_PARENT: &str = "s-parent-sub-1";
+
+fn a_parent_and_the_child_it_started(tag: &str) -> ParentAndChild {
+    use crate::harness::children::TaskSlot;
+    let (env, dir) = a_box_with_its_own_providers(tag);
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-parent".into();
+    let mut parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    // The tree's slot list, shared: the one the daemon hands every runner of one tree, which is
+    // why a handle that is not this session's child has to be refused by name rather than missed.
+    let slots: crate::harness::children::TaskSlots = Default::default();
+    parts.tree_slots = Some(slots.clone());
+    let registry = letibot_sessionlog::registry::Registry::new();
+    let parent_hub = registry
+        .create_under("s-parent", "the parent", Default::default(), None)
+        .expect("the parent's hub");
+    let child_hub = registry
+        .create_under(
+            A_CHILD_OF_S_PARENT,
+            "the child",
+            Default::default(),
+            Some("s-parent".into()),
+        )
+        .expect("the child's hub");
+    // A child's hub is read by its own thread, and `take_own_work_until` is that thread's door: the
+    // one that reads a queued line between turns. Without this the hub has the daemon's worker.
+    child_hub.owned_by_its_own_thread();
+    let runner = HarnessTaskRunner::for_enqueue(&parts, base.clone(), registry.clone(), Vec::new());
+    *runner
+        .local_window
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Some(32_768));
+    slots.lock().expect("task slots").push((
+        A_CHILD_OF_S_PARENT.into(),
+        Arc::new(TaskSlot::new("s-parent")),
+    ));
+    let mut child_cfg = base;
+    child_cfg.session_id = A_CHILD_OF_S_PARENT.into();
+    child_cfg.parent_session_id = Some("s-parent".into());
+    let child = Harness::open_with_registry(
+        &parts,
+        child_cfg,
+        child_hub.clone(),
+        None,
+        None,
+        registry.clone(),
+    )
+    .expect("the child opens");
+    assert_eq!(child.model_name(), "local");
+    ParentAndChild {
+        _env: env,
+        dir,
+        parent_hub,
+        child_hub,
+        slots,
+        parts,
+        runner,
+        child,
+    }
+}
+
+/// R482, the parent's door. `task_model` moves the child a session started: the parent never
+/// touches the engine under a child it does not own a thread of - it queues the same line a head
+/// types at that child - and the child answers it as itself, so the model the child's NEXT turn
+/// answers on is the one the parent named. The defect this pins is the shape of the door: a tool
+/// that reported a move it had not made, or made one by writing a row no session was reading.
+#[test]
+fn a_parents_task_model_moves_the_child_it_started_and_its_next_turn_answers_on_it() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let mut world = a_parent_and_the_child_it_started("parent-task-model");
+
+    let said = world
+        .runner
+        .set_model(A_CHILD_OF_S_PARENT, "deepseek/deepseek-flash")
+        .expect("the child is live, the name is the box's, so the line is queued");
+    assert!(said.contains("deepseek/deepseek-flash"), "{said}");
+    // The parent's call moved nothing by itself. It has no hand in the child's engine: the child
+    // answers on what its own thread put in place, and that thread has not read the queue yet.
+    assert_eq!(
+        world.child.model_name(),
+        "local",
+        "THE DEFECT this shape removes: a parent's tool re-seating a child under its own thread"
+    );
+
+    // The child's between-turns door takes it - `serve_child_with`'s `take_own_work_until` - and
+    // reads it as the verb it is.
+    let work = world.child_hub.take_own_work_until(None);
+    let letibot_sessionlog::hub::OwnWork::Command(cmd) = work else {
+        panic!("the child's queue held no command: {work:?}");
+    };
+    assert_eq!(
+        crate::harness::children::child_command(&cmd.kind),
+        crate::harness::children::ChildCommand::Models,
+        "a parent's model line is the child's own `/models`, answered by the child"
+    );
+    let letibot_sessionlog::CommandKind::Slash { line } = &cmd.kind else {
+        unreachable!("`child_command` answers `/models` and nothing else");
+    };
+    assert_eq!(line, "models deepseek/deepseek-flash", "{line}");
+    let reply = world.child.apply_a_models_line(line);
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(
+        world.child.model_name(),
+        "deepseek/deepseek-flash",
+        "the child's next turn answers on the model the parent named: {:?}",
+        reply.lines
+    );
+    // And the pane is told. The child publishes its own model move to its parent's hub, so the row
+    // the operator looks at says the model the PARENT chose: a tool that moved a child and left its
+    // row naming the old one would be a switch the dashboard contradicts.
+    let on_the_row: Vec<String> = world
+        .parent_hub
+        .retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            letibot_sessionlog::SessionEvent::Subagent {
+                subagent_id, model, ..
+            } if subagent_id == A_CHILD_OF_S_PARENT => Some(model.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        on_the_row.last().map(String::as_str),
+        Some("deepseek/deepseek-flash"),
+        "the child's own row never learned what the parent moved it to: {on_the_row:?}"
+    );
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+/// An unknown name and a door with no key behind it are refused at the parent, with the fix
+/// `/models` gives - not a paraphrase of it, the SAME lines. The comparison is the test: the
+/// parent resolves through the same function the child's door resolves through, so the two
+/// refusals cannot drift, and nothing was queued at the child either way.
+#[test]
+fn a_parents_task_model_refuses_a_name_the_box_cannot_answer_to_with_the_same_fix() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let mut world = a_parent_and_the_child_it_started("parent-task-model-refused");
+
+    for want in ["no-such-door-at-all", "glm-coding"] {
+        let refused = world
+            .runner
+            .set_model(A_CHILD_OF_S_PARENT, want)
+            .expect_err("{want} is not a model this box answers on");
+        // The child's own door, asked the same word in its own file: one implementation, so the
+        // parent's refusal is `/models`'s refusal, fix line and all.
+        let at_the_child = world.child.apply_a_models_line(&format!("models {want}"));
+        assert!(!at_the_child.ok, "{want} resolved where it should not have");
+        assert_eq!(
+            refused,
+            at_the_child.lines.join("\n"),
+            "the parent's refusal is not the one `/models` gives for `{want}`"
+        );
+        // The shape of the fix, whatever the word: a key can be pasted at the door.
+        if want == "glm-coding" {
+            assert!(
+                refused.contains("/models glm-coding --key PASTE"),
+                "the missing-key refusal lost its fix: {refused}"
+            );
+        }
+        // Nothing reached the child: no line on its queue, no model moved.
+        assert!(
+            !world.child_hub.work_pending(),
+            "a refused name was still queued at `{A_CHILD_OF_S_PARENT}`"
+        );
+        assert_eq!(world.child.model_name(), "local", "{want}");
+    }
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+/// The switch lands between turns, not mid-call. A parent's line is a queued command, so a child
+/// with a turn in flight is not re-seated under it: with `turn-end` named, the running turn reads
+/// the line and RECORDS the switch rather than making it, and the model moves where the turn ends.
+/// A word the parent can name because the line it sends is `/models`' line, moment words included.
+#[test]
+fn a_parents_model_line_waits_for_the_childs_turn_to_end() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let mut world = a_parent_and_the_child_it_started("parent-task-model-turn-end");
+    // A turn in flight, told the way the daemon tells it: the flag the round sets and the queue
+    // reads. A fixture's provider answers in a millisecond, so this is the fact, not a race.
+    world
+        .child
+        .prompt_in_flight
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    world
+        .runner
+        .set_model(A_CHILD_OF_S_PARENT, "deepseek/deepseek-flash turn-end")
+        .expect("the child is live and the word is one `/models` takes");
+    // The running turn's own door reads the line - the only one that could move it mid-turn - and
+    // what it does with a `turn-end` is stand at the turn's end.
+    assert!(
+        !world.child.apply_queued_model(),
+        "a turn-end switch was made where a turn is in flight"
+    );
+    assert_eq!(
+        world.child.model_name(),
+        "local",
+        "THE DEFECT: a parent's switch arriving under a call in flight"
+    );
+    assert_eq!(
+        world.child.pending_switch.as_ref().map(|p| p.when),
+        Some(crate::harness::models::SwitchWhen::TurnEnd),
+        "the moment the parent named is the one recorded"
+    );
+    // The turn's end is where it stands.
+    world.child.apply_pending_switch();
+    assert_eq!(
+        world.child.model_name(),
+        "deepseek/deepseek-flash",
+        "and it did not wait past the turn it was told to wait out"
+    );
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+/// A parent moves ITS children, and nobody else's. `task_result` reads the whole tree on purpose -
+/// an ancestor collects what a grandchild answered - but a model is the other direction: the
+/// session that started a child chose what it answers on, and only that session can change it.
+#[test]
+fn a_parent_cannot_move_a_child_it_did_not_start() {
+    use crate::harness::children::TaskSlot;
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let world = a_parent_and_the_child_it_started("parent-task-model-not-mine");
+    // A second runner over the SAME parts, standing for another session of the same tree: the slot
+    // list is shared down the tree, so its handle is on the list, and only the owner is not this.
+    let mut other_cfg = world.runner.base.clone();
+    other_cfg.session_id = "s-a-nobody".into();
+    let other = HarnessTaskRunner::for_enqueue(
+        &world.parts,
+        other_cfg,
+        world.runner.registry.clone(),
+        Vec::new(),
+    );
+    let refused = other
+        .set_model(A_CHILD_OF_S_PARENT, "deepseek/deepseek-flash")
+        .expect_err("a child of another session is not this one's to move");
+    assert!(refused.contains("s-parent"), "{refused}");
+    assert!(
+        !world.child_hub.work_pending(),
+        "the refusal still queued a line at the child"
+    );
+    // And the same runner, asked about a slot its OWN session never started: the arm is the
+    // owner's name and not a missing handle, which is what makes it say who does hold it.
+    world.slots.lock().expect("task slots").push((
+        "s-a-nobody-sub-1".into(),
+        Arc::new(TaskSlot::new("s-a-nobody")),
+    ));
+    let refused = world
+        .runner
+        .set_model("s-a-nobody-sub-1", "deepseek/deepseek-flash")
+        .expect_err("the slot is on the shared list and is not this session's");
+    assert!(refused.contains("s-a-nobody"), "{refused}");
+    assert!(
+        !world.child_hub.work_pending(),
+        "a child of another session was still told"
+    );
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
 /// The "when" card answered for a scope of CHILDREN: the choice and the moment go to the running
 /// children, and this session's own model does not move - which is the one thing a shared `Asked`
 /// cell could get wrong, since every other answer in it is a switch of this conversation.

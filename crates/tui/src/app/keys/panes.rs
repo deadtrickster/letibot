@@ -177,6 +177,7 @@ impl App {
                 None => ControlFlow::Continue(()),
             },
             Act::Peek => self.subagents_peek(),
+            Act::Model => self.subagents_model(),
             Act::Hand => self.skill_hand(),
             // `o` goes into the reviewer's session: the row under the cursor, or the one opened
             // whole.
@@ -528,6 +529,31 @@ impl App {
         let id = row.session_id.clone();
         self.ask_peek(&id);
         ControlFlow::Break(Some(Action::Peek(id)))
+    }
+
+    /// `M`: the model of the child under the cursor. It is the switch into that child and THEN the
+    /// card, because a model card is aimed at the session the head is seated in: what it lists, what
+    /// it prices and what the line it emits is sent to are all that session's own. Drawn from over
+    /// here it would be the parent's models wearing the child's name. The ask is held until a
+    /// `Hello` arrives for THAT session (the head's `model_card_for`), so a switch that lands
+    /// elsewhere never opens the wrong card.
+    fn subagents_model(&mut self) -> ControlFlow<Option<Action>> {
+        let stops = self.subagent_stops();
+        let Some(SubStop::Agent(i)) = stops
+            .get(self.subagents_sel.min(stops.len().saturating_sub(1)))
+            .copied()
+        else {
+            return ControlFlow::Continue(());
+        };
+        let row = &self.subagents[i];
+        if let Some(why) = row.no_session_yet() {
+            self.say(&format!(
+                "that subagent is {why} - no session to pick a model for"
+            ));
+            return ControlFlow::Break(None);
+        }
+        self.model_card_for = Some(row.session_id.clone());
+        self.subagents_enter()
     }
 
     /// Enter on the todos pane reads the row under the cursor whole, in an overlay - the one place a
