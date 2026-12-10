@@ -369,7 +369,9 @@ pub fn runner_tools_with(
     reg.register(Box::new(
         builtins::bash::Bash::default().with_foreground(foreground),
     ))?;
-    reg.register(Box::new(builtins::jobs::JobList))?;
+    // No runner here: this is the set for a runtime that starts no children, so the listing is
+    // this session's own and says so.
+    reg.register(Box::new(builtins::jobs::JobList::default()))?;
     reg.register(Box::new(builtins::jobs::JobOutput))?;
     reg.register(Box::new(builtins::jobs::JobWait))?;
     reg.register(Box::new(builtins::jobs::JobExtend))?;

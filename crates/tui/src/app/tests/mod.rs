@@ -1264,6 +1264,7 @@ fn daemon_job(id: &str, command: &str, running: bool) -> letibot_sessionlog::pro
         // Unnamed by default, which is the row every one of these tests was written
         // against; `named_job` is the one that states a name.
         slug: String::new(),
+        child: String::new(),
         how: "asked".into(),
         state: if running {
             "running".into()

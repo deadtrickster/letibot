@@ -10,7 +10,7 @@ use letibot_transcript::text::clip_chars;
 use serde_json::Value;
 
 use crate::backend::ExecBackend;
-use crate::exec::{JobId, JobView, ProcessHost, ScopeId, ScopeKind, Waited};
+use crate::exec::{Firing, JobId, JobView, Monitor, ProcessHost, ScopeId, ScopeKind, Waited};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
 
@@ -446,15 +446,37 @@ fn secs(d: Duration) -> String {
 
 /// The two lines a `job_list` opens with: the denominator, and where the rest went when
 /// nothing is running. Pure so the wording is assertable without a host or a cgroup tree.
+///
+/// `child_rows` is "the listing below carries a RUNNING child's open work": the sentence this
+/// function used to lead with, `Nothing is running`, was FALSE for the tree while a child was
+/// mid-build (mac1 #4421), and a reader who saw it had no reason to read on. A clause that names
+/// what it is talking about is cheaper than a reader's wrong `job_kill`.
 fn job_list_summary(
     want: Option<&str>,
     everything: bool,
     total: usize,
     in_scope: usize,
     running: usize,
+    child_rows: bool,
 ) -> String {
     let settled = in_scope - running;
     let jobs = counted(total, "job", "jobs");
+    // Nothing of THIS session's own, but not nothing at all: say which of the two it is.
+    if running == 0 && child_rows {
+        return format!(
+            "Nothing of your own is running{}; your RUNNING children hold open work, listed under \
+             their own name below.\n",
+            if settled > 0 {
+                format!(
+                    ", and {} {} settled",
+                    counted(settled, "job", "jobs"),
+                    have(settled)
+                )
+            } else {
+                String::new()
+            },
+        );
+    }
     // Nothing running is the answer, so it goes first; the settled count inside it says
     // where the rest went, rather than being said again on the line below.
     if running == 0 && settled > 0 {
@@ -497,7 +519,7 @@ fn job_list_summary(
 /// tree without a host - which is the whole point of a listing.
 #[cfg(test)]
 fn job_row(j: &JobView) -> String {
-    job_row_said(j, &mut std::collections::HashSet::new())
+    job_row_said(j, &mut std::collections::HashSet::new(), None)
 }
 
 /// A cgroup's pids are the host's, and the model's shell has its own PID namespace: a `ps` from
@@ -505,7 +527,16 @@ fn job_row(j: &JobView) -> String {
 const PID_CAVEAT: &str = "\nA pid above is a host pid, which your shell cannot see (it has its own \
      PID namespace): `ps` and `kill` prove nothing about these jobs. Use `job_kill`.\n";
 
-fn job_row_said(j: &JobView, said: &mut std::collections::HashSet<String>) -> String {
+/// `child` tags the row as one of the session's RUNNING children's, named the way the parent calls
+/// that child. A parent that reads one listing must not take a child's job for its own — the handle
+/// is the child's, and `job_kill` would refuse it — so the tag is on the row rather than in a header
+/// a reader may have scrolled past. `None` is this session's own job, which is every row this
+/// function built before there were child rows.
+fn job_row_said(
+    j: &JobView,
+    said: &mut std::collections::HashSet<String>,
+    child: Option<&str>,
+) -> String {
     let running = j.state.is_running();
     let mut s = format!(
         "\n{}  [{}]\n  command: {}\n  scope:   {} — {}\n",
@@ -517,6 +548,9 @@ fn job_row_said(j: &JobView, said: &mut std::collections::HashSet<String>) -> St
         j.owner,
         j.owner.kind.reaped_when(),
     );
+    if let Some(c) = child {
+        s.push_str(&format!("  child:   {c}\n"));
+    }
     if running {
         s.push_str(&format!("  pid:     {} — a host pid\n", j.pid));
     } else {
@@ -586,7 +620,130 @@ fn live_lines_said(j: &JobView, said: &mut std::collections::HashSet<String>) ->
     s
 }
 
-pub struct JobList;
+/// How many of one child's rows one listing shows. The child's own history is its own to read; the
+/// parent is being told what its children are holding, and forty of a child's finished `grep`s would
+/// bury the parent's own rows, which is the defect this tool already refuses for one session.
+const CHILD_ROWS_SHOWN: usize = 20;
+
+/// The line above a RUNNING children's rows: what the section is, and the two things a reader must
+/// not infer from it — that a child's handle is the parent's to end, and that a child with no row
+/// here has done nothing.
+const CHILDREN_LEAD: &str = "\nyour RUNNING children hold work of their own, listed under their own \
+     name. A child's handle is NOT yours to `job_kill` — it belongs to the child's session — and its \
+     finished one-shot commands are not listed here: ask the child, or read its session's `job_list`.\n";
+
+/// One RUNNING child's part of the parent's listing: a header naming the child and counting what it
+/// holds, then its rows, each tagged. Empty when it holds nothing this listing shows, so a parent of
+/// three idle children gets its own answer and no section.
+///
+/// The rule is the tool's own rule applied to the child: open work always, backgrounded work only
+/// under `all`, and a finished one-shot command never — a parent asking what its children are HOLDING
+/// is not asking for their history.
+fn child_listing(
+    label: &str,
+    jobs: Vec<JobView>,
+    monitors: Option<(Vec<std::sync::Arc<Monitor>>, Vec<Firing>)>,
+    everything: bool,
+    said: &mut std::collections::HashSet<String>,
+) -> String {
+    let shown: Vec<_> = jobs
+        .iter()
+        .filter(|j| j.state.is_running() || (everything && j.background.is_some()))
+        .collect();
+    let live = monitors
+        .as_ref()
+        .map(|(m, _)| m.clone())
+        .unwrap_or_default();
+    let fired: Vec<Firing> = if everything {
+        monitors
+            .as_ref()
+            .map(|(_, f)| f.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if shown.is_empty() && live.is_empty() && fired.is_empty() {
+        return String::new();
+    }
+    // The window says it is one: the child holds more than the listing shows, and the count is the
+    // difference — never silence, which is what made the answer this replaces untrustworthy.
+    let held = jobs
+        .iter()
+        .filter(|j| j.state.is_running() || j.background.is_some())
+        .count();
+    // The rows the window actually prints. The cap is what makes a held count larger than a printed
+    // one even when the `all` rule withholds nothing, so the note has to be measured against this.
+    let printed = shown.len().min(CHILD_ROWS_SHOWN);
+    let mut head = format!(
+        "\n  {} — {}{}{}",
+        label,
+        counted(shown.len(), "open job", "open jobs"),
+        if live.is_empty() && fired.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", {} watching, {} fired",
+                counted(live.len(), "monitor", "monitors"),
+                fired.len()
+            )
+        },
+        if held > printed {
+            format!(" ({} more not listed)", held - printed)
+        } else {
+            String::new()
+        },
+    );
+    head.push(':');
+    let mut out = head;
+    for j in shown.iter().take(CHILD_ROWS_SHOWN) {
+        out.push_str(&job_row_said(j, said, Some(label)));
+    }
+    for m in &live {
+        out.push_str(&format!(
+            "  {} — watching {}\n    child: {}\n    owner: {} — {}\n    declared by: {}; {} left of a \
+             {:.0}s ttl\n",
+            m.name,
+            m.watch.describe(),
+            label,
+            m.owner,
+            m.owner.kind.reaped_when(),
+            m.declared_by,
+            m.remaining().map(secs).unwrap_or_else(|| "none".into()),
+            m.ttl().as_secs_f32(),
+        ));
+    }
+    for f in &fired {
+        out.push_str(&format!(
+            "  {} — was watching {} — {} (child: {})\n",
+            f.name,
+            f.watch,
+            f.fired.word(),
+            label
+        ));
+    }
+    out
+}
+
+/// `job_list`, with the runner that can hand over a RUNNING child's process table. Without one the
+/// listing is this session's own and nothing else — the honest answer for a seat that starts no
+/// children.
+#[derive(Default)]
+pub struct JobList {
+    tasks: Option<std::sync::Arc<dyn super::task::TaskRunner>>,
+}
+
+impl JobList {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Read a RUNNING child's jobs too, tagged with the child. The runner is the only thing that
+    /// knows which children are still here, and the listing must not show a child whose thread has
+    /// ended: its jobs went with its session.
+    pub fn with_tasks(tasks: std::sync::Arc<dyn super::task::TaskRunner>) -> Self {
+        Self { tasks: Some(tasks) }
+    }
+}
 
 impl Tool for JobList {
     fn schema(&self) -> ToolSchema {
@@ -607,12 +764,15 @@ impl Tool for JobList {
              **Those pids are the host's and your shell cannot see them — it has its own PID \
              namespace — so `ps` and `kill` prove nothing about a job; use `job_list` and \
              `job_kill`.** This reads cgroup membership, so it has no pattern that could \
-             match the process asking.",
+             match the process asking. A session that starts children sees their open work here \
+             too, each row tagged `child:` with the child's name and read-only — the handle is the \
+             child's, so `job_kill` at this session refuses it. A child whose thread has ended is \
+             not listed at all.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "scope": {"type": "string", "description": "Show only jobs owned by this scope: `turn`, `session`, or an explicit scope's name."},
-                    "all": {"type": "boolean", "description": "Include the jobs that have already settled. Off by default: without it the listing is the ACTIVE jobs only, with the number hidden stated."}
+                    "scope": {"type": "string", "description": "Show only jobs owned by this scope: `turn`, `session`, or an explicit scope's name. A child's work is listed only in the unscoped listing - a child's jobs live in the child's own scopes."},
+                    "all": {"type": "boolean", "description": "Include the jobs that have already settled. Off by default: without it the listing is the ACTIVE jobs only, with the number hidden stated. For your RUNNING children this adds their backgrounded jobs and their fired monitors; a child's finished one-shot commands are never listed here."}
                 }
             }),
             // Reads the harness's own tables and changes nothing. Clause 4 says
@@ -646,6 +806,26 @@ impl Tool for JobList {
         };
 
         let mut body = String::new();
+        // A RUNNING child's open work, gathered BEFORE the opening line: the line has to know it
+        // exists, because `Nothing is running` over a tree that is running something is the lie
+        // this whole section exists to end (mac1 #4421). Read-only — every row names its child,
+        // and a child's handle is refused at `job_kill` from here.
+        let mut child_rows = String::new();
+        // Not under a `scope`: that word names one of THIS session's scopes, and a child's jobs
+        // live in the child's — filtering them by the parent's scope name would answer a question
+        // nobody asked, in a vocabulary that is not theirs.
+        if let Some(tasks) = self.tasks.as_ref().filter(|_| want.is_none()) {
+            for ch in tasks.child_hosts() {
+                let watches = ch.host.monitors().map(|m| (m.list(), m.firings()));
+                child_rows.push_str(&child_listing(
+                    &ch.label,
+                    ch.host.jobs(),
+                    watches,
+                    everything,
+                    &mut std::collections::HashSet::new(),
+                ));
+            }
+        }
         // The denominator, first and always: "0 jobs" under a filter is not the same fact
         // as "0 jobs", so the wording is a pure function and `job_list_summary` is asserted.
         body.push_str(&job_list_summary(
@@ -654,15 +834,22 @@ impl Tool for JobList {
             all.len(),
             in_scope.len(),
             running.len(),
+            !child_rows.is_empty(),
         ));
 
         // What is the same for every row is said once: the pid caveat after the rows, and a
         // memory clause shared with an earlier row as a reference to it.
         let mut said = std::collections::HashSet::new();
         for j in &jobs {
-            body.push_str(&job_row_said(j, &mut said));
+            body.push_str(&job_row_said(j, &mut said, None));
         }
-        if jobs.iter().any(|j| j.state.is_running()) {
+
+        if !child_rows.is_empty() {
+            body.push_str(CHILDREN_LEAD);
+            // The child's memory clauses are its own, so the parent's rows do not vouch for them.
+            body.push_str(&child_rows);
+        }
+        if jobs.iter().any(|j| j.state.is_running()) || !child_rows.is_empty() {
             body.push_str(PID_CAVEAT);
         }
 
@@ -1816,8 +2003,8 @@ mod tests {
         let tools: Vec<(&str, Access, String)> = vec![
             (
                 "job_list",
-                JobList.schema().access,
-                JobList.schema().description,
+                JobList::default().schema().access,
+                JobList::default().schema().description,
             ),
             (
                 "job_output",
@@ -1853,7 +2040,7 @@ mod tests {
         // Blocked rather than guarded: if this ever fails, somebody
         // added the argument that brings the whole failure mode back.
         for s in [
-            JobList.schema(),
+            JobList::default().schema(),
             JobOutput.schema(),
             JobWait.schema(),
             JobKill::new().schema(),
@@ -2126,7 +2313,7 @@ mod tests {
     /// that silently drops forty settled jobs is the same defect as burying them.
     #[test]
     fn the_default_listing_is_the_active_jobs_and_says_what_it_hid() {
-        let head = job_list_summary(None, false, 44, 44, 1);
+        let head = job_list_summary(None, false, 44, 44, 1, false);
         assert!(
             head.contains("1 of 44 jobs this session has started are still running"),
             "{head}"
@@ -2142,7 +2329,7 @@ mod tests {
         );
 
         // With `all`, nothing is hidden and no note is owed - the count is the old one.
-        let every = job_list_summary(None, true, 44, 44, 1);
+        let every = job_list_summary(None, true, 44, 44, 1, false);
         assert!(
             every.contains("44 jobs this session has started"),
             "{every}"
@@ -2154,7 +2341,7 @@ mod tests {
 
         // Nothing running is an answer, not an empty listing - and it leads, because the live
         // run of this default printed the same fact twice, one line apart (see the function).
-        let idle = job_list_summary(None, false, 44, 44, 0);
+        let idle = job_list_summary(None, false, 44, 44, 0, false);
         assert!(
             idle.starts_with("Nothing is running; 44 jobs have settled"),
             "{idle}"
@@ -2169,7 +2356,7 @@ mod tests {
         );
 
         // And the scope arm keeps the same promise about what it hid *there*.
-        let scoped = job_list_summary(Some("turn"), false, 44, 7, 2);
+        let scoped = job_list_summary(Some("turn"), false, 44, 7, 2, false);
         assert!(
             scoped.contains("2 of 44 jobs this session started are still running in scope `turn`"),
             "{scoped}"
@@ -2178,7 +2365,7 @@ mod tests {
             scoped.contains("5 settled jobs there are not listed"),
             "{scoped}"
         );
-        let scoped_all = job_list_summary(Some("turn"), true, 44, 7, 2);
+        let scoped_all = job_list_summary(Some("turn"), true, 44, 7, 2, false);
         assert!(
             scoped_all.contains("7 of 44 jobs this session started are in scope `turn`"),
             "{scoped_all}"
@@ -2186,25 +2373,106 @@ mod tests {
         assert!(!scoped_all.contains("not listed"), "{scoped_all}");
     }
 
+    /// A child's rows are capped, and the header counts what it did not print: one busy child must
+    /// not push the rest of the parent's answer away, and silence about the rest is what made the
+    /// listing untrustworthy.
+    #[test]
+    fn a_childs_rows_are_capped_and_the_header_says_so() {
+        let many: Vec<JobView> = (0..CHILD_ROWS_SHOWN + 5)
+            .map(|i| view(&format!("j{i}"), None))
+            .collect();
+        let text = child_listing(
+            "build · s-me-sub-1",
+            many,
+            None,
+            false,
+            &mut std::collections::HashSet::new(),
+        );
+        assert!(text.contains("25 open jobs (5 more not listed)"), "{text}");
+        assert_eq!(
+            text.lines().filter(|l| l.starts_with("  child:")).count(),
+            CHILD_ROWS_SHOWN,
+            "exactly the cap is printed"
+        );
+        // Under the cap there is no note: a short answer says nothing about hiding anything.
+        let few = child_listing(
+            "build · s-me-sub-1",
+            vec![view("j1", None)],
+            None,
+            false,
+            &mut std::collections::HashSet::new(),
+        );
+        assert!(!few.contains("more not listed"), "{few}");
+        // A child with nothing to show is no section at all - not an empty header, and not the
+        // parent's answer turned into a list of idle children.
+        assert!(
+            child_listing(
+                "build · s-me-sub-1",
+                vec![JobView {
+                    state: crate::exec::JobState::Exited { code: 0 },
+                    background: None,
+                    ..view("j1", None)
+                }],
+                None,
+                false,
+                &mut std::collections::HashSet::new(),
+            )
+            .is_empty(),
+            "a finished one-shot is the child's own history"
+        );
+    }
+
+    /// `Nothing is running` is a different sentence from `Nothing of your own is running`, and the
+    /// second is the true one when a child is holding work: the whole defect was a parent told the
+    /// tree was idle while its child ran a job (mac1 #4421).
+    #[test]
+    fn nothing_of_ones_own_is_said_when_a_child_holds_work() {
+        let own = job_list_summary(None, false, 3, 3, 0, false);
+        assert!(
+            own.starts_with("Nothing is running; 3 jobs have settled"),
+            "{own}"
+        );
+        let with_children = job_list_summary(None, false, 3, 3, 0, true);
+        assert!(
+            with_children.starts_with("Nothing of your own is running, and 3 jobs have settled"),
+            "{with_children}"
+        );
+        assert!(
+            with_children.contains("your RUNNING children hold open work"),
+            "{with_children}"
+        );
+        assert!(
+            !with_children.contains("all: true shows"),
+            "it does not offer `all` as the way back to work that is already listed: {with_children}"
+        );
+        // With nothing settled behind it, the clause is not said.
+        let idle = job_list_summary(None, false, 0, 0, 0, true);
+        assert!(
+            idle.starts_with("Nothing of your own is running;"),
+            "{idle}"
+        );
+        assert!(!idle.contains("settled"), "{idle}");
+    }
+
     /// The verb agrees with the count beside it, because a number in words is only half the
     /// sentence: `1 job has settled` and `43 jobs have settled` are the same fact, said two ways.
     #[test]
     fn a_verb_agrees_with_the_count_beside_it() {
-        let one = job_list_summary(None, false, 1, 1, 0);
+        let one = job_list_summary(None, false, 1, 1, 0, false);
         assert!(
             one.starts_with("Nothing is running; 1 job has settled"),
             "{one}"
         );
-        let many = job_list_summary(None, false, 3, 3, 0);
+        let many = job_list_summary(None, false, 3, 3, 0, false);
         assert!(
             many.starts_with("Nothing is running; 3 jobs have settled"),
             "{many}"
         );
-        let scoped = job_list_summary(Some("turn"), false, 1, 1, 0);
+        let scoped = job_list_summary(Some("turn"), false, 1, 1, 0, false);
         assert!(scoped.contains("1 job there has settled"), "{scoped}");
         // The one that is still running leaves a count of one settled behind it, and the
         // sentence has to be grammatical for that too.
-        let rest = job_list_summary(None, false, 2, 2, 1);
+        let rest = job_list_summary(None, false, 2, 2, 1, false);
         assert!(rest.contains("1 job settled and not listed"), "{rest}");
         assert!(!rest.contains("1 have"), "{rest}");
     }
@@ -2248,12 +2516,12 @@ mod tests {
     #[test]
     fn a_count_is_said_in_words_not_a_placeholder() {
         // The singular and the plural, through the function the listing is rendered by.
-        let one = job_list_summary(None, true, 1, 1, 1);
+        let one = job_list_summary(None, true, 1, 1, 1, false);
         assert!(
             one.contains("1 job this session has started"),
             "one job is `1 job`: {one}"
         );
-        let many = job_list_summary(None, true, 3, 3, 3);
+        let many = job_list_summary(None, true, 3, 3, 3, false);
         assert!(
             many.contains("3 jobs this session has started"),
             "three jobs are `3 jobs`: {many}"
@@ -2625,7 +2893,7 @@ mod tests {
         for id in ["j1", "j2", "j3"] {
             let mut job = view(id, None);
             job.memory_cap = uncapped.clone();
-            rows.push_str(&job_row_said(&job, &mut said));
+            rows.push_str(&job_row_said(&job, &mut said, None));
         }
         assert_eq!(rows.matches("shares its cgroup").count(), 1, "{rows}");
         assert_eq!(rows.matches("as the row above says").count(), 2, "{rows}");
@@ -2692,7 +2960,7 @@ mod tests {
     /// whose rows mark the pid as the host's.
     #[test]
     fn the_description_and_the_listing_both_say_your_shell_cannot_see_these_pids() {
-        let s = JobList.schema();
+        let s = JobList::default().schema();
         assert!(
             s.description.contains("own PID namespace"),
             "{}",

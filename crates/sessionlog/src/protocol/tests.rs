@@ -813,6 +813,9 @@ fn a_jobs_frame_carries_the_name_and_a_row_without_one_still_reads() {
             id: "j65".into(),
             command: "cargo build --release".into(),
             slug: "release-build".into(),
+            // R490: whose job this is, when it is not the reader's own — the child's name, and the
+            // handle is the CHILD's, so the tag is what keeps the row from inviting a `job_kill`.
+            child: "worker · j3f9".into(),
             how: "asked".into(),
             state: "running".into(),
             running: true,
@@ -828,19 +831,27 @@ fn a_jobs_frame_carries_the_name_and_a_row_without_one_still_reads() {
         json.contains(r#""slug":"release-build""#),
         "the key is the contract two heads agree about: {json}"
     );
+    assert!(
+        json.contains(r#""child":"worker · j3f9""#),
+        "and so is the child's name: {json}"
+    );
     assert_eq!(f, serde_json::from_str::<ServerFrame>(&json).unwrap());
 
-    // The older daemon's row: the same frame with no `slug` key at all. It reads as
-    // empty - *nobody named this* - which is the row a head drew before the field existed,
-    // and the reason this is additive rather than a bump.
-    let old = json.replace(r#","slug":"release-build""#, "");
+    // The older daemon's row: the same frame with neither key at all. Each reads as
+    // empty - *nobody named this*, *this session's own* - which is the row a head drew before the
+    // field existed, and the reason these are additive rather than a bump.
+    let old = json
+        .replace(r#","slug":"release-build""#, "")
+        .replace(r#","child":"worker · j3f9""#, "");
     assert!(!old.contains("slug"), "the field was not removed: {old}");
+    assert!(!old.contains("child"), "nor was this one: {old}");
     let ServerFrame::Jobs { jobs, .. } =
         serde_json::from_str::<ServerFrame>(&old).expect("a row with no slug reads")
     else {
         panic!("a jobs frame")
     };
     assert_eq!(jobs[0].slug, "");
+    assert_eq!(jobs[0].child, "");
     assert_eq!(jobs[0].id, "j65");
     assert_eq!(jobs[0].command, "cargo build --release");
 }

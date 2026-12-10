@@ -92,6 +92,10 @@ impl App {
     ///
     /// `JobEntry::slug` is on the wire but not drawn: rano's `JobRow` has no field for it, and a slug put into `id` or `command` would
     /// break `ReadJobOutput` or encode structure as words. Until rano adds one, `/job` shows it beside the id (`Harness::job_lines`).
+    ///
+    /// `JobEntry::child` is drawn, in the same way: the `how` column is the one the pane reads for
+    /// "how this job came to be", and a child's row says which child. `id` stays the handle, since
+    /// `ReadJobOutput` asks for the output by it — and a child's handle is not this session's to read.
     pub(crate) fn jobs_view(&self) -> JobsPane {
         JobsPane {
             // The rows a `/` filter keeps: the stops, the cursor and the drawing are one list, so a
@@ -103,7 +107,10 @@ impl App {
                 .map(|j| JobRow {
                     id: j.id.clone(),
                     command: j.command.clone(),
-                    how: j.how.clone(),
+                    how: match j.child.is_empty() {
+                        false => format!("{} · {}", j.child, j.how),
+                        true => j.how.clone(),
+                    },
                     state: j.state.clone(),
                     running: j.running,
                     never_ran: j.never_ran,

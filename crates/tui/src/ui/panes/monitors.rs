@@ -5,6 +5,16 @@ use crate::app::*;
 use crate::ui::render::row_strings;
 use rano::agent::monitors::{MonitorRow, MonitorsPane};
 
+/// A child's monitor is that child's, and rano's `MonitorRow` has no field for a second session:
+/// the name rides `declared_by`, which is words for reading and nothing acts on it.
+fn declared_by(m: &letibot_sessionlog::protocol::MonitorEntry) -> String {
+    match (m.child.is_empty(), m.declared_by.is_empty()) {
+        (true, _) => m.declared_by.clone(),
+        (false, true) => m.child.clone(),
+        (false, false) => format!("{} · {}", m.child, m.declared_by),
+    }
+}
+
 impl App {
     /// The monitors pane's facts, in rano's words: the daemon's table and the cursor, and the
     /// clock the time left is counted against. The rows a `/` filter keeps are the whole list here -
@@ -20,7 +30,7 @@ impl App {
                     name: m.name.clone(),
                     watching: m.watching.clone(),
                     owner: m.owner.clone(),
-                    declared_by: m.declared_by.clone(),
+                    declared_by: declared_by(m),
                     repeat: m.repeat,
                     live: m.live,
                     ends_at_ms: m.ends_at_ms,

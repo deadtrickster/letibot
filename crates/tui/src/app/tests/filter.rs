@@ -56,6 +56,7 @@ fn jobs_head() -> App {
         id: id.into(),
         command: command.into(),
         slug: String::new(),
+        child: String::new(),
         how: "asked".into(),
         state: state.into(),
         running,

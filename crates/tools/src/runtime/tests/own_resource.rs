@@ -12,12 +12,12 @@ use crate::adjudicate::{
     AdjudicatedGate, AdjudicationDecision, AdjudicationRequest, AskAdjudicator,
 };
 use crate::backend::{BackendError, Command, DirEntry, ExecBackend, Output};
-use crate::builtins::jobs::{JobExtend, JobKill, JobResume};
-use crate::builtins::task::{ChildName, LostChild, TaskRunner, TaskSpec, TaskStatus};
+use crate::builtins::jobs::{JobExtend, JobKill, JobList, JobResume};
+use crate::builtins::task::{ChildHost, ChildName, LostChild, TaskRunner, TaskSpec, TaskStatus};
 use crate::events::RecordingToolSink;
 use crate::exec::{
-    ExecError, JobId, JobState, JobView, MemoryCap, OutputSlice, ProcessHost, Protected, Reaped,
-    Reaping, ScopeId, ScopeKind, SpawnRequest, Waited,
+    ExecError, JobId, JobState, JobView, MemoryCap, Monitors, OutputSlice, PortState, ProcessHost,
+    Protected, Reaped, Reaping, ScopeId, ScopeKind, SpawnRequest, Waited, Watch,
 };
 use crate::intent::Surroundings;
 use crate::mode::Mode;
@@ -33,6 +33,10 @@ struct Table {
     jobs: Vec<JobView>,
     /// The jobs a person is answering: started from the console, stdin held.
     operators: Vec<String>,
+    /// This host's watchers. `None` is a host with no monitor mechanism at all, which the listing
+    /// says differently from "it has none" — so a test about a CHILD's watches leaves the parent's
+    /// `None` and gives only the child a `Some`.
+    watches: Option<Arc<Monitors>>,
     ended: Mutex<Vec<String>>,
 }
 
@@ -177,6 +181,10 @@ impl ProcessHost for Table {
     fn is_the_operators_run(&self, job: &JobId) -> bool {
         self.operators.contains(&job.0)
     }
+
+    fn monitors(&self) -> Option<&Arc<Monitors>> {
+        self.watches.as_ref()
+    }
 }
 
 fn scope_of(kind: ScopeKind, name: &str) -> ScopeId {
@@ -238,10 +246,12 @@ impl ExecBackend for On {
 }
 
 /// A runner whose only facts are its children - which are this session's and which are a
-/// sibling's - and the handles it was asked to stop.
+/// sibling's - the handles it was asked to stop, and the process tables of the ones still here
+/// (the half `job_list` reads to answer what the tree is holding).
 struct Tree {
     children: Vec<ChildName>,
     stopped: Mutex<Vec<String>>,
+    hosts: Vec<ChildHost>,
 }
 
 fn a_child(handle: &str, slug: Option<&str>, own: bool) -> ChildName {
@@ -272,6 +282,10 @@ impl TaskRunner for Tree {
             return Ok(format!("`{handle}` was stopped"));
         }
         Err(format!("no subagent `{handle}` in this session"))
+    }
+
+    fn child_hosts(&self) -> Vec<ChildHost> {
+        self.hosts.clone()
     }
 }
 
@@ -306,11 +320,12 @@ fn runtime(
             ..Default::default()
         });
     let mut reg = Registry::new();
-    let kill = match tasks {
-        Some(t) => JobKill::with_tasks(t),
-        None => JobKill::new(),
+    let (kill, list) = match tasks {
+        Some(t) => (JobKill::with_tasks(t.clone()), JobList::with_tasks(t)),
+        None => (JobKill::new(), JobList::new()),
     };
     reg.register(Box::new(kill)).unwrap();
+    reg.register(Box::new(list)).unwrap();
     reg.register(Box::new(JobExtend)).unwrap();
     reg.register(Box::new(JobResume)).unwrap();
     let rt = ToolRuntime::new(reg, Box::new(On(table))).with_gate(Box::new(gate));
@@ -454,6 +469,7 @@ fn a_subagent_this_session_started_is_its_own_and_a_siblings_is_not() {
             a_child("s-sibling-sub-2", Some("the-other-fix"), false),
         ],
         stopped: Mutex::new(Vec::new()),
+        hosts: Vec::new(),
     });
     let (rt, asks) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::two_jobs()), Some(tree));
     let mut sink = RecordingToolSink::default();
@@ -500,6 +516,7 @@ fn a_lost_child_of_this_session_is_its_own() {
     let tree = Arc::new(Tree {
         children: vec![lost],
         stopped: Mutex::new(Vec::new()),
+        hosts: Vec::new(),
     });
     let (rt, asks) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::two_jobs()), Some(tree));
     let mut sink = RecordingToolSink::default();
@@ -544,4 +561,262 @@ fn what_the_tools_say_is_theirs() {
     assert!(!JobExtend.owns_target(&backend, &serde_json::json!({"job": "j99"})));
     assert!(JobResume.owns_target(&backend, &serde_json::json!({"job": "j66"})));
     assert!(!JobResume.owns_target(&backend, &serde_json::json!({})));
+}
+
+// ---------------------------------------------------------------- R490: children's work
+
+/// A finished backgrounded job: `background` says it was one, so the listing calls it settled
+/// rather than a one-shot command nobody needs to be told about twice.
+fn settled_job(id: &str) -> JobView {
+    JobView {
+        background: Some(letibot_transcript::Backgrounding::Asked),
+        state: JobState::Exited { code: 0 },
+        ..a_job(id, None)
+    }
+}
+
+/// A one-shot that ran and ended: no `background`, so a child's own history and nothing more.
+fn oneshot_job(id: &str) -> JobView {
+    JobView {
+        state: JobState::Exited { code: 0 },
+        ..a_job(id, None)
+    }
+}
+
+/// One child's process table, as the parent sees it: the child's own jobs, and its watchers when
+/// the test is about those.
+fn child(
+    slug: &str,
+    handle: &str,
+    jobs: Vec<JobView>,
+    watches: Option<Arc<Monitors>>,
+) -> ChildHost {
+    ChildHost {
+        label: format!("{slug} · {handle}"),
+        host: Arc::new(Table {
+            jobs,
+            watches,
+            ..Default::default()
+        }),
+    }
+}
+
+/// A child's watch, live: a port, so the rule needs neither a job to follow nor the filesystem.
+fn child_watch() -> Arc<Monitors> {
+    let w = Arc::new(Monitors::new());
+    w.declare(
+        "api-up",
+        session_scope(),
+        Watch::Port {
+            port: 8080,
+            want: PortState::Listening,
+        },
+        None,
+        "",
+        Duration::from_secs(600),
+        false,
+    )
+    .expect("a port watch is declarable");
+    w
+}
+
+/// The listing a session with nothing of its own running, and a child running one job, answers:
+/// the sentence says *of your own*, and the child's row is in the DEFAULT listing - the operator's
+/// report was that `job_list` said "Nothing is running" while the tree was busy.
+#[test]
+fn a_running_childs_job_is_listed_when_nothing_of_ones_own_is() {
+    let tree = Arc::new(Tree {
+        children: vec![a_child("s-me-sub-1", Some("build"), true)],
+        stopped: Mutex::new(Vec::new()),
+        hosts: vec![child("build", "j-child", vec![a_job("j8935", None)], None)],
+    });
+    let (rt, asks) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::default()), Some(tree));
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke("t1", &call("job_list", "{}"), &mut sink);
+    let text = said(&r);
+    assert_eq!(asks.load(Ordering::SeqCst), 0, "a read asks nobody");
+    assert!(
+        text.contains("Nothing of your own is running"),
+        "the old sentence was false for the tree: {text}"
+    );
+    assert!(
+        text.contains("build · j-child"),
+        "whose work it is must be in the row: {text}"
+    );
+    assert!(
+        text.contains("1 open job") && text.contains("j8935"),
+        "the child's job is listed by default: {text}"
+    );
+    assert!(
+        text.contains("child:   build · j-child"),
+        "and the field carries the child, not only the prose: {text}"
+    );
+    assert!(
+        text.contains("A child's handle is NOT yours"),
+        "the read-only sentence is said with it: {text}"
+    );
+    // Under a `scope`, no child rows: that word names one of THIS session's scopes, and a
+    // child's jobs live in the child's own.
+    let scoped_r = rt.invoke("t1", &call("job_list", r#"{"scope":"session"}"#), &mut sink);
+    let scoped = said(&scoped_r);
+    assert!(
+        !scoped.contains("j-child"),
+        "a scoped listing is this session's scopes only: {scoped}"
+    );
+}
+
+/// A child's finished one-shot commands are the child's own history: not listed, not even under
+/// `all`, which is what the child's own `job_list` already answers.
+#[test]
+fn a_childs_finished_one_shot_is_never_listed_to_its_parent() {
+    let tree = Arc::new(Tree {
+        children: vec![a_child("s-me-sub-1", Some("build"), true)],
+        stopped: Mutex::new(Vec::new()),
+        hosts: vec![child(
+            "build",
+            "j-child",
+            vec![oneshot_job("j1"), oneshot_job("j2")],
+            None,
+        )],
+    });
+    let (rt, _) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::default()), Some(tree));
+    let mut sink = RecordingToolSink::default();
+    for args in ["{}", r#"{"all":true}"#] {
+        let r = rt.invoke("t1", &call("job_list", args), &mut sink);
+        let text = said(&r);
+        assert!(
+            !text.contains("j-child") && !text.contains("j1"),
+            "a child's history is not the parent's listing ({args}): {text}"
+        );
+    }
+    // With no child rows at all, the opening sentence is the plain one - nothing to point below.
+    let plain = rt.invoke("t1", &call("job_list", "{}"), &mut sink);
+    let text = said(&plain);
+    assert!(
+        !text.contains("Nothing of your own") && !text.contains("children"),
+        "a session whose child holds nothing is answered as it always was: {text}"
+    );
+}
+
+/// A child's backgrounded job - the kind whose completion nobody else will deliver - comes with
+/// `all`, the same rule the parent's own rows follow.
+#[test]
+fn a_childs_settled_backgrounded_job_comes_only_with_all() {
+    let tree = Arc::new(Tree {
+        children: vec![a_child("s-me-sub-1", Some("build"), true)],
+        stopped: Mutex::new(Vec::new()),
+        hosts: vec![child(
+            "build",
+            "j-child",
+            vec![settled_job("j7"), a_job("j8", None)],
+            None,
+        )],
+    });
+    let (rt, _) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::default()), Some(tree));
+    let mut sink = RecordingToolSink::default();
+    let got = rt.invoke("t1", &call("job_list", "{}"), &mut sink);
+    let text = said(&got);
+    assert!(text.contains("j8"), "the running one is there: {text}");
+    assert!(
+        !text.contains("j7"),
+        "the settled one is not, by default: {text}"
+    );
+    let got = rt.invoke("t1", &call("job_list", r#"{"all":true}"#), &mut sink);
+    let text = said(&got);
+    assert!(
+        text.contains("j7"),
+        "`all` adds a child's backgrounded jobs: {text}"
+    );
+}
+
+/// A child's watchers ride the same rule: live by default, retired only under `all`.
+#[test]
+fn a_childs_monitors_come_with_the_same_rule_as_its_jobs() {
+    let watches = child_watch();
+    let tree = Arc::new(Tree {
+        children: vec![a_child("s-me-sub-1", Some("build"), true)],
+        stopped: Mutex::new(Vec::new()),
+        hosts: vec![child("build", "j-child", Vec::new(), Some(watches.clone()))],
+    });
+    let (rt, _) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::default()), Some(tree));
+    let mut sink = RecordingToolSink::default();
+    let got = rt.invoke("t1", &call("job_list", "{}"), &mut sink);
+    let text = said(&got);
+    assert!(
+        text.contains("api-up") && text.contains("child: build · j-child"),
+        "a live watch is listed by default, and named to its child: {text}"
+    );
+
+    // Retire it: a settled firing follows the `all` rule, not the default one.
+    watches.retire("api-up", "the test").expect("it was live");
+    let got = rt.invoke("t1", &call("job_list", "{}"), &mut sink);
+    let text = said(&got);
+    assert!(
+        !text.contains("api-up"),
+        "a fired watch is out of the default listing: {text}"
+    );
+    let got = rt.invoke("t1", &call("job_list", r#"{"all":true}"#), &mut sink);
+    let text = said(&got);
+    assert!(
+        text.contains("api-up") && text.contains("child: build · j-child"),
+        "`all` says it fired, and whose it was: {text}"
+    );
+}
+
+/// A session with no children says nothing about children: the section is not printed empty, and
+/// a runner that answers nothing (the default, as the plain tool set has) behaves the same.
+#[test]
+fn a_session_with_no_children_says_nothing_about_children() {
+    let tree = Arc::new(Tree {
+        children: Vec::new(),
+        stopped: Mutex::new(Vec::new()),
+        hosts: Vec::new(),
+    });
+    let (rt, _) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::default()), Some(tree));
+    let mut sink = RecordingToolSink::default();
+    let got = rt.invoke("t1", &call("job_list", r#"{"all":true}"#), &mut sink);
+    let text = said(&got);
+    assert!(!text.contains("children"), "{text}");
+
+    let (rt, _) = runtime(Mode::ALWAYS_ASK, Arc::new(Table::default()), None);
+    let got = rt.invoke("t1", &call("job_list", r#"{"all":true}"#), &mut sink);
+    let text = said(&got);
+    assert!(!text.contains("children"), "{text}");
+}
+
+/// A child's row is the child's: the parent may read it and may not stop it. `job_kill` at the
+/// parent never looks in a child's table, so a handle that exists only there is not the parent's.
+#[test]
+fn a_childs_handle_is_not_the_parents_to_kill() {
+    let tree = Arc::new(Tree {
+        children: vec![a_child("s-me-sub-1", Some("build"), true)],
+        stopped: Mutex::new(Vec::new()),
+        hosts: vec![child("build", "j-child", vec![a_job("j8935", None)], None)],
+    });
+    // The parent has work of its own, so the refusal is about the handle rather than about an empty
+    // table - which is the shape the real complaint had: a parent that could see `j8935` and asked
+    // for it by name.
+    let table = Arc::new(Table {
+        jobs: vec![a_job("j-own", None)],
+        ..Default::default()
+    });
+    let (rt, asks) = runtime(Mode::ALWAYS_ASK, table.clone(), Some(tree));
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke("t1", &call("job_kill", r#"{"job":"j8935"}"#), &mut sink);
+    assert_eq!(
+        asks.load(Ordering::SeqCst),
+        1,
+        "not the session's own, so the gate asks, as before"
+    );
+    let text = said(&r);
+    assert!(
+        matches!(&r.outcome, letibot_transcript::ToolOutcome::Failed { reason }
+            if reason == "no job called `j8935`"),
+        "a child's handle is a miss in the parent's table, which holds only its own job: {text}"
+    );
+    assert!(
+        text.contains("j-own") && !text.contains("j-child"),
+        "the table it looked in is its own, and the child's handle for its own job is nowhere: {text}"
+    );
+    assert!(table.killed().is_empty());
 }

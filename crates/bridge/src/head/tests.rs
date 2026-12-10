@@ -380,6 +380,7 @@ fn jobs_reply(seq: u64, running: &[&str]) -> ServerFrame {
                 id: (*id).into(),
                 command: String::new(),
                 slug: String::new(),
+                child: String::new(),
                 how: "asked".into(),
                 state: "running".into(),
                 running: true,

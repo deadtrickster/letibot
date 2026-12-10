@@ -3240,3 +3240,79 @@ fn a_store_child_with_no_record_is_listed_only_when_it_is_one() {
         );
     }
 }
+
+/// The daemon's half of a parent reading its children's work: the runner hands up the process
+/// table of every RUNNING child of this session, and of nobody else's. A child that has exited
+/// drops out with its backend, and a slot whose child never opened has nothing to read - both are
+/// skipped rather than drawn as a child holding nothing, which is what would make an idle parent
+/// look like it was hiding rows.
+#[test]
+fn a_running_child_hands_its_table_up_and_no_other_childs_is_read() {
+    use crate::testing::{ChildTable, a_running_job};
+    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_tools::exec::{Monitors, PortState, ScopeId, ScopeKind, Watch};
+
+    let (runner, _hub, _dir) = a_parent_with_a_hub("r490-child-hosts");
+    let live = Arc::new(TaskSlot::new("s-parent"));
+    // One watch on the child's own table, so the test pins that the handle the parent is handed
+    // carries the watchers as well as the jobs - the monitor listing reads them off this same one.
+    let watches = {
+        let m = Arc::new(Monitors::new());
+        m.declare(
+            "api-up",
+            ScopeId {
+                kind: ScopeKind::Session,
+                name: "s-parent-sub-1".into(),
+                path: "/sys/fs/cgroup/letibot-unused".into(),
+            },
+            Watch::Port {
+                port: 8080,
+                want: PortState::Listening,
+            },
+            None,
+            "",
+            std::time::Duration::from_secs(600),
+            false,
+        )
+        .expect("a port watch is declarable");
+        m
+    };
+    live.set_processes(Some(ChildTable::watching(
+        vec![a_running_job("j8935"), a_running_job("j8936")],
+        watches,
+    )));
+    let finished = Arc::new(TaskSlot::new("s-parent"));
+    finished.set_processes(Some(ChildTable::holding(vec![a_running_job("j-gone")])));
+    finished.mark_exited();
+    let still_opening = Arc::new(TaskSlot::new("s-parent"));
+    let anothers = Arc::new(TaskSlot::new("s-somebody-else"));
+    anothers.set_processes(Some(ChildTable::holding(vec![a_running_job(
+        "j-not-yours",
+    )])));
+    {
+        let mut slots = runner.slots.lock().expect("task slots");
+        slots.push(("s-parent-sub-1".into(), live));
+        slots.push(("s-parent-sub-2".into(), finished));
+        slots.push(("s-parent-sub-3".into(), still_opening));
+        slots.push(("s-other-sub-1".into(), anothers));
+    }
+
+    let hosts = runner.child_hosts();
+    assert_eq!(
+        hosts
+            .iter()
+            .map(|h| (h.label.as_str(), h.host.jobs().len()))
+            .collect::<Vec<_>>(),
+        vec![("s-parent-sub-1", 2)],
+        "one RUNNING child of this session, with the two jobs it holds"
+    );
+    let watches = hosts[0]
+        .host
+        .monitors()
+        .expect("the handle the parent is handed carries the child's watchers too");
+    assert_eq!(
+        watches.list().len(),
+        1,
+        "so `monitor_entries` has the child's watch to read"
+    );
+}

@@ -451,6 +451,19 @@ pub struct ChildName {
     pub lost: Option<LostChild>,
 }
 
+/// One RUNNING child's process table, handed to the session that started it so that a parent can
+/// say what its children are running. `label` is [`subagent_label`] — the name the parent calls the
+/// child by — and is what a row is tagged with.
+///
+/// The host is read-only in practice: every job tool resolves a handle in the CALLING session's own
+/// host, so a parent that names a child's job is refused rather than answered. This is a listing, not
+/// a hand-over of ownership.
+#[derive(Clone)]
+pub struct ChildHost {
+    pub label: String,
+    pub host: std::sync::Arc<dyn crate::exec::ProcessHost>,
+}
+
 /// How far a child with no record got: the class both the listing and the single-handle answer
 /// read, so a parent can tell a child that died mid-`bash` from one that never opened. The
 /// judgement is the runner's, since the tools crate cannot see a store.
@@ -890,6 +903,15 @@ pub trait TaskRunner: Send + Sync {
                 lost: None,
             })
             .collect()
+    }
+
+    /// The process tables of the children that are RUNNING right now, so a parent's job listing can
+    /// say what its children are running. A child that has finished is NOT here: its jobs went with
+    /// its session, and a row for a child nobody can act on is the noise this must not become.
+    ///
+    /// The default is none, which is what a runner that starts no processes of its own has.
+    fn child_hosts(&self) -> Vec<ChildHost> {
+        Vec::new()
     }
 
     /// The slug of one child, `None` for a child nobody named or this runner does not know.

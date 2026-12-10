@@ -2968,7 +2968,13 @@ impl Harness {
                 true => registry.register(Box::new(letibot_tools::builtins::host::Host)),
                 false => Ok(()),
             })
-            .and_then(|_| registry.register(Box::new(letibot_tools::builtins::jobs::JobList)))
+            // The runner goes in with the listing: a parent's `job_list` shows what its RUNNING
+            // children hold, and only the runner knows which children are still here.
+            .and_then(|_| {
+                registry.register(Box::new(
+                    letibot_tools::builtins::jobs::JobList::with_tasks(subagent_runner.clone()),
+                ))
+            })
             .and_then(|_| registry.register(Box::new(letibot_tools::builtins::jobs::JobOutput)))
             .and_then(|_| registry.register(Box::new(letibot_tools::builtins::jobs::JobExtend)))
             .and_then(|_| registry.register(Box::new(letibot_tools::builtins::jobs::JobResume)))

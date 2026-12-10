@@ -12,6 +12,7 @@ fn job(id: &str, slug: &str) -> letibot_sessionlog::protocol::JobEntry {
         id: id.into(),
         command: "cargo test".into(),
         slug: slug.into(),
+        child: String::new(),
         how: "asked".into(),
         state: "running".into(),
         running: true,

@@ -414,6 +414,7 @@ fn a_click_on_the_jobs_label_opens_the_jobs_pane_and_asks_for_its_table() {
             command: "cargo build".into(),
             // Nobody named it: these tests are about the row the pane drew before slugs.
             slug: String::new(),
+            child: String::new(),
             how: "asked".into(),
             state: "running".into(),
             running: true,
@@ -485,6 +486,7 @@ fn a_click_one_column_off_the_labels_opens_nothing() {
             command: "cargo build".into(),
             // Nobody named it: these tests are about the row the pane drew before slugs.
             slug: String::new(),
+            child: String::new(),
             how: "asked".into(),
             state: "running".into(),
             running: true,
@@ -583,6 +585,7 @@ fn a_narrow_edge_keeps_only_the_labels_it_drew() {
             command: "cargo build".into(),
             // Nobody named it: these tests are about the row the pane drew before slugs.
             slug: String::new(),
+            child: String::new(),
             how: "asked".into(),
             state: "running".into(),
             running: true,

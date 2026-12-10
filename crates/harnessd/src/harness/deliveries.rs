@@ -164,6 +164,8 @@ pub fn monitor_entries_of(
             name: m.name.clone(),
             watching: m.watch.describe(),
             owner: owner_words(&m.owner),
+            // This session's own watch; a child's rows are tagged by `append_child_monitors`.
+            child: String::new(),
             declared_by: declared_words(&m.declared_by),
             repeat: m.repeats(),
             live: true,
@@ -193,6 +195,7 @@ pub fn monitor_entries_of(
                 name: f.name.clone(),
                 watching: f.watch.clone(),
                 owner: String::new(),
+                child: String::new(),
                 declared_by: declared_words(&f.declared_by),
                 repeat: false,
                 live: false,

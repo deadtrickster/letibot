@@ -28,6 +28,7 @@ fn live(name: &str) -> MonitorEntry {
         watching: "a timer of 60s".into(),
         owner: "session".into(),
         declared_by: "turn 4".into(),
+        child: String::new(),
         repeat: true,
         live: true,
         ends_at_ms: letibot_sessionlog::registry::now_ms() + 600_000,
@@ -141,4 +142,33 @@ fn enter_shows_the_monitor_and_the_call_that_armed_it() {
     assert!(shown.contains("\"timer_ms\": 60000"), "{shown}");
     a.key(Key::Esc);
     assert!(a.is_open(Surface::Monitors), "esc comes back to the pane");
+}
+
+/// A RUNNING child's watch is on the parent's pane, named to the child that armed it - the same
+/// defect as the jobs pane (mac1 #4421): a parent shown an empty table while its child was waiting
+/// on a port. The child's name rides the words a reader reads (`declared_by`); the row's own `name`
+/// is untouched, because the parent may see the watch and may not retire it.
+#[test]
+fn a_childs_monitor_is_named_to_the_child_and_keeps_its_own_name() {
+    let mut a = attached();
+    a.apply(table(vec![MonitorEntry {
+        child: "build · s-parent-sub-1".into(),
+        ..live("api-up")
+    }]));
+    assert_eq!(
+        a.monitors[0].child, "build · s-parent-sub-1",
+        "the frame's own field is what the pane reads"
+    );
+    assert_eq!(
+        a.monitors[0].name, "api-up",
+        "the watch keeps its name - a parent must not be able to act on it as its own"
+    );
+    a.command("monitors");
+    assert!(a.is_open(Surface::Monitors));
+    let pane = a.screen(120, 30).join("\n");
+    assert!(pane.contains("▸ [~] api-up"), "{pane}");
+    assert!(
+        pane.contains("declared by build · s-parent-sub-1 · turn 4"),
+        "the row says whose watch it is, beside what it was declared by: {pane}"
+    );
 }

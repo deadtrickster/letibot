@@ -207,6 +207,11 @@ pub(crate) struct TaskSlot {
     ending_claimed: std::sync::atomic::AtomicBool,
     /// The spawn's prompt, normalised, so a second spawn of the same objective is refused.
     objective: Option<String>,
+    /// The child's own process table, installed as soon as its harness exists so the PARENT can read
+    /// what the child is holding (`job_list`, and the pane's jobs row). `None` while the child is
+    /// still opening, for a child whose backend starts no processes, and once its thread has ended —
+    /// which is why a slot with nothing here is skipped rather than drawn as a child holding nothing.
+    processes: std::sync::Mutex<Option<std::sync::Arc<dyn letibot_tools::exec::ProcessHost>>>,
 }
 
 /// What a slot's answer becomes once a reader has it, and what a second reader falls back to when the
@@ -272,6 +277,7 @@ impl TaskSlot {
             queued: std::sync::atomic::AtomicBool::new(false),
             ending_claimed: std::sync::atomic::AtomicBool::new(false),
             objective: None,
+            processes: std::sync::Mutex::new(None),
         }
     }
 
@@ -371,11 +377,34 @@ impl TaskSlot {
         self.exited.store(true, std::sync::atomic::Ordering::SeqCst);
         self.settled.notify_all();
         drop(held);
+        // The child's process table goes with it: the backend is closing, its jobs were stopped, and
+        // an `Arc` kept here would outlive the thing it reads while the slot itself waits to be
+        // collected. A parked child is no different — parked is store-only, with no backend to read.
+        *self.processes.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.free_place();
     }
 
     pub(crate) fn has_exited(&self) -> bool {
         self.exited.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Hand the slot the child's process table, at the child's open. A replacement, not a first write
+    /// only: a child reopened after a restart or a resume gets a new backend, and the listing must
+    /// read that one.
+    pub(crate) fn set_processes(
+        &self,
+        host: Option<std::sync::Arc<dyn letibot_tools::exec::ProcessHost>>,
+    ) {
+        *self.processes.lock().unwrap_or_else(|e| e.into_inner()) = host;
+    }
+
+    /// The child's process table, or `None` when there is nothing to read. Cloned so the caller can
+    /// ask it without holding the slot.
+    pub(crate) fn processes(&self) -> Option<std::sync::Arc<dyn letibot_tools::exec::ProcessHost>> {
+        self.processes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Block until this child's thread has ended, or `timeout` passes; `true` if it has. A child's thread
@@ -4386,6 +4415,34 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         out
     }
 
+    /// The process tables of the children THIS session started that are still here — the same
+    /// predicate as [`stoppable_children`], because "still here" is the one question that decides
+    /// whether a child's jobs are anything to read: a child whose thread ended took them with it.
+    /// A slot with no table yet (still opening, or a backend that starts no processes) is skipped
+    /// rather than drawn as a child holding nothing.
+    fn child_hosts(&self) -> Vec<letibot_tools::builtins::task::ChildHost> {
+        use letibot_tools::builtins::task::ChildHost;
+        let me = self.base.session_id.as_str();
+        self.slots
+            .lock()
+            .expect("task slots")
+            .iter()
+            .filter(|(_, slot)| slot.owner == me && !slot.has_exited())
+            .filter_map(|(handle, slot)| {
+                Some(ChildHost {
+                    // The name the parent calls this child by, with its handle beside it: the handle
+                    // is what `task_result` takes, so the listing names the child in words the
+                    // parent can act on.
+                    label: letibot_tools::builtins::task::subagent_label(
+                        slot.slug.as_deref(),
+                        handle,
+                    ),
+                    host: slot.processes()?,
+                })
+            })
+            .collect()
+    }
+
     /// The child has finished, so its branch goes to be landed, and the row needs the ask, the placement and
     /// the store, which the tool layer has none of. Two callers, one act: the child's own settlement, and
     /// `task_result` on a `Done`. A plain `task` or main-checkout child answers `NoBranch`; no store is a refusal.
@@ -5430,6 +5487,11 @@ impl HarnessTaskRunner {
             self.registry.clone(),
         )
         .map_err(|e| fail(e.to_string()))?;
+        // The parent reads this child's jobs through the child's own table, so the slot holds it from
+        // the moment the harness exists — before the child's first turn can start anything. `None` for
+        // a backend that starts no processes, which the listing reads as "nothing to say about this
+        // child" rather than as "this child holds nothing".
+        slot.set_processes(sub.runtime.backend.processes_arc());
         // Held under this session's live point, so a `/mode` on the child cannot widen past it and
         // a later narrowing here narrows the child too. A child held under ANOTHER session's point
         // reads that one from the tree table through its own ceiling: this cell is not its parent's.

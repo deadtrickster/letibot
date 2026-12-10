@@ -80,6 +80,7 @@ fn running(id: &str) -> letibot_sessionlog::protocol::JobEntry {
         id: id.into(),
         command: "sleep 300".into(),
         slug: String::new(),
+        child: String::new(),
         how: "asked".into(),
         state: "running".into(),
         running: true,

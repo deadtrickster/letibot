@@ -99,15 +99,23 @@ impl Harness {
     /// The jobs, as data, for any head that asks: the same list `job_lines` prints, before it is
     /// prose. Every decision in it is the daemon's, so no head rebuilds these rows out of the
     /// event stream and no head needs its own copy of the rules.
+    ///
+    /// The RUNNING children's jobs ride the same table, each carrying the child's name. A head that
+    /// shows a session shows the tree it is running: until now a job a child held was simply absent,
+    /// and an empty pane over a building child reads as an idle session.
     pub fn job_entries(&self) -> Vec<letibot_sessionlog::protocol::JobEntry> {
-        let Some(host) = self.runtime.backend.processes() else {
-            return Vec::new();
-        };
-        host.jobs()
-            .iter()
-            .filter(|j| Self::worth_listing(j))
-            .map(Self::job_entry)
-            .collect()
+        let mut out: Vec<letibot_sessionlog::protocol::JobEntry> =
+            match self.runtime.backend.processes() {
+                Some(host) => host
+                    .jobs()
+                    .iter()
+                    .filter(|j| Self::worth_listing(j))
+                    .map(Self::job_entry)
+                    .collect(),
+                None => Vec::new(),
+            };
+        append_child_jobs(&mut out, self.subagents.as_ref());
+        out
     }
 
     /// One job as the wire carries it. Pure, so the row can be asserted without a host: what this
@@ -121,6 +129,8 @@ impl Harness {
             // The name the caller stated, or nothing. Never derived here either: a name this
             // listing invented would be the same defect one layer up from the tool.
             slug: j.slug.clone().unwrap_or_default(),
+            // The session's own row; a child's is built by `append_child_jobs`, which names it.
+            child: String::new(),
             how: j
                 .background
                 .as_ref()
@@ -163,14 +173,20 @@ impl Harness {
         );
         // The list too: a head asks the moment it sees a job event, which is before the worker
         // refills the mailbox.
+        let tasks = self.subagents.clone();
         self.session_registry.set_job_list_source(
             &self.cfg.session_id,
             Arc::new(move || {
-                list.jobs()
+                let mut rows: Vec<letibot_sessionlog::protocol::JobEntry> = list
+                    .jobs()
                     .iter()
-                    .filter(|j| Self::worth_listing(j))
-                    .map(Self::job_entry)
-                    .collect()
+                    .filter(|j| Harness::worth_listing(j))
+                    .map(Harness::job_entry)
+                    .collect();
+                // The same table the model reads, or the pane and the session describe one tree two
+                // ways — which is the defect this row of code exists to close.
+                append_child_jobs(&mut rows, tasks.as_ref());
+                rows
             }),
         );
     }
@@ -190,15 +206,17 @@ impl Harness {
     /// This session's monitors as the wire carries them: every live one, then the ended ones
     /// newest last ([`MONITORS_ENDED_SHOWN`] of them), each with how it ended. A continuous monitor
     /// is one row however often it fired, with the count.
+    ///
+    /// Then its RUNNING children's, tagged — the same reading the tool gives, so the monitors pane
+    /// shows the watches the tree is holding rather than one session's share of them.
     pub fn monitor_entries(&self) -> Vec<letibot_sessionlog::protocol::MonitorEntry> {
-        let Some(monitors) = self.monitors.as_ref() else {
-            return Vec::new();
+        let now = letibot_sessionlog::registry::now_ms();
+        let mut out = match self.monitors.as_ref() {
+            Some(monitors) => monitor_entries_of(&monitors.list(), &monitors.firings(), now),
+            None => Vec::new(),
         };
-        monitor_entries_of(
-            &monitors.list(),
-            &monitors.firings(),
-            letibot_sessionlog::registry::now_ms(),
-        )
+        append_child_monitors(&mut out, self.subagents.as_ref(), now);
+        out
     }
 
     /// One job, as `/job` draws it: `release-build · j65  running  4096 bytes  cargo test`, and
@@ -232,8 +250,27 @@ impl Harness {
         // session spawned, which is right for the host and wrong for a listing: three hundred
         // finished `grep` calls are not jobs anybody acts on.
         let jobs: Vec<_> = all.iter().filter(|j| Self::worth_listing(j)).collect();
+        // `/job` lists what THIS session can end, so a child's rows are not mixed in. But an operator
+        // who reads it while a child is building must not be told there are no jobs — that is the
+        // same empty answer that misled the model — so the children are counted in one line, and the
+        // jobs pane is named as where they are drawn with the child's name.
+        let mut child_jobs: Vec<letibot_sessionlog::protocol::JobEntry> = Vec::new();
+        append_child_jobs(&mut child_jobs, self.subagents.as_ref());
+        let child_note = (!child_jobs.is_empty()).then(|| {
+            format!(
+                "and {} job(s) your RUNNING children hold — the jobs pane lists them with the \
+                 child's name; `/job` here lists only what this session can end.",
+                child_jobs.len()
+            )
+        });
         if jobs.is_empty() {
-            return vec!["no jobs. The model backgrounds a command with bash's `background: true`; ctrl-o moves the running one.".into()];
+            // Still the whole answer: this session has no jobs, and the children have theirs.
+            let mut out = vec!["no jobs. The model backgrounds a command with bash's `background: true`; ctrl-o moves the running one.".into()];
+            if let Some(n) = child_note {
+                out.push(String::new());
+                out.push(n);
+            }
+            return out;
         }
         let mut out = vec![format!("{} job(s) this session has started.", jobs.len())];
         out.push(String::new());
@@ -252,6 +289,10 @@ impl Harness {
             ));
         }
         out.push("`/job ID` reads what one wrote.".into());
+        if let Some(n) = child_note {
+            out.push(String::new());
+            out.push(n);
+        }
         out
     }
 
@@ -482,5 +523,43 @@ impl Harness {
             .processes()?
             .scope_for(letibot_tools::exec::ScopeKind::Session, None)
             .ok()
+    }
+}
+
+/// Append the RUNNING children's jobs to a table this session built for itself. One function, so the
+/// pushed table, the head's live read and the model's `job_list` cannot become three listings of one
+/// tree. `child` is what makes each row safe to read: the handle belongs to the child's session, and
+/// a row without the tag invites a `job_kill` that must be, and is, refused.
+fn append_child_jobs(
+    rows: &mut Vec<letibot_sessionlog::protocol::JobEntry>,
+    tasks: &dyn letibot_tools::builtins::task::TaskRunner,
+) {
+    for ch in tasks.child_hosts() {
+        for j in ch.host.jobs().iter().filter(|j| Harness::worth_listing(j)) {
+            let mut entry = Harness::job_entry(j);
+            entry.child = ch.label.clone();
+            rows.push(entry);
+        }
+    }
+}
+
+/// The same for the watches a RUNNING child declared. A child with no monitor mechanism answers
+/// `None`, which is not the same fact as a child with no monitors — here both add no rows, because
+/// the listing says nothing about a child that has nothing to say.
+fn append_child_monitors(
+    rows: &mut Vec<letibot_sessionlog::protocol::MonitorEntry>,
+    tasks: &dyn letibot_tools::builtins::task::TaskRunner,
+    now_ms: u64,
+) {
+    for ch in tasks.child_hosts() {
+        let Some(monitors) = ch.host.monitors() else {
+            continue;
+        };
+        for entry in monitor_entries_of(&monitors.list(), &monitors.firings(), now_ms) {
+            rows.push(letibot_sessionlog::protocol::MonitorEntry {
+                child: ch.label.clone(),
+                ..entry
+            });
+        }
     }
 }

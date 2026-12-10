@@ -498,6 +498,15 @@ pub struct JobEntry {
     /// name is what makes a row ring a bell.
     #[serde(default)]
     pub slug: String,
+    /// Which of this session's RUNNING children holds the job, spelled the way the parent calls it
+    /// by — its slug, else its id. Empty is the session's own job, which is every row a daemon
+    /// built before child rows existed: an old head reads such a row as its own, and that is what
+    /// it was.
+    ///
+    /// The tag is for reading. A child's handle named to `job_output` or `job_kill` is resolved in
+    /// the CALLER's own table, so the parent cannot act on a row it can see.
+    #[serde(default)]
+    pub child: String,
     /// `asked`, `promoted`, `promoted by NAME`.
     pub how: String,
     /// The process's own word - `exited 0`, `killed by job_kill`, `running`.
@@ -534,6 +543,10 @@ pub struct MonitorEntry {
     pub owner: String,
     /// Who armed it: `turn 12`.
     pub declared_by: String,
+    /// Which of this session's RUNNING children armed it — slug, else id. Empty is the session's
+    /// own. See [`JobEntry::child`].
+    #[serde(default)]
+    pub child: String,
     /// Continuous rather than one-shot.
     pub repeat: bool,
     /// Still watching; an ended one carries `ended`.

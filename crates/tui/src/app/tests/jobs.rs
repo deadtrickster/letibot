@@ -250,6 +250,7 @@ fn the_jobs_pane_names_the_file_a_redirected_job_writes_to() {
             command: "cargo test > /tmp/build.log 2>&1".into(),
             // Nobody named it: this test is about the redirect, not the name.
             slug: String::new(),
+            child: String::new(),
             how: "asked".into(),
             state: "running".into(),
             running: true,
@@ -296,6 +297,7 @@ fn the_top_edge_counts_running_jobs_and_says_which_cannot_be_watched() {
             command: "cargo build".into(),
             // The count on the composer's edge is about running jobs, named or not.
             slug: String::new(),
+            child: String::new(),
             how: "asked".into(),
             state: if running {
                 "running".into()
@@ -1125,5 +1127,38 @@ fn a_jobs_completion_draws_the_files_it_changed() {
     assert!(
         open.contains("GAMMA") && !open.contains("diff rows"),
         "open, the whole change and nothing elided:\n{open}"
+    );
+}
+
+/// A RUNNING child's job is on the parent's pane too, and named to the child that holds it: the
+/// defect (mac1 #4421) was a parent whose pane was empty while its child ran `j8935`. The row's
+/// `id` stays the job's own handle - a row that rewrote it would send `ReadJobOutput` for a job the
+/// parent's daemon does not hold, which is the one act a parent must never take on a child's work.
+#[test]
+fn a_childs_job_is_on_the_parents_pane_and_named_to_the_child() {
+    let mut a = App::new(plain_cfg(100));
+    a.session_id = "s1".into();
+    a.apply(jobs_frame(
+        "s1",
+        vec![letibot_sessionlog::protocol::JobEntry {
+            child: "build · s-parent-sub-1".into(),
+            ..daemon_job("j8935", "cargo test", true)
+        }],
+    ));
+    assert_eq!(
+        a.jobs[0].child, "build · s-parent-sub-1",
+        "the frame's own field is what the pane reads"
+    );
+    assert_eq!(
+        a.jobs[0].id, "j8935",
+        "the handle is the job's, untouched - the row is not addressable as the parent's"
+    );
+    a.key(Key::CtrlQ);
+    assert!(a.is_open(Surface::Jobs));
+    let screen = a.screen(120, 30).join("\n");
+    assert!(screen.contains("cargo test"), "{screen}");
+    assert!(
+        screen.contains("build · s-parent-sub-1"),
+        "the row says whose job it is: {screen}"
     );
 }
