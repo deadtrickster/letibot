@@ -95,6 +95,12 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
+/// Whether the kernel still holds a live process by that number. A zombie is not live: it is a row
+/// waiting for its parent, not a thing running. The same reading [`super::super::lease`] uses.
+fn alive(pid: u32) -> bool {
+    letibot_tools::exec::procs::read(pid).is_some_and(|p| p.state != 'Z')
+}
+
 /// One review of one branch, claimed by this daemon, in a repository of this test's own.
 fn claimed(dir: &TempDir) -> (Store, PathBuf, String) {
     let repo = repo(&dir.0.join("the-repository"));
@@ -931,4 +937,58 @@ fn the_runs_table_holds_a_process_until_it_is_dead() {
          the SIGKILL the grace exists for",
         claude::STOP_GRACE_MS
     );
+}
+
+/// The other half of ending a run. A reviewer that never answers the `SIGINT` has processes of its
+/// own running - the tools it started - and the grace's kill has to take the run's WHOLE group.
+/// Killing only its leader left that leftover running under `init`, with no owner, no output reader
+/// and nobody left to ask: the rule R480 put in place one layer down for a job's scope
+/// (`exec::host::settle_scope`) is that a run's leftovers die with the run.
+#[test]
+fn a_reviewer_that_ignores_the_ask_loses_its_whole_group() {
+    let dir = TempDir::new("claude-group-kill");
+    // Ignores `SIGINT` - and the backgrounded child inherits that ignorance, so nothing but the
+    // grace's `SIGKILL` can end either of them - and records the child's pid for the assertion.
+    let binary = stub(
+        &dir,
+        "claude",
+        "trap '' INT\nsleep 600 &\necho $! > grandchild\nwait\n",
+    );
+    let runs = Runs::new();
+    let handle = runs
+        .start(
+            "the-review",
+            &claude::Settings::new(binary),
+            "the prompt",
+            &dir.0,
+            None,
+        )
+        .expect("a run starts");
+    let mut leftover = 0u32;
+    crate::testing::wait_until(Duration::from_secs(10), || {
+        leftover = std::fs::read_to_string(dir.0.join("grandchild"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        leftover != 0
+    });
+    assert_ne!(leftover, 0, "the stub said which process it backgrounded");
+
+    let asked = now_ms();
+    runs.keep(&[], asked);
+    assert!(
+        runs.owns(&handle),
+        "it swallowed the SIGINT, so the queue still holds the run"
+    );
+    // The grace is crossed as a CLOCK value rather than waited out: what is under test is what the
+    // escalation kills, and how long the grace is belongs to the product, not to the test.
+    runs.keep(&[], asked + claude::STOP_GRACE_MS + 50);
+    assert!(
+        crate::testing::wait_until(Duration::from_secs(10), || !alive(leftover)),
+        "the run's own leftover is still running: the grace's kill reached the leader and not the \
+         group it leads"
+    );
+    // And the run itself goes with it: reaped, and out of the table.
+    runs.keep(&[], now_ms());
+    assert!(!runs.owns(&handle), "{}", handle);
 }

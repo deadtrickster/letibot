@@ -45,6 +45,16 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// same reason: a reviewer that ignores `SIGINT` must not linger as a process nobody owns.
 pub(super) const STOP_GRACE_MS: u64 = 5_000;
 
+/// How often the `SIGINT` is repeated while a run is alive: longer than the cleanup a trapped
+/// handler plausibly takes (the tests' is a second), shorter than [`STOP_GRACE_MS`], so a run that
+/// swallowed the first ask is asked again twice before anything is killed.
+///
+/// The ask goes to the run's PROCESS GROUP, and a shell that cleans up after itself
+/// (`trap '…; exit 0' INT`) has that HANDLER restarted by every signal which lands while it runs.
+/// An ask on every request while the run is alive is therefore a storm, and a storm holds a run that
+/// had already begun to end all the way to the `SIGKILL` - the one outcome the grace exists to avoid.
+pub(super) const STOP_REASK_MS: u64 = 2_000;
+
 /// What a project said about its Claude reviewers - `[queue.claude]`. Present only when the project
 /// named a binary: naming it IS the switch, and a queue nobody configured runs letibot reviewers
 /// exactly as it did before.
@@ -244,24 +254,51 @@ struct Run {
     child: Child,
     stdout: Option<std::thread::JoinHandle<Vec<u8>>>,
     stderr: Option<std::thread::JoinHandle<Vec<u8>>>,
-    /// When `SIGINT` was sent, Unix ms. `None` while nobody has asked it to stop.
+    /// When `SIGINT` was FIRST sent, Unix ms. `None` while nobody has asked it to stop. This is the
+    /// grace's clock, so it keeps the first ask and not the last.
     stopped: Option<u64>,
+    /// When the ask was last sent, which is what [`STOP_REASK_MS`] spaces.
+    last_ask: u64,
 }
 
 impl Run {
     /// `SIGINT`, which ends a Claude Code turn cleanly; `SIGTERM` exits 143, which reads as a crash.
-    /// Sent on every request while the run is alive, because a shell's handler can consume one that
-    /// lands before its command starts. `stopped` keeps the first request, the grace's clock.
+    ///
+    /// Repeated while the run is alive - a reviewer that swallowed one (finishing its turn, say) must
+    /// be asked again - but at most once per [`STOP_REASK_MS`], because the signal is aimed at the
+    /// run's group and a shell cleaning up after itself restarts its handler on every signal that
+    /// lands. `stopped` keeps the FIRST ask: the grace is measured from when the run was first told,
+    /// not from the last time somebody shouted at it.
     fn end(&mut self, now_ms: u64) {
-        if self.stopped.is_none() {
+        let first = self.stopped.is_none();
+        if first {
             self.stopped = Some(now_ms);
         }
+        if !first && now_ms.saturating_sub(self.last_ask) < STOP_REASK_MS {
+            return;
+        }
+        self.last_ask = now_ms;
         let pgid = self.child.id() as i32;
         // SAFETY: the pid is this process's own child, spawned into a group of its own
         // (`process_group(0)`), and `try_wait` said it was alive when the caller asked. A group
         // already gone answers ESRCH, which is the outcome wanted.
         unsafe {
             libc::killpg(pgid, libc::SIGINT);
+        }
+    }
+
+    /// `SIGKILL` to the run's WHOLE group, not to its leader alone. A reviewer that never answers the
+    /// ask has processes of its own running - the tools it started - and ending only the leader leaves
+    /// them running with no owner, no output reader and nobody left to ask. This is the rule R480 put
+    /// one layer down for a job's scope (`exec::host::settle_scope`): a run's leftovers die with the
+    /// run.
+    fn kill_group(&mut self) {
+        let pgid = self.child.id() as i32;
+        // SAFETY: as for `end` - the child is this process's own, in a group of its own, and it has
+        // not been reaped (`try_wait` answered `None` a moment ago), so no later process can hold
+        // that group number yet.
+        unsafe {
+            libc::killpg(pgid, libc::SIGKILL);
         }
     }
 
@@ -345,6 +382,7 @@ impl Runs {
                 stdout,
                 stderr,
                 stopped: None,
+                last_ask: 0,
             });
         Ok(handle)
     }
@@ -373,8 +411,9 @@ impl Runs {
         match inner[i].child.try_wait() {
             Ok(None) => {
                 // Already asked to end, by an earlier poll or a pass that dropped the row. Ask
-                // again: a `SIGINT` a shell's handler consumed is gone, and a run never asked twice
-                // would wedge the row for as long as the process lives.
+                // again - a `SIGINT` a shell's handler consumed is gone, and a run never asked twice
+                // would wedge the row for as long as the process lives - on `Run::end`'s cadence, so
+                // the asking is not a storm that restarts the cleanup the run is already doing.
                 if inner[i].stopped.is_some() {
                     inner[i].end(now_ms);
                     return Polled::Running;
@@ -414,9 +453,9 @@ impl Runs {
         }
     }
 
-    /// End a run the queue no longer wants - the row moved on without it. `SIGINT`, repeated on
-    /// every call while it is alive; the run stays in the table until its process is gone, when
-    /// [`Runs::keep`] drops it.
+    /// End a run the queue no longer wants - the row moved on without it. `SIGINT`, asked again on
+    /// [`STOP_REASK_MS`] while the process is alive; the run stays in the table until its process is
+    /// gone, when [`Runs::keep`] drops it.
     pub fn stop(&self, handle: &str, now_ms: u64) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(run) = inner.iter_mut().find(|r| r.handle == handle) {
@@ -439,13 +478,15 @@ impl Runs {
             match run.child.try_wait() {
                 // Gone: the threads are finished, the run is nobody's, and the entry leaves here.
                 Ok(Some(_)) => {}
-                // Still there after the grace: it ignored the polite end.
+                // Still there after the grace: it ignored the polite end. The GROUP is killed, so
+                // whatever that reviewer had started goes with it rather than outliving the queue's
+                // interest in it.
                 Ok(None) => {
                     if run
                         .stopped
                         .is_some_and(|at| now_ms.saturating_sub(at) > STOP_GRACE_MS)
                     {
-                        let _ = run.child.kill();
+                        run.kill_group();
                     }
                     kept.push(run);
                 }
