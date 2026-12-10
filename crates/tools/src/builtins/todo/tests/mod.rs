@@ -249,6 +249,7 @@ mod external;
 mod free_heads;
 mod job_ends;
 mod nag;
+mod near_dup;
 mod needs;
 mod one_write;
 mod operator;

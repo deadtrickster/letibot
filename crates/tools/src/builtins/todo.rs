@@ -1726,38 +1726,11 @@ impl RunningJobs {
                     .map(|(_, h)| crate::similarity::terms(text(h))),
             )
             .collect();
-        let mut df: BTreeMap<&str, f64> = BTreeMap::new();
-        for d in &docs {
-            for t in d.iter().map(String::as_str).collect::<BTreeSet<_>>() {
-                *df.entry(t).or_insert(0.0) += 1.0;
-            }
-        }
-        let n = docs.len() as f64;
-        let vec = |d: &[String]| -> BTreeMap<String, f64> {
-            let mut v: BTreeMap<String, f64> = BTreeMap::new();
-            for t in d {
-                *v.entry(t.clone()).or_insert(0.0) += 1.0;
-            }
-            for (t, w) in v.iter_mut() {
-                *w *= (1.0 + (n + 1.0) / df.get(t.as_str()).copied().unwrap_or(1.0)).ln();
-            }
-            v
-        };
-        let cos = |a: &BTreeMap<String, f64>, b: &BTreeMap<String, f64>| -> f64 {
-            let dot: f64 = a.iter().filter_map(|(t, x)| b.get(t).map(|y| x * y)).sum();
-            let na = a.values().map(|x| x * x).sum::<f64>().sqrt();
-            let nb = b.values().map(|x| x * x).sum::<f64>().sqrt();
-            if na == 0.0 || nb == 0.0 {
-                0.0
-            } else {
-                dot / (na * nb)
-            }
-        };
-        let q = vec(&docs[0]);
+        let scores = smoothed_cosines(&docs);
         let mut out: Vec<(&'static str, &str, &str, f64)> = candidates
             .iter()
-            .zip(&docs[1..])
-            .map(|((kind, h), d)| (*kind, *h, text(h), cos(&q, &vec(d))))
+            .zip(&scores)
+            .map(|((kind, h), score)| (*kind, *h, text(h), *score))
             .collect();
         out.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
         out
@@ -3549,15 +3522,17 @@ impl Tool for TodoWriteTool {
              move ONE row without re-sending the list, name it in `update`.\n\n\
              A row the OPERATOR postponed comes back `[p]`: it is theirs, not work you are asked \
              for, and `postponed` is not a status you may send.\n\n\
-             Length is never refused; a row over 4096 bytes, or a write past 256 open rows, is refused.\n\n\
+             Length is never refused; a row over 4096 bytes, or a write past 256 open rows, is \
+             refused.\n\n\
+             A row that repeats an OPEN row already on the board is refused and names it: restate \
+             it with `update`, or attach its wait with `wait_on`.\n\n\
              A row may WAIT — on another row, a child, a job, a monitor, another board's row \
-             (`todo`) or the operator's answer (`needs`), and `wait_on` attaches a wait to a row \
+             (`todo`) or the operator's answer (`needs`); `wait_on` attaches a wait to a row \
              already on the board. An operator \
-             wait is a card on their screen: they pick an option, type their own answer, or \
+             wait is a card on their screen: they pick an option, answer, or \
              abstain — and an abstention is an answer, so proceed and state the assumption you \
-             proceed on. `wait_on`'s `ask` asks ANOTHER SESSION the same way, in a room: it is the \
-             only door that asks, because asking is a side effect, and the answer settles the row \
-             by itself. A `todo` wait names another board's row and tells you when it is finished.",
+             proceed on. `wait_on`'s `ask` asks ANOTHER SESSION the same way, in a room. A `todo` \
+             wait names another board's row and says when it is finished.",
             json!({
                 "type": "object",
                 "properties": {
@@ -3920,6 +3895,11 @@ impl TodoWriteTool {
         }
         if let Err(why) = check_rows(&before, &rows) {
             return Invocation::failed(format!("nothing was written: {why}"), rows_why());
+        }
+        // The near-duplicate gate (R483) reads the WHOLE board, operator rows included: a new row
+        // that repeats an open one is refused, naming it, before anything moves.
+        if let Some(inv) = near_dup_refusal(&before_all, &rows) {
+            return inv;
         }
         let updates = match parse_moves(args.get("update"), "update") {
             Ok(v) => v,
@@ -5144,6 +5124,116 @@ fn rows_why() -> String {
          postponed rows stay on the board but do not count. Shorten the row, or split it into \
          two, and mark finished work `completed` rather than leaving it open."
     )
+}
+
+/// One spelling of the score two texts get under the weighting [`RunningJobs::likeliest_wait`]
+/// uses: the first document against each of the rest, a cosine over terms weighed by a smoothed
+/// idf, `tf · (1 + ln((n+1)/df))` across the `n` documents handed in. The near-duplicate gate
+/// ([`NEAR_DUP_FLOOR`]) scores with the same one, over two rows.
+fn smoothed_cosines(docs: &[Vec<String>]) -> Vec<f64> {
+    let mut df: BTreeMap<&str, f64> = BTreeMap::new();
+    for d in docs {
+        for t in d.iter().map(String::as_str).collect::<BTreeSet<_>>() {
+            *df.entry(t).or_insert(0.0) += 1.0;
+        }
+    }
+    let n = docs.len() as f64;
+    let vec = |d: &[String]| -> BTreeMap<String, f64> {
+        let mut v: BTreeMap<String, f64> = BTreeMap::new();
+        for t in d {
+            *v.entry(t.clone()).or_insert(0.0) += 1.0;
+        }
+        for (t, w) in v.iter_mut() {
+            *w *= (1.0 + (n + 1.0) / df.get(t.as_str()).copied().unwrap_or(1.0)).ln();
+        }
+        v
+    };
+    let cos = |a: &BTreeMap<String, f64>, b: &BTreeMap<String, f64>| -> f64 {
+        let dot: f64 = a.iter().filter_map(|(t, x)| b.get(t).map(|y| x * y)).sum();
+        let na = a.values().map(|x| x * x).sum::<f64>().sqrt();
+        let nb = b.values().map(|x| x * x).sum::<f64>().sqrt();
+        if na == 0.0 || nb == 0.0 {
+            0.0
+        } else {
+            dot / (na * nb)
+        }
+    };
+    let q = vec(&docs[0]);
+    docs[1..].iter().map(|d| cos(&q, &vec(d))).collect()
+}
+
+/// How alike a new row and an OPEN row have to be before the add is refused (R483): the score is
+/// the cosine [`smoothed_cosines`] gives the two rows over their own terms. Set conservatively -
+/// a refused row costs one turn, where a second row waiting on the same work stays open for as
+/// long as the first. A near-identical rewording (the same task's own words, half or more of them
+/// shared, one or two swapped) lands above it; distinct tasks in the same domain land below.
+const NEAR_DUP_FLOOR: f64 = 0.70;
+
+/// The near-duplicate gate on rows being ADDED (R483), the todo board's counterpart of the notes
+/// gate (`builtins::notes`, R422): a new row whose content nearly matches an OPEN row on the
+/// board is refused and that row is named. The operator's case: a respawned child re-added its
+/// old open row verbatim plus a suffix, and the old row stayed open forever, waiting on a killed
+/// child. A row matching only a COMPLETED row is never refused - completed rows wait on nothing.
+fn near_dup_refusal(
+    before_all: &[TodoItem],
+    rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+) -> Option<Invocation> {
+    for (content, status, _) in rows {
+        if !matches!(status, TodoStatus::Pending | TodoStatus::InProgress) {
+            continue;
+        }
+        let new = content.trim();
+        if before_all.iter().any(|t| t.content.trim() == new) {
+            continue; // a restatement of a row already named: a move, not an add
+        }
+        let near = before_all
+            .iter()
+            .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress))
+            .map(|t| t.content.trim())
+            .find(|old| near_duplicate(old, new));
+        let Some(old) = near else { continue };
+        return Some(Invocation::failed(
+            "this row repeats an open row already on the board".to_string(),
+            format!(
+                "**nothing was written — the board already holds this row.** A row that is nearly \
+                 a copy of an open one waits on the same work twice, and the copy stays open for as \
+                 long as the original:\n\n  \"{old}\"\n\n\
+                 Restate the row that exists instead: `update` moves it by quoting its `content` \
+                 exactly, and `wait_on` attaches a wait to it in the same call. A genuinely \
+                 different task should be worded so it does not read as the same row - or mark the \
+                 old one `completed` first, since a row matching only a COMPLETED row is never \
+                 refused."
+            ),
+        ));
+    }
+    None
+}
+
+/// Whether a new row `new` is nearly a copy of an open row `old`: one is the other's prefix at a
+/// word boundary - the operator's case, the old row verbatim plus a suffix - or the two rows' term
+/// cosine is at or above [`NEAR_DUP_FLOOR`].
+fn near_duplicate(old: &str, new: &str) -> bool {
+    word_prefix(old, new) || word_prefix(new, old) || near_dup_score(old, new) >= NEAR_DUP_FLOOR
+}
+
+/// Whether `short` is a prefix of `long`, at a word boundary and at least two words long: "fix"
+/// is not a prefix of "fixes the config", but "run the gate" is a prefix of "run the gate, then
+/// file the row". The two-word floor keeps a stray one-word lead-in from refusing a different
+/// task; a one-word near-copy is what the cosine is for.
+fn word_prefix(short: &str, long: &str) -> bool {
+    long.len() > short.len()
+        && long.starts_with(short)
+        && short.split_whitespace().count() >= 2
+        && !long[short.len()..].starts_with(|c: char| c.is_alphanumeric())
+}
+
+/// The score [`near_duplicate`] compares with [`NEAR_DUP_FLOOR`]: the two rows under the same
+/// weighting [`RunningJobs::likeliest_wait`] offers, over the two of them.
+fn near_dup_score(old: &str, new: &str) -> f64 {
+    smoothed_cosines(&[crate::similarity::terms(new), crate::similarity::terms(old)])
+        .first()
+        .copied()
+        .unwrap_or(0.0)
 }
 
 /// Parse and validate a `todos` list - the shared gate both boards' writes pass. Each row comes
