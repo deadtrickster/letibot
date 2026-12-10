@@ -1881,15 +1881,30 @@ fn the_gate_env_passes_exactly_the_apparatus_and_nothing_else() {
         assert!(!said.contains(leak), "{leak} reached the step: {said}");
     }
     // Of the real HOME, only the apparatus and the toolchain cargo runs from.
+    //
+    // `PATH` is a LIST, so it is judged entry by entry: the script puts the toolchain's own `bin`
+    // in front of the caller's PATH (the gate's cargo must be cargo), and one whole value read as
+    // one path calls that head a HOME leak - which is what this check was red with on a box whose
+    // `CARGO_HOME` is under the HOME the fixture hands the script. Everything else is one path.
     let toolchain = [home.join(".cargo"), home.join(".rustup")];
+    let allowed = |p: &Path| {
+        want.values().any(|w| Path::new(w) == p)
+            || toolchain
+                .iter()
+                .any(|t| p == t.as_path() || p.starts_with(t))
+    };
     for (name, value) in &env {
-        let value = Path::new(value);
-        if value.starts_with(&home) {
-            assert!(
-                want.values().any(|w| Path::new(w) == value)
-                    || toolchain.iter().any(|t| t == value),
-                "{name} names the real HOME: {said}"
-            );
+        let (name, value) = (*name, *value);
+        let parts: Vec<&str> = if name == "PATH" {
+            value.split(':').collect()
+        } else {
+            vec![value]
+        };
+        for part in parts {
+            let part = Path::new(part);
+            if part.starts_with(&home) {
+                assert!(allowed(part), "{name} names the real HOME: {said}");
+            }
         }
     }
     let run = PathBuf::from(env.get("XDG_RUNTIME_DIR").expect("a runtime dir"));

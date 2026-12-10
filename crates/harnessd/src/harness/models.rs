@@ -1248,7 +1248,17 @@ impl Harness {
         when: Option<SwitchWhen>,
         mut lines: Vec<String>,
     ) -> crate::slash::SlashReply {
-        match crate::slash::models_request(provider, model, key, subagents, None) {
+        // The session's OWN providers file, the one its provider is built from: a door resolved
+        // out of the box default is one this session may not be able to run, and reading the box
+        // default at all makes the act answer differently depending on what the machine holds.
+        // Every other read here (`registry::lookup`, `build_provider`, the listing) takes this.
+        match crate::slash::models_request(
+            provider,
+            model,
+            key,
+            subagents,
+            self.cfg.providers_file.as_deref(),
+        ) {
             Ok(crate::slash::ModelsRequest::Conversation(choice, more)) => {
                 lines.extend(more);
                 self.apply_model_choice(*choice, lines)

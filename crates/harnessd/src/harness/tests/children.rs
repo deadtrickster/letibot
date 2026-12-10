@@ -2618,10 +2618,12 @@ fn a_childs_models_line_moves_that_child_and_no_other_session() {
     std::fs::create_dir_all(&dir).expect("the scratch directory");
     let db = dir.join("sessions.db");
     let file = dir.join("providers.toml");
+    // The file names the doors' keys AND the default model, because the line below names only the
+    // door: what a bare door's default is must be this fixture's answer, not the machine's.
     std::fs::write(
         &file,
         "[deepseek]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\n\
-         [glm-coding]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
+         [glm-coding]\nkey = \"k\"\nmodel = \"glm-5.4\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
     )
     .expect("the fixture's providers");
     let mut cfg = Config::for_this_box(&dir);
@@ -2793,12 +2795,14 @@ fn a_forwarded_turn_end_line_waits_for_the_childs_turn_to_end() {
 }
 
 /// A box whose `providers.toml` is the test's own, and the guard that keeps the pointer held for
-/// the whole test. Both `/models` doors - the one a head types into and the one a parent's tool
-/// resolves through - read the BOX's file (`models_request(…, None)`), so the pointer is the only
-/// hermetic way in. Here `deepseek` has a key and `glm-coding` has none, which is the whole
-/// difference between the switch that lands and the one that comes back with
-/// `/models glm-coding --key PASTE`; on a machine with no keys at all, these tests say the same
-/// thing, which the standing harnessd reds on this box's own file are what this avoids.
+/// the whole test. The `/models` act resolves through the SESSION's file when it names one and
+/// through the box's file otherwise, so for a session with no `providers_file` the pointer is the
+/// hermetic way in - and it is held under `EnvGuard` because a parallel test that moves
+/// `$XDG_CONFIG_HOME` or `$HOME` takes this file away mid-run. Here `deepseek` has a key and
+/// `glm-coding` has none, which is the whole difference between the switch that lands and the one
+/// that comes back with `/models glm-coding --key PASTE`; on a machine with no keys at all, these
+/// tests say the same thing, which the standing harnessd reds on this box's own file are what
+/// this avoids.
 fn a_box_with_its_own_providers(tag: &str) -> (letibot_testenv::EnvGuard, PathBuf) {
     let mut env = letibot_testenv::EnvGuard::lock();
     let dir =

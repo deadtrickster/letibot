@@ -15,6 +15,11 @@ fn file(p: &Path, bytes: usize) {
 /// `down_all` brings down every live backend in the process, other tests' included - so
 /// the test of it and a test that asserts a VM stays up must not run at the same time. The
 /// attach test failed about one run in five on the parent's VM being "downed" under it.
+///
+/// The rescue tests are the same hazard with a quieter failure: `down` carries the guest's work
+/// out only while this backend still holds the VM in the list (`was_live`), so a `down_all` that
+/// empties it first leaves the rescue unsaid and `close` reports a copy that "changed nothing" -
+/// the very sentence the rescue test exists to refuse.
 static DOWN_ALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A stub firecode: `<root>/bin/firecode`, a shell script whose `case "$1"` arms are
@@ -1350,6 +1355,9 @@ fn a_copy_with_nothing_of_its_own_is_removed() {
 /// guest that committed cannot lose them: the jail held the only copy of the drive it wrote.
 #[test]
 fn the_guests_commits_are_carried_out_when_the_copy_out_says_none() {
+    // The rescue needs this backend's VM still in the process's live list, so no other test's
+    // `down_all` may empty it while this one runs.
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
     let (src, copy, b) = none_after("rescue", "true", true);
     git_in(
         &copy,
@@ -1377,6 +1385,8 @@ fn the_guests_commits_are_carried_out_when_the_copy_out_says_none() {
 /// staged; a shared staging path hands one copy the other's work, which is a silent loss of it.
 #[test]
 fn a_rescue_reads_out_the_bundle_its_own_guest_staged() {
+    // Both backends here must stay in the live list until their own `down` carries their work out.
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
     // The other copy, staged at the instant this one is between staging and reading out.
     let (_other_src, other_copy, other) = none_after("rescue-other", "true", true);
     git_in(
