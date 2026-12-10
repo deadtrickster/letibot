@@ -227,6 +227,9 @@ mod session_spill;
 /// The session's own temp directory as an owned root: the gate learns the path from the backend
 /// that made it, and nothing under a sibling owner root comes with it.
 mod session_tmp;
+/// R475: the one `git stash` list every worktree of a repository shares, and the sessions who take
+/// from it.
+mod stash;
 mod supervised;
 mod unasked;
 mod view;

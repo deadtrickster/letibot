@@ -4460,6 +4460,58 @@ impl Gate for AdjudicatedGate {
             return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
         }
 
+        // 2b. ONE SHARED `git stash`, between the sessions a repository's packages put beside
+        //     each other (R475). Every worktree of one repository takes from the SAME
+        //     `refs/stash`, and git files no owner on an entry: on 2026-12-09 one package
+        //     session's `git stash pop` took and DROPPED an entry another session had pushed in
+        //     its own worktree, and the work survived only because a patch copy of it existed.
+        //     So a session working in a package worktree stamps its push with its own id, and an
+        //     op that would take an entry stamped as somebody else's — or take one nobody
+        //     stamped, or clear the list while another session's entry is on it — is refused
+        //     here, naming whose entry it is. `list` and `show` stay free: reading the list
+        //     destroys nothing, and a session that cannot see it cannot find its own entry.
+        //
+        //     A boundary, like the rungs above it: it holds at `allow-all`, because what it
+        //     protects is ANOTHER session's work and no operator answer about this one's
+        //     permissions reaches that. It steps aside where the gate cannot see the filesystem
+        //     the command will run on — a guest, or a session placed on another machine — since
+        //     judging the wrong tree's stash list refuses work this rule has no claim on.
+        if call.name == "bash" && !self.surroundings.guest && self.host.is_none() {
+            let basis = call
+                .args
+                .get("command")
+                .and_then(|v| v.as_str())
+                .and_then(|command| {
+                    crate::stash::refusal(
+                        command,
+                        call.workspace,
+                        &self.session_id,
+                        self.surroundings.home.as_deref(),
+                    )
+                });
+            if let Some(basis) = basis {
+                let d = AdjudicationDecision {
+                    request_id: req.id.clone(),
+                    outcome: DecisionOutcome::Selected {
+                        option_id: "deny_and_tell".into(),
+                    },
+                    by: "boundary:stash".into(),
+                    basis: basis.clone(),
+                    latency_ms: 0,
+                    grant_at: None,
+                };
+                let tell = self.surface(&req, &d, "denied", breaker_state.clone());
+                let id = req.id.clone();
+                self.breaker.refused(&direction, &d.by);
+                // Asked here too: an oracle that would let one session take another's stash entry
+                // is a calibration fact, and it changes nothing - the note is the decision's own
+                // basis, so no two stories about the same call.
+                self.advise_on_a_settled_call(&req, basis);
+                self.record(req, d, "refuse", direction.key());
+                return GateDecision::refuse_and_tell(ToolOutcome::Denied { req_id: id }, tell);
+            }
+        }
+
         // 3. An access the point does not seat. A tool kept across a move to `read-only` is
         //    one a fresh open would not have seated, so no rule, grant or answer admits it.
         if !self.mode.seats(call.access) {

@@ -84,6 +84,7 @@ pub mod schema;
 pub mod secrets;
 pub mod similarity;
 pub mod spill;
+pub mod stash;
 pub mod view;
 
 #[cfg(any(test, feature = "testing"))]
