@@ -38,6 +38,7 @@ fn child_settlement(owner: &str, child: &str) -> JobCompletion {
         produced: 0,
         elapsed_ms: 0,
         detail: "the answer".into(),
+        answer: String::new(),
         arrived: SystemTime::now(),
         later: false,
     }

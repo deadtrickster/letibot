@@ -736,6 +736,7 @@ fn a_real_job_reads_running_and_then_done_in_the_record() {
         produced: view.produced,
         elapsed_ms: view.ran_for.map(|d| d.as_millis() as u64).unwrap_or(0),
         detail: String::new(),
+        answer: String::new(),
         arrived: std::time::SystemTime::now(),
         later: false,
     });

@@ -16,6 +16,8 @@
 //! fallback = ["deepseek", "glm-coding/glm-5.3"]  # where a session goes when its
 //!                                         # model is out, tried in this order
 //! fallback_after_timeouts = 3             # consecutive model timeouts that earn a move
+//! subagent_answer_inline_chars = 4000     # a child's answer inlines in its parent's notice up
+//!                                         # to this many characters; 0 is pointer-only
 //!
 //! # or, per model - the limited model's own key, then `provider/*`, then `*`:
 //! # [fallback]
@@ -276,6 +278,13 @@ impl std::fmt::Display for Level {
 /// refines it, so a project that wants every child to stop overthinking says it once.
 pub const SUBAGENT_ROLE: &str = "subagent";
 
+/// The most of a child's answer its parent's settlement notice carries inline, in CHARACTERS.
+/// Four thousand is a full short report and a fraction of a long one: the notice is one row of the
+/// parent's conversation, and an answer that needs scrolling belongs in `task_result`, which is
+/// where the parent reads it whole anyway. `subagent_answer_inline_chars = 0` asks for the pointer
+/// for every answer.
+pub const DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS: usize = 4000;
+
 /// The sampler keys a role's table may set, in the order the dense78 profile writes them. The same five names `providers.toml`'s
 /// `[model.*]` blocks use, so one vocabulary covers both files.
 pub const SAMPLER_KEYS: &[&str] = &["temperature", "top_p", "top_k", "min_p", "presence_penalty"];
@@ -412,6 +421,10 @@ pub struct LeticodeConfig {
     /// The default model for `task` spawns. `None` is the daemon's own default
     /// (the child inherits the parent's model).
     pub subagent_model: Option<String>,
+    /// The most of a child's answer its parent's settlement notice carries inline, in characters.
+    /// `None` is [`DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS`]; `Some(0)` is pointer-only, which is every
+    /// notice as it read before the answer was carried in it at all.
+    pub subagent_answer_inline_chars: Option<usize>,
     /// The gatekeeper's model. `None` is the daemon's own default (`[gatekeeper]
     /// model` in providers.toml, else the session's own model).
     pub gatekeeper_model: Option<String>,
@@ -3691,6 +3704,12 @@ impl LeticodeConfig {
         let mut config = LeticodeConfig {
             main_model: file.main_model.as_deref().and_then(non_empty),
             subagent_model: file.subagent_model.as_deref().and_then(non_empty),
+            subagent_answer_inline_chars: match &file.subagent_answer_inline_chars {
+                Some(v) => Some(
+                    answer_inline_chars(v).map_err(|why| format!("{}: {why}", path.display()))?,
+                ),
+                None => None,
+            },
             gatekeeper_model: file.gatekeeper_model.as_deref().and_then(non_empty),
             judge_model: file.judge_model.as_deref().and_then(non_empty),
             roles,
@@ -3901,6 +3920,9 @@ impl LeticodeConfig {
                 .subagent_model
                 .clone()
                 .or_else(|| self.subagent_model.clone()),
+            subagent_answer_inline_chars: other
+                .subagent_answer_inline_chars
+                .or(self.subagent_answer_inline_chars),
             gatekeeper_model: other
                 .gatekeeper_model
                 .clone()
@@ -4206,6 +4228,15 @@ impl LeticodeConfig {
         self.tools.todo_write_partial.unwrap_or(true)
     }
 
+    /// The most of a child's answer the parent's settlement notice carries inline, in characters:
+    /// the file's number, else [`DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS`]. Zero is pointer-only: the
+    /// notice keeps its first line and the `task_result` line, which is every notice as it read
+    /// before the whole answer was carried in it.
+    pub fn subagent_answer_inline_chars(&self) -> usize {
+        self.subagent_answer_inline_chars
+            .unwrap_or(DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS)
+    }
+
     /// The running-children limits: `[subagents]` over the built-in 8 per tree, 32 per daemon, queue.
     pub fn child_limits(&self) -> ChildLimits {
         ChildLimits {
@@ -4470,6 +4501,10 @@ struct LeticodeConfigFile {
     main_model: Option<String>,
     #[serde(default)]
     subagent_model: Option<String>,
+    /// A character count read by [`answer_inline_chars`]: absent is the default, `0` is
+    /// pointer-only.
+    #[serde(default)]
+    subagent_answer_inline_chars: Option<toml::Value>,
     #[serde(default)]
     gatekeeper_model: Option<String>,
     #[serde(default)]
@@ -4737,6 +4772,29 @@ fn fallback_timeouts(value: &toml::Value) -> Result<u32, String> {
         None => Err(format!(
             "fallback_after_timeouts = {n}, and the budget is a whole number of timeouts, at \
              least one; a move on the first timeout is `1`"
+        )),
+    }
+}
+
+/// A character count as the file wrote it: a whole number, and zero is a real answer here (it says
+/// "never inline it, point at `task_result` every time"), unlike a budget that would read `0` as a
+/// mistake. A negative or a non-number is refused by name rather than read as zero, because a
+/// negative is someone's typo for a count and zero is an instruction.
+fn answer_inline_chars(value: &toml::Value) -> Result<usize, String> {
+    let n = match value {
+        toml::Value::Integer(i) => *i,
+        other => {
+            return Err(format!(
+                "subagent_answer_inline_chars = {}, not a whole number of characters",
+                kind_of(other)
+            ));
+        }
+    };
+    match usize::try_from(n).ok() {
+        Some(n) => Ok(n),
+        None => Err(format!(
+            "subagent_answer_inline_chars = {n}, and the budget is a whole number of characters; \
+             never to inline an answer is `0`"
         )),
     }
 }

@@ -253,6 +253,7 @@ fn a_settlement_the_queue_owes_is_not_said_twice_across_a_fork() {
         produced: 0,
         elapsed_ms: 0,
         detail: ANSWER.into(),
+        answer: String::new(),
         arrived: std::time::SystemTime::now(),
         later: false,
     });

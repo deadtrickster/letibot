@@ -21,6 +21,7 @@ fn done(job: &str, kind: BackgroundKind, state: &str) -> JobCompletion {
         produced: 0,
         elapsed_ms: 0,
         detail: String::new(),
+        answer: String::new(),
         arrived: SystemTime::UNIX_EPOCH,
         later: false,
     }

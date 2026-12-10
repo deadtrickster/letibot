@@ -26,6 +26,7 @@ pub const LETICODE: File = File {
                 k("judge_model", "string", "as gatekeeper_model", PW, "same seat as gatekeeper_model; two different values are refused", "\"deepseek/deepseek-flash\""),
                 k("fallback", "list of models | [fallback] table", "providers.toml [fallback] models", "the level that sets it replaces the other", "models to move to when the session's model is out, in order", "[\"deepseek/deepseek-flash\"]"),
                 k("fallback_after_timeouts", "int >= 1", "3", PW, "consecutive model timeouts before a fallback move", "3"),
+                k("subagent_answer_inline_chars", "int >= 0", "4000", PW, "the most of a child's answer its parent's settlement notice carries inline, in characters; 0 keeps every notice pointer-only", "2000"),
             ],
         },
         Table {

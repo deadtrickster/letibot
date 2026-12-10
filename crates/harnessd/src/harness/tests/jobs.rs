@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// The answer budget every fixture here passes. None of them carries a whole `answer`, so every
+/// notice keeps its pointer line; the tests that give a budget a reason name their own number.
+const DEFAULT_INLINE: usize = crate::leticode_config::DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS;
+
 /// The firing names no count: it fired for one row or for five, and the head is the same - the
 /// number that had to agree with the rows behind it, and could not, is gone.
 #[test]
@@ -568,6 +572,7 @@ fn a_settlement_carries_the_jobs_name_and_an_unnamed_one_is_unchanged() {
         produced: 1_030,
         elapsed_ms: 54_900,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
 
@@ -622,6 +627,7 @@ fn a_settlement_carries_what_a_job_of_jobs_says_for_itself() {
         produced: 128,
         elapsed_ms: 1_200,
         detail: table.to_string(),
+        answer: String::new(),
         memory: None,
     };
     let text = completion_notice(&[one], true);
@@ -656,6 +662,7 @@ fn a_killed_jobs_settlement_says_its_output_is_partial() {
         produced: 4_096,
         elapsed_ms: 600_000,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
     for (state, why) in [
@@ -716,6 +723,7 @@ fn the_tuis_job_notice_fixtures_are_what_completion_notice_writes() {
         produced,
         elapsed_ms: ms,
         detail: String::new(),
+        answer: String::new(),
         memory: memory.map(str::to_string),
     };
     let mine = completion_notice(
@@ -800,6 +808,7 @@ fn a_reaped_jobs_completion_says_the_command_was_not_recorded() {
             produced: 0,
             elapsed_ms: 0,
             detail: String::new(),
+            answer: String::new(),
             memory: None,
         }],
         // the command is echoed only for a job another session started, so that is
@@ -830,9 +839,10 @@ fn a_childs_completion_names_the_child_and_points_at_task_result() {
         produced: 0,
         elapsed_ms: 0,
         detail: "two facts off a fixture".into(),
+        answer: String::new(),
         memory: None,
     };
-    let text = subagent_notice(std::slice::from_ref(&one), true);
+    let text = subagent_notice(std::slice::from_ref(&one), true, DEFAULT_INLINE);
     // The label, and it is what tells this row from a job's: one channel, two nouns.
     assert!(
         text.starts_with("[task]"),
@@ -867,6 +877,7 @@ fn a_childs_completion_names_the_child_and_points_at_task_result() {
             ..one.clone()
         }],
         true,
+        DEFAULT_INLINE,
     );
     assert!(
         !bare.contains("done:"),
@@ -885,6 +896,7 @@ fn a_childs_completion_names_the_child_and_points_at_task_result() {
             },
         ],
         true,
+        DEFAULT_INLINE,
     );
     assert!(
         pair.contains("2 subagents you started have finished"),
@@ -903,6 +915,7 @@ fn a_childs_completion_names_the_child_and_points_at_task_result() {
             ..one.clone()
         }],
         true,
+        DEFAULT_INLINE,
     );
     assert!(
         named.contains("  - `fix-login · s-1-sub-1` done: two facts off a fixture\n"),
@@ -912,6 +925,134 @@ fn a_childs_completion_names_the_child_and_points_at_task_result() {
         named.ends_with("Full answer: `task_result` task=\"s-1-sub-1\"."),
         "{named}"
     );
+}
+
+/// One of this session's own children with its WHOLE answer, and `detail` the first line of it the
+/// way `settled_here` fills the pair.
+fn answered(answer: &str) -> JobCompletion {
+    JobCompletion {
+        arrived: std::time::SystemTime::UNIX_EPOCH,
+        later: false,
+        kind: BackgroundKind::Subagent,
+        owner: "s-me".into(),
+        job: "s-1-sub-1".into(),
+        command: String::new(),
+        slug: Some("fix-login".into()),
+        state: "done".into(),
+        produced: 0,
+        elapsed_ms: 0,
+        detail: answer.lines().next().unwrap_or("").to_string(),
+        answer: answer.to_string(),
+        memory: None,
+    }
+}
+
+/// An answer of exactly `n` CHARACTERS whose first line is `head`, so a test can say "under the
+/// budget" and mean the count rather than the shape. `n` counts characters, not bytes or lines.
+fn answer_of(head: &str, n: usize) -> String {
+    let mut s = format!("{head}\n");
+    while s.chars().count() < n {
+        s.push('f');
+    }
+    s
+}
+
+#[test]
+fn a_short_answer_is_written_into_the_notice_and_nobody_is_sent_to_fetch_it() {
+    // Two lines, because a notice is a row of bullets and `tui`'s `folded_notice` knows no rule for
+    // a line inside one: an answer carried with its newlines would be dropped whole.
+    let text = subagent_notice(
+        &[answered("the fixture's answer\nin two lines\n")],
+        true,
+        DEFAULT_INLINE,
+    );
+    assert!(
+        text.contains("  - `fix-login · s-1-sub-1` done: the fixture's answer in two lines\n"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Full answer:"),
+        "a carried answer still pointed away: {text}"
+    );
+    // The header line and the bullet, and nothing else: the closing is gone, not moved.
+    assert_eq!(
+        text.matches('\n').count(),
+        2,
+        "the notice grew a line: {text}"
+    );
+}
+
+#[test]
+fn an_answer_at_the_budget_is_carried_and_a_budget_of_zero_points_only() {
+    let under = answer_of("the first line", 300);
+    let carried = subagent_notice(&[answered(&under)], true, DEFAULT_INLINE);
+    assert!(
+        carried.contains(&"f".repeat(200)),
+        "a 300-char answer was not carried: {carried}"
+    );
+    assert!(!carried.contains("Full answer:"), "{carried}");
+
+    // The boundary is INCLUSIVE: an answer of exactly the budget is carried (the side above it is
+    // `an_answer_over_the_budget_keeps_the_first_line_and_the_pointer`).
+    let exact = answer_of("the first line", DEFAULT_INLINE);
+    let at = subagent_notice(&[answered(&exact)], true, DEFAULT_INLINE);
+    assert!(
+        !at.contains("Full answer:"),
+        "an answer of exactly the budget was pointed away: {at}"
+    );
+
+    // `0` is the operator's way of saying "never inline": the first line and the pointer, as today.
+    let pointed = subagent_notice(&[answered(&under)], true, 0);
+    assert!(pointed.contains("done: the first line\n"), "{pointed}");
+    assert!(
+        pointed.ends_with("Full answer: `task_result` task=\"s-1-sub-1\"."),
+        "{pointed}"
+    );
+}
+
+#[test]
+fn an_answer_over_the_budget_keeps_the_first_line_and_the_pointer() {
+    let over = answer_of("the first line", DEFAULT_INLINE + 1000);
+    let text = subagent_notice(&[answered(&over)], true, DEFAULT_INLINE);
+    assert!(text.contains("done: the first line\n"), "{text}");
+    assert!(
+        !text.contains(&"f".repeat(200)),
+        "the whole answer went in over the budget: {text}"
+    );
+    assert!(
+        text.ends_with("Full answer: `task_result` task=\"s-1-sub-1\"."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_wider_budget_carries_what_the_default_left_out() {
+    let over_default = answer_of("the first line", 5000);
+    let kept = subagent_notice(&[answered(&over_default)], true, DEFAULT_INLINE);
+    assert!(kept.contains("Full answer:"), "{kept}");
+    let carried = subagent_notice(&[answered(&over_default)], true, 10_000);
+    assert!(
+        carried.contains(&"f".repeat(4000)),
+        "a 5000-char answer under a 10 000 budget: {carried}"
+    );
+    assert!(!carried.contains("Full answer:"), "{carried}");
+}
+
+#[test]
+fn a_child_handed_up_from_below_keeps_its_pointer_however_short_its_answer() {
+    // The rule this leaves alone: the handed-up sentence names who started the child, and the
+    // answer's place is inside that sentence, not in the parent's notice.
+    let text = subagent_notice(
+        &[answered("a short answer\nand its second line\n")],
+        false,
+        DEFAULT_INLINE,
+    );
+    assert!(text.contains("started by `s-me`"), "{text}");
+    assert!(
+        !text.contains("and its second line"),
+        "a handed-up answer was inlined: {text}"
+    );
+    assert!(text.contains("`task_result` task=\"s-1-sub-1\""), "{text}");
 }
 
 /// The wake's one decision, asserted: which sentence for which kind, and none for nothing. Everything else `wake` does
@@ -931,6 +1072,7 @@ fn a_settlement_is_two_nouns_out_of_one_channel() {
         produced: 12,
         elapsed_ms: 900,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
     let child = |id: &str| JobCompletion {
@@ -945,34 +1087,45 @@ fn a_settlement_is_two_nouns_out_of_one_channel() {
         produced: 0,
         elapsed_ms: 0,
         detail: "off a fixture".into(),
+        answer: String::new(),
         memory: None,
     };
 
     // Nothing settled says nothing, which is what makes a spurious wake cost no generation.
-    assert!(completion_notices(Vec::new(), "s-me", &[]).is_empty());
+    assert!(completion_notices(Vec::new(), "s-me", &[], DEFAULT_INLINE).is_empty());
 
     // The two nouns are the point. A reader told `[job]` about a child goes looking for it
     // with `job_output` - which is the wrong door, and is what a hand measurement had to find
     // because nothing asserted this.
-    let only_child = completion_notices(vec![child("s-1-sub-1")], "s-me", &[]);
+    let only_child = completion_notices(vec![child("s-1-sub-1")], "s-me", &[], DEFAULT_INLINE);
     assert_eq!(only_child.len(), 1, "{only_child:?}");
     assert!(only_child[0].starts_with("[task]"), "{:?}", only_child[0]);
     assert!(only_child[0].contains("task_result"), "{:?}", only_child[0]);
-    let only_job = completion_notices(vec![job("j7")], "s-me", &[]);
+    let only_job = completion_notices(vec![job("j7")], "s-me", &[], DEFAULT_INLINE);
     assert_eq!(only_job.len(), 1, "{only_job:?}");
     assert!(only_job[0].starts_with("[job]"), "{:?}", only_job[0]);
     assert!(only_job[0].contains("job_output"), "{:?}", only_job[0]);
 
     // Both kinds are one wake and two sentences, job first - the order the old inline code
     // produced, kept so the record of a session reads the same way it did.
-    let both = completion_notices(vec![job("j7"), child("s-1-sub-1")], "s-me", &[]);
+    let both = completion_notices(
+        vec![job("j7"), child("s-1-sub-1")],
+        "s-me",
+        &[],
+        DEFAULT_INLINE,
+    );
     assert_eq!(both.len(), 2, "{both:?}");
     assert!(both[0].starts_with("[job]"), "{:?}", both[0]);
     assert!(both[1].starts_with("[task]"), "{:?}", both[1]);
 
     // Two children are one sentence, not two - the plural arm of the child's own wording,
     // asserted through the partition so the two functions cannot drift apart.
-    let pair = completion_notices(vec![child("s-1-sub-1"), child("s-1-sub-2")], "s-me", &[]);
+    let pair = completion_notices(
+        vec![child("s-1-sub-1"), child("s-1-sub-2")],
+        "s-me",
+        &[],
+        DEFAULT_INLINE,
+    );
     assert_eq!(pair.len(), 1, "{pair:?}");
     assert!(
         pair[0].contains("2 subagents you started have finished"),
@@ -997,9 +1150,10 @@ fn a_later_turn_is_its_own_sentence_and_not_a_second_finish() {
         produced: 0,
         elapsed_ms: 0,
         detail: "the second half".into(),
+        answer: String::new(),
         memory: None,
     };
-    let said = completion_notices(vec![one.clone()], "s-me", &[]);
+    let said = completion_notices(vec![one.clone()], "s-me", &[], DEFAULT_INLINE);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said[0].starts_with("[task] a subagent you started has answered again on a later turn:"),
@@ -1033,6 +1187,7 @@ fn a_later_turn_is_its_own_sentence_and_not_a_second_finish() {
         ],
         "s-me",
         &[],
+        DEFAULT_INLINE,
     );
     assert_eq!(pair.len(), 1, "{pair:?}");
     assert!(
@@ -1056,9 +1211,10 @@ fn a_later_turn_is_its_own_sentence_and_not_a_second_finish() {
         produced: 0,
         elapsed_ms: 0,
         detail: "the second half".into(),
+        answer: String::new(),
         memory: None,
     };
-    let said = completion_notices(vec![theirs], "s-me", &[]);
+    let said = completion_notices(vec![theirs], "s-me", &[], DEFAULT_INLINE);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         !said[0].contains("you started"),
@@ -1089,11 +1245,12 @@ fn a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door() {
         produced: 5,
         elapsed_ms: 25_000,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
 
     // The level it was handed up to - the ROOT - is not the session that started it.
-    let theirs = completion_notices(vec![job.clone()], "s-root", &[]);
+    let theirs = completion_notices(vec![job.clone()], "s-root", &[], DEFAULT_INLINE);
     assert_eq!(theirs.len(), 1, "{theirs:?}");
     assert!(
         !theirs[0].contains("you backgrounded"),
@@ -1119,7 +1276,7 @@ fn a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door() {
 
     // The same settlement, read by the session that started it - which is the
     // sentence that was right all along and must not have moved.
-    let mine = completion_notices(vec![job.clone()], "s-child", &[]);
+    let mine = completion_notices(vec![job.clone()], "s-child", &[], DEFAULT_INLINE);
     assert!(
         mine[0].contains("a job you backgrounded has ended"),
         "{:?}",
@@ -1135,7 +1292,7 @@ fn a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door() {
         job: "j3".into(),
         ..job.clone()
     };
-    let both = completion_notices(vec![job, mine_job], "s-root", &[]);
+    let both = completion_notices(vec![job, mine_job], "s-root", &[], DEFAULT_INLINE);
     assert_eq!(both.len(), 2, "{both:?}");
     assert!(
         both[0].contains("a job you backgrounded has ended") && both[0].contains("`j3`"),
@@ -1162,9 +1319,10 @@ fn a_handed_up_settlement_names_its_owner_and_sends_nobody_to_a_shut_door() {
         produced: 0,
         elapsed_ms: 0,
         detail: "the grandchild answered".into(),
+        answer: String::new(),
         memory: None,
     };
-    let handed = completion_notices(vec![child], "s-root", &[]);
+    let handed = completion_notices(vec![child], "s-root", &[], DEFAULT_INLINE);
     assert_eq!(handed.len(), 1, "{handed:?}");
     assert!(
         handed[0].contains("a subagent a session below this one started has finished"),

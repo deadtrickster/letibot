@@ -2006,18 +2006,19 @@ fn later_turn(
             );
             return out;
         }
-        let (state, detail) = match &status {
-            letibot_tools::builtins::task::TaskStatus::Failed { why } => {
-                ("failed", crate::jobwatch::first_line(why))
-            }
+        let (state, answer) = match &status {
+            letibot_tools::builtins::task::TaskStatus::Failed { why } => ("failed", why.clone()),
             other => (
                 "done",
-                crate::jobwatch::first_line(match other {
-                    letibot_tools::builtins::task::TaskStatus::Done { answer, .. } => answer,
-                    _ => "",
-                }),
+                match other {
+                    letibot_tools::builtins::task::TaskStatus::Done { answer, .. } => {
+                        answer.clone()
+                    }
+                    _ => String::new(),
+                },
             ),
         };
+        let detail = crate::jobwatch::first_line(&answer);
         slot_settled_by_a_later_turn(slot, status, was_waiting);
         // This turn's answer is the child's last word, kept where `collect` reads it: a later
         // turn's reply is what `task_result` answers with, not the first one it gave. NOT for a
@@ -2043,6 +2044,7 @@ fn later_turn(
                 produced: 0,
                 elapsed_ms: 0,
                 detail,
+                answer,
                 arrived: std::time::SystemTime::now(),
                 later: again,
             });
@@ -2088,18 +2090,17 @@ pub(crate) fn a_child_turn_ended(
         );
         return;
     }
-    let (state, detail) = match &status {
-        letibot_tools::builtins::task::TaskStatus::Failed { why } => {
-            ("failed", crate::jobwatch::first_line(why))
-        }
+    let (state, answer) = match &status {
+        letibot_tools::builtins::task::TaskStatus::Failed { why } => ("failed", why.clone()),
         other => (
             "done",
-            crate::jobwatch::first_line(match other {
-                letibot_tools::builtins::task::TaskStatus::Done { answer, .. } => answer,
-                _ => "",
-            }),
+            match other {
+                letibot_tools::builtins::task::TaskStatus::Done { answer, .. } => answer.clone(),
+                _ => String::new(),
+            },
         ),
     };
+    let detail = crate::jobwatch::first_line(&answer);
     slot_settled_by_a_later_turn(&slot, status, was_waiting);
     // This turn's answer is the child's last word, kept where `collect` reads it - unless it is the
     // child's FIRST word, which is the slot's settled answer already.
@@ -2121,6 +2122,7 @@ pub(crate) fn a_child_turn_ended(
         produced: 0,
         elapsed_ms: 0,
         detail,
+        answer,
         arrived: std::time::SystemTime::now(),
         later: again,
     });

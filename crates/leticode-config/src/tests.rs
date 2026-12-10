@@ -1314,6 +1314,87 @@ fn a_timeout_budget_that_is_not_a_whole_number_is_refused_by_name() {
     }
 }
 
+/// The answer budget of a child's notice: the file's number, the built-in one when the key is
+/// absent, and `0` as a real instruction rather than a mistake for "unset".
+#[test]
+fn the_answer_inline_budget_is_the_files_number_and_zero_means_pointer_only() {
+    let dir = project_dir("answer_inline");
+    let path = write_file(&dir, "subagent_answer_inline_chars = 1200\n");
+    let cfg = LeticodeConfig::load(&path).expect("a whole number is Ok");
+    assert_eq!(cfg.subagent_answer_inline_chars(), 1200);
+
+    let zero = write_file(&dir, "subagent_answer_inline_chars = 0\n");
+    let cfg = LeticodeConfig::load(&zero).expect("`0` is an instruction, not a typo");
+    assert_eq!(
+        cfg.subagent_answer_inline_chars(),
+        0,
+        "pointer-only, as asked"
+    );
+
+    let silent = write_file(&dir, "main_model = \"local\"\n");
+    let cfg = LeticodeConfig::load(&silent).unwrap();
+    assert_eq!(
+        cfg.subagent_answer_inline_chars(),
+        DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS,
+        "an absent key is the built-in budget"
+    );
+    assert_eq!(
+        LeticodeConfig::default().subagent_answer_inline_chars(),
+        DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS
+    );
+}
+
+/// A project that names a budget wins over the user's - including a project that names `0`, which
+/// is a value and not an absent key - and a project that says nothing keeps the user's.
+#[test]
+fn a_project_answer_budget_overrides_the_users() {
+    let dir = project_dir("answer_inline_merge");
+    let user_path = dir.join("user.toml");
+    std::fs::write(&user_path, "subagent_answer_inline_chars = 800\n").unwrap();
+    let user = LeticodeConfig::load_as(&user_path, Level::User).unwrap();
+    assert_eq!(user.subagent_answer_inline_chars(), 800);
+
+    let project = write_file(&dir, "subagent_answer_inline_chars = 0\n");
+    let merged = user.overridden_by(&LeticodeConfig::load(&project).unwrap());
+    assert_eq!(
+        merged.subagent_answer_inline_chars(),
+        0,
+        "the project's `0` overrides the user's 800; it is not read as nothing written"
+    );
+
+    let silent = write_file(&dir, "main_model = \"local\"\n");
+    let merged = user.overridden_by(&LeticodeConfig::load(&silent).unwrap());
+    assert_eq!(
+        merged.subagent_answer_inline_chars(),
+        800,
+        "a silent project keeps the user's number"
+    );
+}
+
+/// A budget that is not a whole number of characters is refused by name: a negative is someone's
+/// typo and a string is nobody's count, and neither reaches the notice as zero.
+#[test]
+fn an_answer_budget_that_is_not_a_whole_number_is_refused_by_name() {
+    let dir = project_dir("answer_inline_bad");
+    for (text, wanted) in [
+        ("subagent_answer_inline_chars = -3\n", "-3"),
+        ("subagent_answer_inline_chars = \"three\"\n", "a string"),
+        ("subagent_answer_inline_chars = 4000.5\n", "a number"),
+    ] {
+        let path = write_file(&dir, text);
+        let err = LeticodeConfig::load(&path).expect_err("a bad budget is Err");
+        assert!(
+            err.contains("subagent_answer_inline_chars"),
+            "the key is named: {err}"
+        );
+        assert!(err.contains(wanted), "{wanted} must be said: {err}");
+        assert!(
+            err.contains(&path.display().to_string()),
+            "and the file: {err}"
+        );
+    }
+}
+
 /// The fallback names are models the file set, so the disclosure says them in its own
 /// style: where the model that answers after a timeout came from must be answerable.
 #[test]

@@ -1074,6 +1074,7 @@ impl Harness {
                 produced: 0,
                 elapsed_ms: 0,
                 detail: crate::jobwatch::first_line(&answer),
+                answer,
                 arrived: std::time::SystemTime::now(),
                 later,
             }) {
@@ -1106,6 +1107,7 @@ impl Harness {
                 produced: job.produced,
                 elapsed_ms: job.elapsed_ms,
                 detail: String::new(),
+                answer: String::new(),
                 arrived: std::time::SystemTime::now(),
                 later: false,
             }) {

@@ -589,6 +589,7 @@ fn a_settlement_a_refused_door_never_said_is_still_owed() {
         produced: 12,
         elapsed_ms: 1500,
         detail: String::new(),
+        answer: String::new(),
         arrived: std::time::SystemTime::now(),
         later: false,
     });
@@ -641,6 +642,7 @@ fn a_batch_a_turn_said_and_then_failed_is_not_owed_again() {
         produced: 12,
         elapsed_ms: 1500,
         detail: String::new(),
+        answer: String::new(),
         arrived: std::time::SystemTime::now(),
         later: false,
     }]);
@@ -680,6 +682,7 @@ fn held_job(owner: &str) -> crate::jobwatch::JobCompletion {
         produced: 12,
         elapsed_ms: 1500,
         detail: String::new(),
+        answer: String::new(),
         arrived: std::time::SystemTime::now(),
         later: false,
     }

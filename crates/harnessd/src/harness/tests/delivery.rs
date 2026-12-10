@@ -45,6 +45,10 @@ impl Drop for Scratch {
     }
 }
 
+/// The answer budget these fixtures pass. None carries a whole `answer`, so every notice keeps its
+/// pointer line and the delivery rules below are measured unchanged.
+const DEFAULT_INLINE: usize = crate::leticode_config::DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS;
+
 fn settled(job: &str, state: &str, arrived: SystemTime) -> JobCompletion {
     JobCompletion {
         memory: None,
@@ -57,6 +61,7 @@ fn settled(job: &str, state: &str, arrived: SystemTime) -> JobCompletion {
         produced: 12,
         elapsed_ms: 1500,
         detail: String::new(),
+        answer: String::new(),
         arrived,
         later: false,
     }
@@ -86,6 +91,7 @@ fn deliveries(
         DeliveryLog::under(&dir.0, "s-r79"),
         cap,
         "s-r79",
+        DEFAULT_INLINE,
     )
 }
 
@@ -98,6 +104,7 @@ fn room_deliveries(w: &Arc<JobWatchers>, dir: &Scratch, cap: Duration, sid: &str
         DeliveryLog::under(&dir.0, sid),
         cap,
         sid,
+        DEFAULT_INLINE,
     )
 }
 
@@ -578,6 +585,7 @@ fn a_held_batch_never_denies_the_plan_line_under_it() {
         crate::delivery::Rule::Batch,
         crate::delivery::HELD_RESULTS_CAP,
         &board,
+        DEFAULT_INLINE,
     );
     assert!(
         text.contains("Waiting on this: \"make tier 1 green\""),
@@ -624,6 +632,7 @@ fn the_meanwhile_notice_is_the_heads_fixture() {
             rule,
             crate::delivery::HELD_RESULTS_CAP,
             &[],
+            DEFAULT_INLINE,
         );
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../tui/src/app/tests/fixtures")
@@ -830,7 +839,7 @@ fn the_grace_has_a_backstop_and_the_clock_is_armed_for_it() {
 fn the_completion_names_the_rows_waiting_on_it() {
     let board = waiting_board();
     let job = settled("j12", "exited 0", SystemTime::UNIX_EPOCH);
-    let said = completion_notices(vec![job.clone()], "s-r79", &board).join("\n\n");
+    let said = completion_notices(vec![job.clone()], "s-r79", &board, DEFAULT_INLINE).join("\n\n");
     assert!(
         said.ends_with(
             "\nWaiting on this: \"make tier 1 green\" (the operator's), \"CRITERION, NOT A TASK — \
@@ -844,7 +853,7 @@ fn the_completion_names_the_rows_waiting_on_it() {
 
     // Nobody waits on j13: not a word.
     let other = settled("j13", "exited 0", SystemTime::UNIX_EPOCH);
-    let plain = completion_notices(vec![other], "s-r79", &board).join("\n\n");
+    let plain = completion_notices(vec![other], "s-r79", &board, DEFAULT_INLINE).join("\n\n");
     assert!(!plain.contains("Waiting on"), "{plain}");
 
     // A subagent, by its session id, with a long row cut like the check cuts it.
@@ -866,7 +875,7 @@ fn the_completion_names_the_rows_waiting_on_it() {
         detail: "all green".into(),
         ..settled("s-r79-sub-2", "done", SystemTime::UNIX_EPOCH)
     };
-    let said = completion_notices(vec![child], "s-r79", &rows).join("\n\n");
+    let said = completion_notices(vec![child], "s-r79", &rows, DEFAULT_INLINE).join("\n\n");
     let want = format!(
         "\nWaiting on this: \"{}…\" (yours) — update it with `todo_write` now that it has \
          finished.",
@@ -879,6 +888,7 @@ fn the_completion_names_the_rows_waiting_on_it() {
         vec![job, settled("j14", "exited 0", SystemTime::UNIX_EPOCH)],
         "s-r79",
         &board,
+        DEFAULT_INLINE,
     )
     .join("\n\n");
     assert!(
@@ -905,6 +915,7 @@ fn a_delivered_settlement_resolves_its_waits_in_the_same_row() {
         DeliveryLog::under(&dir.0, "s-r79"),
         Duration::from_secs(600),
         "s-r79",
+        DEFAULT_INLINE,
     );
     let job_waits = || {
         board
@@ -1014,6 +1025,7 @@ fn a_batch_put_back_rings_the_session_that_owes_it() {
         DeliveryLog::under(&dir.0, "s-r79"),
         Duration::from_secs(600),
         "s-r79",
+        DEFAULT_INLINE,
     );
 
     d.put_back(crate::harness::deliveries::HeldNow {
@@ -1061,6 +1073,7 @@ fn a_room_line_put_back_rings_the_session_that_owes_it() {
         DeliveryLog::under(&dir.0, "s-r187-idle"),
         Duration::from_secs(600),
         "s-r187-idle",
+        DEFAULT_INLINE,
     );
     // The pen a take would have emptied: the hand-back is the only line in it.
     let _ = crate::room::wake::hold("s-r187-idle");

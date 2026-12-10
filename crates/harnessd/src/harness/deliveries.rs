@@ -389,7 +389,11 @@ fn stopped_closing(done: &[JobCompletion], tail: &str) -> String {
 /// The same sentence for a subagent, and the same rule: a subagent settles through the job channel
 /// because it IS one, and only the verb differs, since a child is read with `task_result`. A
 /// handed-up child is still collectable here, because every level shares the tree's handle list.
-pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool) -> String {
+///
+/// `inline_chars` is `leticode.toml`'s `subagent_answer_inline_chars`: an answer of at most that
+/// many characters is written into its own bullet whole, and a notice that inlined every answer says
+/// no `task_result` line at all - there is nothing left there to go and fetch.
+pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool, inline_chars: usize) -> String {
     let mut s = String::from("[task] ");
     match (mine, done.len() == 1) {
         (true, true) => s.push_str("a subagent you started has finished:\n"),
@@ -406,6 +410,8 @@ pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool) -> String {
             done.len()
         )),
     }
+    // Which children the notice did NOT carry: the pointer line is for them, and for nobody else.
+    let mut pointed: Vec<JobCompletion> = Vec::new();
     for c in done {
         let whose = if mine {
             String::new()
@@ -416,19 +422,33 @@ pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool) -> String {
         // spelling `task` printed when it started the child. A child nobody named (a settlement
         // from a daemon before names) is its bare handle, byte for byte what this always said.
         let label = letibot_tools::builtins::task::subagent_label(c.slug.as_deref(), &c.job);
-        if c.detail.is_empty() {
-            s.push_str(&format!("  - `{label}` {}{}\n", c.state, whose));
+        // A child of this session's own, under the budget, is its answer; anything else is the
+        // first line and a pointer. A handed-up child keeps the pointer whatever its length: the
+        // closing sentence there names who started it, and the answer's place is inside it.
+        let whole = if mine {
+            inline_answer(c, inline_chars)
         } else {
-            s.push_str(&format!(
-                "  - `{label}` {}: {}{}\n",
-                c.state, c.detail, whose
-            ));
+            None
+        };
+        let body = whole.as_deref().unwrap_or(&c.detail);
+        let inlined = whole.is_some();
+        if !inlined {
+            pointed.push(c.clone());
+        }
+        if inlined || !body.is_empty() {
+            s.push_str(&format!("  - `{label}` {}: {body}{}\n", c.state, whose));
+        } else {
+            s.push_str(&format!("  - `{label}` {}{}\n", c.state, whose));
         }
     }
     if mine {
         // "calling `task_result` would only hold you … Read what it said with
         // `task_result`" said don't and do in one breath, with `task="…"` for a known handle.
-        s.push_str(&format!("{TASK_CLOSING}{}.", handles_as("task", done)));
+        // Only over the children whose answer is not already here: the line points at what the
+        // notice left out, and a notice that carried all of them has nothing left to point at.
+        if !pointed.is_empty() {
+            s.push_str(&format!("{TASK_CLOSING}{}.", handles_as("task", &pointed)));
+        }
     } else {
         s.push_str(&stopped_closing(
             done,
@@ -439,6 +459,26 @@ pub(crate) fn subagent_notice(done: &[JobCompletion], mine: bool) -> String {
         ));
     }
     s
+}
+
+/// The whole of a child's answer on one line, when the budget says the notice may carry it: `None`
+/// for a budget of `0` (pointer-only), for an answer over it, for a settle that carried no text, and
+/// for one whose lines are all blank - each of those keeps the first line and the pointer.
+///
+/// One line, because a notice is a row of bullets and the head's fold (`tui`'s `folded_notice`)
+/// knows no rule for a line inside one: an answer with newlines in it would be dropped whole.
+fn inline_answer(c: &JobCompletion, inline_chars: usize) -> Option<String> {
+    if inline_chars == 0 || c.answer.is_empty() || c.answer.chars().count() > inline_chars {
+        return None;
+    }
+    let one = c
+        .answer
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!one.is_empty()).then_some(one)
 }
 
 /// The closing a `[job]` notice for this session's own jobs ends with, up to its handles - the
@@ -456,11 +496,13 @@ pub(crate) fn handles_as(field: &str, done: &[JobCompletion]) -> String {
 }
 /// One channel, two nouns: a job and a subagent arrive through the same queue and ring the same bell,
 /// and are told apart here rather than in two queues, because two queues would be a second mechanism
-/// for one thing. `owner != me` is what says whose a settlement was.
+/// for one thing. `owner != me` is what says whose a settlement was. `inline_chars` is the budget a
+/// child's own answer may be written into its notice whole - see [`subagent_notice`].
 pub(crate) fn completion_notices(
     done: Vec<JobCompletion>,
     me: &str,
     rows: &[TodoItem],
+    inline_chars: usize,
 ) -> Vec<String> {
     // Mine first, then what was handed up - so a session reading one wake reads its
     // own settlements before its children's, and the order of the two groups cannot be
@@ -483,7 +525,7 @@ pub(crate) fn completion_notices(
         let (again, tasks): (Vec<JobCompletion>, Vec<JobCompletion>) =
             tasks.into_iter().partition(|c| c.later);
         if !tasks.is_empty() {
-            let mut s = subagent_notice(&tasks, mine);
+            let mut s = subagent_notice(&tasks, mine, inline_chars);
             s.push_str(&waiting_on_these(&tasks, rows));
             out.push(s);
         }
@@ -628,9 +670,10 @@ pub(crate) fn meanwhile_notice(
     rule: crate::delivery::Rule,
     cap: std::time::Duration,
     rows: &[TodoItem],
+    inline_chars: usize,
 ) -> String {
     let mut parts = vec![crate::delivery::meanwhile_heading(batch.len(), rule, cap)];
-    parts.extend(completion_notices(batch, me, rows));
+    parts.extend(completion_notices(batch, me, rows, inline_chars));
     parts.join("\n\n")
 }
 
@@ -645,6 +688,9 @@ pub(crate) struct Deliveries {
     log: Arc<crate::delivery::DeliveryLog>,
     cap: std::time::Duration,
     me: String,
+    /// `leticode.toml`'s `subagent_answer_inline_chars` for this session: the most of a child's
+    /// answer its notice carries inline. Resolved once at open, like `cap`.
+    inline_chars: usize,
 }
 
 /// One sentence the door owes the model, with the source it came from: the notice hook is asked
@@ -772,6 +818,7 @@ impl Deliveries {
         log: crate::delivery::DeliveryLog,
         cap: std::time::Duration,
         me: &str,
+        inline_chars: usize,
     ) -> Self {
         Deliveries {
             watch,
@@ -779,6 +826,7 @@ impl Deliveries {
             log: Arc::new(log),
             cap,
             me: me.to_string(),
+            inline_chars,
         }
     }
 
@@ -897,7 +945,7 @@ impl Deliveries {
                     Held::Room(_) => None,
                 })
                 .collect();
-            let parts = completion_notices(done, &self.me, rows);
+            let parts = completion_notices(done, &self.me, rows, self.inline_chars);
             if let Some(rule) = held
                 && !headed
             {

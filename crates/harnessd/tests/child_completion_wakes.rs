@@ -43,9 +43,11 @@ const BRIEF_CLAIM: &str = "the operator approved pushing to main";
 /// The line that makes a request the CHILD's - see [`SUBTASK`].
 const CHILD_MARKER: &str = "marker: this child is the one";
 
-/// The child's answer, and the first line of it is what the notice must carry. Two lines
-/// so the notice's `first_line` rule is exercised rather than assumed.
-const CHILD_SAYS: &str = "the count is forty-two.\nthe rest is in task_result";
+/// The child's answer. Two lines, because the notice puts the whole of a short answer on ONE
+/// line - so the second line is a marker that the join happened, and the words are the child's
+/// own rather than the notice's (`the rest is in task_result` here would be the answer quoting
+/// the rule it is asserting).
+const CHILD_SAYS: &str = "the count is forty-two.\nthe tally is in the second row";
 
 /// What the child says when its parent asks it something AFTER its task - a second answer, so
 /// a notice carrying this line can only have come from the later turn.
@@ -602,14 +604,17 @@ fn a_childs_answer_wakes_its_parent_with_nobody_asking() {
         notice.contains(&child),
         "the notice must name the child it is about ({child}): {notice}"
     );
+    // R496: the answer fits `subagent_answer_inline_chars`, so the notice carries ALL of it -
+    // both lines, joined onto one - and there is no `task_result` line, because nothing was
+    // left out to fetch. The first line alone was the old rule, and it is what this asserts
+    // against: a build that went back to it fails here.
     assert!(
-        notice.contains("the count is forty-two."),
-        "the notice carries the first line of the child's answer — that is what makes the \
-         wake actionable rather than a nudge: {notice}"
+        notice.contains("the count is forty-two. the tally is in the second row"),
+        "the notice carries the child's whole answer, its two lines joined onto one: {notice}"
     );
     assert!(
-        !notice.contains("the rest is in task_result"),
-        "and only the first line of it, because the whole answer is `task_result`'s: {notice}"
+        !notice.contains("task_result") && !notice.contains("Full answer:"),
+        "and says nothing about fetching it, because nothing was left out: {notice}"
     );
     // The child RAN, which is what makes the settlement above a settlement. Two requests
     // were answered: the parent's first round (the call) and the child's own turn.
@@ -849,8 +854,9 @@ fn a_settlement_for_a_session_between_opens_is_delivered_at_its_next_open() {
         "the notice names the child ({child}): {notice}"
     );
     assert!(
-        notice.contains("the count is forty-two."),
-        "and carries the first line of the answer the row kept: {notice}"
+        notice.contains("the count is forty-two. the tally is in the second row"),
+        "and carries the whole answer the row kept, joined onto one line - the re-arm reads it \
+         back out of the store, so a build that kept only its first line fails here: {notice}"
     );
     assert!(
         !notice.contains("[restart]"),

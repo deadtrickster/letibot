@@ -113,6 +113,7 @@ fn settled(owner: &str, job: &str, state: &str) -> JobCompletion {
         produced: 3,
         elapsed_ms: 2_000,
         detail: String::new(),
+        answer: String::new(),
         arrived: SystemTime::now(),
         later: false,
     }

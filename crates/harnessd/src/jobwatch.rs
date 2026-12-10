@@ -103,8 +103,14 @@ pub struct JobCompletion {
     pub elapsed_ms: u64,
     /// A subagent's own first word about how it ended: the first line of its answer
     /// or why it failed. It is what makes the wake actionable rather than a nudge; the
-    /// whole of it is still in `task_result`.
+    /// whole of it is [`JobCompletion::answer`], which a notice writes inline when the
+    /// budget allows it.
     pub detail: String,
+    /// The whole of what a subagent said - or the whole of why it failed. Empty for a job, which
+    /// answers nothing, and for a settle this end never held the text of. `detail` is its first
+    /// line; this is what a notice carries inline when `subagent_answer_inline_chars` allows it,
+    /// and why the notice can then leave the `task_result` pointer out.
+    pub answer: String,
     /// When the settlement was queued - what a held result's wait is measured from
     /// . Wall-clock rather than an `Instant` because it is written down and read by
     /// somebody who was not running this process.
@@ -1740,6 +1746,7 @@ fn survivor_notice(
         produced: view.as_ref().map(|v| v.produced).unwrap_or(0),
         elapsed_ms: 0,
         detail: String::new(),
+        answer: String::new(),
         arrived: SystemTime::now(),
         later: false,
     }
@@ -1844,6 +1851,7 @@ fn watch_one(
                     produced,
                     elapsed_ms,
                     detail,
+                    answer: String::new(),
                     arrived: SystemTime::now(),
                     later: false,
                 };
@@ -1914,7 +1922,15 @@ fn watch_task(
             // what the parent is blocked on just as much as one that answered.
             TaskStatus::Done { answer, .. } => {
                 let slug = runner.slug_of(&job);
-                settled_here("done", first_line(&answer), &job, slug, &queue, &settled);
+                settled_here(
+                    "done",
+                    first_line(&answer),
+                    answer,
+                    &job,
+                    slug,
+                    &queue,
+                    &settled,
+                );
                 // The queue is what the activity reads now - see `watch_one`'s comment.
                 if let Some(h) = hub.upgrade() {
                     h.refresh_activity();
@@ -1923,7 +1939,15 @@ fn watch_task(
             }
             TaskStatus::Failed { why } => {
                 let slug = runner.slug_of(&job);
-                settled_here("failed", first_line(&why), &job, slug, &queue, &settled);
+                settled_here(
+                    "failed",
+                    first_line(&why),
+                    why,
+                    &job,
+                    slug,
+                    &queue,
+                    &settled,
+                );
                 if let Some(h) = hub.upgrade() {
                     h.refresh_activity();
                 }
@@ -1933,7 +1957,15 @@ fn watch_task(
             // the same news a failure is, and the sentence carries what died.
             TaskStatus::Killed { why, .. } => {
                 let slug = runner.slug_of(&job);
-                settled_here("killed", first_line(&why), &job, slug, &queue, &settled);
+                settled_here(
+                    "killed",
+                    first_line(&why),
+                    why,
+                    &job,
+                    slug,
+                    &queue,
+                    &settled,
+                );
                 if let Some(h) = hub.upgrade() {
                     h.refresh_activity();
                 }
@@ -1963,6 +1995,7 @@ fn watch_task(
 fn settled_here(
     state: &str,
     detail: String,
+    answer: String,
     job: &str,
     slug: Option<String>,
     queue: &Arc<SettlementQueue>,
@@ -1984,6 +2017,9 @@ fn settled_here(
         produced: 0,
         elapsed_ms: 0,
         detail,
+        // The whole text, beside its first line: a notice that fits the budget says it inline and
+        // sends nobody to `task_result` for it.
+        answer,
         memory: None,
         arrived: SystemTime::now(),
         later: false,
@@ -1991,8 +2027,8 @@ fn settled_here(
     settled.lock().expect("job watchers").insert(job);
 }
 
-/// The first line of what a subagent said, for a one-line notice. The whole of it is in
-/// `task_result`, which the notice names.
+/// The first line of what a subagent said, for a one-line notice - the line a notice keeps when the
+/// answer is too long to carry whole, next to the `task_result` line that names where the whole is.
 pub(crate) fn first_line(text: &str) -> String {
     let l = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     if l.chars().count() <= 160 {

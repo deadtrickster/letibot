@@ -37,7 +37,8 @@ const SUBTASK: &str = "count the files and report\nmarker: the subtask";
 /// told from its first.
 const MESSAGE: &str = "marker: and the other half";
 
-/// The child's answer to its task, and the first line of it is what a notice carries.
+/// The child's answer to its task. A notice carries the whole of a short answer (R496), so this
+/// one is on the notice as it stands.
 const TO_THE_TASK: &str = "the count is forty-two";
 
 /// The child's answer to the parent's message - a later turn's answer, and the one `task_result`

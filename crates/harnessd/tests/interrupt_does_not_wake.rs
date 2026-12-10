@@ -373,6 +373,7 @@ fn a_settlement(owner: &str) -> JobCompletion {
         produced: 4_096,
         elapsed_ms: 8_000,
         detail: String::new(),
+        answer: String::new(),
         arrived: SystemTime::now(),
         later: false,
     }

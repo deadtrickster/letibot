@@ -70,6 +70,7 @@ fn a_settlement_is_written_into_the_store_and_a_subagent_is_not() {
         produced: 4_096,
         elapsed_ms: 8_000,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
     rec.record(&done(BackgroundKind::Job, "j7", "exited 0"));
@@ -660,6 +661,7 @@ fn a_later_turn_is_queued_on_the_level_above_and_rings_it() {
             produced: 0,
             elapsed_ms: 0,
             detail: "the second half".into(),
+            answer: String::new(),
             memory: None,
         }),
         "a child has a level above it, and that is where a later turn settles"
@@ -695,6 +697,7 @@ fn a_later_turn_is_queued_on_the_level_above_and_rings_it() {
             produced: 0,
             elapsed_ms: 0,
             detail: String::new(),
+            answer: String::new(),
             memory: None,
         }),
         "a root is the top of its tree and nothing is handed up from it"
@@ -756,6 +759,7 @@ fn a_settlement_handed_up_past_a_stopped_level_reaches_the_one_above_it() {
             produced: 0,
             elapsed_ms: 0,
             detail: "the second half".into(),
+            answer: String::new(),
             memory: None,
         }),
         "a grandchild has a level above it"
@@ -1163,6 +1167,7 @@ fn a_jobs_process_record_reads_running_then_done() {
         produced: 1_024,
         elapsed_ms: 9_000,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
     rec.record(&done);
@@ -1486,6 +1491,7 @@ fn a_settlement_from_a_grandchild_skips_a_parent_that_has_stopped() {
         produced: 0,
         elapsed_ms: 0,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
 
@@ -1572,6 +1578,7 @@ fn a_parent_closing_while_a_child_settles_strands_nothing() {
             produced: 0,
             elapsed_ms: 0,
             detail: String::new(),
+            answer: String::new(),
             memory: None,
         };
         const PER: usize = 100;
@@ -1641,6 +1648,7 @@ fn a_read_settlement_is_delivered_in_the_store_only_when_its_turn_ends() {
         produced: 0,
         elapsed_ms: 0,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
     let rec = JobRecorder::new(path.clone(), "s-jobs".into(), Weak::new());
@@ -1879,6 +1887,7 @@ fn a_result_queued_mid_round_is_said_held_at_once() {
         produced: 0,
         elapsed_ms: 0,
         detail: "loaded".into(),
+        answer: String::new(),
         memory: None,
     });
     let said = hub.retained().iter().rev().find_map(|e| match &e.event {
@@ -1907,6 +1916,7 @@ fn a_read_jobs_completion_is_not_said_again() {
         produced: 0,
         elapsed_ms: 200,
         detail: String::new(),
+        answer: String::new(),
         memory: None,
     };
     w.queue(ended("j3604", Some("install-rano-master")));

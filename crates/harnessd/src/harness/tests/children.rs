@@ -1417,6 +1417,7 @@ fn a_completion_notice_names_the_job_and_says_do_not_wait() {
             produced: 4096,
             elapsed_ms: 4_400,
             detail: String::new(),
+            answer: String::new(),
             memory: None,
         }],
         true,

@@ -2090,6 +2090,7 @@ impl Harness {
             crate::delivery::DeliveryLog::under(&self.cfg.daemon_logs(), &self.cfg.session_id),
             self.cfg.held_results_cap,
             &self.hub.session_id(),
+            self.cfg.leticode.subagent_answer_inline_chars(),
         ))
     }
 

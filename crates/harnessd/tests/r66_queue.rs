@@ -418,6 +418,7 @@ fn completion(job: &str, slug: Option<&str>) -> JobCompletion {
         produced: 3,
         elapsed_ms: 4,
         detail: String::new(),
+        answer: String::new(),
         arrived: SystemTime::now(),
         later: false,
     }

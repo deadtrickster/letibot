@@ -86,6 +86,7 @@ fn done_job(sid: &str, handle: &str, slug: &str) -> JobCompletion {
         produced: 3,
         elapsed_ms: 2_000,
         detail: String::new(),
+        answer: String::new(),
         arrived: std::time::SystemTime::now(),
         later: false,
     }

@@ -185,6 +185,7 @@ mod tests {
             produced: 0,
             elapsed_ms: 4_900,
             detail: String::new(),
+            answer: String::new(),
             arrived: SystemTime::now(),
             later: false,
         };
@@ -205,6 +206,7 @@ mod tests {
             DeliveryLog::none(),
             HELD_RESULTS_CAP,
             "s-gap",
+            crate::leticode_config::DEFAULT_SUBAGENT_ANSWER_INLINE_CHARS,
         );
         let out = deliveries.between_turns_unread(|_| false, Rule::TurnEnd);
         assert!(
@@ -321,6 +323,7 @@ mod tests {
             produced: 0,
             elapsed_ms: 0,
             detail: String::new(),
+            answer: String::new(),
             arrived: std::time::SystemTime::now(),
             later: false,
         };
@@ -384,6 +387,7 @@ mod tests {
             produced: 0,
             elapsed_ms: 1_000,
             detail: String::new(),
+            answer: String::new(),
             arrived: SystemTime::now(),
             later: false,
         }]);
