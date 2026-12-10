@@ -7732,6 +7732,10 @@ Tests: `results_out_of_order_keep_their_own_call_facts`, `a_row_that_leaves_the_
 
 **Test.** `crates/tools/src/builtins/todo/tests/near_dup.rs`: `an_old_open_row_plus_a_suffix_is_refused_and_names_the_old_row` (red before the fix — the add went through), `a_near_identical_rewording_above_the_floor_is_refused` (also red before), `a_genuinely_different_row_is_accepted` and `a_row_matching_only_a_completed_row_is_accepted` (green both sides — the gate must not touch them). The whole `todo` suite re-ran with the fix, because `likeliest_wait` now shares `smoothed_cosines`.
 
+## R486
+
+Every leticode package sent `X-Llama-Priority: interactive`, so cc@dead's fleet router (live 00:27-00:39 on 12-10, then rolled back) saw 54 of 55 requests as interactive and could move nothing off lab2x1. `PersonWaiting::reading` counted `Hub::attached_heads`, every head, and the bridge holds a `remote` head on each package. R467 had already ruled that only `tui` and `acp` heads are a person's, but applied it only to the line that opens a turn. The reading now counts `Hub::heads_where(a_persons_head)`. Test: `waiting::tests::only_a_persons_head_counts` (red with the old count).
+
 # Review records
 
 Kept verbatim and not repeated here: the 2026-11-16 review is in `docs/review/2026-11-16/` and filed as R320-R351. The five read-only reviews of 2026-10-12 (R89 to R93) are in `docs/reviews/2026-10-12-edge-cases.md`. The four stabilization reviews of 2026-10-11 (R61, R67 to R70) are in `docs/reviews/2026-10-11-stabilization.md`.

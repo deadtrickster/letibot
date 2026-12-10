@@ -2156,6 +2156,11 @@ impl Hub {
         self.lock().heads.len()
     }
 
+    /// Heads whose kind passes `is`: for a caller that cares who is attached, not how many.
+    pub fn heads_where(&self, is: impl Fn(&str) -> bool) -> usize {
+        self.lock().heads.iter().filter(|h| is(&h.kind)).count()
+    }
+
     /// Heads that said they will answer a decision, by identity. Not `attached_heads`: a connector
     /// attaches with `can_decide: false` and is not a person who may decide.
     pub fn deciding_heads(&self) -> Vec<String> {

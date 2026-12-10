@@ -31,11 +31,17 @@ impl PersonWaiting {
     }
 
     /// The reading a door takes: both halves are live, so a head that attached a moment ago counts
-    /// and so does a line typed since the turn began.
+    /// and so does a line typed since the turn began. Only a person's head counts: the bridge
+    /// holds a `remote` head on every package, and that is a program watching, not a person.
     pub(crate) fn reading(&self) -> Waiting {
         let hub = self.hub.clone();
         let state = self.state.clone();
-        Waiting::new(move || read(hub.attached_heads(), state.load(Ordering::Relaxed)))
+        Waiting::new(move || {
+            read(
+                hub.heads_where(a_persons_head),
+                state.load(Ordering::Relaxed),
+            )
+        })
     }
 
     /// A turn began: nobody has spoken yet, and whoever is watching is the hub's to say.
@@ -153,5 +159,21 @@ mod tests {
         assert_eq!(state.load(Ordering::Relaxed), A_PERSON);
         waiting.a_turn_begins();
         assert_eq!(state.load(Ordering::Relaxed), NOBODY);
+    }
+
+    /// Only a person's head makes a headless session interactive: the bridge's `remote` head on a
+    /// package is a program watching.
+    #[test]
+    fn only_a_persons_head_counts() {
+        use letibot_sessionlog::protocol::Caps;
+        let waiting = PersonWaiting::new(Hub::new("s-heads"));
+        assert_eq!(waiting.reading().read(), Priority::Batch);
+        let _bridge = waiting.hub.attach("remote", "cc@seat", Caps::default(), 0);
+        assert_eq!(waiting.reading().read(), Priority::Batch);
+        let _tui = waiting.hub.attach("tui", "dead@lab2x1", Caps::default(), 0);
+        assert_eq!(waiting.reading().read(), Priority::Interactive);
+        let other = PersonWaiting::new(Hub::new("s-heads-acp"));
+        let _acp = other.hub.attach("acp", "zed", Caps::default(), 0);
+        assert_eq!(other.reading().read(), Priority::Interactive);
     }
 }
