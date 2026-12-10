@@ -619,6 +619,31 @@ pub fn recorded_status(run: &SubagentRun, instance: &str) -> TaskStatus {
     }
 }
 
+/// Whether `session_id` is a recorded child with NOTHING driving it: its row is settled
+/// (`abandoned`, `done`, `failed`, `killed`, `paused`), or it was left `running` by a daemon that
+/// has since stopped beating. `Some(false)` is a child a live thread is working on; `None` is not a
+/// fact about idleness at all - a session with no row of its own (a root, a child this store never
+/// recorded), or a row that could not be read - and the caller keeps the answer it had.
+///
+/// The row is the fact that survives a restart, which is why this is not read off a hub. A hub's
+/// owner is what says a child's harness lives on the thread its parent spawned it on, and that
+/// thread is what carries the flag; the child a person opens from a sessions list after a crash has
+/// no such thread and reads as the daemon's own, while its row still says what became of it.
+pub fn idle_child(
+    store: &letibot_tokencore::store::Store,
+    session_id: &str,
+    now_ms: u64,
+) -> Option<bool> {
+    let run = store.subagent_run(session_id).ok().flatten()?;
+    Some(
+        run.state != "running"
+            // Still `running`, so the question is whether the daemon that wrote it is up: a store is
+            // shared by every daemon on the box, and one beating elsewhere is a child whose work is
+            // going on under somebody.
+            || !crate::restart::is_running(store, &run.instance, now_ms),
+    )
+}
+
 /// Why the store holds no row for a child, in the words a model is given - and the two
 /// classes are the point of the window: one is a write that went missing, the other a store
 /// that was not writing yet, and only one of them went wrong.

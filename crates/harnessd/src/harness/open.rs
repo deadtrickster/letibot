@@ -4545,6 +4545,19 @@ impl Harness {
         } else {
             (stale, stale_for_model)
         };
+        // R485. And a child with nothing running is not a session anybody reseats INTO: the card's
+        // answer (`/reseat` rebuilds the prompt) would be true and would run nothing, because the
+        // thing it asks the model to carry on with is that child's own `[parent]` brief. So the card
+        // is not raised - the sentence is still filed under its own code, and the prompt is still
+        // moved when the session does run again, by a person's message or by `task_resume`.
+        let idle = self.idle_child();
+        let (stale, stale_for_model) = match (idle, stale) {
+            (true, Some(said)) => {
+                self.hub.warn("prefix_stale_idle", said);
+                (None, None)
+            }
+            (_, stale) => (stale, stale_for_model),
+        };
         self.session_registry
             .set_stale_prefix(&self.cfg.session_id, stale, stale_for_model);
     }

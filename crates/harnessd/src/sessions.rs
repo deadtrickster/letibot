@@ -4694,7 +4694,22 @@ impl<'a> Sessions<'a> {
                             hub.warn_with("reseated", said, compaction);
                         }
                         // And the model is told, in a turn of its own: the person's act reached only the head.
-                        if let Some(Err(e)) = self.turn(session_id, Door::Reseat, |h| {
+                        // R485: NOT for a child nothing is running. What such a child's conversation
+                        // ends on is its own `[parent]` brief, so "carry on with what you were doing"
+                        // is that brief again - the child re-running its task from a reseat card, on
+                        // whatever model seats this daemon now. Bringing it back is `task_resume`, or a
+                        // person's message; the log says so instead of running either.
+                        if self.harness_of(session_id).is_some_and(|h| h.idle_child()) {
+                            if let Some(hub) = &hub {
+                                hub.warn(
+                                    "reseat_idle",
+                                    "the conversation now speaks the prompt this daemon seats, and \
+                                     no turn was run for it: nothing is running this child, so there \
+                                     is nothing to carry on. `task_resume` brings it back, and a \
+                                     prompt you send it is answered when you send it.",
+                                );
+                            }
+                        } else if let Some(Err(e)) = self.turn(session_id, Door::Reseat, |h| {
                             h.run_after_reseat(&to_the_model).map(Some)
                         }) {
                             eprintln!(

@@ -757,6 +757,11 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Routine,
         Action::Do("`/reseat` rebuilds the prompt"),
     ),
+    // R485. The same finding for a child nothing is running, under its own word because the two ask
+    // different things of a person: nothing here raises the reseat card, since `/reseat` on a child
+    // that has stopped would rebuild the prompt and run no turn. The prompt still moves when the
+    // session does run again - `task_resume`, or a prompt a person sends.
+    ("prefix_stale_idle", Class::Routine, Action::Nothing),
     // A wall the prompt goes on past - compacted, room for the next turn, continuations
     // left: one routine line, not a red failure. The wall that
     // ends the prompt is still `turn_failed`.
@@ -764,6 +769,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A verbatim reseat that went ahead under the window but short of a turn's room - as
     // close to the window as the session already was; compaction makes the room, as before.
     ("reseat_tight", Class::Routine, Action::Nothing),
+    // R485. A reseat of a child nothing is running: the carry landed and NO turn was run for it,
+    // because the conversation would only have taken its own `[parent]` brief again. Said because a
+    // reseat that answers nothing looks like one the daemon dropped.
+    ("reseat_idle", Class::Routine, Action::Nothing),
     // And the end of it: the session has been moved onto the prompt this daemon seats, so
     // the notice above has stopped being true. A head takes this as the signal to take its
     // reseat card down.
@@ -2025,17 +2034,19 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_123_routine_17_refused_and_131_failures() {
+    fn the_table_is_125_routine_17_refused_and_131_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 271, "the table's size");
-        // 123: housekeeping, a command's own answer, and a hiccup already being handled. The
-        // newest is R451's `first_byte_retry` (the door never answered and the prompt is going out
-        // again with a longer deadline), before it `reseat_prompts_kept` (R442: the prompt came
-        // back), `endpoint_wait`, `mode_restored` and `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 123, "the limits are routine");
+        assert_eq!(TABLE.len(), 273, "the table's size");
+        // 125: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are R485's `prefix_stale_idle` (the stale prompt of a child nothing is running, which
+        // raises no card) and `reseat_idle` (that child's reseat carried and ran no turn), before
+        // them R451's `first_byte_retry` (the door never answered and the prompt is going out again
+        // with a longer deadline), `reseat_prompts_kept` (R442: the prompt came back),
+        // `endpoint_wait`, `mode_restored` and `breaker_reopened`.
+        assert_eq!(count(Class::Routine), 125, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 131, and 123 + 17 + 131 is the 271 above: every row sits in exactly one register.
+        // 131, and 125 + 17 + 131 is the 273 above: every row sits in exactly one register.
         // The newest failure is R442's `reseat_prompts_nowhere` - a prompt typed during a re-seat
         // that failed, on a session whose log is closed, with nowhere to go back to.
         assert_eq!(count(Class::Failure), 131);

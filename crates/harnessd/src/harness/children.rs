@@ -23,6 +23,29 @@ impl Harness {
         self.subagents.unsettled_children()
     }
 
+    /// Whether this session is a child that nothing is running - abandoned, ended, or left `running`
+    /// by a daemon that has since stopped. See [`crate::subagent_record::idle_child`], which holds
+    /// the fact and the reason it is read off the store rather than off this hub.
+    ///
+    /// It is the two doors that would otherwise spend a turn on a session with nobody to carry it on:
+    /// the reseat card at this session's open (`Harness::announce_the_open`), and the reseat's own
+    /// turn telling the model to carry on - which for a child means doing its `[parent]` brief again.
+    /// `false` when there is no row to read, where nothing here has changed.
+    pub(crate) fn idle_child(&self) -> bool {
+        self.cfg.is_child()
+            && self
+                .store
+                .as_ref()
+                .and_then(|store| {
+                    crate::subagent_record::idle_child(
+                        store,
+                        &self.cfg.session_id,
+                        letibot_sessionlog::registry::now_ms(),
+                    )
+                })
+                .unwrap_or(false)
+    }
+
     pub fn park_refusal(&self) -> Option<&'static str> {
         // A limit clock is one more such fact: the turn it owes is taken up by the thread that holds
         // the harness (`serve_child_with`), and a child parked as store-only has none until something

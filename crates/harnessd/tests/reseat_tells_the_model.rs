@@ -1,6 +1,11 @@
 //! A `/reseat` reaches the model, in a turn of its own. The operator's report after
 //! re-seating a session: the nag reached the model and it started nagging them, so the
 //! re-seat's own result has to reach the model too, and start the turn.
+//!
+//! And the other half of it (R485): a child nothing is running gets NO such turn. Its
+//! conversation ends on the `[parent]` brief it was spawned with, so "carry on" is that
+//! brief again - the reseat of an abandoned child re-ran the child's task, on this
+//! daemon's model, from a card a person only meant to look at.
 
 use letibot_harnessd::config::Config;
 use letibot_harnessd::harness::{ForkTail, Harness};
@@ -203,5 +208,258 @@ fn a_reseat_tells_the_model_and_starts_its_turn() {
         hub.retained().iter().any(|e| matches!(&e.event,
             SessionEvent::Warning { code, .. } if code == "reseated")),
         "the head's `reseated` row is still said"
+    );
+}
+
+/// A `subagent_run` row for `child`, as a spawn writes it and a settlement then moves it: `state`
+/// is what became of the child and `instance` the daemon that was running it. `beating` also
+/// records that instance's daemon as up, which is the whole of what `restart::is_running` reads.
+fn record_a_child(
+    store: &std::path::Path,
+    child: &str,
+    state: &str,
+    instance: &str,
+    beating: bool,
+) {
+    let store = letibot_tokencore::store::Store::open(store).expect("the store opens");
+    let now = letibot_sessionlog::registry::now_ms();
+    if beating {
+        store
+            .life_started(instance, now)
+            .expect("the daemon's life row lands");
+    }
+    store
+        .put_subagent_run(&letibot_tokencore::store::SubagentRun {
+            child_id: child.into(),
+            parent_id: "s-its-parent".into(),
+            state: state.into(),
+            prompt: "look at this environment and report what you find".into(),
+            spec_json: "{}".into(),
+            instance: instance.into(),
+            resumes: 0,
+            outcome: Some("it was not brought back after a daemon restart".into()),
+            later_answer: None,
+            delivered: false,
+            started_ms: now.saturating_sub(120_000),
+            updated_ms: now.saturating_sub(60_000),
+        })
+        .expect("the row lands");
+}
+
+/// The codes said on this session's log.
+fn said(hub: &Hub) -> Vec<String> {
+    hub.retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::Warning { code, .. } => Some(code.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A session seated under an older prompt, with a row behind it so the next open resumes - the
+/// seed every test in this file starts from.
+fn seat_under_an_older_prompt(parts: &Parts, seated: &Config, id: &str) {
+    let mut older = seated.clone();
+    older.system = "the prompt this session was seated with, several builds ago".into();
+    let hub = Hub::new(id);
+    let registry = Registry::of(hub.clone());
+    let mut h = Harness::open_with_registry(parts, older, hub, None, None, registry)
+        .expect("the session opens");
+    let outcome = CompactionOutcome {
+        turn_id: format!("{}#seed", h.transcript_id()),
+        summary: "the work so far".into(),
+        tool_calls: 0,
+        truncated: false,
+        cached_tokens: 0,
+        reusable: 0,
+        generated_tokens: 0,
+        budget: None,
+        fidelity: None,
+    };
+    h.fork_to_summary(&outcome, None, None, ForkTail::NONE)
+        .expect("the seed fork lands");
+}
+
+/// A child nobody is running: its row says `abandoned`, so nothing carries on in its session.
+/// Reseating it carries the conversation across and runs NOTHING - no request to the model, no
+/// row telling the model to carry on - and says on the log what happened instead.
+#[test]
+fn a_reseat_of_a_child_nothing_runs_carries_and_starts_no_turn() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let dir = TempDir::new("idle-child-store");
+    let ws = TempDir::new("idle-child-ws");
+    let store = dir.0.join("sessions.db");
+    let id = "s-idle-child";
+    let seated = config(&store, id, &ws.0);
+    let parts = Parts::load(&seated).expect("the vocabulary must load");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+
+    seat_under_an_older_prompt(&parts, &seated, id);
+    // The child this daemon no longer runs: recorded at its spawn, abandoned since, and its
+    // daemon's life row long stopped (none is written here, which is the same fact).
+    record_a_child(&store, id, "abandoned", "d-1-1-0", false);
+
+    let serv = canned::Canned::serve_replies(vec![a_plain_answer(&parts.vocab, "back again")], 1);
+    let mut now = seated.clone();
+    now.endpoint = serv.endpoint.clone();
+    let registry = Registry::new();
+    registry
+        .create_under(
+            id,
+            "a child nobody is running",
+            wiring(&now),
+            Some("s-its-parent".into()),
+        )
+        .expect("the session is created");
+    let mut sessions =
+        Sessions::open_first(&parts, now, registry.clone()).expect("the daemon opens");
+
+    // R485's first half: the reseat card is not raised for it. `prefix_stale` is the code a head
+    // turns into the card, and the sentence is filed under its own instead.
+    assert_eq!(
+        registry.stale_prefix(id),
+        None,
+        "a child nothing is running is not asked whether to reseat"
+    );
+    let hub = registry.get(id).expect("the hub");
+    assert!(
+        said(&hub).iter().any(|c| c == "prefix_stale_idle"),
+        "the finding is still on the record, under its own word: {:?}",
+        said(&hub)
+    );
+    assert!(
+        !said(&hub).iter().any(|c| c == "prefix_stale"),
+        "and not under the card's word: {:?}",
+        said(&hub)
+    );
+
+    let out = sessions.dispatch(
+        id,
+        &QueuedCommand {
+            head_id: DAEMON_SUBMITTER.into(),
+            identity: "dead".into(),
+            client_request_id: "reseat-idle".into(),
+            at_seq: 0,
+            enqueued_ms: 0,
+            kind: CommandKind::Reseat { summarise: false },
+        },
+    );
+    assert!(
+        matches!(out, Outcome::Compacted(_)),
+        "the reseat itself lands as it always did"
+    );
+    assert!(
+        serv.request_sizes().is_empty(),
+        "the model was never asked, so it cannot carry on: {:?}",
+        serv.request_sizes()
+    );
+    let items = sessions
+        .harness_of(id)
+        .expect("the session is open")
+        .items()
+        .to_vec();
+    assert!(
+        !items.iter().any(|i| match i {
+            TranscriptItem::User {
+                speaker: Speaker::Agent,
+                parts,
+            } => parts
+                .iter()
+                .any(|p| matches!(p, UserPart::Text { text } if text.starts_with("[reseat] "))),
+            _ => false,
+        }),
+        "no row telling the model to carry on: {items:?}"
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|i| matches!(i, TranscriptItem::Assistant { .. })),
+        "and no turn was run, so nothing answered: {items:?}"
+    );
+    assert!(
+        said(&hub).iter().any(|c| c == "reseat_idle"),
+        "the log says the reseat ran nothing, rather than looking dropped: {:?}",
+        said(&hub)
+    );
+    assert!(
+        said(&hub).iter().any(|c| c == "reseated"),
+        "the carry is still reported as it always was"
+    );
+}
+
+/// The other side of the same door: a child a daemon IS running is re-seated as it always was -
+/// the card is raised and the reseat's turn runs. This is the fixture the first test in this file
+/// had, with the row a live child's spawn leaves behind.
+#[test]
+fn a_reseat_of_a_child_still_running_behaves_as_before() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let dir = TempDir::new("live-child-store");
+    let ws = TempDir::new("live-child-ws");
+    let store = dir.0.join("sessions.db");
+    let id = "s-live-child";
+    let seated = config(&store, id, &ws.0);
+    let parts = Parts::load(&seated).expect("the vocabulary must load");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+
+    seat_under_an_older_prompt(&parts, &seated, id);
+    // Recorded by the daemon that is up now, and beating: a thread of this box has it.
+    let registry = Registry::new();
+    record_a_child(
+        &store,
+        id,
+        "running",
+        registry.instance(),
+        /* beating = */ true,
+    );
+
+    let serv =
+        canned::Canned::serve_replies(vec![a_plain_answer(&parts.vocab, "re-seat noted")], 1);
+    let mut now = seated.clone();
+    now.endpoint = serv.endpoint.clone();
+    registry
+        .create_under(
+            id,
+            "a child that is running",
+            wiring(&now),
+            Some("s-its-parent".into()),
+        )
+        .expect("the session is created");
+    let mut sessions =
+        Sessions::open_first(&parts, now, registry.clone()).expect("the daemon opens");
+    assert!(
+        registry.stale_prefix(id).is_some(),
+        "a session speaking a stale prompt is asked about it, running child or not"
+    );
+
+    sessions.dispatch(
+        id,
+        &QueuedCommand {
+            head_id: DAEMON_SUBMITTER.into(),
+            identity: "dead".into(),
+            client_request_id: "reseat-live".into(),
+            at_seq: 0,
+            enqueued_ms: 0,
+            kind: CommandKind::Reseat { summarise: false },
+        },
+    );
+    assert!(
+        !serv.request_sizes().is_empty(),
+        "the turn telling the model still runs for a child that is running"
+    );
+    let items = sessions
+        .harness_of(id)
+        .expect("the session is open")
+        .items()
+        .to_vec();
+    assert!(
+        items
+            .iter()
+            .any(|i| matches!(i, TranscriptItem::Assistant { text, .. } if text.contains("re-seat noted"))),
+        "and its answer is in the transcript: {items:?}"
     );
 }
