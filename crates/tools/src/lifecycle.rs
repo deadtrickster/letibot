@@ -54,9 +54,10 @@ pub use reap::{
     close_due, notice_at, pass, pass_halves,
 };
 pub use remote::{
-    Bundle, Checkout, HostPass, LeaseKeeper, LeaseRenewer, REGENERABLE, RENEW_MS, RemoteLeases,
-    RemoteOwner, collect_bundle, freed_kind, host_pass, is_shared, parse_sweep, regenerable,
-    remote_holdings, remote_holdings_lines, renew_script, shared_paths, sweep_script,
+    BUNDLE_RETRY_MAX_MS, BUNDLE_RETRY_MS, Bundle, Checkout, HostPass, LeaseKeeper, LeaseRenewer,
+    REGENERABLE, RENEW_MS, RemoteLeases, RemoteOwner, bundle_retry_ms, collect_bundle, freed_kind,
+    host_pass, is_shared, parse_sweep, regenerable, remote_holdings, remote_holdings_lines,
+    renew_script, retire_bundle, shared_paths, sweep_script,
 };
 pub use systemd::{NoManager, Systemd, UnitManager, UnitTable};
 pub use worktree::{
@@ -101,6 +102,10 @@ pub const REMOTE_HOME: &str = "home";
 pub const REMOTE_JOBS: &str = "jobs-ledger";
 /// A fanout call's work directory on a host, `<root>/fanout-<call>`.
 pub const REMOTE_FANOUT: &str = "fanout";
+/// The bundle a host's own pass wrote of a stale owner's work, under `<root>/.letibot-archive/`.
+/// The row is the home box's memory of it: what the file was when it was last looked at, whether
+/// it came home, and - when it did not - why, and when it is worth trying again.
+pub const REMOTE_BUNDLE: &str = "bundle";
 
 /// An owner root's own record, as `owner.json` holds it. Deliberately small: a reaper that cannot
 /// open the store must still be able to read an owner's id, its box and when its lease ran out.

@@ -102,6 +102,8 @@ struct StubHands {
     /// What this fixture's host shares with every session on it - a test's value, never
     /// `hosts.toml`, because a fixture that read the operator's file would test their machine.
     shared: Mutex<Vec<String>>,
+    /// Every path this fixture was asked for over the "wire": one entry per bundle a pass READ.
+    reads: Mutex<Vec<String>>,
 }
 
 impl StubHands {
@@ -112,7 +114,13 @@ impl StubHands {
             calls: Mutex::new(Vec::new()),
             unreachable: Mutex::new(None),
             shared: Mutex::new(Vec::new()),
+            reads: Mutex::new(Vec::new()),
         }
+    }
+
+    /// How many files a pass read over the wire: a bundle read again is the whole of this bug.
+    fn reads(&self) -> usize {
+        self.reads.lock().unwrap().len()
     }
 }
 
@@ -147,6 +155,7 @@ impl Hands for StubHands {
     }
 
     fn host_read(&self, _host: &str, path: &str) -> Result<Vec<u8>, String> {
+        self.reads.lock().unwrap().push(path.to_string());
         std::fs::read(path).map_err(|e| format!("{path}: {e}"))
     }
 }
@@ -571,6 +580,374 @@ fn a_stale_remote_lease_is_swept_bundled_and_fetched_home() {
         .find(|r| r.host.as_deref() == Some("lubuntu2"))
         .expect("its row");
     assert_eq!(row.state, HoldingState::Gone, "the host's pass touched it");
+}
+
+/// The store's record of the one bundle on a host.
+fn bundle_row(store: &Store, id: &str) -> HoldingRow {
+    store
+        .holdings_of(id)
+        .expect("a read")
+        .into_iter()
+        .find(|r| r.kind == REMOTE_BUNDLE)
+        .unwrap_or_else(|| panic!("no bundle row for {id}"))
+}
+
+/// The mtime a file carries, in the whole seconds the host's own `stat` reports.
+fn mtime_secs(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Put a file's mtime into the past, so "was it written again?" is a question with an answer.
+fn age(path: &Path, secs: u64) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+    let f = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("the file to age");
+    f.set_modified(when).expect("its mtime");
+}
+
+/// A stale owner on a host, with the checkout its bundle is made of, a placement home carrying its
+/// stamp, and this box's own row for it. `repo` is what the home box would fetch into: a commit
+/// here when the repository is real, and a plain directory when it is not.
+fn stale_owner_on_host(
+    f: &Fixture,
+    store: &Store,
+    id: &str,
+    homes: &[&str],
+    repo: &Path,
+) -> PathBuf {
+    let work = f.at(&format!("host/repo/{id}"));
+    git(&work, &["init", "-q", "-b", "main"]);
+    f.file(&format!("host/repo/{id}/a.txt"), 16);
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "the work a bundle carries"]);
+    for home in homes {
+        let at = f.at(home);
+        let stamp = remote::RemoteOwner {
+            owner: id.into(),
+            box_id: "lab2x1".into(),
+            kind: "package".into(),
+            created_ms: now_ms() - 7_200_000,
+            lease_ms: now_ms() - 7_200_000,
+            idle_ttl_ms: Some(super::PACKAGE_IDLE_TTL_MS),
+            work: Some(work.display().to_string()),
+            ledger: None,
+        };
+        std::fs::write(at.join(OWNER_JSON), stamp.line()).unwrap();
+    }
+    let mut row = OwnerRow::live(
+        id,
+        OwnerKind::Package,
+        Some(repo.display().to_string()),
+        now_ms(),
+    );
+    row.state = OwnerState::Closed;
+    store.put_owner(&row).unwrap();
+    store
+        .put_holding(
+            &HoldingRow::new(
+                id,
+                REMOTE_HOME,
+                HoldingClass::Cache,
+                f.at(homes[0]).display().to_string(),
+                "owner.json there names the owner",
+                now_ms(),
+            )
+            .on_host(Some("lubuntu2".into())),
+        )
+        .unwrap();
+    work
+}
+
+/// **Done when** one pass collects one bundle ONCE however many owner homes name it, and the copy
+/// it fetches through waits on this box's gc root rather than the root disk's `/tmp`.
+#[test]
+fn a_pass_collects_one_bundle_once_however_many_homes_name_it() {
+    let f = Fixture::new("bundle-once");
+    let mut places = f.places();
+    places.box_id = "lab2x1".into();
+    let root = f.at("host");
+    let repo = f.at("repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    f.file("repo/a.txt", 16);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+    let store = f.store();
+    // Two placements of ONE owner: the host's pass reaps each home and each names the same bundle.
+    stale_owner_on_host(
+        &f,
+        &store,
+        "s-30",
+        &["host/.letibot-home/a", "host/.letibot-home/b"],
+        &repo,
+    );
+
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");
+
+    assert_eq!(hands.reads(), 1, "one bundle was read: {:#?}", report.acts);
+    assert_eq!(
+        report
+            .acts
+            .iter()
+            .filter(|a| a.kind == REMOTE_BUNDLE)
+            .count(),
+        1,
+        "{:#?}",
+        report.acts
+    );
+    assert!(
+        places.gc_root.join("bundles").is_dir(),
+        "the copy waited on the gc root, not in the root disk's /tmp"
+    );
+    assert!(
+        !root.join(".letibot-archive/s-30.bundle").exists(),
+        "and the bundle came home"
+    );
+    let heads = git(
+        &repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/letibot/archive/s-30",
+        ],
+    );
+    assert!(
+        heads.contains("refs/letibot/archive/s-30/remote/heads/main"),
+        "{heads}"
+    );
+}
+
+/// **Done when** a bundle whose fetch cannot work is recorded on its holding row, said ONCE, and
+/// not read again until the wait is over. Measured: the owner's `repo` here is a plain directory
+/// (a fuzzing tree, not a checkout), so every pass read 116 MB to fail the same way, for ever.
+#[test]
+fn a_bundle_whose_fetch_fails_is_recorded_said_once_and_waited_for() {
+    let f = Fixture::new("bundle-backoff");
+    let mut places = f.places();
+    places.box_id = "lab2x1".into();
+    f.at("host");
+    // This box's copy of the work is a directory that is not a repository: nothing to fetch into.
+    let repo = f.at("repo");
+    let store = f.store();
+    stale_owner_on_host(&f, &store, "s-31", &["host/.letibot-home/a"], &repo);
+
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let now = now_ms();
+    let report = pass(&store, &places, &hands, now, None).expect("a pass");
+
+    assert_eq!(
+        hands.reads(),
+        0,
+        "no bytes are read to learn what this box already knows"
+    );
+    let row = bundle_row(&store, "s-31");
+    assert_eq!(row.state, HoldingState::Held, "{row:#?}");
+    assert_eq!(row.attempts, 1, "{row:#?}");
+    let why = row.why.clone().unwrap_or_default();
+    assert!(why.contains("not a git repository"), "{why}");
+    assert_eq!(
+        report
+            .acts
+            .iter()
+            .filter(|a| a.kind == REMOTE_BUNDLE)
+            .count(),
+        1,
+        "said once: {:#?}",
+        report.acts
+    );
+
+    // A minute later: not due, so nothing is asked and nothing is said again.
+    let again = pass(&store, &places, &hands, now + 60_000, None).expect("a pass");
+    assert!(
+        again.acts.iter().all(|a| a.kind != REMOTE_BUNDLE),
+        "{:#?}",
+        again.acts
+    );
+    assert_eq!(
+        bundle_row(&store, "s-31").attempts,
+        1,
+        "an attempt that was not made is not counted"
+    );
+
+    // Past the wait it is tried again - and the same reason is still not news.
+    let later = now + super::remote::bundle_retry_ms(1) + 1;
+    let third = pass(&store, &places, &hands, later, None).expect("a pass");
+    assert!(
+        third.acts.iter().all(|a| a.kind != REMOTE_BUNDLE),
+        "{:#?}",
+        third.acts
+    );
+    assert_eq!(bundle_row(&store, "s-31").attempts, 2);
+    assert_eq!(hands.reads(), 0, "and still nothing was read");
+}
+
+/// **Done when** a bundle this box already fetched is not read a second time: its row's `stamp` is
+/// the file the host still holds, so the pass retires it instead of pulling it home again.
+#[test]
+fn a_bundle_already_home_is_retired_not_read_again() {
+    let f = Fixture::new("bundle-already-home");
+    let mut places = f.places();
+    places.box_id = "lab2x1".into();
+    f.at("host");
+    let repo = f.at("repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    f.file("repo/a.txt", 16);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+    let store = f.store();
+    let work = stale_owner_on_host(&f, &store, "s-32", &["host/.letibot-home/a"], &repo);
+
+    // The bundle the host's own pass would have left, two hours old: a rewrite cannot hide in the
+    // same second, and the row says this exact file is the one that came home.
+    let archive = f.at("host/.letibot-archive");
+    let bundle = archive.join("s-32.bundle");
+    git(
+        &work,
+        &["bundle", "create", &bundle.display().to_string(), "--all"],
+    );
+    age(&bundle, 7_200);
+    let size = std::fs::metadata(&bundle).expect("the bundle").len();
+    let stamp = format!("{size}:{}", mtime_secs(&bundle));
+    store
+        .put_holding(&HoldingRow {
+            owner_id: "s-32".into(),
+            kind: REMOTE_BUNDLE.into(),
+            host: Some("lubuntu2".into()),
+            handle: bundle.display().to_string(),
+            class: HoldingClass::Work,
+            state: HoldingState::Gone,
+            stamp,
+            bytes: Some(size),
+            archive: Some("refs/letibot/archive/s-32/remote".into()),
+            why: Some("fetched on an earlier pass".into()),
+            created_ms: now_ms() - 7_200_000,
+            checked_ms: Some(now_ms() - 7_200_000),
+            attempts: 0,
+        })
+        .unwrap();
+
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");
+
+    assert_eq!(hands.reads(), 0, "the file was not read again");
+    assert!(
+        !bundle.exists(),
+        "and it was retired off the host: {:#?}",
+        report.kept
+    );
+}
+
+/// **Done when** the copy a bundle is fetched through is written where the caller put it: the
+/// production pass names the box's gc root, and a file in that place stops it there rather than
+/// quietly landing the bytes somewhere else.
+#[test]
+fn a_bundle_is_fetched_through_the_scratch_it_is_given() {
+    let f = Fixture::new("bundle-scratch");
+    let repo = f.at("repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    f.file("repo/a.txt", 16);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+    let scratch = f.0.join("not-a-dir");
+    std::fs::write(&scratch, "x").unwrap();
+    let bundle = remote::Bundle {
+        owner: "s-33".into(),
+        bundle: "/h/.letibot-archive/s-33.bundle".into(),
+        size: 10,
+        mtime: 20,
+    };
+    let hands = Says(b"not a bundle".to_vec());
+
+    let err = remote::collect_bundle(&hands, "lubuntu2", &repo, &scratch, &bundle)
+        .expect_err("a file cannot be a directory to write in");
+    assert!(
+        err.contains(&scratch.display().to_string()),
+        "the copy was to be written here: {err}"
+    );
+}
+
+/// Hands that answer with one body and reach nothing: a file read is all this test needs.
+struct Says(Vec<u8>);
+
+impl Hands for Says {
+    fn firecode(&self, _: &[String]) -> Result<String, String> {
+        Err("no firecode".into())
+    }
+    fn lock_held(&self, _: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn host_command(&self, _: &str, _: &str) -> Result<String, String> {
+        Ok(String::new())
+    }
+    fn host_read(&self, _: &str, _: &str) -> Result<Vec<u8>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+/// **Done when** the host's own pass writes no bundle it already has, and nothing at all once this
+/// box has said that tree's heads are in the archive - the 59 bundles of one old tree that were
+/// rewritten every pass on xmg.
+#[test]
+fn a_host_does_not_bundle_a_tree_twice() {
+    let f = Fixture::new("bundle-reuse");
+    let mut places = f.places();
+    places.box_id = "lab2x1".into();
+    let root = f.at("host");
+    let repo = f.at("repo");
+    let store = f.store();
+    let work = stale_owner_on_host(&f, &store, "s-34", &["host/.letibot-home/a"], &repo);
+
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let now = now_ms();
+    let first = pass(&store, &places, &hands, now, None).expect("a pass");
+    let bundle = root.join(".letibot-archive/s-34.bundle");
+    assert!(
+        bundle.exists(),
+        "the host wrote a bundle: {:#?}",
+        first.kept
+    );
+    // Two hours old: a rewrite would be a new mtime, and the file would be a different file.
+    age(&bundle, 7_200);
+    let size = std::fs::metadata(&bundle).expect("the bundle").len();
+    let written = mtime_secs(&bundle);
+
+    // A pass past the collection's wait: the host is asked again and only LOOKS.
+    let later = now + super::remote::bundle_retry_ms(9) + 1;
+    let second = pass(&store, &places, &hands, later, None).expect("a pass");
+    assert!(
+        second.kept.iter().any(|k| k.contains("is bundled at")),
+        "the host still names the bundle it has: {:#?}",
+        second.kept
+    );
+    assert_eq!(
+        (
+            std::fs::metadata(&bundle).expect("the bundle").len(),
+            mtime_secs(&bundle)
+        ),
+        (size, written),
+        "and it was not written again"
+    );
+
+    // Once this box says the tree's heads are home, the host has nothing left to write.
+    let heads = git(
+        &work,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/heads",
+        ],
+    );
+    std::fs::write(root.join(".letibot-archive/s-34.bundle.home"), heads).unwrap();
+    std::fs::remove_file(&bundle).unwrap();
+    let third = pass(&store, &places, &hands, later + 60_000, None).expect("a pass");
+    assert!(!bundle.exists(), "nothing was bundled: {:#?}", third.kept);
 }
 
 /// An owner whose lease ran out with no settle reaching the host: the host's own pass frees its

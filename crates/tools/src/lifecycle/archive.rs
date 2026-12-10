@@ -221,3 +221,34 @@ pub fn fetch_bundle(repo: &Path, bundle: &Path, owner: &str, tag: &str) -> Resul
     }
     Ok(Kept { refs, wip: None })
 }
+
+/// The branches a bundle carries, as `<sha> <ref>` lines sorted the way the host's own
+/// `for-each-ref --format='%(objectname) %(refname)' refs/heads` sorts them. It is the identity of
+/// what a bundle *holds*, so a host can say whether the tree it still has is the one this box
+/// fetched - without the bundle having to be there any more.
+pub fn bundle_heads(bundle: &Path) -> Result<Vec<String>, String> {
+    let out = std::process::Command::new("git")
+        .args(["bundle", "list-heads"])
+        .arg(bundle)
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`git bundle list-heads {}`: {}",
+            bundle.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let mut heads: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            l.split(' ')
+                .nth(1)
+                .is_some_and(|r| r.starts_with("refs/heads/"))
+        })
+        .map(str::to_string)
+        .collect();
+    heads.sort();
+    Ok(heads)
+}

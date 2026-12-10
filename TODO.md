@@ -8499,6 +8499,30 @@ The 14 red targets, by cause. **This seat cannot seat a shell** (no user namespa
 
 **Proof.** `cargo test -p letibot-harnessd --no-fail-fast` (lib + every integration target, 30 min, load 30-40): lib 2363 passed / 6 failed — five are the standing box reds (`own_tmux`, `reviewer_guard`, `reviewer_mode`, `seat_inherits`, `gate_host::an_unset_host_…`) and the sixth, `prefill_watch::the_first_delta_ends_the_watch_at_its_total`, passes alone in 0.30 s (load); `reseat_keeps_measure::a_verbatim_reseat_keeps_the_measurement_and_moves_its_anchor` went red on the new seam and is green by moving message 0 through `Harness::set_composed_system` (the public door `config_mut().system` no longer is). `prefix_fingerprint` under `--features local` with `LETIBOT_VOCAB_GGUF=/data/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf`: 3 passed, 2 skipped with `a boundary this box can build … the coder seat seats no bash` (`apparatus::absent`, not a first-line return).
 
+## R517 - The reaper rewrote and re-read 116 MB of bundle every pass, for a fetch that could never work
+
+**Status:** fixed.
+
+**What happened (measured on lab2x1 with strace).** One daemon's `owner-reaper` thread wrote the same 116,290,253-byte git bundle to `/tmp/letibot-bundle-<pid>-s-1792687430252160872-sub-1794977941500200615.bundle` about once a second in bursts — 7 writes in 8 s, 110-166 MB/s sustained, 1.19 TB written in that process's life. On xmg the same pass rewrote all 59 bundles under `~/letibot-remote/.letibot-archive/` (3.5 GB) every pass, and lab2x1 collected each in turn.
+
+**The cause, and it is two of them.** The owner's row names `repo = /home/dead/Projects/etcd`, which is a directory of fuzzing trees and not a git repository. `archive::fetch_bundle` answers `is not a git repository to archive into`, so `collect_bundle` failed on every pass — *after* `hands.host_read` had already pulled the whole bundle over ssh and written it to the root disk's `/tmp`. Nothing recorded that failure, so the next pass tried again, and the host's own half of the pass re-ran `git bundle create $archive/<owner>.bundle --all` first because a bundle existing on the host was no reason not to write it again. The store had **zero** `bundle` holding rows: the one write that named a bundle row went to `journal()`, which only appends a `reap_event`. And the failure was said into `Pass::kept`, which the daemon does not print, which is why the log had no `reaper:` bundle lines at all.
+
+**Fix, in four pieces.**
+
+*One path, once a pass.* `remote_hosts` dedups `pass.bundles` by path before collecting: one owner with two placement homes on one host is one bundle, not two reads.
+
+*Nothing is read that cannot be fetched, and a failure is remembered.* `collect_bundle` checks `archive::is_repo(repo)` **before** `host_read`, so a repo that is not a repository costs no bytes. The outcome is now a `bundle` holding row — `REMOTE_BUNDLE`, class `work`, handle = the path, stamp = `<size>:<mtime>`, `why` = the reason, `attempts` = failures. A `held` row that is not due yet is skipped without a round trip (`remote::bundle_retry_ms`: five minutes doubling, capped at six hours), and the reason is said **once** — an `Act` and a journal line only when the row's `why` changes, so a log is not refilled with one sentence every ten minutes.
+
+*An already-fetched file is retired, not re-read.* A `gone` row whose stamp still matches the file the host reports is the same bundle this box already fetched: the pass writes the host's mark and removes the file, and reads nothing.
+
+*A bundle the host already has is not written again.* The host's `reap_script` compares the tree's `refs/heads` with the bundle's (`git bundle list-heads`) and reuses the file when they agree; and `collect_bundle` now writes `<bundle>.home` on the host — the heads the copy held — so a tree whose branches are all in `refs/letibot/archive/<owner>/remote/` is bundled by nobody. That is what stops the 59-bundles-a-pass rewrite after a *successful* collection too, when the checkout cannot go because the tree is dirty.
+
+*The copy is not on the root disk.* The bundle waits for `git` in `<gc root>/bundles` — `[gc] root`, the box's own big-disk base — instead of `std::env::temp_dir()`.
+
+**Tests.** `crates/tools/src/lifecycle/tests_disks.rs`: `a_pass_collects_one_bundle_once_however_many_homes_name_it`, `a_bundle_whose_fetch_fails_is_recorded_said_once_and_waited_for` (red before: 1 read, and no row to read the next pass), `a_bundle_already_home_is_retired_not_read_again` (red before: 1 read), `a_bundle_is_fetched_through_the_scratch_it_is_given` (red before: the copy was under `/tmp`), `a_host_does_not_bundle_a_tree_twice` (red before: the mtime moved).
+
+**Left stated.** The bundle of an owner that cannot be fetched home stays on its host until the repo question is answered — it is that work's only copy, so it is not removed on a guess, and it now costs a name in `letibot holds` and one line in the journal rather than 116 MB a pass.
+
 # Review records
 
 Kept verbatim and not repeated here: the 2026-11-16 review is in `docs/review/2026-11-16/` and filed as R320-R351. The five read-only reviews of 2026-10-12 (R89 to R93) are in `docs/reviews/2026-10-12-edge-cases.md`. The four stabilization reviews of 2026-10-11 (R61, R67 to R70) are in `docs/reviews/2026-10-11-stabilization.md`.

@@ -9,14 +9,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use letibot_tokencore::store::{
-    HoldingRow, HoldingState, OwnerRow, OwnerState, ReapAct, ReapEvent, Result as StoreResult,
-    Store,
+    HoldingClass, HoldingRow, HoldingState, OwnerRow, OwnerState, ReapAct, ReapEvent,
+    Result as StoreResult, Store,
 };
 
 use super::{Act, Ops, Pass};
 use crate::lifecycle::archive::{self, Kept};
 use crate::lifecycle::remote::{self, HostPass};
-use crate::lifecycle::{COPY, COPY_OUT, Places, STATE, VM, discover, human_bytes, stamp_of};
+use crate::lifecycle::{
+    COPY, COPY_OUT, Places, REMOTE_BUNDLE, STATE, VM, discover, human_bytes, stamp_of,
+};
 
 /// What a pass reaches through. One trait rather than direct calls so a test can point the pass at
 /// a fixture: the lock is a real `flock` in this process, `firecode` is a stub script, and `host`
@@ -609,7 +611,19 @@ pub(super) fn remote_hosts(
     report: &mut Pass,
 ) -> StoreResult<()> {
     let mut by_host: BTreeMap<String, Vec<HoldingRow>> = BTreeMap::new();
+    // What this store last said about one bundle's collection, by (owner, host, path): the row a
+    // pass reads BEFORE it reads a hundred megabytes over the wire again.
+    let mut bundles: BTreeMap<(String, String, String), HoldingRow> = BTreeMap::new();
     for row in store.holdings()? {
+        if row.kind == REMOTE_BUNDLE {
+            if let Some(host) = &row.host {
+                bundles.insert(
+                    (row.owner_id.clone(), host.clone(), row.handle.clone()),
+                    row,
+                );
+            }
+            continue;
+        }
         let Some(host) = &row.host else { continue };
         if host == &places.box_id
             || only.is_some_and(|n| row.owner_id != n)
@@ -641,9 +655,40 @@ pub(super) fn remote_hosts(
                 absorb(store, &pass, now, report)?;
                 // The bundle comes home in the same pass when the owner's repository is known
                 // here: it is the only copy of that work, and a bundle left on a host is a copy
-                // nobody has read. A fetch that fails leaves it there, said.
+                // nobody has read. One pass collects one path once however many owner homes name
+                // it, a file this box already fetched is not read again, and a fetch that failed
+                // waits to be tried again (see `remote::bundle_retry_ms`).
+                let scratch = places.gc_root.join("bundles");
                 let mut collected: Vec<String> = Vec::new();
+                let mut named: Vec<&remote::Bundle> = Vec::new();
                 for b in &pass.bundles {
+                    if !named.iter().any(|n| n.bundle == b.bundle) {
+                        named.push(b);
+                    }
+                }
+                for b in named {
+                    let was = bundles.get(&(b.owner.clone(), host.clone(), b.bundle.clone()));
+                    if let Some(row) = was
+                        && row.state == HoldingState::Gone
+                        && b.identified()
+                        && row.stamp == b.stamp()
+                    {
+                        // This exact file was fetched on an earlier pass and the host still has
+                        // it: the mark and the removal are the whole of the work, so the bytes are
+                        // not read a second time.
+                        let _ = remote::retire_bundle(&*ops.hands, &host, &b.bundle, &[]);
+                        collected.push(b.owner.clone());
+                        continue;
+                    }
+                    if let Some(row) = was
+                        && row.state != HoldingState::Gone
+                        && now.saturating_sub(row.checked_ms.unwrap_or(0))
+                            < remote::bundle_retry_ms(row.attempts)
+                    {
+                        // Tried lately, and it did not come home. The reason was said then: it is
+                        // not read again until the wait is over.
+                        continue;
+                    }
                     let Some(repo) = store.owner(&b.owner)?.and_then(|o| o.repo) else {
                         report.kept.push(format!(
                             "{} on {host}: its bundle at {} is the only copy of that work, and this \
@@ -652,40 +697,62 @@ pub(super) fn remote_hosts(
                         ));
                         continue;
                     };
-                    match remote::collect_bundle(&*ops.hands, &host, Path::new(&repo), b) {
+                    match remote::collect_bundle(&*ops.hands, &host, Path::new(&repo), &scratch, b)
+                    {
                         Ok(said) => {
                             collected.push(b.owner.clone());
+                            let row = record_bundle(
+                                store,
+                                b,
+                                &host,
+                                was,
+                                HoldingState::Gone,
+                                &said,
+                                now,
+                            )?;
                             report.acts.push(Act {
                                 owner: b.owner.clone(),
-                                kind: "bundle".into(),
+                                kind: REMOTE_BUNDLE.into(),
                                 host: Some(host.clone()),
                                 handle: b.bundle.clone(),
                                 act: ReapAct::Archive,
                                 said: said.clone(),
-                                bytes: 0,
+                                bytes: b.size,
                             });
-                            journal(
+                            journal(store, ops, &b.owner, &row, ReapAct::Archive, &said, now)?;
+                        }
+                        Err(why) => {
+                            // What is said is the first line of the reason, so that a git that
+                            // words its refusal slightly differently does not count as news every
+                            // pass: the row's own `why` is what decides whether this is said again.
+                            let said = format!(
+                                "its bundle at {} is not home: {}",
+                                b.bundle,
+                                why.lines().next().unwrap_or_default().trim()
+                            );
+                            let row = record_bundle(
                                 store,
-                                ops,
-                                &b.owner,
-                                &HoldingRow::new(
-                                    b.owner.clone(),
-                                    "bundle",
-                                    letibot_tokencore::store::HoldingClass::Work,
-                                    b.bundle.clone(),
-                                    "a bundle the host's own pass wrote",
-                                    now,
-                                ),
-                                ReapAct::Archive,
+                                b,
+                                &host,
+                                was,
+                                HoldingState::Held,
                                 &said,
                                 now,
                             )?;
+                            if was.and_then(|r| r.why.as_deref()) != Some(said.as_str()) {
+                                report.kept.push(format!("{} on {host}: {said}", b.owner));
+                                report.acts.push(Act {
+                                    owner: b.owner.clone(),
+                                    kind: REMOTE_BUNDLE.into(),
+                                    host: Some(host.clone()),
+                                    handle: b.bundle.clone(),
+                                    act: ReapAct::Keep,
+                                    said: said.clone(),
+                                    bytes: b.size,
+                                });
+                                journal(store, ops, &b.owner, &row, ReapAct::Keep, &said, now)?;
+                            }
                         }
-                        Err(why) => report.kept.push(format!(
-                            "{} on {host}: the bundle at {} could not be fetched ({why}), so it \
-                             stays on that host",
-                            b.owner, b.bundle
-                        )),
                     }
                 }
                 let pending: Vec<&str> = pass
@@ -1111,6 +1178,42 @@ fn act(owner: &OwnerRow, row: &HoldingRow, what: ReapAct, said: &str) -> Act {
         said: said.to_string(),
         bytes: row.bytes.unwrap_or(0),
     }
+}
+
+/// The store's record of one bundle on one host: what the file was, whether it came home, and what
+/// this box said about it. It is what a later pass reads instead of the file itself - a `gone` row
+/// whose stamp still matches is a fetch this box does not repeat, and a `held` one is a wait.
+fn record_bundle(
+    store: &Store,
+    b: &remote::Bundle,
+    host: &str,
+    was: Option<&HoldingRow>,
+    state: HoldingState,
+    said: &str,
+    now: i64,
+) -> StoreResult<HoldingRow> {
+    let home = state == HoldingState::Gone;
+    let row = HoldingRow {
+        owner_id: b.owner.clone(),
+        kind: REMOTE_BUNDLE.into(),
+        host: Some(host.to_string()),
+        handle: b.bundle.clone(),
+        class: HoldingClass::Work,
+        state,
+        stamp: b.stamp(),
+        bytes: Some(b.size),
+        archive: home.then(|| format!("refs/letibot/archive/{}/remote", b.owner)),
+        why: Some(said.to_string()),
+        created_ms: was.map(|r| r.created_ms).unwrap_or(now),
+        checked_ms: Some(now),
+        attempts: match was {
+            _ if home => 0,
+            Some(r) => r.attempts + 1,
+            None => 1,
+        },
+    };
+    store.put_holding(&row)?;
+    Ok(row)
 }
 
 impl Act {

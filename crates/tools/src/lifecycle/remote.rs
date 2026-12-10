@@ -375,6 +375,38 @@ pub struct Bundle {
     pub owner: String,
     /// The path on that host.
     pub bundle: String,
+    /// What the host said the file is: its size in bytes and its modification time in seconds.
+    /// Together they identify THIS bundle, so the one already fetched is not fetched again.
+    pub size: u64,
+    pub mtime: u64,
+}
+
+impl Bundle {
+    /// `size:mtime`, as both boxes compute it.
+    pub fn stamp(&self) -> String {
+        format!("{}:{}", self.size, self.mtime)
+    }
+
+    /// Did the host say enough about the file to tell two of them apart? A bundle it could not
+    /// stat is one this box will not skip on the strength of a `0:0`.
+    pub fn identified(&self) -> bool {
+        self.size > 0 && self.mtime > 0
+    }
+}
+
+/// How long after a collection that failed the next one may be tried: five minutes, doubling, and
+/// no more than six hours. A bundle is the work's only copy and it is not collected on a guess, but
+/// reading a hundred megabytes every pass to learn the same failure is what filled the root disk.
+pub const BUNDLE_RETRY_MS: i64 = 5 * 60 * 1000;
+/// The longest wait between two attempts at one bundle.
+pub const BUNDLE_RETRY_MAX_MS: i64 = 6 * 60 * 60 * 1000;
+
+/// The wait after `attempts` failures: [`BUNDLE_RETRY_MS`] doubling per attempt, capped.
+pub fn bundle_retry_ms(attempts: i64) -> i64 {
+    let n = attempts.clamp(0, 20) as u32;
+    BUNDLE_RETRY_MS
+        .saturating_mul(1 << n)
+        .min(BUNDLE_RETRY_MAX_MS)
 }
 
 /// What one host's own pass did.
@@ -581,6 +613,43 @@ fn lease_fresh(owner: &RemoteOwner, now: i64) -> bool {
     now.saturating_sub(owner.lease_ms) < ttl.saturating_add(LEASE_GRACE_MS)
 }
 
+/// Step 2 of a host's pass: the work, before any cache goes. Writing a bundle is the most
+/// expensive thing a pass does - a tree's whole history, on every pass, for every stale owner -
+/// so a bundle already there is not written again. Its heads are compared with the tree's, and
+/// the home box's own mark (`<bundle>.home`, the heads it fetched) says whether the copy it keeps
+/// is this tree as it stands. The `BUNDLE` line carries what the file IS, so the home box can
+/// recognise the one it already has.
+fn bundle_step() -> String {
+    String::from(
+        "if [ -n \"$work\" ] && [ -d \"$work\" ] && git -C \"$work\" rev-parse --git-dir >/dev/null 2>&1; then\n\
+         \x20 heads=$(git -C \"$work\" for-each-ref --format='%(objectname) %(refname)' refs/heads 2>/dev/null | LC_ALL=C sort)\n\
+         \x20 held=\n\
+         \x20 if [ -s \"$bundle\" ] && [ -n \"$heads\" ]; then\n\
+         \x20   held=$(git bundle list-heads \"$bundle\" 2>/dev/null | grep ' refs/heads/' | LC_ALL=C sort)\n\
+         \x20 fi\n\
+         \x20 if [ -n \"$heads\" ] && [ -f \"$bundle.home\" ] && [ \"$heads\" = \"$(LC_ALL=C sort < \"$bundle.home\")\" ]; then\n\
+         \x20   # Every head of this tree is in the copy the home box keeps: nothing to write.\n\
+         \x20   bundled=1\n\
+         \x20 else\n\
+         \x20   ok=\n\
+         \x20   if [ -n \"$heads\" ] && [ \"$heads\" = \"$held\" ]; then ok=1; fi\n\
+         \x20   if [ -z \"$ok\" ]; then\n\
+         \x20     if git -C \"$work\" bundle create \"$bundle\" --all >/dev/null 2>&1 && [ -s \"$bundle\" ]; then\n\
+         \x20       ok=1\n\
+         \x20     else\n\
+         \x20       printf 'KEPT the tree at %s could not be bundled, so the tree stays\\n' \"$work\"\n\
+         \x20     fi\n\
+         \x20   fi\n\
+         \x20   if [ -n \"$ok\" ]; then\n\
+         \x20     bundled=1\n\
+         \x20     printf 'BUNDLE %s %s %s %s\\n' \"$owner\" \"$(wc -c < \"$bundle\" | tr -d ' ')\" \\\n\
+         \x20       \"$(stat -c %Y \"$bundle\" 2>/dev/null || stat -f %m \"$bundle\" 2>/dev/null)\" \"$bundle\"\n\
+         \x20   fi\n\
+         \x20 fi\n\
+         fi\n",
+    )
+}
+
 /// The script that ends one stale owner's compute, frees its build output, takes its checkout when
 /// the bundle holds everything in it, and bundles its work. It prints one `ACT`/`BUNDLE`/`FREED`/
 /// `KEPT`/`SAID` line per fact, each after looking, so the home box reads what happened rather than
@@ -614,14 +683,7 @@ pub fn reap_script(root: &Path, home: &str, owner: &RemoteOwner, now: i64) -> St
          # 2. the work, before any cache goes: once the tree is away the bundle is the only copy,\n\
          #    so a host that cannot make one removes no tree at all.\n\
          work={work}\n\
-         if [ -n \"$work\" ] && [ -d \"$work\" ] && git -C \"$work\" rev-parse --git-dir >/dev/null 2>&1; then\n\
-         \x20 if git -C \"$work\" bundle create \"$bundle\" --all >/dev/null 2>&1 && [ -s \"$bundle\" ]; then\n\
-         \x20   printf 'BUNDLE %s %s\\n' \"$owner\" \"$bundle\"\n\
-         \x20   bundled=1\n\
-         \x20 else\n\
-         \x20   printf 'KEPT the tree at %s could not be bundled, so the tree stays\\n' \"$work\"\n\
-         \x20 fi\n\
-         fi\n\
+         {bundles}\
          # 3. the owner home's build output: what a build regenerates, and the bytes that filled\n\
          #    xmg. `owner.json` and everything else in the home stay, so it is still attributable.\n\
          {free}\n\
@@ -641,6 +703,7 @@ pub fn reap_script(root: &Path, home: &str, owner: &RemoteOwner, now: i64) -> St
         free = sweep_of("\"$home\""),
         checkout = checkout,
         workfree = sweep_of("\"$work\""),
+        bundles = bundle_step(),
         age = now.saturating_sub(owner.lease_ms),
     )
 }
@@ -862,11 +925,25 @@ fn absorb(pass: &mut HostPass, owner: &str, said: &str) {
                 bytes,
             });
         } else if let Some(rest) = line.strip_prefix("BUNDLE ") {
-            let (who, bundle) = rest.split_once(' ').unwrap_or((owner, rest));
-            pass.bundles.push(Bundle {
-                owner: who.to_string(),
-                bundle: bundle.trim().to_string(),
-            });
+            // `BUNDLE <owner> <size> <mtime> <path>`: the path last, so a host root with a space
+            // in it is still one field.
+            let mut f = rest.splitn(4, ' ');
+            let who = f.next().unwrap_or("").trim();
+            let size = f.next().unwrap_or("").trim().parse::<u64>().unwrap_or(0);
+            let mtime = f.next().unwrap_or("").trim().parse::<u64>().unwrap_or(0);
+            let path = f.next().unwrap_or("").trim();
+            if !path.is_empty() {
+                pass.bundles.push(Bundle {
+                    owner: if who.is_empty() {
+                        owner.to_string()
+                    } else {
+                        who.to_string()
+                    },
+                    bundle: path.to_string(),
+                    size,
+                    mtime,
+                });
+            }
         } else if let Some(rest) = line.strip_prefix("KEPT ") {
             pass.kept.push(rest.to_string());
         } else if let Some(rest) = line.strip_prefix("SAID ") {
@@ -901,17 +978,30 @@ pub fn parse_stamps(listed: &str) -> Vec<RemoteOwner> {
 
 /// Bring one bundle home, fetch it into the archive namespace, and only then remove it from the
 /// host: the home box's half of a host pass, and the point at which a bundle stops being `work`.
+///
+/// `scratch` is where the copy waits for `git` to read it - a box's own `[gc] root`, never the
+/// root disk's `/tmp`, because one bundle is as big as the work it holds. And nothing is read over
+/// the wire until this box has somewhere to fetch it INTO: an owner whose `repo` is not a git
+/// repository here is the answer with no bytes moved.
 pub fn collect_bundle(
     hands: &dyn Hands,
     host: &str,
     repo: &Path,
+    scratch: &Path,
     bundle: &Bundle,
 ) -> Result<String, String> {
+    if !super::archive::is_repo(repo) {
+        return Err(format!(
+            "{} is not a git repository on this box, so there is nowhere to fetch it into",
+            repo.display()
+        ));
+    }
     let bytes = hands.host_read(host, &bundle.bundle)?;
     if bytes.is_empty() {
         return Err(format!("{} came back empty", bundle.bundle));
     }
-    let local = std::env::temp_dir().join(format!(
+    std::fs::create_dir_all(scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+    let local = scratch.join(format!(
         "letibot-bundle-{}-{}.bundle",
         std::process::id(),
         bundle.owner
@@ -924,21 +1014,58 @@ pub fn collect_bundle(
             return Err(e);
         }
     };
+    // What the bundle HELD, read off the copy before it goes: the mark the host compares its tree
+    // with, so a tree whose branches are all in the archive is not bundled a second time.
+    let heads = super::archive::bundle_heads(&local).unwrap_or_default();
     let _ = std::fs::remove_file(&local);
+    if kept.refs.is_empty() {
+        return Err(format!(
+            "the fetch kept no ref in refs/letibot/archive/{}/remote/, so the work is not home",
+            bundle.owner
+        ));
+    }
     let said = format!(
         "refs/letibot/archive/{}/remote/ holds {} ref(s) from the bundle",
         bundle.owner,
         kept.refs.len()
     );
-    match hands.host_command(
-        host,
-        &format!("rm -f {}", crate::remote::quote(&bundle.bundle)),
-    ) {
-        Ok(_) => Ok(format!("{said}, and the bundle is gone")),
+    match retire_bundle(hands, host, &bundle.bundle, &heads) {
+        Ok(rest) => Ok(format!("{said}, {rest}")),
         Err(e) => Ok(format!(
             "{said}; the bundle on {host} could not be removed yet: {e}"
         )),
     }
+}
+
+/// Say on the host that a bundle is home, then remove it: the heads it held are written beside it
+/// (`<bundle>.home`), so the host's own pass can tell that this tree's work is already in the
+/// archive and stop writing a bundle of it every pass. One round trip, because the mark and the
+/// removal are one fact - a mark without the removal is what leaves the next pass with nothing to
+/// do but rewrite the file.
+pub fn retire_bundle(
+    hands: &dyn Hands,
+    host: &str,
+    path: &str,
+    heads: &[String],
+) -> Result<String, String> {
+    let mut script = format!("b={}\n", crate::remote::quote(path));
+    if !heads.is_empty() {
+        let mark_path = crate::remote::quote(&format!("{path}.home"));
+        let mut mark = format!("mark={mark_path}\nprintf '%s\\n'");
+        for h in heads {
+            mark.push(' ');
+            mark.push_str(&crate::remote::quote(h));
+        }
+        mark.push_str(" > \"$mark\" 2>/dev/null\n");
+        script.push_str(&mark);
+    }
+    script.push_str("rm -f \"$b\" 2>/dev/null\nif [ -e \"$b\" ]; then echo lost; fi\n");
+    let said = hands.host_command(host, &script)?;
+    Ok(if said.lines().any(|l| l.trim() == "lost") {
+        format!("and it is still on {host}")
+    } else {
+        "and the bundle is gone".to_string()
+    })
 }
 
 /// The script that renews one owner's lease on a host: one `sed` on the field, so the rest of the
