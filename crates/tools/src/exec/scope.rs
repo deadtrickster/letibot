@@ -1944,6 +1944,68 @@ pub fn live_members(scope: &ScopeId) -> Vec<u32> {
     }
 }
 
+/// Ask every process in a scope to stop, and wait `grace` for the ones that will do it themselves.
+/// Returns the two lists that describe what happened: the processes the scope held when the ask was
+/// made, EACH NAMED, and the ones STILL there when the grace ran out. The second is often empty,
+/// which is the common answer and the whole reason the ask comes before the kill.
+///
+/// The first list cannot be read back afterwards, which is why it is given back — and it is read
+/// before any signal: [`Reaped::observe`] takes the command line from `/proc` (libproc on macOS)
+/// while the process is still there to be asked, and one that stops on the SIGTERM has no `/proc`
+/// entry by the time [`ScopeTree::end`] runs. A record of what a job left behind that is named after
+/// the kill is a record of pids, which identifies nothing an hour later.
+///
+/// A zero `grace` asks and does not wait, and then reports everyone as still there: nothing was
+/// given the chance to stop, and a caller that passes zero is not in a position to claim otherwise.
+///
+/// That kill cannot be refused, so this is a leftover's only chance to clean up after itself: an
+/// orphaned compiler half-way through a file, a server closing its listening socket, a `caffeinate`
+/// releasing its display assertion. The kill stays the tree's, so this is not a second mechanism —
+/// it is the courtesy before the one mechanism.
+///
+/// Members are signalled by pid rather than by group because that is the one ask both trees can
+/// make; a process forked during the grace is not reached by the ask and is reached by the `end`
+/// that follows, which takes the whole scope.
+pub fn ask_to_stop(
+    tree: &dyn ScopeTree,
+    scope: &ScopeId,
+    grace: Duration,
+) -> (Vec<Reaped>, Vec<u32>) {
+    let pids = tree.members(scope).unwrap_or_default();
+    if pids.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    // Named first, then signalled: one that stops on the ask is unnameable afterwards.
+    let seen: Vec<Reaped> = pids.iter().map(|pid| Reaped::observe(*pid)).collect();
+    for pid in &pids {
+        // A member list that contained 0 or a number above `pid_t`'s ceiling would be a BROADCAST:
+        // `kill(0)` is the caller's own process group and `kill(-1)` every process this user may
+        // signal. Neither can come from a kernel's member list, and a caller that fakes a tree can
+        // write one, so the ask says nothing rather than signalling the wrong thousand things.
+        let Ok(target) = i32::try_from(*pid) else {
+            continue;
+        };
+        if target <= 0 {
+            continue;
+        }
+        // `ESRCH` is the expected answer for one that exited between the read and the signal.
+        unsafe { libc::kill(target, libc::SIGTERM) };
+    }
+    let mut left = pids;
+    if grace.is_zero() {
+        return (seen, left);
+    }
+    let deadline = Instant::now() + grace;
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        left = tree.members(scope).unwrap_or_default();
+        if left.is_empty() {
+            break;
+        }
+    }
+    (seen, left)
+}
+
 /// Whether a scope directory, or anything under it, holds a live process - the macOS reading of
 /// the same question, from the recorded process groups.
 #[cfg(target_os = "macos")]
@@ -2655,6 +2717,76 @@ mod tests {
     #[test]
     fn a_cmdline_is_nul_separated() {
         assert_eq!(cmdline_of(b"sleep\x00100\x00"), "sleep 100");
+    }
+
+    /// A scope whose member list names nothing the kernel can hand out. `kill(0)` is the caller's
+    /// OWN process group and `kill(-1)` every process this user may signal, so [`ask_to_stop`] must
+    /// ask neither: a member list is read from a file a test (or a stranger) can write.
+    ///
+    /// RED without the guard is not a failed assert - the signal this checks is NOT sent is one this
+    /// very process would take, and the run ends by it. That is the honest shape for a test of a
+    /// broadcast: there is nothing to point at afterwards.
+    #[cfg(unix)]
+    #[test]
+    fn a_member_list_that_names_no_process_is_never_signalled() {
+        struct Broadcasts;
+        impl ScopeTree for Broadcasts {
+            fn describe(&self) -> String {
+                "a member list of broadcasts".into()
+            }
+            fn open(
+                &self,
+                kind: ScopeKind,
+                name: &str,
+                _parent: Option<&ScopeId>,
+            ) -> Result<ScopeId, ExecError> {
+                Ok(ScopeId {
+                    kind,
+                    name: name.into(),
+                    path: std::env::temp_dir().join(name),
+                })
+            }
+            fn members(&self, _scope: &ScopeId) -> Result<Vec<u32>, ExecError> {
+                // The two numbers that mean "everything", and the ceiling above `pid_t`.
+                Ok(vec![0, u32::MAX])
+            }
+            fn end(&self, scope: &ScopeId) -> Reaping {
+                Reaping {
+                    scope: scope.clone(),
+                    at: SystemTime::now(),
+                    mechanism: "nothing to kill",
+                    observed: vec![],
+                    survivors: vec![],
+                    waited: Duration::ZERO,
+                    removed: true,
+                    note: None,
+                }
+            }
+            fn migrate(&self, _from: &ScopeId, _to: &ScopeId) -> Result<Migration, ExecError> {
+                Err(ExecError::Spawn("nothing to move".into()))
+            }
+            fn list(&self) -> Vec<ScopeId> {
+                Vec::new()
+            }
+        }
+        let scope = ScopeId {
+            kind: ScopeKind::Session,
+            name: "job-broadcast".into(),
+            path: std::env::temp_dir().join("job-broadcast"),
+        };
+        let (seen, left) = ask_to_stop(&Broadcasts, &scope, Duration::from_millis(1));
+        assert_eq!(
+            seen.iter().map(|r| r.pid).collect::<Vec<_>>(),
+            vec![0, u32::MAX],
+            "the ask reports what the scope held"
+        );
+        assert_eq!(
+            left,
+            vec![0, u32::MAX],
+            "and asked none of it, so none of it stopped"
+        );
+        // The real assertion is that this test is still running to make it: `kill(0, SIGTERM)` is
+        // this process's own group, and `kill(-1)` everything this user may signal.
     }
 
     #[test]

@@ -1213,8 +1213,9 @@ pub struct HostProcesses {
     /// its own rather than a field on [`Job`], because a job of jobs has no process, no cgroup
     /// and no waiter thread; the two tables are read together, which is why `jobs()` lists both.
     aggregates: Mutex<std::collections::HashMap<JobId, Arc<dyn Aggregate>>>,
-    /// The job scopes a settled job left a process in, so the next spawn can look at them again:
-    /// the waiter thread returns after its one look, and nothing else revisits a job's scope.
+    /// The job scopes whose reap at the job's end left a process in them (see [`settle_scope`]), so
+    /// the next spawn and the session's close can finish the job the waiter could not: the waiter
+    /// thread returns after its one look, and nothing else revisits a job's scope.
     kept_scopes: Arc<Mutex<Vec<ScopeId>>>,
     /// What this host calls its session scope. Unique per host, not the constant `s`: two
     /// sessions in one daemon share a cgroup root, so a fixed name would put both sessions'
@@ -1315,6 +1316,13 @@ pub const DEFAULT_TASKS_MAX: u32 = 512;
 /// enough that a fork loop is ended within a moment of hitting the wall, and cheap: one read of
 /// three small cgroup files.
 const TASK_CAP_TICK: Duration = Duration::from_millis(100);
+
+/// How long a process a finished job left in its own scope gets to stop on its own before the
+/// scope's kill, which is a SIGKILL nothing can refuse (see [`super::scope::ask_to_stop`]). Short
+/// on purpose: the thread that reaps is the job's waiter, and a leftover that will not take a
+/// SIGTERM is not going to take a longer one. Two seconds is what a compiler flushing a file or a
+/// server closing a socket takes, and it is paid only when something was actually left behind.
+const LEFTOVER_GRACE: Duration = Duration::from_secs(2);
 
 /// Keep `records` to `limit`, dropping the OLDEST first: the newest is the one a caller asking *what
 /// just happened* wants, and the front is where the oldest are.
@@ -1458,17 +1466,6 @@ fn scope_kind_of(scope: &str) -> (super::scope::ScopeKind, String) {
     }
 }
 
-/// Release a job's own scope once its leader has gone, and say whether it went. Only an empty one
-/// goes: a scope still holding a process is live work and `end` would kill it. The caller remembers
-/// the ones that stayed.
-fn release_settled_scope(tree: &dyn ScopeTree, scope: &ScopeId) -> bool {
-    if !tree.members(scope).is_ok_and(|m| m.is_empty()) {
-        return false;
-    }
-    let _ = tree.end(scope);
-    true
-}
-
 /// Whether a restart keeps this job: a running background job on its own output file, owned by a
 /// scope that outlives a turn.
 fn keeps_on_restart(job: &Job) -> bool {
@@ -1492,13 +1489,82 @@ fn record_io_at_settle(job: &Job) {
     }
 }
 
-fn settle_scope(tree: &dyn ScopeTree, kept: &Mutex<Vec<ScopeId>>, scope: &ScopeId) {
-    if release_settled_scope(tree, scope) {
+/// End a job's own scope now that its leader has gone — and take everything still in it with it.
+///
+/// A process a command backgrounded is the COMMAND's, not the session's: this is the job's own
+/// scope directory, nothing else lives in it, and the tree's kill reaches every member (`cgroup.kill`
+/// on Linux, `killpg` of the group the job was spawned in on macOS). Leaving a populated scope alive
+/// instead — which is what this did, on both hosts — left the process unowned: `caffeinate -ims &`
+/// kept a Mac's display awake for ever after the job that ran it had settled `Exited { code: 0 }`
+/// (mac1 #4380), and the only thing that would ever look at that scope again was a session close
+/// the host is allowed to skip. The escape is the one the `bash` tool's own description promises:
+/// a process that means to outlive the job leaves the group (`setsid`), and then no group kill can
+/// reach it and the record says so.
+///
+/// SIGTERM first, for [`LEFTOVER_GRACE`], so a leftover can flush; then [`ScopeTree::end`], which
+/// is the one kill mechanism and is not refused. A reap that still leaves something (a process in
+/// uninterruptible sleep) pushes the scope back onto `kept` for another look at the next spawn and
+/// at the session's close, and its record names the survivors rather than claiming success.
+///
+/// A settle that found the scope empty — the ordinary case — records nothing: a row for every clean
+/// job would evict from the reap log the rows that name a real killing ([`RECORD_LIMIT`]). And the
+/// count it records is the one taken BEFORE the SIGTERM, because the tree counts the scope when it
+/// kills and by then the leftovers that stopped politely are already gone.
+fn settle_scope(
+    tree: &dyn ScopeTree,
+    kept: &Mutex<Vec<ScopeId>>,
+    reaps: &Mutex<Vec<Reaping>>,
+    scope: &ScopeId,
+) {
+    let (seen, stubborn) = super::scope::ask_to_stop(tree, scope, LEFTOVER_GRACE);
+    let mut r = tree.end(scope);
+    // Who was in the scope when the job ended, named while they were still there to be asked, plus
+    // anything the kill itself found after the ask.
+    for one in seen {
+        if !r.observed.iter().any(|o| o.pid == one.pid) {
+            r.observed.push(one);
+        }
+    }
+    if r.observed.is_empty() {
         return;
     }
-    kept.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push(scope.clone());
+    // Which of the two did the work is a fact worth keeping. A leftover that stops on the ask leaves
+    // the tree's kill with nothing to signal, and `end` names its own mechanism accordingly ("nothing
+    // to kill"); a note that said "terminated (SIGTERM, then killpg)" then describes a kill that did
+    // not happen. So the two cases are said apart, and the tree's mechanism word is quoted in both.
+    let why = if stubborn.is_empty() {
+        format!(
+            "the job's leader exited with {} of its own process(es) still running in its scope; they \
+             belong to the job, were asked to stop (SIGTERM) and every one of them stopped — the \
+             scope's own kill ({}) then found nothing left to signal",
+            r.observed.len(),
+            r.mechanism
+        )
+    } else {
+        format!(
+            "the job's leader exited with {} of its own process(es) still running in its scope; they \
+             belong to the job and were terminated with it (SIGTERM, then {}), and {} of them took no \
+             notice of the ask and were still there when the {} s grace ran out",
+            r.observed.len(),
+            r.mechanism,
+            stubborn.len(),
+            LEFTOVER_GRACE.as_secs()
+        )
+    };
+    // The tree's own sentence (a `cgroup.kill` fallback, a directory that would not go, the
+    // setsid caveat) is a fact about this kill too, so both are said.
+    r.note = Some(match r.note.take() {
+        Some(n) => format!("{why}; {n}"),
+        None => why,
+    });
+    if !r.survivors.is_empty() {
+        kept.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(scope.clone());
+    }
+    let mut g = reaps.lock().expect("reaps");
+    g.push(r);
+    bound_records(&mut g, RECORD_LIMIT);
 }
 
 impl HostProcesses {
@@ -1522,11 +1588,34 @@ impl HostProcesses {
         }
     }
 
-    /// The scopes [`settle_scope`] had to leave alone, looked at again: a process can leave one long
-    /// after the leader that started it, and a spawn is when this host already does this housekeeping.
+    /// The scopes whose reap at a job's end left a process behind (see [`settle_scope`]), looked at
+    /// again: a survivor of a SIGKILL is a process in uninterruptible sleep, and a spawn is when this
+    /// host already does this housekeeping. `end` is idempotent, and the SIGTERM is NOT asked again —
+    /// it was asked once, and a spawn must not stall behind a grace. A scope that has since gone
+    /// empty is dropped from the list whether or not its directory came away with it.
     fn release_kept_scopes(&self) {
-        let mut kept = self.kept_scopes.lock().unwrap_or_else(|e| e.into_inner());
-        kept.retain(|scope| !release_settled_scope(self.tree.as_ref(), scope));
+        let dirty: Vec<ScopeId> = self
+            .kept_scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for scope in dirty {
+            let r = self.tree.end(&scope);
+            if !r.survivors.is_empty() {
+                self.kept_scopes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(scope);
+                continue;
+            }
+            // The row that put the scope on this list named a survivor; this is the row that says the
+            // defect closed. Only a look that is STILL unfinished records nothing, or one stuck
+            // process would push a row into the ring at every spawn.
+            let mut g = self.reaps.lock().expect("reaps");
+            g.push(r);
+            bound_records(&mut g, RECORD_LIMIT);
+        }
     }
 
     /// Drop the finished jobs past a window of `keep`, oldest first, and any finished one settled
@@ -2889,6 +2978,7 @@ impl ProcessHost for HostProcesses {
         let waiter = Arc::clone(&job);
         let tree = Arc::clone(&self.tree);
         let kept = Arc::clone(&self.kept_scopes);
+        let reaps = Arc::clone(&self.reaps);
         std::thread::Builder::new()
             .name(format!("letibot-job-{id}"))
             .spawn(move || {
@@ -2975,10 +3065,10 @@ impl ProcessHost for HostProcesses {
                 if let Some(f) = waiter.follow() {
                     f.discard();
                 }
-                // The leader is gone, so its own scope is debris unless the command left a
-                // process in it: one directory per command ever run otherwise, and a scope still
-                // holding work is somebody's live process and stays - for the next spawn to look at.
-                settle_scope(tree.as_ref(), &kept, &waiter.lifetime().scope);
+                // The leader is gone, so its own scope is debris: one directory per command ever
+                // run otherwise. And so is everything still in it — a process the command
+                // backgrounded and never waited for dies with the job, on this host as on a cgroup.
+                settle_scope(tree.as_ref(), &kept, &reaps, &waiter.lifetime().scope);
             })
             .map_err(|e| ExecError::Spawn(e.to_string()))?;
 
@@ -3135,6 +3225,7 @@ impl ProcessHost for HostProcesses {
         let watched = Arc::clone(&job);
         let tree = Arc::clone(&self.tree);
         let kept = Arc::clone(&self.kept_scopes);
+        let reaps = Arc::clone(&self.reaps);
         let _ = std::thread::Builder::new()
             .name(format!("adopted-{}", &a.handle[..a.handle.len().min(20)]))
             .spawn(move || {
@@ -3150,7 +3241,7 @@ impl ProcessHost for HostProcesses {
                             .is_empty() => {}
                         _ => {
                             watched.settle(JobState::Dead);
-                            settle_scope(tree.as_ref(), &kept, &watched.lifetime().scope);
+                            settle_scope(tree.as_ref(), &kept, &reaps, &watched.lifetime().scope);
                             break;
                         }
                     }
@@ -3541,7 +3632,7 @@ impl ProcessHost for HostProcesses {
             let state = JobState::Exited { code };
             job.settle(state.clone());
             follow.discard();
-            settle_scope(self.tree.as_ref(), &self.kept_scopes, &scope);
+            settle_scope(self.tree.as_ref(), &self.kept_scopes, &self.reaps, &scope);
             return Ok((id, Reattached::Ended(state)));
         }
         self.liveness.watch(Arc::clone(&job));
@@ -3549,6 +3640,7 @@ impl ProcessHost for HostProcesses {
         self.capwatch.watch(Arc::clone(&job));
         let tree = Arc::clone(&self.tree);
         let kept = Arc::clone(&self.kept_scopes);
+        let reaps = Arc::clone(&self.reaps);
         let watched = Arc::clone(&job);
         // The cgroup is the liveness: the wrapper is not this process's child, so nothing can
         // wait on it, and the job is over when its last process has left.
@@ -3584,7 +3676,7 @@ impl ProcessHost for HostProcesses {
                     watched.settle(state);
                 }
                 follow.discard();
-                settle_scope(tree.as_ref(), &kept, &scope);
+                settle_scope(tree.as_ref(), &kept, &reaps, &scope);
             })
             .map_err(|e| e.to_string())?;
         Ok((id, Reattached::Running))
@@ -3863,7 +3955,9 @@ impl ProcessHost for HostProcesses {
 
 /// The reaper lives at the creation site, which is here: a sweeper cannot tell debris from a
 /// deliberate long-lived resource, and the thing that starts processes is the thing that ends them.
-/// The session scope goes, and every turn scope and job under it; an explicit scope does not.
+/// The session scope goes, and every turn scope and job under it; an explicit scope does not. A job
+/// handed to the next restart is spared — and sparing it used to mean ending nothing at all, which
+/// is R480: see the body for what is ended when something has to be left alive.
 impl Drop for HostProcesses {
     fn drop(&mut self) {
         // The deadline watchdog goes with its host (see `Deadlines::closed`).
@@ -3876,15 +3970,46 @@ impl Drop for HostProcesses {
         // that was ending runaway jobs and must not outlive the jobs it owned.
         self.capwatch.close();
         let session = self.session.lock().expect("session scope").clone();
-        let kept = !self
+        // A job handed to the next restart must still be running when that daemon finds it, and
+        // both trees' kill takes the whole subtree (`cgroup.kill` is recursive; `killpg` is aimed
+        // at every group recorded under the directory). So with one alive, the session's OWN scope
+        // cannot be ended. What must not follow from that is the rest of the session going with it:
+        // a process a finished job had backgrounded used to outlive the session for exactly this
+        // reason (mac1 #4380, a `caffeinate -ims &` that kept the display awake). So: the session
+        // scope when nothing is spared, and otherwise every scope under it that holds no spared job.
+        let spared: Vec<PathBuf> = self
             .detached
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .is_empty();
-        if let Some(s) = session
-            && !kept
-        {
-            let _ = self.tree.end(&s);
+            .iter()
+            .filter_map(|id| self.find(id))
+            .map(|j| j.lifetime().scope.path)
+            .collect();
+        if let Some(s) = session {
+            if spared.is_empty() {
+                let _ = self.tree.end(&s);
+            } else {
+                for scope in self.tree.list() {
+                    if scope.path.starts_with(&s.path)
+                        && scope.path != s.path
+                        && !spared.iter().any(|p| p.starts_with(&scope.path))
+                    {
+                        let _ = self.tree.end(&scope);
+                    }
+                }
+            }
+        }
+        // A reap at a job's end that left a process behind gets its last look here, after the
+        // spared jobs were left alone. Nothing is recorded: the reap log goes with this host, and a
+        // row nobody can read back would only push the ones that name a real killing out of it.
+        let unfinished: Vec<ScopeId> = self
+            .kept_scopes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for scope in unfinished {
+            let _ = self.tree.end(&scope);
         }
         // Then the empty directories: a cgroup holding nothing is not a leak of anything that
         // runs, but it is one more row in a listing somebody will one day have to decide about.

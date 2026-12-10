@@ -68,7 +68,9 @@ crc32fast = "1"
 # The pty. Four calls — `posix_openpt`, `grantpt`, `unlockpt`, `ptsname_r` — and the
 # one `tcsetattr` that keeps `\r` out of the capture. See the note below.
 libc = "0.2"
-# **`libc`, for the pty and nothing else.** The note that stood here said "No `libc`,
+# **`libc`, for the pty and for the one signal a scope's members take.** A reap is `cgroup.kill` or
+# `killpg` — both the tree's — and the ask that comes before it (SIGTERM, `exec::scope::ask_to_stop`)
+# is the only call that has to be made per pid on either host. The note that stood here said "No `libc`,
 # no HTTP client, no async runtime", and the first two words are now amended rather
 # than left to disagree with the list: there is no pty in `std`, and a pty is what
 # makes a colour-aware program colourise for the OPERATOR's own run (`exec/pty.rs`

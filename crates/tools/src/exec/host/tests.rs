@@ -11,7 +11,7 @@ tcp4 0 0 127.0.0.1.8080 *.* LISTEN 0 0 131072 131072 llama-server:77 00000\n";
 
 use super::*;
 
-use crate::testing::{PATIENCE, wait_until, wait_within};
+use crate::testing::{PATIENCE, wait_for, wait_until, wait_within};
 
 /// The join's rule, pure: thirty seconds because a saturated box schedules the wrapper late, a poll
 /// that backs off rather than adding to the load it waits for, and a refusal that names the load -
@@ -616,60 +616,156 @@ fn a_host_with_no_scope_tree_refuses_to_spawn() {
     assert!(format!("{e}").contains("nothing would reap it"), "{e}");
 }
 
-/// A scope a settled job left a process in is looked at again. The waiter thread returns
-/// after its one look, and nothing else in the tree revisits a job's scope - so without this a
-/// session that started a background server per checkout keeps one cgroup directory each.
+/// The reap at a job's end does not always finish (`settle_scope` says what it could not kill), and
+/// the scope it leaves behind is looked at again — a spawn is when this host already does this
+/// housekeeping. The ask is not repeated on that second look, because a spawn must not stall behind
+/// a grace for somebody else's leftover.
+///
+/// The "member" is a pid no kernel can hand out: `settle_scope` signals whatever `members` answers,
+/// and a stand-in that existed would be a live process this test then had to kill.
 #[test]
-fn a_scope_a_job_left_a_process_in_is_released_by_the_next_spawn() {
+fn a_scope_whose_reap_left_a_process_is_looked_at_again_by_the_next_spawn() {
     let root = std::env::temp_dir().join(format!("letibot-kept-scope-{}", std::process::id()));
-    std::fs::create_dir_all(&root).expect("a root");
-    let h = HostProcesses::with_tree(&root, PlainTree::over(root.join("tree")));
-    let tree = Arc::clone(&h.tree);
-    let scope = tree
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("tree")).expect("a root");
+    let dirty = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let h = HostProcesses::with_tree(
+        &root,
+        Box::new(UnfinishedReap {
+            root: root.join("tree"),
+            dirty: Arc::clone(&dirty),
+        }),
+    );
+    let scope = h
+        .tree
         .open(ScopeKind::Session, "job-kept", None)
         .expect("a scope");
-    // A command that left something behind: this test's own pid stands in for the child, and
-    // the process has to be a live one, or the scope is empty and goes at once.
-    std::fs::write(
-        scope.path.join("cgroup.procs"),
-        std::process::id().to_string(),
-    )
-    .expect("a member");
-    settle_scope(tree.as_ref(), &h.kept_scopes, &scope);
+    // The state a kill that could not finish leaves: the scope on the list, its directory where it
+    // was. [`settle_scope`] is what puts it there; this says it directly rather than waiting out a
+    // grace over a fake to earn it.
+    h.kept_scopes.lock().expect("kept").push(scope.clone());
+
+    // The first look, and the process is still there: the scope stays on the list, and the reap log
+    // does not gain a row for a kill that is not over.
+    h.release_kept_scopes();
     assert!(
         scope.path.exists(),
-        "a scope still holding a process is somebody's live work and must not be ended"
+        "a scope with a live process in it was removed anyway"
     );
     assert_eq!(
         h.kept_scopes.lock().expect("kept").len(),
         1,
-        "the scope that stayed is kept for the next look"
+        "an unfinished reap was dropped from the list and its process went unowned"
+    );
+    assert!(
+        h.reap_log().iter().all(|r| r.scope != scope),
+        "a reap that had not finished recorded a row, and the next one records another"
     );
 
-    // The process goes, and the next spawn is what notices.
-    std::fs::write(scope.path.join("cgroup.procs"), "").expect("an empty scope");
-    h.spawn(&SpawnRequest {
-        command: "true".into(),
-        slug: None,
-        cwd: "/".into(),
-        scope: ScopeKind::Session,
-        scope_name: None,
-        background: true,
-        env: vec![],
-        tty: false,
-        memory: None,
-        env_trailer: false,
-    })
-    .expect("a job runs");
+    // The next look, and the process has gone: the directory goes with it, the list shrinks, and
+    // the reap that finished is readable.
+    dirty.store(false, std::sync::atomic::Ordering::SeqCst);
+    h.release_kept_scopes();
     assert!(
         !scope.path.exists(),
-        "a kept scope nothing revisits is one cgroup directory per command a session ever ran"
+        "a finished scope was left behind: one directory per command a session ever ran"
     );
     assert!(
         h.kept_scopes.lock().expect("kept").is_empty(),
         "the kept list does not grow for ever"
     );
+    let r = h
+        .reap_log()
+        .into_iter()
+        .find(|r| r.scope == scope)
+        .expect("the reap that finished is recorded");
+    assert!(r.survivors.is_empty(), "{}", r.summary());
+
+    // And the pass is idempotent: with nothing left to look at, it changes nothing.
+    h.release_kept_scopes();
+    assert!(h.kept_scopes.lock().expect("kept").is_empty());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A directory per scope whose kill cannot finish the FIRST time: that is the shape that puts a
+/// scope on [`HostProcesses::kept_scopes`], and no real process is in on it.
+struct UnfinishedReap {
+    root: PathBuf,
+    /// Whether a kill here still leaves something. The test clears it to stand for the survivor
+    /// going away between one look and the next.
+    dirty: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// A pid no kernel hands out, so the SIGTERM of the ask lands on nothing (`ESRCH`) rather than on a
+/// stranger - and not `u32::MAX`, which the ask refuses as a broadcast.
+const NO_SUCH_PID: u32 = i32::MAX as u32;
+
+impl ScopeTree for UnfinishedReap {
+    fn describe(&self) -> String {
+        "a kill that needs two looks".into()
+    }
+
+    fn open(
+        &self,
+        kind: ScopeKind,
+        name: &str,
+        parent: Option<&ScopeId>,
+    ) -> Result<ScopeId, ExecError> {
+        let base = parent
+            .map(|p| p.path.clone())
+            .unwrap_or_else(|| self.root.clone());
+        let path = base.join(format!("{}.{name}", kind.as_str()));
+        std::fs::create_dir_all(&path)
+            .map_err(|e| ExecError::Spawn(format!("{}: {e}", path.display())))?;
+        Ok(ScopeId {
+            kind,
+            name: name.to_string(),
+            path,
+        })
+    }
+
+    fn members(&self, _scope: &ScopeId) -> Result<Vec<u32>, ExecError> {
+        Ok(if self.dirty.load(std::sync::atomic::Ordering::SeqCst) {
+            vec![NO_SUCH_PID]
+        } else {
+            Vec::new()
+        })
+    }
+
+    fn end(&self, scope: &ScopeId) -> Reaping {
+        let dirty = self.dirty.load(std::sync::atomic::Ordering::SeqCst);
+        let observed = if dirty {
+            vec![Reaped::observe(NO_SUCH_PID)]
+        } else {
+            Vec::new()
+        };
+        let survivors = if dirty { vec![NO_SUCH_PID] } else { Vec::new() };
+        // A kill that left something keeps the scope: both real trees remove the directory only
+        // once it holds no process, and the scope has to still be there for the next look to find.
+        let removed = !dirty && std::fs::remove_dir_all(&scope.path).is_ok();
+        Reaping {
+            scope: scope.clone(),
+            at: SystemTime::now(),
+            mechanism: if dirty {
+                "a kill that could not finish"
+            } else {
+                "nothing to kill"
+            },
+            observed,
+            survivors,
+            waited: Duration::ZERO,
+            removed,
+            note: None,
+        }
+    }
+
+    fn migrate(&self, _from: &ScopeId, _to: &ScopeId) -> Result<Migration, ExecError> {
+        Err(ExecError::Spawn("this tree cannot move a process".into()))
+    }
+
+    fn list(&self) -> Vec<ScopeId> {
+        Vec::new()
+    }
 }
 
 /// A directory per scope and a `cgroup.procs` a test writes into: what a kernel would answer,
@@ -2144,6 +2240,201 @@ fn a_job_kill_reaches_a_process_a_restarted_daemon_never_saw() {
     let _ = child.wait();
     assert!(!super::super::darwin::alive(child.id()));
     let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// The operator's leak (mac1 #4380): a bash job ran `caffeinate -ims &`, the job settled, and the
+/// `caffeinate` lived on under launchd — untracked, in the job's own process group, keeping the
+/// display awake. On the tree macOS runs on, a process a job backgrounded dies with the job.
+///
+/// **This is the Mac's path, measured on Linux.** `ProcessGroups` is what [`super::super::scope::host_tree`]
+/// answers on a macOS host, and it is "compiled for every unix" precisely so that the half with no
+/// kernel controller can be tested on the box that has one (see its own doc). Everything here goes
+/// through the code the Mac runs and nothing through a cgroup: `process_group(0)` at the spawn, the
+/// group ids written into `cgroup.procs` by the join script, `members_of_groups` as the membership,
+/// `ask_to_stop`'s SIGTERM, and `killpg` as the kill. macOS itself cannot be run from this seat —
+/// R480 says so in its report rather than implying it was measured there.
+#[cfg(unix)]
+#[test]
+fn a_process_a_job_backgrounded_dies_with_the_job_where_no_cgroup_exists() {
+    let root = std::env::temp_dir().join(format!("letibot-job-reap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let tree = super::super::scope::ProcessGroups::probe_under(&root.join("scopes"))
+        .expect("the process-group tree, the macOS one");
+    let h = HostProcesses::with_tree(&root, Box::new(tree));
+    // The shape a real background run has: its own output file. It matters here for a reason beyond
+    // realism — on a pipe run the settle itself waits for the LAST writer of stdout to close, and a
+    // backgrounded child is one of them, so the leader's exit would not be the job's end at all.
+    h.set_scratch_dir(root.join("scratch"));
+    assert!(
+        h.tree.scope_is_process_group(),
+        "this is the group tree, not the cgroup one"
+    );
+    let id = h
+        .spawn(&SpawnRequest {
+            // The operator's shape, with a `sleep` where `caffeinate` was: a process the command
+            // started, backgrounded, and never waited for. Two details make the shape reproducible,
+            // and both are the reason it is hard to see:
+            //
+            //  * `exec`. This box's `/bin/sh` is dash, and dash waits for its background jobs before
+            //    it exits, so without the `exec` the LEADER never ends and the job never settles at
+            //    all (measured: still `Running` past its 30 s wait). A mac needs no `exec` — its
+            //    `/bin/sh` is bash, and `bash -c 'sleep 25 & echo done'` returns at once (measured
+            //    here). That is how the operator's job ended while `caffeinate` went on.
+            //  * `>/dev/null 2>&1` on the backgrounded process. A leftover that keeps the job's
+            //    output open holds the detach wrapper's `| cat` (`super::detach::WRAPPER`) from its
+            //    EOF, so the wrapper — the group leader — never exits, the job stays `Running`, and
+            //    the dead check ends it and its group at the silence window. The leak needs a
+            //    leftover that is silent about its output, which is what `caffeinate` is, and what
+            //    `nohup` makes anything else.
+            command: "sleep 300 >/dev/null 2>&1 & exec echo done".into(),
+            slug: None,
+            cwd: "/".into(),
+            scope: ScopeKind::Session,
+            scope_name: None,
+            background: true,
+            env: vec![],
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .expect("a run starts");
+    let view = h.job(&id).expect("the row");
+    let scope = view.scope.clone();
+    assert!(
+        h.tree.scope_is_process_group(),
+        "a process-group tree is the kind a mac runs on, and the kind Linux falls back to"
+    );
+    h.wait_job(&id, Duration::from_secs(20))
+        .expect("the job settles");
+    assert_eq!(
+        h.job(&id).expect("the row").state,
+        JobState::Exited { code: 0 },
+        "the command succeeded; the leak is what happened after that"
+    );
+
+    // The job led the group its scope names — its pid IS the group number — so the group is what is
+    // left of the job once the leader is gone. The backgrounded child inherited that group and never
+    // left it: that is the whole of the leak.
+    let gid = view.pid;
+    // RED without R480: the `sleep` lived out its 300 s, untracked, exactly as the operator's
+    // `caffeinate` did — the scope went to `kept_scopes` for a look that only ever RELEASED it, and
+    // nothing on either host kills a group at a job's end.
+    let gone = wait_within(LEFTOVER_GRACE * 5, || {
+        super::super::procs::members_of_groups(&[gid]).is_empty()
+    });
+    assert!(
+        gone,
+        "the job settled with a live member of its group: {:?}",
+        super::super::procs::members_of_groups(&[gid])
+    );
+
+    // And it is SAID, in the log `job_list` shows: that the job had a process left in it, what ended
+    // them, and that the job — not a person, not a later sweep — was the one that ended them. The
+    // count is at least one rather than one: the wrapper's own `cat` can still be on its way out of
+    // the group when the scope is read, and it is reaped too.
+    let r = wait_for("the reap of the leftover, recorded", || {
+        h.reap_log().into_iter().find(|r| r.scope == scope)
+    });
+    assert!(
+        !r.observed.is_empty(),
+        "the scope was not empty when the job ended: {}",
+        r.summary()
+    );
+    assert!(r.survivors.is_empty(), "{}", r.summary());
+    assert!(
+        r.summary().contains("sleep"),
+        "the record names what it killed, and the only `sleep` here is the leftover: {}",
+        r.summary()
+    );
+    // `Reaping::mechanism` is the tree's own answer for the kill IT made, and a leftover that stops
+    // on the SIGTERM leaves that kill with nothing to signal ("nothing to kill"), so the record is
+    // asserted on the note, which says both halves. `killpg` itself is exercised by the session-close
+    // test below: it ends a scope whose group is still alive and asks nothing of it first.
+    let note = r.note.unwrap_or_default();
+    assert!(
+        note.contains("belong to the job") && note.contains("asked to stop (SIGTERM)"),
+        "{note}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The other half of the leak: closing the session reaps every group it owns. It owns more than the
+/// jobs still running, and the guard that spares a job handed to the next restart used to spare it
+/// by ending NOTHING — so with one detached background job alive (the common shape: a build left
+/// running with `wake: later`), a group any other job had left behind outlived the session.
+///
+/// Also on the macOS tree, for the same reason as the test above.
+#[cfg(unix)]
+#[test]
+fn a_session_close_reaps_every_group_it_owns_and_spares_only_the_detached_job() {
+    let root = std::env::temp_dir().join(format!("letibot-session-close-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let tree = super::super::scope::ProcessGroups::probe_under(&root.join("scopes"))
+        .expect("the process-group tree, the macOS one");
+    let h = HostProcesses::with_tree(&root, Box::new(tree));
+    h.set_scratch_dir(root.join("scratch"));
+    let ask = |command: &str| SpawnRequest {
+        command: command.into(),
+        slug: None,
+        cwd: "/".into(),
+        scope: ScopeKind::Session,
+        scope_name: None,
+        background: true,
+        env: vec![],
+        tty: false,
+        memory: None,
+        env_trailer: false,
+    };
+
+    // The job the restart is promised: a background run on its own output file, on a scope that
+    // outlives a turn. It must still be running after the close, or a `/restart` loses a build.
+    let spared = h.spawn(&ask("sleep 300")).expect("a run starts");
+    let spared_pid = h.job(&spared).expect("the row").pid;
+    let (kept, ended) = h.detach_for_restart("this test");
+    assert_eq!(kept.len(), 1, "the background run is kept for the restart");
+    assert!(ended.is_empty(), "nothing else was running to end");
+
+    // A second live group under the same session directory, started after the handover and owned
+    // by nobody but this session: what the operator's leftover `caffeinate` was by the close.
+    let other = h.spawn(&ask("sleep 300")).expect("a second run starts");
+    let other_view = h.job(&other).expect("the row");
+    let other_gid = wait_for("the second job's group recorded", || {
+        recorded_group(&other_view.scope)
+    });
+    assert!(
+        !super::super::procs::members_of_groups(&[other_gid]).is_empty(),
+        "the group this test is about was not alive to begin with"
+    );
+
+    // The close. RED without R480: with a job detached, `Drop` ended no scope at all, so this group
+    // outlived the session, untracked and unreapable by anything after it.
+    drop(h);
+    assert!(
+        wait_within(Duration::from_secs(5), || {
+            super::super::procs::members_of_groups(&[other_gid]).is_empty()
+        }),
+        "the session closed with a group of its own still running: {:?}",
+        super::super::procs::members_of_groups(&[other_gid])
+    );
+    // And the sparing held: the one process the next daemon is owed was left alone.
+    assert!(
+        super::super::procs::alive_pid(spared_pid),
+        "a job handed to the restart was reaped by the close"
+    );
+    let _ = std::process::Command::new("kill")
+        .arg("-KILL")
+        .arg(spared_pid.to_string())
+        .status();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The group id a scope's own record holds — the number a kill on this tree aims at. `None` while
+/// the wrapper has not written it yet, so a caller waits for it.
+fn recorded_group(scope: &ScopeId) -> Option<u32> {
+    let body = std::fs::read_to_string(scope.path.join("cgroup.procs")).ok()?;
+    body.lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .next()
 }
 
 #[test]
