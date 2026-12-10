@@ -98,6 +98,59 @@ impl Seen {
         Cover::Covered
     }
 
+    /// Classify EVERY line of `first..=last`, not just the first uncovered one: shown and
+    /// unchanged, shown by a `read` and changed, or shown only by a search hit and changed
+    /// (R493). A refusal is per line: "changed since this session was shown them" is only
+    /// ever true of a line that was shown, and "not been shown" only of one no tool showed.
+    pub fn classify_span(
+        &self,
+        lines: &[&str],
+        first: usize,
+        first_col: usize,
+        last: usize,
+        last_end: usize,
+    ) -> SpanClass {
+        let mut out = SpanClass::default();
+        for n in first..=last {
+            let Some(is) = lines.get(n.wrapping_sub(1)) else {
+                out.never.push(n);
+                continue;
+            };
+            let by_hit = self.shown_by_hit.contains(&n);
+            match self.table.get(n - 1) {
+                Some(Some(was)) if fp_line(is) == *was => continue,
+                Some(Some(_)) => {
+                    if by_hit {
+                        out.hit_moved.push(n);
+                    } else {
+                        out.moved.push(n);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            let Some((was, ranges)) = self.parts.get(&n) else {
+                // Never stored: the model was never shown what it is replacing.
+                out.never.push(n);
+                continue;
+            };
+            if fp_line(is) != *was {
+                if by_hit {
+                    out.hit_moved.push(n);
+                } else {
+                    out.moved.push(n);
+                }
+                continue;
+            }
+            let a = if n == first { first_col } else { 0 };
+            let b = if n == last { last_end } else { is.len() };
+            if !ranges.iter().any(|&(x, y)| x <= a && b <= y) {
+                out.never.push(n);
+            }
+        }
+        out
+    }
+
     /// Bytes `from..to` of line `n` were displayed. A line shown whole by now is moved to the table.
     pub fn mark_part(&mut self, lines: &[&str], n: usize, from: usize, to: usize) {
         let Some(line) = lines.get(n.wrapping_sub(1)) else {
@@ -229,12 +282,16 @@ impl Seen {
         }
     }
 
-    /// The shown runs, as a model reads them: "lines 1-50, 120-140".
+    /// The runs of this file the session has READ, as a model reads them: "lines 1-50, 120-140".
+    /// A line whose last display was a search hit is not counted: the refusal names those under
+    /// their own sentence, and a summary counting them would say "has been shown lines 1-3"
+    /// right after "lines 2-3 were last shown by a search hit" (R493, mac1 #4427).
     pub fn describe(&self) -> String {
         let mut runs: Vec<String> = Vec::new();
         let mut run: Option<(usize, usize)> = None;
         for (i, slot) in self.table.iter().enumerate() {
-            match (run, slot.is_some()) {
+            let shown = slot.is_some() && !self.shown_by_hit.contains(&(i + 1));
+            match (run, shown) {
                 (None, true) => run = Some((i + 1, i + 1)),
                 (Some((a, b)), true) => run = Some((a, b + 1)),
                 (Some((a, b)), false) => {
@@ -277,6 +334,34 @@ pub enum Cover {
     Never,
     /// They were displayed, and the bytes there have moved since.
     Stale,
+}
+
+/// Where each line of one refused range stands (R493), so a refusal can name each line's
+/// own truth instead of the first uncovered line's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpanClass {
+    /// Lines no tool displayed, or a display that did not cover them.
+    pub never: Vec<usize>,
+    /// Lines a `read` (or this session's own edit) displayed whose bytes have moved since.
+    pub moved: Vec<usize>,
+    /// Lines whose last display was a search hit and whose bytes have moved since.
+    pub hit_moved: Vec<usize>,
+}
+
+impl SpanClass {
+    /// A span no tool has shown: the answer for a path the ledger holds no entry for.
+    pub fn never_span(first: usize, last: usize) -> SpanClass {
+        SpanClass {
+            never: (first..=last).collect(),
+            moved: Vec::new(),
+            hit_moved: Vec::new(),
+        }
+    }
+
+    /// Whether every line of the range was shown and is still what was shown.
+    pub fn is_covered(&self) -> bool {
+        self.never.is_empty() && self.moved.is_empty() && self.hit_moved.is_empty()
+    }
 }
 
 /// Per-session: the lines shown, per path. Interior mutability because [`crate::runtime::Tool::invoke`]
@@ -408,6 +493,20 @@ impl FileLedger {
         match self.entry().get(&normalise(path)) {
             Some(s) => s.check_span(lines, first, first_col, last, last_end),
             None => Cover::Never,
+        }
+    }
+
+    /// [`Seen::classify_span`] for `path`: a path the ledger holds no entry for has every
+    /// line never shown.
+    pub fn classify_span(
+        &self,
+        path: &str,
+        lines: &[&str],
+        (first, first_col, last, last_end): (usize, usize, usize, usize),
+    ) -> SpanClass {
+        match self.entry().get(&normalise(path)) {
+            Some(s) => s.classify_span(lines, first, first_col, last, last_end),
+            None => SpanClass::never_span(first, last),
         }
     }
 
