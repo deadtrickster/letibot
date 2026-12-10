@@ -993,6 +993,26 @@ fn a_child_refused_in_setup_publishes_its_failure_on_the_parents_hub() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// R484, the mirror half of the mix-up: a MACHINE typed where a provider belongs. `model:
+/// lab2x1/gpt` is refused as no such provider, which is true and no use — the word is in
+/// hosts.toml, and what the caller needs is the argument it belongs in.
+#[test]
+fn a_model_that_names_a_host_says_where_that_word_lives() {
+    let hosts = vec!["lab2x1".to_string()];
+    let said = super::super::children::host_instead("lab2x1/gpt-5", &hosts)
+        .expect("a host the operator declared");
+    assert!(said.contains("is a host"), "{said}");
+    assert!(said.contains("hosts.toml"), "{said}");
+    assert!(said.contains("where: host:lab2x1"), "{said}");
+    // The word before the `/` is the one that counts, and a host's name matches however typed.
+    assert!(super::super::children::host_instead("LAB2X1", &hosts).is_some());
+    // A word no host answers to gains nothing: the old refusal stands on its own.
+    assert!(
+        super::super::children::host_instead("deepseek/deepseek-flash", &hosts).is_none(),
+        "a provider's name is not a host"
+    );
+}
+
 /// A child the cap parked and a kill then took never ran `run_to_completion`, so nothing said how
 /// it ended and its row read `queued, not started` for ever. The exit publishes the ending the slot
 /// settles with, once, after the spawn's own `queued`.

@@ -143,22 +143,41 @@ pub fn as_a_write(
 /// The one line a command that writes a file through a heredoc gets when it is not converted, which is
 /// the far more common case. Conservative on purpose: `cargo build | tee out.log` writes a file and is
 /// not this, since it is a program doing its job rather than file contents written by hand.
+///
+/// The two halves are the SAME stage's, and that stage's program has to be one that hands its stdin
+/// to the file — `cat > f`, `tee f`. Until R484 the two flags were collected independently over the
+/// whole command, so a redirect anywhere said "a file" about a heredoc anywhere else: `python3 -
+/// <<'PY' … PY > /tmp/out` was told it writes a file's contents through a heredoc when the file
+/// receives the program's *output*, and `python3 - <<'PY' … PY | tee /tmp/out` was told the same.
+/// `cat <<'EOF' | tee f` is not nudged either — the body does reach that file, but reading a pipe is
+/// not this module's to model, and the mistake worth avoiding is the one that fires on a program's
+/// output.
 pub fn nudge(command: &str, tools: crate::runtime::WritesWith) -> Option<String> {
     let normalised = shell::normalise(command);
-    let mut heredoc = false;
-    let mut to_a_file = false;
-    for stage in &normalised.stages {
-        for r in &stage.redirects {
-            match (&r.op, &r.target) {
-                (RedirectOp::HereDoc, _) => heredoc = true,
-                (RedirectOp::Write | RedirectOp::Append, RedirectTarget::File(_)) => {
-                    to_a_file = true
-                }
-                _ => {}
-            }
+    let body_to_a_file = normalised.stages.iter().any(|stage| {
+        // The heredoc is this stage's stdin; an `N<<TAG` on another descriptor is not a body.
+        let heredoc = stage
+            .redirects
+            .iter()
+            .any(|r| r.op == RedirectOp::HereDoc && matches!(r.fd, None | Some(0)));
+        if !heredoc {
+            return false;
         }
-    }
-    if !(heredoc && to_a_file) {
+        match stage.program_name() {
+            // `cat` writes what it reads, so the redirect is the file the body lands in. With an
+            // operand it is somebody else's file going there instead — a copy, not contents
+            // written by hand, and `recognise` refuses that shape for the same reason.
+            Some("cat") if stage.argv.is_empty() => stage.redirects.iter().any(|r| {
+                matches!(r.op, RedirectOp::Write | RedirectOp::Append)
+                    && matches!(r.fd, None | Some(1))
+                    && matches!(r.target, RedirectTarget::File(_))
+            }),
+            // `tee` names its file as an operand and copies stdin into it.
+            Some("tee") => tee_operand(&stage.argv).is_some(),
+            _ => false,
+        }
+    });
+    if !body_to_a_file {
         return None;
     }
     Some(format!(
@@ -605,6 +624,39 @@ mod tests {
         assert!(leading_cd("python3 -c 'print(1)' && cd d").is_none());
         assert!(leading_cd("cd").is_none());
         assert!(leading_cd("cd $HOME && ls").is_none());
+    }
+
+    /// R484, from the Mac's arangodb session: the two halves of the test were collected over the
+    /// whole command, so a heredoc anywhere plus a redirect anywhere was "a write through a
+    /// heredoc". A program that reads the body from stdin and has its output redirected — or piped
+    /// to `tee` — writes its OUTPUT, not the body, and is not told anything.
+    #[test]
+    fn the_nudge_does_not_fire_on_a_program_that_reads_a_heredoc() {
+        let both = crate::runtime::WritesWith {
+            edit: true,
+            write: true,
+        };
+        for c in [
+            "python3 - <<'PY'\nprint(1)\nPY",
+            "python3 - <<'PY' > /tmp/out\nprint(1)\nPY",
+            "python3 - <<'PY' | tee /tmp/out\nprint(1)\nPY",
+            "python3 <<'PY'\nprint(open('/etc/passwd').read())\nPY",
+        ] {
+            assert!(nudge(c, both).is_none(), "{c:?} writes no file's contents");
+        }
+        // The shapes this module documents still get the line — including `tee`, whose file is an
+        // operand and which the old redirect-only scan never saw.
+        for c in [
+            "cat > f <<'EOF'\nx\nEOF",
+            "cat >> f <<'EOF'\nx\nEOF",
+            "tee f <<'EOF'\nx\nEOF",
+            "tee -a f <<'EOF'\nx\nEOF",
+        ] {
+            assert!(
+                nudge(c, both).is_some(),
+                "{c:?} is a write through a heredoc"
+            );
+        }
     }
 
     #[test]

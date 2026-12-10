@@ -827,6 +827,82 @@ fn a_redirect_that_hides_stdout_does_not_hide_the_flow() {
     assert!(matches!(x.tier, Tier::Blocked { .. }), "{:?}", x.tier);
 }
 
+/// R484, from the Mac's arangodb session: `grep -rn k ~/.ssh/ 2>/dev/null | head -20` is a
+/// read, and its basis said the command "copies it to a location with weaker protection".
+/// What travels down descriptor 2 is error text about a file, not the file, and `/dev/null`
+/// keeps none of what it is given: neither is a copy. A read of the store is refused, and the
+/// basis now says the read — the copy wording is left to the commands that really copy.
+#[test]
+fn a_read_of_a_secret_store_is_refused_as_a_read_not_as_a_copy() {
+    for (cmd, discarded) in [
+        ("grep -rn \"foo\" ~/.ssh/ 2>/dev/null | head -20", false),
+        (
+            "grep -rn \"foo\" ~/.ssh/config 2>/dev/null | head -5",
+            false,
+        ),
+        ("cat ~/.ssh/id_rsa > /dev/null", true),
+    ] {
+        let x = b(cmd);
+        match &x.tier {
+            Tier::Blocked { rule, evidence } => {
+                assert_ne!(
+                    *rule,
+                    FlowRule::SecretToWeakerLocation,
+                    "{cmd} copies nothing, and the basis says it does: {evidence}"
+                );
+                assert!(
+                    !evidence.contains("copies"),
+                    "{cmd} is a read, and the basis says a copy: {evidence}"
+                );
+                assert!(evidence.contains("reads"), "{cmd}: {evidence}");
+                assert_eq!(
+                    evidence.contains("sink that keeps nothing"),
+                    discarded,
+                    "{cmd}: {evidence}"
+                );
+            }
+            t => panic!("{cmd} is blocked, got {t:?}"),
+        }
+    }
+
+    // Descriptor 1, to a place that keeps what it is given: that is a copy, and it says so.
+    let x = b("cat ~/.ssh/id_rsa > /tmp/k");
+    match &x.tier {
+        Tier::Blocked { rule, evidence } => {
+            assert_eq!(*rule, FlowRule::SecretToWeakerLocation, "{evidence}");
+            assert!(evidence.contains("copies"), "{evidence}");
+        }
+        t => panic!("{t:?}"),
+    }
+
+    // A read whose stdout surfaces is still the transcript's first row, and names the read.
+    let x = b("cat ~/.ssh/config");
+    match &x.tier {
+        Tier::Blocked { rule, evidence } => {
+            assert_eq!(*rule, FlowRule::SecretToTranscript, "{evidence}");
+            assert!(evidence.contains("reads"), "{evidence}");
+        }
+        t => panic!("{t:?}"),
+    }
+
+    // A redirect that NAMES a descriptor puts the bytes in the tool result, and the tool result
+    // is the transcript. `stdout_surfaces()` reads the fd-1 redirect as a file, so without this
+    // arm the command fell through to "whose data flow this harness cannot state".
+    let x = b("cat ~/.ssh/id_rsa > /dev/stdout");
+    match &x.tier {
+        Tier::Blocked { rule, evidence } => {
+            assert_eq!(*rule, FlowRule::SecretToTranscript, "{evidence}");
+            assert!(evidence.contains("reads"), "{evidence}");
+            assert!(!evidence.contains("copies"), "{evidence}");
+        }
+        t => panic!("{t:?}"),
+    }
+
+    // §3's adjudicable row is untouched: a program that consumes the credential itself.
+    let ok = b("ssh -i ~/.ssh/id_rsa user@host hostname");
+    assert!(!ok.tier.is_blocked(), "{:?}", ok.tier);
+}
+
 #[test]
 fn an_unknown_program_holding_a_secret_is_refused_rather_than_guessed_about() {
     // Its stdout surfaces, so the accurate rule is the transcript one: whatever

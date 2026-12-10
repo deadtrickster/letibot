@@ -2365,6 +2365,11 @@ pub fn subagent_model_in(
             "nothing was spawned on `{want}`; `local` needs no name, and a provider's \
              name is the one `/models` lists"
         ));
+        // The other half of the mix-up R484 is about. Reaching here means no provider answered the
+        // word, so a host that does is the fact that ends the search rather than a coincidence.
+        if let Some(line) = host_instead(want, &letibot_tools::remote::Hosts::load().names()) {
+            out.push(line);
+        }
         out
     })?;
     let pc = match pc {
@@ -2389,6 +2394,23 @@ pub fn subagent_model_in(
         }
     };
     provider_model(pc)
+}
+
+/// The line a model-name refusal gains when the word the caller typed names a MACHINE instead.
+/// `where: host:NAME` and `model: PROVIDER/MODEL` are the same shape - a word, a slash at most -
+/// and until R484 a `model: lab2x1/...` was answered with "no provider by that name" and nothing
+/// about the hosts.toml that did know it, which is the search the Mac's session paid for. `hosts`
+/// is the operator's list, passed in so the sentence is testable without the file; the caller is on
+/// an error path where no provider answered the word, so a hit is the word's real home.
+pub(super) fn host_instead(want: &str, hosts: &[String]) -> Option<String> {
+    let word = want.split('/').next().unwrap_or(want).trim();
+    let host = hosts.iter().find(|h| h.eq_ignore_ascii_case(word))?;
+    Some(format!(
+        "`{host}` is a host in {}, not a provider: `where` names a machine and `model` names a \
+         provider. To run the child on that machine, leave `model` out (or name a provider that \
+         exists) and pass `where: host:{host}`.",
+        letibot_tools::remote::hosts_file().display()
+    ))
 }
 
 /// A child seated on a provider configuration already in hand: the label and window the

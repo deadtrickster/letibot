@@ -65,19 +65,21 @@ fn placement_seam(placement: &Placement) -> String {
 
 /// The `where` argument, refused when it cannot be honoured here: nothing is spawned and the
 /// refusal names `host` as the way on. `firecode` is the CLI to look for when the caller names
-/// one; the hosts are passed in so a test can say which file.
+/// one; the hosts are passed in so a test can say which file, and so are the provider doors, which
+/// a refusal reads for the reason [`provider_not_a_host`] gives.
 #[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
 fn placement_arg(
     args: &serde_json::Value,
     firecode: Option<&std::path::Path>,
     hosts: &crate::remote::Hosts,
+    providers: &[String],
 ) -> Result<(Placement, bool), Invocation> {
     let placement = match args.get("where").and_then(|v| v.as_str()) {
         None => return Ok((Placement::Host, false)),
         Some(w) => Placement::parse(w).map_err(|e| {
             Invocation::failed(
                 "`where` was not understood",
-                format!("{e}. Nothing was spawned."),
+                with_provider_hint(&format!("{e}. Nothing was spawned."), w, providers),
             )
         })?,
     };
@@ -102,15 +104,50 @@ fn placement_arg(
     {
         return Err(Invocation::failed(
             "this box has no such host",
-            format!(
-                "{}, so `where: host:{name}` cannot be honoured. Nothing was spawned. A \
-                 remote child needs a machine the operator declared; leave `where` out to run \
-                 it in your own boundary.",
-                hosts.refusal(name)
+            with_provider_hint(
+                &format!(
+                    "{}, so `where: host:{name}` cannot be honoured. Nothing was spawned. A \
+                     remote child needs a machine the operator declared; leave `where` out to \
+                     run it in your own boundary.",
+                    hosts.refusal(name)
+                ),
+                name,
+                providers,
             ),
         ));
     }
     Ok((placement, true))
+}
+
+/// The refusal, plus the one sentence that ends the host-or-provider search, when the word the
+/// caller typed names a provider door. `where: host:NAME` and `model: PROVIDER/MODEL` are the same
+/// shape - a word, a slash at most - so until R484 a `where: glm-coding` got a refusal about hosts
+/// and nothing else, and the caller spent turns hunting the file that did know the word. A refusal
+/// the caller cannot act on is no answer, and this is the half the host file cannot give. The other
+/// half - a machine named where a provider belongs - is harnessd's `subagent_model_in`, which asks
+/// [`crate::remote::Hosts`] the same question.
+fn with_provider_hint(refusal: &str, word: &str, providers: &[String]) -> String {
+    match provider_not_a_host(word, providers) {
+        Some(provider) => format!(
+            "{refusal} `{provider}` is a provider in {}, not a machine: `where` names a host the \
+             operator declared in hosts.toml and `model` names a provider. To run the child on \
+             that provider, leave `where` out and pass `model: {provider}/<model>` - `/models` \
+             lists what each door has.",
+            crate::providers::providers_file().display()
+        ),
+        None => refusal.to_string(),
+    }
+}
+
+/// `word`, or the part of it before a `/`, as a provider the operator has a door for - spelled as
+/// the file spells it, case-insensitively. The `/` is there because `where: "glm/glm-4.6"` is a
+/// model name typed into the host argument, which is the same mix-up in the other direction.
+fn provider_not_a_host<'a>(word: &str, providers: &'a [String]) -> Option<&'a String> {
+    let word = word.split('/').next().unwrap_or(word).trim();
+    if word.is_empty() {
+        return None;
+    }
+    providers.iter().find(|p| p.eq_ignore_ascii_case(word))
 }
 
 /// The `verify` argument: an acceptance check firecode runs after a VM-placed child finishes
@@ -1024,6 +1061,9 @@ pub struct TaskTool {
     /// reads the operator's file, the only place a host may be declared. A field so a test says
     /// which file without an environment variable that would race the other readers of it.
     hosts: Option<crate::remote::Hosts>,
+    /// The provider doors a refusal names when the caller typed one where a host belongs - see
+    /// [`TaskTool::with_providers`]. `None` is [`crate::providers::names`], the operator's file.
+    providers: Option<Vec<String>>,
     /// The skills corpus a call's `skills` names are checked against. `None` in a registry a
     /// test built by hand: a call that names one is then refused rather than spawned with a
     /// list nothing could vouch for.
@@ -1040,6 +1080,7 @@ impl TaskTool {
             runner,
             firecode_bin: None,
             hosts: None,
+            providers: None,
             skills: None,
             roles: Vec::new(),
         }
@@ -1067,6 +1108,13 @@ impl TaskTool {
     /// Read `where: "host:NAME"` against `hosts` rather than the operator's file.
     pub fn with_hosts(mut self, hosts: crate::remote::Hosts) -> Self {
         self.hosts = Some(hosts);
+        self
+    }
+
+    /// Say these are the provider doors rather than reading `providers.toml`, so a test can name
+    /// the door that a `where: <provider>` mistake collides with.
+    pub fn with_providers(mut self, providers: Vec<String>) -> Self {
+        self.providers = Some(providers);
         self
     }
 }
@@ -1183,11 +1231,15 @@ impl Tool for TaskTool {
                 }
             },
         };
-        let (placement, placement_asked) =
-            match placement_arg(args, self.firecode_bin.as_deref(), &hosts_of(&self.hosts)) {
-                Ok(p) => p,
-                Err(refused) => return refused,
-            };
+        let (placement, placement_asked) = match placement_arg(
+            args,
+            self.firecode_bin.as_deref(),
+            &hosts_of(&self.hosts),
+            &providers_of(&self.providers),
+        ) {
+            Ok(p) => p,
+            Err(refused) => return refused,
+        };
         let vm_verify = match verify_arg(args, &placement) {
             Ok(v) => v,
             Err(refused) => return refused,
@@ -1586,6 +1638,15 @@ fn hosts_of(given: &Option<crate::remote::Hosts>) -> crate::remote::Hosts {
     }
 }
 
+/// The provider doors as this call sees them: the ones a test handed in, or the file. Read the way
+/// [`hosts_of`] reads the hosts, because the two are one question - which file knows this word.
+fn providers_of(given: &Option<Vec<String>>) -> Vec<String> {
+    match given {
+        Some(p) => p.clone(),
+        None => crate::providers::names(),
+    }
+}
+
 /// The subtask's first line, for a one-line echo. The whole prompt back would be
 /// the model's own bytes returned to it as a result.
 fn first_line(prompt: &str) -> String {
@@ -1610,6 +1671,8 @@ pub struct TaskStartTool {
     firecode_bin: Option<std::path::PathBuf>,
     /// The machines `where: "host:NAME"` may name - see [`TaskTool::with_hosts`].
     hosts: Option<crate::remote::Hosts>,
+    /// The provider doors a refusal names - see [`TaskTool::with_providers`].
+    providers: Option<Vec<String>>,
     /// The skills corpus a call's `skills` names are checked against - see
     /// [`TaskTool::with_skills`].
     skills: Option<Arc<crate::builtins::skill::SkillRegistry>>,
@@ -1623,6 +1686,7 @@ impl TaskStartTool {
             runner,
             firecode_bin: None,
             hosts: None,
+            providers: None,
             skills: None,
             roles: Vec::new(),
         }
@@ -1649,6 +1713,13 @@ impl TaskStartTool {
     /// Read `where: "host:NAME"` against `hosts` rather than the operator's file.
     pub fn with_hosts(mut self, hosts: crate::remote::Hosts) -> Self {
         self.hosts = Some(hosts);
+        self
+    }
+
+    /// Say these are the provider doors rather than reading `providers.toml` - see
+    /// [`TaskTool::with_providers`].
+    pub fn with_providers(mut self, providers: Vec<String>) -> Self {
+        self.providers = Some(providers);
         self
     }
 }
@@ -1730,11 +1801,15 @@ impl Tool for TaskStartTool {
         };
         // Checked before the worktree is arranged: a refusal here leaves nothing behind.
         let firecode = self.firecode_bin.as_deref();
-        let (placement, placement_asked) =
-            match placement_arg(args, firecode, &hosts_of(&self.hosts)) {
-                Ok(p) => p,
-                Err(refused) => return refused,
-            };
+        let (placement, placement_asked) = match placement_arg(
+            args,
+            firecode,
+            &hosts_of(&self.hosts),
+            &providers_of(&self.providers),
+        ) {
+            Ok(p) => p,
+            Err(refused) => return refused,
+        };
         let vm_verify = match verify_arg(args, &placement) {
             Ok(v) => v,
             Err(refused) => return refused,

@@ -72,6 +72,8 @@ pub mod permission;
 pub mod profiles;
 pub mod project_code;
 pub mod provenance;
+/// `providers.toml` read for its section NAMES only, so a refusal can say which file a word is in.
+pub mod providers;
 pub mod recall;
 pub mod references;
 pub mod remote;

@@ -2045,6 +2045,67 @@ fn a_remote_placement_needs_a_host_the_operator_declared() {
     assert!(empty.contains("needs a name"), "{empty}");
 }
 
+/// R484, from the Mac's arangodb session: `where: host:NAME` and `model: PROVIDER/MODEL` are the
+/// same shape — a word, a slash at most — so a provider's name typed into `where` was refused as an
+/// unknown host and said nothing about the file that did know it. The refusal has to name the other
+/// argument, and only for a word that really is a door.
+#[test]
+fn a_where_that_names_a_provider_says_where_that_word_lives() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::ToolCall;
+
+    let hosts = crate::remote::Hosts::parse(
+        "[host.lab2x1]\nhostname = \"lab2x1\"\nuser = \"dead\"\nroot = \"~/letibot-remote\"\n",
+    )
+    .expect("it parses");
+    let runner: Arc<dyn TaskRunner> = Arc::new(Echo::default());
+    let mut reg = Registry::new();
+    reg.register(Box::new(
+        TaskTool::new(runner.clone())
+            .with_hosts(hosts)
+            .with_providers(vec!["glm-coding".to_string(), "deepseek".to_string()]),
+    ))
+    .unwrap();
+    let d = crate::backend::tempdir::TempDir::new();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let mut rt = ToolRuntime::new(reg, Box::new(backend));
+    let mut sink = crate::NullToolSink;
+    let run = |rt: &mut ToolRuntime, sink: &mut crate::NullToolSink, where_: &str| {
+        rt.invoke(
+            "t1",
+            &ToolCall {
+                id: "c0".into(),
+                name: "task".into(),
+                arguments: format!(r#"{{"prompt": "x", "where": "{where_}"}}"#),
+            },
+            sink,
+        )
+        .payload
+    };
+
+    // A door's name where a machine belongs, in every spelling the mistake comes in: the refusal
+    // says what the word is, which file knows it, and where it goes instead.
+    for where_ in ["glm-coding", "host:glm-coding", "GLM-coding/glm-4.6"] {
+        let refused = run(&mut rt, &mut sink, where_);
+        assert!(
+            refused.contains("`glm-coding` is a provider")
+                && refused.contains("model: glm-coding/<model>"),
+            "`where: {where_}`: {refused}"
+        );
+        assert!(refused.contains("Nothing was spawned"), "{refused}");
+    }
+
+    // A word that is in neither file keeps the old refusal, with the hosts it does know and no
+    // provider invented for it.
+    let refused = run(&mut rt, &mut sink, "lab2");
+    assert!(!refused.contains("is a provider"), "{refused}");
+    assert!(refused.contains("not a placement"), "{refused}");
+    // And a near-miss on a real host is still answered with the hosts, not with a door.
+    let refused = run(&mut rt, &mut sink, "host:lab2");
+    assert!(!refused.contains("is a provider"), "{refused}");
+    assert!(refused.contains("lab2x1"), "{refused}");
+}
+
 /// `parent` is a HANDLE, not a name: the reserved word a child answers its parent with. It resolves
 /// to the parent's id, so the model never carries a thirty-character string, and a session at the
 /// top of its tree is refused by name. A child called `parent` does not shadow it.

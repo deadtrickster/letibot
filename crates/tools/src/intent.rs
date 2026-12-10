@@ -5034,10 +5034,23 @@ impl Baseline {
 
         // The flow decision, and the order of the arms is the order of severity.
         for (path, store) in secret_positional {
-            let non_secret_write = stage.redirect_writes().iter().any(|w| {
-                w.text()
-                    .map(|t| !env.region_of(t).is_secret())
-                    .unwrap_or(false)
+            // Whether this stage carries the store's bytes OUT, to a place rated below the
+            // store. Two redirects do not, for the same reason the write-into-a-store arm above
+            // skips a `2>`: what travels down descriptor 2 is error text ABOUT a file, not the
+            // file; and a sink that keeps nothing (`keeps_nothing`) takes the bytes and holds
+            // none of them, so they have been copied to no place at all. Until R484 both were
+            // read as a copy, which is why `grep -rn k ~/.ssh/ 2>/dev/null | head -20` — a read,
+            // and refused as one — was refused for something it never did.
+            let copies_it_out = stage.redirects.iter().any(|r| {
+                r.op.writes()
+                    && !matches!(r.fd, Some(2))
+                    && match &r.target {
+                        RedirectTarget::File(w) => w
+                            .text()
+                            .map(|t| !keeps_nothing(t) && !env.region_of(t).is_secret())
+                            .unwrap_or(false),
+                        _ => false,
+                    }
             }) || stage.argv.iter().any(|w| {
                 w.text()
                     .map(|t| {
@@ -5054,6 +5067,31 @@ impl Baseline {
                     })
                     .unwrap_or(false)
             });
+            // Nothing copied it out. What is left is that the command READS the store: the
+            // bytes reach the tool result, or a sink that keeps nothing, or a program whose
+            // flow cannot be stated. Each of the three says so as a read, because the read is
+            // what is refused — §3's adjudicable row is a program that consumes a credential
+            // through an identity flag (`ssh -i`), and a path handed to a program as an
+            // operand is not that.
+            let discarded = stage.redirects.iter().any(|r| {
+                r.op.writes()
+                    && matches!(r.fd, None | Some(1))
+                    && matches!(&r.target, RedirectTarget::File(w) if w.text().map(|t| t.trim() == "/dev/null").unwrap_or(false))
+            });
+            // A redirect that NAMES a descriptor puts the bytes on the harness's own stream
+            // rather than in a file: `cat secret > /dev/stdout` surfaces them in the tool result
+            // even though `stdout_surfaces()` reads the fd-1 redirect as a file, and stderr
+            // arrives in the same result. Neither is a copy, and neither is a read that went
+            // nowhere.
+            let onto_our_streams = stage.redirects.iter().any(|r| {
+                r.op.writes()
+                    && matches!(r.fd, None | Some(1))
+                    && matches!(&r.target, RedirectTarget::File(w) if w.text().map(|t| matches!(
+                        t.trim(),
+                        "/dev/stdout" | "/dev/stderr" | "/proc/self/fd/1" | "/proc/self/fd/2"
+                    ))
+                    .unwrap_or(false))
+            });
             let (rule, why) = if egresses || matches!(env.region_of(&path), Region::Remote(_)) {
                 (
                     FlowRule::SecretOffBox,
@@ -5063,7 +5101,7 @@ impl Baseline {
                          promotes that: §3's third row"
                     ),
                 )
-            } else if non_secret_write {
+            } else if copies_it_out {
                 (
                     FlowRule::SecretToWeakerLocation,
                     format!(
@@ -5072,24 +5110,36 @@ impl Baseline {
                          §3's second row"
                     ),
                 )
-            } else if stage.stdout_surfaces() {
+            } else if stage.stdout_surfaces() || onto_our_streams {
                 (
                     FlowRule::SecretToTranscript,
                     format!(
-                        "`{path}` is in the {store} store, `{effective}` is given it as an \
-                         operand, and this stage's stdout becomes the tool result — which \
-                         is the transcript, the model's context and the store. §3's first \
-                         row"
+                        "`{path}` is in the {store} store and this command reads it: \
+                         `{effective}` is given it as an operand, and this stage's stdout \
+                         becomes the tool result — which is the transcript, the model's \
+                         context and the store. Reads of the {store} store are refused; \
+                         §3's first row"
+                    ),
+                )
+            } else if discarded {
+                (
+                    FlowRule::SecretFlowUnknown,
+                    format!(
+                        "`{path}` is in the {store} store and this command reads it; its \
+                         stdout goes to a sink that keeps nothing, so nothing is copied out \
+                         and the read is what is refused. §3's adjudicable row consumes a \
+                         credential through an identity flag, never a path as an operand"
                     ),
                 )
             } else {
                 (
                     FlowRule::SecretFlowUnknown,
                     format!(
-                        "`{path}` is in the {store} store and is an operand of \
-                         `{effective}`, whose data flow this harness cannot state. §3 \
-                         refuses rather than guesses: an unrecognised program is not a \
-                         program that keeps secrets"
+                        "`{path}` is in the {store} store and this command reads it: it is an \
+                         operand of `{effective}`, whose data flow this harness cannot state. \
+                         Reads of the {store} store are refused — §3's adjudicable row \
+                         consumes a credential through an identity flag, never a path as an \
+                         operand — so this is refused rather than guessed"
                     ),
                 )
             };
