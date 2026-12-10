@@ -1066,6 +1066,9 @@ impl Harness {
                     )),
                 ));
                 self.cfg.provider = Some(pc);
+                // A door now answers, so the named entry this session may have been on is behind
+                // it: `Config::fleet_model` is about a `provider: None` session.
+                self.cfg.fleet_model = None;
                 // And the children's copy of the fact: a child with no model named reads the
                 // slot, not `base`, so it follows this move - a fallback's off a dead account most
                 // of all.
@@ -1501,6 +1504,9 @@ impl Harness {
         // measured by a cloud model would convert a count that needs no conversion.
         self.cfg.carried_scale = None;
         self.cfg.provider = None;
+        // `/models local` is the daemon's OWN server, which is the one door whose fold keeps the
+        // larger tail: whatever named entry this session was on is left behind.
+        self.cfg.fleet_model = None;
         self.note_the_live_model();
         // The return itself: every field a fleet switch overwrote, given back the value the daemon
         // started with. Half a return is a line that names the wrong box, which is the provenance
@@ -2268,6 +2274,9 @@ pub(crate) fn seat_local_model(
 ) {
     cfg.endpoint = want.clone();
     cfg.model = m.model.clone();
+    // The entry this session is on, by NAME: a server the operator runs, which a fold must not
+    // mistake for the daemon's own in-process one (`Config::fleet_model`).
+    cfg.fleet_model = Some(m.name.clone());
     if !m.profile.sampling.is_empty() {
         cfg.sampling = serde_json::Value::Object(m.profile.sampling.clone());
     }

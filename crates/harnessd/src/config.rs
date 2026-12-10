@@ -461,6 +461,18 @@ pub struct Config {
     /// Fetched because the server randomises it per process, so it is a fact about the running
     /// server like `n_ctx` - and `None` here means no images on this endpoint, never a guess.
     pub media_marker: Option<String>,
+    /// The `[model."…"]` block this session was seated on, when it was one: a server the operator
+    /// runs, reached by name (`ModelChoice::Local`, `seat_local_model`). `None` is the daemon's own
+    /// server, or a door (which is `provider`).
+    ///
+    /// It exists because the two are otherwise indistinguishable - both are `provider: None` with
+    /// an endpoint - and they answer differently at a fold: the daemon's own in-process server
+    /// keeps [`letibot_turn::LOCAL_TAIL_PER_MILLE`] of its window verbatim because its `n_ctx`
+    /// cache is allocated whole, so the tail costs room and no VRAM; a named entry is a door the
+    /// operator runs, where R43x measured the same tail bought with 70 230 tokens of cold prefill
+    /// in 25 s. Children of the Mac's arangodb tree paid the first number on the second kind of
+    /// server (mac1 #4485), which is the whole of the 150-per-mille report.
+    pub fleet_model: Option<String>,
     /// Compact automatically when a turn leaves less than [`Config::headroom`] of the window free -
     /// *compact when you must, as late as possible*. It gates the PRE-EMPTIVE question only: a
     /// refusal is answered through [`Config::at_the_wall`], deliberately without it.
@@ -1715,12 +1727,16 @@ impl Config {
     ///
     /// Three answers, most specific first, and the order is this tree's config ladder - the session's
     /// files over `providers.toml`: the session's `[compaction] tail_share`, else the door's
-    /// `[provider.<name>] tail_share`, else what the KIND of door makes a tail worth. On a door the
-    /// operator runs that is [`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`], a third of the own
-    /// server's [`letibot_turn::LOCAL_TAIL_PER_MILLE`], because both bases are cold (the record's new
-    /// bytes sit immediately after the system prefix, so a positional cache reuses the prefix and
-    /// nothing behind the record) and the tail is bought there with prefill seconds of their
-    /// hardware. A metered door never asks: its tail is `tail_budget`'s quarter-of-the-window clamp.
+    /// `[provider.<name>] tail_share`, else what the KIND of door makes a tail worth. A door the
+    /// operator runs - a `hosting = "self"` provider, and equally a named `[model."…"]` entry, whose
+    /// server is the same llama-server with a name on it - answers
+    /// [`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`], a third of the own server's
+    /// [`letibot_turn::LOCAL_TAIL_PER_MILLE`], because both bases are cold (the record's new bytes
+    /// sit immediately after the system prefix, so a positional cache reuses the prefix and nothing
+    /// behind the record) and the tail is bought there with prefill seconds of their hardware. The
+    /// 150 stays for the DAEMON'S OWN server alone, where `n_ctx` is allocated whole and the tail
+    /// costs room rather than VRAM. A metered door never asks: its tail is `tail_budget`'s
+    /// quarter-of-the-window clamp.
     pub fn tail_share_per_mille(&self) -> u64 {
         if let Some(n) = self.leticode.tail_share_per_mille() {
             return n;
@@ -1732,14 +1748,19 @@ impl Config {
             return n;
         }
         match &self.provider {
+            // A named entry is a server the operator runs, and the name is the only thing that tells
+            // it from the daemon's own: both are `provider: None` with an endpoint. Reading the two
+            // as one is what paid `LOCAL_TAIL_PER_MILLE` on the Mac's `darwin-local` children.
+            None if self.fleet_model.is_some() => letibot_turn::SELF_HOSTED_TAIL_PER_MILLE,
             None => letibot_turn::LOCAL_TAIL_PER_MILLE,
             Some(_) => letibot_turn::SELF_HOSTED_TAIL_PER_MILLE,
         }
     }
 
-    /// Whether this session's turns go to hardware the operator runs: their own daemon's server, or
-    /// a `[provider.<name>] hosting = "self"` door. `Harness::cloud_cache`'s question, asked on the
-    /// config so a reserve can be sized without a harness.
+    /// Whether this session's turns go to hardware the operator runs: their own daemon's server, a
+    /// `[provider.<name>] hosting = "self"` door, or a named `[model."…"]` entry.
+    /// `Harness::cloud_cache`'s question, asked on the config so a reserve can be sized without a
+    /// harness.
     pub fn own_server(&self) -> bool {
         match &self.provider {
             None => true,
@@ -2146,6 +2167,7 @@ impl Config {
             web_fetch: false,
             context_window: None,
             media_marker: None,
+            fleet_model: None,
             auto_compact: true,
             wall: crate::wall::WallControl::default(),
             nags_paused: None,
@@ -4437,6 +4459,74 @@ mod compaction_trigger_tests {
             ..Default::default()
         });
         assert!(!cfg.own_server(), "a door with no `hosting` is metered");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A session seated on a NAMED `[model."…"]` entry is a server the operator runs, and it must
+    /// not answer with the daemon's own in-process number.
+    ///
+    /// The two are the same `Config` in every other respect - `provider: None`, an endpoint, a
+    /// window - so the tree read them as one and gave a named entry `LOCAL_TAIL_PER_MILLE`, 150 of
+    /// its window. Measured on the Mac (mac1 #4485): the arangodb tree's children ran on a
+    /// `darwin-local` entry at 127.0.0.1:12345 before that daemon's 14:32 restart, and every fold
+    /// there carried ~39 k tokens of verbatim tail - re-prefilled cold, on the operator's hardware,
+    /// which is the cost R43x cut to 40 per mille for a `hosting = "self"` door.
+    ///
+    /// The 150 stays for the DAEMON'S OWN server, which is the one whose `n_ctx` cache is allocated
+    /// whole: `fleet_model` is what tells them apart, and nothing else can.
+    #[test]
+    fn a_named_entry_s_tail_is_the_self_hosted_share_and_the_daemon_s_own_is_not() {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-fleet-tail-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let file = dir.join("providers.toml");
+        // The Mac's shape (mac1 #4485): a llama-server on this machine, named in the file rather
+        // than reached as the daemon's `--url`.
+        std::fs::write(
+            &file,
+            "[model.\"darwin-local\"]\nurl = \"http://127.0.0.1:12345/v1/chat/completions\"\nmodel = \"darwin-local\"\n",
+        )
+        .expect("a providers file");
+        let mut cfg = Config::for_this_box("/tmp");
+        cfg.leticode = Default::default();
+        cfg.context_window = Some(262_144);
+        // The daemon's own server: no entry, so the larger tail.
+        assert!(cfg.fleet_model.is_none());
+        let own = cfg.tail_share_per_mille();
+        assert_eq!(
+            own,
+            letibot_turn::LOCAL_TAIL_PER_MILLE,
+            "the daemon's own server keeps the number it was tuned with"
+        );
+        // The same session seated on the named entry, which is what `/models darwin-local` does.
+        let m = letibot_provider::keys::local_models(Some(&file))
+            .into_iter()
+            .find(|m| m.name == "darwin-local")
+            .expect("the fixture's entry");
+        let want = crate::harness::parse_local_url(&m.url).expect("a local url");
+        crate::harness::seat_local_model(
+            &mut cfg,
+            &want,
+            &m,
+            &crate::harness::LocalSwitch::SameWeights,
+        );
+        assert_eq!(cfg.fleet_model.as_deref(), Some("darwin-local"));
+        assert!(cfg.provider.is_none(), "an entry is no `[provider.…]`");
+        assert!(
+            cfg.own_server(),
+            "and it is still hardware the operator runs"
+        );
+        assert_eq!(
+            cfg.tail_share_per_mille(),
+            letibot_turn::SELF_HOSTED_TAIL_PER_MILLE,
+            "THE DEFECT: a named entry answered with the in-process server's 150"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
