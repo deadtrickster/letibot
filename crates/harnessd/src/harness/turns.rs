@@ -3663,6 +3663,11 @@ impl Harness {
                 spoke.clone(),
                 self.stalled.clone(),
             );
+            // The prompt is about to go out and nothing has come back. Said BEFORE the send, so the
+            // head's row names what is happening instead of `Responding` (R514) - and the door it
+            // names is kept, because THIS attempt's failure must be filed against the host that took
+            // it, which a switch taken at the boundary before `outage_failed` no longer is.
+            let attempt_host = self.announce_first_byte(first_byte_misses + 1);
             let attempted = match &self.provider {
                 None => self.engine.run_turn_steered_with_tail(
                     &mut self.session,
@@ -3792,8 +3797,11 @@ impl Harness {
             }
             // This attempt failed, and the outage it belongs to remembers how many have: the record changes
             // here and is published nowhere, because the row is written once when the outage ends. After the
-            // key arm, since a refused key is that card's news and not the endpoint's weather.
-            self.outage_failed(&e);
+            // key arm, since a refused key is that card's news and not the endpoint's weather. The host is the
+            // one the attempt was SENT to: a `/models` taken at the boundary above moves `self.provider`, and a
+            // failure filed against the door the session moved TO is the wrong endpoint at the wrong instant
+            // (R514, mac1 #4531).
+            self.outage_failed(&e, &attempt_host);
             // R451: the door said NOTHING at all, and this is not the ladder's failure to run. The
             // ladder counts CALLS, and every endpoint wait below starts a fresh one, so one
             // 212k-token prompt went out 48 times over nearly an hour on a session whose cold
@@ -3896,7 +3904,7 @@ impl Harness {
                         // Nothing is retrying any more, so the line the reader was watching goes - and
                         // the park's own warning is the news that replaces it.
                         if let Some(o) = self.outage.take() {
-                            self.end_outage(&o, false);
+                            self.end_outage(&o, Ended::GaveUp);
                         }
                         // The ending is published under this id: a stale one leaves the round
                         // running in the hub's view, and the head's spinner with it.
@@ -3913,7 +3921,7 @@ impl Harness {
                     limit::AfterTheLadder::Stopped { said } => {
                         self.publish_trouble(&e, None);
                         if let Some(o) = self.outage.take() {
-                            self.end_outage(&o, false);
+                            self.end_outage(&o, Ended::GaveUp);
                         }
                         return Err(HarnessError::Endpoint { said, cause: e });
                     }
@@ -4048,7 +4056,7 @@ impl Harness {
                             // the move's own row is the whole of the news and a `retrying` line left behind would
                             // say the session was still trying.
                             if let Some(o) = outage.as_ref() {
-                                self.end_outage(o, false);
+                                self.end_outage(o, Ended::GaveUp);
                             }
                             let notice = match why.as_ref() {
                                 Some(why) => limit_fallback_notice(
@@ -4106,7 +4114,7 @@ impl Harness {
                                 // failure's is; what is left is the outage's live line, which an
                                 // early return would otherwise leave saying `retrying`.
                                 if let Some(o) = self.outage.take() {
-                                    self.end_outage(&o, false);
+                                    self.end_outage(&o, Ended::GaveUp);
                                 }
                                 self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
                                 return Err(HarnessError::Endpoint {
@@ -4377,11 +4385,60 @@ impl Harness {
         })
     }
 
-    /// Records a failed attempt on the outage. The host named is the one contacted, not the local endpoint.
+    /// R514: the prompt is OUT on this attempt and nothing has come back, published BEFORE the
+    /// send so a head can say what is happening instead of `Responding`. One event per SEND: a
+    /// retry publishes again with its own place in the ladder and the wider deadline it is given,
+    /// and nothing withdraws it - a head takes it down on the first thing that proves the door
+    /// answered.
+    ///
+    /// `cold` is the one claim about a cache this daemon is entitled to make: a prefix cache belongs
+    /// to a DOOR, and [`Harness::doors_sent`] is the doors this session has actually been sent to, so
+    /// a door absent from it has never seen these bytes. Nothing here reads a vendor's cache, and a
+    /// warm door says nothing rather than guessing (a switch says its cost; see
+    /// `Harness::cold_prefill_said`).
+    ///
+    /// Answers the host this attempt goes to, which the round keeps: a failure is filed against the
+    /// door that TOOK the request, and by the time one is filed a switch may have moved the session.
+    fn announce_first_byte(&mut self, attempt: u32) -> String {
+        let host = retry_host(self.provider.as_deref(), &self.cfg.endpoint);
+        let cold = !self.doors_sent.contains(&host);
+        let tokens = self
+            .measured_prompt()
+            .unwrap_or_else(|| self.cfg.shown_tokens(self.session.ledger.len() as u64));
+        // The round's own bound, which `take_the_round` counts in and the head only draws: a
+        // session that retries nothing says one, and a door with no first-byte knob (the local
+        // one, whose silence is its own prefill) has no deadline to show.
+        let budget = if self.cfg.http_retries == 0 {
+            1
+        } else {
+            FIRST_BYTE_ATTEMPTS
+        };
+        let deadline_ms = self
+            .provider
+            .as_ref()
+            .and_then(|p| p.first_byte_deadline())
+            .map(|d| d.as_millis() as u64);
+        self.doors_sent.insert(host.clone());
+        self.hub.publish(SessionEvent::FirstByte {
+            model: self.model_name(),
+            host: host.clone(),
+            tokens,
+            cold,
+            attempt,
+            of: budget,
+            deadline_ms,
+        });
+        host
+    }
+
+    /// Records a failed attempt on the outage. The host named is the one contacted, not the local endpoint:
+    /// `host` is what the ATTEMPT was sent to, read before the request left, because a switch taken at the
+    /// boundary between the send and this call moves `self.provider` and the failure still belongs to the
+    /// door that took it (R514).
     /// From the second failure it moves the session's ONE live line - never a row: the line is withdrawn when
     /// the ladder ends, and a failure the ladder never retried is not an outage at all.
-    fn outage_failed(&mut self, e: &letibot_turn::HttpError) {
-        let host = retry_host(self.provider.as_deref(), &self.cfg.endpoint);
+    fn outage_failed(&mut self, e: &letibot_turn::HttpError, host: &str) {
+        let host = host.to_string();
         let now = letibot_sessionlog::event::now_ms();
         let reason = letibot_http::retry::Policy::brief(e);
         // One line per failed attempt for the popup, with the clock when there is one: an attempt that
@@ -4413,7 +4470,11 @@ impl Harness {
             }),
         };
         if let Some(old) = displaced {
-            self.end_outage(&old, false);
+            // The session moved to another DOOR; this one did not give up. Written as its own
+            // outcome, because a `gave_up` here is a row against a host at a moment when the call
+            // that failed belonged to another (mac1 #4531: `api.kimi.ai gave_up` 58 s after a
+            // switch to GLM, whose request was the one that timed out).
+            self.end_outage(&old, Ended::Moved);
         }
         if let Some(o) = self.outage.as_ref()
             && o.attempts >= 2
@@ -4459,7 +4520,14 @@ impl Harness {
         let Some(outage) = self.outage.take() else {
             return;
         };
-        self.end_outage(&outage, answered);
+        self.end_outage(
+            &outage,
+            if answered {
+                Ended::Answered
+            } else {
+                Ended::GaveUp
+            },
+        );
         // The endpoint came back, and that is not news: a retry that worked asks nothing of the
         // reader. The count is in `metrics.db` and on the turn's own record, where a question about
         // the ladder belongs.
@@ -4477,14 +4545,14 @@ impl Harness {
 
     /// The outage is over and something else is the news: the count goes to `metrics.db` and the
     /// line leaves the screen. One function because `settle_outage` is not the only ending.
-    fn end_outage(&mut self, outage: &Outage, answered: bool) {
+    fn end_outage(&mut self, outage: &Outage, ended: Ended) {
         self.meter.retry(
             &self.cfg.session_id,
             &outage.host,
             outage.attempts,
             outage.began_ms,
             outage.last_ms,
-            answered,
+            ended.word(),
         );
         self.withdraw_series(outage);
     }
@@ -5883,6 +5951,33 @@ fn named_a_template_exception(e: &letibot_turn::HttpError) -> bool {
             letibot_http::retry::Policy::names_a_template_exception(body)
         }
         _ => false,
+    }
+}
+
+/// How an outage ended. Three answers and not a bool, because `model.retry`'s outcome is a claim
+/// about a HOST: a session that moved to another door while this one was failing never gave up on
+/// it, and recording that as `gave_up` blames the wrong endpoint at the wrong instant (R514 - a
+/// `gave_up` landed against `api.kimi.ai` 58 s after a switch to GLM, whose request was the one
+/// that timed out).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// The door answered: a retry that worked.
+    Answered,
+    /// The ladder was spent with nothing on it. This host did not answer.
+    GaveUp,
+    /// The session moved to another door while this one was still being retried - an operator's
+    /// `/models`, a `[fallback]`. The count stays: what it counts is this host's failed attempts.
+    Moved,
+}
+
+impl Ended {
+    /// The word `model.retry` carries, which is what a reader queries the metrics db by.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Ended::Answered => "answered",
+            Ended::GaveUp => "gave_up",
+            Ended::Moved => "moved",
+        }
     }
 }
 

@@ -1368,6 +1368,12 @@ pub struct App {
     /// When the daemon published `activity`, Unix millis, or `None` when it came in a snapshot:
     /// the waiting line says how long it has held.
     pub(crate) activity_since_ms: Option<u64>,
+    /// The round's prompt is out on a door and nothing has come back yet, as the daemon last said it
+    /// (`SessionEvent::FirstByte`, R514). Held on the App and not on the turn pane because the event
+    /// is published BEFORE the round's `TurnStarted` - the daemon says what it is about to wait for,
+    /// then the round begins - so the pane that exists at the time is the previous one. Taken down by
+    /// the first thing that proves the door answered (a delta, a prefill frame) and by every ending.
+    pub(crate) first_byte: Option<crate::app::events::FirstByteWait>,
     /// A drawn status line and where the waiting words sit in it, from the last frame that computed
     /// them: an unchanged frame records the `Target::WaitingMonitor` door from this without
     /// recomputing `waiting_words` or rescanning the row, which is what keeps the per-frame path
@@ -1917,6 +1923,7 @@ impl App {
             held: None,
             activity: letibot_sessionlog::activity::Activity::Quiet,
             activity_since_ms: None,
+            first_byte: None,
             waiting_hit: (String::new(), None),
             auto_compact_off: None,
             nags_paused: None,
@@ -2147,7 +2154,7 @@ mod composer;
 mod context;
 pub(crate) mod diff_popup;
 mod editor;
-mod events;
+pub(crate) mod events;
 mod feedback;
 pub(crate) mod filter;
 pub(crate) mod find;

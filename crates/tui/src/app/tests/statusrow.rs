@@ -1285,3 +1285,86 @@ fn a_fold_leaves_the_prefill_bar_when_the_writing_starts() {
         later[at]
     );
 }
+
+/// R514: a round whose prompt is OUT and whose door has said nothing says what it is waiting for.
+/// Before it the row said `Responding` from the instant the prompt was sent, so a cold 700k prefill
+/// was minutes of a word that describes the step AFTER this one - the operator's `Responding ·
+/// 4m37s` with nothing happening (mac1 #4531).
+#[test]
+fn a_wait_for_the_first_byte_says_what_it_is_waiting_for() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.clock(1_000);
+    // The report as one event: 676,847 tokens to a door this session has never been sent to, the
+    // second of three sends, this one given two minutes.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "glm-coding/glm-5.4".into(),
+            host: "api.z.ai".into(),
+            tokens: 676_847,
+            cold: true,
+            attempt: 2,
+            of: 3,
+            deadline_ms: Some(120_000),
+        },
+    )));
+    a.clock(46_000);
+    let row = a.turn_status(W);
+    assert!(
+        !row.contains("Responding"),
+        "the phase word describes a step that has not begun: {row}"
+    );
+    for fact in [
+        "waiting for glm-coding/glm-5.4",
+        "676k sent cold",
+        "attempt 2 of 3",
+        "45s of 2m00s",
+    ] {
+        assert!(row.contains(fact), "{fact:?} is not on the row: {row}");
+    }
+    // The first byte takes it down: from then on the row is the turn's own words again, and the
+    // wait's clock is not left counting something that has arrived.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 2,
+        46_000,
+        testing::delta("t1", "here"),
+    )));
+    let row = a.turn_status(W);
+    assert!(row.contains("Responding"), "{row}");
+    assert!(!row.contains("waiting"), "{row}");
+}
+
+/// A door this session HAS been sent to is not called cold, and a narrow row keeps the clock: the
+/// one fact on it that moves on its own is the last thing it gives up (R514).
+#[test]
+fn a_second_send_is_not_called_cold_and_a_narrow_row_keeps_the_clock() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "glm-coding/glm-5.4".into(),
+            host: "api.z.ai".into(),
+            tokens: 676_847,
+            // Sent once already: the door may hold the prefix or may have dropped it, and neither
+            // is this build's to claim, so the word "cold" is not said.
+            cold: false,
+            attempt: 3,
+            of: 3,
+            deadline_ms: Some(240_000),
+        },
+    )));
+    a.clock(62_000);
+    let wide = a.turn_status(W);
+    assert!(wide.contains("676k sent"), "{wide}");
+    assert!(!wide.contains("cold"), "{wide}");
+    assert!(wide.contains("1m01s of 4m00s"), "{wide}");
+    // At 34 columns the model, the ladder and the size all go, and the clock stays.
+    let narrow = a.turn_status(34);
+    assert!(narrow.contains("1m01s of 4m00s"), "{narrow}");
+    assert!(!narrow.contains("glm-coding"), "{narrow}");
+}

@@ -191,6 +191,9 @@ impl App {
                     t.prefill.observe(progress, ts, round);
                     t.progress = Some(progress);
                 }
+                // A prefill frame IS the door speaking: the wait for a first byte is over, and the
+                // row is the prefill's from here (R514).
+                self.first_byte = None;
                 // Shown on the status line, not in the transcript - which is what a
                 // progress frame is for. It counts as rendered because it does
                 // change the screen.
@@ -207,6 +210,32 @@ impl App {
                 // `Rendered` - the spinner beside the clock moves on it, which is the row's whole
                 // business now - and as liveness for the stuck line, the same way a delta does.
                 let _ = tokens;
+                // A generation counter only moves once the door is producing, so the wait is over.
+                self.first_byte = None;
+                Disposition::Rendered
+            }
+            SessionEvent::FirstByte {
+                model,
+                host: _,
+                tokens,
+                cold,
+                attempt,
+                of,
+                deadline_ms,
+            } => {
+                // The prompt is out and nothing has come back. One of these per SEND: a retry
+                // sends another with its own place in the ladder, so the row is replaced and never
+                // added to. `ts` is the head's clock for this attempt, and the reason the row can
+                // say `45s of 2m` while not one byte of the answer exists yet.
+                self.first_byte = Some(FirstByteWait {
+                    model,
+                    tokens,
+                    cold,
+                    attempt,
+                    of,
+                    deadline_ms,
+                    since_ms: ts,
+                });
                 Disposition::Rendered
             }
             SessionEvent::Delta {
@@ -229,6 +258,8 @@ impl App {
                     }
                     return Disposition::Filtered;
                 }
+                // A byte of the answer (or of the thinking) is the door speaking: the wait is over.
+                self.first_byte = None;
                 match target {
                     DeltaTarget::Text => {
                         // Model prose is content this head did not author: a control byte it emits
@@ -286,6 +317,8 @@ impl App {
                 // conversation carries, and that is asked between turns, when the pane may have been
                 // superseded by the transcript. The turn measured its own cache, so the number is real.
                 self.usage = Some(usage);
+                // The round is over, so no wait for its first byte is left to draw.
+                self.first_byte = None;
                 // Summed as the turns land. A turn with no cost - a local server, or a metered model
                 // nothing prices - adds nothing and does not light the meter: free and unpriced are
                 // both "no number", and `$0.0000` on every local header would be noise.
@@ -347,6 +380,8 @@ impl App {
                 self.turn_ended_ts = self.turn_ended_ts.max(ts);
                 self.asks_answered();
                 self.invalidate_turn_rows();
+                // The prompt is over: nothing is waiting for a first byte.
+                self.first_byte = None;
                 Disposition::Rendered
             }
             // The terminal event for a failed turn. Without it `TurnState` stayed `Running` and the
@@ -362,6 +397,9 @@ impl App {
                 {
                     t.progress = None;
                     t.ends_turn = Some(true);
+                    // A failed round is over; its wait goes with it, or the row would keep counting
+                    // down a deadline nothing is inside any more.
+                    self.first_byte = None;
                     t.state = Some(TurnState::Failed {
                         error,
                         partial_kept,
@@ -389,6 +427,7 @@ impl App {
                     t.state = Some(TurnState::ended_by(&reason, partial_kept, park.as_ref()));
                 }
                 self.turn_ended_ts = self.turn_ended_ts.max(ts);
+                self.first_byte = None;
                 // A terminal state hands the turn's calls back to the transcript, which does not draw
                 // them while the pane is up. The history is cached, so it is invalidated from the first
                 // row the pane owned - the only part that can render differently now.

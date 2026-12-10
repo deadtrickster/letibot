@@ -48,8 +48,9 @@ fn chars_words(n: usize) -> String {
     }
 }
 
-/// `958k`, `1.2M`, `512` - a token count as a person reads it.
-fn tokens(n: u64) -> String {
+/// `958k`, `1.2M`, `512` - a token count as a person reads it. `pub(crate)` for the status row's
+/// first-byte wait, which names the prompt it is waiting on (R514), so the two cannot disagree.
+pub(crate) fn tokens(n: u64) -> String {
     match n {
         n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1_000_000.0),
         n if n >= 1000 => format!("{}k", n / 1000),

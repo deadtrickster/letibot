@@ -12,7 +12,14 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 88;
+pub const PROTOCOL_VERSION: u32 = 89;
+
+/// The first version whose heads read [`crate::event::SessionEvent::FirstByte`]: the prompt is out
+/// on a door and nothing has come back, with the facts a reader needs to tell a cold prefill from
+/// a hang. A whole variant, so a head older than it cannot parse the frame; it skips the frame and
+/// draws the turn's own words (`Responding`), exactly as it did before, which is why there is
+/// nothing to translate.
+pub const FIRST_BYTE_SINCE: u32 = 89;
 
 /// The first version whose daemons read [`ClientFrame::ModeConfirm`]'s `seat`: who is asking. A
 /// daemon below it parses the frame and drops the field in silence, which costs the asker nothing

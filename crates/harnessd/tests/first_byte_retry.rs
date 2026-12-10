@@ -139,6 +139,20 @@ struct Rec {
     ended: usize,
     /// Every warning the daemon raised, as `code: detail`.
     said: Vec<String>,
+    /// Every `FirstByte`, in order: the row a head draws while the door says nothing (R514).
+    waits: Vec<Wait>,
+}
+
+/// One `FirstByte` as the row reads it: which send of the ladder, the silence it is given, and
+/// whether the door had ever been sent this session's prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wait {
+    model: String,
+    host: String,
+    cold: bool,
+    attempt: u32,
+    of: u32,
+    deadline_ms: Option<u64>,
 }
 
 fn fold(rec: &mut Rec, inb: Inbound) {
@@ -148,6 +162,22 @@ fn fold(rec: &mut Rec, inb: Inbound) {
                 rec.failed.push(error.clone());
                 rec.ended += 1;
             }
+            SessionEvent::FirstByte {
+                model,
+                host,
+                cold,
+                attempt,
+                of,
+                deadline_ms,
+                ..
+            } => rec.waits.push(Wait {
+                model: model.clone(),
+                host: host.clone(),
+                cold: *cold,
+                attempt: *attempt,
+                of: *of,
+                deadline_ms: *deadline_ms,
+            }),
             SessionEvent::TurnFinished { .. } => rec.ended += 1,
             SessionEvent::Warning { code, detail, .. } => {
                 rec.said.push(format!("{code}: {detail}"))
@@ -356,6 +386,35 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
         !rec.said.iter().any(|s| s.starts_with("endpoint_wait")),
         "an endpoint wait builds a fresh ladder, which is how one prompt reached 48 sends: {:?}",
         rec.said
+    );
+
+    // R514: EVERY send is announced before it goes out, so a head says what it is waiting for instead
+    // of `Responding`. One per attempt, with the silence that attempt is given and the one fact this
+    // daemon holds about a cache: the first send is cold, and the two after it are not, because the
+    // door has been sent this session's prompt by then.
+    let ladder: Vec<(u32, u32, Option<u64>, bool)> = rec
+        .waits
+        .iter()
+        .map(|w| (w.attempt, w.of, w.deadline_ms, w.cold))
+        .collect();
+    assert_eq!(
+        ladder,
+        vec![
+            (1, 3, Some(1_000), true),
+            (2, 3, Some(2_000), false),
+            (3, 3, Some(4_000), false),
+        ],
+        "three sends of one round: the first given the configured 1s and cold, then the widened 2s \
+         and 4s, with the door's having been sent this prompt said exactly once: {:?}",
+        rec.waits
+    );
+    assert!(
+        rec.waits
+            .iter()
+            .all(|w| w.model == "deepseek/deepseek-chat"
+                && w.host == format!("127.0.0.1:{}", fake.port)),
+        "each one names the model and the DOOR the attempt goes to: {:?}",
+        rec.waits
     );
 
     // The turn's ending: why it stopped, and the setting to change.

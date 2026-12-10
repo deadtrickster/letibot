@@ -7,9 +7,9 @@ use letibot_transcript::{Speaker, TranscriptItem};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    COMPACTION_PREFILL_SINCE, FOLD_PROMPT_SIZE_SINCE, MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE,
-    OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, SEARCH_SINCE,
-    SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    COMPACTION_PREFILL_SINCE, FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, MODE_CONFIRM_SEAT_SINCE,
+    MODE_WITHDRAW_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE,
+    QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -28,6 +28,16 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: FIRST_BYTE_SINCE,
+        what: "`SessionEvent::FirstByte`: the prompt is out on a door and nothing has come back, with \
+               the model, the prompt's size, whether that door has been sent this session's prompt \
+               before, which send of the ladder it is, and the silence it is given. A whole variant, \
+               so a head older than it cannot parse the frame: it skips the frame and draws the \
+               turn's own words, which is what it drew before the event existed, so there is \
+               nothing here to translate",
+        translated: true,
+    },
     Since {
         version: MODE_CONFIRM_SEAT_SINCE,
         what: "`ClientFrame::ModeConfirm`'s `seat`: who is asking, so a daemon at or past it may put an \

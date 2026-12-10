@@ -115,6 +115,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | crate::SessionEvent::TurnFailed { .. }
             | crate::SessionEvent::ProviderTrouble { .. }
             | crate::SessionEvent::ModelRetry { .. }
+            | crate::SessionEvent::FirstByte { .. }
             | crate::SessionEvent::TurnFinished { .. }
             | crate::SessionEvent::TurnEnded { .. }
             | crate::SessionEvent::TurnInterrupted { .. }
@@ -166,8 +167,16 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 88,
-        "the match above was last reconciled with the frame list at 88. 88 gave \
+        PROTOCOL_VERSION, 89,
+        "the match above was last reconciled with the frame list at 89. 89 added \
+             `SessionEvent::FirstByte`: the prompt is OUT on a door and nothing has come back yet, \
+             carrying the model, the endpoint, the prompt's size, whether that door has been sent \
+             this session's prompt before, which send of the first-byte ladder it is and the silence \
+             it is given. Until it, a head drew `Responding` from the instant a prompt was sent: on \
+             a 700k-token prompt to a door that had never seen it that was minutes of \
+             `Responding · 4m37s`, with nothing on the screen to tell a cold prefill from a hang \
+             (mac1 #4531). A whole variant, so a head older than it skips the frame and draws the \
+             turn's own words, which is what it drew before - nothing to translate. 88 gave \
              `ClientFrame::ModeConfirm` a `seat`: WHO is asking, in the seat's own spelling \
              (`<host>/cc-<conversation>`). The daemon weighs it for one thing only (R418): the seat \
              that STARTED this session may put back an `allow-all` the operator confirmed on it \

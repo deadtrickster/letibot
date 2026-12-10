@@ -1,7 +1,9 @@
 //! The turn's status row: what the model is doing - green while it goes, yellow when slow.
 
+use crate::app::events::FirstByteWait;
 use crate::app::*;
 use crate::ui::render::{row, trim_to, visible_width};
+use crate::ui::transcript::notice_card::tokens;
 use letibot_sessionlog::activity::Waiting;
 use rano::agent::turn_status::{Prefill, SLOW_AFTER_MS, TurnStatus};
 use rano::render::{Line, Role, Span};
@@ -84,7 +86,13 @@ impl App {
             )]),
             None => match waiting_on {
                 Some(c) => self.call_wait_line(c, &status, w),
-                None => status.line(w),
+                // A round whose prompt is out and whose door has said nothing yet says WHAT it is
+                // waiting for, not `Responding`: over a cold 700k prefill that word was 4m37s of a
+                // screen that told a person nothing (mac1 #4531, R514).
+                None => match self.first_byte.as_ref() {
+                    Some(wait) => first_byte_line(wait, self.now_ms, w, status.slow),
+                    None => status.line(w),
+                },
             },
         };
         // What this turn is holding, and a switch waiting for it to end - the two facts about
@@ -626,5 +634,71 @@ impl App {
             && self.turn_generating()
             && self.last_event_at != 0
             && self.now_ms.saturating_sub(self.last_event_at) > SLOW_AFTER_MS
+    }
+}
+
+/// The wait before a door's first byte, in the row's own words (R514):
+/// `waiting for glm-coding/glm-5.4 · 700k sent cold · attempt 2 of 3 · 45s of 2m00s`.
+///
+/// The facts are the daemon's ([`FirstByteWait`]); the clock is the head's, counted from the envelope
+/// that announced this SEND - which is what makes the row move while not one byte of the answer
+/// exists. A narrow row drops facts and keeps the clock, the only thing on it that changes on its own.
+fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> Line {
+    let tone = if slow { Role::Pending } else { Role::Success };
+    let elapsed = now_ms.saturating_sub(wait.since_ms);
+    // `45s of 2m00s`, or the bare clock for a door with no first-byte bound of its own (the local
+    // one, whose silence is its own prefill and not a hang).
+    let clock = match wait.deadline_ms {
+        Some(limit) => format!("{a} of {b}", a = span(elapsed), b = span(limit)),
+        None => span(elapsed),
+    };
+    let attempt = (wait.attempt > 0).then(|| format!("attempt {} of {}", wait.attempt, wait.of));
+    let size = (wait.tokens > 0).then(|| {
+        format!(
+            "{} sent{}",
+            tokens(wait.tokens),
+            if wait.cold { " cold" } else { "" }
+        )
+    });
+    let mood = |model: &str, parts: Vec<Option<String>>| {
+        let mut s = format!("waiting for {model}");
+        for p in parts.into_iter().flatten() {
+            s.push_str(" · ");
+            s.push_str(&p);
+        }
+        s
+    };
+    // Longest first, and each is the one above with a fact DROPPED - never with one invented.
+    let candidates = [
+        mood(
+            &wait.model,
+            vec![size, attempt.clone(), Some(clock.clone())],
+        ),
+        mood(&wait.model, vec![attempt, Some(clock.clone())]),
+        mood(&wait.model, vec![Some(clock.clone())]),
+        format!("waiting · {clock}"),
+        "waiting".to_string(),
+    ];
+    // The spinner and its space are drawn in front of every candidate.
+    let room = w.saturating_sub(2);
+    let text = candidates
+        .into_iter()
+        .find(|c| visible_width(c) <= room)
+        .unwrap_or_else(|| "waiting".to_string());
+    Line::new(vec![
+        Span::role(rano::agent::text::spinner(now_ms).to_string(), tone),
+        Span::raw(" "),
+        Span::role(text, tone),
+    ])
+}
+
+/// `45s`, `2m00s` - a wait spelled the way the row's own clock spells it: no decimals, and a minute
+/// only when there is one (the shape `harnessd::restart::span` gives a span in the log).
+fn span(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 60 {
+        format!("{}m{:02}s", s / 60, s % 60)
+    } else {
+        format!("{s}s")
     }
 }

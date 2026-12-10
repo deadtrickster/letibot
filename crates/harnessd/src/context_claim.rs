@@ -546,8 +546,9 @@ pub fn repeated(claim: &Claim, fill: &Fill) -> String {
 }
 
 /// `1131717` → `1,131,717`: the shape the 10-07 report used, and the one a reader can
-/// compare against the head.
-fn grouped(n: u64) -> String {
+/// compare against the head. `pub(crate)` for the one other line that prints a count (R514's
+/// cold-prefill cost), so two spellings of a number cannot drift.
+pub(crate) fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {

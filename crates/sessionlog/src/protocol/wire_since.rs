@@ -116,6 +116,7 @@ const EVENT: &[(&str, u32)] = &[
     ("denial_raised", 0),
     ("explain", 0),
     ("filling", 0),
+    ("first_byte", FIRST_BYTE_SINCE),
     ("head_attached", 0),
     ("head_detached", 0),
     ("held_results", 0),

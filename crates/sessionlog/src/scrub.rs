@@ -63,6 +63,9 @@ pub fn is_interactive(event: &SessionEvent) -> bool {
         // one row whose value moves, and a replay would draw every value it had. The hub says the
         // current one to every head that attaches or resyncs (`Inner::retry_now`).
         SessionEvent::ModelRetry { .. } => true,
+        // Ephemeral, and for the same reason: a wait for a first byte is true NOW, and replayed to
+        // a head four minutes later it would draw a screen waiting on a door that has answered.
+        SessionEvent::FirstByte { .. } => true,
         // Ephemeral, and it is the same reason one turn on: a pane's view is the answer to a
         // look, and a look from four minutes ago describes four minutes ago. A head asks again
         // when the operator opens the pane.
@@ -244,6 +247,9 @@ impl StoredProjection {
             // A retry series is true NOW and said again after every snapshot: a replayed one would
             // draw the row at a count it has already passed, in a series that may be over.
             SessionEvent::ModelRetry { .. } => None,
+            // A wait for a first byte is true NOW and belongs to a send that has since either
+            // answered or failed: nothing about it survives a replay.
+            SessionEvent::FirstByte { .. } => None,
             // An unsettled request survives the scrub. It is still owed an answer
             // and the reattaching head is who owes it.
             _ => {
@@ -407,6 +413,10 @@ mod tests {
                     // A retry series, for `ActivityChanged`'s reason and one more: its value is a
                     // count and a clock, so a replay draws a row the series has already passed.
                     | SessionEvent::ModelRetry { .. }
+                    // A wait for a first byte is true NOW: the send it describes has since
+                    // either answered or failed, so a replay would draw a screen waiting on
+                    // nothing.
+                    | SessionEvent::FirstByte { .. }
                     // Ephemeral for the same reason `JobOutput` is: a window is what the job had
                     // written, and a held count is what was held at that moment. Neither is
                     // durable and neither is drawn from a replay.

@@ -497,6 +497,13 @@ pub struct Harness {
     /// The outage the retry ladder is in, if any - one per endpoint, told ONCE when it ends.
     /// See [`Outage`] for why the row is written at the end and not per attempt.
     outage: Option<Outage>,
+    /// The doors this session has SENT a prompt to, as `MessagesBackend::authority()` spells one.
+    /// The whole of what this daemon knows about a door's cache, and the only thing a line about
+    /// "uncached" may rest on: a prefix cache belongs to a door, so a door that has never been sent
+    /// this session's prompt holds none of it. Filled where a round goes out, read by the switch
+    /// that would spend the prefill. Not persisted - after a restart this build says nothing about
+    /// a door rather than guessing (R514).
+    doors_sent: std::collections::BTreeSet<String>,
     /// The cloud provider the turns go to, when the session has one. `None` is
     /// the local server through the engine's own `/completion` path - unless
     /// [`Harness::key_wanted`] is set, which is a provider with no key yet.

@@ -213,7 +213,8 @@ impl TurnMeter {
 
     /// One model endpoint's outage, once its ladder is over - `Harness::settle_outage`. The record a
     /// recovered retry would have been, as a number: the line that counted it is withdrawn, so this
-    /// row and `turn.end`'s `retries` are where the ladder is answerable at all.
+    /// row and `turn.end`'s `retries` are where the ladder is answerable at all. `outcome` is the
+    /// word for HOW it ended - a host the session left is not a host that gave up (R514).
     pub fn retry(
         &mut self,
         session: &str,
@@ -221,7 +222,7 @@ impl TurnMeter {
         attempts: u32,
         began_ms: u64,
         last_ms: u64,
-        answered: bool,
+        outcome: &str,
     ) {
         self.retries += attempts;
         if !letibot_metrics::enabled() {
@@ -230,7 +231,7 @@ impl TurnMeter {
         Event::new(kind::RETRY)
             .session(session)
             .name(host)
-            .outcome(if answered { "answered" } else { "gave_up" })
+            .outcome(outcome)
             .dur(last_ms.saturating_sub(began_ms))
             .n1(attempts as u64)
             .attr("turn", self.turn_id())

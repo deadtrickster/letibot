@@ -920,6 +920,9 @@ impl SessionView {
             // snapshot is what is true at a seq - a stored count would reach a late head as a
             // count it has already passed.
             SessionEvent::ModelRetry { .. } => {}
+            // Live-only, for `ModelRetry`'s reason and one more: the head it is drawn for is the
+            // one watching the round, and the round's own ending is what takes it down.
+            SessionEvent::FirstByte { .. } => {}
             // Nothing to fold, and the snapshot must not carry one: a pane's view is what its last
             // look answered, and a stored one would be a stale drawing.
             SessionEvent::PluginPane { .. } => {}

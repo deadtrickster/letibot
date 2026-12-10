@@ -152,6 +152,7 @@ mod spawn_model_words;
 mod status_model;
 mod steer_door;
 mod store_writes;
+mod switch_cost;
 mod unbounded;
 mod usage_notice;
 mod waiting;

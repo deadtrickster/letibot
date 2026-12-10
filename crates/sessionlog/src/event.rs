@@ -20,6 +20,7 @@
 //! HeadAttached / HeadDetached{head_id, kind, identity}
 //! Warning{code, detail}
 //! ModelRetry{host, attempts, said, log, ended, gone}   - one row's whole value; see the variant
+//! FirstByte{model, host, tokens, cold, attempt, of, deadline_ms}   - one per SEND
 //! Explain{turn_id, plan}
 //! ```
 //!
@@ -1777,6 +1778,37 @@ pub enum SessionEvent {
         #[serde(default)]
         gone: bool,
     },
+    /// The prompt is OUT on a door and nothing has come back yet, as the facts a reader watching a
+    /// silent screen needs. One per SEND: a round that retries publishes a second with `attempt`
+    /// moved and the deadline it is given next, so a head rewrites its line rather than adding one.
+    /// It is over the moment anything proves the door answered - a delta, a prefill frame, or the
+    /// round's end - and the head takes it down on that, so this event has no ending of its own and
+    /// needs no turn id: the daemon publishes one only from inside a round it is sending, and the
+    /// head draws it on the turn it is watching.
+    ///
+    /// Before it the row said `Responding` from the instant a prompt was sent, which over a
+    /// 700k-token prompt to a door that had never seen it was minutes of `Responding · 4m37s` with
+    /// nothing to tell a prefill from a hang (mac1 #4531).
+    FirstByte {
+        /// The model this attempt goes to, in `/models`' spelling.
+        model: String,
+        /// The endpoint, as the daemon spells a host.
+        host: String,
+        /// The prompt's size in the tokens the door that last measured it reported, or the ledger's
+        /// count where nothing has measured it. `0` is a prompt this build has not counted.
+        tokens: u64,
+        /// This door has never been sent this session's prompt, so every token of it is cold there
+        /// and the round spends a whole prefill before its first byte. Read off what this daemon has
+        /// sent this session, never guessed from a vendor's cache.
+        cold: bool,
+        /// This send's place in the round's first-byte ladder: `2` and `3` is the second of three.
+        attempt: u32,
+        /// How many sends the ladder allows. `1` is a session that retries nothing.
+        of: u32,
+        /// The silence this attempt is given, or `None` for a door with no first-byte bound of its
+        /// own - the local one, whose silence is its own prefill and not a hang.
+        deadline_ms: Option<u64>,
+    },
 }
 
 /// The default for a `TurnFinished` that does not say: absent means an ending, because a daemon
@@ -1881,6 +1913,7 @@ impl SessionEvent {
             SessionEvent::PluginPaneGone { .. } => "PluginPaneGone",
             SessionEvent::ActivityChanged { .. } => "ActivityChanged",
             SessionEvent::ModelRetry { .. } => "ModelRetry",
+            SessionEvent::FirstByte { .. } => "FirstByte",
         }
     }
 }

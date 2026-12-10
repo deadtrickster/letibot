@@ -24,6 +24,22 @@ mod transcript;
 mod turn;
 mod warnings;
 
+/// The daemon's last word on a round that has sent its prompt and had nothing back
+/// (`SessionEvent::FirstByte`, R514). Every field but `since_ms` is the daemon's reading at the send:
+/// the model, the prompt's size, whether the door has ever been sent this session's prompt, which
+/// send of the ladder this is, and the silence it is given. `since_ms` is the head's own clock, which
+/// is what makes the row's `45s of 2m` move while nothing else does.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FirstByteWait {
+    pub(crate) model: String,
+    pub(crate) tokens: u64,
+    pub(crate) cold: bool,
+    pub(crate) attempt: u32,
+    pub(crate) of: u32,
+    pub(crate) deadline_ms: Option<u64>,
+    pub(crate) since_ms: u64,
+}
+
 /// What ctrl-o asked of the operator's own `!` run, read off it before anything is said: the
 /// borrow of the run ends at the match, and the sentence is built from this.
 enum Move {
@@ -135,6 +151,10 @@ impl App {
         // `ActivityChanged`, and the round-level turn would draw it as idle while a call runs.
         self.activity = s.activity.clone();
         self.activity_since_ms = None;
+        // A wait for a first byte is not in a snapshot either: what a snapshot can say is that a
+        // turn runs, and the daemon publishes the wait per SEND. The one this head was drawing
+        // described a send that may have answered since, so it goes the way `held` does.
+        self.first_byte = None;
         // A snapshot renumbers nothing, so the ids a collapse was made on come back, and the pairings are
         // pruned below where the new rows are known. Clearing them here was the event that un-collapsed every
         // notice. The same session or a different one is read once at the top, since three things ask.
@@ -569,6 +589,7 @@ impl App {
             | SessionEvent::CompactionProgress { .. }
             | SessionEvent::HeldResults { .. }
             | SessionEvent::ActivityChanged { .. }
+            | SessionEvent::FirstByte { .. }
             | SessionEvent::TurnStarted { .. }
             | SessionEvent::PromptProgress { .. }
             | SessionEvent::TokensGenerated { .. }

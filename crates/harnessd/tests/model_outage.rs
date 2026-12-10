@@ -328,6 +328,10 @@ fn one_outage_is_one_row_with_a_counter() {
         std::env::remove_var("DEEPSEEK_API_KEY");
     }
 
+    // The second DOOR, on an authority of its own: a switch from one to the other is a switch between
+    // endpoints, which is what scenario E measures. Nothing else here needs it to be a different
+    // machine. Taken FIRST, so the name below can shadow the constructor.
+    let spare = endpoint();
     let endpoint = endpoint();
     std::fs::write(
         scratch.join("letibot/providers.toml"),
@@ -338,8 +342,9 @@ fn one_outage_is_one_row_with_a_counter() {
              # The name scenario C's `[fallback]` moves the session to: a fallback names another of\n\
              # the box's models, and a name with no key is refused before it is ever tried.\n\
              [glm]\nkey = \"sk-test\"\n\
-             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n",
-            port = endpoint.port
+             url = \"http://127.0.0.1:{spare}/v1/chat/completions\"\n",
+            port = endpoint.port,
+            spare = spare.port
         ),
     )
     .expect("the config file");
@@ -514,6 +519,89 @@ fn one_outage_is_one_row_with_a_counter() {
         "two spent ladders of two attempts, then the answer"
     );
     assert_eq!(rec.failed, 0, "the turn was not lost");
+
+    // ── E. A mid-turn switch is a MOVE, and the row that says `gave_up` names the door that gave up
+    // ── (R514, mac1 #4531). The session fails on `deepseek`, the operator moves it to `glm` while
+    // the ladder is still trying, and every attempt after that lands on the second door: the first
+    // door's outage ENDS at the switch - it was left, not given up on - and the row that says
+    // `gave_up` is the one for the door whose request actually failed last.
+    endpoint.refuse(100);
+    spare.refuse(100);
+    let mut cfg = config(&scratch, "switched", 1);
+    cfg.endpoint_waits = Vec::new();
+    let from = endpoint.port;
+    let to = spare.port;
+    // The switch is the operator's act, made while the ladder was still trying: queued the moment the
+    // first attempt has gone out, and taken at the boundary that follows it (`next-round`).
+    let waited = endpoint.clone();
+    let before = endpoint.seen();
+    let rec = drive(&parts, cfg, move |client, rx, _hub, rec| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while waited.seen() <= before && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            waited.seen() > before,
+            "the first attempt never went out, so this scenario would measure a switch made before \
+             any call"
+        );
+        client
+            .slash(0, "models glm/glm-4.6 next-round")
+            .expect("the switch is accepted while the turn runs");
+        watch(rx, rec, |rec| rec.failed > 0);
+    });
+    assert_eq!(rec.failed, 1, "the turn ended on the door it was moved to");
+    assert!(
+        letibot_metrics::flush(Duration::from_secs(5)),
+        "the metrics writer did not take what the daemon emitted"
+    );
+    let rows = outages(&scratch, "model-outage-switched");
+    let named: Vec<(String, String)> = rows
+        .iter()
+        .map(|(host, outcome, _)| (host.clone(), outcome.clone()))
+        .collect();
+    assert_eq!(
+        named,
+        vec![
+            (format!("127.0.0.1:{from}"), "moved".to_string()),
+            (format!("127.0.0.1:{to}"), "gave_up".to_string()),
+        ],
+        "the door the session LEFT is a move and the door that actually failed is the give-up, in \
+         that order: {:?}",
+        rows
+    );
+    assert_eq!(
+        rows[0].2, 1,
+        "the moved row keeps the count of the attempts that host failed: {:?}",
+        rows
+    );
+}
+
+/// Every `model.retry` row this session wrote, in order: the host it names, the outcome and the
+/// attempts behind it. A row is a claim about a HOST, which is why the outcome and the name have to
+/// be read together.
+fn outages(scratch: &std::path::Path, session: &str) -> Vec<(String, String, u64)> {
+    use letibot_metrics::store::rusqlite::params;
+    let db = scratch.join("metrics.db");
+    let conn =
+        letibot_metrics::store::open(&db).expect("the metrics file this test's daemon wrote");
+    let mut stmt = conn
+        .prepare(
+            "SELECT name, outcome, n1 FROM event WHERE kind = 'model.retry' AND session_id = ?1 \
+             ORDER BY id",
+        )
+        .expect("the event table");
+    stmt.query_map(params![session], |r| {
+        Ok((
+            r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+            r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            r.get::<_, Option<i64>>(2)?.unwrap_or(0) as u64,
+        ))
+    })
+    .expect("the query")
+    .filter_map(Result::ok)
+    .collect()
 }
 
 /// The failed attempts `metrics.db` recorded for one session's outages, in the order they ended. The

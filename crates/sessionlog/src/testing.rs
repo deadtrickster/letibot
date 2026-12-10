@@ -412,6 +412,17 @@ pub fn one_of_each() -> Vec<SessionEvent> {
             ended: Some("answered after 3 attempts, 52s".into()),
             gone: false,
         },
+        // A prompt out on a door with nothing back yet (`PROTOCOL_VERSION` 89): the door, the
+        // prompt's size, whether the door has been sent it before, and the silence it is given.
+        SessionEvent::FirstByte {
+            model: "glm-coding/glm-5.4".into(),
+            host: "api.z.ai".into(),
+            tokens: 676_847,
+            cold: true,
+            attempt: 2,
+            of: 3,
+            deadline_ms: Some(120_000),
+        },
     ]
 }
 

@@ -618,6 +618,14 @@ impl Harness {
         now
     }
 
+    /// The prompt's size as the door that last measured it reported it, for a line that only prints
+    /// it: a switch's cost (R514) and nothing else. `None` when nothing has measured THIS transcript,
+    /// which is a session with no round report since it was cut: it has no number, and the ledger is
+    /// another unit, so a caller that wants a figure falls back to it knowingly.
+    pub(crate) fn measured_prompt(&self) -> Option<u64> {
+        self.reported_now().map(|r| r.tokens)
+    }
+
     /// Whether the next request echoes the reasoning it holds - the provider does this for its own reason (a
     /// tool chain without the thought is refused), so it is a fact about the tools, decided in one place and read by
     /// both the request and the count of what that request sends.

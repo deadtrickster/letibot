@@ -189,6 +189,20 @@ fn target_of(payload: &str) -> String {
         .unwrap_or_else(|_| "?".into())
 }
 
+/// What a switch to a door this session has never been sent to costs (R514): the prompt's size, the
+/// model, and why it is cold. The reason is the whole point of the sentence - a prefix cache belongs
+/// to a DOOR, so `no request of this session has gone to <authority>` is exactly why the bytes are
+/// uncached there, and it is a fact this daemon holds rather than a guess about a vendor's cache.
+/// Nothing is said for a door this session has been sent to: it may hold the prefix or may have
+/// dropped it, and neither is this build's to claim.
+pub(crate) fn cold_prefill_said(model: &str, door: &str, tokens: u64) -> String {
+    format!(
+        "{tokens} tokens go to {model} uncached: no request of this session has gone to {door}, so \
+         the whole prompt is a cold prefill there.",
+        tokens = crate::context_claim::grouped(tokens)
+    )
+}
+
 /// The model a `set_provider` argument would land on, in [`Harness::model_name`]'s spelling
 /// (`deepseek/deepseek-flash`, `local`), so a pending switch can be named and compared with what
 /// answers now without building a provider for it.
@@ -1019,6 +1033,20 @@ impl Harness {
                     p.name(),
                     p.model()
                 );
+                // R514: what the move costs, when it costs a whole prefill. The claim is about THIS
+                // daemon's own record - a prefix cache belongs to a door, and a door this session has
+                // never been sent to holds no copy of these bytes - so it is read here, before the
+                // switch, from `doors_sent` and the prompt the last round measured. A door that has
+                // carried this session says nothing: it may still hold the prefix and it may have
+                // dropped it, and neither is ours to assert.
+                let door = p.authority();
+                let model = format!("{}/{}", p.name(), p.model());
+                if !self.doors_sent.contains(&door)
+                    && let Some(tokens) = self.measured_prompt()
+                {
+                    line.push(' ');
+                    line.push_str(&cold_prefill_said(&model, &door, tokens));
+                }
                 // The window follows the model: compaction is planned against `context_window`, and
                 // it came from the LOCAL server's `/props`, so leaving it there measured a cloud
                 // conversation against the llama-server's window.

@@ -4474,6 +4474,7 @@ impl Harness {
             monitors_seen_live: Vec::new(),
             gate_told: Default::default(),
             outage: None,
+            doors_sent: Default::default(),
             provider,
             waiting,
             first_byte_ending: None,
