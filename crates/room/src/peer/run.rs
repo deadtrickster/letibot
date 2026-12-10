@@ -543,6 +543,19 @@ impl Peer {
         self.inner.mesh.lock().expect("the mesh lock").alive(host)
     }
 
+    /// Has `host` said what its seats are - the announcement its coordinator makes as it comes up?
+    /// `alive` is the socket, and a coordinator that is restarting holds one open for a moment
+    /// before it says anything. Until this is true the far side cannot answer whether a seat id of
+    /// its own is real, which is the difference between *nobody* and *not answering*.
+    pub fn announced(&self, host: &str) -> bool {
+        self.inner
+            .mesh
+            .lock()
+            .expect("the mesh lock")
+            .link(host)
+            .is_some_and(|l| l.announced)
+    }
+
     /// Why `host` is away, in the words the operator reads - the far side's own for a `Bye`.
     pub fn why(&self, host: &str) -> String {
         self.inner

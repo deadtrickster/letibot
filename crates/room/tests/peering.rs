@@ -997,25 +997,26 @@ fn a_dm_to_a_seat_on_an_away_box_is_taken_and_kept_for_it() {
     );
 }
 
-/// An away box is not nobody: a seat it never announced, and a box this one has never heard of, are
-/// still refused - a held line must not become a queue for any spelling at all.
+/// A box that is not answering is not nobody, and this covers both ways of not answering: a seat an
+/// away box never announced, and a box this one has never heard of at all. Neither can be asked
+/// whether the seat is real, so the line is kept for the host rather than refused; the refusal
+/// belongs to a box that IS answering - see
+/// [`a_seat_dropped_from_a_boxs_next_announcement_is_refused`].
 #[test]
-fn a_seat_no_box_announced_is_refused_while_its_box_is_away() {
+fn a_seat_no_box_announced_is_held_while_its_box_is_away() {
     let a = a_box_with_an_away_peer("away-stranger");
     let sender = a.seat("s-a1");
     for id in ["lab2/s-b9", "lab3/s-b1"] {
         match sender.dm(&format!("no-{id}"), id, "for somebody who is not there") {
-            Response::Refused {
-                why: Refused::UnknownAddressee { name, .. },
-                ..
-            } => assert_eq!(name, id),
-            other => panic!("{id} was answered with {other:?}"),
+            Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some(id)),
+            other => panic!("{id} was refused while its box could not answer: {other:?}"),
         }
     }
-    assert!(
-        a.server.held_away().is_empty(),
-        "a refused line was queued anyway: {:?}",
-        a.server.held_away()
+    // One queue per box, in the order the hosts sort: nothing is merged, and nothing is refused.
+    assert_eq!(
+        a.server.held_away(),
+        vec![("lab2".to_string(), 1), ("lab3".to_string(), 1)],
+        "each unreachable box got its own queue"
     );
 }
 
@@ -1209,14 +1210,18 @@ fn a_seat_announced_before_a_restart_is_still_held_with_its_box_away() {
         vec![("lab2".to_string(), 1)],
         "the line is kept for the box the restart has no link to"
     );
-    // And a box this one never heard of is still nobody, restart or not.
+    // A box this one never heard of is an address it cannot ask about either, restart or not: the
+    // line is kept for `lab3` too and crosses if that box ever appears. A restart and a box that is
+    // simply down are one reading from here, which is what the lab2x1 sighting was.
     match sender.dm("restart-2", "lab3/s-c1", "for somebody who was never here") {
-        Response::Refused {
-            why: Refused::UnknownAddressee { name, .. },
-            ..
-        } => assert_eq!(name, "lab3/s-c1"),
-        other => panic!("an unknown box was answered with {other:?}"),
+        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("lab3/s-c1")),
+        other => panic!("a box this one cannot ask was refused: {other:?}"),
     }
+    assert_eq!(
+        second.held_away(),
+        vec![("lab2".to_string(), 1), ("lab3".to_string(), 1)],
+        "each box that is not answering has its own queue"
+    );
 
     // The box comes back: what was kept for it goes over the link.
     let mut back = FakeBox::up(second_peer.addr(), "lab2", &Cookie::of(COOKIE));
@@ -1233,9 +1238,12 @@ fn a_seat_announced_before_a_restart_is_still_held_with_its_box_away() {
         back.next_message(300).is_none(),
         "a held line was sent twice"
     );
-    assert!(
-        second.held_away().is_empty(),
-        "what went over the link is still queued: {:?}",
+    // Only the box that is still unreachable keeps a queue: `lab2`'s went, `lab3`'s waits for a box
+    // that has never appeared, and it is dropped when it ages out rather than resent by mistake.
+    assert_eq!(
+        second.held_away(),
+        vec![("lab3".to_string(), 1)],
+        "what went over the link is still queued, or a queue was emptied for nothing: {:?}",
         second.held_away()
     );
     second.stop();

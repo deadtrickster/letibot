@@ -215,6 +215,9 @@ struct Inner {
     principals: AtomicUsize,
     /// How many lines one away box's queue keeps: [`chat::MAX_HELD`], or what a test set.
     held_bound: AtomicUsize,
+    /// How long one line may sit in an away box's queue before that box is called unreachable and
+    /// the sender is told: see [`Server::peer_holds`] and [`Server::with_held_for`].
+    held_ms: AtomicU64,
     /// The token a connection must present to be the operator, minted at [`Server::with_options`]
     /// and written beside the socket in mode 0600. The seat is a file, not a word in a frame.
     operator_token: String,
@@ -435,6 +438,7 @@ impl Server {
                 pending: Mutex::new(BTreeMap::new()),
                 principals: AtomicUsize::new(MAX_PRINCIPALS),
                 held_bound: AtomicUsize::new(chat::MAX_HELD),
+                held_ms: AtomicU64::new(chat::HELD_MAX_MS),
                 operator_token,
                 gone_since: Mutex::new(BTreeMap::new()),
                 link_down: Mutex::new(BTreeMap::new()),
@@ -599,10 +603,15 @@ impl Server {
         }
     }
 
-    /// Is `id` a seat of a box this one KNOWS of - linked now, or away with its seats still in the
-    /// mesh, or away since before this coordinator started? An away box keeps its seats, so a line
-    /// for one is accepted and held rather than refused; a box this one has never heard of, and a
-    /// seat such a box never announced, are both still nobody.
+    /// Is `id` an addressee this box may take a line for?
+    ///
+    /// A seat the mesh has - linked now, or away with its seats still in it - or a seat on a box
+    /// this one CANNOT ask. A well-formed id of another box whose box is not answering (down,
+    /// restarting, or linked but not yet announced its seats) is an address worth holding for: the
+    /// queue is per host, kept in the chat store and sent over the link when it returns, so taking
+    /// the line costs nothing a refusal would not and refusing it loses the line. A seat on a box
+    /// that IS answering and did not announce it is still nobody, refused by name rather than
+    /// waited on - that is the only answer the far side has given us.
     fn peer_holds(&self, id: &crate::SeatId) -> bool {
         let seat = id.to_string();
         // A box with no cookie has no mesh, and nothing of it is elsewhere: an id this one cannot
@@ -610,7 +619,7 @@ impl Server {
         let Some(peer) = self.peer() else {
             return false;
         };
-        if peer.seats_with_state().iter().any(|(s, _)| s.id == seat) {
+        if peer.holds(&seat) || !(peer.alive(id.host()) && peer.announced(id.host())) {
             return true;
         }
         // The mesh lives in memory, so a restart empties it. What each box announced is in the chat
@@ -1422,6 +1431,14 @@ impl Server {
         self
     }
 
+    /// How long a line may be held for a box that is not answering before it is dropped and its
+    /// sender told - a test's door onto [`chat::HELD_MAX_MS`], which is an hour because a restart
+    /// is minutes and an hour of silence is an outage.
+    pub fn with_held_for(&self, ms: u64) -> &Self {
+        self.inner.held_ms.store(ms, Ordering::SeqCst);
+        self
+    }
+
     /// What this box still owes a box that is away: one row per host, with how many lines, in the
     /// order they will go. It survives a restart, because the queue is in the chat store.
     pub fn held_away(&self) -> Vec<(String, usize)> {
@@ -1862,7 +1879,51 @@ impl Server {
         self.sweep_asks(now);
         self.sweep_claims(now);
         self.sweep_watches(now);
+        self.sweep_held(now);
         all
+    }
+
+    /// The held-queue half of the clock: a box that has not come back for [`chat::HELD_MAX_MS`] is
+    /// unreachable, not restarting. Its queue is emptied and each line's sender is told in a dm of
+    /// its own - the alternative is a line that sits there until another for that host overflows
+    /// it, which leaves the sender with neither delivery nor refusal.
+    ///
+    /// It is the room that says the sentence, as a `System` line, because the sender may be gone
+    /// itself by then and there is no ask to settle: the words are the answer, not a state.
+    fn sweep_held(&self, now: u64) {
+        let max_ms = self.inner.held_ms.load(Ordering::SeqCst);
+        let expired = {
+            let mut chat = self.inner.chat.lock().expect("the chat lock");
+            chat.expire_held(now, max_ms)
+        };
+        for (host, lines) in expired {
+            eprintln!(
+                "room: {host}'s room is unreachable - {} line(s) held for it went undelivered",
+                lines.len()
+            );
+            for line in lines {
+                let secs = now.saturating_sub(line.ts) / 1000;
+                // Back to the seat in the form it is known by here: a held row carries the id.
+                let to = self
+                    .name_of_id(&line.author)
+                    .unwrap_or_else(|| line.author.clone());
+                let _ = self.append_and_push(
+                    &format!("held-expire:{host}:{}", line.seq),
+                    chat::DM_ROOM,
+                    "room",
+                    Seat::System,
+                    Some(to),
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    &format!(
+                        "{host}'s room is unreachable; held {secs}s, not delivered: {}",
+                        line.text.lines().next().unwrap_or_default()
+                    ),
+                    now,
+                );
+            }
+        }
     }
 
     /// The watches' half of the clock: an expired watch goes, and a burst window that is over is

@@ -136,9 +136,13 @@ elsewhere, and nobody else's seats are announced here either.
 ## Sending to another box
 
 Address the seat by its id, which carries the host: `room {"verb": "say", "to":
-"lab2x1/s-1792687430252160872", "text": "..."}`, or a `dm` from the head. The id resolves only
-while that box's link is up; a box that is away is a box whose seats nothing can be sent to, and the
-room keeps this box's copy of the line either way.
+"lab2x1/s-1792687430252160872", "text": "..."}`, or a `dm` from the head.
+
+A box that is ANSWERING says which seats it holds, so an id it has not announced is refused by name.
+A box that is not answering - down, restarting, or linked but not yet announced - cannot be asked, and
+its id is taken and kept in this box's queue for that host, in the chat store, crossing the link when
+the box returns. A line kept past an hour is dropped and its sender is told by a dm from the room:
+`lab2x1's room is unreachable; held 3720s, not delivered`.
 
 ## What this slice does not do
 

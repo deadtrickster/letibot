@@ -32,6 +32,11 @@ pub const MAX_READ: usize = 200;
 /// How many lines one away box's queue keeps, per host. Past it the oldest goes and the drop is
 /// said: the room's log still holds the line, so what an overflow costs is the crossing.
 pub const MAX_HELD: usize = 64;
+/// How long one line may sit in an away box's queue before that box is called unreachable: the
+/// line goes and its sender is told. A coordinator's restart is minutes, so an hour of silence is
+/// not a restart; without a bound a line addressed to a box that is gone for good stays in the
+/// queue until another line for that host overflows it, and the sender hears nothing either way.
+pub const HELD_MAX_MS: u64 = 60 * 60 * 1000;
 /// How long a peer box's seats stay addressees after its last announcement. The mesh holds them in
 /// memory only, so this is the store a restart reads; past it a box that never came back is
 /// forgotten rather than left as a name anything can be sent to.
@@ -1431,6 +1436,13 @@ enum Record {
         host: String,
         up_to: u64,
     },
+    /// Everything up to and including `up_to` went undelivered instead: the box was called
+    /// unreachable past [`HELD_MAX_MS`] and each line's sender was told. The same cut `Shipped`
+    /// makes with nothing crossed, so a restart does not find an answered line waiting for a link.
+    HeldExpired {
+        host: String,
+        up_to: u64,
+    },
     /// What a peer box last said its seats were, and when it said so. The mesh that holds them is
     /// memory only, so this is what makes an id it announced an addressee after a restart.
     Peer {
@@ -1687,6 +1699,17 @@ impl Chat {
                 self.queue_held(&host, message, MAX_HELD);
             }
             Record::Shipped { host, up_to } => {
+                let emptied = self.held.get_mut(&host).map(|q| {
+                    q.retain(|m| m.seq > up_to);
+                    q.is_empty()
+                });
+                if emptied == Some(true) {
+                    self.held.remove(&host);
+                }
+            }
+            Record::HeldExpired { host, up_to } => {
+                // The same cut, with nothing crossed: the box was called unreachable and its
+                // senders were told, so those lines are gone rather than waiting for a link.
                 let emptied = self.held.get_mut(&host).map(|q| {
                     q.retain(|m| m.seq > up_to);
                     q.is_empty()
@@ -3163,6 +3186,39 @@ impl Chat {
             .iter()
             .map(|(host, q)| (host.clone(), q.len()))
             .collect()
+    }
+
+    /// Take out every line that has sat in an away box's queue longer than `max_ms`, and say what
+    /// went, per box: past that bound the box is not restarting, it is gone, and the room answers
+    /// each line's sender rather than keep the address.
+    ///
+    /// A queue is in `seq` order and `ts` follows `seq`, so an aged run is the queue's PREFIX: a
+    /// line younger than its successor (made while the box was back, its link dropping again before
+    /// it crossed) stays with everything behind it. One [`Record::HeldExpired`] per box that
+    /// empties, so a restart does not find the line waiting again.
+    pub fn expire_held(&mut self, now: u64, max_ms: u64) -> Vec<(String, Vec<Message>)> {
+        let mut out = Vec::new();
+        for (host, mut q) in std::mem::take(&mut self.held) {
+            let aged = q
+                .iter()
+                .take_while(|m| now.saturating_sub(m.ts) > max_ms)
+                .count();
+            if aged == 0 {
+                self.held.insert(host, q);
+                continue;
+            }
+            let going: Vec<Message> = q.drain(..aged).collect();
+            if q.is_empty() {
+                self.write(&[Record::HeldExpired {
+                    host: host.clone(),
+                    up_to: going.last().map(|m| m.seq).unwrap_or(0),
+                }]);
+            } else {
+                self.held.insert(host.clone(), q);
+            }
+            out.push((host, going));
+        }
+        out
     }
 
     fn apply_consent(&mut self, from: &str, to: &str, session: bool, on: bool) -> bool {
