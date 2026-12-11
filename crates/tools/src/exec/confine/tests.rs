@@ -1809,6 +1809,42 @@ fn a_helper_setup_failure_is_not_reported_as_the_commands_answer() {
 }
 
 #[test]
+fn a_views_own_paths_are_made_real_so_a_mask_never_hangs_off_a_link() {
+    // bwrap creates a mount's DESTINATION through the spelling it is handed, so one mask hanging
+    // off a link refuses the whole argv with `Can't mkdir parents`. MEASURED (R520): a daemon
+    // whose `$HOME` sat under a scratch root's `/tmp/lbt-<pid>` link never opened its wide seat,
+    // and every one-shot fixture in the suite exited 1 before it ran a word.
+    let dir = std::env::temp_dir().join(format!("letibot-realpaths-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let real = dir.join("real");
+    std::fs::create_dir_all(real.join("home")).expect("a home");
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("a link to it");
+    // A store that is NOT there, spelled through the link: it must still be masked, and at the
+    // path the view really holds.
+    let view = ViewSpec::project_only(real.clone())
+        .with_home(HomeView::Dir(link.join("home")))
+        .wide()
+        .masking([link.join("home/.gitconfig")]);
+    let view = prepared(view).expect("the view is built");
+    let want = real
+        .canonicalize()
+        .expect("the real tree")
+        .join("home/.gitconfig");
+    assert!(
+        view.masked.iter().any(|p| *p == want),
+        "the mask is the real path, not the link: {:?}",
+        view.masked
+    );
+    assert!(
+        !view.masked.iter().any(|p| p.starts_with(&link)),
+        "nothing in the view is left spelled through the link: {:?}",
+        view.masked
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn every_bind_in_a_wide_view_has_a_source_that_is_there() {
     // bwrap refuses the whole argv when a bind's SOURCE is missing, so one dotfile the operator
     // does not have would stop the session from opening: nothing may be bound from itself.

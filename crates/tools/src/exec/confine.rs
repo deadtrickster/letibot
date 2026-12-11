@@ -469,6 +469,16 @@ impl Grant {
         }
     }
 
+    /// [`Grant::path`] for the caller that makes a view's paths real: see [`prepared`].
+    pub fn path_mut(&mut self) -> &mut PathBuf {
+        match self {
+            Grant::ReadOnly { path, .. }
+            | Grant::ReadWrite { path, .. }
+            | Grant::AgentSocket { path, .. }
+            | Grant::Stable { path, .. } => path,
+        }
+    }
+
     pub fn why(&self) -> &str {
         match self {
             Grant::ReadOnly { why, .. }
@@ -2951,7 +2961,60 @@ pub(crate) fn prepared(mut view: ViewSpec) -> Result<ViewSpec, ExecError> {
     {
         *d = c;
     }
+    // And every path the view NAMES - a grant, a mask, a protection, a cover - made real for the
+    // same reason the project and the home are: bwrap creates a mount's DESTINATION, and it creates
+    // it through whatever the spelling says. A destination under a link is one it cannot create
+    // when the link's target is not in the view (a `$HOME` under a scratch root's `/tmp/lbt-<pid>`,
+    // a mac `/var` → `/private/var`), and one such entry refuses the WHOLE argv: MEASURED (R520),
+    // a daemon whose home was such a link refused the wide seat over `$HOME/.gitconfig` and exited
+    // 1 before it ran a word. A mask names a store that may be gone, so a path that does not
+    // resolve is made real down to its deepest existing parent and the rest re-joined.
+    for g in view.grants.iter_mut() {
+        *g.path_mut() = made_real(g.path());
+    }
+    for p in view.masked.iter_mut() {
+        *p = made_real(p);
+    }
+    for p in view.hidden.iter_mut() {
+        *p = made_real(p);
+    }
+    for p in view.protected.iter_mut() {
+        p.path = made_real(&p.path);
+    }
+    for c in view.covered.iter_mut() {
+        c.dir = made_real(&c.dir);
+        for k in c.kept.iter_mut() {
+            *k = made_real(k);
+        }
+    }
     Ok(view)
+}
+
+/// [`Path::canonicalize`] for a path that may not be there: the deepest ancestor that resolves,
+/// with the rest of the spelling re-joined. A view names stores that may have been removed and
+/// must still be masked, and a path spelled through a symlink has to be the directory the view
+/// will really hold - see [`prepared`] for what a link costs when it is left in the argv.
+fn made_real(path: &Path) -> PathBuf {
+    let mut head = path.to_path_buf();
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(c) = head.canonicalize() {
+            let mut out = c;
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (head.file_name().map(|n| n.to_os_string()), head.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                head = parent.to_path_buf();
+            }
+            // `/` itself does not resolve on a host with no root to speak of: the spelling is
+            // the only answer there is.
+            _ => return path.to_path_buf(),
+        }
+    }
 }
 
 /// The boundary this platform can measure for `view`, or the refusal that says what is
