@@ -334,6 +334,14 @@ impl TaskSlot {
         self
     }
 
+    /// The name a child answers to, for a fixture that has to hold one without spawning it: the
+    /// field is the spawn's, and a test module is not inside this one.
+    #[cfg(test)]
+    pub(crate) fn with_slug(mut self, slug: &str) -> Self {
+        self.slug = Some(slug.to_string());
+        self
+    }
+
     /// The tree this child was handed, recorded so a failure can leave it: see the field.
     pub(crate) fn set_deliverable(&self, d: Option<deliverable::Deliverable>) {
         *self.deliverable.lock().expect("task slot") = d;
@@ -464,6 +472,13 @@ impl TaskSlot {
 
     pub(crate) fn was_killed(&self) -> bool {
         self.killed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Told to stop and not ended yet: what a reader is owed instead of *running*, for a child
+    /// `job_kill` reached - one still opening its placement included (R519). A child that has
+    /// settled or whose thread has ended is not stopping: it has stopped.
+    pub(crate) fn stopping(&self) -> bool {
+        self.was_killed() && !self.has_exited() && !self.has_settled()
     }
 
     /// The status as the slot holds it, for a test that has to assert a settlement happened  -
@@ -702,14 +717,21 @@ fn dropped_with_it(dropped: usize) -> String {
     }
 }
 
-/// What `kill` says of a child it stopped before its session opened.
+/// What `kill` says of a child it stopped before its session opened. The opening is ABORTED at
+/// once - the copy, the boot and the checkout's send look for the stop at each step they can leave
+/// - so this is not "it will end later": it is ending now (R519).
 fn stopped_while_opening(handle: &str) -> String {
     format!(
-        "`{handle}` was still opening, so it is marked stopped: it ends as soon as its session \
-         opens, without running its turn. `task_result` on it says it was stopped rather than \
-         answered."
+        "`{handle}` was still opening, so it is stopped now: the copy, the boot and the checkout \
+         its placement was making are being torn down instead of carried to the end, and it never \
+         runs a turn. Nothing is copied back from it. `task_result` on it says it is stopping, and \
+         then that it was stopped rather than answered."
     )
 }
+
+/// A child's state word from the moment `job_kill` reaches it until it ends: the answer to a reader
+/// that would otherwise be told `running` about work that is over (`TaskSlot::stopping`).
+pub(crate) const STOPPING_STATE: &str = "stopping";
 
 pub(crate) fn finish_child_thread(
     slot: &TaskSlot,
@@ -3751,6 +3773,19 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         if let Some(why) = subagent_depth_refusal(self.base.depth, self.base.max_subagent_depth) {
             return Err(why);
         }
+        // A name a child that is STILL RUNNING answers to is that child's address, not a label to
+        // reuse. `task` with `slug: "night-lubuntu1"` while `night-lubuntu1` runs was the report's
+        // first half: it silently became `night-lubuntu1-2`, a second agent on one job, and no
+        // answer said so (R519). Refused before anything is admitted or minted.
+        if let Some(given) = spec
+            .slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && self.running_named(given).is_some()
+        {
+            return Err(letibot_tools::builtins::task::a_running_child_has_that_name(given));
+        }
         let admit = self.admit_spawn(prompt)?;
         // The id is minted here rather than inside the body - it is what this call returns
         // and the body has not run yet - and it is minted UNIQUELY, which is the half that
@@ -4162,6 +4197,10 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                     Some(hub) => Some(hub),
                     None if opening => {
                         let dropped = self.drop_the_messages_of_a_child_that_never_started(handle);
+                        // The pane's row says `stopping` from here, not `opening`: the copy, the
+                        // boot and the checkout's send are being torn down NOW, and a reader who
+                        // was told `running` could only wait for a thing already over (R519).
+                        self.publish_stopping(handle, &slot);
                         return Ok(format!(
                             "{}{}",
                             stopped_while_opening(handle),
@@ -4199,6 +4238,8 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 slot.kill();
                 // A child already blocked in its hold reads the mark only when it looks again.
                 hub.wake_its_own_reader();
+                // And every reader of its row: the turn is stopping, not running, from this line.
+                self.publish_stopping(handle, &slot);
                 Ok(format!(
                     "the daemon accepted the interrupt for `{handle}`, so its turn stops at its \
                      next boundary. A subagent is stopped by interrupting its turn, not by \
@@ -4687,6 +4728,33 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         self.base.parent_session_id.clone()
     }
 
+    /// Whether this child has been told to stop and has not ended yet: the reading `task_result`
+    /// owes a reader instead of *running* (R519).
+    fn stopping(&self, handle: &str) -> bool {
+        self.slot(handle).is_some_and(|s| s.stopping())
+    }
+
+    /// The handle of a RUNNING child of this session that answers to `slug`, when one is. `start`
+    /// refuses the spawn on it rather than deriving `<slug>-2`: a caller that named a child it is
+    /// already running meant to reach THAT child (R519).
+    fn running_named(&self, slug: &str) -> Option<String> {
+        let me = self.base.session_id.as_str();
+        self.slots
+            .lock()
+            .expect("task slots")
+            .iter()
+            .find(|(_, s)| {
+                s.owner == me
+                    && s.slug.as_deref() == Some(slug)
+                    && !s.has_exited()
+                    && matches!(
+                        *s.state.lock().unwrap_or_else(|e| e.into_inner()),
+                        letibot_tools::builtins::task::TaskStatus::Running { .. }
+                    )
+            })
+            .map(|(handle, _)| handle.clone())
+    }
+
     /// Every child a handle or a name may resolve to: the tree's slots with each one's name and whether THIS
     /// session started it, then this session's recorded children a restart left without a slot, which
     /// `task_resume` may still be given by name. A slot with no name is named from its record.
@@ -4910,6 +4978,25 @@ pub(crate) fn subagent_ask_target(
 }
 
 impl HarnessTaskRunner {
+    /// Say on the parent's hub that this child is winding down. Every other field is left empty - the
+    /// event's own rule is that a field it does not carry is *not said* - so the row this lands on
+    /// keeps the name, the task and the model it already had, and only its state moves (R519).
+    fn publish_stopping(&self, handle: &str, slot: &TaskSlot) {
+        let Some(hub) = self.registry.get(&self.base.session_id) else {
+            return;
+        };
+        hub.publish(SessionEvent::Subagent {
+            subagent_id: handle.to_string(),
+            state: STOPPING_STATE.to_string(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: slot.slug.clone().unwrap_or_default(),
+        });
+    }
+
     /// The answer a slot no longer holds, read from the child's record. A child the store never
     /// wrote keeps the sentence the slot carries, which names the session that does hold the text.
     fn answer_from_the_record(
@@ -5408,7 +5495,10 @@ impl HarnessTaskRunner {
         apply_spawn_parameters(cfg, &base.leticode, seat.as_str());
     }
 
-    fn run_to_completion(
+    /// The spawn's own thread, from the placement to the child's ending. `pub(crate)` so a test in
+    /// `harness::tests` can drive the one path a stop has to reach: this is where a kill that landed
+    /// while the child was opening is read (R519).
+    pub(crate) fn run_to_completion(
         &self,
         sub_id: &str,
         prompt: &str,
@@ -5686,6 +5776,13 @@ impl HarnessTaskRunner {
             // `None` is the daemon's own server, exactly as `/models local` means, and a
             // `ProviderConfig` is a cloud preset whose key `models_choice` already checked.
             provider: sub_provider,
+            // And this spawn's own stop, asked by every placement step below: `job_kill` on a child
+            // that has not opened yet has no hub to interrupt, so the flag is the whole of what it
+            // can set, and the opening has to look for it (R519).
+            stop: {
+                let slot = slot.clone();
+                letibot_tools::builtins::task::Stop::asked(move || slot.was_killed())
+            },
             ..self.base.clone()
         };
         // The skills this child was started with, when the call named any - the child's own
@@ -5890,9 +5987,11 @@ impl HarnessTaskRunner {
             trees: &self.trees,
             id: &sub_id,
         };
-        // A kill that reached the slot while the child was opening: no first turn is run.
+        // A kill that reached the slot while the child was opening: no first turn is run, and the
+        // substrate goes WITHOUT its work - a child that never ran a turn made none, and a copy-back
+        // for it spends minutes delivering nothing (R519).
         if slot.was_killed() {
-            sub.close_backend();
+            sub.discard_backend();
             self.retire_an_empty_tree(&sub_id);
             return Err(fail(STOPPED_BEFORE_ITS_TURN.into()));
         }

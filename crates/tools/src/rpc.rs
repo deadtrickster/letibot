@@ -444,7 +444,7 @@ pub enum Ended {
 /// on their own threads, because a child that fills a pipe blocks for ever, and the process group is
 /// killed rather than the child, or a grandchild holds the inherited pipes open.
 pub fn run_bounded(program: &Path, args: &[String], within: Duration) -> Ended {
-    run_with_input(program, args, within, None, None, &[])
+    run_with_input(program, args, within, None, None, &[], None)
 }
 
 /// [`run_bounded`] with pairs set in the child's OWN environment: a client whose knob is an
@@ -456,14 +456,31 @@ pub fn run_bounded_env(
     within: Duration,
     env: &[(String, String)],
 ) -> Ended {
-    run_with_input(program, args, within, None, None, env)
+    run_with_input(program, args, within, None, None, env, None)
+}
+
+/// [`run_bounded_env`] that also ends when `stop` says so: the process group is killed and
+/// [`Ended::TimedOut`] is answered.
+///
+/// A stop reads as the deadline because the two endings are the same act - kill what the client
+/// started and return nothing - and the caller that plugged the stop in already knows which
+/// happened, so it does not have to be told twice. Used by a placement: a boot nobody wants any
+/// more must not keep a VM coming up for five minutes (R519).
+pub fn run_bounded_env_until(
+    program: &Path,
+    args: &[String],
+    within: Duration,
+    env: &[(String, String)],
+    stop: &dyn Fn() -> bool,
+) -> Ended {
+    run_with_input(program, args, within, None, None, env, Some(stop))
 }
 
 /// The same runner with bytes fed to the child's stdin, so a large write leaves this box without being
 /// spliced into an argv. A child that exits early is not a write failure: `EPIPE` closes the writer and
 /// the exit status is the answer.
 pub fn run_bounded_fed(program: &Path, args: &[String], within: Duration, fed: &[u8]) -> Ended {
-    run_with_input(program, args, within, Some(fed), None, &[])
+    run_with_input(program, args, within, Some(fed), None, &[], None)
 }
 
 /// A call that has run longer than `after`: `notify` is called once, from the waiting thread, while the
@@ -482,7 +499,7 @@ pub fn run_bounded_watched(
     fed: Option<&[u8]>,
     slow: Option<Slow<'_>>,
 ) -> Ended {
-    run_with_input(program, args, within, fed, slow, &[])
+    run_with_input(program, args, within, fed, slow, &[], None)
 }
 
 /// The most a finished child's pipes may take to reach end of file once it has exited. A mux master
@@ -497,7 +514,13 @@ fn run_with_input(
     fed: Option<&[u8]>,
     slow: Option<Slow<'_>>,
     env: &[(String, String)],
+    stop: Option<&dyn Fn() -> bool>,
 ) -> Ended {
+    // A stop that is already in says nothing is started at all: the poll below would kill the client
+    // in a few tens of milliseconds, and a boot nobody wants must not even open (R519).
+    if stop.is_some_and(|asked| asked()) {
+        return Ended::TimedOut;
+    }
     let mut child = match std::process::Command::new(program)
         .args(args)
         .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
@@ -533,6 +556,14 @@ fn run_with_input(
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if began.elapsed() >= within => {
+                kill_group(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            // The caller no longer wants the answer, and the poll is already here: the same act as
+            // the deadline, so a boot nobody is waiting for takes the same exit (R519).
+            Ok(None) if stop.is_some_and(|asked| asked()) => {
                 kill_group(pid);
                 let _ = child.kill();
                 let _ = child.wait();
@@ -596,6 +627,62 @@ fn drain<R: std::io::Read + Send + 'static>(
             let _ = std::io::Read::read_to_end(p, &mut buf);
         }
         buf
+    })
+}
+
+/// Run a command the CALLER built, to completion or killed at the deadline or when `stop` says so.
+/// The caller keeps the argv, which is what a copy's excludes and a client's flags are, and the
+/// endings are [`Ended`]'s: a stop reads as [`Ended::TimedOut`] for the reason
+/// [`run_bounded_env_until`] gives.
+pub fn run_command_until(
+    mut cmd: std::process::Command,
+    within: Duration,
+    stop: &dyn Fn() -> bool,
+) -> Ended {
+    // A stop that is already in starts nothing, for the reason [`run_with_input`] gives.
+    if stop() {
+        return Ended::TimedOut;
+    }
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = match cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return Ended::Unstartable(format!("running `{program}`: {e}")),
+    };
+    let pid = child.id();
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let began = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if began.elapsed() >= within || stop() => {
+                kill_group(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(e) => {
+                kill_group(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ended::Unstartable(format!("waiting for `{program}`: {e}"));
+            }
+        }
+    };
+    let Some(status) = status else {
+        return Ended::TimedOut;
+    };
+    Ended::Answered(std::process::Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
     })
 }
 

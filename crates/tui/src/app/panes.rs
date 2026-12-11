@@ -321,14 +321,20 @@ impl SubagentState {
     }
 
     /// Whether this child is done: the one thing the pane's two groups are made of, and the count above the composer
-    /// too. Anything that is not `queued`, `running`, `opening` or `held` is finished, a rebuilt row included - and a
-    /// QUEUED child has not started yet, and a HELD one has answered but is still this session's work, so neither is
-    /// one of the finished.
+    /// too. Anything that is not `queued`, `running`, `opening`, `stopping` or `held` is finished, a rebuilt row included -
+    /// a QUEUED child has not started yet, a HELD one has answered but is still this session's work, and a
+    /// STOPPING one has not ended yet, so none of the three is one of the finished.
     pub(crate) fn is_finished(&self) -> bool {
         !matches!(
             self.state.as_str(),
-            QUEUED_STATE | "running" | "opening" | "held"
+            QUEUED_STATE | "running" | "opening" | "held" | STOPPING_STATE
         )
+    }
+
+    /// Whether `job_kill` reached this child and it has not ended yet. Its row is drawn as winding
+    /// down, and the count above the composer does not call it running: nothing it does now is work.
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.state == STOPPING_STATE
     }
 
     /// What this child answered and is being held for - its own jobs, which the daemon names on a
@@ -348,6 +354,7 @@ impl SubagentState {
     pub(crate) fn no_session_yet(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "opening" => Some("still opening"),
+            STOPPING_STATE => Some("stopping — it was told to stop before it opened"),
             QUEUED_STATE => Some(
                 "queued for a `[subagents]` place and has no session until a running child finishes",
             ),
@@ -367,6 +374,11 @@ impl SubagentState {
 /// A child's state word while it waits for a `[subagents]` place. The daemon's own word
 /// (`harness::children::QUEUED_STATE`), and the one this head reads a parked child by.
 pub(crate) const QUEUED_STATE: &str = "queued";
+
+/// A child's state word from the moment `job_kill` reaches it until it ends - the daemon's own word
+/// (`harness::children::STOPPING_STATE`). Not `running`: nothing it does now is the work it was
+/// started for, and the pane says so instead of drawing it as progress (R519).
+pub(crate) const STOPPING_STATE: &str = "stopping";
 
 /// A child as a person reads it: `slug · …tail`, or the short id alone when nobody named it.
 /// One function, because the pane, its output view, the todos' `waits on …`, the attention line

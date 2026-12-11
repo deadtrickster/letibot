@@ -370,6 +370,13 @@ pub trait ExecBackend: Send + Sync {
     fn close(&self) -> Option<String> {
         None
     }
+
+    /// The session is over and there is NOTHING to keep: a child stopped before it ran a turn made
+    /// no work, and a copy-back for it spends minutes delivering nothing (R519). Defaults to
+    /// [`Self::close`], which is right for every substrate whose closing carries no work.
+    fn discard(&self) -> Option<String> {
+        self.close()
+    }
 }
 
 /// See [`HostBackend::with_interrupt_probe`]. A newtype so the backend keeps its `Debug`.

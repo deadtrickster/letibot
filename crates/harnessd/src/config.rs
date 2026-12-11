@@ -648,6 +648,12 @@ pub struct Config {
     /// [`letibot_tools::builtins::task::TaskSpec::vm_verify`], applied at the spawn. Not inherited
     /// it is set from each spawn's own spec, so a child's gate is never its parent's by accident.
     pub vm_verify: Option<String>,
+    /// Whether the spawn this session is being OPENED for has been stopped: a child's own stop,
+    /// read by the placement at every step it can leave, so `job_kill` on a child that has not
+    /// opened yet ends the copy, the boot and the checkout's send instead of waiting them out
+    /// (R519). [`letibot_tools::builtins::task::Stop::none`] on every session that is not a child
+    /// mid-spawn.
+    pub stop: letibot_tools::builtins::task::Stop,
     /// A VM session works in its workspace itself, mounted read-write (`firecode up
     /// --mount-rw`) - on a Mac, where firecode can mount. Set by `--where firecode`; `--vm-copy`
     /// turns it off. Never inherited by a child that gets a VM of its own (the spawn clears it).
@@ -2178,6 +2184,7 @@ impl Config {
             vm_source: None,
             vm_attach: None,
             vm_verify: None,
+            stop: letibot_tools::builtins::task::Stop::none(),
             vm_mount: false,
             build_env: Vec::new(),
             // The safe end: a fixture must not be able to boot a microVM by forgetting a line.

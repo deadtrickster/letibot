@@ -1744,6 +1744,10 @@ pub struct Ssh {
     /// The askpass door this connection carries, when the session's `sudo` on that machine is to
     /// ask the person at this head. `None` on a connection that arranges only.
     askpass: Option<AskpassForward>,
+    /// Whether the spawn this connection is arranging for has been stopped: asked before every
+    /// step, so a checkout's send and a VM's boot stop where they are (R519). [`Stop::none`] on
+    /// every connection that is not an opening.
+    stop: crate::builtins::task::Stop,
 }
 
 /// What a slow call is reported to: `(code, detail)`, the shape of a session warning.
@@ -1786,7 +1790,15 @@ impl Ssh {
             meminfo: Arc::new(Mutex::new(None)),
             meminfo_ttl: MEMINFO_TTL,
             askpass: None,
+            stop: crate::builtins::task::Stop::none(),
         })
+    }
+
+    /// Carry a spawn's stop over this connection: from here every step asks it first, so an opening
+    /// nobody wants any more stops at the step it is on rather than after the whole placement.
+    pub fn with_stop(mut self, stop: crate::builtins::task::Stop) -> Ssh {
+        self.stop = stop;
+        self
     }
 
     /// Carry a session's askpass door over this connection: the reverse forward, attached before
@@ -1959,6 +1971,15 @@ impl Ssh {
     pub fn with_vm(mut self, vm: RemoteVm) -> Ssh {
         self.vm = Some(vm);
         self
+    }
+
+    /// The same connection with the spawn's stop dropped: a stop is about ARRANGING a placement, and
+    /// once the session is placed every later call - the session's own commands, and its teardown
+    /// most of all - must run whatever the stop says (R519).
+    pub fn without_stop(&self) -> Ssh {
+        let mut free = self.clone();
+        free.stop = crate::builtins::task::Stop::none();
+        free
     }
 
     /// The same connection, reaching the HOST rather than the guest - for `down` and for the copy-out that
@@ -2537,6 +2558,13 @@ impl Ssh {
         reported: Reported,
         fed: Option<&[u8]>,
     ) -> Result<Call, BackendError> {
+        // A stop ends the arrangement where it stands: the next step (a bundle's send, a checkout,
+        // a boot) is not started, and the caller is told by the step it asked for (R519).
+        if self.stop.hit() {
+            return Err(BackendError::Io(
+                crate::builtins::task::stopped_while_opening(step),
+            ));
+        }
         let pass = rpc::before(&self.host.name).map_err(BackendError::Io)?;
         self.fresh_master();
         let first = self.attempt(step, script, within, reported, fed);
@@ -4298,6 +4326,16 @@ impl SshBackend {
     /// the repository, the bundle, the mirror, the worktree - because a message that says only "ssh
     /// failed" would leave the operator to guess which.
     pub fn place(spec: &SshSpec) -> Result<SshBackend, BackendError> {
+        SshBackend::place_until(spec, crate::builtins::task::Stop::none())
+    }
+
+    /// [`SshBackend::place`] with a spawn's stop: from the first step, every ssh call asks it, so a
+    /// child stopped while its checkout is being sent stops there instead of after the whole
+    /// placement (R519).
+    pub fn place_until(
+        spec: &SshSpec,
+        stop: crate::builtins::task::Stop,
+    ) -> Result<SshBackend, BackendError> {
         let host = spec.host.name.clone();
         // The connection is opened first, and the two refusals it can give have to happen before
         // anything is arranged: a key that is missing or inside the operator's own ssh directory, and
@@ -4308,6 +4346,7 @@ impl SshBackend {
             spec.paths.clone().unwrap_or_else(Paths::from_env),
         )
         .map_err(|why| BackendError::Io(format!("placing this session on {host}: {why}")))?;
+        ssh = ssh.with_stop(stop);
         if let Some(within) = spec.bound {
             ssh = ssh.with_bound(within);
         }
@@ -4872,6 +4911,10 @@ impl SshBackend {
         // Every arranging step has run by now, and one that took its time says how long it took: no
         // sink was listening while the placement was being arranged, so the notes are the report.
         notes.extend(ssh.slow_steps());
+        // The arrangement is over, so the spawn's stop stops applying: every call from here is the
+        // session's own - its commands, its jobs, and its teardown - and a teardown refused by a stop
+        // would leave the checkout and the build output on that machine for ever (R519).
+        ssh = ssh.without_stop();
 
         let processes = if spec.exec {
             // The same connection, cloned: one ControlPath and one identity file, so a job `ssh`
@@ -5035,6 +5078,71 @@ impl SshBackend {
         // The sweep has run and the branch is home: nothing of this session is left to find. A second
         // close of the same session (two doors, one `settle`) reports what the first did.
         forget_placement(&self.ssh);
+        said.retain(|s| !s.is_empty());
+        said.join("; ")
+    }
+
+    /// The session's end when there is NOTHING to bring home: a child stopped before its first turn
+    /// ran made no commits, so the branch is never fetched back and the guest's tree is not
+    /// collected (R519). What still has to go, goes: its processes on that machine are swept, the
+    /// VM comes down, and the owner home's build output is freed.
+    fn abandon(&self) -> String {
+        let mut said: Vec<String> = Vec::new();
+        if let Some(server) = &self.cache_server {
+            let step = format!(
+                "SCCACHE_SERVER_PORT={port} {program} --stop-server >/dev/null 2>&1",
+                port = server.port,
+                program = quote(&server.program)
+            );
+            let _ =
+                self.ssh
+                    .sh_step_within("stopping this session's cache server", &step, STOP_BOUND);
+        }
+        // The clone is taken into a LOCAL first: a guard held in a `match` scrutinee lives to the
+        // end of the match, and the arm below takes the same lock (R519 - this deadlocked the test
+        // that first called it, which is `settle`'s shape written as one expression).
+        let already = self.swept.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match already {
+            Some(had) => said.extend(Some(had).filter(|s| !s.is_empty())),
+            None => {
+                let had = self
+                    .ssh
+                    .end_session_processes(&self.ledger)
+                    .unwrap_or_default();
+                *self.swept.lock().unwrap_or_else(|e| e.into_inner()) = Some(had.clone());
+                said.extend(Some(had).filter(|s| !s.is_empty()));
+            }
+        }
+        if let Some(vm) = &self.vm {
+            let plain = self.ssh.without_vm();
+            forget_guest(&self.host, vm);
+            said.push(
+                match plain.must_within(
+                    "bringing the firecode VM down",
+                    &vm.host_command("down", &["--project", &vm.project]),
+                    Retry::Never,
+                    VM_BOUND,
+                ) {
+                    Ok(_) => format!("the VM on {} was brought down", self.host),
+                    Err(e) => format!("the VM on {} was NOT brought down: {e}", self.host),
+                },
+            );
+        }
+        // The checkout is reaped once nothing holds it; what must not happen is a fetch of a branch
+        // that carries nothing, so `bring_back` is not called at all.
+        said.extend(free_the_build(
+            &self.ssh,
+            &self.owner,
+            &crate::remote::owner_home(&self.root, &self.owner),
+            &self.ledger,
+            false,
+        ));
+        forget_placement(&self.ssh);
+        said.push(format!(
+            "the subagent ran no turn, so nothing was brought back from {}: its checkout there \
+             carries nothing of yours",
+            self.host
+        ));
         said.retain(|s| !s.is_empty());
         said.join("; ")
     }
@@ -6468,6 +6576,11 @@ impl ExecBackend for SshBackend {
 
     fn close(&self) -> Option<String> {
         Some(self.settle())
+    }
+
+    /// A session that ran no turn: the checkout goes without its branch being fetched home.
+    fn discard(&self) -> Option<String> {
+        Some(self.abandon())
     }
 }
 

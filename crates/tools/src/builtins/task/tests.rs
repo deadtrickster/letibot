@@ -386,6 +386,68 @@ fn task_result_tells_a_working_child_from_an_idle_one_and_a_wedged_one() {
     );
 }
 
+/// R519: after `job_kill`, both of `task_result`'s doors say STOPPING. A child that has been told
+/// to stop and has not ended yet is not running anything that is the work it was started for, and
+/// the report's caller could do nothing with the word `running` it was given.
+#[test]
+fn a_child_that_was_told_to_stop_reads_as_stopping_on_both_doors() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use std::time::Duration;
+
+    /// A child with a turn that was interrupted: still `Running` in the slot, and the runner says
+    /// the stop reached it. That is the whole of what `job_kill` leaves behind.
+    struct Stopping;
+    impl TaskRunner for Stopping {
+        fn start(&self, _p: &str, _s: &TaskSpec) -> Result<String, String> {
+            Ok("sub-stop".into())
+        }
+        fn collect(&self, _h: &str, _t: Duration) -> TaskStatus {
+            TaskStatus::Running {
+                note: Some("opening subagent …sub-stop in a firecode VM: copying the tree".into()),
+                child: None,
+            }
+        }
+        fn started(&self) -> Vec<String> {
+            vec!["sub-stop".into()]
+        }
+        fn stopping(&self, _h: &str) -> bool {
+            true
+        }
+    }
+
+    let runner: Arc<dyn TaskRunner> = Arc::new(Stopping);
+    let d = crate::backend::tempdir::TempDir::new();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let mut reg = Registry::new();
+    reg.register(Box::new(TaskResultTool::new(runner))).unwrap();
+    let mut rt = ToolRuntime::new(reg, Box::new(backend));
+    let mut sink = crate::NullToolSink;
+    let ask = |rt: &mut ToolRuntime, sink: &mut crate::NullToolSink, args: &str| {
+        rt.invoke(
+            "t1",
+            &letibot_transcript::ToolCall {
+                id: "c0".into(),
+                name: "task_result".into(),
+                arguments: args.into(),
+            },
+            sink,
+        )
+    };
+    // By handle: the headline says stopping, and the body says what the stop means.
+    let one = ask(&mut rt, &mut sink, r#"{"task": "sub-stop"}"#);
+    let headline = match &one.outcome {
+        letibot_transcript::ToolOutcome::Abstained { reason } => reason.clone(),
+        other => panic!("a child that has not ended abstains: {other:?}"),
+    };
+    assert_eq!(headline, "subagent `sub-stop` is stopping");
+    assert!(!headline.contains("running"), "{headline}");
+    assert!(one.payload.contains("winding down"), "{}", one.payload);
+    // And the listing, with no handle: the same word, so a model that lists them reads one answer.
+    let all = ask(&mut rt, &mut sink, "{}");
+    assert!(all.payload.contains("stopping"), "{}", all.payload);
+    assert!(!all.payload.contains(" — running"), "{}", all.payload);
+}
+
 #[test]
 fn a_child_waiting_on_a_job_says_so_in_the_answer_its_parent_reads() {
     use crate::runtime::{Registry, ToolRuntime};
@@ -794,6 +856,102 @@ fn a_placement_round_trips_and_a_host_keeps_its_case() {
         "the name is readable without matching the variant"
     );
     assert_eq!(Placement::Host.host(), None);
+}
+/// R519: an acceptance check is the one thing that decides whether a placed child's work is done,
+/// so a word that only fills the field is refused and named. `verify: "x"` was accepted, the child
+/// was placed in a VM, and firecode recorded `x` exiting 127 as a failed check nobody had written.
+#[test]
+fn a_placeholder_acceptance_check_is_refused_and_named() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::ToolCall;
+    let stub = std::env::temp_dir().join(format!("letibot-firecode-verify-{}", std::process::id()));
+    crate::testing::write_stub(&stub, "#!/bin/sh\n");
+    let runner: Arc<dyn TaskRunner> = Arc::new(Echo::default());
+    let d = crate::backend::tempdir::TempDir::new();
+    let mut reg = Registry::new();
+    reg.register(Box::new(
+        TaskTool::new(runner.clone()).with_firecode_bin(&stub),
+    ))
+    .unwrap();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let mut rt = ToolRuntime::new(reg, Box::new(backend));
+    let mut sink = crate::NullToolSink;
+    let run = |rt: &mut ToolRuntime, sink: &mut crate::NullToolSink, args: &str| {
+        rt.invoke(
+            "t1",
+            &ToolCall {
+                id: "c0".into(),
+                name: "task".into(),
+                arguments: args.into(),
+            },
+            sink,
+        )
+        .render()
+    };
+    // One character: it names no command at all.
+    let refused = run(
+        &mut rt,
+        &mut sink,
+        r#"{"prompt": "build it", "where": "firecode", "verify": "x"}"#,
+    );
+    assert!(refused.contains("is not an acceptance check"), "{refused}");
+    assert!(
+        refused.contains("`verify: \"x\"`"),
+        "it names what it refused: {refused}"
+    );
+    assert!(refused.contains("Nothing was spawned"), "{refused}");
+    // A word longer than that but still not a program anywhere here.
+    let refused = run(
+        &mut rt,
+        &mut sink,
+        r#"{"prompt": "build it", "where": "firecode", "verify": "lete2ebogus"}"#,
+    );
+    assert!(refused.contains("not a program"), "{refused}");
+    // A check that cannot fail is not a check.
+    let refused = run(
+        &mut rt,
+        &mut sink,
+        r#"{"prompt": "build it", "where": "firecode", "verify": "true"}"#,
+    );
+    assert!(refused.contains("not a verdict"), "{refused}");
+    // A real command still gets through, with its arguments.
+    let gated = run(
+        &mut rt,
+        &mut sink,
+        r#"{"prompt": "build it", "where": "firecode", "verify": "make e2e"}"#,
+    );
+    assert!(gated.contains("started subagent"), "{gated}");
+    let _ = std::fs::remove_file(&stub);
+}
+
+/// The rule itself, over an injected answer to *is this word a program here*, so a test says which
+/// words exist instead of inheriting the box it runs on.
+#[test]
+fn a_verify_is_judged_by_its_shape_and_not_by_the_box() {
+    let nothing = |_: &str| false;
+    assert!(verify_placeholder("x", &nothing).is_some());
+    assert!(verify_placeholder("", &nothing).is_some());
+    assert!(verify_placeholder("  ", &nothing).is_some());
+    assert!(
+        verify_placeholder("true", &nothing).is_some_and(|w| w.contains("not a verdict")),
+        "a check that cannot fail is not a check"
+    );
+    assert!(
+        verify_placeholder("cargo", &nothing).is_some_and(|w| w.contains("not a program")),
+        "one word that nothing can run"
+    );
+    assert_eq!(verify_placeholder("cargo", &|w| w == "cargo"), None);
+    // Anything with shell syntax in it is a command, not a word: the caller's own shell decides
+    // what it runs, and this rule must not second-guess it.
+    for cmd in [
+        "make e2e",
+        "cargo test -p letibot-tools",
+        "./check.sh",
+        "sh -c 'true'",
+        "git diff --exit-code",
+    ] {
+        assert_eq!(verify_placeholder(cmd, &nothing), None, "`{cmd}`");
+    }
 }
 
 #[test]

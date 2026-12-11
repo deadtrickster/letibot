@@ -917,11 +917,13 @@ impl App {
         // lifecycle predicate ([`SubagentState::is_finished`]) the pane's own active group is
         // built from - *"an agent is alive from spawn until it has finished"*.
         let top = BoxTop {
-            // A live child is one or the other: running, or parked on the `[subagents]` cap.
+            // A live child is one or the other: running, or parked on the `[subagents]` cap. A
+            // STOPPING child is neither: `job_kill` reached it, so it is winding down and does not
+            // count as work this session has running (R519).
             subagents_running: self
                 .subagents
                 .iter()
-                .filter(|s| !s.is_finished() && !s.is_queued())
+                .filter(|s| !s.is_finished() && !s.is_queued() && !s.is_stopping())
                 .count(),
             subagents_queued: self.subagents.iter().filter(|s| s.is_queued()).count(),
             jobs_running: self.jobs.iter().filter(|j| j.running).count(),

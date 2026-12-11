@@ -174,7 +174,100 @@ fn verify_arg(
              firecode`, or leave `verify` out and check the child's work yourself.",
         ));
     }
+    if let Some(why) = verify_placeholder(v, &a_program_here) {
+        return Err(Invocation::failed(
+            format!("`verify: \"{v}\"` is not an acceptance check: {why}"),
+            "the check decides whether the child's work is done, and firecode records its exit \
+             status as the verdict - so a placeholder reports a verdict that means nothing (an \
+             unknown word exits 127, which reads as *the work is not done* whatever the child did). \
+             Nothing was spawned. Name the command that decides the work, e.g. `verify: \
+             \"cargo test -p letibot-tools\"`, or leave `verify` out and check the child's work \
+             yourself.",
+        ));
+    }
     Ok(Some(v.to_string()))
+}
+
+/// Commands whose exit status carries nothing, however real they are: a check that cannot fail is a
+/// field filled in, not a gate.
+const NO_OP_WORDS: &[&str] = &[
+    "true",
+    "false",
+    "yes",
+    "no",
+    ":",
+    "none",
+    "n/a",
+    "na",
+    "tbd",
+    "todo",
+    "fixme",
+    "placeholder",
+    "later",
+    "skip",
+    "noop",
+    "null",
+    "nil",
+];
+
+/// Why `cmd` cannot be an acceptance check, or `None` when it can.
+///
+/// Two shapes a placeholder takes: too short to be a program (`x`, `..`), and a single word that no
+/// shell on this box can run - which is what `verify: "x"` was, and it was accepted, spawned, and
+/// recorded as a failed check nobody had written (R519). `resolves` is the caller's answer to *is
+/// this word a program here*, so a test says which words exist instead of inheriting a box.
+pub fn verify_placeholder(cmd: &str, resolves: &dyn Fn(&str) -> bool) -> Option<String> {
+    let cmd = cmd.trim();
+    if cmd.is_empty() {
+        return Some("it is empty".to_string());
+    }
+    if cmd.chars().count() < 3 {
+        return Some(format!(
+            "`{cmd}` is {} character(s), which names no command",
+            cmd.chars().count()
+        ));
+    }
+    if NO_OP_WORDS.iter().any(|w| w.eq_ignore_ascii_case(cmd)) {
+        return Some(format!(
+            "`{cmd}` exits the same way whatever the child did, so its status is not a verdict"
+        ));
+    }
+    // One word with no shell syntax in it NAMES a program (`cargo` waits for no arguments and
+    // exits 1), so the question is whether that program is here at all. A word with a `/` in it
+    // names a FILE in the tree the VM is booted on, which is not this box's to look at.
+    let one_word = !cmd
+        .chars()
+        .any(|c| c.is_whitespace() || ";|&<>$()`\"'*?[]{}#~".contains(c));
+    if one_word && !cmd.contains('/') && !resolves(cmd) {
+        return Some(format!(
+            "`{cmd}` is one word, it is not a program on this box's PATH, and a check is a command \
+             that runs"
+        ));
+    }
+    None
+}
+
+/// Whether `word` is a program on this box's `PATH`: what [`verify_placeholder`] is handed in
+/// production for a bare name. A path is never asked here - it names a file in the copied tree.
+fn a_program_here(word: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &std::path::Path| {
+        std::fs::metadata(p)
+            .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    };
+    std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(word))))
+        .unwrap_or(false)
+}
+
+/// The refusal a `task` call gets for a name a RUNNING child of this session already answers to.
+///
+/// One sentence, in the tool's own words, because a caller that named a child it is already running
+/// meant to reach that child: silently starting a second under `<name>-2` is two agents on one job,
+/// and no answer says so (R519).
+pub fn a_running_child_has_that_name(slug: &str) -> String {
+    format!("`{slug}` is running; `task_message` reaches it; another slug starts a new child")
 }
 
 impl Placement {
@@ -246,6 +339,61 @@ impl Placement {
             _ => None,
         }
     }
+}
+
+/// Whether the spawn a tree PLACEMENT belongs to has been stopped while it opened.
+///
+/// A stop is a question the opening thread asks at every step it can leave - one file of the
+/// tree copy, a `firecode up` in flight, an ssh step of a checkout's send - so a `job_kill` that
+/// lands on a child which has not opened yet ends the work instead of waiting for a 5 GiB copy
+/// and a VM boot to finish for nobody (R519). It is a question and not a message because the
+/// reader is blocked inside a call: nothing can be delivered to it, so the call it is in has to
+/// look for itself.
+#[derive(Clone, Default)]
+pub struct Stop(Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>);
+
+impl Stop {
+    /// A stop nobody asks: what a caller that cannot be stopped carries.
+    pub fn none() -> Stop {
+        Stop(None)
+    }
+
+    /// A stop that asks `asked` every time it is read.
+    pub fn asked(asked: impl Fn() -> bool + Send + Sync + 'static) -> Stop {
+        Stop(Some(std::sync::Arc::new(asked)))
+    }
+
+    /// Whether this spawn has been stopped. Cheap, because it is read per copied file.
+    pub fn hit(&self) -> bool {
+        self.0.as_ref().is_some_and(|asked| asked())
+    }
+
+    /// Whether a stop was ever plugged in: a caller that would otherwise ask a question nobody
+    /// can answer can skip the check entirely.
+    pub fn is_wired(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl std::fmt::Debug for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A closure has no Debug, and what a reader of a spec needs is whether one is there.
+        f.write_str(if self.is_wired() {
+            "Stop(asked)"
+        } else {
+            "Stop(none)"
+        })
+    }
+}
+
+/// What a placement says when it was abandoned part-way, so the answer names the step a stop
+/// reached: `what` is that step, in the words the placement's own refusals use.
+pub fn stopped_while_opening(what: &str) -> String {
+    format!(
+        "stopped while opening: `job_kill` reached this subagent before its session opened, so \
+         {what} was abandoned and torn down instead of being carried to the end. It never ran a \
+         turn, so there is nothing to collect and nothing was copied back."
+    )
 }
 
 /// What one `task` call asked for, beyond the prompt.
@@ -1031,6 +1179,20 @@ pub trait TaskRunner: Send + Sync {
     /// Whether this child is waiting for a place under the running-children cap and has not opened.
     fn queued(&self, _handle: &str) -> bool {
         false
+    }
+
+    /// Whether this child has been told to stop and has not ended yet: `job_kill` reached it - an
+    /// opening child included - so it is winding down, and its state is not news about the work.
+    /// A reader that had only *running* to say about it read a stop as business as usual (R519).
+    fn stopping(&self, _handle: &str) -> bool {
+        false
+    }
+
+    /// The handle of a RUNNING child of this session that already answers to `slug`, when one is.
+    /// A name is an address: a `task` that asked for one in use meant to reach that child, so the
+    /// spawn is refused rather than renamed behind the caller's back.
+    fn running_named(&self, _slug: &str) -> Option<String> {
+        None
     }
 
     /// The children a handle or a name may resolve to, with their slugs: what [`resolve_child`]
@@ -2616,6 +2778,14 @@ impl Tool for TaskResultTool {
                         "gone with no answer — it stopped {where_}; nothing is running it, and no \
                          record of it was ever written"
                     ),
+                    (None, TaskStatus::Running { note, .. }) if self.runner.stopping(h) => {
+                        // A stop reached it and it has not ended yet: the note is the spawn's
+                        // account of the opening it is WINDING DOWN, which is not the child's work.
+                        match note {
+                            Some(n) => format!("stopping — {n}"),
+                            None => "stopping".to_string(),
+                        }
+                    }
                     (None, TaskStatus::Running { note, .. }) => match (status.doing(), note) {
                         (Some(doing), Some(n)) => format!("{} — {n}", doing.said()),
                         (Some(doing), None) => doing.said().to_string(),
@@ -2757,6 +2927,24 @@ impl Tool for TaskResultTool {
                     "{why}\n\nIts own last word: \n\n{answer}\n\nNothing else of its work is \
                      lost: it has its own session, and `transcript` with session=\"{handle}\" \
                      reads it."
+                ),
+            ),
+            // A stop reached it and it has not ended yet. Said before the two Running arms, or a
+            // `job_kill` would leave the model reading *running* about a child that is winding
+            // down - the state the report's caller could do nothing about (R519).
+            TaskStatus::Running { .. } if self.runner.stopping(handle) => Invocation::abstained(
+                format!("subagent `{label}` is stopping"),
+                format!(
+                    "`job_kill` reached `{label}` and it has not ended yet, so it is winding down \
+                     and nothing it is doing now is the work you started.{}{} Its ending reaches \
+                     you on its own: a child stopped before its first turn never runs one, and a \
+                     child stopped mid-turn ends at its next boundary. Nothing is copied back from \
+                     a child that ran no turn.",
+                    the_daemons_note(&status),
+                    status
+                        .child_now()
+                        .map(|said| format!(" Right now {said}."))
+                        .unwrap_or_default()
                 ),
             ),
             // The sentence that said one thing about three states: "still working" was printed

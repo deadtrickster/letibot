@@ -1836,6 +1836,19 @@ impl Harness {
         self.runtime.backend.close()
     }
 
+    /// The session is over and there is nothing to keep: the same teardown as [`Self::close_backend`],
+    /// through [`ExecBackend::discard`], so a substrate that would otherwise copy its work back does
+    /// not - a child stopped before its first turn ran produced none (R519).
+    pub fn discard_backend(&self) -> Option<String> {
+        if self.cfg.placement.is_vm() {
+            let _ = self.jobs_lost_with_the_vm();
+        }
+        if let Some(w) = &self.job_watch {
+            w.stop();
+        }
+        self.runtime.backend.discard()
+    }
+
     /// The switch that was waiting for the turn to end, taken: the other half of `set_provider`'s gate. A failure
     /// leaves the session on the model it is on, which is a working session, and says so under its own code.
     pub(crate) fn apply_pending_switch(&mut self) {

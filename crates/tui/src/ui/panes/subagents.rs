@@ -34,6 +34,11 @@ pub(crate) const QUEUED_MARK: &str = "[ ]";
 /// What a queued child's detail line says in place of rano's `waiting`.
 pub(crate) const QUEUED_WORDS: &str = "queued, not started";
 
+/// What a STOPPING child's detail line says, under a row rano can only draw as `waiting`: the state
+/// word rano's table has no mark for, spelled where a person reads it (R519).
+pub(crate) const STOPPING_WORDS: &str =
+    "stopping — `job_kill` reached it; nothing it is doing now is the work";
+
 impl App {
     /// The subagent tree: the children this session spawned, drawn from [`App::subagent_stops`] -
     /// the list the arrows, Enter and `p` read - so the drawn mark and the key that acts cannot
@@ -89,11 +94,12 @@ impl App {
         content
     }
 
-    /// A running child's mark is green: running is progress, and yellow is spent on the one live state that
-    /// is not - a child parked on the cap ([`App::with_queued_marks`]) - as the count on the composer's top
-    /// edge spends it ([`App::box_top`]).
+    /// A running child's mark is green: running is progress, and yellow is spent on the live states that
+    /// are not - a child parked on the cap ([`App::with_queued_marks`]) and a child winding down after
+    /// `job_kill` (R519) - as the count on the composer's top edge spends it ([`App::box_top`]).
     fn with_progress_marks(&self, mut content: PaneLines, stops: &[SubStop]) -> PaneLines {
         let role = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Success));
+        let pending = crate::ui::severity::role(Some(letibot_sessionlog::pane::Role::Pending));
         for (k, stop) in stops.iter().enumerate() {
             let SubStop::Agent(i) = stop else { continue };
             let Some(s) = self.subagents.get(*i) else {
@@ -109,6 +115,8 @@ impl App {
             else {
                 continue;
             };
+            // A child that was told to stop is not making progress, so its mark is not the green one.
+            let role = if s.is_stopping() { pending } else { role };
             if let Some(mark) = line.spans.iter_mut().find(|s| s.content == "[~]") {
                 *mark = Span::role("[~]", role);
             }
@@ -117,20 +125,20 @@ impl App {
     }
 
     /// The pane's rows with one more under every child that has something of its own to say: a child
-    /// held for its jobs, and a child waiting for a place. The state word rano draws is `waiting`,
-    /// which names the state and not the work, so the daemon's own sentence - which names each job,
-    /// or the cap that parked it - is drawn under it.
+    /// held for its jobs, a child waiting for a place, and a child winding down after `job_kill`. The
+    /// state word rano draws is `waiting`, which names the state and not the work, so the daemon's own
+    /// sentence - which names each job, or the cap that parked it - is drawn under it.
     fn with_held_rows(&self, content: PaneLines, stops: &[SubStop]) -> PaneLines {
         // Where each child's sentence goes: rano draws a child on one row and one detail line under
         // it, and the clamp is for a pane that drew fewer rows than its stops claim.
         let mut at: Vec<(usize, String)> = Vec::new();
         for (k, stop) in stops.iter().enumerate() {
             let SubStop::Agent(i) = stop else { continue };
-            let Some(said) = self
-                .subagents
-                .get(*i)
-                .and_then(|s| s.held_for().or_else(|| s.queued_for()))
-            else {
+            let Some(said) = self.subagents.get(*i).and_then(|s| {
+                s.held_for()
+                    .or_else(|| s.queued_for())
+                    .or_else(|| s.is_stopping().then_some(STOPPING_WORDS))
+            }) else {
                 continue;
             };
             if let Some(row) = content.stop_rows.get(k) {
@@ -178,8 +186,10 @@ impl App {
                     // grouped with the finished. What it is held FOR is the line under the row. A
                     // child waiting for a `[subagents]` place is the same case one step earlier: the
                     // cap has parked it, it has not started, and this head draws its own mark
-                    // ([`QUEUED_MARK`]) plus the daemon's sentence under the row.
-                    state: if s.held_for().is_some() || s.is_queued() {
+                    // ([`QUEUED_MARK`]) plus the daemon's sentence under the row. A child `job_kill`
+                    // reached is the third: it is winding down, its mark is the pending one, and
+                    // [`STOPPING_WORDS`] under the row is where the word `stopping` is said (R519).
+                    state: if s.held_for().is_some() || s.is_queued() || s.is_stopping() {
                         "running".to_string()
                     } else {
                         s.state.clone()

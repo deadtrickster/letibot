@@ -545,6 +545,10 @@ pub struct FirecodeSpec {
     /// default - means they are REMOVED from the copy, because a guest is another machine and these
     /// files hold credentials. A mounted folder is the operator's own tree and is never touched.
     pub dotenv_carry_vm: bool,
+    /// Whether the spawn this VM is being booted for has been stopped: asked before the copy, while
+    /// it runs, before the boot, and while the boot is in flight, so an opening that nobody wants
+    /// any more stops where it is instead of delivering a VM five minutes later (R519).
+    pub stop: crate::builtins::task::Stop,
 }
 
 impl FirecodeSpec {
@@ -604,6 +608,7 @@ impl FirecodeSpec {
             boot: None,
             // Off by default: a `.env` holds credentials, and a guest is another machine.
             dotenv_carry_vm: false,
+            stop: crate::builtins::task::Stop::none(),
             copy_max: std::env::var("LETIBOT_FIRECODE_COPY_MAX")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
@@ -768,7 +773,13 @@ impl FirecodeBackend {
             remove: !mounted,
         };
         if !mounted {
-            copy_tree(&spec.source, &project, &spec.exclude, spec.copy_max)?;
+            copy_tree(
+                &spec.source,
+                &project,
+                &spec.exclude,
+                spec.copy_max,
+                &spec.stop,
+            )?;
             own_git(&project, &spec.source)?;
             // The project's `.env` files: rsync brought the source's, and `[dotenv] carry_to_vm`
             // decides whether they stay. Off by default - these files hold credentials and a guest
@@ -777,6 +788,16 @@ impl FirecodeBackend {
             for why in crate::dotenv::carry::settle_vm_copy(&project, spec.dotenv_carry_vm) {
                 eprintln!("letibot: {why}");
             }
+        }
+
+        // The layers and the boot are the two things left that cost minutes, and neither is worth
+        // starting for a spawn that has been stopped: the copy goes with the unwind above (R519).
+        if spec.stop.hit() {
+            return Err(BackendError::Io(
+                crate::builtins::task::stopped_while_opening(
+                    "copying the tree this VM was to be booted on",
+                ),
+            ));
         }
 
         // Layers are attached to a PATH, and the copy has a path of its own: the source's
@@ -842,8 +863,24 @@ impl FirecodeBackend {
             args.push("--verify".to_string());
             args.push(check.clone());
         }
-        let up = match crate::rpc::run_bounded_env(&bin, &args, admitted.up, &firecode_env(spec)) {
+        let stop = || spec.stop.hit();
+        let up = match crate::rpc::run_bounded_env_until(
+            &bin,
+            &args,
+            admitted.up,
+            &firecode_env(spec),
+            &stop,
+        ) {
             crate::rpc::Ended::Answered(out) => out,
+            // A stop reached the boot in flight: the client was killed with everything it started,
+            // so the run is told to go down and the copy goes with it, and the answer says which
+            // of the two endings this was rather than blaming a deadline that never passed.
+            crate::rpc::Ended::TimedOut if spec.stop.hit() => {
+                unwind.vm = true;
+                return Err(BackendError::Io(
+                    crate::builtins::task::stopped_while_opening("booting the VM"),
+                ));
+            }
             crate::rpc::Ended::TimedOut => {
                 // A boot nobody can see the end of is not a VM to hand to a session. The run
                 // may exist, so the unwind below is told to bring one down - bounded since
@@ -867,6 +904,14 @@ impl FirecodeBackend {
                 admitted.said(),
                 String::from_utf8_lossy(&up.stderr).trim()
             )));
+        }
+        // A stop that landed in the instant between the client answering and here: the VM is up,
+        // so the unwind brings it down rather than leaving it for a session that never opens.
+        if spec.stop.hit() {
+            unwind.vm = true;
+            return Err(BackendError::Io(
+                crate::builtins::task::stopped_while_opening("booting the VM"),
+            ));
         }
         unwind.vm = true;
         let run = run_id(&bin, &project).unwrap_or_default();
@@ -1327,6 +1372,77 @@ impl FirecodeBackend {
         }
     }
 
+    /// Bring the VM down and let NOTHING come back: the guest produced no work.
+    ///
+    /// A child stopped before its first turn ran made nothing to collect, and [`Self::down`] would
+    /// still copy the guest's whole tree out (`debugfs -R rdump /` on a 5 GiB tree) and wait for
+    /// firecode's record of it - minutes spent delivering nothing, after the session the work was
+    /// for is over (R519). `firecode down --discard --no-wait` is firecode's own door for it: the
+    /// VM stops, no copy is taken, and the client returns at once.
+    pub fn abandon(&self) -> Option<String> {
+        if !self.owns {
+            return Some(if self.mounted {
+                format!(
+                    "the session ran in a VM it joined (run {}), with {} mounted read-write: the \
+                     VM stays up for the session that started it, and nothing was copied back",
+                    self.joined.as_deref().unwrap_or(&self.run),
+                    self.project.display()
+                )
+            } else {
+                format!(
+                    "the subagent ran in its parent's VM, in {}: that VM stays up for its parent, \
+                     and nothing was copied back",
+                    self.project.display()
+                )
+            });
+        }
+        if let Some(name) = &self.pool {
+            // A pooled VM's tree is the pool's: it goes back asleep exactly as [`Self::down`] does.
+            self.return_to_pool();
+            return Some(format!(
+                "this reviewer ran in the pooled VM `{name}`, which went back to the pool asleep. \
+                 Nothing was copied back"
+            ));
+        }
+        LIVE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|vm| vm.project != self.project);
+        let said = crate::rpc::run_bounded(
+            &self.bin,
+            &[
+                "down".to_string(),
+                "--project".to_string(),
+                self.project.display().to_string(),
+                "--discard".to_string(),
+                "--no-wait".to_string(),
+            ],
+            CLIENT_TIMEOUT,
+        );
+        // The copy this VM was booted on is not work: nothing ran in it. `remove_copy` still asks
+        // `keep::holds_work` first, so a copy something did write to is kept and said, not deleted.
+        self.remove_copy();
+        let down = match said {
+            crate::rpc::Ended::Answered(out) if out.status.success() => String::new(),
+            crate::rpc::Ended::Answered(out) => format!(
+                "; `firecode down --discard` answered {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            _ => "; `firecode down --discard` did not answer, so the VM may still be coming down"
+                .to_string(),
+        };
+        match self.kept.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            Some(why) => Some(format!(
+                "the subagent ran no turn, so nothing was copied back - and the copy it was \
+                 booted on was KEPT, because {why}{down}"
+            )),
+            None => Some(format!(
+                "the subagent ran no turn, so nothing was copied back: the VM was stopped with \
+                 `--discard` and the copy it was booted on removed{down}"
+            )),
+        }
+    }
+
     /// Item 2: `firecode state release <name> --json` at the end of a session. `Ok` is work that
     /// came out (or nothing to extract) and the copy may go; `Err` is a refusal, whose holder
     /// keeps the copy and leaves a record the reaper retries the extraction from once.
@@ -1752,6 +1868,11 @@ impl ExecBackend for FirecodeBackend {
             .map(|p| p as Arc<dyn crate::exec::ProcessHost>)
     }
 
+    /// A session that ran no turn: down with `--discard`, and nothing copied back.
+    fn discard(&self) -> Option<String> {
+        self.abandon()
+    }
+
     fn close(&self) -> Option<String> {
         let pooled = self.pool.clone();
         self.down();
@@ -2060,6 +2181,9 @@ impl ExecBackend for FirecodeBackend {
 /// How long `down` waits on a copy-out firecode says is still `pending`. Long, because the
 /// work is in it; bounded, because a teardown that never returns holds the daemon's worker.
 const COPY_OUT_CAP: std::time::Duration = std::time::Duration::from_secs(600);
+/// The wall clock on the tree copy a VM is booted on. Not a budget for the work - a 5 GiB tree
+/// takes as long as it takes - but the point past which rsync is a lost stream rather than a copy.
+const COPY_BOUND: std::time::Duration = std::time::Duration::from_secs(1800);
 /// The wait for a firecode that keeps no copy-out record: the sibling, or the run's record.
 const LEGACY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -2374,9 +2498,27 @@ fn human(bytes: u64) -> String {
 
 /// Copy `from` under `to`, after measuring it and refusing by size: the failure this guards is not
 /// an error rsync reports, because a copy that succeeds after ten minutes and 112 GB is a success.
-fn copy_tree(from: &Path, to: &Path, exclude: &[String], max: u64) -> Result<(), BackendError> {
+///
+/// `stop` ends it where it is: rsync is polled, not waited on, so a `job_kill` that lands on this
+/// spawn does not have to sit out five gigabytes before anything happens (R519).
+fn copy_tree(
+    from: &Path,
+    to: &Path,
+    exclude: &[String],
+    max: u64,
+    stop: &crate::builtins::task::Stop,
+) -> Result<(), BackendError> {
     if !from.is_dir() {
         return Err(BackendError::NotADirectory(from.display().to_string()));
+    }
+    // A stop that is already in copies nothing, and does not even MEASURE the tree: the walk is a
+    // read of every file, which is work for a spawn nobody wants (R519).
+    if stop.hit() {
+        return Err(BackendError::Io(
+            crate::builtins::task::stopped_while_opening(
+                "copying the tree this VM was to be booted on",
+            ),
+        ));
     }
     let size = measure_copy(from, to, exclude)?;
     if size > max {
@@ -2395,11 +2537,32 @@ fn copy_tree(from: &Path, to: &Path, exclude: &[String], max: u64) -> Result<(),
             human(DEFAULT_COPY_MAX)
         )));
     }
-    let out = rsync_cmd(from, to, exclude).output().map_err(|e| {
-        BackendError::Io(format!(
-            "rsync: {e} (rsync is required to copy the tree a VM is booted on)"
-        ))
-    })?;
+    let out = match crate::rpc::run_command_until(rsync_cmd(from, to, exclude), COPY_BOUND, &|| {
+        stop.hit()
+    }) {
+        crate::rpc::Ended::Answered(out) => out,
+        crate::rpc::Ended::TimedOut if stop.hit() => {
+            return Err(BackendError::Io(
+                crate::builtins::task::stopped_while_opening(
+                    "copying the tree this VM was to be booted on",
+                ),
+            ));
+        }
+        crate::rpc::Ended::TimedOut => {
+            return Err(BackendError::Io(format!(
+                "copying {} to {} did not finish within {} s and was killed with everything it \
+                 had started; nothing was placed",
+                from.display(),
+                to.display(),
+                COPY_BOUND.as_secs()
+            )));
+        }
+        crate::rpc::Ended::Unstartable(why) => {
+            return Err(BackendError::Io(format!(
+                "{why} (rsync is required to copy the tree a VM is booted on)"
+            )));
+        }
+    };
     if !out.status.success() {
         return Err(BackendError::Io(format!(
             "copying {} to {}: {}",

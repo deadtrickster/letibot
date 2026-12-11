@@ -653,7 +653,14 @@ fn excludes_apply_at_any_depth_not_only_at_the_root() {
     file(&src.join("target/root-level"), 5000);
 
     let exclude = FirecodeSpec::new(&src, "t").exclude;
-    copy_tree(&src, &dst, &exclude, u64::MAX).unwrap();
+    copy_tree(
+        &src,
+        &dst,
+        &exclude,
+        u64::MAX,
+        &crate::builtins::task::Stop::none(),
+    )
+    .unwrap();
 
     assert!(dst.join("repo/crates/a/src/lib.rs").exists());
     assert!(
@@ -682,9 +689,15 @@ fn a_copy_over_the_ceiling_is_refused_with_its_size_named_and_nothing_written() 
     file(&src.join("repo/data/blob"), 200_000);
     let exclude = FirecodeSpec::new(&src, "t").exclude;
 
-    let err = copy_tree(&src, &dst, &exclude, 100_000)
-        .unwrap_err()
-        .to_string();
+    let err = copy_tree(
+        &src,
+        &dst,
+        &exclude,
+        100_000,
+        &crate::builtins::task::Stop::none(),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(err.contains("refusing to copy"), "{err}");
     assert!(
         err.contains("195 MiB") || err.contains("200000 bytes"),
@@ -694,7 +707,14 @@ fn a_copy_over_the_ceiling_is_refused_with_its_size_named_and_nothing_written() 
     assert!(!dst.exists(), "the refusal wrote the copy anyway");
 
     // The same tree under the ceiling copies.
-    copy_tree(&src, &dst, &exclude, 1_000_000).unwrap();
+    copy_tree(
+        &src,
+        &dst,
+        &exclude,
+        1_000_000,
+        &crate::builtins::task::Stop::none(),
+    )
+    .unwrap();
     assert!(dst.join("repo/data/blob").exists());
     let _ = std::fs::remove_dir_all(&src);
     let _ = std::fs::remove_dir_all(dst.parent().unwrap());
@@ -1614,5 +1634,151 @@ fn a_placement_with_no_owner_passes_no_stamp() {
     assert!(!argv.contains("--owner"), "{argv}");
     assert!(!argv.contains("--purpose"), "{argv}");
     drop(b);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// R519. A spawn stopped before its VM was placed does no work at all: the copy is not made and
+/// the boot is not started, so nothing is left to tear down and nothing to collect.
+#[test]
+fn a_stop_before_the_placement_copies_nothing_and_boots_nothing() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let root = tmp("stop-before");
+    let src = root.join("src");
+    file(&src.join("a.txt"), 10);
+    let arms = "up) touch \"$ROOT/upted\"; exit 0 ;;\n\
+                info) echo '{\"run\":\"r1\"}' ;;\n\
+                layer) exit 0 ;;\n\
+                down) touch \"$ROOT/downed\" ;;";
+    let bin = stub_firecode(&root.join("fc"), arms);
+    let mut spec = spec_with(&src, &root.join("cache"), &bin);
+    spec.stop = crate::builtins::task::Stop::asked(|| true);
+    let e = FirecodeBackend::up(&spec)
+        .expect_err("a stopped spawn places nothing")
+        .to_string();
+    assert!(e.contains("stopped while opening"), "{e}");
+    assert!(e.contains("copying the tree"), "it names the step: {e}");
+    assert!(
+        !root.join("fc").join("upted").exists(),
+        "a VM was booted for a spawn that had been stopped"
+    );
+    assert!(
+        !root.join("cache").join("child").exists(),
+        "the copy was left behind"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// R519. A stop that lands while the copy is running abandons it where it is: the partial copy is
+/// removed rather than kept as debris, and no boot follows it.
+#[test]
+fn a_stop_during_the_copy_abandons_it_and_leaves_no_partial_copy() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let root = tmp("stop-mid-copy");
+    let src = root.join("src");
+    // Enough files that rsync is still working at the first poll, so the stop lands INSIDE the
+    // copy rather than before it.
+    for n in 0..600 {
+        file(&src.join(format!("d{}/f{n}.txt", n % 20)), 1024);
+    }
+    let arms = "up) touch \"$ROOT/upted\"; exit 0 ;;\n\
+                info) echo '{\"run\":\"r1\"}' ;;\n\
+                layer) exit 0 ;;\n\
+                down) touch \"$ROOT/downed\" ;;";
+    let bin = stub_firecode(&root.join("fc"), arms);
+    let mut spec = spec_with(&src, &root.join("cache"), &bin);
+    let polls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = polls.clone();
+    spec.stop = crate::builtins::task::Stop::asked(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1
+    });
+    let e = FirecodeBackend::up(&spec)
+        .expect_err("a copy that was stopped places nothing")
+        .to_string();
+    assert!(e.contains("stopped while opening"), "{e}");
+    assert!(e.contains("copying the tree"), "it names the step: {e}");
+    assert!(
+        !root.join("cache").join("child").exists(),
+        "the partial copy was left behind"
+    );
+    assert!(
+        !root.join("fc").join("upted").exists(),
+        "the boot ran after the copy was abandoned"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// R519. A stop that lands while `firecode up` is in flight kills the client: the call returns in
+/// seconds rather than when the boot finishes, the VM it may have started is brought down, and the
+/// answer says which ending this was instead of blaming a deadline that never passed.
+#[test]
+fn a_stop_during_the_boot_kills_it_and_brings_the_vm_down() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let root = tmp("stop-mid-boot");
+    let src = root.join("src");
+    file(&src.join("a.txt"), 10);
+    // The boot takes half a minute: only a killed client returns before that.
+    let arms = "up) sleep 30 ;;\n\
+                info) echo '{\"run\":\"r1\"}' ;;\n\
+                layer) exit 0 ;;\n\
+                down) touch \"$ROOT/downed\" ;;";
+    let bin = stub_firecode(&root.join("fc"), arms);
+    let mut spec = spec_with(&src, &root.join("cache"), &bin);
+    let began = std::time::Instant::now();
+    spec.stop = crate::builtins::task::Stop::asked(move || {
+        began.elapsed() >= std::time::Duration::from_millis(300)
+    });
+    let started = std::time::Instant::now();
+    let e = FirecodeBackend::up(&spec)
+        .expect_err("a boot nobody wants any more places nothing")
+        .to_string();
+    let took = started.elapsed();
+    assert!(
+        took < std::time::Duration::from_secs(15),
+        "the boot was waited out ({took:?}), not killed"
+    );
+    assert!(e.contains("stopped while opening"), "{e}");
+    assert!(e.contains("booting the VM"), "it names the step: {e}");
+    // The unwind ran: a VM may have started, so one is told to go down.
+    assert!(
+        root.join("fc").join("downed").exists(),
+        "the VM was left up for a spawn that never opened"
+    );
+    assert!(
+        !root.join("cache").join("child").exists(),
+        "the copy was left behind"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// R519, second half: a child that ran no turn has nothing to collect, so its end asks firecode for
+/// no copy-out at all - `down --discard --no-wait` - instead of copying a 5 GiB tree back to deliver
+/// nothing.
+#[test]
+fn a_session_that_ran_no_turn_asks_firecode_for_no_copy_out() {
+    let _alone = DOWN_ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let root = tmp("discard");
+    let src = root.join("src");
+    file(&src.join("a.txt"), 10);
+    let arms = "up) exit 0 ;;\n\
+                info) echo '{\"run\":\"r1\"}' ;;\n\
+                layer) exit 0 ;;\n\
+                down) printf '%s\\n' \"$*\" >> \"$ROOT/argv\" ;;";
+    let bin = stub_firecode(&root.join("fc"), arms);
+    let b = FirecodeBackend::up(&spec_with(&src, &root.join("cache"), &bin)).expect("a VM");
+    let said = b.abandon().expect("the end is said");
+    let argv = std::fs::read_to_string(root.join("fc").join("argv")).expect("the down's argv");
+    assert_eq!(
+        argv.trim(),
+        format!(
+            "down --project {} --discard --no-wait",
+            b.project().display()
+        ),
+        "the copy-out was not refused"
+    );
+    assert!(said.contains("nothing was copied back"), "{said}");
+    assert!(
+        !root.join("cache").join("child").exists(),
+        "the copy of a session that made nothing was kept"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

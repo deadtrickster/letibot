@@ -66,6 +66,64 @@ fn the_card_says_when_the_call_is_a_subagents_and_names_it() {
     );
 }
 
+/// R519: a child `job_kill` reached is drawn as STOPPING, and it is not one of the running
+/// children - the two facts a head owed the caller that was told `running` about a copy and a boot
+/// being torn down.
+#[test]
+fn a_stopping_child_is_drawn_as_stopping_and_is_not_counted_as_running() {
+    let mut a = app();
+    let spawn = |state: &str, id: &str| {
+        ServerFrame::Event(env(
+            1,
+            SessionEvent::Subagent {
+                subagent_id: id.into(),
+                state: state.into(),
+                prompt: "carry the nightly".into(),
+                role: "coder".into(),
+                task: String::new(),
+                model: String::new(),
+                answer: None,
+                slug: "night-lubuntu1".into(),
+            },
+        ))
+    };
+    a.apply(spawn("opening", "s-sub-open"));
+    a.apply(spawn("opening", "s-sub-two"));
+    assert_eq!(two_running_children(&a), 2, "two opening children");
+    // The daemon's own word, for one of them.
+    a.apply(spawn("stopping", "s-sub-open"));
+    let row = a
+        .subagents
+        .iter()
+        .find(|s| s.session_id == "s-sub-open")
+        .expect("the row");
+    assert_eq!(row.state, "stopping");
+    assert!(row.is_stopping());
+    assert!(!row.is_finished(), "it has not ended yet");
+    assert_eq!(
+        two_running_children(&a),
+        1,
+        "a stopping child counted as a running subagent"
+    );
+    // The pane says the word: rano's table has no mark for it, so the row carries it as the line
+    // under the child.
+    a.key(Key::CtrlG);
+    let screen = a.screen(110, 30).join("\n");
+    assert!(
+        screen.contains("stopping"),
+        "the pane never says it: {screen}"
+    );
+}
+
+/// What the composer's top edge counts as running subagents: the one predicate `box_top` uses, read
+/// here so a test of the count cannot drift from it.
+fn two_running_children(a: &App) -> usize {
+    a.subagents
+        .iter()
+        .filter(|s| !s.is_finished() && !s.is_queued() && !s.is_stopping())
+        .count()
+}
+
 #[test]
 fn ctrl_g_opens_the_subagent_tree_and_esc_closes_it() {
     let mut a = app();

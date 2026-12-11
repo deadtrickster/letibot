@@ -1154,6 +1154,58 @@ fn a_full_gate_on_one_machine_does_not_stop_a_placement_on_another() {
     assert_eq!(b.read("README").expect("it reads"), b"the first commit\n");
 }
 
+/// R519. A spawn stopped before its checkout was sent never sends it: the placement refuses at its
+/// first step, names that step, and the machine is not touched at all.
+#[test]
+fn a_stop_before_the_placement_sends_nothing_to_the_host() {
+    let fake = Fake::new("stopped-before", "exec bash -lc \"$last\"");
+    let (repo, paths) = repo_and_paths(&fake.dir.join("rig"));
+    let spec = spec_for(&fake, &repo, &paths, Duration::from_secs(10));
+    let e = SshBackend::place_until(&spec, letibot_tools::builtins::task::Stop::asked(|| true))
+        .expect_err("a stopped spawn places nothing")
+        .to_string();
+    assert!(e.contains("stopped while opening"), "{e}");
+    assert!(
+        fake.calls().is_empty(),
+        "the machine was sent something anyway: {:?}",
+        fake.calls()
+    );
+}
+
+/// R519, second half: a session that ran no turn is torn down without its branch being fetched
+/// back. Its processes are still swept and its owner home's build output is still freed, so this is
+/// a smaller teardown and not a missing one.
+#[test]
+fn a_session_that_ran_no_turn_brings_no_branch_back() {
+    let fake = Fake::new("discard", "exec bash -lc \"$last\"");
+    let (repo, paths) = repo_and_paths(&fake.dir.join("rig"));
+    let b = place_patiently(&spec_for(&fake, &repo, &paths, Duration::from_secs(30)))
+        .expect("the placement is arranged");
+    let fetched_before = fake.count("fetch");
+    let said = b.discard().expect("the end is said");
+    assert!(
+        said.contains("nothing was brought back"),
+        "the answer says what did not happen: {said}"
+    );
+    assert_eq!(
+        fake.count("fetch"),
+        fetched_before,
+        "the branch was fetched home for a child that ran no turn: {:?}",
+        fake.calls()
+    );
+    assert!(
+        !said.contains("came back here"),
+        "the answer must not claim a branch it never fetched: {said}"
+    );
+    // And the local repository itself: no back-branch means nothing was fetched home, whatever the
+    // fake ssh was asked. `branch_home` is the same proof a placement's close reads to decide the
+    // checkout on that machine may go.
+    assert!(
+        !letibot_tools::remote::branch_home(&repo, &fake.name, "s-01abcdef"),
+        "the back-branch is in the local repository, so the branch was fetched home"
+    );
+}
+
 /// A host that stops answering does not hold any operation that is not a command: the fake
 /// answers until a marker appears, and every call after it must come back inside its own bound
 /// naming the host and the step. The bound is two seconds here, twenty in production.

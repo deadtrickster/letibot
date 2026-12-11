@@ -1074,6 +1074,15 @@ impl Harness {
         // `HostBackend::executable` would be choosing no boundary, which no daemon may do on an
         // operator's behalf, and a downgrade closes doors here too. leticode roots at `/`.
         use letibot_tools::schema::Access as Cls;
+        // A spawn that was stopped before its seat was placed: nothing below is worth doing for it,
+        // and a VM would be booted for a child that is already over (R519).
+        if cfg.stop.hit() {
+            return Err(HarnessError::Setup(
+                letibot_tools::builtins::task::stopped_while_opening(
+                    "placing this session's tools",
+                ),
+            ));
+        }
         // The perimeter this session's commands run in, resolved once: the table its config names,
         // else the one its parent's spawn composed for it, else its level's default. Resolved
         // BEFORE the seat, because a config that is refused must refuse the session.
@@ -1449,6 +1458,10 @@ impl Harness {
                 spec.dotenv_carry_vm = dotenv.carry_to_vm;
                 spec.up_args = cfg.vm_args.clone();
                 spec.verify = cfg.vm_verify.clone();
+                // And the spawn's own stop: the copy and the boot ask it at every step they can
+                // leave, so a child killed while opening does not spend five minutes delivering a
+                // VM nobody is waiting for (R519).
+                spec.stop = cfg.stop.clone();
                 // The owner stamp item 1 asks every run to carry: the session, the project it
                 // works in, and what it is for - a queue reviewer's VM is the one the pool may
                 // hand to the next review.
@@ -1571,7 +1584,9 @@ impl Harness {
                     cfg.session_id.clone(),
                 )),
             };
-            let sb = letibot_tools::remote::SshBackend::place(&spec)
+            // The spawn's stop rides the connection: a child killed while its checkout is being
+            // sent stops at the next step rather than after the whole placement (R519).
+            let sb = letibot_tools::remote::SshBackend::place_until(&spec, cfg.stop.clone())
                 .map_err(|e| HarnessError::Setup(e.to_string()))?;
             // A stalled host call is on the head while it stalls, not only when it fails.
             {

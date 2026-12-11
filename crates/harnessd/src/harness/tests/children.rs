@@ -3787,3 +3787,130 @@ fn a_child_on_a_self_hosted_subagent_choice_keeps_its_door_across_a_reopen() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// R519. A `task` that names a child still RUNNING is the same child, not a label to reuse: before
+/// this it silently became `<slug>-2`, a second agent on one job, and no answer said so.
+#[test]
+fn a_name_a_running_child_answers_to_is_refused_before_anything_spawns() {
+    use letibot_tools::builtins::task::{TaskRunner as _, TaskSpec};
+    let (runner, hub, dir) = a_parent_with_a_hub("slug-in-use");
+    // The state the report's call found: this session's child, RUNNING under a name.
+    let held = Arc::new(TaskSlot::new("s-parent").with_slug("night-lubuntu1"));
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push(("s-parent-sub-night".into(), held));
+    let before = runner.slots.lock().expect("task slots").len();
+
+    let spec = TaskSpec {
+        slug: Some("night-lubuntu1".into()),
+        ..a_host_spec()
+    };
+    let e = runner
+        .start("carry on with the nightly", &spec)
+        .expect_err("a name a running child answers to is not a second child");
+    assert_eq!(
+        e,
+        "`night-lubuntu1` is running; `task_message` reaches it; another slug starts a new child"
+    );
+    assert_eq!(
+        runner.slots.lock().expect("task slots").len(),
+        before,
+        "a child was added for a spawn that was refused"
+    );
+    assert!(
+        the_childs_rows(&hub, "s-parent-sub-night").is_empty(),
+        "nothing was said about the child that is running"
+    );
+    // The refusal is about a RUNNING child and not about a name ever used: a child that has
+    // ANSWERED leaves its name free, which is what keeps a nightly re-spawn possible.
+    let done = Arc::new(TaskSlot::new("s-parent").with_slug("yesterday"));
+    done.settle(letibot_tools::builtins::task::TaskStatus::Done {
+        answer: "its answer".into(),
+        child: None,
+    });
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push(("s-parent-sub-old".into(), done));
+    assert_eq!(
+        runner.running_named("night-lubuntu1").as_deref(),
+        Some("s-parent-sub-night")
+    );
+    assert_eq!(runner.running_named("yesterday"), None);
+    assert_eq!(runner.running_named("nobody"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// R519. A child stopped while it was opening says `stopping` to every reader, and it is not a
+/// running subagent any more. The opening is aborted rather than waited out: the slot's flag is the
+/// question every placement step asks, which is the whole of what this side has to get right.
+#[test]
+fn a_child_stopped_while_opening_says_stopping_and_never_runs_a_turn() {
+    use letibot_tools::builtins::task::{Stop, TaskRunner as _, TaskSpec, TaskStatus};
+    let (runner, hub, dir) = a_parent_with_a_hub("stopping");
+    let handle = "s-parent-sub-opening".to_string();
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("night-lubuntu1"));
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.clone(), slot.clone()));
+    runner.registry.announce_spawn(&handle);
+    // The wiring the placement asks through: the child's config carries a `Stop` that reads THIS
+    // slot's flag, and nothing else decides it.
+    let stop = Stop::asked({
+        let slot = slot.clone();
+        move || slot.was_killed()
+    });
+    assert!(!stop.hit(), "nothing has been stopped yet");
+
+    let said = runner
+        .kill(&handle)
+        .expect("a child still opening can be stopped");
+    assert!(said.contains("stopped now"), "{said}");
+    assert!(
+        !said.contains("ends as soon as its session opens"),
+        "the old sentence, which read as \"wait for it\": {said}"
+    );
+    assert!(said.contains("Nothing is copied back"), "{said}");
+    assert!(stop.hit(), "the placement's question is the slot's flag");
+
+    // The pane's row, from the parent's hub: one word, and it is `stopping`.
+    let states: Vec<String> = the_childs_rows(&hub, &handle)
+        .into_iter()
+        .map(|(state, _)| state)
+        .collect();
+    assert_eq!(states, ["stopping"], "the row a head draws");
+
+    // And the two readings `task_result` is built from.
+    assert!(runner.stopping(&handle), "`task_result` says stopping");
+    assert!(matches!(
+        runner.look(&handle, std::time::Duration::ZERO),
+        TaskStatus::Running { .. }
+    ));
+
+    // The opening is abandoned where it stands: no turn is run for it.
+    let ran = runner.run_to_completion(
+        &handle,
+        "carry on with the nightly",
+        &TaskSpec {
+            slug: Some("night-lubuntu1".into()),
+            ..a_host_spec()
+        },
+        &slot,
+        &mut |_| {},
+        None,
+    );
+    assert_eq!(
+        ran,
+        Err(crate::harness::children::STOPPED_BEFORE_ITS_TURN.to_string())
+    );
+    assert!(
+        runner.registry.get(&handle).is_none(),
+        "a session opened for a child that had been stopped"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
