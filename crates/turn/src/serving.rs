@@ -28,7 +28,14 @@ pub fn served_model(endpoint: &Endpoint) -> Result<String, String> {
 /// Is a model server answering at this endpoint? - the one question a test asks before it
 /// spends a turn, so a live test SKIPS with a sentence rather than failing with a stack trace
 /// and aborting every target after it. `SKIPPED ... THIS IS NOT A PASS` is the phrasing.
+///
+/// A SHORT connect comes first: an address that is black-holed must read as absent rather than as
+/// a request that never comes back, which is what a fixture inheriting the daemon's minutes-long
+/// endpoint waits used to look like (R516).
 pub fn reachable(endpoint: &Endpoint) -> bool {
+    if !letibot_tokencore::apparatus::answers(&endpoint.authority()) {
+        return false;
+    }
     http::get(endpoint, "/props").is_ok()
 }
 
@@ -41,21 +48,31 @@ pub fn endpoint_is_configured() -> bool {
 
 /// Should this live test skip? `true` means nothing answered and the caller returns early; the
 /// line is printed here so the wording cannot drift. `LETIBOT_REQUIRE_MODEL` refuses the skip,
-/// because a skip that cannot be refused is a suite that quietly stops testing.
+/// and so does `LETIBOT_REQUIRE_APPARATUS`: a skip that cannot be refused is a suite that quietly
+/// stops testing, and a model server is apparatus like any other.
 pub fn skip_live_test(endpoint: &Endpoint, what: &str) -> bool {
     if reachable(endpoint) {
         return false;
     }
-    let required = std::env::var("LETIBOT_REQUIRE_MODEL")
-        .map(|v| !v.is_empty() && v != "0")
-        .unwrap_or(false);
-    skip_unreachable(endpoint, what, endpoint_is_configured(), required)
+    skip_unreachable(
+        endpoint,
+        what,
+        endpoint_is_configured(),
+        letibot_tokencore::apparatus::model_required_by_its_own_name(),
+        letibot_tokencore::apparatus::required(),
+    )
 }
 
-/// [`skip_live_test`]'s decision once nothing has answered, with the two environment readings
+/// [`skip_live_test`]'s decision once nothing has answered, with the environment readings
 /// handed in rather than read: a `set_var` in one test is seen by every other test in the binary,
 /// and a `setenv` beside a C-side `getenv` is undefined behaviour.
-fn skip_unreachable(endpoint: &Endpoint, what: &str, configured: bool, required: bool) -> bool {
+fn skip_unreachable(
+    endpoint: &Endpoint,
+    what: &str,
+    configured: bool,
+    required_model: bool,
+    required_apparatus: bool,
+) -> bool {
     // A configured endpoint that refuses is a failure, not a skip: nothing answers either way,
     // so the socket cannot tell the two apart, and what can is whether the variable was SET.
     if configured {
@@ -70,10 +87,24 @@ fn skip_unreachable(endpoint: &Endpoint, what: &str, configured: bool, required:
             what
         );
     }
-    if required {
+    if required_model {
         panic!(
             "LETIBOT_REQUIRE_MODEL is set, and no model server answers at {}.\n\
              {what} cannot run, and this run does not accept a skip.",
+            endpoint.authority()
+        );
+    }
+    // A gate that demands apparatus refuses this too: a model server is apparatus, and the
+    // gate sets `LETIBOT_REQUIRE_APPARATUS` rather than this test's own variable.
+    if required_apparatus {
+        letibot_tokencore::apparatus::refusal_note(&format!(
+            "{what} needs a model server at {}",
+            endpoint.authority()
+        ));
+        panic!(
+            "LETIBOT_REQUIRE_APPARATUS is set, and no model server answers at {}.\n\n\
+             {what} cannot run, and this run does not accept a skip. Either run it where the \
+             server is, or unset LETIBOT_REQUIRE_APPARATUS to let it skip with a reason.",
             endpoint.authority()
         );
     }
@@ -416,15 +447,26 @@ mod skip_tests {
 
         // Configured: the promise was made, so silence is a failure.
         let configured_blew =
-            std::panic::catch_unwind(|| skip_unreachable(&dead, "This test", true, false)).is_err();
+            std::panic::catch_unwind(|| skip_unreachable(&dead, "This test", true, false, false))
+                .is_err();
 
         // Not configured: nobody promised anything, so silence is absent apparatus.
-        let unconfigured_skipped = skip_unreachable(&dead, "This test", false, false);
+        let unconfigured_skipped = skip_unreachable(&dead, "This test", false, false, false);
 
         // And a run that requires the model refuses the skip even then.
         let required_blew =
-            std::panic::catch_unwind(|| skip_unreachable(&dead, "This test", false, true)).is_err();
+            std::panic::catch_unwind(|| skip_unreachable(&dead, "This test", false, true, false))
+                .is_err();
         assert!(required_blew, "LETIBOT_REQUIRE_MODEL must refuse the skip");
+
+        // A gate that demands apparatus refuses it too: a model server is apparatus.
+        let apparatus_blew =
+            std::panic::catch_unwind(|| skip_unreachable(&dead, "This test", false, false, true))
+                .is_err();
+        assert!(
+            apparatus_blew,
+            "LETIBOT_REQUIRE_APPARATUS must refuse a missing model server"
+        );
 
         assert!(
             configured_blew,

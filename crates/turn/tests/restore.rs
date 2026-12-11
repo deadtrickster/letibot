@@ -27,11 +27,10 @@ fn real_store() -> Option<LiveView> {
     });
     let src = std::path::PathBuf::from(src);
     if !src.is_file() {
-        eprintln!(
-            "SKIPPED: LETIBOT_CHECK_REAL_STORE is set, but there is no session store at {} — \
-             THIS IS NOT A PASS.",
+        letibot_tokencore::apparatus::absent(&format!(
+            "a session store at {} (LETIBOT_CHECK_REAL_STORE is set)",
             src.display()
-        );
+        ));
         return None;
     }
     Some(LiveView::open(&src).unwrap_or_else(|e| panic!("opening {}: {e}", src.display())))

@@ -65,9 +65,6 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 
 fn skip_without_apparatus() -> bool {
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!(
-            "SKIPPED: no vocabulary GGUF, so the engine cannot open a session. THIS IS NOT A PASS."
-        );
         return true;
     };
     false

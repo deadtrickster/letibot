@@ -1140,7 +1140,6 @@ fn two_turns_hold_the_invariant_and_the_reuse_is_reported_separately() {
 fn a_tail_on_a_round_does_not_make_the_next_turn_diverge() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let canned = Canned::serve(a_thinking_turn(&ids_of("a colour"), &ids_of("Blue.")), 2);
@@ -1757,7 +1756,6 @@ impl letibot_backend::MessagesBackend for NeverReached {
 fn an_unreached_provider_is_an_io_failure_and_not_a_malformed_answer() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let idle = Canned::serve(Vec::new(), 0);
@@ -1852,7 +1850,6 @@ impl letibot_backend::MessagesBackend for Failing {
 fn every_failed_attempt_ends_its_turn() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let idle = Canned::serve(Vec::new(), 0);
@@ -1951,7 +1948,6 @@ impl letibot_backend::MessagesBackend for Typed {
 fn a_timeout_is_the_kind_and_not_the_words() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let idle = Canned::serve(Vec::new(), 0);
@@ -2005,7 +2001,6 @@ fn a_timeout_is_the_kind_and_not_the_words() {
 fn an_urgent_steer_ends_a_silent_read_with_the_interrupt_and_not_the_deadline() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let idle = Canned::serve(Vec::new(), 0);
@@ -2100,7 +2095,6 @@ impl letibot_backend::MessagesBackend for SaysOneThing {
 fn an_interrupt_taken_at_the_end_of_a_successful_round_goes_back_to_the_source() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let idle = Canned::serve(Vec::new(), 0);
@@ -2264,7 +2258,6 @@ const SSE_END: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_re
 fn a_provider_thinking_loop_ends_the_round_as_repetition_collapse() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let looped = K3_LOOP.repeat(300);
@@ -2305,7 +2298,6 @@ fn a_provider_thinking_loop_ends_the_round_as_repetition_collapse() {
 fn a_provider_answer_with_repetitive_but_real_content_is_not_cut() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let thinking = format!(
@@ -2374,7 +2366,6 @@ impl letibot_backend::MessagesBackend for SaysNothing {
 fn an_urgent_steer_is_heard_while_the_server_says_nothing() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let idle = Canned::serve(Vec::new(), 0);
@@ -2569,7 +2560,6 @@ fn an_answer_is_owed(
 fn a_reply_cut_at_the_doors_cap_is_asked_for_the_rest_of_itself() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let (out, sink, door, rows) = an_answer_is_owed(
@@ -2630,7 +2620,6 @@ fn a_reply_cut_at_the_doors_cap_is_asked_for_the_rest_of_itself() {
 fn a_door_that_cuts_every_time_ends_the_turn_saying_it_is_incomplete() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let cut = || {
@@ -2675,7 +2664,6 @@ fn a_door_that_cuts_every_time_ends_the_turn_saying_it_is_incomplete() {
 fn a_reply_that_says_nothing_is_asked_for_again() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let (out, sink, door, rows) = an_answer_is_owed(
@@ -2720,7 +2708,6 @@ fn a_reply_that_says_nothing_is_asked_for_again() {
 fn a_reply_that_says_nothing_twice_ends_the_turn_and_names_it() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     let empty = || answered("", "Still nothing to say.", letibot_backend::Finish::Stop);
@@ -2749,7 +2736,6 @@ fn a_reply_that_says_nothing_twice_ends_the_turn_and_names_it() {
 fn a_turn_not_told_it_owes_an_answer_is_asked_exactly_once() {
     let _lock = serial();
     let Some(_) = letibot_llama::apparatus::present_gguf() else {
-        eprintln!("SKIPPED: no vocabulary GGUF, so the engine cannot open a session");
         return;
     };
     for quiet in [false, true] {
