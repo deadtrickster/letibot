@@ -100,6 +100,8 @@ Older backlog:
 
 - R525 closes R520's left-open row: `model_switch_when`'s red was its own scenario standing on the pose of the `when` card that R500 removed, not the product - the card is posed at the next round boundary (the one door that can record the moment), and the moment it applies is the doc's, against the call in flight when the head answers.
 
+- R524 silent skips audited: 623 test functions in this tree return early when something is missing, and 30 of them returned with nothing a gate could read; every one now goes through `letibot_tokencore::apparatus`, and `crates/testenv/tests/silent_skip_lint.rs` refuses a new one. `docs/review/2026-12-12-silent-skips.md`.
+
 
 | id | title | group | status |
 |---|---|---|---|
@@ -8692,6 +8694,63 @@ So the steady-state number is **before 1645 s, after 1601 s**, and the differenc
 **Tests, and the reds.** `crates/bridge/tests/mcp_concurrency.rs` - two requests on one stdin, a plugin tool that sleeps 600 ms and then a `ping`: the ping's answer must come back FIRST and both answers must carry their own ids. Measured red by putting the serial call back (the mutation is `handle(bridge, &request)` in the reader's request arm): the answers come back `id 1` then `id 2`, and the test fails on exactly that line. `crates/harnessd/src/harness/tests/child_mode.rs::a_bridge_head_is_never_the_one_asked_to_confirm` - a `remote` deciding head is refused at once with nothing opened, and a `tui` head then gets the card and the bridge's head does not; red with the old `deciding_heads_except` (the first ask succeeds, so the `expect_err` fails). `crates/bridge/tests/mode_consent.rs` gains the second-ask case on a session with no head: the same refusal, at once, through `set_mode_within(.., 5 s)`; red by restoring the word comparison in `ask_mode`, where the second call waits the whole 5 s and answers with the timeout sentence.
 
 **Box.** `CARGO_TARGET_DIR=/build/target-pkg-r526 RUSTC_WRAPPER=$HOME/.cargo/bin/sccache-rustc TMPDIR=/tmp/claude-1000 CARGO_BUILD_JOBS=4 nice -n 19 taskset -c 24-31`, tests under `timeout -k 5 420`: `cargo test -p letibot-bridge --no-fail-fast` (lib + 70 integration binaries, all green after the one order-dependent mcp test was taught to pair answers by id) and `cargo test -p letibot-harnessd --lib --no-fail-fast`.
+
+## R524 - Silent skips: 623 test functions in this tree return early when something is missing, 30 of them with nothing a gate could read
+
+**Status:** built 2026-12-12 on `pk/92778126/silent-skip-audit`. The audit is `docs/review/2026-12-12-silent-skips.md`; the guard is `crates/testenv/tests/silent_skip_lint.rs`.
+
+**What was reported.** R520 found thirteen `letibot-harnessd` reds hidden by one shape of skip
+(`let Some(_) = vocab_gguf() else { return; }` under a landing gate that never passed
+`--features local`), and R516 found the other half: fixtures that waited out a missing model server
+instead of skipping. The question this row answers is how much of the tree skips, how much of that
+a gate could refuse, and what stops the next one.
+
+**Measured.** 1,750 `.rs` files under `crates/`, **623 test functions that return early on a missing
+thing**, 69 `#[ignore]`d tests (which never run, so they cannot pass by accident). By the door they
+name: vocabulary GGUF 397, another `apparatus::present`/`applies`/`absent` 81, cgroup or process
+host 59, confinement boundary 8, model server 7, real session store 4, MiniLM checkpoint 1. By
+crate: harnessd 415, tools 103, turn 57, llama 19, tui 8, bridge 7, letibot 4, the rest 1-2 each.
+
+**What was wrong, and it was 30 functions, not 623.** `letibot_tokencore::apparatus::present`
+already existed and already did the right thing (print, skip, or PANIC under
+`LETIBOT_REQUIRE_APPARATUS=1`), and 593 of the 623 already went through it, directly or through a
+fixture that does (`Fixture::new` -> `crate::vocab_gguf()?`, `room_for`, `host`). The 30 that did not
+fell into two shapes, each fixed by routing rather than by adding a print:
+
+| shape | count | example |
+|---|---|---|
+| a silent `Option` with no line at all | 3 | `skills_offer::minilm()` answered `None` with nothing printed; `mergequeue/git/tests.rs` returned on a missing data directory; `this_boxs_real_firecode_cache_is_walked` returned on a missing cache |
+| a printed `SKIPPED` that `LETIBOT_REQUIRE_APPARATUS` did not act on | 27 | `mcp/tests/sandbox.rs` (boundary), `tools/tests/screen.rs` (Chrome), `flowy/tests/live.rs` (a live node, five tests and two of them not even `#[ignore]`d), `tools/src/lifecycle/tests_work.rs` (an unprivileged uid), `tools/tests/unit_dirs.rs` (a runnable cargo), `harnessd/tests/start_record.rs` (the debug-only panic seam) |
+
+Two more things sat behind the same question. Fifteen tests (`engine_decisions`' fourteen and
+`template_refusal::skip_without_apparatus`) DID reach the door and then printed a second sentence of
+their own, so a reader saw the copy that `LETIBOT_REQUIRE_APPARATUS` cannot act on; the duplicate is
+gone. And `letibot_turn::serving::reachable` asked `/props` with no connect bound, so a black-holed
+address cost the daemon's endpoint waits - R516's 80 minutes - instead of reading as absent.
+
+**The mechanism, not the tests.** `crates/tokencore/src/apparatus.rs` gained `probe(what, addr)`
+(a 400 ms TCP connect, so a missing server is a skip and never a wait), `answers(addr)` (the connect
+alone, for a caller with its own sentence), `model_required()` (a model server is apparatus, and the
+gate sets `LETIBOT_REQUIRE_APPARATUS` rather than a test's own variable) and `refusal_note(what)`
+(the gate's refusals file). `letibot_turn::serving::skip_live_test` now refuses on either prefix, and
+`reachable` takes the short connect first.
+
+**The guard.** `crates/testenv/tests/silent_skip_lint.rs` walks every `#[test]` in every `.rs` file
+under `crates/` and fails when a body skips by hand - an `if` on a presence probe with a `return`, a
+`let Some(..) = … else { return }`, or a printed skip sentence - and reaches no door: neither
+`apparatus::` in its own body, nor a function of the same file that names it, nor one of the seven
+doors that live in another file (`room_for`, `vocab_gguf`, `vocab_file`, `present_gguf`,
+`present_file`, `skip_live_test`). The other-file list is not an allowlist that can rot: a second
+test reads each name out of the tree and refuses one whose definition does not name
+`apparatus::`. It was proved red on a planted file and green again once the file was removed.
+
+**Left stated.** Five files are exempt by name, with the reason in the lint: `room`'s multicast
+beacon (the crate holds no `tokencore` on purpose, and the truth is the network's, not apparatus's),
+two re-exec fixtures and two fixtures whose variable is their own input. `#[ignore]` is not
+refused: an ignored test is visibly not run. R522 is making `scripts/quick-tests.sh` pass
+`--features local` and `LETIBOT_REQUIRE_APPARATUS=1`, which is what turns the 397 vocabulary skips
+into measurements on a box that has the file; this row does not touch that script.
+
 
 # Review records
 
