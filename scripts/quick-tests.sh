@@ -1,14 +1,41 @@
 #!/bin/sh
-# quick-tests.sh [--print]: the quick gate's test step. It reads the paths this run changed out of
-# $LETIBOT_GATE_CHANGED (one per line, written by the gate), maps them to the crates they belong to,
-# and runs nextest over those crates AND everything that depends on them - so a change to a core
-# crate still runs its callers' tests, while a change to one leaf crate does not pay for the suite.
+# quick-tests.sh [--print|--print-command]: the quick gate's test step. It reads the paths this run
+# changed out of $LETIBOT_GATE_CHANGED (one per line, written by the gate), maps them to the crates
+# they belong to, and runs nextest over those crates AND everything that depends on them - so a
+# change to a core crate still runs its callers' tests, while a change to one leaf crate does not
+# pay for the suite.
 #
-#     sh scripts/quick-tests.sh            # run it
-#     sh scripts/quick-tests.sh --print    # say what would run, and run nothing
+#     sh scripts/quick-tests.sh                  # run it
+#     sh scripts/quick-tests.sh --print          # say what it would aim at, and run nothing
+#     sh scripts/quick-tests.sh --print-command  # say the whole command line, one word per line
+#
+# **The feature set is the one the tree is TESTED in.** A vocabulary test opens with
+# `let Some(_) = ...::vocab_gguf() else { return; }`, and a build without `local` answers `None`
+# there - so a step that built without it ran none of those tests and passed anyway. R520 found
+# thirteen `letibot-harnessd` reds that had sat on main unseen for exactly that: the full gate is
+# the only other step that passes `--features local`, and it had produced no verdict in three
+# weeks. The clippy step beside this one already builds this feature set, so a branch that cannot
+# be built with it is red before this step is reached.
+#
+# **A skip is never silent.** Where the box holds the vocabulary the full gate measures against,
+# this step sets `LETIBOT_REQUIRE_APPARATUS=1`, which turns a missing-apparatus skip into a
+# failure; where it does not, it says which apparatus is missing, in the run's own output, rather
+# than passing quietly.
+#
+# **No test can hang the step.** nextest runs each test in a process of its own under
+# `.config/nextest.toml`'s `gate` profile, which kills a test still going after ten 60-second
+# periods. The profile is named here and never left to whatever `default` has come to.
 set -eu
-print=no
-[ "${1:-}" = --print ] && print=yes
+mode=run
+case ${1:-} in
+  --print) mode=print ;;
+  --print-command) mode=print-command ;;
+  "") ;;
+  *)
+    echo "quick-tests: '$1' is not a flag this step takes (--print, --print-command)" >&2
+    exit 2
+    ;;
+esac
 changed=${LETIBOT_GATE_CHANGED:-}
 if [ -z "$changed" ] || [ ! -f "$changed" ]; then
   # Not "nothing changed": a run that cannot read the list says so rather than gating nothing.
@@ -78,8 +105,36 @@ else
   echo "quick-tests: nothing in this change is Rust (docs, workflows, prose); nothing to run"
   exit 0
 fi
-if [ "$print" = yes ]; then
+if [ "$mode" = print ]; then
   printf '%s\n' "$expr"
+  exit 0
+fi
+# The apparatus a vocabulary test needs, found the way `letibot_tokencore::apparatus` finds it: what
+# the run declared, else this home's own copy. `scripts/gate-env.sh` hands a gate's steps
+# `LETIBOT_VOCAB_GGUF` when that file is there, so inside a gate this reads the box's vocabulary.
+gguf=${LETIBOT_VOCAB_GGUF:-${HOME:-}/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf}
+demand=${LETIBOT_REQUIRE_APPARATUS:-}
+if [ -z "$demand" ] && [ -f "$gguf" ]; then
+  demand=1
+fi
+case $demand in
+  '' | 0)
+    echo "quick-tests: NO APPARATUS SWITCH - LETIBOT_REQUIRE_APPARATUS=${demand:-unset} and there is no" >&2
+    echo "quick-tests:   vocabulary GGUF at $gguf" >&2
+    echo "quick-tests: every test that needs apparatus SKIPS AND COUNTS AS A PASS here, so this run" >&2
+    echo "quick-tests: proves less than a gate on a box that has it." >&2
+    ;;
+esac
+# ONE spelling: `set --` is the argv this step runs AND the words `--print-command` prints, so a test
+# that reads the command line cannot drift from the line that runs.
+set -- cargo nextest run --profile gate --features local -E "$expr"
+if [ "$mode" = print-command ]; then
+  if [ -n "$demand" ]; then
+    printf 'LETIBOT_REQUIRE_APPARATUS=%s\n' "$demand"
+  fi
+  for w in "$@"; do
+    printf '%s\n' "$w"
+  done
   exit 0
 fi
 # A box without nextest cannot gate: say so by name rather than letting cargo answer
@@ -89,5 +144,9 @@ if ! command -v cargo-nextest >/dev/null 2>&1; then
   echo "quick-tests: install it with: cargo install cargo-nextest --locked" >&2
   exit 2
 fi
-echo "quick-tests: $expr"
-exec cargo nextest run --profile gate -E "$expr"
+echo "quick-tests: $expr (features: local; LETIBOT_REQUIRE_APPARATUS=${demand:-unset})"
+if [ -n "$demand" ]; then
+  LETIBOT_REQUIRE_APPARATUS=$demand
+  export LETIBOT_REQUIRE_APPARATUS
+fi
+exec "$@"

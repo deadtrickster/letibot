@@ -81,9 +81,17 @@ for f in $(grep '^scripts/' "$LETIBOT_GATE_CHANGED"); do sh "$f" --self-test; do
 ```
 
 This repository's own quick test step is `scripts/quick-tests.sh`: it maps the paths to crate names
-and runs `cargo nextest run --profile gate -E 'rdeps(<crate>) + …'`. `sh scripts/quick-tests.sh
---print` prints the expression without running it. A change to a manifest or the nextest profile
-runs everything; a change that is only prose runs nothing and says so.
+and runs `cargo nextest run --profile gate --features local -E 'rdeps(<crate>) + …'`. `sh
+scripts/quick-tests.sh --print` prints the expression without running it, and `--print-command`
+prints the whole command line. A change to a manifest or the nextest profile runs everything; a
+change that is only prose runs nothing and says so.
+
+`--features local` is not decoration. Every vocabulary test in this tree opens with `let Some(_) =
+…::vocab_gguf() else { return; };`, and a build without `local` answers `None` there - so a step that
+built without it ran none of those tests and passed anyway, which is how thirteen `letibot-harnessd`
+reds sat on `main` unseen (R520). Where the box holds the vocabulary the full gate measures
+against, the step also sets `LETIBOT_REQUIRE_APPARATUS=1`, so a missing-apparatus skip is a failure;
+where it does not, the run prints which apparatus it could not find instead of passing quietly.
 
 ## Who runs it, and when
 
@@ -194,7 +202,8 @@ QUICK=1 sh scripts/gate-at.sh <worktree> /build/target-<name> origin/main   # th
 ```
 
 `sh scripts/quick-tests.sh --print` says which crates the quick test step would run, from the same
-`LETIBOT_GATE_CHANGED` a gate writes.
+`LETIBOT_GATE_CHANGED` a gate writes; `--print-command` says the command line it would run, and both
+run nothing.
 
 - **`--features local` is not optional on this box.** `local` is off by default, because it is
   llama.cpp and the default install is cloud-only; this box serves local models, so every step names
@@ -219,7 +228,9 @@ QUICK=1 sh scripts/gate-at.sh <worktree> /build/target-<name> origin/main   # th
   temp dir, its own port) is the better answer; the group is for the ones that cannot be fixed.
 - The quick gate's test step is `scripts/quick-tests.sh`: the crates the change touches and what
   depends on them (`-E 'rdeps(…)'`), not the workspace. A full workspace run is the full gate's, on
-  `main` afterwards; a branch that needs one can be run by hand.
+  `main` afterwards; a branch that needs one can be run by hand. It builds the same `--features
+  local` set the clippy step beside it does, and takes `LETIBOT_REQUIRE_APPARATUS=1` where the box
+  has the vocabulary, so the narrower aim is narrower in crates and not in coverage.
 - Doc tests are libtest's and nextest does not run them, hence the `cargo test --doc` step beside it.
   Without that line a doctest is in no gate at all.
 - The shell suites `tests/launcher.sh` and `tests/rrun.sh` run inside the nextest step, from
