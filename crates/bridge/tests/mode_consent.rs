@@ -359,12 +359,34 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         .set_mode(&alone, "allow-all")
         .expect_err("there is no head to ask, so nothing was opened");
     assert!(
+        refused.contains("no head to confirm on"),
+        "the refusal says the card has nowhere to go: {refused}"
+    );
+    assert!(
         refused.contains("needs the operator's confirmation in a head"),
         "the refusal sends the caller to the command that opens one: {refused}"
     );
     assert!(
         refused.contains(&format!("leticode --session {alone}")),
         "and names the session: {refused}"
+    );
+    // R526: asking the SAME thing again is refused as fast as the first time. The daemon's
+    // sentence is the same bytes both times, so a bridge that recognised a refusal by its words
+    // read the second one as the refusal it was already holding and waited out the whole
+    // patience - which is how `leticode_mode allow-all` held a Claude Code session's stdio loop
+    // for 120 s.
+    let began = Instant::now();
+    let again = bridge
+        .set_mode_within(&alone, "allow-all", Duration::from_secs(5))
+        .expect_err("no head was attached in between, so this is refused too");
+    assert!(
+        again.contains("no head to confirm on"),
+        "the second ask is answered with the daemon's own refusal: {again}"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "and it came back at once rather than after the patience: {:?}",
+        began.elapsed()
     );
     assert_eq!(
         mode_reaches(&world.socket, &alone, OPENING_MODE),

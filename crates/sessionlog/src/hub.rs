@@ -1722,10 +1722,23 @@ impl Hub {
     /// The heads that may answer a card, except the one that asked. Empty means nobody attached
     /// can answer, and the asking program is told that rather than waiting.
     pub fn deciding_heads_except(&self, except: &str) -> Vec<String> {
+        self.deciding_heads_except_where(except, |_| true)
+    }
+
+    /// [`Hub::deciding_heads_except`], narrowed to the head KINDS `is` accepts. A card belongs to
+    /// whoever may answer it, and for a mode confirmation that is a person: the bridge holds a
+    /// `remote` head per session, so "every head that can decide" includes the very program that
+    /// asked - and a second connection of it, which nobody is watching, is not a person either
+    /// (R526: the card went to `letibot-mcp`'s own head and waited out the asker's patience).
+    pub fn deciding_heads_except_where(
+        &self,
+        except: &str,
+        is: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
         self.lock()
             .heads
             .iter()
-            .filter(|h| h.caps.can_decide && h.id != except)
+            .filter(|h| h.caps.can_decide && h.id != except && is(&h.kind))
             .map(|h| h.id.clone())
             .collect()
     }

@@ -619,6 +619,13 @@ pub struct State {
     /// The daemon's answer to the last mutating frame, when it refused one. A refusal is a
     /// real answer (`already stopped`, a stale option) and is worth saying back.
     pub rejection: Option<String>,
+    /// The last refusal that named the frame it refused, as `(client_request_id, reason)`. A
+    /// `Rejected` carries the id of the request it answers, so a verb waiting on a card keys on
+    /// that and not on the sentence: the daemon's refusal of a second identical ask is the same
+    /// bytes as the first, and a comparison of words cannot tell one refusal from the one before
+    /// it (R526: `leticode_mode allow-all` on a session with no head waited out its whole
+    /// patience against a refusal it had already been given once).
+    pub refused: Option<(String, String)>,
     /// The daemon's answer to the last `/` line this head sent, whole. See [`SlashSaid`].
     pub slash: Option<SlashSaid>,
     /// How many such answers have landed, so a caller can tell the one it is waiting for from
@@ -1058,6 +1065,7 @@ impl State {
                     self.peek_error = Some((on.to_string(), reason.clone()));
                 }
                 self.rejection = Some(reason.clone());
+                self.refused = Some((client_request_id.clone(), reason.clone()));
                 self.heard(client_request_id, Word::Refused(reason));
             }
             // The rows `leticode_transcript` asked for. Kept together with the session it
@@ -2007,6 +2015,9 @@ impl Head {
             closed: g.closed.clone(),
             boot_failed: g.boot_failed.clone(),
             rejection: g.rejection.clone(),
+            // Not carried whole: a refused request is over by the time anybody reads a snapshot,
+            // and `rejection` above already says the sentence without the id it was sent under.
+            refused: None,
             // The last `/` reply is read by the one verb that asked (`set_model`), which holds the
             // whole `said`; a status copy carries none of it, on the same argument as `peek`.
             slash: None,
@@ -2664,13 +2675,8 @@ impl Head {
         seat: &str,
     ) -> Result<ModeSettled, String> {
         self.may_write()?;
-        // What this head had already been refused, so a refusal from BEFORE the ask is not read
-        // as the answer to it. The tools are called one at a time by one client, so the only
-        // `Rejected` that can arrive between the send and the answer is this request's.
-        let refused_before = {
-            let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            g.rejection.clone()
-        };
+        // What this head had already been refused is not read as the answer to this ask: the
+        // question is matched by the id it was sent under, which the daemon echoes in `Rejected`.
         let id = {
             let mut c = self.said_client()?;
             // `expected_seq = 0` for `prompt`'s reason: a request is not a position, and a
@@ -2683,13 +2689,13 @@ impl Head {
             if let Some((_, settled)) = g.mode_settled.iter().find(|(on, _)| on == &id) {
                 return Ok(settled.clone());
             }
-            // A refusal is the answer. The daemon writes a `Rejected` on this connection
-            // when nobody is attached to ask, and the sentence names the command that opens a
-            // head - the caller's next move - so it is returned as itself.
-            if let Some(why) = g.rejection.clone()
-                && g.rejection != refused_before
+            // A refusal of THIS ask is the answer. The daemon writes a `Rejected` on this
+            // connection when nobody is attached to ask, and the sentence names the command that
+            // opens a head - the caller's next move - so it is returned as itself.
+            if let Some((on, why)) = &g.refused
+                && on == &id
             {
-                return Err(why);
+                return Err(why.clone());
             }
             if let Some(why) = &g.closed {
                 return Err(format!("the daemon closed this connection: {why}"));

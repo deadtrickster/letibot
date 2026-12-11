@@ -1536,13 +1536,15 @@ impl Harness {
                 });
             return Ok(());
         }
-        let asked = self.hub.deciding_heads_except(from_head);
+        let asked = self
+            .hub
+            .deciding_heads_except_where(from_head, crate::waiting::a_persons_head);
         if asked.is_empty() {
             return Err(format!(
-                "`{}` on this session needs the operator's confirmation in a head, and no \
-                 head that may decide is attached to `{session}` besides the one that asked. \
-                 Nothing was changed: run `leticode --session {session}`, or ask the operator \
-                 to, and call this again",
+                "no head to confirm on: `{}` needs the operator's confirmation in a head, and \
+                 none is attached to `{session}` besides the one that asked. Nothing was changed: \
+                 attach one - `leticode --session {session}` from the folder it was started in, or \
+                 `letibot --attach` - or ask the operator to, and call this again",
                 mode.name
             ));
         }

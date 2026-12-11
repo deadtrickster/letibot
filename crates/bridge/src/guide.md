@@ -152,7 +152,9 @@ never writes it. Its `answer` says WHO settled it - `yes` or `no` from a person,
 person was needed, or `restored` (R418): an `allow-all` the operator confirmed on this session before,
 which it then lost, comes back on the ask of the seat that STARTED it with no card, and `said` names
 the instant the word was given. A first `allow-all`, another seat's ask, and a session nobody ever
-confirmed still end at a person. `leticode_model` moves
+confirmed still end at a person - and a session with no head attached is refused AT ONCE, in the
+daemon's own words, naming the command that attaches one: nothing is queued, and asking again
+before somebody attaches gets the same refusal. `leticode_model` moves
 a running session to another model without restarting it: a switch that arrives mid-turn takes
 effect when the turn ends, never inside one, because the rest of a half-finished turn belongs to
 the model that started it.

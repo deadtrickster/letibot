@@ -3,8 +3,8 @@
 //! gets no reply. Diagnostics go to stderr, as a stray `print!` would corrupt a JSON line.
 
 use std::io::{BufRead, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -19,6 +19,16 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Serve one client, reading requests from `input` and writing answers to `output`. Returns when
 /// the input ends. Writer errors are returned: a client that closed stdout is gone. The output is
 /// shared with the room stream's writer thread, so lines never interleave.
+///
+/// One request never waits for another. Every request that carries an `id` - the only shape a
+/// client can be blocked on - is answered on a thread of its own, and every answer is written by
+/// the one writer thread, so two results cannot interleave inside a line and each still carries
+/// the id its caller pairs it by (R526: `leticode_mode` waiting out its 120 s patience held
+/// `leticode_asks` behind it, and the client dropped the whole connection at 283 s).
+///
+/// NOTIFICATIONS are handled here, on the reading thread, in the order they arrived:
+/// `notifications/initialized` is the handshake that re-derives this seat's holds and starts the
+/// room stream, so a call read after it must not run before it has finished.
 pub fn serve<R: BufRead, W: Write + Send>(
     mut input: R,
     output: W,
@@ -27,21 +37,35 @@ pub fn serve<R: BufRead, W: Write + Send>(
     let out = Mutex::new(output);
     let (push_tx, push_rx) = mpsc::channel::<Value>();
     let done = AtomicBool::new(false);
-    let (done, out_ref) = (&done, &out);
-    std::thread::scope(|scope| {
+    // Answers being computed by a request's own thread. The writer stops when the input has ended
+    // AND this is zero, so a result computed a moment after the last byte of input is still
+    // written before the process goes its own way.
+    let busy = AtomicUsize::new(0);
+    let failed: Arc<Mutex<Option<std::io::Error>>> = Arc::default();
+    let (done, busy) = (&done, &busy);
+    let written = std::thread::scope(|scope| {
+        let broke = failed.clone();
         let writer = scope.spawn(move || {
             // The stream's senders live as long as the bridge, so the channel never closes:
             // `done` is what ends this thread when the client's input does. A read loop that
             // PANICS never sets it, so a closed channel ends the thread too - otherwise `scope`
             // waits on a writer that spins for ever, and a panic hangs the client.
-            while !done.load(Ordering::SeqCst) {
+            loop {
                 let message = match push_rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(message) => message,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    // The queue was empty for a whole tick: with the input ended and nothing in
+                    // flight, nothing more can come.
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if done.load(Ordering::SeqCst) && busy.load(Ordering::SeqCst) == 0 {
+                            break;
+                        }
+                        continue;
+                    }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
-                let mut w = out_ref.lock().unwrap_or_else(|e| e.into_inner());
-                if write_message(&mut *w, &message).is_err() {
+                let mut w = out.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(e) = write_message(&mut *w, &message) {
+                    *broke.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
                     break;
                 }
             }
@@ -49,14 +73,34 @@ pub fn serve<R: BufRead, W: Write + Send>(
         // Held across the read loop and dropped however it leaves: a panic unwinds past the
         // `done` below, and the scope would then wait on this writer for ever.
         let ends = Ends(done);
-        let result = read_loop(&mut input, &out, bridge, &push_tx);
+        let (result, handlers) = read_loop(&mut input, bridge, &push_tx, busy, scope);
+        // Every answer already being computed is handed to the writer before it is told to stop.
+        for handler in handlers {
+            // A request's thread that panicked has said so on stderr; its answer is the one thing
+            // lost, and a client is not owed a hang on top of that.
+            let _ = handler.join();
+        }
         done.store(true, Ordering::SeqCst);
         let _ = writer.join();
         drop(ends);
         // The input ending is the client going away, and the sessions it started go with it.
         bridge.release_leases();
         result
-    })
+    });
+    match failed.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        Some(e) if written.is_ok() => Err(e),
+        _ => written,
+    }
+}
+
+/// One request's thread, counted: the writer must not stop while an answer is still being
+/// computed, and a panic in the handler must still give the count back.
+struct InFlight<'a>(&'a AtomicUsize);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Ends the writer thread when it drops, which is the one thing a panicking read loop still does.
@@ -68,16 +112,19 @@ impl Drop for Ends<'_> {
     }
 }
 
-fn read_loop<R: BufRead, W: Write>(
+fn read_loop<'scope, 'env, R: BufRead>(
     input: &mut R,
-    out: &Mutex<W>,
-    bridge: &Bridge,
-    push: &mpsc::Sender<Value>,
-) -> std::io::Result<()> {
-    let send = |message: &Value| {
-        let mut w = out.lock().unwrap_or_else(|e| e.into_inner());
-        write_message(&mut *w, message)
-    };
+    bridge: &'env Bridge,
+    push: &'env mpsc::Sender<Value>,
+    busy: &'env AtomicUsize,
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+) -> (
+    std::io::Result<()>,
+    Vec<std::thread::ScopedJoinHandle<'scope, ()>>,
+) {
+    // A sender that has gone is the client leaving mid-answer: the writer thread is gone with it,
+    // and so is the line.
+    let mut handlers = Vec::new();
     let mut line = String::new();
     loop {
         line.clear();
@@ -85,18 +132,33 @@ fn read_loop<R: BufRead, W: Write>(
         // reports it as an error and the byte has already been consumed, so the loop
         // answers with a parse error and reads on rather than ending the server.
         match input.read_line(&mut line) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return (Ok(()), handlers),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                send(&error(Value::Null, -32700, "parse error"))?;
+                if push
+                    .send(error(Value::Null, -32700, "parse error"))
+                    .is_err()
+                {
+                    return (Ok(()), handlers);
+                }
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => return (Err(e), handlers),
         }
         if line.trim().is_empty() {
             continue;
         }
         let answer = match serde_json::from_str::<Value>(line.trim()) {
+            Ok(request) if request.get("id").is_some() => {
+                busy.fetch_add(1, Ordering::SeqCst);
+                handlers.push(scope.spawn(move || {
+                    let _counted = InFlight(busy);
+                    if let Some(answer) = handle(bridge, &request) {
+                        let _ = push.send(answer);
+                    }
+                }));
+                None
+            }
             Ok(request) => {
                 // The relay reads the operator's verdicts off the room, and puts its own answer
                 // on the same writer; off unless the config asked for it. Before the stream, so
@@ -153,8 +215,10 @@ fn read_loop<R: BufRead, W: Write>(
             }
             Err(e) => Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
         };
-        if let Some(answer) = answer {
-            send(&answer)?;
+        if let Some(answer) = answer
+            && push.send(answer).is_err()
+        {
+            return (Ok(()), handlers);
         }
     }
 }
@@ -684,10 +748,25 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}"#,
         ]);
         assert_eq!(answers.len(), 3, "{answers:?}");
-        assert!(answers[0]["result"]["tools"].is_array());
-        assert_eq!(answers[1]["error"]["code"], -32700, "{:?}", answers[1]);
-        assert_eq!(answers[1]["id"], Value::Null);
-        assert_eq!(answers[2]["id"], 2, "the server answered the next line");
+        // By ID and not by position: each request is answered as it finishes (R526), so the order
+        // two answers come back in is the server's business, and what a client pairs is the id it
+        // sent. The parse error carries `null`, which is what makes it findable here.
+        let by_id = |id: u64| {
+            answers
+                .iter()
+                .find(|a| a["id"] == json!(id))
+                .unwrap_or_else(|| panic!("no answer for id {id}: {answers:?}"))
+        };
+        assert!(by_id(1)["result"]["tools"].is_array(), "{answers:?}");
+        let broken = answers
+            .iter()
+            .find(|a| a["id"].is_null())
+            .unwrap_or_else(|| panic!("no parse error among the answers: {answers:?}"));
+        assert_eq!(broken["error"]["code"], -32700, "{broken:?}");
+        assert!(
+            by_id(2)["result"]["protocolVersion"].is_string(),
+            "the server answered the next line: {answers:?}"
+        );
     }
 
     /// One `tools/call` request line, built rather than spelled: the shape a client sends

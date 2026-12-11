@@ -1132,6 +1132,55 @@ fn the_seat_that_started_a_session_puts_back_a_confirmed_allow_all_with_no_card(
     );
 }
 
+/// R526: a mode confirmation belongs to a PERSON. The bridge attaches a `remote` head per session
+/// with `can_decide` set - it has to, or a gate card could not reach it - so "every head that can
+/// decide" includes the very program asking, and a second connection of it is no better. The card
+/// went to `letibot-mcp`'s own head on mac1 and waited out the asker's patience, because nobody
+/// was ever going to answer it.
+#[test]
+fn a_bridge_head_is_never_the_one_asked_to_confirm() {
+    let dir = Scratch::new("mode-confirmer-kinds");
+    let (parts, cfg, registry, _path) = daemon_at(&dir, Mode::WRITES_ALLOWED);
+    let mut sessions =
+        crate::sessions::Sessions::open_first(&parts, cfg, registry).expect("a root session opens");
+    let h = sessions.held("s-first").expect("held");
+    let deciding = letibot_sessionlog::protocol::Caps {
+        can_decide: true,
+        ..Default::default()
+    };
+    let bridge = h.hub.attach("remote", "letibot-mcp", deciding.clone(), 0);
+
+    // No person's head: refused at once, with nothing opened for anybody to answer.
+    let e = h
+        .ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "")
+        .expect_err("the bridge's own head is not a person to ask");
+    assert!(e.contains("no head to confirm on"), "{e}");
+    assert!(
+        h.mode_confirm.is_none(),
+        "no card was opened for the bridge to answer itself"
+    );
+
+    // A person's head is, and the card is put in front of it and nobody else.
+    let person = h.hub.attach("tui", "dead", deciding, 0);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r2", "")
+        .expect("a person is at a head");
+    let asked = h
+        .mode_confirm
+        .as_ref()
+        .expect("the ask is open")
+        .asked
+        .clone();
+    assert_eq!(
+        asked,
+        vec![person.head_id.clone()],
+        "the card went to the person and not to the bridge's own head"
+    );
+    assert!(
+        !asked.contains(&bridge.head_id),
+        "the program that asked is never a confirmer"
+    );
+}
+
 /// R418, the other half of the rule: a session the operator never confirmed is NOT put on `allow-all`
 /// by the seat that started it. Being the starter is not a credential - the record of somebody's
 /// answer is - and with nobody to ask the ask is refused outright rather than applied.
