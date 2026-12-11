@@ -73,6 +73,11 @@ fn config(session_id: &str, endpoint: Endpoint, store: &Path) -> Config {
     // without these, a search key on the developer's laptop decides what is seated.
     cfg.web_search = None;
     cfg.permission = Vec::new();
+    // No outage ladder (R516's rule): this file's rounds are CUT on purpose - the stub closes the
+    // socket mid-chunk to stand in a turn that dies - and a cut connection is a retryable HTTP
+    // failure, so the round was re-taken after each of `Config::for_this_box`'s minute rungs and
+    // the 120 s wait for the carried row expired inside the ladder.
+    cfg.endpoint_waits = Vec::new();
     cfg.vocab_gguf = support::vocab::gguf();
     cfg
 }
@@ -614,11 +619,14 @@ impl TempDir {
         &self.path
     }
 
-    /// The path as `read` takes it: relative to the session root, which is `/tmp`.
+    /// The path as `read` takes it: relative to the session root, which is `/tmp`. Stripped rather
+    /// than named, because the scratch root is not always `/tmp` itself: a `$TMPDIR` longer than
+    /// `SHORT_ROOT` puts it under `/tmp/lbt-<pid>`, a link into the real one, and the file the tool
+    /// is asked for is reached through that link.
     fn relative(&self) -> String {
         self.path
-            .file_name()
-            .expect("a temp dir has a name")
+            .strip_prefix("/tmp")
+            .unwrap_or(&self.path)
             .to_string_lossy()
             .into_owned()
     }

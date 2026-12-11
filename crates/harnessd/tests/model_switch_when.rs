@@ -43,8 +43,13 @@ const THERE: &str = "glm/glm-4.6";
 
 /// How many slow ticks a streaming round dribbles out before its end, and the gap between them:
 /// the window the operator's line is typed in, long enough for a slash to land and short enough
-/// that five sessions finish.
-const TICKS: usize = 12;
+/// that five sessions finish. It was twelve (1.8 s), which is a window only on an idle box: the
+/// card scenario's answer has to reach the turn before the round ends, and here the ask's own
+/// round trip outlasted it - the round after the tool call went to the model the turn started on
+/// (`here` was asked twice), which is a lost race and not the moment this file is about. Forty
+/// ticks is six seconds: still one operator's glance at a card, and no longer a measurement of
+/// what else the box was doing.
+const TICKS: usize = 40;
 const TICK_MS: u64 = 150;
 
 // ---------------------------------------------------------------------------
@@ -496,6 +501,10 @@ fn config(scratch: &std::path::Path, gguf: &std::path::Path, tag: &str, provider
         thinking: false,
     });
     cfg.http_retries = 0;
+    // And none of the daemon's outage rungs (R516's rule): a retryable refusal is re-taken after
+    // each of `Config::for_this_box`'s MINUTES-long `endpoint_waits`, so a scenario standing in a
+    // door that refuses would be waited out instead of showing the round it means to show.
+    cfg.endpoint_waits = Vec::new();
     cfg.limit_retry_rounds = 0;
     cfg
 }
@@ -851,7 +860,11 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
     assert_eq!(
         here.count(),
         1,
-        "the streaming round finished on the model it started on"
+        "the streaming round finished on the model it started on: pending {:?} · applied {:?} · \
+         refused {:?}",
+        rec.pending,
+        rec.applied,
+        rec.refused
     );
     assert_eq!(
         n.count(),

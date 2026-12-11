@@ -493,6 +493,11 @@ fn config(
     // No ladder unless a scenario asks for one. A 429 that names a reset time is not something
     // to wait out: the turn ends, which is what these scenarios need to see.
     cfg.http_retries = 0;
+    // And none of the daemon's outage rungs either (R516's rule, `store_writes.rs:47`):
+    // `Config::for_this_box` carries `endpoint_waits` of MINUTES, and a round whose failure is
+    // retryable is RE-TAKEN after each one, so the refusing door this file stands in would be
+    // waited out for an hour instead of ending the turn the scenario is about.
+    cfg.endpoint_waits = Vec::new();
     // A limit with no reset is retried later rather than failed; this file's turns fail.
     cfg.limit_retry_rounds = 0;
     cfg

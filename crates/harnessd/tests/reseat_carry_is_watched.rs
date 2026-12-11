@@ -246,7 +246,14 @@ fn a_long_reseat_is_watched_by_a_boot_window_head_and_its_queued_prompt_is_taken
     let h = sessions.harness_of(id).expect("open");
     let items = h.items().to_vec();
     let tid = h.transcript_id().to_string();
-    let st = letibot_tokencore::store::Store::open(&store).expect("the store opens");
+    let st = letibot_tokencore::store::Store::open(&store).unwrap_or_else(|e| {
+        panic!(
+            "the store opens: {e}; path={} file={} dir={}",
+            store.display(),
+            store.exists(),
+            store.parent().map(|p| p.exists()).unwrap_or(false)
+        )
+    });
     let stored = st
         .load_transcript(&tid)
         .expect("the new transcript is stored");

@@ -69,6 +69,11 @@ fn the_prompts_view_comes_from_the_boundary_that_was_measured() {
     let dir = letibot_sessionlog::testing::scratch_root()
         .join(format!("letibot-view-brief-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a project to be confined to");
+    // The view names its project CANONICALLY (`confine::prepare`), and a `$TMPDIR` longer than
+    // `SHORT_ROOT` makes the scratch root a link under `/tmp` - so the directory this test made and
+    // the one the boundary measured are two spellings of one directory, and only the boundary's is
+    // reachable inside: `/tmp` in a view is a tmpfs of its own.
+    let measured = dir.canonicalize().expect("the project's own spelling");
     // A real boundary, or none on this host: a Mac has no namespace to enter, and the fixture
     // then asserts nothing rather than asserting a sentence it wrote itself.
     match letibot_tools::exec::Bwrap::project(&dir) {
@@ -77,7 +82,7 @@ fn the_prompts_view_comes_from_the_boundary_that_was_measured() {
             let brief =
                 crate::harness::open::view_brief(boundary.as_ref()).expect("a view, so a brief");
             assert!(
-                brief.contains(&dir.display().to_string()),
+                brief.contains(&measured.display().to_string()),
                 "the project the boundary measured is in it: {brief}"
             );
         }

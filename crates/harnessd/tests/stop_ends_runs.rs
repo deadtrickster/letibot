@@ -185,7 +185,9 @@ fn a_stop_ends_the_run_that_holds_the_worker() {
     }
     assert!(
         in_flight && !settled,
-        "the run never reached the state this test is about, so nothing can be concluded"
+        "the run never reached the state this test is about, so nothing can be concluded; \
+         the daemon said:\n{}",
+        std::fs::read_to_string(&log).unwrap_or_default()
     );
 
     // ---- The stop, and the clock on it.
