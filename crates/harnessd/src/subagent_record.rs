@@ -1012,7 +1012,9 @@ fn ordinal(n: u32) -> String {
 /// when or which build: neither is something the child can act on.
 pub fn child_notice(_at_ms: u64) -> String {
     "[restart] You were interrupted and resumed; your conversation, worktree and plan are as you \
-     left them, and background jobs you started are gone. Carry on."
+     left them. Background jobs you started: those the restart kept are still running — \
+     `job_list` names them, and their endings will reach you — and any it could not keep was \
+     STOPPED by the restart, not finished. Carry on."
         .to_string()
 }
 

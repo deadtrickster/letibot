@@ -215,6 +215,32 @@ impl Harness {
         let host = self.runtime.backend.processes()?;
         settle_estate(host, heir)
     }
+
+    /// What this session still holds, as it ends. A RESTART keeps its host jobs exactly as it keeps
+    /// a root session's - the run ender and this door go through the same call, so a child's scope
+    /// is reparented, its row is written `detached`, and the daemon that brings the child back takes
+    /// the job over and delivers its end to it. Settling here instead is what killed a child's jobs
+    /// with `the session scope ending` at the restart that was supposed to keep them (R521).
+    ///
+    /// A plain ending, and every VM placement (whose jobs cannot outlive the VM), settles as before.
+    pub fn end_the_estate(
+        &self,
+        heir: Option<&dyn letibot_tools::exec::ProcessHost>,
+        restarting: bool,
+    ) -> Option<String> {
+        if restarting
+            && self.cfg.placement == letibot_tools::builtins::task::Placement::Host
+            && let Some(host) = self.runtime.backend.processes()
+        {
+            crate::kept_jobs::keep_this_sessions_jobs(
+                host,
+                self.cfg.store_at().as_ref(),
+                &self.cfg.session_id,
+            );
+            return None;
+        }
+        self.settle_estate(heir)
+    }
 }
 
 #[cfg(test)]

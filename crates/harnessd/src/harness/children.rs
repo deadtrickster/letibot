@@ -6995,8 +6995,11 @@ impl HarnessTaskRunner {
                     },
                     || {
                         // Only a host child's leftovers can outlive it; a VM's die with the VM.
+                        // And a restart KEEPS them rather than settling them: see `end_the_estate`.
                         (placement == Placement::Host)
-                            .then(|| sub.settle_estate(heir.as_deref()))
+                            .then(|| {
+                                sub.end_the_estate(heir.as_deref(), self.registry.is_restarting())
+                            })
                             .flatten()
                     },
                 );
@@ -7113,7 +7116,7 @@ impl HarnessTaskRunner {
         let heir = self.heir();
         if waiting.is_none()
             && placement == Placement::Host
-            && let Some(said) = sub.settle_estate(heir.as_deref())
+            && let Some(said) = sub.end_the_estate(heir.as_deref(), self.registry.is_restarting())
         {
             reply.text.push_str(&format!("\n\n[estate] {said}"));
         }
@@ -7210,7 +7213,7 @@ impl HarnessTaskRunner {
         // Again for turns run after answering: a woken child's processes started after the answer settled its estate.
         // Goes on the parent's hub, where the head draws the child's row.
         let heir = self.heir();
-        if let Some(said) = sub.settle_estate(heir.as_deref()) {
+        if let Some(said) = sub.end_the_estate(heir.as_deref(), self.registry.is_restarting()) {
             say_a_childs_estate(self.registry.get(&parent), &sub_id, &said);
         }
         // The hub closed, a stop arrived, or the child parked. Released here rather than when the harness drops,

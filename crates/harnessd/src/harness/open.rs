@@ -1764,11 +1764,10 @@ impl Harness {
                     &id,
                     Arc::new(move || {
                         if registry.upgrade().is_some_and(|r| r.is_restarting()) {
-                            let (kept, _) = running.detach_for_restart("the daemon stopping");
-                            crate::kept_jobs::keep_for_the_next_daemon(
+                            crate::kept_jobs::keep_this_sessions_jobs(
+                                running.as_ref(),
                                 store_at.as_ref(),
                                 &sid,
-                                &kept,
                             );
                             return;
                         }

@@ -917,7 +917,9 @@ fn the_notices_say_what_happened() {
     assert_eq!(
         n,
         "[restart] You were interrupted and resumed; your conversation, worktree and plan \
-             are as you left them, and background jobs you started are gone. Carry on."
+             are as you left them. Background jobs you started: those the restart kept are still \
+             running — `job_list` names them, and their endings will reach you — and any it could \
+             not keep was STOPPED by the restart, not finished. Carry on."
     );
     assert!(!n.contains("2026-10-12") && !n.contains("build "), "{n}");
     // a bullet in the parent's notice, and no second `[restart]` tag inside it.

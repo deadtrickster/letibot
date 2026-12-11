@@ -102,6 +102,8 @@ Older backlog:
 
 - R524 silent skips audited: 623 test functions in this tree return early when something is missing, and 30 of them returned with nothing a gate could read; every one now goes through `letibot_tokencore::apparatus`, and `crates/testenv/tests/silent_skip_lint.rs` refuses a new one. `docs/review/2026-12-12-silent-skips.md`.
 
+- R521 a restart kept the ROOT's host jobs and killed a child's (`killed by the session scope ending`), then said the restart's own kill was an ending that came before it.
+
 
 | id | title | group | status |
 |---|---|---|---|
@@ -8782,3 +8784,19 @@ Rows fully built, merged or dropped. Commit messages carry what closed each; rev
 | R354 | A skill handed to a session names no folder, so its scripts are not found | e3b6a8d14 |
 | R358 | A credential belongs to its program, not to the session: the credential broker | dropped: superseded by R362-R369 (`docs/design/automode-and-broker.md`) |
 | R294 | A box-wide build placement service: given a folder and a build command, it places the build | dropped: superseded by R377 (placement in the box daemon) |
+
+## R521 - A restart kept the root's host jobs and killed a CHILD's, and the notice called the restart's own kill an ending that came before it
+
+**Status:** built on `pk/10601197/child-jobs-survive-restart`, 2026-12-12. Filed 2026-12-12 (cc@letibot-d5d) from mac1 #4546 (the Mac's arangodb session, a `0768eb524`-era daemon).
+
+**What happened.** On `/restart`, main's host jobs were kept and the children's were killed: `j15113` (an `ssh lubuntu3` holding an `arangod` up, running 4h21m), `j15548` (`land1b.sh`) and `j16171` (a wait loop) were all recorded `killed by the session scope ending` at the restart instant. Each was then listed in the child's restart notice as `had ENDED before the stop — killed by the session scope ending … and its result never reached you`, under a first line that said `background jobs you started are gone. Carry on.` — the restart's own kill, described as the job's own end, in the one sentence a model acts on. And the kill has a second cost: `j15113` was `setsid -f … arangod` with stdout still on the ssh, so cutting the ssh can take the remote server with it.
+
+**Why a child's scopes ended and the root's did not.** Both doors existed and only one was used. `Harness::open` registers every locally placed session's run ender with the registry (`watch_runs`), and at a restart that ender calls `detach_for_restart` + `keep_for_the_next_daemon` — the R506 path, the same for a root and for a child. What a root session does not have is a per-child exit: `run_to_completion` ends a child through `settle_estate` (`crates/harnessd/src/harness/estate.rs`), which ends EVERY non-`explicit` scope it holds (`HostProcesses::end_scope`), marking each running job `killed by the <kind> scope ending` and killing the cgroup. So a child's own ending undid the keep — and, because a stop interrupts a turn BEFORE the run enders run, the child's failure exit could also settle its estate first and kill the job before anything detached it.
+
+**The fix is one door both endings take.** `Harness::end_the_estate(heir, restarting)` is what all three child exits call (the failed first turn, the answer path, and the way out of `serve_child`): at a restart, on a host placement, it calls `kept_jobs::keep_this_sessions_jobs` — the same detach-and-write-down the root's run ender now also calls — and settles nothing; otherwise it is `settle_estate` as before. A VM placement settles either way (its jobs cannot outlive the VM). `HostProcesses::detach_for_restart` skips a job whose follower is already detached, so the two doors reaching one job is one hand-over and never a kill.
+
+**The notice says who killed it.** `restart::stopped_by_the_restart(state)` recognises the restart's own kills (`killed by the daemon stopping`, `killed by the <kind> scope ending`) and `settled_job_line` says `was STOPPED BY this restart — <the record's own words> — so its work is unfinished … and its result never reached you`; only a job that ended on its own keeps `had ENDED before the stop`. A job the restart kept is `still running, reattached` and its ending is delivered as usual. The resumed child's `[restart]` line no longer claims its jobs are gone: it says the kept ones are still running (`job_list` names them) and that any the restart could not keep was STOPPED by it, not finished.
+
+**Tests.** `crates/harnessd/src/harness/tests/kept_jobs.rs::a_childs_host_job_is_kept_by_a_restart_and_its_end_reaches_the_child_that_comes_back` — a child session (`parent_session_id` set) spawns a real background job, its own ending at a restart keeps it (`end_the_estate(None, true)` answers no estate, the rows read `detached`, the stamp survives the host's drop), the next open takes it back `running`, and the job's end wakes the restored child's turn with its handle. RED before: with the restart arm removed the estate settle killed the job (`the restart killed the child's job`) — the `settle_estate` path is what the old code ran. `crates/harnessd/src/restart.rs::a_job_the_restart_killed_is_said_to_be_stopped_by_it_and_never_to_have_ended` pins both sides of the wording (`exited 0`, `signalled 15` and `killed by job_kill` are not the restart's). `crates/harnessd/src/subagent_record/tests.rs::the_notices_say_what_happened` carries the resumed child's new line.
+
+**Left stated.** A child whose row nothing proves comes back `lost: no proof`, exactly as a root's does; a child the next daemon does NOT resume leaves its kept job running with no watcher, which is the same exposure a root session that is never reopened has, and the `detached` holding row is what the reaper reads.

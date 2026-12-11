@@ -3525,6 +3525,13 @@ impl ProcessHost for HostProcesses {
                 }
                 continue;
             };
+            // Already handed to the daemon that opens this session next. A child session settles
+            // its own ending after the daemon's run enders have run - and, when the stop interrupts
+            // a turn, before them - so both doors reach the same job: a second hand-over is no
+            // hand-over, and the one thing that must not happen here is a kill (R521).
+            if f.is_detached() {
+                continue;
+            }
             self.liveness.spare(&id);
             let life = job.lifetime();
             let raw_read = f.detach(&job);

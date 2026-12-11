@@ -1359,8 +1359,19 @@ pub fn backlog_jobs_line(
     line
 }
 
-/// One background job that had ENDED at the stop and whose ending never reached the model - held under while a turn ran, or queued, when the daemon went down. The row's own
-/// record is all that is left.
+/// Whether a job's recorded end is the RESTART's doing: the daemon's own stop, or a scope the stop
+/// ended under it (`end_scope` writes `killed by the <kind> scope ending`). A job that ended on its
+/// own says `exited N`, `signalled N` or `gone …`, never one of these - and saying "it had ended
+/// before the stop" about it is a lie the model would act on (R521).
+pub fn stopped_by_the_restart(state: &str) -> bool {
+    state
+        .strip_prefix("killed by ")
+        .is_some_and(|by| by == crate::kept_jobs::BY_THE_STOP || by.ends_with(" scope ending"))
+}
+
+/// One background job that was running at the stop and whose end never reached the model - held
+/// under while a turn ran, or queued, when the daemon went down. The row's own record is all that is
+/// left. A job the restart itself killed says so; only one that ended on its own says it had ended.
 pub fn settled_job_line(
     job: &JobRecord,
     slug: Option<&str>,
@@ -1370,13 +1381,23 @@ pub fn settled_job_line(
     if let Some(s) = slug {
         line.push_str(&format!(" (slug `{s}`)"));
     }
-    line.push_str(&format!(
-        " had ENDED before the stop — {}, {} byte(s) of output, after {} — and its result never \
-         reached you.",
-        job.state,
-        job.produced,
-        span(Duration::from_millis(job.elapsed_ms))
-    ));
+    if stopped_by_the_restart(&job.state) {
+        line.push_str(&format!(
+            " was STOPPED BY this restart — {} — so its work is unfinished, {} byte(s) of output, \
+             after {} — and its result never reached you.",
+            job.state,
+            job.produced,
+            span(Duration::from_millis(job.elapsed_ms))
+        ));
+    } else {
+        line.push_str(&format!(
+            " had ENDED before the stop — {}, {} byte(s) of output, after {} — and its result never \
+             reached you.",
+            job.state,
+            job.produced,
+            span(Duration::from_millis(job.elapsed_ms))
+        ));
+    }
     let files = output_files(job, spill);
     if files.is_empty() {
         line.push_str(" Its output was in the old daemon's memory and is gone.");
@@ -2795,5 +2816,48 @@ mod journal_tests {
         let settled = super::settled_job_line(&job, None, Some(&dir));
         assert!(settled.contains("is gone"), "{settled}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A job the restart itself killed was neither ended before it nor finished: the notice says
+    /// the stop is what killed it, in the record's own words. Measured on mac1 #4546, where three
+    /// of a child's jobs were listed as `had ENDED before the stop - killed by the session scope
+    /// ending`, which is the restart's own kill dressed as the job's own end.
+    #[test]
+    fn a_job_the_restart_killed_is_said_to_be_stopped_by_it_and_never_to_have_ended() {
+        use letibot_tokencore::store::JobRecord;
+        let job = JobRecord {
+            handle: "j21".into(),
+            command: "land1b.sh".into(),
+            how: String::new(),
+            state: String::new(),
+            produced: 512,
+            elapsed_ms: 90_000,
+            redirect: None,
+        };
+        for state in [
+            "killed by the session scope ending",
+            "killed by the daemon stopping",
+        ] {
+            let mut job = job.clone();
+            job.state = state.into();
+            let line = super::settled_job_line(&job, None, None);
+            assert!(line.contains("STOPPED BY this restart"), "{state}: {line}");
+            assert!(
+                line.contains(state),
+                "the record's own words: {state}: {line}"
+            );
+            assert!(
+                !line.contains("had ENDED before the stop"),
+                "{state} is the restart's kill, not the job's end: {line}"
+            );
+        }
+        // A job that ended on its own keeps the old sentence, and a `job_kill` of the model's own
+        // is neither: only the restart's kills are the restart's to own.
+        for state in ["exited 0", "signalled 15", "killed by job_kill"] {
+            let mut job = job.clone();
+            job.state = state.into();
+            let line = super::settled_job_line(&job, None, None);
+            assert!(!line.contains("STOPPED BY this restart"), "{state}: {line}");
+        }
     }
 }

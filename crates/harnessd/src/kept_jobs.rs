@@ -12,6 +12,10 @@ use letibot_tools::exec::detach::{Detached, Reattached};
 /// The job row's state while no daemon watches it.
 pub const DETACHED: &str = "detached";
 
+/// Who a restart's own kills name: the sentence a job that COULD not be kept carries, and the one
+/// the supervisor's teardown writes. One spelling, so a notice can recognise the restart's doing.
+pub const BY_THE_STOP: &str = "the daemon stopping";
+
 /// The job row's state when nothing proves what became of it.
 pub const LOST_NO_PROOF: &str = "lost: no proof";
 
@@ -112,6 +116,19 @@ pub fn keep_for_the_next_daemon(
              find it: {why}"
         );
     }
+}
+
+/// A restart keeps a SESSION's host jobs: detach every job that can outlive this daemon and write
+/// it down for the daemon that opens the session next. The root's run ender and a child's own
+/// ending both come here, so the two cannot drift - what a child keeps is what its parent keeps.
+pub fn keep_this_sessions_jobs(
+    host: &dyn ProcessHost,
+    at: Option<&crate::config::StoreAt>,
+    session: &str,
+) -> usize {
+    let (kept, _) = host.detach_for_restart(BY_THE_STOP);
+    keep_for_the_next_daemon(at, session, &kept);
+    kept.len()
 }
 
 /// A restart of a VM-placed session: its jobs cannot outlive the VM, so they end as a plain stop

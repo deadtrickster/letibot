@@ -191,6 +191,22 @@ fn opened(dir: &Scratch, sid: &str) -> Harness {
     Harness::open(&parts, cfg, Hub::new(sid)).expect("the session opens")
 }
 
+/// This daemon opening a CHILD session: the same host, under a parent that is not held here. A
+/// child's jobs live in a session scope of its own, which is the fact R521 is about.
+fn opened_child(dir: &Scratch, sid: &str, parent: &str) -> Harness {
+    let mut cfg = Config::for_this_box(&dir.0);
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.seat = crate::config::Seat::Leticode;
+    cfg.allow_bash = true;
+    cfg.store = Some(dir.0.join("sessions.db"));
+    cfg.session_id = sid.into();
+    cfg.parent_session_id = Some(parent.into());
+    cfg.vocab_gguf = None;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();
+    Harness::open(&parts, cfg, Hub::new(sid)).expect("the child's session opens")
+}
+
 fn until(f: impl FnMut() -> bool) -> bool {
     crate::testing::wait_until(crate::testing::PATIENCE, f)
 }
@@ -647,6 +663,113 @@ fn a_restart_keeps_the_job_through_every_stop_step_and_the_next_daemon_takes_it_
     );
     let text = next.restore_after_restart().expect("the restart is said");
     assert!(text.contains("still running, reattached"), "{text}");
+}
+
+/// A CHILD's host job is kept by a restart exactly as a root session's is - the scope is left
+/// alone, the rows say `detached`, and the daemon that brings the child back takes the job over and
+/// hands the child its end. Measured on mac1 #4546: three of a child's jobs were killed with
+/// `killed by the session scope ending` at the restart that was supposed to keep them, because a
+/// child's own ending settled its estate and ended every scope it held.
+#[test]
+fn a_childs_host_job_is_kept_by_a_restart_and_its_end_reaches_the_child_that_comes_back() {
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().is_ok(),
+    ) else {
+        return;
+    };
+    let dir = Scratch::new("kept-child");
+    let sid = "s-kept-child";
+    let parent = "s-kept-childs-parent";
+    let child = opened_child(&dir, sid, parent);
+    let host = child
+        .runtime
+        .backend
+        .processes_arc()
+        .expect("a process host");
+    // Still running when the next daemon takes it back, and its end comes only when this test says
+    // so: the ending is the adopting daemon's to notice. The file it waits on is named WHOLE, so
+    // the job's answer does not depend on which directory the host resolved `cwd` to.
+    let go = dir.0.join("let-go");
+    let id = host
+        .spawn(&SpawnRequest {
+            command: format!(
+                "while [ ! -f '{}' ]; do sleep 0.1; done; echo finished; exit 0",
+                go.display()
+            ),
+            slug: Some("held".into()),
+            cwd: ".".into(),
+            scope: ScopeKind::Session,
+            scope_name: None,
+            background: true,
+            env: vec![],
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .expect("the job starts");
+    let pid = host.job(&id).expect("the job").pid;
+    let stamp = stamp_of(pid);
+    // The child's own ending at a restart: this is the seam `serve_child` calls on its way out.
+    let said = child.end_the_estate(None, true);
+    assert_eq!(
+        said, None,
+        "a restart's kept job is not an estate that ended: {said:?}"
+    );
+    let store = Store::open(&dir.0.join("sessions.db")).unwrap();
+    let rec = store
+        .process(sid, &id.0)
+        .unwrap()
+        .expect("the kept job's row");
+    let _end = EndsTree::of(&rec.cgroup.clone().expect("a cgroup"));
+    assert_eq!(rec.state, ProcState::Detached, "{rec:?}");
+    assert_eq!(rec.identity, stamp, "the row names another process");
+    assert_eq!(job_state(&store, sid, &id.0), crate::kept_jobs::DETACHED);
+    drop(child);
+    drop(host);
+    // Nothing killed it on the way out: a kept job outlives its daemon by design.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        letibot_tools::exec::detach::stamp_matches(pid, &stamp),
+        "the restart killed the child's job"
+    );
+    // And the daemon that brings the child back takes it over, so its end is the child's to hear.
+    let mut next = opened_child(&dir, sid, parent);
+    assert_eq!(job_state(&store, sid, &id.0), "running");
+    assert_eq!(
+        store.process(sid, &id.0).unwrap().expect("the row").state,
+        ProcState::Running
+    );
+    std::fs::write(&go, b"go").expect("the job is let go");
+    let gone = until(|| !letibot_tools::exec::detach::stamp_matches(pid, &stamp));
+    assert!(gone, "the job's own process never ended");
+    assert!(
+        until(|| !matches!(
+            job_state(&store, sid, &id.0).as_str(),
+            "running" | crate::kept_jobs::DETACHED
+        )),
+        "the reattached job's end was never noticed (the row reads `{}`)",
+        job_state(&store, sid, &id.0)
+    );
+    // And it is the restored child's to hear. The settle writes the row FIRST and queues the
+    // settlement a moment after it, so a wake taken in that window has nothing to say - the wake is
+    // asked again until it carries the ending, and never on a fixed sleep.
+    next.provider = Some(Box::new(Says("noted")));
+    let carried = crate::testing::wait_until(Duration::from_secs(60), || {
+        let _ = next.wake();
+        next.items().iter().any(|i| match i {
+            TranscriptItem::User { parts, .. } => parts.iter().any(|p| match p {
+                UserPart::Text { text } => text.contains(&id.0),
+                _ => false,
+            }),
+            _ => false,
+        })
+    });
+    assert!(
+        carried,
+        "no turn carried the kept job's end to the child: {:?}",
+        next.items()
+    );
 }
 
 /// The marker the launcher leaves is the one the daemon takes: two spellings of one path. It is
