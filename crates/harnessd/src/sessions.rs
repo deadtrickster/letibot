@@ -4601,18 +4601,27 @@ impl<'a> Sessions<'a> {
                         if summarise {
                             h.reseat()
                         } else {
-                            h.reingest()
+                            // NOT `reingest()`: that one RIDES the operator's waiting prompt into the
+                            // carry, which is right for a caller that runs no turn afterwards. This
+                            // command runs one - the model is told its prompt moved - and a riding
+                            // prompt is written LAST in the carried body, so `[reseat] Carry on.` would
+                            // land after the operator's words and the model would read them in the
+                            // wrong order. `false` leaves the prompt on the lane, and the turn this
+                            // command opens takes it as its first row, after the sentence. See
+                            // `reingest_riding`'s own doc: a turn that is opening carries with `false`
+                            // because it has rows of its own to put first.
+                            h.reingest_riding(false)
                         }
                     }
                     Err(e) => Err(e),
                 };
                 match out {
                     Ok(r) => {
-                        // R442: a prompt the operator sent while this carry ran is in the carried
-                        // conversation now rather than in the queue lane, and this command runs no
-                        // turn of its own to answer it. The wake rings for that turn: the words are
-                        // already on every head as sent, so the wait reads as the session working on
-                        // them, not as a message stuck behind a re-seat.
+                        // R442's wake, kept for the path that still rides: a prompt that is in the
+                        // carried body is on every head as sent, so the wait reads as the session
+                        // working on it rather than as a message stuck behind a re-seat. A
+                        // re-ingest here rides nothing (see `reingest_riding(false)` above), so the
+                        // turn below is what takes the lane, and `riding` is 0.
                         if r.riding > 0 {
                             self.registry.bell().ring_wake(session_id);
                         }
