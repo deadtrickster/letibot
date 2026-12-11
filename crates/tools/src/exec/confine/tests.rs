@@ -1832,7 +1832,7 @@ fn a_views_own_paths_are_made_real_so_a_mask_never_hangs_off_a_link() {
         .expect("the real tree")
         .join("home/.gitconfig");
     assert!(
-        view.masked.iter().any(|p| *p == want),
+        view.masked.contains(&want),
         "the mask is the real path, not the link: {:?}",
         view.masked
     );
