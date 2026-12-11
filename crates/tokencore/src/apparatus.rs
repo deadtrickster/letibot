@@ -61,9 +61,7 @@ fn gguf_path_from(over: Option<std::ffi::OsString>, home: Option<std::ffi::OsStr
 ///
 /// Anything but empty or `0` means yes, matching `LETIBOT_REQUIRE_MODEL`.
 pub fn required() -> bool {
-    std::env::var("LETIBOT_REQUIRE_APPARATUS")
-        .map(|v| !v.is_empty() && v != "0")
-        .unwrap_or(false)
+    flag("LETIBOT_REQUIRE_APPARATUS")
 }
 
 /// `Some(())` when the apparatus is here, `None` after announcing the skip. The shape is
@@ -94,9 +92,62 @@ fn present_given(what: &str, here: bool, required: bool) -> Option<()> {
     None
 }
 
+/// Is a missing MODEL SERVER a failure? `LETIBOT_REQUIRE_MODEL`, and `LETIBOT_REQUIRE_APPARATUS`
+/// too: a model server is apparatus, and a gate that demands apparatus must not accept a suite
+/// that quietly skipped every live test.
+pub fn model_required() -> bool {
+    required() || flag("LETIBOT_REQUIRE_MODEL")
+}
+
+/// `LETIBOT_REQUIRE_MODEL`'s own reading, for a caller that wants the two apart.
+pub fn model_required_by_its_own_name() -> bool {
+    flag("LETIBOT_REQUIRE_MODEL")
+}
+
+/// An on/off variable: set to anything but empty or `0`.
+fn flag(name: &str) -> bool {
+    std::env::var(name)
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false)
+}
+
+/// `Some(())` when something is answering on `addr` (`host:port`) right now, else the skip - or
+/// the failure [`required`] makes of it. A SHORT connect and no request, so a test that needs a
+/// server asks before it spends a turn: the alternative is a timeout measured in minutes, which
+/// reads as a hang rather than as missing apparatus.
+pub fn probe(what: &str, addr: &str) -> Option<()> {
+    probe_given(what, addr, required(), answers(addr))
+}
+
+/// [`probe`] with its readings handed in, so its test opens no socket and sets no variable.
+fn probe_given(what: &str, addr: &str, required: bool, answered: bool) -> Option<()> {
+    present_given(&format!("{what} at {addr}"), answered, required)
+}
+
+/// How long a [`probe`] waits for a socket it will probably not get.
+const PROBE: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Did anything accept a connection on `host:port`? A name that does not resolve, a port nobody
+/// listens on and a connect that goes unanswered are all the same answer: nothing is there.
+/// Silent, for a caller that writes its own skip sentence ([`probe`] is the one that speaks).
+pub fn answers(addr: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    let Ok(mut addrs) = addr.to_socket_addrs() else {
+        return false;
+    };
+    addrs.any(|a| std::net::TcpStream::connect_timeout(&a, PROBE).is_ok())
+}
+
 /// The file a gate names in [`REFUSALS_ENV`] for its step. A gate reads a refusal from it, never
 /// from a panic's words, so a failing test that quotes them stays red.
 pub const REFUSALS_ENV: &str = "LETIBOT_APPARATUS_REFUSALS";
+
+/// One line per refusal, appending to the gate's file. For a caller outside this crate that
+/// writes its own refusal sentence rather than using [`present`] - a live test that names an
+/// address, say - so the gate still reads WHY the step refused from the file it watches.
+pub fn refusal_note(what: &str) {
+    note_refusal(what);
+}
 
 /// One line per refusal, appended to the gate's file. Best effort: no file, no gate reading it.
 fn note_refusal(what: &str) {
@@ -264,5 +315,49 @@ mod tests {
             glm.display()
         );
         assert!(!glm.is_file(), "{}", glm.display());
+    }
+
+    /// A probe answers in three ways, and the middle one is the point: absent and not demanded is
+    /// a skip, absent and demanded is a failure, present is neither.
+    #[test]
+    fn a_probe_skips_an_absent_server_and_fails_when_the_run_demands_one() {
+        assert_eq!(
+            probe_given("a model server", "127.0.0.1:1", false, true),
+            Some(())
+        );
+        assert_eq!(
+            probe_given("a model server", "127.0.0.1:1", false, false),
+            None,
+            "an absent server must skip rather than fail when the run does not insist"
+        );
+        assert!(
+            std::panic::catch_unwind(|| {
+                probe_given("a model server", "127.0.0.1:1", true, false)
+            })
+            .is_err(),
+            "with LETIBOT_REQUIRE_APPARATUS set, an absent server must fail"
+        );
+    }
+
+    /// A port nobody listens on is an absence, and a name that does not resolve is the same
+    /// answer: the probe never turns a missing server into a slow one.
+    #[test]
+    fn a_connect_probe_answers_false_and_does_not_wait_for_a_server_that_is_not_there() {
+        assert!(!answers("127.0.0.1:1"), "nothing listens on port 1 here");
+        assert!(!answers("no-such-host.invalid:80"));
+        assert!(!answers("this is not an address"));
+    }
+
+    /// A model server is apparatus: the prefix that demands apparatus refuses its absence, and
+    /// the model's own variable still refuses on its own.
+    #[test]
+    fn a_model_server_is_demanded_by_both_prefixes() {
+        assert!(!model_required_by_its_own_name());
+        assert!(!required());
+        // The decision is the readings OR'ed, not one of them: see `model_required`.
+        assert_eq!(
+            model_required(),
+            required() || model_required_by_its_own_name()
+        );
     }
 }
