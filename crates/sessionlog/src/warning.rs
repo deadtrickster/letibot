@@ -1209,6 +1209,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("ask again: the decision is unmade"),
     ),
     ("title_not_stored", Class::Failure, Action::Nothing),
+    // R504: a child's own row refused the door it is running on, so a restart brings it back on
+    // whatever its parent is then running. The child is running and on the right door NOW - which
+    // is why it asks nothing - and the loss is one restore's fidelity, `title_not_stored`'s shape.
+    ("child_door_unrecorded", Class::Failure, Action::Nothing),
     // The monitor's finding is in the ledger but the store refused its row; the next write carries it.
     ("monitor_row_not_stored", Class::Failure, Action::Nothing),
     // A helper on one seat asked for a secret in another session; refused and shown nowhere.
@@ -2034,10 +2038,10 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_125_routine_17_refused_and_131_failures() {
+    fn the_table_is_125_routine_17_refused_and_132_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 273, "the table's size");
+        assert_eq!(TABLE.len(), 274, "the table's size");
         // 125: housekeeping, a command's own answer, and a hiccup already being handled. The newest
         // are R485's `prefix_stale_idle` (the stale prompt of a child nothing is running, which
         // raises no card) and `reseat_idle` (that child's reseat carried and ran no turn), before
@@ -2046,10 +2050,12 @@ mod the_register_census {
         // `endpoint_wait`, `mode_restored` and `breaker_reopened`.
         assert_eq!(count(Class::Routine), 125, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 131, and 125 + 17 + 131 is the 273 above: every row sits in exactly one register.
-        // The newest failure is R442's `reseat_prompts_nowhere` - a prompt typed during a re-seat
-        // that failed, on a session whose log is closed, with nowhere to go back to.
-        assert_eq!(count(Class::Failure), 131);
+        // 132, and 125 + 17 + 132 is the 274 above: every row sits in exactly one register.
+        // The newest failure is R504's `child_door_unrecorded` - a child's own row refused the
+        // door it runs on, so a restart comes back on its parent's; before it R442's
+        // `reseat_prompts_nowhere` - a prompt typed during a re-seat that failed, on a session
+        // whose log is closed, with nowhere to go back to.
+        assert_eq!(count(Class::Failure), 132);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
