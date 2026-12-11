@@ -272,7 +272,9 @@ fn a_cargo_home_that_the_host_cannot_write_is_skipped() {
     // Root writes whatever the mode says, so the question this test asks has no answer there.
     if std::fs::write(home.join("probe"), b"").is_ok() {
         let _ = std::fs::remove_file(home.join("probe"));
-        eprintln!("skipped: this test runs as a user the mode bits do not bind");
+        letibot_tokencore::apparatus::absent(
+            "an unprivileged uid, whose mode bits bind (root writes a read-only directory)",
+        );
         return;
     }
     let host = host_with(&rig, "xmg", &format!("cargo_home = \"{}\"", home.display()));

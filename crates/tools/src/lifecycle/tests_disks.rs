@@ -315,7 +315,9 @@ fn a_shared_target_over_its_quota_goes_only_under_a_free_lock() {
     use std::os::unix::io::AsRawFd;
     let took = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
     if !took {
-        println!("could not take the lock here — THIS IS NOT A PASS");
+        letibot_tokencore::apparatus::absent(
+            "an exclusive `flock` on a file beside the target, which this box grants",
+        );
         return;
     }
     let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");

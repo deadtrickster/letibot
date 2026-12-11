@@ -490,13 +490,14 @@ fn the_firecode_copies_are_accounted_for_by_owner_with_sizes() {
 fn this_boxs_real_firecode_cache_is_walked() {
     let places = Places::here();
     let Some(cache) = places.firecode_cache.as_deref() else {
+        letibot_tokencore::apparatus::absent("a firecode cache on this box to walk");
         return;
     };
     if !cache.is_dir() {
-        println!(
-            "no firecode cache at {} — THIS IS NOT A PASS: this box has nothing to walk",
+        letibot_tokencore::apparatus::absent(&format!(
+            "a firecode cache at {} (this box names one and it is not a directory)",
             cache.display()
-        );
+        ));
         return;
     }
     let known = std::collections::BTreeSet::new();

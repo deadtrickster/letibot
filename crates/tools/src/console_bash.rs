@@ -231,11 +231,12 @@ mod tests {
             .filter_map(|program| major_version(&program))
             .any(|major| major >= FIRST_BASH_THAT_READS_THEIR_RC);
         if !four_reachable {
-            eprintln!(
-                "this box has no bash 4 or later anywhere, so `{program}` is the fallback and \
-                 the operator's rc is theirs to fix — THIS IS NOT A PASS of the 4+ half"
-            );
+            // No bash 4 anywhere is a fact about the box; a run that demands apparatus must not
+            // accept the fallback half of this test as if it had measured the other one.
             assert_eq!(program, FALLBACK);
+            letibot_tokencore::apparatus::absent(
+                "a bash 4 or later on this box, whose `--rcfile` the 4+ half measures",
+            );
             return;
         }
         assert!(

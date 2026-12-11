@@ -72,7 +72,7 @@ impl Probe {
         match cmd.status() {
             Ok(s) => s.success(),
             Err(e) => {
-                eprintln!("skipped: cannot run cargo here: {e}");
+                letibot_tokencore::apparatus::absent(&format!("a `cargo` this box can run: {e}"));
                 false
             }
         }

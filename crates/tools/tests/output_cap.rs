@@ -111,7 +111,9 @@ fn a_tools_own_tighter_cap_still_wins() {
     let mut h = match runner_harness() {
         Ok(h) => h,
         Err(e) => {
-            eprintln!("a_tools_own_tighter_cap_still_wins: no runner here ({e}), skipped");
+            letibot_tokencore::apparatus::absent(&format!(
+                "a process host this user may write (a session that can run commands): {e}"
+            ));
             return;
         }
     };

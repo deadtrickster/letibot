@@ -202,15 +202,12 @@ fn the_skill_is_built_in_and_offered_to_every_seat() {
 /// Launching a browser can raise windows on the operator's screen, so these tests run only when
 /// asked: `LETIBOT_TEST_CHROME=1`.
 fn has_chrome() -> bool {
-    if std::env::var_os("LETIBOT_TEST_CHROME").is_none() {
-        eprintln!("SKIPPED: set LETIBOT_TEST_CHROME=1 to launch a headless browser");
-        return false;
-    }
-    let known = [
+    let installed = [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    ];
-    known.iter().any(|p| std::path::Path::new(p).exists())
+    ]
+    .iter()
+    .any(|p| std::path::Path::new(p).exists())
         || [
             "google-chrome",
             "google-chrome-stable",
@@ -223,7 +220,13 @@ fn has_chrome() -> bool {
                 .args(["-c", &format!("command -v {n}")])
                 .output()
                 .is_ok_and(|o| o.status.success())
-        })
+        });
+    let here = std::env::var_os("LETIBOT_TEST_CHROME").is_some() && installed;
+    letibot_tokencore::apparatus::present(
+        "a Chrome or Chromium to launch headless (set LETIBOT_TEST_CHROME=1 to allow it)",
+        here,
+    )
+    .is_some()
 }
 
 fn png_size(m: &letibot_transcript::media::Media) -> (u32, u32) {
@@ -233,7 +236,6 @@ fn png_size(m: &letibot_transcript::media::Media) -> (u32, u32) {
 #[test]
 fn a_local_page_renders_to_a_png_of_the_requested_size_and_dom_gives_its_text() {
     if !has_chrome() {
-        eprintln!("SKIPPED: no Chrome or Chromium on this box");
         return;
     }
     let Some(mut h) = seat() else { return };
@@ -263,7 +265,6 @@ fn a_local_page_renders_to_a_png_of_the_requested_size_and_dom_gives_its_text() 
 #[test]
 fn a_page_served_by_a_session_job_renders() {
     if !has_chrome() {
-        eprintln!("SKIPPED: no Chrome or Chromium on this box");
         return;
     }
     let Some(mut h) = seat() else { return };

@@ -1179,7 +1179,9 @@ mod tests {
         let bwrap = match Bwrap::project(&project) {
             Ok(b) => b,
             Err(e) => {
-                eprintln!("SKIP: no usable boundary on this box: {e}");
+                letibot_tokencore::apparatus::absent(&format!(
+                    "a usable confinement boundary (bwrap and an unprivileged user namespace): {e}"
+                ));
                 return;
             }
         };

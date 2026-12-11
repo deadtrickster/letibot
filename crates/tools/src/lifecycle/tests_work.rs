@@ -431,8 +431,8 @@ fn an_archive_step_that_fails_leaves_the_tree_and_marks_the_holding_stuck() {
     if !made.path.exists() {
         // Running as root, where a read-only directory is still writable: the fixture cannot
         // produce the failure, and saying so beats a green test that proved nothing.
-        eprintln!(
-            "SKIPPED: this uid can write a read-only directory, so the archive could not fail"
+        letibot_tokencore::apparatus::absent(
+            "an unprivileged uid, whose mode bits bind (root can write a read-only directory)",
         );
         return;
     }
