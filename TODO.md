@@ -96,6 +96,7 @@ Older backlog:
 - R137, R138 cross-project and cross-host designs; R84a parked layout branch; R149, R172 not started.
 - T6, T16, T18 workstream notes.
 - R520 thirteen `letibot-harnessd` reds under `--features local`: seven fixtures stood on another box's numbers, two product defects (a view path spelled through a link; a `/reseat` that rode and then ran a turn) sat behind five of them, and the landing gate never passes the feature set that would have run any of it.
+- R523 a round's prefill row outlived the round: the server's last frame stopped at 97% and only an ending took the bar down, so the round's first streamed byte now ends it, on the same door that ends R514's wait.
 
 
 | id | title | group | status |
@@ -8614,6 +8615,20 @@ mac1 #4443, then #4455. `[subagents] max_running` is the number of children of O
 | `stop_ends_runs::a_stop_ends_the_run_that_holds_the_worker` | PRODUCT (the same one as the five above). Its daemon could not open the wide seat either, so the `!` run never started and the test's assertion - written before the daemon logged anything on that path - said only *nothing can be concluded*. | fixed by the `confine::prepared` change; the assertion now prints the daemon's own words when it fires; passes (6.9 s) |
 
 **Left stated.** The landing gate still cannot see a `local`-only red, and this row does not change it: `scripts/quick-tests.sh` aims the crates a change touches but not the feature set the full gate uses, and making the landing gate pass `--features local` would multiply its cost by every vocabulary test in the tree. What the row does add is the measurement of WHY that matters - a full gate wedged for three weeks - which is the operator's to rule on.
+
+## R523 - A round's prefill row outlived the round: the server's last frame stopped at 97%, the 100% frame never came, and only an ending took the bar down
+
+**Status:** built on `pk/41865148/prefill-row-ends`, 2026-12-12. Filed 2026-12-12 (operator, mac1 #4548).
+
+**What was reported.** A screenshot of a main session's head on lab1x1: reasoning streaming in the conversation while the row below still read `prefill 97% [bar] · 3m47s · 982 tok/s · ~5.6s left`, and it read that for the rest of the round.
+
+**The cause, and it is the head's.** `App::on_turn_event` cleared `TurnPane::progress` in exactly three places - `TurnEnded`, `TurnFailed`, `TurnInterrupted` (`crates/tui/src/app/events/turn.rs`) - and `SessionEvent::PromptProgress` was its only writer. So the bar's END was a frame of the SERVER's, and a server's last frame need not reach its own total: the operator's stopped at 97% and no 100% frame followed, which left a bar saying `~5.6s left` under reasoning that had been arriving for minutes. The folding bar had the same defect and was fixed the same way - a frame is not the end of anything, the first bytes are (`a_fold_leaves_the_prefill_bar_when_the_writing_starts`, `crates/tui/src/app/tests/statusrow.rs`).
+
+**The fix: one door, `App::first_byte_of_round`** (`crates/tui/src/app/turn.rs`). Two lines on the screen say *nothing has come back yet* - R514's wait for the door to answer (`App::first_byte`) and the round's prefill row (`TurnPane::progress`) - and they end at one moment, so they are cleared in one place. The two events that prove the door is answering call it: a `Delta` on ANY channel (the answer's text, the thinking, and a tool call's markup alike) and a `TokensGenerated` that moved. `PromptProgress` still takes the wait down on its own - a frame IS the door speaking - but a frame starts the bar rather than ending it, and the endings clear both as they did. A later round's bar is untouched: `TurnStarted` builds a fresh pane, so round 2's first frame draws its own bar. The `Delta` arm now reads the pane's round off an immutable borrow before it takes the head, so another round's delta still ends neither this one's bar nor its wait.
+
+**Tests, and the red.** `crates/tui/tests/prefill_row_ends.rs`, a screen and not a row string: `the_prefill_row_ends_at_the_rounds_first_streamed_byte` (the operator's own frame - 97%, 982 tok/s, `~5.6s left` - then a reasoning delta with no 100% frame behind it, and the row is `Responding`, with no `prefill` and no estimate, and a second delta of the round does not put it back) and `the_next_rounds_prefill_row_still_shows` (a round ending with the prompt still running, then the next round's frame draws `prefill 97%` again). Measured red by disarming the door (`first_byte_of_round` clearing the wait only, which is `origin/main`'s behaviour): the first test then fails with the operator's line, character for character - `⠹ prefill 97% ▐█████████▓▓▓▓▓▓▓▓▌▌ · 3m48s · 982 tok/s · ~5.6s left` - with the reasoning arrived; the second passes either way, which is the point of it.
+
+**Left stated.** The header's `ctx`/`cached` readout falls back to the last finished round's count once a round's first byte has arrived, where the live prefill `total` used to win for the whole round - `App::context_usage`'s own doc says the live frame wins *while a round is being prefilled*, which is now what it does. The two are the same prompt to within a round's growth. Nothing else reads `TurnPane::progress`.
 
 # Review records
 

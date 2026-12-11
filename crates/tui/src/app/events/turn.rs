@@ -192,7 +192,8 @@ impl App {
                     t.progress = Some(progress);
                 }
                 // A prefill frame IS the door speaking: the wait for a first byte is over, and the
-                // row is the prefill's from here (R514).
+                // row is the prefill's from here (R514). The bar it starts comes down on the
+                // round's first streamed byte instead - see [`App::first_byte_of_round`].
                 self.first_byte = None;
                 // Shown on the status line, not in the transcript - which is what a
                 // progress frame is for. It counts as rendered because it does
@@ -210,8 +211,9 @@ impl App {
                 // `Rendered` - the spinner beside the clock moves on it, which is the row's whole
                 // business now - and as liveness for the stuck line, the same way a delta does.
                 let _ = tokens;
-                // A generation counter only moves once the door is producing, so the wait is over.
-                self.first_byte = None;
+                // A generation counter only moves once the door is producing, so the round has
+                // its first byte: the same moment, the same door.
+                self.first_byte_of_round();
                 Disposition::Rendered
             }
             SessionEvent::FirstByte {
@@ -243,14 +245,17 @@ impl App {
                 text,
                 turn_id,
             } => {
-                let Some(t) = self.turn.as_mut() else {
+                // Is this pane's round? Asked before anything is cleared, and on its own borrow so
+                // the door below may take the head: another round's delta ends neither this
+                // one's prefill nor its wait.
+                let Some(pane) = self.turn.as_ref() else {
                     return Disposition::Filtered;
                 };
-                if t.turn_id != turn_id {
+                if pane.turn_id != turn_id {
                     if std::env::var("LETIBOT_MARKER_DEBUG").is_ok() {
                         eprintln!(
                             "MARKER delta REFUSED: pane={:?} delta={:?} target={:?} bytes={}",
-                            t.turn_id,
+                            pane.turn_id,
                             turn_id,
                             target,
                             text.len()
@@ -258,8 +263,12 @@ impl App {
                     }
                     return Disposition::Filtered;
                 }
-                // A byte of the answer (or of the thinking) is the door speaking: the wait is over.
-                self.first_byte = None;
+                // A byte of the answer (or of the thinking) is the door speaking: the wait is
+                // over, and so is the round's prefill - whatever the server's last frame said.
+                self.first_byte_of_round();
+                let Some(t) = self.turn.as_mut() else {
+                    return Disposition::Filtered;
+                };
                 match target {
                     DeltaTarget::Text => {
                         // Model prose is content this head did not author: a control byte it emits

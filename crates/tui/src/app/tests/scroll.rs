@@ -4144,8 +4144,8 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
     use letibot_sessionlog::activity::{Activity, Waiting};
 
     // The states, and the combinations, in the order a turn goes through them: nothing, a list the
-    // daemon is owed, the prefill bar, the call being written (the operator's two stacked rows), both
-    // at once, a compaction, and a compaction beside a call.
+    // daemon is owed, the prefill bar, the call being written (the operator's two stacked rows), the
+    // call arriving into a round that was prefilling, a compaction, and a compaction beside a call.
     let about = |text: &str| SessionEvent::Delta {
         turn_id: "t1".into(),
         target: DeltaTarget::ToolCall,
@@ -4192,7 +4192,7 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
             ],
         ),
         (
-            "the prefill bar and a call being written",
+            "the bar, then a call being written",
             vec![
                 testing::turn_started("t1"),
                 prefill.clone(),
@@ -4251,8 +4251,8 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
         frames.push((name, screen));
     }
 
-    // And the states COMBINE on that one row rather than stacking: the operator's own sentence, one
-    // segment per fact, joined with ` · `, the bar kept.
+    // And the states COMBINE on that one row rather than stacking: one segment per fact, joined
+    // with ` · `.
     let joined = |name: &str| -> String {
         let (_, screen) = frames
             .iter()
@@ -4260,10 +4260,21 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
             .unwrap_or_else(|| panic!("no state called {name}"));
         screen[status_row_of(screen)].clone()
     };
-    let both = joined("the prefill bar and a call being written");
+    let written = joined("writing tool call");
     assert!(
-        both.contains("prefill 37%"),
-        "the bar's words went: {both:?}"
+        written.contains("writing tool call `bash`") && written.contains(" chars"),
+        "the count of what has arrived is on the row: {written:?}"
+    );
+    // A round's first byte of MARKUP is its first byte: the bar goes with it (R523), and what is
+    // left on the one row is the call being written beside the turn's own words.
+    let both = joined("the bar, then a call being written");
+    assert!(
+        !both.contains("prefill") && !both.contains('▐'),
+        "the bar outlived the round's first byte: {both:?}"
+    );
+    assert!(
+        both.contains("Responding"),
+        "the turn's own words took the bar's place: {both:?}"
     );
     assert!(
         both.contains("writing tool call `bash`"),
@@ -4273,22 +4284,14 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
         both.contains(" · "),
         "the segments are joined by one separator: {both:?}"
     );
-    assert!(
-        both.contains('▐') && both.contains('▓'),
-        "the bar itself must survive the join: {both:?}"
-    );
-    let written = joined("writing tool call");
-    assert!(
-        written.contains("writing tool call `bash`") && written.contains(" chars"),
-        "the count of what has arrived is on the row: {written:?}"
-    );
 }
 
 /// The operator's repro, as a sequence: the prefill bar is up, the first tool-call delta arrives, and
-/// NOTHING moves - one row with both facts joined on it, the bar kept, and the transcript's last row
-/// where it was. The call used to be a pane row that landed on the bar and pushed the glass up.
+/// NOTHING moves - one row, the call being written on it, and the transcript's last row where it was.
+/// The call used to be a pane row that landed on the bar and pushed the glass up. Its arrival is
+/// also the round's first byte, so the bar is what it replaces (R523).
 #[test]
-fn the_first_tool_call_delta_adds_a_segment_and_moves_nothing() {
+fn the_first_tool_call_delta_takes_the_bars_place_and_moves_nothing() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -4334,14 +4337,19 @@ fn the_first_tool_call_delta_adds_a_segment_and_moves_nothing() {
         "the status row moved when the call began: {after:#?}"
     );
     assert!(
-        after[status].contains("prefill") && after[status].contains("writing tool call `bash`"),
-        "ONE row, both facts on it: {:?}",
+        !after[status].contains("prefill") && !after[status].contains('▐'),
+        "the bar outlived the round's first byte: {:?}",
+        after[status]
+    );
+    assert!(
+        after[status].contains("writing tool call `bash`"),
+        "ONE row, the call being written on it: {:?}",
         after[status]
     );
     assert!(
         !after
             .iter()
-            .any(|l| l.contains("writing tool call") && !l.contains("prefill")),
+            .any(|l| l.contains("writing tool call") && !l.contains("Responding")),
         "a second row said the same thing: {after:#?}"
     );
     assert_eq!(

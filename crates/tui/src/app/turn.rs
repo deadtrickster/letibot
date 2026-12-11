@@ -323,4 +323,20 @@ impl App {
             .iter()
             .any(|c| !matches!(c.state, CallState::Finished { .. }))
     }
+
+    /// The round's first byte has arrived: a streamed delta on any channel, or a generation
+    /// counter that moved. Two lines say *nothing has come back yet* and both are about this
+    /// moment: R514's wait for the door to answer, and the round's prefill row.
+    ///
+    /// The prefill row needs this door because its end is not on the wire. A server's last
+    /// prompt-progress frame can stop short of its own total - the operator's screen read
+    /// `prefill 97% … ~5.6s left` under reasoning that had been streaming for minutes, the 100%
+    /// frame never coming - and before this nothing but an ending took the bar down, so one
+    /// missed frame held the row for the rest of the round (R523, mac1 #4548).
+    pub(crate) fn first_byte_of_round(&mut self) {
+        self.first_byte = None;
+        if let Some(t) = self.turn.as_mut() {
+            t.progress = None;
+        }
+    }
 }
