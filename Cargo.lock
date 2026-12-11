@@ -1609,6 +1609,7 @@ name = "letibot-flowy"
 version = "0.7.2"
 dependencies = [
  "letibot-http",
+ "letibot-tokencore",
  "letibot-tools",
  "letibot-transcript",
  "libc",
@@ -1687,6 +1688,7 @@ dependencies = [
 name = "letibot-mcp-client"
 version = "0.7.2"
 dependencies = [
+ "letibot-tokencore",
  "letibot-tools",
  "letibot-transcript",
  "libc",

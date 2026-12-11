@@ -5,11 +5,17 @@
 use letibot_flowy::creds::{Onboarding, discover};
 use letibot_flowy::seat::{PollOutcome, Seat, SeatState};
 
+/// The node the live checks need, or the skip: `LETIBOT_REQUIRE_APPARATUS=1` refuses it, so a
+/// gate that insists on its apparatus cannot accept six tests that never ran.
+fn live() -> bool {
+    let here = std::env::var("FLOWY_LIVE").ok().as_deref() == Some("1");
+    letibot_tokencore::apparatus::present("a live flowy node (FLOWY_LIVE=1)", here).is_some()
+}
+
 #[test]
 #[ignore = "live: the real flowy node - FLOWY_LIVE=1 and --ignored"]
 fn the_usual_path_reaches_the_node_or_is_refused_by_the_holder() {
-    if std::env::var("FLOWY_LIVE").ok().as_deref() != Some("1") {
-        eprintln!("SKIPPED: FLOWY_LIVE is not 1 — the check did not run and this is not a pass");
+    if !live() {
         return;
     }
     let creds = discover(&Onboarding::usual()).expect("a seat on the usual path");
@@ -52,8 +58,7 @@ fn the_usual_path_reaches_the_node_or_is_refused_by_the_holder() {
 #[test]
 #[ignore = "live: the real flowy node - FLOWY_LIVE=1 and --ignored"]
 fn the_node_client_reads_whoami_readers_and_a_room() {
-    if std::env::var("FLOWY_LIVE").ok().as_deref() != Some("1") {
-        eprintln!("SKIPPED: FLOWY_LIVE is not 1 — the check did not run and this is not a pass");
+    if !live() {
         return;
     }
     let creds = discover(&Onboarding::usual()).expect("a seat on the usual path");
@@ -95,8 +100,7 @@ fn the_node_client_reads_whoami_readers_and_a_room() {
 #[test]
 #[ignore = "live: the real flowy node - FLOWY_LIVE=1 and --ignored"]
 fn the_fabric_shelf_lists_and_loads_a_skill() {
-    if std::env::var("FLOWY_LIVE").ok().as_deref() != Some("1") {
-        eprintln!("SKIPPED: FLOWY_LIVE is not 1 — the check did not run and this is not a pass");
+    if !live() {
         return;
     }
     use letibot_tools::builtins::skill::SkillShelf;
@@ -126,8 +130,7 @@ fn the_fabric_shelf_lists_and_loads_a_skill() {
 /// The fabric block, live and then from the cache with the node "away".
 #[test]
 fn the_fabric_block_reads_live_then_serves_the_cache_labelled_stale() {
-    if std::env::var("FLOWY_LIVE").ok().as_deref() != Some("1") {
-        eprintln!("SKIPPED: FLOWY_LIVE is not 1 — the check did not run and this is not a pass");
+    if !live() {
         return;
     }
     use letibot_flowy::{FabricContext, FabricSource, Node};
@@ -177,8 +180,7 @@ fn the_fabric_block_reads_live_then_serves_the_cache_labelled_stale() {
 /// only in-tree mention of them describes the CLI.
 #[test]
 fn the_real_node_answers_nag_with_the_fields_this_struct_names() {
-    if std::env::var("FLOWY_LIVE").ok().as_deref() != Some("1") {
-        eprintln!("SKIPPED: FLOWY_LIVE is not 1 — the check did not run and this is not a pass");
+    if !live() {
         return;
     }
     let creds = discover(&Onboarding::usual()).expect("a seat on the usual path");

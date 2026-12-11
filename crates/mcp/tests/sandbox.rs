@@ -56,7 +56,10 @@ fn a_sandboxed_stdio_server_cannot_write_outside_its_view() {
     let bwrap = match Bwrap::probe(ViewSpec::project_only(&project), Egress::Denied) {
         Ok(b) => b,
         Err(why) => {
-            eprintln!("skipped: no boundary can be measured on this box: {why}");
+            letibot_tokencore::apparatus::absent(&format!(
+                "a confinement boundary this box can measure (bwrap and an unprivileged user \
+                 namespace): {why}"
+            ));
             return;
         }
     };
@@ -109,7 +112,10 @@ fn a_sandboxed_server_outlives_the_thread_that_started_it() {
     let bwrap = match Bwrap::probe(ViewSpec::project_only(&project), Egress::Denied) {
         Ok(b) => b,
         Err(why) => {
-            eprintln!("skipped: no boundary can be measured on this box: {why}");
+            letibot_tokencore::apparatus::absent(&format!(
+                "a confinement boundary this box can measure (bwrap and an unprivileged user \
+                 namespace): {why}"
+            ));
             return;
         }
     };
