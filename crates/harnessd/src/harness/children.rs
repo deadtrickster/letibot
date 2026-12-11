@@ -7498,13 +7498,12 @@ mod subagent_model_tests {
         let has = letibot_provider::Preset::parse("deepseek")
             .ok()
             .is_some_and(|p| letibot_provider::keys::resolve(p, None, None).is_ok());
-        if !has {
-            eprintln!(
-                "SKIPPED: this box holds no deepseek key, so the resolver's cloud arm cannot \
-                 be exercised here and THIS IS NOT A PASS."
-            );
+        let Some(_) = letibot_tokencore::apparatus::present(
+            "a deepseek key on this box (the resolver's cloud arm cannot be exercised without one)",
+            has,
+        ) else {
             return;
-        }
+        };
         let m = subagent_model("deepseek/deepseek-flash", None).expect("the key is held");
         assert_eq!(m.label, "deepseek/deepseek-flash");
         assert!(m.provider.is_some(), "a cloud child carries its provider");

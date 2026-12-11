@@ -166,10 +166,12 @@ fn a_query_leaves_no_record() {
 /// The seam is a debug build's (`start_record::SEAM`), which is what a test spawns.
 #[test]
 fn a_daemon_that_panics_at_its_start_leaves_the_cause_on_its_record() {
-    if !cfg!(debug_assertions) {
-        eprintln!("SKIPPED: the panic seam exists in a debug build only");
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "the start-record panic seam, which this build compiles in only under debug assertions",
+        cfg!(debug_assertions),
+    ) else {
         return;
-    }
+    };
     let dir = scratch("panic");
     let (pid, out) = run(harnessd(&dir)
         .args(["--session", "s-r410-panic"])

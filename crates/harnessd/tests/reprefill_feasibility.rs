@@ -27,15 +27,17 @@ fn a_transcript_from_the_other_dialect_re_renders_under_this_one() {
         "LETIBOT_VOCAB_GGUF",
         format!("{}/models/Qwen3.8-27B-UD-Q6_K_XL.gguf", home()),
     );
-    if !store_path.is_file() || !vocab_path.is_file() {
-        eprintln!(
-            "SKIPPED: LETIBOT_CHECK_REAL_STORE is set, but this box has no {} or no {} — \
-             THIS IS NOT A PASS.",
+    let present = store_path.is_file() && vocab_path.is_file();
+    let Some(_) = letibot_tokencore::apparatus::present(
+        &format!(
+            "the real store at {} and the vocabulary at {} (LETIBOT_CHECK_REAL_STORE is set)",
             store_path.display(),
             vocab_path.display()
-        );
+        ),
+        present,
+    ) else {
         return;
-    }
+    };
 
     let wiring = letibot_harnessd::dialect::Dialect::Qwen.wiring(None);
     let ours: String = wiring

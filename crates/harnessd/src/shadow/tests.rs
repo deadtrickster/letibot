@@ -855,23 +855,17 @@ fn the_shadow_session_is_a_stored_system_session() {
 #[test]
 fn the_local_model_answers_in_the_schema() {
     let ep = letibot_turn::http::Endpoint::new("127.0.0.1", 8080);
-    if std::net::TcpStream::connect_timeout(
-        &"127.0.0.1:8080".parse().unwrap(),
-        Duration::from_millis(300),
-    )
-    .is_err()
-    {
-        eprintln!(
-            "SKIPPED the_local_model_answers_in_the_schema: no model server on 127.0.0.1:8080. THIS IS NOT A PASS"
-        );
+    let Some(_) = letibot_tokencore::apparatus::probe("a model server", "127.0.0.1:8080") else {
         return;
-    }
+    };
     let f = providers("live", "[shadow]\nenabled = [\"turn_end\"]\n");
     let judge = super::judge::build("local", Job::TurnEnd, Some(&f), &ep).unwrap();
     let reply = match judge.judge(prompts::TURN_END, &prompts::fence(TURN)) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("SKIPPED the_local_model_answers_in_the_schema: {e}. THIS IS NOT A PASS");
+            letibot_tokencore::apparatus::absent(&format!(
+                "a model server on 127.0.0.1:8080 that answers the shadow schema: {e}"
+            ));
             return;
         }
     };

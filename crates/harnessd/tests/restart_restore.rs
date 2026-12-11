@@ -2856,7 +2856,9 @@ fn a_dead_command_monitor_is_not_said_rearmed() {
     // re-arm ANY monitor, so the frame would say NOT re-armed for a reason this test
     // is not about. Skip rather than assert a miss that proves nothing.
     if !warnings(&hub, "shell_withheld").is_empty() {
-        eprintln!("skipped: this process seats no shell, so the session has no `monitor`");
+        letibot_tokencore::apparatus::absent(
+            "a process host this user may write, so the session seats a `monitor`",
+        );
         drop(sessions);
         registry.close();
         return;
@@ -2926,7 +2928,9 @@ fn a_monitor_that_ended_before_a_restart_is_not_restored() {
     let one = a_daemon(&parts, &cfg);
     let life = Lifeline::start(cfg.store.clone(), one.registry.clone());
     if !warnings(&one.hub(), "shell_withheld").is_empty() {
-        eprintln!("skipped: this process seats no shell, so the session has no `monitor`");
+        letibot_tokencore::apparatus::absent(
+            "a process host this user may write, so the session seats a `monitor`",
+        );
         one.stop(Some(&life));
         return;
     }

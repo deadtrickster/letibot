@@ -100,6 +100,9 @@ fn a_test_never_reaches_the_real_landing_root() {
         );
     }
     let Some(real) = letibot_data_dir() else {
+        letibot_tokencore::apparatus::absent(
+            "a data directory, whose landing root this test guards",
+        );
         return;
     };
     let caught = std::panic::catch_unwind(|| guard_not_real(&real.join("landing")));

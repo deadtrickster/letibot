@@ -548,11 +548,14 @@ fn a_skill_the_seat_cannot_use_is_not_offered() {
 /// none that name tools it lacks. Skips loudly where the files are absent.
 #[test]
 fn the_real_synced_claude_skills_are_not_offered_to_a_plain_seat() {
-    let Some(home) = std::env::var_os("HOME") else {
-        eprintln!("SKIPPED: no HOME");
+    let synced = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude/skills/synced"));
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "Claude Code's synced skills under $HOME/.claude/skills/synced",
+        synced.as_ref().is_some_and(|p| p.is_dir()),
+    ) else {
         return;
     };
-    let synced = PathBuf::from(home).join(".claude/skills/synced");
+    let synced = synced.expect("the directory the guard just found");
     let roots: Vec<PathBuf> = std::fs::read_dir(&synced)
         .into_iter()
         .flatten()
@@ -572,11 +575,11 @@ fn the_real_synced_claude_skills_are_not_offered_to_a_plain_seat() {
                 assert!(why.is_some(), "{name} would be offered to a plain seat");
                 eprintln!("{name}: {}", why.unwrap());
             }
-            None => eprintln!("SKIPPED: {name} is not under {}", synced.display()),
+            None => eprintln!("{name} is not under {}", synced.display()),
         }
     }
     if checked == 0 {
-        eprintln!("SKIPPED: no synced Claude Code skills on this box");
+        eprintln!("nothing was checked: the synced skills name none of the three");
     }
 }
 
@@ -984,7 +987,8 @@ fn a_declined_skill_comes_back_on_new_evidence_only() {
 }
 
 /// The built-in MiniLM checkpoint, from `LETIBOT_TEST_MINILM` or this box's data directory.
-/// `None` skips the test: the suite never downloads a model.
+/// `None` after the skip is announced: the suite never downloads a model, and
+/// `LETIBOT_REQUIRE_APPARATUS=1` refuses the skip.
 fn minilm() -> Option<PathBuf> {
     let dir = std::env::var_os("LETIBOT_TEST_MINILM")
         .map(PathBuf::from)
@@ -996,7 +1000,15 @@ fn minilm() -> Option<PathBuf> {
                 })?;
             Some(letibot_embeddings::builtin_dir(&data.join("letibot")))
         })?;
-    dir.join("model.safetensors").is_file().then_some(dir)
+    let here = dir.join("model.safetensors").is_file();
+    letibot_tokencore::apparatus::present(
+        &format!(
+            "the built-in MiniLM checkpoint at {} (set LETIBOT_TEST_MINILM, or fetch it)",
+            dir.display()
+        ),
+        here,
+    )?;
+    Some(dir)
 }
 
 /// The skills the rano session was offered, and two it could have used, as their frontmatter reads.
@@ -1106,7 +1118,6 @@ fn without_the_list_offers_fall_back_to_names_and_say_so_once() {
 #[test]
 fn an_unrelated_subject_is_not_offered_under_the_real_tier() {
     let Some(model) = minilm() else {
-        eprintln!("SKIPPED: no MiniLM checkpoint; set LETIBOT_TEST_MINILM");
         return;
     };
     let data = logs("minilm-unrelated");

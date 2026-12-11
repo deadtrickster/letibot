@@ -359,9 +359,11 @@ fn the_heap_plateaus_at_what_the_sessions_hold() {
     let shmem_grew = shmem_end.saturating_sub(shmem0);
     let region_total = (footprint_total - held_total) as u64;
     if shmem_end == 0 {
+        letibot_tokencore::apparatus::absent(
+            "/proc/self/status, whose RssShmem is what says the token regions are resident",
+        );
         println!(
-            "no /proc/self/status on this box: the shmem check is skipped — the regions are \
-             mapped at {} and this kernel cannot say what of it is resident",
+            "the regions are mapped at {} and this kernel cannot say what of it is resident",
             mb(region_total as f64)
         );
     } else {
