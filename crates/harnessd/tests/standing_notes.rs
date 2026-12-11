@@ -14,8 +14,14 @@ struct TempDir(std::path::PathBuf);
 
 impl TempDir {
     fn new(name: &str) -> TempDir {
-        let p = letibot_sessionlog::testing::scratch_root()
-            .join(format!("harnessd-standing-{name}-{}", std::process::id()));
+        // Tests run in parallel and several open a store: the counter keeps one test's
+        // `remove_dir_all` from taking another's live directory.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = letibot_sessionlog::testing::scratch_root().join(format!(
+            "harnessd-standing-{name}-{}-{n}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).expect("temp dir");
         TempDir(p)
