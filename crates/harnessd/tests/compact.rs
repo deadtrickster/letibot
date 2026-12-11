@@ -1552,21 +1552,22 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
     };
     use letibot_harnessd::harness::CompactReport;
 
-    /// One exchange: a numbered block of a few thousand tokens, then a short reply. Its size is
-    /// measured, not assumed - `fold_at` returns it - and the test checks the fixture's arithmetic.
-    const LINES: usize = 200;
-    fn exchange(n: usize) -> String {
+    /// One exchange: a block of `lines` numbered lines, then a short reply. Its size is measured,
+    /// not assumed - `fold_at` returns it - and the test checks the fixture's arithmetic.
+    fn exchange(n: usize, lines: usize) -> String {
         format!(
             "prompt {n}\n{}",
-            (0..LINES)
+            (0..lines)
                 .map(|i| format!("line {i}: the quick brown fox jumps over the lazy dog\n"))
                 .collect::<String>()
         )
     }
-    // The fold of a three-exchange conversation on a local model at `window`.
+    // The fold of a three-exchange conversation on a local model at `window`, each exchange
+    // `lines` long.
     fn fold_at(
         tag: &str,
         window: u64,
+        lines: usize,
     ) -> (
         TempDir,
         usize,
@@ -1579,7 +1580,7 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
         let mut cfg = config(&path, tag);
         cfg.context_window = Some(window);
         let parts = load_parts(&cfg);
-        let one_exchange = ids(&parts.vocab, &exchange(1)).len();
+        let one_exchange = ids(&parts.vocab, &exchange(1, lines)).len();
         let say = |n: usize| {
             a_plain_answer_turn(
                 &parts.vocab,
@@ -1599,29 +1600,66 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
         let prefix = h.ledger_len();
         let headroom = cfg.headroom();
         for n in 1..=3 {
-            h.submit_operator(&exchange(n))
+            h.submit_operator(&exchange(n, lines))
                 .expect("a prompt turn answers");
         }
         let report = h.compact();
         (dir, prefix, headroom, one_exchange, report)
     }
 
-    // A 60k window: fifteen per cent is 9,000, more than the prefix, a record and the write room
-    // leave on any box - so the allowance is the share, and two of the three exchanges fit in it.
-    const WINDOW: u64 = 60_000;
-    let (dir, prefix, headroom, one_exchange, report) =
-        fold_at("harnessd-compact-local-tail", WINDOW);
+    /// The two numbers every window below is derived from: the prompt this box renders before a
+    /// word is said - the system prompt and the seated tool schemas - and what one line of the
+    /// fixture's block costs. A window fixed on another box is not this box's test: with the tools
+    /// a daemon seats today the prefix alone is a third of `32_768`, and a fold there is an
+    /// OVERRUN rather than the ordinary fold this case is about.
+    fn fixture_scale(tag: &str) -> (u64, f64) {
+        let dir = TempDir::new(tag);
+        let path = dir.path().join("sessions.db");
+        let cfg = config(&path, tag);
+        let parts = load_parts(&cfg);
+        let hub = Hub::new(&cfg.session_id);
+        let h = Harness::open(&parts, cfg, hub).expect("the session opens");
+        const PROBE: usize = 100;
+        let per_line = ids(&parts.vocab, &exchange(1, PROBE)).len() as f64 / PROBE as f64;
+        (h.ledger_len() as u64, per_line)
+    }
+
+    /// The line count whose block costs about `tokens` on this box's tokeniser.
+    fn lines_for(per_line: f64, tokens: u64) -> usize {
+        ((tokens as f64) / per_line).round().max(4.0) as usize
+    }
+
+    let (prefix_probe, per_line) = fixture_scale("harnessd-compact-local-scale");
+
+    // A window whose room for a tail is larger than the share, so the allowance IS the share:
+    // `room = W - prefix - a record (12_000) - the write room (16_384)` beats `W * 150/1_000`
+    // exactly when `W > (prefix + 28_384) / 0.85`.
+    const RECORD_AND_ROOM: u64 = 12_000 + 16_384;
+    let window = (prefix_probe + RECORD_AND_ROOM) * 100 / 85 + 2_000;
+    let share = window * 150 / 1_000;
+    // And the exchanges are sized from it: two fit the share and three do not. Capped, because the
+    // small window below has to still hold three of them without being an overrun.
+    let one = (share * 2 / 5).min(4_000);
+    let (dir, prefix, headroom, one_exchange, report) = fold_at(
+        "harnessd-compact-local-tail",
+        window,
+        lines_for(per_line, one),
+    );
+    assert_eq!(
+        prefix as u64, prefix_probe,
+        "the fixture's prompt, measured twice: a window is only as good as this number"
+    );
     let report = report.expect("the fold lands");
-    let allowance = letibot_turn::local_tail_budget(Some(WINDOW), prefix as u64, headroom)
+    let allowance = letibot_turn::local_tail_budget(Some(window), prefix as u64, headroom)
         .expect("this window allows a tail");
-    let room = WINDOW.saturating_sub(prefix as u64 + 12_000 + 16_384);
+    let room = window.saturating_sub(prefix as u64 + 12_000 + 16_384);
     assert!(
-        room > WINDOW * 150 / 1_000,
+        room > window * 150 / 1_000,
         "the fixture's prefix leaves {room}, more than the share, so the share is what binds"
     );
     assert_eq!(
         allowance,
-        WINDOW * 150 / 1_000,
+        window * 150 / 1_000,
         "fifteen per cent of the window, whole"
     );
     // The fixture's arithmetic, measured: two exchanges fit the allowance and three do not.
@@ -1661,8 +1699,8 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
         report.fork.tail_turns
     );
     assert!(
-        (report.fork.base_tokens as u64) + headroom < WINDOW,
-        "the new base leaves a turn's room: {} + {headroom} of {WINDOW}",
+        (report.fork.base_tokens as u64) + headroom < window,
+        "the new base leaves a turn's room: {} + {headroom} of {window}",
         report.fork.base_tokens
     );
     // The wire's shape of the tail, from the report: four turns under `budget`.
@@ -1696,15 +1734,20 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
         note.len()
     );
 
-    // A 32k window cannot hold the prefix, a record, the write room and a tail: the record alone, said.
-    const SMALL: u64 = 32_768;
-    let (dir, prefix, headroom, _, report) = fold_at("harnessd-compact-local-small", SMALL);
+    // A window that cannot hold the prefix, a record, the write room and a tail: the record alone,
+    // said. It still has to be big enough that the fold is NOT an overrun, or the overrun arm
+    // answers with its own `because` and this case stops being about the tail at all: its room for
+    // the record (8_192) and the summary's thinking (8_000) has to fit beside three exchanges.
+    let small_lines = lines_for(per_line, 1_000);
+    let small = prefix_probe + 3 * 1_000 + 18_000;
+    let (dir, prefix, headroom, _, report) =
+        fold_at("harnessd-compact-local-small", small, small_lines);
     let report = report.expect("the fold lands");
     assert_eq!(
-        letibot_turn::local_tail_budget(Some(SMALL), prefix as u64, headroom),
+        letibot_turn::local_tail_budget(Some(small), prefix as u64, headroom),
         None,
         "the room left is {}",
-        SMALL.saturating_sub(prefix as u64 + 12_000 + 16_384)
+        small.saturating_sub(prefix as u64 + 12_000 + 16_384)
     );
     assert_eq!(report.fork.tail_items, 0, "nothing verbatim");
     assert_eq!(report.fork.tail_because, "window_too_small");

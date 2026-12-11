@@ -2871,7 +2871,19 @@ fn a_monitor_that_ended_before_a_restart_is_not_restored() {
         Endpoint::new("127.0.0.1", 1),
     ));
     let stub = Stub::new(plain(&parts.vocab, "noted"), 0);
-    let cfg = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
+    let cfg = {
+        let mut c = config(&dir.repo(), &dir.store(), stub.endpoint.clone());
+        // `monitor` is an exec-class tool carrying no command, so under this file's mode it is a
+        // CARD - and a fixture has no head to answer one, so the declare fails closed at its
+        // deadline (300 s) and the test would be about the gate rather than about the restore.
+        // The rule is the one an operator writes to stand at "this tool, unasked".
+        c.permission = vec![letibot_tools::permission::Rule::new(
+            "monitor",
+            "*",
+            letibot_tools::permission::Action::Allow,
+        )];
+        c
+    };
     seed_session(&parts, &cfg);
 
     // --- daemon one: a monitor whose ttl passes before its timer ever fires ---
