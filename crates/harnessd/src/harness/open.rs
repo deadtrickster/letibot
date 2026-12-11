@@ -5752,12 +5752,14 @@ pub(crate) fn role_for_seat(seat: Seat, cfg: &Config) -> Role {
     r
 }
 
-/// `bash` and the verbs that only a shell can feed leave a role together: the job verbs, `monitor`
-/// and the process doors. A seat refused a shell has nothing to background, so telling it how to
-/// read, wait for or stop a job it can never start is advice it cannot take (R513).
+/// The shell, and only the shell, leaves a role that was refused one. **The job verbs stay**: they
+/// read and shape output a no-shell seat may still be shown (its own from an earlier open, a
+/// child's), and `crates/harnessd/tests/wired.rs`
+/// (`the_runner_role_does_not_seat_bash_without_its_own_flag`) holds that they belong on a runner
+/// with no `--bash` - which is also what keeps `has_exec_tools` true, so the gate is consulted
+/// instead of the session counting as unattended.
 pub(crate) fn strip_the_shell(r: &mut Role) {
-    r.tools
-        .retain(|t| t != "bash" && !letibot_tools::runtime::BESIDE_BASH.contains(&t.as_str()));
+    r.tools.retain(|t| t != "bash");
 }
 
 pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
@@ -5773,8 +5775,9 @@ pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
         Seat::Researcher => roles::m3_researcher(),
         Seat::Coder => {
             let mut r = roles::m2_coder();
-            // Same rule as the runner below: the role lists `bash`, the flag seats it - and the job
-            // verbs go with it, because a seat with no shell has nothing to wait on (R513).
+            // Same rule as the runner below: the role lists `bash`, the flag seats it. The job
+            // verbs stay without it - they read and shape output, and `wired.rs` pins that for the
+            // runner; a seat that can start nothing still may be shown a job (R513).
             if !cfg.allow_bash {
                 strip_the_shell(&mut r);
             }
@@ -5783,8 +5786,8 @@ pub(crate) fn base_role_for_seat(seat: Seat, cfg: &Config) -> Role {
         Seat::Runner => {
             let mut r = roles::m2_runner();
             if !cfg.allow_bash {
-                // The same rule as the coder's below: a seat refused a shell is not told about
-                // the jobs one would have started (R513).
+                // The shell goes, the job verbs stay: `wired.rs`
+                // (`the_runner_role_does_not_seat_bash_without_its_own_flag`) is that decision.
                 strip_the_shell(&mut r);
             }
             r

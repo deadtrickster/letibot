@@ -82,18 +82,22 @@ fn named(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Claim 1: `bash` never travels without the verbs its own text tells the model to call, and the
-/// verbs never travel without `bash` (a seat with no shell has nothing to wait on).
+/// Claim 1: a role that can run a command can follow up what it starts - `bash` never travels
+/// without the job verbs its own text tells the model to call. The converse is NOT the rule: a seat
+/// refused a shell keeps them, because they read and shape output it may still be shown (its own
+/// from an earlier open, a child's), which `crates/harnessd/tests/wired.rs` pins for the runner.
 #[test]
 fn every_role_with_bash_holds_the_job_verbs_beside_it() {
     for (name, role) in roles() {
         let has_bash = role.tools.iter().any(|t| t == "bash");
+        if !has_bash {
+            continue;
+        }
         for verb in BESIDE_BASH {
-            let has = role.tools.iter().any(|t| t == verb);
-            assert_eq!(
-                has, has_bash,
-                "role `{name}` lists bash={has_bash} and `{verb}`={has}: the job verbs travel \
-                 with the shell and only with it (R513)"
+            assert!(
+                role.tools.iter().any(|t| t == verb),
+                "role `{name}` lists `bash` and not `{verb}`: a seat that can start a job must be \
+                 able to look at it (R513)"
             );
         }
     }

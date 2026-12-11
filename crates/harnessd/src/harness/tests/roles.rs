@@ -167,3 +167,31 @@ fn a_reviewer_refuses_whole_suites_unless_its_project_opts_in() {
     no_project.read_project_config = false;
     assert!(refuses(&no_project), "--no-project-config reads no opt-in");
 }
+
+/// R513 (mac1 #4535's landing check): a seat the daemon refused a shell keeps the job verbs. They
+/// read and shape output a seat may still be shown - its own from an earlier open, a child's - and
+/// `crates/harnessd/tests/wired.rs`'s runner row is the same decision at the wiring level. Only
+/// `bash` goes, and this is the pure seam that says so without a boundary to build.
+#[test]
+fn a_seat_refused_a_shell_keeps_the_job_verbs() {
+    use crate::config::Seat;
+    for seat in [Seat::Coder, Seat::Runner, Seat::Gatekeeper] {
+        let mut cfg = crate::config::Config::for_this_box(std::env::temp_dir());
+        cfg.allow_bash = false;
+        cfg.seat = seat;
+        let role = super::super::open::role_for(&cfg);
+        assert!(
+            !role.tools.iter().any(|t| t == "bash"),
+            "{seat:?} was refused a shell and seats `bash`: {:?}",
+            role.tools
+        );
+        for verb in letibot_tools::runtime::BESIDE_BASH {
+            assert!(
+                role.tools.iter().any(|t| t == verb),
+                "{seat:?} lost `{verb}` with its shell - it is output, not a way to start work: \
+                 {:?}",
+                role.tools
+            );
+        }
+    }
+}

@@ -312,8 +312,9 @@ pub type OperatorRuns = std::sync::Arc<dyn Fn(OperatorRun<'_>) + Send + Sync>;
 /// notice (`job_list`, `job_kill`), the gate's own-job-poll refusal - is then true wherever a seat
 /// could have started the job it is about.
 ///
-/// Stripped with `bash` by the seats that are refused a shell, so a seat with no shell is not
-/// offered the verbs for one.
+/// A seat refused a shell keeps these: they read and shape output, and a seat with no `--bash`
+/// may still be shown a job (its own from an earlier open, a child's) - `crates/harnessd/tests/
+/// wired.rs` holds that they belong on a no-shell runner, and [`Seat`] is what a sentence asks.
 pub const BESIDE_BASH: [&str; 7] = [
     "job_list",
     "job_output",
@@ -417,10 +418,23 @@ impl Seat {
         }
     }
 
-    /// How this seat stops a job it started, in the verbs it has.
+    /// How this seat stops a job it started, in the verbs it has. Names the handle, for a sentence
+    /// that is the only one about this job.
     pub fn stop(&self, job: &str) -> String {
         match self.job_kill {
             true => format!("`job_kill` with job=\"{job}\" stops it."),
+            false => "nothing this session holds can stop it: it ends when its own scope does."
+                .to_string(),
+        }
+    }
+
+    /// The same, for a sentence whose handle [`Seat::look`] has just given: the verb without the id.
+    /// A result that spells one fact twice reads as two facts - `background.rs` pins the
+    /// `STILL_RUNNING` body to one `job=` for exactly that reason - and the handle is in the
+    /// sentence before it, which is the one the reader acts on.
+    pub fn stop_here(&self) -> String {
+        match self.job_kill {
+            true => "`job_kill` stops it.".to_string(),
             false => "nothing this session holds can stop it: it ends when its own scope does."
                 .to_string(),
         }

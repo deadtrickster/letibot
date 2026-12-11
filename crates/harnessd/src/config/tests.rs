@@ -727,18 +727,10 @@ fn names_it_lacks(text: &str, seat: &SeatFacts) -> Vec<String> {
 fn the_prompt_names_no_tool_the_seat_lacks() {
     use letibot_tools::runtime::roles;
     let exec = [
-        "bash",
-        "job_list",
-        "job_output",
-        "job_wait",
-        "job_kill",
-        // R513: the job surface travels with `bash`, so the no-shell fixture drops these too -
-        // the same list `harness::open::strip_the_shell` uses.
-        "job_extend",
-        "job_resume",
-        "monitor",
-        "pkill",
-        "ps",
+        // R513: the shell is the only thing a no-`--bash` seat loses; the job verbs stay (they read
+        // and shape output, and `wired.rs` holds them there). `pkill`/`ps` go with the shell on the
+        // `leticode` seat, whose own arm strips the exec surface.
+        "bash", "pkill", "ps",
     ];
     let seats = [
         ("leticode", roles::leticode().tools, true),

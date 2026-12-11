@@ -1147,9 +1147,9 @@ pub fn default_section(name: &str, f: &SeatFacts) -> Option<String> {
 /// The `working` section: how results arrive, asking, context, stopping, the queue.
 fn working(f: &SeatFacts) -> String {
     let mut rules: Vec<String> = Vec::new();
-    // A background job is a thing the seat can follow only with the job verbs: every role that
-    // holds `bash` holds them too ([`letibot_tools::runtime::BESIDE_BASH`], R513), and the two
-    // conditions are kept because a narrowed seat can still drop one.
+    // A background job is a thing the seat can follow only with the job verbs AND a shell: the
+    // verbs alone are a reader's (a no-`--bash` seat keeps them - `wired.rs` holds that), and a
+    // seat that can start nothing is not told how its jobs' endings arrive (R513).
     let jobs = f.has("bash") && f.has("job_output");
     let children = f.has("task") || f.has("task_start");
     if jobs || children {

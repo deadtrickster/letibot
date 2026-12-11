@@ -1160,7 +1160,7 @@ impl Tool for Bash {
                     "Its own window stays EMPTY: stdout goes to `{path}`. `read` that file once \
                      the completion says it ended, not the window for progress."
                 ),
-                None => format!("{} {}", ctx.seat.look(&id.0), ctx.seat.stop(&id.0)),
+                None => format!("{} {}", ctx.seat.look(&id.0), ctx.seat.stop_here()),
             };
             let held = crate::builtins::held_and_wait(ctx);
             let held = match held.is_empty() {
@@ -1285,7 +1285,7 @@ impl Tool for Bash {
                 Some(path) => format!(
                     "Its own window will be EMPTY: the command sends stdout to `{path}` — read that file with `read` when the completion tells you it ended."
                 ),
-                None => format!("{} {}", ctx.seat.look(&id.0), ctx.seat.stop(&id.0)),
+                None => format!("{} {}", ctx.seat.look(&id.0), ctx.seat.stop_here()),
             } + &crate::builtins::todo::attach_now(ctx, "job", &id.0);
             // Said once, here, the only moment the caller learns the file.
             let file_line = match &p.output_file {
