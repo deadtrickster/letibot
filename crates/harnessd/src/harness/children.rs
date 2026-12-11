@@ -311,6 +311,16 @@ impl TaskSlot {
         drop(permit);
     }
 
+    /// Whether this child holds one of the tree's running places RIGHT NOW. A child that has
+    /// answered gave its place back (`settle_with`), so a message that starts a turn of it has to
+    /// win one: see [`HarnessTaskRunner::place_for_a_message`].
+    pub(crate) fn holds_a_place(&self) -> bool {
+        self.permit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
     pub(crate) fn mark_queued(&self, queued: bool) {
         self.queued
             .store(queued, std::sync::atomic::Ordering::SeqCst);
@@ -2747,6 +2757,50 @@ pub(crate) fn same_objective_refusal(
     ))
 }
 
+/// What the caps say about a message that would START a turn of a child. See
+/// [`HarnessTaskRunner::place_for_a_message`].
+enum MessagePlace {
+    /// Say the message now: no place was needed (a turn is already running, or the session is not a
+    /// child of this tree), or a place was won and is held for the child.
+    Now,
+    /// `[subagents] when_full = queue`: no place is free yet. Everything the waiter needs travels
+    /// here, so the door that starts it takes a message and one bundle rather than six arguments.
+    Waits(Waiting),
+}
+
+/// A message the caps would not take a place for: what it waits on, and what it is.
+struct Waiting {
+    /// The place goes to this slot, and the turn that wins it reads its end.
+    slot: Arc<TaskSlot>,
+    /// The caps the wait is bounded by, as the spawn queued behind them is.
+    limits: crate::leticode_config::ChildLimits,
+    /// The cap's own words for why it is full, which the answer names.
+    which: String,
+    /// Whether the child has to be reopened once the place frees.
+    reopened: bool,
+    /// The `pending_intent` row already written; `None` until the waiter takes the message.
+    intent: Option<i64>,
+}
+
+/// The children a cap refusal names: the ones in this tree holding a place now.
+fn running_children(slots: &[(String, Arc<TaskSlot>)]) -> String {
+    let running: Vec<String> = slots
+        .iter()
+        .filter(|(_, s)| !s.has_exited() && !s.has_settled() && !s.is_queued())
+        .map(|(h, s)| {
+            format!(
+                "`{}`",
+                letibot_tools::builtins::task::subagent_label(s.slug.as_deref(), h)
+            )
+        })
+        .collect();
+    if running.is_empty() {
+        "none (the daemon's other sessions hold the places)".to_string()
+    } else {
+        running.join(", ")
+    }
+}
+
 /// The caps' answer for one spawn: a place now, a wait, or a refusal naming the running children.
 pub(crate) fn admit_under_caps(
     admission: &Arc<super::admission::Admission>,
@@ -2762,25 +2816,11 @@ pub(crate) fn admit_under_caps(
     if limits.when_full == crate::leticode_config::WhenFull::Queue {
         return Ok(Admit::Wait(limits));
     }
-    let running: Vec<String> = slots
-        .iter()
-        .filter(|(_, s)| !s.has_exited() && !s.has_settled() && !s.is_queued())
-        .map(|(h, s)| {
-            format!(
-                "`{}`",
-                letibot_tools::builtins::task::subagent_label(s.slug.as_deref(), h)
-            )
-        })
-        .collect();
     Err(format!(
         "{}, so this spawn was refused. Nothing was started. Running in this tree: {}. \
          `task_result` on one of them waits for it; spawn again when one finishes.",
         full.which(),
-        if running.is_empty() {
-            "none (the daemon's other sessions hold the places)".to_string()
-        } else {
-            running.join(", ")
-        }
+        running_children(slots)
     ))
 }
 
@@ -2986,13 +3026,253 @@ impl HarnessTaskRunner {
         )
     }
 
-    /// A place for a child that was admitted once already: a resume or a reopen counts, never waits.
+    /// A place for a child whose place was never this tree's to sell: the review queue's reopen of
+    /// a recorded run, which `[queue] reviewers_at_once` caps on its own.
     fn forced_admit(&self) -> super::admission::Admit {
         super::admission::Admit::Now(
             self.trees
                 .admission
                 .force(super::admission::tree_key(&self.slots)),
         )
+    }
+
+    /// Where a restored child stands with the caps. Its daemon went away and its running place
+    /// went with it, so as far as the cap is concerned this turn is a NEW running child: it takes a
+    /// place when the tree has one and waits for one otherwise, exactly as a spawn does. It is
+    /// never refused — `when_full = refuse` answers a spawn the model asked for, and a child whose
+    /// work outlived its daemon is not that. Waiting is also what a reader can see: the row says
+    /// `queued` until the place arrives, so a parent waiting on its turn end waits on a fact.
+    fn restore_admit(&self) -> super::admission::Admit {
+        let limits = self.base.leticode.child_limits();
+        match self
+            .trees
+            .admission
+            .try_admit(super::admission::tree_key(&self.slots), limits)
+        {
+            Ok(permit) => super::admission::Admit::Now(permit),
+            Err(_) => super::admission::Admit::Wait(limits),
+        }
+    }
+
+    /// Where a message stands with the caps when it is the thing that STARTS the child's turn.
+    ///
+    /// A child's answer gave its running place back (`settle_with`: "a child that has answered no
+    /// longer holds a running place"), and a message that opens a turn of it now puts another
+    /// RUNNING child into a tree whose places the cap has already sold out - which is how a tree
+    /// capped at three ends up with five. Both message paths are this one: a parked child reopened,
+    /// and an idle one woken. A turn already in flight holds its place and the message joins it at a
+    /// round boundary, and a live session that is not a child of this tree is nobody's place. The
+    /// restart-restore door is its sibling ([`Self::restore_admit`]): the daemon that held that
+    /// child is gone and its place went with it, so a restored child waits for a place too.
+    fn place_for_a_message(
+        &self,
+        handle: &str,
+        slot: Option<Arc<TaskSlot>>,
+        reopened: bool,
+        running: bool,
+    ) -> Result<MessagePlace, String> {
+        // A running turn holds the place this message would ask for; a session with no slot and no
+        // parked row is a peer, not a child of this tree.
+        if running || !(slot.is_some() || reopened) {
+            return Ok(MessagePlace::Now);
+        }
+        // A child whose turn ended with its place still held (`settle_waiting`) already counts as
+        // one of the running: taking a second place for it would be two for one child, and `hold`
+        // would drop the permit it has. The review queue's gatekeeper is outside the caps for its
+        // spawns (`[queue] reviewers_at_once`), so its messages are outside them too.
+        if slot.as_ref().is_some_and(|s| s.holds_a_place())
+            || self.base.session_id == crate::sessions::gatekeeper::session(&self.base.workspace)
+        {
+            return Ok(MessagePlace::Now);
+        }
+        let limits = self.base.leticode.child_limits();
+        let slots = self.slots.lock().expect("task slots").clone();
+        let permit = match self
+            .trees
+            .admission
+            .try_admit(super::admission::tree_key(&self.slots), limits)
+        {
+            Ok(permit) => permit,
+            Err(full) => {
+                if limits.when_full == crate::leticode_config::WhenFull::Queue {
+                    // The place is not free yet. The message waits with the turn, as a spawn queued
+                    // behind the cap waits, and the same cap wakes it.
+                    return Ok(MessagePlace::Waits(Waiting {
+                        slot: slot.unwrap_or_else(|| self.slot_to_hold_a_place(handle)),
+                        limits,
+                        which: full.which(),
+                        reopened,
+                        intent: None,
+                    }));
+                }
+                return Err(format!(
+                    "{}, so this message starts no turn of `{handle}`. Nothing was sent. \
+                     Running in this tree: {}. Say it again when one finishes, or `task_result` on \
+                     one of them waits for it.",
+                    full.which(),
+                    running_children(&slots)
+                ));
+            }
+        };
+        if let Some(slot) = slot {
+            slot.hold(permit);
+        } else {
+            // A child this runner holds no slot for - its thread and its row are gone and the
+            // store's row is all that is left - still needs an owner for the place, or dropping the
+            // permit here would free it at once and the turn would run uncapped. This is the shape
+            // `bring_back_recorded` uses for the same child.
+            let slot = self.slot_to_hold_a_place(handle);
+            slot.hold(permit);
+        }
+        Ok(MessagePlace::Now)
+    }
+
+    /// A slot of this session's to hold a running place for `handle`, in the tree's table so the
+    /// place has an owner that the turn's own settlement frees. Only for a child the runner has no
+    /// slot of its own for; a child that has one holds its place there.
+    fn slot_to_hold_a_place(&self, handle: &str) -> Arc<TaskSlot> {
+        let slot = std::sync::Arc::new(TaskSlot::new(&self.base.session_id));
+        self.slots
+            .lock()
+            .expect("task slots")
+            .push((handle.to_string(), slot.clone()));
+        slot
+    }
+
+    /// A message the caps would not take a place for: its intent row is already written, so it is
+    /// KEPT, and this is the thread that waits for the place and then delivers it - the same door a
+    /// spawn queued behind the cap waits at, woken by the place a settling child frees. The parked
+    /// child is reopened THEN and not before: a child that never gets a place is never woken into a
+    /// full tree.
+    fn say_it_when_a_place_frees(
+        &self,
+        handle: &str,
+        text: &str,
+        waiting: Waiting,
+    ) -> Result<String, String> {
+        let me = self.clone();
+        let asked_for = handle.to_string();
+        let text = text.to_string();
+        let Waiting {
+            slot,
+            limits,
+            which,
+            reopened,
+            intent,
+        } = waiting;
+        std::thread::Builder::new()
+            .name(format!(
+                "task_message-{}",
+                letibot_sessionlog::registry::short_id(&asked_for)
+            ))
+            .spawn(move || {
+                let tree = super::admission::tree_key(&me.slots);
+                let got = me
+                    .trees
+                    .admission
+                    .admit_or_wait(tree, limits, || slot.was_killed() || me.registry.is_stopping());
+                // Taken out of the tree while it waited, or the daemon is going: the message stays
+                // what it was when it was said - KEPT in the store, read when the session next
+                // opens - and the place this thread never won went with the guard.
+                if let Some(permit) = got.filter(|_| !slot.was_killed()) {
+                    slot.hold(permit);
+                    me.deliver_what_waited(&asked_for, &text, intent, reopened);
+                }
+            })
+            .map(|_| {
+                // A parked child is reopened when the place frees and not before: a child woken into
+                // a full tree would be a session nothing ever admitted.
+                let then = if reopened {
+                    " It is reopened when one frees, not before."
+                } else {
+                    ""
+                };
+                format!(
+                    "`{handle}` was told, as `{}`: its turn is not running, so starting one needs a \
+                     running place and {which}.{then} The message is KEPT in the store and waits for \
+                     a place; when one frees it is delivered and starts the child's turn - it hears \
+                     this then, not now, and `task_result` reads where it has got to.",
+                    self.base.session_id
+                )
+            })
+            .map_err(|e| {
+                format!(
+                    "the message could not wait for a `[subagents]` place: {e}. It is KEPT in the \
+                     store and its session reads it when it next opens; say it again to have it \
+                     wait for a place."
+                )
+            })
+    }
+
+    /// The delivery `send` would have made, once a place is won: reopen the parked child if it is
+    /// still closed, queue the message on its hub, wake its reader. The intent was written before
+    /// the wait, so a delivery that cannot be made here loses nothing - the child reads what was
+    /// kept when its session next opens - and the parent is told on its own hub.
+    fn deliver_what_waited(&self, handle: &str, text: &str, intent: Option<i64>, reopened: bool) {
+        let hub = match self.registry.get(handle) {
+            Some(hub) => hub,
+            None if reopened => match self.reopen_parked(handle) {
+                Ok(hub) => hub,
+                Err(why) => {
+                    self.say_here(
+                        "task_message_waited_not_reopened",
+                        format!(
+                            "{why} The message that waited for a place was not queued; it is KEPT \
+                             in the store and `{handle}` reads it when its session next opens."
+                        ),
+                    );
+                    return;
+                }
+            },
+            None => {
+                self.say_here(
+                    "task_message_waited_not_reopened",
+                    format!(
+                        "`{handle}` has no session to queue on any more, so the message that waited \
+                         for a place was not queued. It is KEPT in the store and its session reads \
+                         it when it next opens."
+                    ),
+                );
+                return;
+            }
+        };
+        let frame = hub.submit(
+            letibot_sessionlog::hub::DAEMON_SUBMITTER,
+            format!(
+                "task_message-{}",
+                letibot_sessionlog::registry::short_id(handle)
+            ),
+            0,
+            CommandKind::Message {
+                from: self.base.session_id.to_string(),
+                text: text.to_string(),
+                intent,
+            },
+        );
+        match frame {
+            // The intent row is already written, and the answer says the same either way; the
+            // parent hears here that the wake did not land.
+            letibot_sessionlog::ServerFrame::Accepted { .. } => {
+                if !hub.wake_its_own_reader() {
+                    self.say_here(
+                        "task_message_waited_unwoken",
+                        format!(
+                            "`task_message` reached `{handle}` after its wait but its reader was \
+                             not woken; the message is queued and the child takes it at its next \
+                             boundary."
+                        ),
+                    );
+                }
+            }
+            other => self.say_here(
+                "task_message_waited_not_queued",
+                format!(
+                    "`task_message` did NOT reach `{handle}` after its wait: the daemon answered \
+                     {other:?}. Nothing was sent - the intent is still KEPT, and `task_message` is \
+                     the way to say it."
+                ),
+            ),
+        }
     }
 
     fn heir(&self) -> Option<Arc<dyn letibot_tools::exec::ProcessHost>> {
@@ -3571,7 +3851,7 @@ impl HarnessTaskRunner {
             &spec,
             Some(record),
             Some(notice),
-            self.forced_admit(),
+            self.restore_admit(),
         ) {
             Ok(_) => Ok(()),
             Err(why) => {
@@ -4282,22 +4562,41 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                  answered, and a new subagent is how to say something more."
             ));
         }
-        let reopened =
-            live.is_none() && (self.slot(handle).is_some_and(|s| s.is_parked()) || stored_child);
-        let hub = match reopened {
-            true => Some(self.reopen_parked(handle)?),
-            false => live,
-        };
         let slot = self.slot(handle);
+        let reopened =
+            live.is_none() && (slot.as_ref().is_some_and(|s| s.is_parked()) || stored_child);
         // A child still starting has a slot and no session yet - queued for a place, or opening its
         // placement - and nothing can be queued on a session that does not exist. The message is KEPT
         // instead: an intent in the store, read after the child's brief when it starts.
         if let Some(slot) = slot
-            .filter(|_| hub.is_none() && !stored_child)
+            .as_ref()
+            .filter(|_| !reopened && live.is_none() && !stored_child)
             .filter(|s| !s.has_exited())
+            .cloned()
         {
             return self.keep_a_message_for_a_child_not_open(handle, text, slot);
         }
+        // Which of the two deliveries this is, read before the submit, and it is the same reading the rest
+        // of this uses: `Hub::turn_in_flight`, not the round's status flag. Reading the round's made this
+        // door say *it was between turns* about a child mid-tool-call, which is two doors for one child
+        // giving two answers.
+        let running = live.as_ref().is_some_and(|h| h.turn_in_flight());
+        // The caps, BEFORE a parked child is reopened and before anything is written: a turn that ended
+        // gave its running place back, so a message that starts a turn of it now is another RUNNING
+        // child in a tree whose places the cap has sold out. A full tree either says so or takes the
+        // message as one waiting for a place; a child reopened into a full tree is a live session that
+        // was never admitted.
+        let place = self.place_for_a_message(handle, slot.clone(), reopened, running)?;
+        // No place yet: the row is written, so the message is KEPT, and a waiter delivers it and starts
+        // the child's turn when a place frees. A parked child is reopened THEN, not now.
+        if let MessagePlace::Waits(mut waiting) = place {
+            waiting.intent = self.put_message_intent(handle, text);
+            return self.say_it_when_a_place_frees(handle, text, waiting);
+        }
+        let hub = match reopened {
+            true => Some(self.reopen_parked(handle)?),
+            false => live,
+        };
         let Some(hub) = hub else {
             return Err(format!(
                 "no session `{handle}` is live in this daemon, so there is nothing to say it to: \
@@ -4309,10 +4608,6 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         };
         // Durable first: the intent row is what a restart delivers if this queue is lost with the daemon.
         let intent = self.put_message_intent(handle, text);
-        // Which of the two deliveries this is, read before the submit, and it is the same reading the rest of
-        // this uses: `Hub::turn_in_flight`, not the round's status flag. Reading the round's made this door say
-        // *it was between turns* about a child mid-tool-call, which is two doors for one child giving two answers.
-        let running = hub.turn_in_flight();
         let f = hub.submit(
             letibot_sessionlog::hub::DAEMON_SUBMITTER,
             format!(

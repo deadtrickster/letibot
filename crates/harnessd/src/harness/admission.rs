@@ -137,8 +137,12 @@ impl Admission {
         }
     }
 
-    /// A place whatever the caps say: a child brought back by a restart or a reopen counts, and is
-    /// never held back, because it was already admitted once.
+    /// A place whatever the caps say, for a child whose place was never this tree's to sell: the
+    /// review queue's reopen of a recorded run, which `[queue] reviewers_at_once` caps on its own,
+    /// and which this tree counts without counting against it. Nothing else forces: a MESSAGE that
+    /// starts a turn of a child which has answered admits under the caps
+    /// (`HarnessTaskRunner::place_for_a_message`), and so does a restart-restore
+    /// (`HarnessTaskRunner::restore_admit`).
     pub(crate) fn force(self: &Arc<Self>, tree: usize) -> Permit {
         let mut c = self.held.lock().unwrap_or_else(|e| e.into_inner());
         self.take(&mut c, tree)
