@@ -1274,10 +1274,9 @@ fn append_salvage_notice(
 pub enum OverrunPlan {
     /// There is room to summarise in place; use the ordinary path.
     NotOverrun,
-    /// Cut here: the history arrived over what the window can summarise in place. `cut` is the
-    /// largest `items[..cut]` one summary turn can be asked about and `tail_from` where the newest
-    /// items that fit one window begin - the two windows the old plan read. The fold itself is a
-    /// [`RollingPlan`], which reads everything between them as well.
+    /// Cut here: `cut` is the largest prefix one summary turn can be asked about and `tail_from`
+    /// where the newest items that fit one window begin. The fold itself is a [`RollingPlan`],
+    /// which reads everything between them as well.
     Cut {
         cut: usize,
         tail_from: usize,
@@ -1743,15 +1742,9 @@ pub fn plan_cut(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> Overrun
     }
 }
 
-/// The room one pass of a rolling fold holds back for the record it carries in from the pass
-/// before, in ledger units: the most a record may be ([`MAX_SUMMARY_TOKENS`]), so a pass is sized
-/// as *prompt + record + slice + instruction* - the prompt it is really sent.
-///
-/// Ledger units of a record are its LEDGER count, and the record is written in the door's own
-/// tokens, so on a door that tokenises finer than the ledger the record's row can be a few times
-/// this. The reserve errs low on purpose: reserving the worst case would spend most of a small
-/// window on the reserve and double the passes, while a pass whose record outgrew it fails and
-/// says so with the conversation still whole.
+/// The room one pass holds back for the record it carries in, in ledger units: the most a record
+/// may be (`MAX_SUMMARY_TOKENS`). It errs low on purpose, because reserving the worst case would
+/// double the passes; a record that outgrew it fails a pass and loses nothing.
 pub const CARRY_ROOM: u64 = MAX_SUMMARY_TOKENS;
 
 /// One pass of a rolling fold: the slice of the history that pass is sent, as a range of items.
@@ -1807,14 +1800,9 @@ pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
         .filter(|room| *room > 0)
 }
 
-/// The plan for a history that must be read in passes: every item, oldest first, each pass sized
-/// by [`rolling_room`].
-///
-/// A pass always takes at least one item - one item larger than the whole room goes alone, as
-/// `plan_cut` already does for an item bigger than its budget - so the walk always advances and
-/// the number of passes is at most the number of items. That is why this terminates, and why the
-/// count is a fact about the history and the window rather than a guess: it is `ceil` of what the
-/// room can carry, with the item boundaries landing where they land.
+/// The plan for a history that must be read in passes: every item, oldest first, each pass sized by
+/// [`rolling_room`]. A pass always takes at least one item, so the walk advances and the count is at
+/// most the item count: that is why it terminates, and it is `ceil` of the room, not a guess.
 pub fn plan_rolling(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> Option<RollingPlan> {
     let room = rolling_room(window, prefix_tokens)?;
     if item_tokens.is_empty() {
@@ -2459,15 +2447,9 @@ mod overrun_planning {
     }
 }
 
-/// Summarise an over-budget conversation into a scratchpad in AS MANY PASSES AS ITS WINDOW NEEDS,
-/// oldest first: [`plan_rolling`] decides how many, and every pass is sent the record the pass
-/// before it wrote, in front of the next slice. So each item is read exactly once - the record
-/// that comes out stands for all of them - and a history longer than two windows has no middle
-/// that no summary ever saw. `rows` is the plan the session is working from, which is what the
-/// eviction may not touch.
-///
-/// A pass that fails returns its error with the conversation untouched: these are scratch
-/// transcripts, and nothing is forked onto a record until the last pass has answered.
+/// Summarise an over-budget conversation in as many passes as its window needs, oldest first: each
+/// pass is sent the record the one before it wrote, in front of its own slice, so every item is read
+/// once and none is skipped. A failing pass leaves the history whole; nothing forks till it answers.
 #[allow(clippy::too_many_arguments)]
 pub fn summarise_rolling(
     engine: &mut TurnEngine,
@@ -2698,9 +2680,8 @@ impl EventSink for CompactionSink<'_> {
 }
 
 /// One summary turn over one slice, in a throwaway session, with `carried` in front of it: the
-/// record the pass before this one wrote, or empty for the first pass of a fold. `half` and
-/// `halves` build the progress line. The slice is reduced first: bodies of finished, answered or
-/// superseded calls go as stubs, so the record is asked only about what cannot be evicted.
+/// record the pass before wrote, or empty for the first. The slice is reduced first, so the record
+/// is asked only about what cannot be evicted.
 #[allow(clippy::too_many_arguments)] // the slice and its place among the passes are the caller's facts
 fn summarise_one(
     engine: &mut TurnEngine,

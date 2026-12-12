@@ -1,7 +1,6 @@
 //! A fold of a history longer than two windows: the pass plan, what each pass is sent, and the
-//! progress line's count. The defect this is about is a history of four windows whose middle two
-//! were read by neither of the two summary turns the old plan ran, so the test that matters is the
-//! one that tags every quarter of the history and asks where the tag ended up.
+//! progress line's count. The middle two quarters of a four-window history are what the two-half
+//! plan dropped, so the test that matters tags every quarter and asks where the tag ended up.
 
 mod support {
     pub mod canned;
@@ -55,10 +54,9 @@ fn engine() -> TurnEngine {
     .expect("the fixture dialect resolves against Qwen's vocabulary")
 }
 
-/// A provider that answers with every quarter tag its prompt carried, and keeps every request it
-/// was handed. The answer is what a record would say if the model carried the facts in front of it
-/// forward, which is what lets a test ask where an item's text ended up rather than only whether it
-/// was sent.
+/// A provider that answers with every quarter tag its prompt carried, and keeps every request: with
+/// a model that carries its facts forward, a test can ask where an item's text ended up rather than
+/// only whether it was sent.
 struct Echo {
     seen: Mutex<Vec<Vec<TranscriptItem>>>,
 }
@@ -280,6 +278,10 @@ fn fold(
 /// arithmetic before the fold that fixes it is asked anything.
 #[test]
 fn the_two_half_plan_reads_two_windows_of_a_four_window_history() {
+    let _lock = serial();
+    if letibot_llama::apparatus::present_gguf().is_none() {
+        return;
+    }
     let items = four_quarters(60_000);
     let per_item = per_item(&items);
     let total: u64 = per_item.iter().sum();

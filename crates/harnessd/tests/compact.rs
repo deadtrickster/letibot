@@ -1183,8 +1183,8 @@ fn a_child_session_compacts_on_a_tool_result_overrun_and_finishes() {
         cache_n: 0,
     });
 
-    // The compaction's two half-summaries (a local overrun arm summarises BOTH halves, over a
-    // scratch transcript), then the continuation's answer
+    // The compaction's summary turns, one per pass, over scratch transcripts, then the
+    // continuation's answer
     let half = a_plain_answer_turn(
         vocab,
         "summarising",

@@ -272,8 +272,8 @@ fn a_stuck_session_is_released_by_a_measured_count_and_then_compacts_at_the_wall
     cfg.context_window = Some(window);
 
     // Request one: the prompt turn, answered with the batch of reads. Request two: round one, REFUSED
-    // in deepseek's own words, verbatim. Then the two half-summaries a local `Cut` fold runs, the
-    // continuation's answer, and spares.
+    // in deepseek's own words, verbatim. Then the summary turn of each pass a local `Cut` fold runs,
+    // the continuation's answer, and spares.
     let half = a_plain_answer_turn(
         vocab,
         "summarising",
