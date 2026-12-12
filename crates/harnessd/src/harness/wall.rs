@@ -1095,9 +1095,14 @@ impl Harness {
             speaker: letibot_transcript::Speaker::Agent,
             parts: vec![UserPart::Text { text }],
         };
-        match self.session.append_items(&self.engine, &[row], &mut sink) {
+        match self
+            .session
+            .append_items(&self.engine, std::slice::from_ref(&row), &mut sink)
+        {
             Ok(()) => {
-                self.reconcile(&mut sink, &[]);
+                // With the row, so the door that pairs a row with its announcement judges this one
+                // like every other append.
+                self.reconcile(&mut sink, std::slice::from_ref(&row));
                 if let Err(e) = self.persist() {
                     self.hub.warn(
                         "fork_unstored",
