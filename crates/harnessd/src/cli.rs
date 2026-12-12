@@ -747,6 +747,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     let mut cli_binding: Option<String> = None;
     // The explicit "ignore the project file". See the flag's own note.
     let mut no_project_config = false;
+    // Whether `--project` named the file this daemon serves. An operator's word for it beats what
+    // the session's own row records; see `follow_the_session`.
+    let mut project_given = false;
 
     let mut query: Option<Query> = None;
     let mut tsv = false;
@@ -923,7 +926,10 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             "--store" => cfg.store = Some(PathBuf::from(next()?)),
             // Which project file this daemon serves, when it is not the folder's own: a worktree's
             // daemon stands for the folder it was cut from, and the key is that folder's.
-            "--project" => cfg.store_key = Some(next()?),
+            "--project" => {
+                cfg.store_key = Some(next()?);
+                project_given = true;
+            }
             "--session" => {
                 let named = next()?;
                 // `host` is the box's own agent, by name, and `host:<tag>` is one tag's - the room's
@@ -945,7 +951,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             // Resolved after the loop: a profile is a file in the workspace, and `--workspace` may
             // come later on the line.
             "--role" => role_name = Some(next()?),
-            // The approval policy, separate from the role.
+            // The approval policy, separate from the role. THIS is a NEW session's default: a
+            // session whose own row records a point opens there (`harness/open.rs`,
+            // `resolve_the_point`), because the argv is not an answer to a decision already made.
             "--mode" => cfg.mode = letibot_tools::mode::Mode::parse(&next()?)?,
             // Bind one path read-only into the confined view. Repeatable. The boundary is hermetic
             // `$HOME` inside is a fresh tmpfs, so `~/.cargo` and `~/.rustup` are absent and `cargo`
@@ -1295,6 +1303,10 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     let one_shot_deadline = cfg
         .one_shot
         .then(|| std::time::Instant::now() + one_shot_budget.unwrap_or(oneshot::BUDGET));
+
+    // Which project file this daemon serves, before anything reads a store: the session named on
+    // the line, when its index row records one, and the folder's own hash only when it does not.
+    follow_the_session(&mut cfg, project_given);
 
     // The role, now that the workspace is known: a profile's file is read from it, its `seat:` is
     // what seats this session, and its overlay is message zero's role paragraph.
@@ -2877,10 +2889,10 @@ pub(crate) fn listen_offline(
     Ok(if ok { 0 } else { 2 })
 }
 
-/// The store a question about `session` reads: a split set opened with the key its own index row
-/// records (`session.project`), or the store as configured when there is nothing to switch to.
-fn session_project(at: &crate::config::StoreAt, session: &str) -> Option<crate::config::StoreAt> {
-    let crate::config::StoreAt::Set { dir, .. } = at else {
+/// The project key a session's own index row records (`session.project`), or `None` when the row
+/// has none. The index is `shared.db`, so this is answerable before any project file is chosen.
+fn recorded_project(at: &crate::config::StoreAt, session: &str) -> Option<String> {
+    let crate::config::StoreAt::Set { .. } = at else {
         return None;
     };
     let index = at.open_existing().ok()?;
@@ -2893,11 +2905,55 @@ fn session_project(at: &crate::config::StoreAt, session: &str) -> Option<crate::
         )
         .ok()
         .flatten();
-    let key = key.filter(|k| !k.is_empty())?;
+    key.filter(|k| !k.is_empty())
+}
+
+/// The store a question about `session` reads: a split set opened with the key its own index row
+/// records (`session.project`), or the store as configured when there is nothing to switch to.
+fn session_project(at: &crate::config::StoreAt, session: &str) -> Option<crate::config::StoreAt> {
+    let crate::config::StoreAt::Set { dir, .. } = at else {
+        return None;
+    };
     Some(crate::config::StoreAt::Set {
         dir: dir.clone(),
-        key,
+        key: recorded_project(at, session)?,
     })
+}
+
+/// The project file a resumed session opens: the key its index row records, not the hash of the
+/// folder it lives in (a seat's daemon records the key of the folder IT served, and a folder inside a
+/// repository hashes to itself). A session with no row opens the folder's hash; `--project` wins.
+fn follow_the_session(cfg: &mut Config, project_given: bool) {
+    // A room coordinator serves no project at all, and its own session has no row.
+    if cfg.room {
+        return;
+    }
+    let Some(at) = cfg.store_at() else {
+        return;
+    };
+    // A store that cannot be read at all answers nothing here: it says so itself when the daemon
+    // opens it, and this door must not turn a fresh box into a refusal.
+    let Some(key) = recorded_project(&at, &cfg.session_id) else {
+        return;
+    };
+    let folder = cfg.store_key();
+    if key == folder {
+        return;
+    }
+    if project_given {
+        eprintln!(
+            "  {} records project {key} and --project named {folder}, so {folder} is the file \
+             opened — drop the flag to follow the session",
+            cfg.session_id
+        );
+        return;
+    }
+    eprintln!(
+        "  {} is recorded in project {key} and this folder hashes to {folder}, so its own project \
+         file is the one opened",
+        cfg.session_id
+    );
+    cfg.store_key = Some(key);
 }
 
 fn run_query(

@@ -39,6 +39,13 @@ A daemon opens its project file and the shared file. A head or CLI that lists se
 shared file, and opens each project file the index names - READ-ONLY - to fill that row's history
 (`Store::fill_history`); a transcript is loaded from its own project file.
 
+The key is the FOLDER's hash, except when the daemon is started to resume one session: then it is
+the key that session's index row records (`cli::follow_the_session`). They differ because a key is
+written by the daemon that CREATED the session, and a session a seat started (`leticode_start`)
+records the key of the daemon that ran there - the repository's, for a folder inside one. Opening
+the folder's own key instead made the resume die `store: not found: transcript …` on a file that
+held no rows.
+
 While the box is being carved (§ Carving one project) the shared file is still called
 `sessions.db`: it holds the shared tables and the project tables of every project not carved yet,
 and a project's own file appears beside it as that project is taken out.

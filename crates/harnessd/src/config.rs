@@ -497,9 +497,9 @@ pub struct Config {
     /// DIRECTORY (`shared.db` and `projects/<key>.db`, § store-split.md) - or, for a test fixture
     /// only, one file, which is the pre-split shape and is told from a directory by its `.db`.
     pub store: Option<PathBuf>,
-    /// The project key a data directory's project file is named by: the folder's path hash, the
-    /// one the daemon socket already wears. `None` derives it from `workspace` - never from the
-    /// stored session's own, which a resume may change after the store is open.
+    /// The project key a data directory's project file is named by: `--project`, else the key
+    /// `store_key` answers - the folder's path hash (which the daemon socket also wears) or the
+    /// resumed session's own. `None` derives it from `workspace` at start.
     pub store_key: Option<String>,
     pub session_id: String,
     /// The session that spawned this one as a subagent, or `None` for a top-level
@@ -2043,9 +2043,10 @@ impl Config {
         })
     }
 
-    /// The key this daemon's own rows are in: the folder it serves, never a stored session's
-    /// workspace (a resume may change it after the store is open).
-    fn store_key(&self) -> String {
+    /// The key this daemon's own rows are in: `--project`, else what `follow_the_session` resolved
+    /// from the session's row at start, else the folder's hash (a NEW session's). Never re-derived
+    /// later: a resume moves `workspace` after the store is open.
+    pub(crate) fn store_key(&self) -> String {
         self.store_key.clone().unwrap_or_else(|| {
             letibot_tokencore::migrate_split::project_key(&self.workspace.to_string_lossy())
         })
@@ -2252,6 +2253,10 @@ impl Config {
     /// afterwards; a file that will not parse means `host`, not a stopped daemon.
     pub fn for_the_daemon(workspace: impl Into<PathBuf>) -> Config {
         let mut cfg = Config::for_this_box(workspace);
+        // The key follows the FOLDER this daemon serves - `--workspace`, which the parser may move
+        // after this call - and not the working directory: a bridge that spawns a daemon does not
+        // `cd`, so pinning it here put a session in whichever folder the bridge stood in.
+        cfg.store_key = None;
         // The rule the docs state: a project nobody configured is `automode`. Set HERE and not in
         // `for_this_box`, which every fixture builds on and none of them has an oracle.
         cfg.mode = letibot_tools::mode::UNSEEN_PROJECT;
