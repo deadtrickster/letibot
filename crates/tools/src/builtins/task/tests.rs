@@ -2512,6 +2512,79 @@ fn a_task_result_look_asks_its_runner_for_the_childs_model() {
     );
 }
 
+/// THE ORDER, not the wiring: the model is read AFTER the wait this call asked for, so a switch that
+/// lands while the parent is waiting is in the row the parent gets. Read before the look, this same
+/// runner says the model the wait replaced.
+#[test]
+fn a_task_result_reads_the_childs_model_after_its_wait() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    /// A child that is moved onto another model exactly under the look, and knows it by then.
+    struct MovedUnderTheWait {
+        moved: AtomicBool,
+    }
+
+    impl TaskRunner for MovedUnderTheWait {
+        fn start(&self, _p: &str, _s: &TaskSpec) -> Result<String, String> {
+            Ok("sub-m".into())
+        }
+        fn collect(&self, _h: &str, _t: Duration) -> TaskStatus {
+            // The wait is over, and the parent's switch landed inside it.
+            self.moved.store(true, Ordering::SeqCst);
+            TaskStatus::Running {
+                note: None,
+                child: Some(RunningChild {
+                    age: Duration::from_secs(60),
+                    quiet_for: Some(Duration::from_secs(2)),
+                    working: true,
+                    unknown: None,
+                    older_daemon: None,
+                }),
+            }
+        }
+        fn child_model(&self, _h: &str) -> Option<ChildModel> {
+            let model = if self.moved.load(Ordering::SeqCst) {
+                "glm-coding/glm-5.4"
+            } else {
+                "deepseek/deepseek-chat"
+            };
+            Some(ChildModel {
+                model: model.into(),
+                taken: None,
+                waiting: None,
+            })
+        }
+        fn started(&self) -> Vec<String> {
+            vec!["sub-m".into()]
+        }
+    }
+
+    let runner: Arc<dyn TaskRunner> = Arc::new(MovedUnderTheWait {
+        moved: AtomicBool::new(false),
+    });
+    let d = crate::backend::tempdir::TempDir::new();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let mut reg = Registry::new();
+    reg.register(Box::new(TaskResultTool::new(runner))).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(backend));
+    let said = rt.invoke(
+        "t1",
+        &letibot_transcript::ToolCall {
+            id: "c0".into(),
+            name: "task_result".into(),
+            arguments: r#"{"task": "sub-m"}"#.into(),
+        },
+        &mut crate::NullToolSink,
+    );
+    assert!(
+        said.payload.contains("· on glm-coding/glm-5.4"),
+        "the row says the model the child answers on once its wait is over: {}",
+        said.payload
+    );
+}
+
 /// A worktree lives beside its repository when the layout says where - the operator's rule:
 /// `~/Projects/<name>/<name>` keeps them in `~/Projects/<name>/worktrees`, an org folder of several
 /// repositories in its own `worktrees/<repo>`, anything else in `.claude/worktrees` as before.

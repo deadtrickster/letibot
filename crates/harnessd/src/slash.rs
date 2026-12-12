@@ -85,8 +85,10 @@ impl ModelsWhen {
     /// `SwitchWhen::word()` spells the third moment `turn-end` (`models.rs`). Without this arm that
     /// line parsed as a PLAIN switch, so *after each child's current turn* was silently degraded to
     /// *at its next round* - the moment the operator answered a card for, and the default a card
-    /// nobody answered falls to, were the same word and the same degradation.
-    fn of_word(word: &str) -> Option<Self> {
+    /// nobody answered falls to, were the same word and the same degradation. `pub(crate)` so the
+    /// census test below can ask it: a word the parent's door writes that this parser does not know
+    /// is read as a model name, and nothing else in the tree would say so.
+    pub(crate) fn of_word(word: &str) -> Option<Self> {
         match word {
             "when" => Some(ModelsWhen::Ask),
             "turn-end" => Some(ModelsWhen::TurnEnd),

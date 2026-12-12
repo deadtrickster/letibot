@@ -3584,9 +3584,63 @@ fn a_running_childs_model_fact_says_what_landed_and_what_waits() {
     let _ = std::fs::remove_dir_all(&world.dir);
 }
 
-/// Two spellings of one thing: the word a parent names in a tool call, and the word `/models`
-/// parses out of the line the child reads. A word that drifted between them would make a parent's
-/// `now` the child's turn's end, and nothing else in the tree would say so.
+/// THE WAIT a pended switch never covered: the door that takes a `next-round` or `now` line up is the
+/// steering poll, which has no way back to the harness, so the row is said from the ask itself. THE
+/// DEFECT: a parent that told its working child `next-round` and then looked saw `· on <the model it
+/// is on>` and nothing about the switch, because `waiting` was read only off a pended switch - and
+/// those two moments are never pended.
+#[test]
+fn a_line_taken_up_mid_turn_is_said_as_waiting_before_it_lands() {
+    use crate::harness::models::SwitchWhen;
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let world = a_parent_and_the_child_it_started("child-model-stashed-line");
+    let before = world
+        .runner
+        .child_model(A_CHILD_OF_S_PARENT)
+        .expect("the child's session is open");
+    assert!(before.waiting.is_none(), "nothing waits yet: {before:?}");
+    // The steering poll's own act, in a lib test: the line is taken up mid-turn and left for the
+    // round boundary, which is the whole window a parent can look inside.
+    world.child.switch_ask.stash_line(
+        "models deepseek/deepseek-flash next-round".into(),
+        SwitchWhen::NextRound,
+    );
+    let waiting = world
+        .runner
+        .child_model(A_CHILD_OF_S_PARENT)
+        .expect("the child's session is open");
+    assert_eq!(
+        waiting
+            .waiting
+            .as_ref()
+            .map(|w| (w.model.as_str(), w.when.as_str())),
+        Some(("deepseek/deepseek-flash", "next-round")),
+        "the row says the switch the boundary will take, and at which moment"
+    );
+    assert_ne!(
+        waiting.model, "deepseek/deepseek-flash",
+        "and it is not the model the child answers on yet"
+    );
+    // The boundary reads the cell: the row goes with it, so a wait that has ended is not still said.
+    assert!(
+        world.child.switch_ask.resolve().is_some(),
+        "the line was there to be read"
+    );
+    assert!(
+        world
+            .runner
+            .child_model(A_CHILD_OF_S_PARENT)
+            .expect("the child's session is open")
+            .waiting
+            .is_none(),
+        "a line the turn has taken up is no longer a wait"
+    );
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+/// Three spellings of one thing: the word a parent names in a tool call, the word the settings row
+/// carries, and the word `/models` parses out of the line the child reads. A word that drifted between
+/// them would make a parent's `now` the child's turn's end, and nothing else in the tree would say so.
 #[test]
 fn the_parents_moment_words_are_the_childs_moment_words() {
     use crate::harness::models::SwitchWhen;
@@ -3598,6 +3652,14 @@ fn the_parents_moment_words_are_the_childs_moment_words() {
         (ModelWhen::OnCompaction, SwitchWhen::OnCompaction),
     ] {
         assert_eq!(parent.word(), child.word(), "one moment, one word");
+        // The spelling that bites: a word the slash parser does not know is read as a MODEL NAME, not
+        // as a moment. (`turn-end` is spelled in the tool and empty in the line - a queued turn-end
+        // line is the bare `models NAME` it always was - so this asks the word, not the line.)
+        assert_eq!(
+            crate::slash::ModelsWhen::of_word(parent.word()).and_then(SwitchWhen::of_line),
+            Some(child),
+            "the word the parent's door writes is a moment the slash parser reads"
+        );
     }
 }
 

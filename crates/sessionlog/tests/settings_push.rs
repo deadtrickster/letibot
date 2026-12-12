@@ -159,6 +159,58 @@ fn another_sessions_head_is_not_told() {
     silent(&mut other_r);
 }
 
+/// A settings request that arrives after the last publish is answered from the stored rows, so a
+/// head that was not attached for the push still gets the truth - and the merge is in that list.
+#[test]
+fn a_merged_row_is_one_row_in_place_and_a_dropped_one_is_gone() {
+    use letibot_sessionlog::protocol::MODELS_PENDING_KEY;
+    let registry = Registry::new();
+    registry
+        .create("s-1", "one", SessionWiring::default())
+        .expect("create");
+    let (_w, mut r) = head(&registry, "s-1");
+
+    registry.set_settings("s-1", vec![row("mode", "read-only")]);
+    assert_eq!(settings(&mut r)[0].key, "mode");
+
+    // In beside the row that was there, and the head is told without having asked.
+    assert!(registry.merge_setting("s-1", row(MODELS_PENDING_KEY, "glm/glm-4.6")));
+    let rows = settings(&mut r);
+    assert_eq!(
+        rows.len(),
+        2,
+        "the merge dropped a row it was not asked to touch: {rows:?}"
+    );
+    assert!(rows.iter().any(|x| x.key == "mode"));
+
+    // A new value under the same key REPLACES it: a re-queued switch is one row, never two.
+    assert!(registry.merge_setting("s-1", row(MODELS_PENDING_KEY, "deepseek/deepseek-flash")));
+    let rows = settings(&mut r);
+    assert_eq!(
+        rows.iter().filter(|x| x.key == MODELS_PENDING_KEY).count(),
+        1,
+        "one key, one row: {rows:?}"
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|x| x.key == MODELS_PENDING_KEY)
+            .expect("the merged row")
+            .value,
+        "deepseek/deepseek-flash"
+    );
+
+    // The same row again is no change, and a head is not woken by a photograph of what it draws.
+    registry.merge_setting("s-1", row(MODELS_PENDING_KEY, "deepseek/deepseek-flash"));
+    silent(&mut r);
+
+    // And the drop takes only its own row out; the rest of the list stands, and a read says so.
+    assert!(registry.drop_setting("s-1", MODELS_PENDING_KEY));
+    let rows = settings(&mut r);
+    assert_eq!(rows.len(), 1, "the drop took more than its row: {rows:?}");
+    assert_eq!(rows[0].key, "mode");
+    assert!(!registry.merge_setting("s-no-such-session", row("a", "b")));
+}
+
 /// A head about to read rows built from the box's files asks the session's harness to bring them up
 /// to date first, on both frames a picker's opening sends - the settings request and the usage poll:
 /// `providers.toml` moves under a running daemon. A session with no harness is answered as it stands.

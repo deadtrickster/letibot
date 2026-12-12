@@ -372,11 +372,12 @@ impl ModelWhen {
         }
     }
 
-    /// The moment a word names, or `None` for a word that is not one of the four. An empty word is
-    /// the argument left off, which is `turn-end`.
+    /// The moment a word names, or `None` for anything that is not one of the four. An empty word
+    /// is REFUSED rather than read as `turn-end`: `/models` takes no empty moment either, and an
+    /// argument present-but-empty is a mistake about the argument, not the argument left off.
     pub fn of_word(word: &str) -> Option<ModelWhen> {
         match word.trim() {
-            "" | "turn-end" => Some(ModelWhen::TurnEnd),
+            "turn-end" => Some(ModelWhen::TurnEnd),
             "next-round" => Some(ModelWhen::NextRound),
             "now" => Some(ModelWhen::Now),
             "on-compaction" => Some(ModelWhen::OnCompaction),
@@ -2928,10 +2929,6 @@ impl Tool for TaskResultTool {
         // name, and its answer needs the same caveat.
         let lost = self.runner.lost(handle);
         let label = self.runner.label_of(handle);
-        // What the child answers on, read ONCE for this look and carried into every clause below:
-        // the row says the model beside the liveness, and a runner with nothing to read (every fake,
-        // and `NoTaskRunner`) draws the row exactly as it drew it before.
-        let on_model = self.runner.child_model(handle);
         // A deadline always applies, and its expiry is its own outcome rather
         // than being reported as completion - `job_wait`'s rule, for the same
         // reason: a wait that ran out and a child that answered are two facts.
@@ -2949,6 +2946,10 @@ impl Tool for TaskResultTool {
             // promise the sentence below makes.
             ctx.want_completion(handle, crate::runtime::WantedNow::Awaited);
             let status = self.runner.look(handle, std::time::Duration::ZERO);
+            // Read AFTER the look, and carried into every clause below: a switch that lands while
+            // this call waits is in the row it returns. A runner with nothing to read (every fake,
+            // and `NoTaskRunner`) draws the row exactly as it drew it before.
+            let on_model = self.runner.child_model(handle);
             match &status {
                 TaskStatus::Running { .. } => {
                     // The steering clause, in a value rather than inside the `format!`: the
@@ -2975,6 +2976,9 @@ impl Tool for TaskResultTool {
             timeout
         };
         let status = self.runner.look(handle, timeout);
+        // The same read, after the wait this call asked for: `timeout_ms` is where a parent's
+        // `task_model` most often lands, and a row read before it is one switch behind.
+        let on_model = self.runner.child_model(handle);
         // An answer or a failure read here has been handed to the model - the delivery the
         // watcher would otherwise make - so the runner marks it read, and a daemon restart does
         // not announce it again as news.
@@ -3271,13 +3275,10 @@ impl Tool for TaskMessageTool {
     }
 }
 
-/// `task_model`: move a live subagent onto another model, from the parent's seat. It is not a
-/// second way to choose a model: the name is resolved by the same door `/models` resolves a typed
-/// line, and what travels to the child is that line, which the child answers as itself. The parent
-/// also says WHEN it is taken - the card's four moments, `turn-end` when the argument is left off -
-/// and the answer names the one it took, because the honest answer to a call is only *queued*: the
-/// line lands at the child's own boundary, and `task_result`'s row is where the parent reads what
-/// the child is on now.
+/// `task_model`: move a live subagent onto another model, from the parent's seat, at one of the
+/// four moments the `/models` card offers (`turn-end` when the argument is left off). What travels
+/// is the same line `/models` resolves, and the answer names the moment it took - the honest answer
+/// to a call is only *queued*; `task_result`'s row is where the child's model is read.
 pub struct TaskModelTool {
     runner: Arc<dyn TaskRunner>,
     reach: TaskReach,
@@ -3333,7 +3334,7 @@ impl Tool for TaskModelTool {
                 "properties": {
                     "task": {"type": "string", "description": format!("The handle `task` returned (or the child's slug), {who} to move, or `parent` — the session that started this one.")},
                     "model": {"type": "string", "description": "What the child should answer on, in the words `/models` takes: a provider door, `provider/model`, or a model this fleet declares."},
-                    "when": {"type": "string", "enum": ["turn-end", "next-round", "now", "on-compaction"], "description": "The moment the child takes it — the four the `/models` card offers. Omitted means `turn-end`. `ask` is not one of them: a tool call has no person in front of it to answer a card."}
+                    "when": {"type": "string", "enum": ["turn-end", "next-round", "now", "on-compaction"], "description": "The moment the child takes it, one of the four the `/models` card offers. Omitted means `turn-end`; an empty word is refused. `ask` is not one of them: a tool call has no person in front of it to answer a card."}
                 },
                 "required": ["task", "model"]
             }),

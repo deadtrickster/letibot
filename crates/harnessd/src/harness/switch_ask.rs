@@ -95,6 +95,10 @@ pub(crate) struct SwitchAsk {
     /// the box default is one this session may not be able to run (R495), so every read here - the
     /// shortcut's line, the card's costs - takes this rather than the machine's.
     pub(crate) providers_file: Option<std::path::PathBuf>,
+    /// Where a waiting switch is SAID. The door that takes a `next-round` or `now` line up is often
+    /// the steering poll, which has no way back to the harness, so the row is written here - and a
+    /// parent reading its child's row sees the wait rather than the model the wait will replace.
+    pub(crate) registry: Arc<letibot_sessionlog::registry::Registry>,
 }
 
 impl SwitchAsk {
@@ -103,6 +107,7 @@ impl SwitchAsk {
         bell: Arc<Bell>,
         session_id: String,
         providers_file: Option<std::path::PathBuf>,
+        registry: Arc<letibot_sessionlog::registry::Registry>,
     ) -> Self {
         SwitchAsk {
             cell: Mutex::new(None),
@@ -113,6 +118,7 @@ impl SwitchAsk {
             bell,
             session_id,
             providers_file,
+            registry,
         }
     }
 
@@ -121,7 +127,42 @@ impl SwitchAsk {
     }
 
     fn clear(&self) {
+        let was_line = matches!(*self.lock(), Some(Asked::Line { .. }));
         *self.lock() = None;
+        self.sync_pending_row(was_line);
+    }
+
+    /// The settings row the stash stands for, or `None` when nothing waits: the SAME row `/models`
+    /// publishes for a switch pended at a boundary, so the wait is one fact in one row whichever
+    /// door took the line. Read by the harness's assembly, so a republish keeps it. The row's VALUE
+    /// is the model, which is the line's second word - the same reading the turn's own door takes.
+    pub(crate) fn pending_row(&self) -> Option<letibot_sessionlog::protocol::SettingRow> {
+        match self.lock().as_ref()? {
+            Asked::Line { line, when } => {
+                let target = line.split_whitespace().nth(1).unwrap_or_default();
+                Some(super::models::SwitchWhen::row_for(target, *when))
+            }
+            _ => None,
+        }
+    }
+
+    /// Say the stash to the registry: the row goes in while a line stands, and comes out when one
+    /// that stood is gone. Every mutation of the cell ends here, so the row cannot outlive the cell
+    /// or arrive before it - and a switch that has become a `PendingSwitch` keeps its own row, which
+    /// this never touches, because it drops only what it wrote.
+    fn sync_pending_row(&self, was_line: bool) {
+        match self.pending_row() {
+            Some(row) => {
+                self.registry.merge_setting(&self.session_id, row);
+            }
+            None if was_line => {
+                self.registry.drop_setting(
+                    &self.session_id,
+                    letibot_sessionlog::protocol::MODELS_PENDING_KEY,
+                );
+            }
+            None => {}
+        }
     }
 
     /// Whether a cancel for the switch is waiting to be heard; taken by the poll that hears it.
@@ -145,6 +186,16 @@ impl SwitchAsk {
         *self.facts.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
     }
 
+    /// A card's answer written into the cell, by the asking thread. Either answer ENDS a stashed
+    /// shortcut line - the operator's act is the later fact - and the row that said that wait goes
+    /// with it, which only this door can say: the answer arrives on the question thread, where the
+    /// harness that owns the row is not.
+    fn set_answer(&self, asked: Asked) {
+        let was_line = matches!(*self.lock(), Some(Asked::Line { .. }));
+        *self.lock() = Some(asked);
+        self.sync_pending_row(was_line);
+    }
+
     /// What the turn should act on, taken: an answered card, or a shortcut's line resolved through
     /// the one rule every switch goes through. `Open`, an empty cell and the card's CANCEL answer
     /// `None` - a cancel is no switch, and the turn asks for it by name first.
@@ -152,7 +203,9 @@ impl SwitchAsk {
         if matches!(*self.lock(), Some(Asked::Cancelled { .. })) {
             return None;
         }
-        match self.lock().take()? {
+        let taken = self.lock().take()?;
+        let was_line = matches!(taken, Asked::Line { .. });
+        let out = match taken {
             Asked::Answered {
                 choice,
                 target,
@@ -178,7 +231,9 @@ impl SwitchAsk {
                 ))
             }
             Asked::Open { .. } | Asked::Cancelled { .. } => None,
-        }
+        };
+        self.sync_pending_row(was_line);
+        out
     }
 
     /// The card's cancel, taken: the target the switch was waiting on, and the identity that
@@ -198,6 +253,7 @@ impl SwitchAsk {
     /// A shortcut's line taken by the steering poll, which cannot resolve it: left for the turn.
     pub(crate) fn stash_line(&self, line: String, when: SwitchWhen) {
         *self.lock() = Some(Asked::Line { line, when });
+        self.sync_pending_row(true);
         if when == SwitchWhen::Now {
             self.abort.store(true, Ordering::SeqCst);
         }
@@ -390,7 +446,7 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
                     );
                     return;
                 }
-                *ask.lock() = Some(Asked::Cancelled { target, by });
+                ask.set_answer(Asked::Cancelled { target, by });
                 ask.bell.ring_wake(&ask.session_id);
                 hub.wake_its_own_reader();
                 return;
@@ -431,7 +487,7 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
     if let Some(said) = note {
         hub.warn("model_switch_defaulted", said);
     }
-    *ask.lock() = Some(Asked::Answered {
+    ask.set_answer(Asked::Answered {
         choice,
         target: target.clone(),
         when,
@@ -970,6 +1026,7 @@ mod tests {
             Bell::new(),
             "s".into(),
             None,
+            letibot_sessionlog::registry::Registry::new(),
         );
         *ask.lock() = Some(Asked::Cancelled {
             target: "deepseek/deepseek-flash".into(),
@@ -1097,6 +1154,7 @@ mod tests {
                 Bell::new(),
                 "s".into(),
                 None,
+                letibot_sessionlog::registry::Registry::new(),
             ));
             if let Some(facts) = facts {
                 ask.note(facts);

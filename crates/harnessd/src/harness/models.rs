@@ -94,14 +94,25 @@ impl SwitchWhen {
         pending: Option<&PendingSwitch>,
     ) -> Option<letibot_sessionlog::protocol::SettingRow> {
         let p = pending?;
-        Some(letibot_sessionlog::protocol::SettingRow {
+        Some(Self::row_for(&p.model, p.when))
+    }
+
+    /// The same row for a switch that is not a [`PendingSwitch`] yet: a `next-round` or `now` line
+    /// the steering poll has taken up stands in the ask's stash, and until its moment comes it is
+    /// the same fact in the same row - so a head's pending line and a parent's `task_result` row
+    /// agree whichever door took the line.
+    pub(crate) fn row_for(
+        target: &str,
+        when: SwitchWhen,
+    ) -> letibot_sessionlog::protocol::SettingRow {
+        letibot_sessionlog::protocol::SettingRow {
             key: letibot_sessionlog::protocol::MODELS_PENDING_KEY.into(),
-            value: p.model.clone(),
+            value: target.to_string(),
             source: "a switch waiting for its moment".into(),
             editable: String::new(),
-            choices: vec![p.when.word().to_string()],
+            choices: vec![when.word().to_string()],
             tools: Vec::new(),
-        })
+        }
     }
 }
 

@@ -5083,12 +5083,17 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                  still answering on the model it was on."
             ));
         }
+        // The clock the line went in at: this answer is a fact about a queue, and a queue is a
+        // thing that happens at a time - parked or not. The DAEMON renders it: the tools crate has
+        // no zone, and a head re-renders a time it is given rather than a word it is not.
+        let now = letibot_sessionlog::registry::now_ms();
+        let at = letibot_provider::usage_poll::clock(now, now, super::usage::local_offset_s(now));
         let mut said = if !running {
             // No turn in flight: the idle loop reads the line now, and the moment named is behind
             // them. Said plainly - a hedged sentence here read as a switch that might not happen.
             format!(
-                "`{handle}` was told to answer on `{target}`: it was between turns, so its idle \
-                 loop reads the line now and its next turn answers on `{target}`."
+                "`{handle}` was told to answer on `{target}` (queued {at}): it was between turns, so \
+                 its idle loop reads the line now and its next turn answers on `{target}`."
             )
         } else {
             // What it answers on until this one lands: a moment is only true against the model being
@@ -5099,11 +5104,6 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             } else {
                 wiring.model
             };
-            // The clock the line went in at: this answer is a fact about a queue, and a queue is a
-            // thing that happens at a time. The DAEMON renders it - the tools crate has no zone.
-            let now = letibot_sessionlog::registry::now_ms();
-            let at =
-                letibot_provider::usage_poll::clock(now, now, super::usage::local_offset_s(now));
             match when {
                 ModelWhen::TurnEnd => format!(
                     "`{handle}` was told to answer on `{target}` at the END of the turn it is in \
@@ -5131,11 +5131,9 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         Ok(said)
     }
 
-    /// What the child answers on, read where the child's own harness writes it: the wiring row is
-    /// the model its turns go to NOW, `model_taken` is the switch that put it there and the moment
-    /// it was taken at, and the pending settings row is the switch it has been told about and has
-    /// not taken. All three are the CHILD's facts, which is the point: a parent's `task_model` call
-    /// can only say *queued*, and this is what its next look reads back.
+    /// What the child answers on, read where the CHILD's harness writes it: the wiring row is the
+    /// model its turns go to now, `model_taken` the switch that put it there and the moment it was
+    /// taken at, the pending settings row the switch it has been told of and has not taken.
     fn child_model(&self, handle: &str) -> Option<letibot_tools::builtins::task::ChildModel> {
         use letibot_tools::builtins::task::{ChildModel, LandedModel, WaitingModel};
         let model = self.registry.wiring(handle).model;

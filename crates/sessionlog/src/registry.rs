@@ -807,10 +807,8 @@ struct Entry {
 }
 
 /// A model switch that has LANDED, as the registry holds it: the model, the moment's word it was
-/// taken at (the card's `turn-end`, `next-round`, `now`, `on-compaction`, or `between turns` for one
-/// made with nothing in flight), and the wall clock it was taken at. A session's own harness writes
-/// it; a parent reading a child reads it back, so a `task_result` row can say which model the child
-/// answers on and when that changed without a store write or a shared harness.
+/// taken at (the card's four, or `between turns` for one made with nothing in flight), and the clock
+/// it was taken at. The session's own harness writes it; a parent reads it back without a store write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelTaken {
     pub model: String,
@@ -2586,6 +2584,48 @@ impl Registry {
             let Some(e) = g.entry(session_id) else {
                 return false;
             };
+            (e.hub.clone(), e.settings.clone())
+        };
+        let rows = self.with_live_rows(session_id, rows);
+        hub.push_frame(crate::protocol::ServerFrame::Settings { rows });
+        true
+    }
+
+    /// One row of a session's settings, in place of the row stored under its key, and pushed: the
+    /// door for a fact a turn knows AT THE MOMENT IT TAKES IT, before the owner's next full
+    /// publish. `false` when this registry has no such session.
+    pub fn merge_setting(&self, session_id: &str, row: crate::protocol::SettingRow) -> bool {
+        let (hub, rows) = {
+            let mut g = self.lock();
+            let Some(e) = g.entry_mut(session_id) else {
+                return false;
+            };
+            let mut rows = e.settings.clone();
+            match rows.iter_mut().find(|r| r.key == row.key) {
+                Some(had) if *had == row => return true,
+                Some(had) => *had = row,
+                None => rows.push(row),
+            }
+            e.settings = rows.clone();
+            (e.hub.clone(), rows)
+        };
+        let rows = self.with_live_rows(session_id, rows);
+        hub.push_frame(crate::protocol::ServerFrame::Settings { rows });
+        true
+    }
+
+    /// Take one settings row out and push what is left - the other half of [`Self::merge_setting`],
+    /// for the moment the fact stops being true. `false` when this registry has no such session.
+    pub fn drop_setting(&self, session_id: &str, key: &str) -> bool {
+        let (hub, rows) = {
+            let mut g = self.lock();
+            let Some(e) = g.entry_mut(session_id) else {
+                return false;
+            };
+            if !e.settings.iter().any(|r| r.key == key) {
+                return true;
+            }
+            e.settings.retain(|r| r.key != key);
             (e.hub.clone(), e.settings.clone())
         };
         let rows = self.with_live_rows(session_id, rows);

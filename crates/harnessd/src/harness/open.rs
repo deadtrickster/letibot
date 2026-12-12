@@ -4565,6 +4565,7 @@ impl Harness {
             session_registry.bell().clone(),
             cfg.session_id.clone(),
             cfg.providers_file.clone(),
+            session_registry.clone(),
         ));
         // The rows published at open are `providers.toml`'s as it stands: the stamp the follow
         // compares against, so a picker opened before any edit finds nothing to do.
