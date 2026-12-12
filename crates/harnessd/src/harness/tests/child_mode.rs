@@ -117,9 +117,21 @@ fn a_child_cannot_widen_past_its_parent_by_mode_or_by_the_bridge() {
         "the refusal names the parent's point: {refused:?}"
     );
     let rows = crate::modes::ModeStore::load(&path);
-    assert!(
-        rows.session("s-parent-sub-1").is_none(),
-        "a refused point writes no session row"
+    // REVERSED on purpose. This asserted that the session had NO row after the refusal, on the
+    // doctrine that a point a child did not choose is not its own record. The operator's rule is the
+    // other one: a child's effective point IS recorded at its open, with `point_from` saying it was
+    // handed down, so the store can answer what a child ran at. *Nothing moved* is the assertion
+    // that keeps this test's meaning, and it is now read off the row's POINT: a refused move leaves
+    // the row exactly as the open wrote it.
+    assert_eq!(
+        rows.session("s-parent-sub-1").map(|(m, _)| m),
+        Some(Mode::WRITES_ALLOWED),
+        "a refused move did not change the point the child opened at"
+    );
+    assert_eq!(
+        rows.point_from("s-parent-sub-1").as_deref(),
+        Some(crate::modes::POINT_INHERITED),
+        "and it is still the record of what it was handed, not a choice"
     );
     assert_ne!(
         rows.for_project(h.workspace()).name,
@@ -750,9 +762,12 @@ fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
     );
     assert_eq!(session_row(&path, "s-first"), Some(Mode::READ_ONLY.name));
 
-    // A parent's narrowing, on a child: the point a child did not choose is not its own row, so
-    // nothing is written for it - the parent's row is where that choice lives, and a restart
-    // brings the child back under the ceiling it stands in (`stored_point` walks the chain).
+    // A parent's narrowing, on a child. REVERSED on purpose: this used to assert that an inherited
+    // point wrote no row, and the operator's rule is that the child's effective point IS on its own
+    // row - with `point_from` saying whose it is - so the store can answer what a child ran at and a
+    // restore reads it. What the old assertion protected is kept by the mark: a row that says
+    // `inherited` is a RECORD, read as a copy of the ceiling by the next open, so it never becomes
+    // the child's own word and a parent that narrows still narrows it.
     let (mut child, parent, path) = child_at(&dir, "s-parent-sub-9", Mode::WRITES_ALLOWED);
     *parent.lock().unwrap() = Mode::READ_ONLY;
     child.follow_its_parent();
@@ -762,21 +777,39 @@ fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
     );
     assert_eq!(
         session_row(&path, "s-parent-sub-9"),
-        None,
-        "an inherited point writes no row of its own"
+        Some(Mode::READ_ONLY.name),
+        "the row is the record of the point it OPENED at, which is this project's - a follow writes \
+         nothing"
     );
-    // Its own `/mode` is a choice, and that one is recorded: the parent goes back up, the child
-    // follows it (still no row), and then narrows itself.
+    let rows = crate::modes::ModeStore::load(&path);
+    assert_eq!(
+        rows.point_from("s-parent-sub-9").as_deref(),
+        Some(crate::modes::POINT_INHERITED),
+        "and it says the point was handed down"
+    );
+    // Its own `/mode` is a choice, and that one is recorded as one: the parent goes back up, the
+    // child follows it (the row still says what it opened at), and then narrows itself.
     *parent.lock().unwrap() = Mode::ALLOW_ALL_HERE;
     child.follow_its_parent();
     assert_eq!(child.config().mode.name, Mode::ALLOW_ALL_HERE.name);
-    assert_eq!(session_row(&path, "s-parent-sub-9"), None, "still no row");
+    assert_eq!(
+        session_row(&path, "s-parent-sub-9"),
+        Some(Mode::READ_ONLY.name),
+        "still the open's record, not a choice"
+    );
     child
         .move_mode(Mode::READ_ONLY, false)
         .expect("its own narrowing");
     assert_eq!(
         session_row(&path, "s-parent-sub-9"),
         Some(Mode::READ_ONLY.name)
+    );
+    assert_eq!(
+        crate::modes::ModeStore::load(&path)
+            .point_from("s-parent-sub-9")
+            .as_deref(),
+        None,
+        "and the mark is gone the moment the point is the child's own"
     );
 }
 
@@ -967,10 +1000,30 @@ fn a_switched_tree_survives_a_restart() {
         Mode::ALLOW_ALL_HERE.name,
         "and the child comes back at the ceiling it stands in"
     );
+    // REVERSED on purpose. This asserted that a child had NO row of its own, on the doctrine that a
+    // point a child did not choose is not its own record. The operator's rule is the other one: the
+    // child's effective point IS recorded, so the store can answer what a child ran at (not one of
+    // the night's children had a row, and nothing recorded their point either) and a restore reads
+    // it. The row says whose it is, which is what keeps the old doctrine: `inherited` is a RECORD,
+    // and a later open treats it as a copy of the ceiling, so a parent that narrows still narrows
+    // the child.
+    let rows = crate::modes::ModeStore::load(&path);
     assert_eq!(
         session_row(&path, "s-root-sub-1"),
-        None,
-        "with no row of its own"
+        Some(Mode::ALLOW_ALL.name),
+        "the child's row records the point it opened at"
+    );
+    assert_eq!(
+        rows.point_from("s-root-sub-1").as_deref(),
+        Some(crate::modes::POINT_INHERITED),
+        "and says it was handed down rather than chosen"
+    );
+    assert_eq!(
+        rows.session("s-root-sub-1")
+            .and_then(|(_, when)| when)
+            .as_deref(),
+        Some("2026-01-01T00:00:00Z"),
+        "with the operator's own instant beside it, quoted from the parent's row"
     );
 }
 
@@ -1245,4 +1298,323 @@ fn askable_child(
         // once is the same verdict, decided without the wait.
         cfg.leticode.automode.unattended = Some("refuse".into());
     })
+}
+
+/// How many calls were put to a person: the whole of *no card* is that this stays zero. The
+/// adjudicator answers `unavailable`, so a card is also a failed call and not only a count.
+type Cards = Arc<std::sync::atomic::AtomicUsize>;
+
+/// A session on this box's byte vocabulary, seated so a command can RUN: `leticode` with `bash`,
+/// which is the seat whose commands a Mac can actually start (`--role leticode`, `--bash` - the
+/// daemon's own argv in the operator's report).
+fn seated(root: &std::path::Path, id: &str, at: Mode) -> Config {
+    let mut cfg = Config::for_this_box(root);
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.store = Some(root.join("sessions.db"));
+    cfg.session_id = id.into();
+    cfg.vocab_gguf = None;
+    cfg.web_search = None;
+    cfg.seat = crate::config::Seat::Leticode;
+    cfg.allow_bash = true;
+    cfg.mode = at;
+    cfg
+}
+
+/// Open a session over a `Parts` an earlier open already used, with the card counter this file's
+/// three tests read: the tree table the ceiling is read from is the PARENT's, exactly as a spawn
+/// finds it (`unbounded.rs`'s fixture, for the same reason).
+fn opened(parts: &Parts, cfg: Config, cards: &Cards) -> Harness {
+    use std::sync::atomic::Ordering;
+    let seen = cards.clone();
+    let adjudicator = letibot_tools::adjudicate::AskAdjudicator::new("human:test", move |req| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        Some(
+            letibot_tools::adjudicate::AdjudicationDecision::unavailable(
+                req,
+                "human:test",
+                "this fixture answers no card",
+            ),
+        )
+    });
+    let id = cfg.session_id.clone();
+    Harness::open_with(parts, cfg, Hub::new(&id), Some(Box::new(adjudicator)), None)
+        .expect("the session opens")
+}
+
+/// A child's configuration as `HarnessTaskRunner::spawn_child` builds one: this session's config,
+/// the id it was minted under, the parent edge, and THE POINT THE SPAWN CELL HOLDS
+/// (`crates/harnessd/src/harness/children.rs`, `mode: inherited.map(..).unwrap_or(point)`).
+fn child_of_the_live_point(parent: &Harness, id: &str) -> Config {
+    let mut cfg = parent.config().clone();
+    cfg.session_id = id.to_string();
+    cfg.parent_session_id = Some(parent.config().session_id.clone());
+    cfg.mode = parent.live_point();
+    cfg
+}
+
+/// One `bash` call through the runtime the turn loop uses: what the operator's children were
+/// refused over. `is_grounded()` is *the command ran and produced output*, as opposed to a card, a
+/// refusal or a setup failure.
+fn ran_a_command(h: &Harness, command: &str) -> letibot_tools::ToolResult {
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "bash".into(),
+        arguments: serde_json::json!({ "command": command }).to_string(),
+    };
+    h.runtime
+        .invoke("t1", &call, &mut letibot_tools::NullToolSink)
+}
+
+/// The command these three tests use: the always-ask ssh list, which is one of the operator's own
+/// examples of what their children were asked about. MEASURED on this box in a fixture: at
+/// `writes allowed` the gate answers `Refuse` (a card nobody answered, `ALWAYS ASK
+/// (network_egress_to_an_unseen_host)`); at `allow-all (this box, consented)` it admits it and the
+/// command runs. `ls` is no use here - a reads-only command is narrowed to `Read` and admitted at
+/// every point, which is why the report's children were asked about ssh and `letibot --help`.
+const CROSSES_THE_BOX: &str = "ssh -o BatchMode=yes -o ConnectTimeout=1 192.0.2.1 true";
+
+/// What the gate would do with a `bash` call, asked without running it: `Admit` is *no card*.
+fn gate_verdict(h: &Harness, command: &str) -> letibot_tools::GateDecision {
+    let args = serde_json::json!({ "command": command });
+    let at = h.workspace().display().to_string();
+    let call = letibot_tools::GateCall {
+        name: "bash",
+        access: letibot_tools::schema::Access::Exec,
+        args: &args,
+        turn_id: "t1",
+        call_id: "c1",
+        workspace: &at,
+        target_exists: None,
+        scripts: &[],
+        preview: &[],
+    };
+    h.runtime
+        .gate
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .admit(&call)
+}
+
+/// THE REPORT, in the shape that lost it (MEASURED 2026-12-12, planner-loop `s-1797026626405588000`):
+/// a session a person switched to `allow-all` mid-run - `/mode allow-all` and a yes - and every
+/// child it spawned after that raised a card over a plain command.
+///
+/// The seam is the live point, not the row: `Harness::move_point` substituted `ALLOW_ALL_HERE` for a
+/// consented `allow-all` only where this box could build NO boundary, so on a box that builds one
+/// (this Mac's Seatbelt wide seat) the session stood at the bare `Mode::ALLOW_ALL` - the point whose
+/// meaning is *a VM confines me* - while its ROW said `allow-all` with the operator's instant. Its
+/// children inherited the bare point, `Mode::inherited_by` found their own supplies could not carry
+/// it, and clamped them to `writes allowed`, whose `exec` is *ask*.
+#[test]
+fn a_child_of_an_allow_all_parent_runs_exec_without_a_card() {
+    use std::sync::atomic::Ordering;
+    let dir = Scratch::new("child-mode-live-allow-all");
+    let cards: Cards = Default::default();
+    let parts = Parts::load(&seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED)).expect("parts");
+    let mut parent = opened(
+        &parts,
+        seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED),
+        &cards,
+    );
+    // The operator's `/mode allow-all`, answered yes.
+    parent
+        .move_mode(Mode::ALLOW_ALL, true)
+        .expect("a consented allow-all is legal for this session");
+    assert_eq!(
+        parent.live_point().name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the LIVE point is the consented one; a bare `allow-all` here is what the children lost"
+    );
+
+    let child = opened(
+        &parts,
+        child_of_the_live_point(&parent, "s-parent-sub-1"),
+        &cards,
+    );
+    assert_eq!(
+        child.config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the child is at the point its parent runs at, not clamped out of it"
+    );
+    let before = cards.load(Ordering::Relaxed);
+    assert_eq!(
+        gate_verdict(&child, CROSSES_THE_BOX),
+        letibot_tools::GateDecision::Admit,
+        "the child's command is put in front of a person"
+    );
+    let ran = ran_a_command(&child, CROSSES_THE_BOX);
+    assert!(
+        ran.is_grounded(),
+        "the child's plain command did not run: {}",
+        ran.payload
+    );
+    assert_eq!(
+        cards.load(Ordering::Relaxed) - before,
+        0,
+        "a card was put to a person over the child's command: {}",
+        ran.payload
+    );
+
+    // And the store can answer what this child ran at: the operator's second complaint (a night's
+    // children had no row at all, so nothing recorded their point either).
+    let rows = crate::modes::ModeStore::load(&dir.0.join("sessions.db"));
+    assert_eq!(
+        session_row(&dir.0.join("sessions.db"), "s-parent-sub-1"),
+        Some(Mode::ALLOW_ALL.name),
+        "the child's row records the point it ran at"
+    );
+    assert_eq!(
+        rows.point_from("s-parent-sub-1").as_deref(),
+        Some(crate::modes::POINT_INHERITED),
+        "and says whose it is: handed down, not chosen"
+    );
+    assert!(
+        rows.session("s-parent-sub-1")
+            .and_then(|(_, when)| when)
+            .is_some(),
+        "with the operator's word beside it, so a restore reads `allow-all` and not the VM's point"
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+}
+
+/// The other half of the operator's report: the daemon's argv is a NEW session's default and the
+/// parent's own row is a person's decision about it, so a daemon that came up at `writes-allowed`
+/// (`--mode writes-allowed`, the manual restart) spawns children of a parent whose row says
+/// `allow-all` at the CONSENTED point - and the child's own row says so too, so the next restore
+/// keeps it.
+#[test]
+fn a_stored_allow_all_beats_the_daemons_argv_mode_for_a_child() {
+    use std::sync::atomic::Ordering;
+    let dir = Scratch::new("child-mode-argv-vs-row");
+    let path = dir.0.join("sessions.db");
+    let rows = crate::modes::ModeStore::load(&path);
+    rows.set_session("s-parent", Mode::ALLOW_ALL, Some("2026-01-01T00:00:00Z"))
+        .expect("the operator's own row");
+    let cards: Cards = Default::default();
+    let parts = Parts::load(&seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED)).expect("parts");
+    let sessions_cfg = seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED);
+    let cards_for_parent = cards.clone();
+    let parent = {
+        use std::sync::atomic::Ordering as O;
+        let seen = cards_for_parent.clone();
+        let adjudicator =
+            letibot_tools::adjudicate::AskAdjudicator::new("human:test", move |req| {
+                seen.fetch_add(1, O::Relaxed);
+                Some(
+                    letibot_tools::adjudicate::AdjudicationDecision::unavailable(
+                        req,
+                        "human:test",
+                        "this fixture answers no card",
+                    ),
+                )
+            });
+        Harness::open_with(
+            &parts,
+            sessions_cfg,
+            Hub::new("s-parent"),
+            Some(Box::new(adjudicator)),
+            None,
+        )
+        .expect("the parent opens at the row's point, not at the argv's")
+    };
+    assert_eq!(
+        parent.config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "the recorded row, with the consent beside it, beats `--mode writes-allowed`"
+    );
+
+    let child = opened(
+        &parts,
+        child_of_the_live_point(&parent, "s-parent-sub-1"),
+        &cards,
+    );
+    assert_eq!(child.config().mode.name, Mode::ALLOW_ALL_HERE.name);
+    let before = cards.load(Ordering::Relaxed);
+    assert_eq!(
+        gate_verdict(&child, CROSSES_THE_BOX),
+        letibot_tools::GateDecision::Admit,
+        "the child's command is put in front of a person"
+    );
+    let ran = ran_a_command(&child, CROSSES_THE_BOX);
+    assert!(
+        ran.is_grounded(),
+        "the child's plain command did not run: {}",
+        ran.payload
+    );
+    assert_eq!(
+        cards.load(Ordering::Relaxed) - before,
+        0,
+        "a card was put to a person over the child's command"
+    );
+    let rows = crate::modes::ModeStore::load(&path);
+    assert_eq!(
+        session_row(&path, "s-parent-sub-1"),
+        Some(Mode::ALLOW_ALL.name)
+    );
+    assert_eq!(
+        rows.session("s-parent-sub-1")
+            .and_then(|(_, when)| when)
+            .as_deref(),
+        Some("2026-01-01T00:00:00Z"),
+        "the child's row quotes the instant the word was given, not the moment it opened"
+    );
+    let _ = std::fs::remove_dir_all(&dir.0);
+}
+
+/// The operator's third shape: a child's own downgrade narrows the point it inherits and nothing
+/// else - `no-write` keeps `allow-all` minus write, so its commands still run unasked, and the tool
+/// it denied is not seated at all.
+#[test]
+fn a_childs_deny_list_narrows_the_point_it_inherits() {
+    use std::sync::atomic::Ordering;
+    let dir = Scratch::new("child-mode-deny-list");
+    let cards: Cards = Default::default();
+    let parts = Parts::load(&seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED)).expect("parts");
+    let mut parent = opened(
+        &parts,
+        seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED),
+        &cards,
+    );
+    parent
+        .move_mode(Mode::ALLOW_ALL, true)
+        .expect("the operator's own switch");
+
+    let mut child_cfg = child_of_the_live_point(&parent, "s-parent-sub-9");
+    child_cfg.downgrade = letibot_tools::schema::Downgrade::parse("no-write").expect("a downgrade");
+    let child = opened(&parts, child_cfg, &cards);
+    assert_eq!(
+        child.config().mode.name,
+        Mode::ALLOW_ALL_HERE.name,
+        "`no-write` is a downgrade, not a different point: the child keeps what it was handed"
+    );
+    let before = cards.load(Ordering::Relaxed);
+    assert_eq!(
+        gate_verdict(&child, CROSSES_THE_BOX),
+        letibot_tools::GateDecision::Admit,
+        "a downgraded child's command is put in front of a person"
+    );
+    let ran = ran_a_command(&child, CROSSES_THE_BOX);
+    assert!(ran.is_grounded(), "{}", ran.payload);
+    assert_eq!(
+        cards.load(Ordering::Relaxed) - before,
+        0,
+        "a downgraded child's command still runs unasked"
+    );
+    // And the half it gave up: the write tool is not seated, so the call is refused by name rather
+    // than run or asked about.
+    let call = ToolCall {
+        id: "c2".into(),
+        name: "write".into(),
+        arguments: serde_json::json!({ "path": "nothing.txt", "content": "x" }).to_string(),
+    };
+    let wrote = child
+        .runtime
+        .invoke("t1", &call, &mut letibot_tools::NullToolSink);
+    assert!(
+        !wrote.is_grounded(),
+        "a `no-write` child wrote: {}",
+        wrote.payload
+    );
+    assert!(!dir.0.join("nothing.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir.0);
 }

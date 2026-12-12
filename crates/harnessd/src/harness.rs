@@ -936,8 +936,17 @@ impl Harness {
         let mut mode = mode;
         let mut vouched = false;
         if let Some((have, seats)) = &self.supplies {
-            let unconfined = !have.contains(&letibot_tools::mode::Prereq::Confinement);
-            if consented && mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name && unconfined {
+            // A `consented` `allow-all` IS `ALLOW_ALL_HERE` - the point whose boundary is the
+            // operator's word - on every box that is not a guest. The test is `on_this_box` and not
+            // `have`'s `Confinement`: with `Confinement` as the test, a box that can build a sandbox
+            // (this Mac's Seatbelt seat, bubblewrap on Linux) kept the bare VM point in the live
+            // session while its ROW said `allow-all` with the operator's instant beside it, so a
+            // restart spelled it one way and the running session another, and every child that
+            // session spawned was clamped out of the point (MEASURED 2026-12-12, planner-loop).
+            if consented
+                && mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
+                && self.on_this_box()
+            {
                 mode = letibot_tools::mode::Mode::ALLOW_ALL_HERE;
                 vouched = true;
             }
@@ -1175,17 +1184,29 @@ impl Harness {
         mode: letibot_tools::mode::Mode,
         consented: bool,
     ) -> Result<(), String> {
-        let unconfined = self
-            .supplies
-            .as_ref()
-            .is_some_and(|(have, _)| !have.contains(&letibot_tools::mode::Prereq::Confinement));
-        let effective =
-            if consented && unconfined && mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name {
-                letibot_tools::mode::Mode::ALLOW_ALL_HERE
-            } else {
-                mode
-            };
+        let effective = if consented
+            && self.on_this_box()
+            && mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
+        {
+            letibot_tools::mode::Mode::ALLOW_ALL_HERE
+        } else {
+            mode
+        };
         self.within_parent(effective)
+    }
+
+    /// Whether this session's tools run on the operator's own machine rather than inside a guest.
+    ///
+    /// It is ONE fact on purpose: four doors ask it - the `--mode allow-all` substitution at open,
+    /// `/mode`'s own (`move_point`), whether an `allow-all` needs a person (`mode_needs_consent`),
+    /// and the refusal a child's wider point gets (`mode_past_parent`) - and when the test was
+    /// `supplies`' `Confinement` instead, a box that CAN build a sandbox spelled a consented
+    /// `allow-all` as the VM's point. The session kept the operator's word on its row and lost it in
+    /// its live point, so no child it spawned could carry it: every one was clamped down to
+    /// `writes allowed`, whose `exec` is *ask* (MEASURED 2026-12-12, planner-loop: an `ssh` list and
+    /// `letibot --help` raised cards for a night's children of an `allow-all` parent).
+    fn on_this_box(&self) -> bool {
+        !self.cfg.in_a_guest()
     }
 
     /// Hold this child under its parent's live point from now on, and narrow it at once if the
@@ -1242,11 +1263,12 @@ impl Harness {
     }
 
     /// The UP half of [`Harness::follow_its_parent`]: the point a child never chose moves with its
-    /// parent's. Nothing is recorded on the child's row - a point it did not choose is not its own
-    /// record, and the parent's row is where the choice lives, so a restart brings the tree back
-    /// through the ceiling (`stored_point` walks the whole chain). Consent is not asked again: a
-    /// parent already at `ALLOW_ALL_HERE` has a person's answer behind it, and the child carries
-    /// that answer the way it did when the spawn handed it down (`Mode::inherited_by`).
+    /// parent's. This move writes no row - the row the OPEN wrote (with `point_from` saying the point
+    /// was handed down) is the record of what the child was given, and the parent's row is where the
+    /// choice lives, so a restart brings the tree back through the ceiling (`stored_point` walks the
+    /// whole chain). Consent is not asked again: a parent already at `ALLOW_ALL_HERE` has a person's
+    /// answer behind it, and the child carries that answer the way it did when the spawn handed it
+    /// down (`Mode::inherited_by`).
     fn widen_to_parent(&mut self, parent: letibot_tools::mode::Mode) {
         if self.point_is_own || self.cfg.mode.name == parent.name {
             return;
@@ -1319,10 +1341,10 @@ impl Harness {
         if mode.name != letibot_tools::mode::Mode::ALLOW_ALL.name {
             return false;
         }
-        match &self.supplies {
-            Some((have, _)) => !have.contains(&letibot_tools::mode::Prereq::Confinement),
-            None => true,
-        }
+        // The point a person's yes selects IS `ALLOW_ALL_HERE`, on every box that is not a guest,
+        // so the yes is owed on every one of them - including a box that builds a sandbox, where
+        // this used to answer *nobody is asked* and applied the VM's own spelling of the point.
+        self.on_this_box()
     }
 
     /// The instant the operator confirmed `allow-all` on THIS session, when `from_seat` is the seat

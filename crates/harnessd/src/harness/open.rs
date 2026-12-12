@@ -777,6 +777,16 @@ impl Harness {
                         _ => Some((m, when)),
                     }
                 }
+                // A CHILD's row that says `inherited` is the record of the point its parent handed
+                // it, not a choice: read as nothing here, so a reopen recomputes it from the
+                // ceiling rather than turning a seat's clamp into the child's own word.
+                Some(_)
+                    if store
+                        .point_from(&cfg.session_id)
+                        .is_some_and(|w| crate::modes::was_inherited(&w)) =>
+                {
+                    None
+                }
                 Some((m, when, _)) => Some((m, when)),
                 None => None,
             };
@@ -3460,23 +3470,39 @@ impl Harness {
                 exec: has_exec_tools,
                 network: has_network_tools,
             };
-            // `--mode allow-all` on a box with no confinement to build is the same act as
-            // `/mode allow-all` answered yes: `ALLOW_ALL_HERE` is that point with the operator's word
-            // where the `Confinement` prerequisite was, since 6c4713c23 there is nothing else to
-            // require. Only the flag takes this door - a stored row has its own consent record.
+            // `--mode allow-all` is the same act as `/mode allow-all` answered yes, and what that
+            // act SELECTS is `ALLOW_ALL_HERE` - the point whose boundary is the operator's word.
+            // The flag's test is `in_a_guest`, not whether this box happened to build a sandbox:
+            // with `Confinement` as the test, a box that CAN confine (this Mac's Seatbelt seat, a
+            // Linux box with bubblewrap) left a consented `allow-all` spelled as the VM's point,
+            // which its children could not carry and were clamped out of (MEASURED 2026-12-12).
+            // Only the flag takes this door - a stored row has its own consent record.
             if cfg.parent_session_id.is_none()
                 && mode_source == FLAG_SOURCE
                 && cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
-                && !have.contains(&Prereq::Confinement)
+                && !cfg.in_a_guest()
             {
                 cfg.mode = letibot_tools::mode::Mode::ALLOW_ALL_HERE;
-                mode_source = format!("{FLAG_SOURCE}, on this box with nothing confining it");
-                notes.push(
-                    "`allow-all` from the command line — on this box, with nothing confining it: \
-                     no bubblewrap and no fence on the file tools, your own home and network \
-                     exactly as your own shell. `/mode <other>` takes it back."
-                        .to_string(),
-                );
+                if have.contains(&Prereq::Confinement) {
+                    // A boundary this box CAN build is still there, so the disclosure says what
+                    // stands rather than claiming there is nothing.
+                    mode_source = format!("{FLAG_SOURCE}, on this box at your word");
+                    notes.push(
+                        "`allow-all` from the command line, on this box, at your word: nothing \
+                         is asked, the always-ask list included. The boundary this box builds for a \
+                         session's commands still stands, because a point moves what is ASKED and \
+                         not the substrate. `/mode <other>` takes it back."
+                            .to_string(),
+                    );
+                } else {
+                    mode_source = format!("{FLAG_SOURCE}, on this box with nothing confining it");
+                    notes.push(
+                        "`allow-all` from the command line — on this box, with nothing confining it: \
+                         no bubblewrap and no fence on the file tools, your own home and network \
+                         exactly as your own shell. `/mode <other>` takes it back."
+                            .to_string(),
+                    );
+                }
             }
             // A child's point is its parent's, clamped by this seat: `seats` and `have` do not
             // exist any earlier, which is why the clamp is not beside the mode-store lookup. It is
@@ -3556,6 +3582,54 @@ impl Harness {
         // the seat's clamp are the last two things that move it, and a child clamps what it is
         // handed. Filled with the ASKED point, the cell narrowed every `--mode allow-all` child.
         *point_cell.lock().unwrap_or_else(|e| e.into_inner()) = cfg.mode;
+
+        // And a CHILD's opening point is written on its own row, with whose it is. The operator's
+        // rule: a child's mode is its parent's live mode at spawn, consent included - and a store
+        // that cannot say what a child ran at cannot answer for it afterwards (MEASURED 2026-12-12:
+        // a night's children had no row at all). It is a RECORD, not a choice, so a later open reads
+        // it as a copy of the ceiling and a parent that narrows still narrows the child.
+        if cfg.parent_session_id.is_some() {
+            let from = match (parent_point, point_is_own) {
+                // Its own row, narrower than the ceiling: the child's own word.
+                (Some(_), true) => crate::modes::POINT_OWN,
+                // Neither its own nor the ceiling's own point: the seat could not carry it.
+                (Some(ceiling), false) if cfg.mode.name != ceiling.name => {
+                    crate::modes::POINT_INHERITED_CLAMPED
+                }
+                _ => crate::modes::POINT_INHERITED,
+            };
+            // The consent's own instant, passed down rather than stamped now: a row dated to this
+            // open would quote a moment nobody answered at. A parent whose point came from a flag
+            // has no row to quote, and `stored_row` dates it to this record.
+            let when = if cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name {
+                cfg.point_of
+                    .clone()
+                    .or_else(|| cfg.parent_session_id.clone())
+                    .and_then(|whose| {
+                        parts
+                            .mode_store
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .session(&whose)
+                            .and_then(|(_, when)| when)
+                    })
+            } else {
+                None
+            };
+            if let Err(e) = parts
+                .mode_store
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .record_inherited(&cfg.session_id, cfg.mode, when.as_deref(), from)
+            {
+                // Not fatal: the session runs, and the record is what a restart reads.
+                notes.push(format!(
+                    "this session's point could not be recorded (`{}`, {from}), so a restart will \
+                     recompute it rather than read it: {e}",
+                    cfg.mode.name
+                ));
+            }
+        }
 
         let trail = Arc::new(TrailMirror::default());
         // What this session will hold, and the ceiling it states for itself - see
