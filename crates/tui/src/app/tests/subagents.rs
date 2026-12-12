@@ -2909,3 +2909,73 @@ fn a_running_row_whose_store_ends_in_an_answer_is_done() {
         "a child that answered is counted as running"
     );
 }
+
+/// A child WOKEN for a later turn is running with the PREVIOUS turn's answer still on its row.
+/// `status.running` is round-level - false for the whole of a round's tool calls - so the triple
+/// (*the row says running*, *it carries an answer*, *no round is generating*) is a finished child
+/// only while the store's last row is not a turn in flight. This is the operator's row: a woken
+/// child writing its spill directory, drawn as finished and missing from the count above the
+/// composer.
+#[test]
+fn a_running_row_with_an_answer_and_a_turn_in_flight_is_not_retired() {
+    use letibot_sessionlog::StoredEnd;
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", false)],
+        Hub::new("s").snapshot(),
+    ));
+    // The first turn: an answer, which stays on the row.
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "done".into(),
+            prompt: "the first answer".into(),
+            role: "coder".into(),
+            task: "load10".into(),
+            model: String::new(),
+            answer: Some("the first answer".into()),
+            slug: String::new(),
+        },
+    )));
+    // And the later turn, announced the way the daemon announces it: the state moves, nothing else.
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "running".into(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    // The list, cut while the child was in a tool call: no round generating, and its last row a
+    // tool call rather than an answer.
+    let mut family = a_family();
+    family[1].status.running = false;
+    family[1].stored_end = Some(StoredEnd::MidTurn);
+    a.apply(hello("s", family, Hub::new("s").snapshot()));
+    let row = a
+        .subagents
+        .iter()
+        .find(|s| s.session_id == "s-sub-1")
+        .expect("the child's row");
+    assert_eq!(
+        row.state, "running",
+        "a child with a turn in flight was retired as finished"
+    );
+    assert_eq!(
+        row.answer.as_deref(),
+        Some("the first answer"),
+        "and the answer it did give is still its subtitle"
+    );
+    assert!(
+        a.box_top(100).0.contains("1 subagent running"),
+        "a working child is counted above the composer: {}",
+        a.box_top(100).0
+    );
+}

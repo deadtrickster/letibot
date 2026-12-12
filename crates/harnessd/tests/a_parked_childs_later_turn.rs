@@ -445,6 +445,25 @@ fn a_parked_childs_later_turn_reaches_its_parent() {
         "the child ran no second turn"
     );
 
+    // And the turn said itself on the parent's hub, in the order a head's count reads it: a parked
+    // child has no thread, so the daemon's worker is the door that ran this turn, and the row it
+    // left behind used to be the ending of the turn BEFORE it. Both ends are said once.
+    let states: Vec<String> = parent_hub
+        .retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::Subagent {
+                subagent_id, state, ..
+            } if *subagent_id == child => Some(state.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        states,
+        ["opening", "running", "done", "running", "done"],
+        "one `running` for the woken turn and one ending for it: {states:?}"
+    );
+
     // And the parent was rung for it. A settlement the worker queued on the parent is a wake
     // on the parent; nothing else here rings the parent's bell.
     let mut rung = false;

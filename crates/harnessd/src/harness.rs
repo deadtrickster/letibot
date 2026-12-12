@@ -2596,8 +2596,8 @@ pub use children::{
     waiting_where,
 };
 pub(crate) use children::{
-    HarnessTaskRunner, TaskSlots, a_child_turn_ended, child_mode_source, git_in,
-    steer_for_turn_over, stop_children_first, visible_text,
+    HarnessTaskRunner, TaskSlots, a_child_turn_ended, a_later_turn_runs, child_mode_source, git_in,
+    say_a_childs_turn, steer_for_turn_over, stop_children_first, visible_text,
 };
 pub(crate) use deliveries::{
     Deliveries, HeldNow, OPERATOR_RETIRE, Said, graced_endings, human_secs, monitor_entries_of,

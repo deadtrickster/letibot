@@ -512,6 +512,33 @@ fn a_child_running_when_the_daemon_stopped_resumes_and_its_answer_reaches_the_pa
         hub.unwrap()
     };
     // Same session, same worktree, and the restart notice in its own transcript.
+    //
+    // And the row a head COUNTS by, from the door that already said it: a resumed child comes back
+    // through the spawn (`HarnessTaskRunner::resume_run` -> `run_to_completion`), which publishes
+    // `opening` and then `running` on the parent's hub, so the pane counts a restored child that is
+    // working without being told anything else. This is the pin the later-turn doors were missing.
+    let child_rows = |d: &Daemon| -> Vec<String> {
+        d.hub()
+            .retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                letibot_sessionlog::SessionEvent::Subagent {
+                    subagent_id, state, ..
+                } if *subagent_id == handle => Some(state.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut resumed_rows = Vec::new();
+    wait_until("the resumed child to say it is running", || {
+        resumed_rows = child_rows(&two);
+        resumed_rows.iter().any(|s| s == "running")
+    });
+    assert!(
+        resumed_rows.iter().any(|s| s == "running"),
+        "a resumed child is `running` on its parent's hub, or a head counts it as finished: \
+         {resumed_rows:?}"
+    );
     assert_eq!(
         store
             .session(&handle)

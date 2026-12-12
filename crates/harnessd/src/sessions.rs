@@ -2858,14 +2858,17 @@ impl<'a> Sessions<'a> {
         // The parent's slot, settled from here: this turn is not on the child's thread, so the two acts it makes (`harness::later_turn`) are made from the parent's side.
         // Whether a later turn is news is read before the turn, since a turn of the hold is part of the answer, not news - and a child WAITING on a job it started has an answer still owed, so its slot counts (`news_is_a_later_turn`).
         let parent = h.config().parent_session_id.clone();
-        let a_child_turn = parent.as_ref().map(|parent| {
-            let settled_before = self
-                .parts
-                .trees
-                .of(parent)
-                .and_then(|tree| tree.slot(session_id))
+        // The parent's slot for this child, read once: it is what decides whether this turn is a
+        // later turn at all, and the door that says its ending reads the same slot.
+        let child_slot = parent
+            .as_ref()
+            .and_then(|parent| self.parts.trees.of(parent))
+            .and_then(|tree| tree.slot(session_id));
+        let a_child_turn = parent.clone().map(|parent| {
+            let settled_before = child_slot
+                .as_ref()
                 .is_some_and(|slot| slot.news_is_a_later_turn());
-            (parent.clone(), settled_before)
+            (parent, settled_before)
         });
         let somebody_spoke = matches!(
             door,
@@ -2873,6 +2876,24 @@ impl<'a> Sessions<'a> {
                 | crate::turn_tail::Door::Message
                 | crate::turn_tail::Door::Wake
         );
+        // A child woken for a later turn says it is running, on its parent's hub: a parked child
+        // has no thread, so the door that runs its turn is this one, and the row a head counts by
+        // would otherwise go on reading the ending of the turn before it. The child's own thread
+        // says the same thing from `harness::later_turn`, and neither is reached for the other's
+        // turns.
+        if crate::harness::a_later_turn_runs(&door)
+            && child_slot.is_some()
+            && let Some(parent) = parent.as_deref()
+        {
+            crate::harness::say_a_childs_turn(
+                &self.registry,
+                parent,
+                session_id,
+                "running",
+                "",
+                None,
+            );
+        }
         let out = run_turn(
             h,
             &mut DaemonTurn {
@@ -2897,6 +2918,7 @@ impl<'a> Sessions<'a> {
             // finished or is waiting on a job it started.
             let open = h.open_processes();
             crate::harness::a_child_turn_ended(
+                &self.registry,
                 &self.parts.trees,
                 parent,
                 session_id,

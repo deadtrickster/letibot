@@ -49,9 +49,15 @@ impl App {
                         // A positive measurement of life, and the one direction the list may move a row: a turn is
                         // generating in this child now, so it is working, and this overrides a `done` on the row.
                         "running".into()
-                    } else if k.state == "running" && k.answer.is_some() {
+                    } else if k.state == "running"
+                        && k.answer.is_some()
+                        && !matches!(b.stored_end, Some(StoredEnd::MidTurn))
+                    {
                         // `false` may retire a row that has already completed: the finish this row is still running on
-                        // happened before the list was cut, and the child holds the answer the daemon published.
+                        // happened before the list was cut, and the child holds the answer the daemon published. NOT
+                        // while the store's last row is a turn in flight: a child woken for a later turn is running
+                        // with the PREVIOUS turn's answer still on its row, and `running` is round-level - false for
+                        // the whole of a round's tool calls - so that pair is a working child, not a finished one.
                         String::new()
                     } else if k.state == "running"
                         && let Some(StoredEnd::Answered { first_line }) = &b.stored_end

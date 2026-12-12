@@ -2092,6 +2092,81 @@ pub(crate) fn words_of(out: &Option<Result<Reply, HarnessError>>) -> Option<Stri
     }
 }
 
+/// The later turns that CERTAINLY run one: a prompt and a parent's message. A wake, a plan check
+/// and a limit park may find nothing to say (`run_turn` answers `None` and no turn ran), so a
+/// `running` row for one of those would be a row nothing takes back.
+pub(crate) fn a_later_turn_runs(door: &crate::turn_tail::Door) -> bool {
+    use crate::turn_tail::Door;
+    matches!(door, Door::Prompt | Door::Message)
+}
+
+/// A turn of a child, said on its PARENT's hub: `running` while it is in flight, and the word it
+/// ended with when it is over. The state word is what a head's count reads
+/// (`SubagentState::is_finished`), so a child that is working has to say so or it is drawn as the
+/// ending of the turn before it - which is what a woken child was.
+///
+/// The spawn says the first one (`run_to_completion`); every later turn comes through here, from
+/// the door that runs it: the child's own thread ([`later_turn`]) or the daemon's worker, which is
+/// where a PARKED child's message lands (`Sessions::turn_held`). Every field but the state is left
+/// empty - a field an event does not carry is NOT SAID (`publish_stopping`'s own rule) - so a row
+/// that already exists keeps the task, role, model and title the spawn gave it, and the name comes
+/// from the registry rather than from a second derivation.
+pub(crate) fn say_a_childs_turn(
+    registry: &letibot_sessionlog::registry::Registry,
+    parent: &str,
+    child: &str,
+    state: &str,
+    said: &str,
+    answer: Option<String>,
+) {
+    let Some(hub) = registry.get(parent) else {
+        return;
+    };
+    hub.publish(SessionEvent::Subagent {
+        subagent_id: child.to_string(),
+        state: state.to_string(),
+        prompt: said.to_string(),
+        role: String::new(),
+        task: String::new(),
+        model: String::new(),
+        answer,
+        slug: registry.slug(child).unwrap_or_default(),
+    });
+}
+
+/// What a later turn of a child ended with, off the three facts that decide it - what the turn
+/// returned, what the child still holds, and whether a stop reached it. `None` is a door that ran
+/// no turn, which has no ending either. `held` is the word the spawn's own path uses for a child
+/// that has not answered because work it started is still running; `failed` is the turn's own
+/// refusal, and what a stopped turn is (a stop is not an answer, whatever text the interrupt
+/// handed back); and `done` is a turn that spoke, with its words kept beside the row's state.
+pub(crate) fn a_later_turns_ending(
+    out: &Option<Result<Reply, HarnessError>>,
+    open: &[String],
+    killed: bool,
+) -> Option<(&'static str, String, Option<String>)> {
+    if killed {
+        return out
+            .is_some()
+            .then(|| ("failed", STOPPED_NOT_AN_ANSWER.to_string(), None));
+    }
+    match out {
+        None => None,
+        Some(Err(e)) => Some(("failed", said_failure(e), None)),
+        Some(Ok(_)) if !open.is_empty() => Some(("held", waiting_where(open), None)),
+        Some(Ok(reply)) => match reply.text.trim() {
+            // A turn that only called tools says nothing about the words on the row, and its
+            // ending is still said: the row may not stay `running`.
+            "" => Some(("done", String::new(), None)),
+            text => Some((
+                "done",
+                crate::jobwatch::first_line(text),
+                Some(text.to_string()),
+            )),
+        },
+    }
+}
+
 /// A turn of a child after its first: `run_turn`, with the child's record moved to `running` for its
 /// length and put back when it ends, or left running when it ended because the daemon is stopping.
 /// Its answer settles the parent's slot again too - see [`ChildTurns::slot`].
@@ -2104,6 +2179,23 @@ fn later_turn(
     let record = turns.record.clone();
     let prior = record.as_ref().and_then(|r| r.later_turn_began());
     let somebody_spoke = somebody_spoke(&door);
+    // The row this turn is owed, and the half a head counts by: `running` from before the turn to
+    // after it, whatever the ending is. The spawn published the first one; from the second turn on,
+    // nothing did, so a woken child was drawn as the ending of the turn before it.
+    let parent = sub.config().parent_session_id.clone();
+    // Whether this turn says itself on the parent's hub at all: read before the door is moved into
+    // `run_turn`, and used at both ends.
+    let announces = a_later_turn_runs(&door);
+    if announces && let Some(parent) = parent.as_deref() {
+        say_a_childs_turn(
+            &sub.session_registry,
+            parent,
+            &turns.id,
+            "running",
+            "",
+            None,
+        );
+    }
     // Whether the parent is owed this turn's word. A turn before the slot settled is part of the
     // answer the slot is waiting for, not news of its own - but a WAITING child's slot is *running*
     // and its answer is still owed, so the turn a job's ending wakes is news (see `turn_end_news`).
@@ -2123,6 +2215,27 @@ fn later_turn(
     }
     // Read AFTER the turn: what it still holds is what decides whether it has finished.
     let open = sub.open_processes();
+    let killed = turns.slot.as_ref().is_some_and(|s| s.was_killed());
+    if announces
+        && let Some(parent) = parent.as_deref()
+        && let Some((state, said, answer)) = a_later_turns_ending(&out, &open, killed)
+    {
+        // A terminal word answers a `stopping` row this child's `job_kill` left open, or the
+        // thread's exit would say a second ending for one child (`TaskSlot::ending_flags`).
+        if matches!(state, "done" | "failed")
+            && let Some(slot) = &turns.slot
+        {
+            slot.an_ending_has_been_said();
+        }
+        say_a_childs_turn(
+            &sub.session_registry,
+            parent,
+            &turns.id,
+            state,
+            &said,
+            answer,
+        );
+    }
     if let Some(slot) = &turns.slot
         && let Some(status) = turn_end_news(
             later_news(somebody_spoke, settled_before, &out),
@@ -2190,7 +2303,9 @@ fn later_turn(
 /// A later turn of a child the daemon's worker ran: a parked child has no thread, so the parent's side makes the two acts its thread would make in [`later_turn`].
 /// Without them `task_result` keeps answering the first answer. `settled_before` is read before the turn,
 /// and `open` is what the child holds, read after it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn a_child_turn_ended(
+    registry: &letibot_sessionlog::registry::Registry,
     trees: &super::trees::Trees,
     parent: &str,
     child: &str,
@@ -2205,6 +2320,19 @@ pub(crate) fn a_child_turn_ended(
     let Some(slot) = tree.slot(child) else {
         return;
     };
+    // The turn's own word: the row this turn announced going in comes back out of `running` here,
+    // and a stop is not an answer (`TaskSlot::was_killed`). Said only where the announce could be
+    // made - this turn is a child of a slot in the parent's tree - so a row is never left hanging.
+    let killed = slot.was_killed();
+    let ending = a_later_turns_ending(out, open, killed);
+    if let Some((state, said, answer)) = &ending {
+        say_a_childs_turn(registry, parent, child, state, said, answer.clone());
+        // A terminal word answers a `stopping` row this child's `job_kill` left open, or the
+        // thread's exit would say a second ending for one child (`TaskSlot::ending_flags`).
+        if matches!(state, &"done" | &"failed") {
+            slot.an_ending_has_been_said();
+        }
+    }
     // Read BEFORE the settlement and after the turn: `Some` is the fact that this turn's answer is
     // the child's FIRST, because the wait it was on was not an answer at all.
     let was_waiting = slot.waiting_on_a_job();

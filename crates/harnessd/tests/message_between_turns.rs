@@ -1586,3 +1586,154 @@ fn a_message_the_turn_never_read_is_a_row_anyway() {
         heard(&child, AND_THEN)
     );
 }
+
+// ---------------------------------------------------------------------------
+// The child is WORKING while it answers, and both halves say so
+// ---------------------------------------------------------------------------
+
+/// The state words the parent's hub holds for one child, oldest first.
+fn child_states(hub: &Hub, handle: &str) -> Vec<String> {
+    hub.retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::Subagent {
+                subagent_id, state, ..
+            } if subagent_id == handle => Some(state.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A child's row in the store, as the daemon wrote it: the fact a restart reads before it decides
+/// whether a child answered or is still working.
+fn child_run_state(path: &Path, handle: &str) -> String {
+    Store::open(path)
+        .expect("the store opens")
+        .subagent_run(handle)
+        .expect("the child's row reads")
+        .expect("the child is recorded")
+        .state
+}
+
+/// Wait until the parent's hub's LAST word about `handle` is `state` - the row this head's count
+/// reads, at the moment the daemon has said it.
+fn wait_for_the_state(hub: &Hub, handle: &str, state: &str) {
+    let began = Instant::now();
+    loop {
+        let rows = child_states(hub, handle);
+        if rows.last().map(String::as_str) == Some(state) {
+            return;
+        }
+        assert!(
+            began.elapsed() < PATIENCE,
+            "`{handle}` never said `{state}`: {rows:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A child woken by a message is WORKING, and the two halves of that fact agree: the parent's hub
+/// gets the `running` row a head's count reads (`SubagentState::is_finished`), and the store's
+/// `subagent_run` reads `running` for the length of the turn. Before this, only the first turn
+/// announced itself - the spawn said `opening` and `running` - so a child woken for a later turn
+/// was drawn as the ending of the turn before it, and its store row still said the same.
+///
+/// The model is HELD at the stub, which is what stands the test inside the turn: a row read after
+/// the turn says nothing about the moment that matters.
+#[test]
+fn a_child_woken_between_turns_says_it_is_running() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let dir = TempDir::new("harnessd-woken-child-runs");
+    let path = dir.path().join("sessions.db");
+    let parent_id = "s-parent-of-a-woken-child";
+
+    let parts = parts_for(&config(parent_id, Endpoint::new("127.0.0.1", 1), &path));
+    let first = a_plain_answer_turn(&parts.vocab, "planning", TO_THE_TASK, 30);
+    let second = a_plain_answer_turn(&parts.vocab, "hearing", TO_THE_PARENT, 30);
+    let again = a_plain_answer_turn(&parts.vocab, "hearing", TO_THE_PARENT, 30);
+    // Three turns and every one of them held: the test lets each answer land when it has read
+    // the row it came for.
+    let stub = Arc::new(Stub::held(vec![first, second, again], 3));
+
+    let cfg = config(parent_id, stub.endpoint.clone(), &path);
+    let parent = a_parent(parent_id, &parts, &cfg, stub.clone());
+    let handle = parent.spawn("do the task, then stop and wait");
+    let parent_hub = parent.registry.get(parent_id).expect("the parent's hub");
+    let child = parent.hub_of(&handle);
+    // The task's own turn, answered as only the test can answer it: the stub holds every turn.
+    stub.release(1);
+    parent.wait_until_parked(&handle);
+    wait_for_the_state(&parent_hub, &handle, "done");
+    assert_eq!(
+        child_states(&parent_hub, &handle),
+        ["opening", "running", "done"],
+        "the spawn's own three rows, which this change leaves as they were"
+    );
+    assert_eq!(child_run_state(&path, &handle), "done");
+
+    // --- the first waking ---
+    parent
+        .message(&handle, MESSAGE)
+        .expect("a message to a between-turns child is queued and a turn started for it");
+    assert!(
+        stub.wait_for_requests(2),
+        "the child's later turn never reached the model"
+    );
+    // INSIDE the turn: the hub says the child is running, and so does the store.
+    assert_eq!(
+        child_states(&parent_hub, &handle)
+            .last()
+            .map(String::as_str),
+        Some("running"),
+        "a child with a turn in flight is running on its parent's hub: {:?}",
+        child_states(&parent_hub, &handle)
+    );
+    assert_eq!(
+        child_run_state(&path, &handle),
+        "running",
+        "and its store row says the same, or a restart reads it as finished"
+    );
+    stub.release(2);
+    wait_for_the_state(&parent_hub, &handle, "done");
+    assert_eq!(
+        child_states(&parent_hub, &handle),
+        ["opening", "running", "done", "running", "done"],
+        "one `running` per wake and one ending per turn: {:?}",
+        child_states(&parent_hub, &handle)
+    );
+    assert_eq!(child_run_state(&path, &handle), "done");
+
+    // --- and a second waking is a second `running`, not a row left over from the first ---
+    parent
+        .message(&handle, AND_THEN)
+        .expect("a second message starts a second later turn");
+    assert!(
+        stub.wait_for_requests(3),
+        "the second later turn ran nothing"
+    );
+    assert_eq!(
+        child_states(&parent_hub, &handle)
+            .iter()
+            .filter(|s| *s == "running")
+            .count(),
+        3,
+        "the spawn's own, and one for each wake: {:?}",
+        child_states(&parent_hub, &handle)
+    );
+    stub.release(3);
+    wait_for_the_state(&parent_hub, &handle, "done");
+    assert_eq!(
+        child_states(&parent_hub, &handle),
+        [
+            "opening", "running", "done", "running", "done", "running", "done"
+        ],
+        "two wakes are two turns, each said once at each end: {:?}",
+        child_states(&parent_hub, &handle)
+    );
+    assert!(
+        answers(&child).iter().any(|a| a.contains(TO_THE_PARENT)),
+        "the child answered the message it was woken for"
+    );
+}
