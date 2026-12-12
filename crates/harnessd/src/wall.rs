@@ -42,8 +42,8 @@ pub enum Fold {
     /// quarter of the history by tokens instead of the last half, or a tail of half the
     /// budget.
     SmallerTail,
-    /// Both halves summarised, nothing verbatim - `plan_cut`, asked for by name rather
-    /// than reached by size.
+    /// Nothing verbatim: the whole history read in passes, oldest first - `plan_cut` and the
+    /// rolling fold, asked for by name rather than reached by size.
     Sliced,
 }
 

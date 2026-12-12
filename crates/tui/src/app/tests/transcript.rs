@@ -7610,7 +7610,7 @@ fn a_compaction_fork_leaves_the_carry_and_the_history_it_did_not_replace() {
     );
 }
 
-/// A SLICED fold carries nothing at all - `summarise_overrun` returns no tail, so the new transcript is the
+/// A SLICED fold carries nothing at all - `summarise_rolling` returns no tail, so the new transcript is the
 /// record and not one row of the conversation. Everything the operator was reading must stay, or the screen
 /// they get back is nearly empty.
 #[test]

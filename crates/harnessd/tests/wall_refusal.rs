@@ -343,9 +343,9 @@ fn a_stuck_session_is_released_by_a_measured_count_and_then_compacts_at_the_wall
     );
 
     // (3) It reached the overrun branch. The local `Cut` fold announces itself in its own words -
-    // two halves that overlap - and the ordinary fold never runs on a session at its wall, so the
-    // sentence is evidence of WHICH fold ran.
-    let cut = at(&warnings, "compacting", "two halves that overlap");
+    // over the whole history, in passes - and the ordinary fold never runs on a session at its
+    // wall, so the sentence is evidence of WHICH fold ran.
+    let cut = at(&warnings, "compacting", "over the whole history");
     assert!(
         duress < cut,
         "the forced door announces before the fold it chose: {duress} < {cut}"
@@ -512,7 +512,7 @@ fn a_refusal_on_a_stuck_session_still_folds() {
     let refused = at(&warnings, "context_wall", "the PROVIDER refused the prompt");
     let duress = at(&warnings, "compacting", "under duress");
     let sliced = at(&warnings, "compacting", "this one is the sliced fold");
-    let cut = at(&warnings, "compacting", "two halves that overlap");
+    let cut = at(&warnings, "compacting", "over the whole history");
     assert!(
         refused < duress && duress <= sliced && sliced < cut,
         "refused, then folded under duress with the hardest press: {warnings:#?}"
@@ -608,7 +608,7 @@ fn a_refused_prompt_through_a_childs_seam_compacts_and_finishes() {
     // Under duress, onto the two-half fold, forked, finished - the same chain
     // the other seam.
     let duress = at(&warnings, "compacting", "under duress");
-    let cut = at(&warnings, "compacting", "two halves that overlap");
+    let cut = at(&warnings, "compacting", "over the whole history");
     let compacted = at(&warnings, "compacted", "tokens");
     assert!(refused < duress && duress < cut && cut < compacted);
     assert_eq!(

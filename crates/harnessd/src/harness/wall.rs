@@ -2490,7 +2490,7 @@ impl Harness {
                  has one, a shorter --system, or fewer seated tools. Nothing was compacted."
             ))),
 
-            plan @ OverrunPlan::Cut { .. } => {
+            OverrunPlan::Cut { .. } => {
                 let items: Vec<TranscriptItem> = self.session.items.clone();
                 let prefix = self.prefix.clone();
                 let scratch = format!("{}#overrun", self.transcript_id);
@@ -2526,17 +2526,18 @@ impl Harness {
                             );
                             self.compact_by_folding(&items, split, &mut sink)?
                         }
-                        // No workable fold: fall through to the two-half plan,
-                        // which asks less of the split.
+                        // No workable fold from the two-half plan: the history is longer than the
+                        // two windows that plan can read, so it is rolled instead.
                         None => {
                             let answerer = Self::answerer(&self.provider, &self.prefix);
                             let runtime = self.runtime.clone();
-                            let h = summarise_overrun(
+                            let rolling = rolling_plan(&per_item, prefix_tokens, window)?;
+                            let h = summarise_rolling(
                                 &mut self.engine,
                                 &prefix,
                                 &scratch,
                                 &items,
-                                &plan,
+                                &rolling,
                                 &rows,
                                 &Spilled(&*runtime.spiller.store),
                                 &mut sink,
@@ -2551,30 +2552,29 @@ impl Harness {
                         }
                     }
                 } else {
-                    let (cut, tail_from) = match plan {
-                        OverrunPlan::Cut { cut, tail_from, .. } => (cut, tail_from),
-                        _ => (0, 0),
-                    };
+                    // The rolling plan, asked for before the sentence that names it: the count on the
+                    // progress line and the count in the announcement are this one number.
+                    let rolling = rolling_plan(&per_item, prefix_tokens, window)?;
                     self.hub.warn(
                         "compacting",
                         format!(
                             "over budget with no room for a summary in place: summarising \
-                             off to one side, in two halves that overlap. First the recent \
-                             {} item(s), which the server has not seen and must read cold; \
-                             then the older {cut} item(s), whose prompt the server already \
-                             holds. This takes minutes and the context count above does not \
-                             move until it lands.",
-                            items.len() - tail_from
+                             off to one side, over the whole history, in {} pass(es). Each pass \
+                             is sent the record so far in front of the next slice, so the \
+                             conversation between the oldest exchange and the newest is read \
+                             rather than skipped. This takes minutes and the context count \
+                             above does not move until it lands.",
+                            rolling.n()
                         ),
                     );
                     let answerer = Self::answerer(&self.provider, &self.prefix);
                     let runtime = self.runtime.clone();
-                    let h = summarise_overrun(
+                    let h = summarise_rolling(
                         &mut self.engine,
                         &prefix,
                         &scratch,
                         &items,
-                        &plan,
+                        &rolling,
                         &rows,
                         &Spilled(&*runtime.spiller.store),
                         &mut sink,
@@ -3313,6 +3313,24 @@ pub(crate) fn counted(vocab: &letibot_tokencore::Vocab, text: &str) -> u64 {
         Ok(ids) => ids.len() as u64,
         Err(_) => (text.chars().count() as u64).div_ceil(letibot_turn::CHARS_PER_TOKEN),
     }
+}
+
+/// The passes a fold of this history runs, from the window and the items and nothing else.
+/// `None` is a prompt that leaves no room for a slice at all, which no plan can mend: the words are
+/// the same ones the `Hopeless` arm gives, because the reader's next move is the same.
+fn rolling_plan(
+    per_item: &[u64],
+    prefix_tokens: u64,
+    window: u64,
+) -> Result<letibot_turn::RollingPlan, HarnessError> {
+    letibot_turn::plan_rolling(per_item, prefix_tokens, window).ok_or_else(|| {
+        HarnessError::Setup(format!(
+            "this session's PROMPT is {prefix_tokens} token(s) of a {window} token window, and \
+             what is left of it cannot hold a record and the slice a fold would read. Nothing was \
+             compacted. What helps is a larger --context-window if the server has one, a shorter \
+             --system, or fewer seated tools."
+        ))
+    })
 }
 
 /// What the map under a record costs, in the ledger's count: one line per unit whose body the base

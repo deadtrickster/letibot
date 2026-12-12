@@ -48,7 +48,7 @@ use letibot_turn::{
     CompactionOutcome, Endpoint, EventSink, Harvest, OverrunPlan, PrefixWitness, Session,
     SteeringMessage, SteeringSource, TailPlan, TailSplit, TurnEngine, TurnEvent, TurnFailure,
     TurnMetrics, TurnOk, local_no_tail_because, plan_cut, plan_fold, plan_tail,
-    summarise_first_half, summarise_overrun, tail_because, tail_budget, tail_split_of,
+    summarise_first_half, summarise_rolling, tail_because, tail_budget, tail_split_of,
 };
 use sha2::{Digest, Sha256};
 

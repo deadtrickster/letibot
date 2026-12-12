@@ -40,7 +40,7 @@ is the moment the history is replaced. **The reduction is what costs, and it cos
 The tree branches on the backend for that reason, and the currency differs: a local llama.cpp miss costs
 time (200-375 tok/s), a cloud miss costs money, and a cloud provider takes messages rather than tokens so
 no prefix machinery applies to it at all. A local server keeps the expensive half a true prefix of what
-it holds (`summarise_overrun`); a cloud provider folds and continues with no overlap (`plan_fold`).
+it holds (`summarise_rolling`); a cloud provider folds and continues with no overlap (`plan_fold`).
 `plan_overrun` chooses, `Harness::compact_inner` carries it out.
 
 ## 3. The conflation at the heart of it
@@ -262,7 +262,7 @@ and anything a plan row names stay.
    more than it can: the spill store defaults to **memory**, which dies with the daemon and makes
    `read_spill` fail after a restart unless `--spill-dir` is given.
 3. **Opt-in, and where it is worth most.** Off by default. Its strongest case is the one the overrun
-   path spends two summary turns on: **a session whose prompt fills the window has no room to write a
+   path spends a summary turn per pass on: **a session whose prompt fills the window has no room to write a
    summary, and pruning needs no room to write.**
 
 `/prune` is its own verb (`Harness::prune`, `crates/harnessd/src/harness/prune.rs`), runs with no
@@ -278,8 +278,8 @@ Landed (`crates/turn/src/evict.rs` for the units, `crates/tools/src/recall.rs` f
 - **Covered before this:** the record is sized by the room the window has and gated on what it kept
   (§6); the verbatim tail keeps the old exchanges most relevant to the plan by embedding score
   (`compaction_relevance`). Neither evicts anything: both decide what the summary is, not what it is shown.
-- **Eviction before summary.** Every summary turn (`summarise_first_half`, both halves of
-  `summarise_overrun`) is handed `evict::reduce(slice, plan_rows, store)`, not the raw span. A body goes
+- **Eviction before summary.** Every summary turn (`summarise_first_half`, every pass of
+  `summarise_rolling`) is handed `evict::reduce(slice, plan_rows, store)`, not the raw span. A body goes
   as a stub in three classes, in this order: a read or command run again later in the span
   (superseded), a `task_result` whose subagent has answered (the stub names the child's session),
   and any other finished call's output over `BODY_FLOOR`. The call, its arguments and its outcome stay.
