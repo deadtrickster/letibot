@@ -410,7 +410,8 @@ fn a_folder_of_leftovers_is_not_called_a_folder_of_sub_sessions() {
     let (code, _, stderr) = latest_any_origin(&path);
     assert_eq!(code, 1, "a one-shot's row is not a conversation to reopen");
     assert!(
-        stderr.contains("hold no conversation to reopen") && stderr.contains("0 of them are"),
+        stderr.contains("hold no conversation to reopen")
+            && stderr.contains("0 sub-session(s) and 1 other row(s)"),
         "the sentence counts them for what they are: {stderr}"
     );
 }

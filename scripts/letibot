@@ -2218,8 +2218,10 @@ EOF
 # fact: then the launcher passes no `--project` and the daemon's own start follows the row instead.
 project_of() { # project_of ID
   [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
+  # `|| true`: a query that fails says nothing here - an older binary prints no `project` line at
+  # all - and under a `pipefail` launcher a failed one would abort the run before the daemon starts.
   "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
-    awk '$1 == "project" && $2 != "-" { print $2; exit }'
+    awk '$1 == "project" && $2 != "-" { print $2; exit }' || true
 }
 # Is this pid gone, waited for, bounded. The one place the launcher decides whether a daemon
 # stopped. "stopped" is said after the process is gone, never after the signal: a daemon can

@@ -50,9 +50,10 @@ held no rows.
 reads `--show-session`'s `project` (the index's own column) and passes `--project <key>` when that
 is not the folder's hash. Its list of a folder's sessions is `--latest-session --any-origin`,
 which reads `session` in the shared file - every project file's rows - and takes the newest
-top-level conversation whatever `origin` says. `origin = package` is what a `--parent-seat` daemon
-records, so the strict pick walked past the operator's own MCP-started conversations and reported
-a folder of 279 rows as "all sub-sessions".
+top-level conversation whatever `origin` says, bar the harness's own work (a child, the queue's
+session, a reviewer, a shadow's record, a one-shot's leftover). `origin = package` is what a
+`--parent-seat` daemon records, so the strict pick walked past the operator's own MCP-started
+conversations and reported a folder of 279 rows as "all sub-sessions".
 
 While the box is being carved (§ Carving one project) the shared file is still called
 `sessions.db`: it holds the shared tables and the project tables of every project not carved yet,

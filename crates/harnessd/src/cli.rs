@@ -3865,14 +3865,16 @@ fn newest_conversation(
 /// [`is_conversation`] also refuses `origin = package`, the word a root records when a bridge's
 /// seat opened it (`--parent-seat`), and that is most of the operator's own sessions on a box a
 /// coding agent drives: the folder was told *nothing is here* over a conversation of 279 rows.
-/// The marks read here are the store's, not a guess at who typed them: no parent edge, not one of
-/// the harness's own helpers, and at least one row said in it.
+/// What it keeps refusing is the harness's own work: a child, the queue's session, a reviewer, a
+/// shadow's record, and a one-shot's leftover, which is a row nobody was ever talking in.
 fn newest_in_folder(
     all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,
 ) -> Latest {
     latest_by(all, scope, |s| {
-        s.parent_session_id.is_none() && !letibot_sessionlog::is_daemon_helper(&group_row(s))
+        s.parent_session_id.is_none()
+            && !letibot_sessionlog::is_daemon_helper(&group_row(s))
+            && s.origin.as_deref() != Some("one_shot")
     })
 }
 
@@ -3936,14 +3938,16 @@ fn nothing_to_continue(latest: &Latest, scope: Option<&std::path::Path>) -> Stri
         );
     }
     if latest.hidden == latest.in_scope {
-        // Named rather than counted as sub-sessions: a folder holding a finished one-shot or the
-        // queue's own row is not a folder of children, and saying it is sends the person looking
-        // for a subagent that was never there.
+        // Named rather than counted as sub-sessions: a folder holding a package's own conversation,
+        // a finished one-shot or the queue's row is not a folder of children, and saying it is
+        // sends the person looking for a subagent that was never there.
         return format!(
-            "the {} session(s){here} hold no conversation to reopen: {} of them are sub-sessions, \
-             and the rest are a one-shot's, the queue's or a shadow's own. `letibot` starts a new \
-             one here, and `--session ID` opens one by id.",
-            latest.in_scope, latest.children
+            "the {} session(s){here} hold no conversation to reopen: {} sub-session(s) and {} \
+             other row(s) that are a package's, a one-shot's, the queue's or a shadow's own. \
+             `letibot` starts a new one here, and `--session ID` opens one by id.",
+            latest.in_scope,
+            latest.children,
+            latest.hidden - latest.children
         );
     }
     format!(
