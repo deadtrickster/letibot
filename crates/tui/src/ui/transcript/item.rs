@@ -86,6 +86,12 @@ pub(crate) struct ItemCtx<'a> {
     /// result row says how a call ended and never what was written into it (R457). Empty for every
     /// row that has nothing to show.
     pub(crate) asked: &'a [String],
+    /// The whole of this row's call, when the call carried prose its header could not show - a
+    /// child's brief, a message sent to a child. Read off the round's assistant row by
+    /// `tool_result::call_brief`; the row draws the clause that says the words exist, and
+    /// `App::brief_rows_in` claims that clause's row for the click and `alt-t`. `None` for every call
+    /// whose argument the row shows whole.
+    pub(crate) call_brief: Option<&'a crate::ui::transcript::tool_result::CallBrief>,
     /// Call ids in this round that already have a settled result row below.
     /// Their card is that row; the assistant row does not draw them again.
     pub(crate) answered: &'a std::collections::HashSet<String>,

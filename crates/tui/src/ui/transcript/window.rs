@@ -800,6 +800,11 @@ impl App {
             .enumerate()
             .map(|(k, (y, _))| (*y, k))
             .collect();
+        // And the clause that says a call's whole text is somewhere other than its header - a child's
+        // brief, a message sent to a child. The predicate is the drawing's own (`call_brief`), asked of
+        // the same row, so a clause cannot be drawn with no door and a door cannot stand on a row that
+        // carries no clause.
+        self.brief_rows = self.brief_rows_in(start, end);
         // And the live pane's own marker - the turn in flight is drawn below the history, so
         // its clauses are read off this frame's rows (`live_marker_rows`).
         let live = self.live_marker_rows(start, &out);
@@ -820,6 +825,7 @@ impl App {
             self.marker_rows.retain(|m| m.y != 0);
             self.picture_rows.retain(|(r, _)| *r != 0);
             self.document_rows.retain(|(r, _)| *r != 0);
+            self.brief_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
         }
         // A HELD view is drawn down to the status row: a hold whose rows end above the foot pads ABOVE
@@ -857,6 +863,9 @@ impl App {
                 *r += pad;
             }
             for (r, _) in self.document_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.brief_rows.iter_mut() {
                 *r += pad;
             }
             for (r, _) in self.payload_rows.iter_mut() {
@@ -1178,6 +1187,10 @@ impl App {
                     // The rows this row's call asked for, when it refused its own argument (R457).
                     // Empty unless the row is a call that did not succeed with a list of rows above it.
                     let asked = crate::ui::transcript::tool_result::rows_asked(items, *hist_upto);
+                    // And the whole of its call when the header cannot show it: the clause under a
+                    // `task` row, whose last line the click pass claims (`App::brief_rows_in`).
+                    let call_brief =
+                        crate::ui::transcript::tool_result::call_brief(items, *hist_upto);
                     item_lines(
                         &items[*hist_upto],
                         &ItemCtx {
@@ -1195,6 +1208,7 @@ impl App {
                             raw,
                             targets: call_targets,
                             asked: &asked,
+                            call_brief: call_brief.as_ref(),
                             answered: &answered,
                             subagents: &self.subagents,
                             job_tails: &self.job_tails,

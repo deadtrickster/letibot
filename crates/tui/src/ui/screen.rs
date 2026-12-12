@@ -1070,6 +1070,9 @@ impl App {
         // card, and a click measured against the last frame's rows would open one under a pane.
         self.document_rows.clear();
         self.document_refs.clear();
+        // And a call's whole-text clause, for the same reason: no conversation, no clause, and a click
+        // measured against the last frame's rows would open a brief under whatever covers it now.
+        self.brief_rows.clear();
         // And the open payload window's lines go with them - a frame with no conversation on
         // it draws no window, and a click measured against the last frame's lines would scroll a
         // window under whatever is covering it now.
@@ -1313,6 +1316,9 @@ impl App {
                     *row += y;
                 }
                 for (row, _) in &mut self.document_rows {
+                    *row += y;
+                }
+                for (row, _) in &mut self.brief_rows {
                     *row += y;
                 }
                 // And the turn's own call cards, which live below the history and are rows of

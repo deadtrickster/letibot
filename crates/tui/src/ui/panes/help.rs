@@ -138,6 +138,12 @@ pub(crate) fn help_lines_with(
              closes it",
         ),
         (
+            "alt-t",
+            "open the newest call whose arguments are prose its row could not show: a child's brief, \
+             a message sent to one. The clause under such a row says so, and a click on that row opens \
+             the same popup; esc closes it",
+        ),
+        (
             "alt-d",
             "on a permission card for an edit or a write: the whole diff it would apply, or \
              folded again — folded, the card draws its first rows and counts the rest; pgup/pgdn \

@@ -264,6 +264,9 @@ pub(crate) fn key_word(k: &Key) -> Option<&'static str> {
         Key::CtrlC => "ctrl-c",
         Key::Esc => "esc",
         Key::AltN => "alt-n",
+        // Spelled for a hint or a refusal, and left out of [`OWN`]: the bar has one alt row already and this
+        // key is named by the clause under the row it opens, as alt-h and alt-j are named by what they do.
+        Key::AltT => "alt-t",
         _ => return None,
     })
 }

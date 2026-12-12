@@ -1871,3 +1871,180 @@ fn find(screen: &[String], needle: &str) -> (u16, u16) {
     }
     panic!("{needle:?} not on screen:\n{}", screen.join("\n"));
 }
+
+// ----------------------------------------------------------------- the text a call carried and the row
+// could not show: a brief sent to a child, a message sent to one already running.
+
+/// A brief long enough for no header to hold, with a last sentence a cut line could never reach. Well
+/// above `PROSE_MIN_CHARS`, the floor the row answers at.
+const BRIEF: &str = "You are picking up a review the first pass left two gaps in. The first is that the \
+tail plan drops an item bigger than its whole allowance instead of shrinking the allowance, and the \
+second is that the summary turn opens reasoning the template never closes. Fix both in the branch you \
+are given, re-run the fold tests, and tell me which of them you had to change and why you had to.";
+
+/// One session's conversation holding a single call and its result, as the daemon hands them over: the
+/// assistant row carrying the call, then the tool result the row is drawn from.
+fn with_call(name: &str, arguments: &str) -> App {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    shell_row(
+        &mut a,
+        1,
+        "s.0",
+        "assistant",
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: "c1".into(),
+                name: name.into(),
+                arguments: arguments.into(),
+            }],
+            truncated: false,
+        },
+    );
+    shell_row(
+        &mut a,
+        3,
+        "s.1",
+        "tool_result",
+        TranscriptItem::ToolResult {
+            call_id: "c1".into(),
+            name: name.into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "the child took it\n".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        },
+    );
+    a
+}
+
+/// The arguments of a message to a child: the prose under `text`, the child under `task`.
+fn a_message_to(task: &str, text: &str) -> String {
+    format!(
+        "{{\"task\":\"{task}\",\"text\":{}}}",
+        serde_json::json!(text)
+    )
+}
+
+/// A call whose arguments carry prose says what its row cut: how big the text is, and the two doors
+/// onto it. The row keeps what it always said above the clause.
+#[test]
+fn a_call_whose_arguments_are_prose_says_its_row_cut_them_short() {
+    let mut a = with_call("task_message", &a_message_to("fold-tests", BRIEF));
+    let glass = a.screen(110, 30).join("\n");
+    // The size the clause states is the size of the text the popup holds, read off the same function
+    // that drew it - the prose plus the rest of the call under it, which is what the door opens.
+    let at = a
+        .items
+        .iter()
+        .rposition(|it| matches!(it.item, Some(TranscriptItem::ToolResult { .. })))
+        .expect("the call's result row");
+    let brief = crate::ui::transcript::tool_result::call_brief(&a.items, at)
+        .expect("a row whose arguments are prose has a brief to open");
+    let clause = crate::ui::transcript::tool_result::call_clause(brief.text.chars().count());
+    assert!(
+        super::redcard::holds(&glass, &clause),
+        "the row says nothing about the text it cut:\n{glass}"
+    );
+    assert_eq!(
+        a.brief_rows.len(),
+        1,
+        "the clause is one row and its own door: {:?}",
+        a.brief_rows
+    );
+    assert!(
+        glass.contains("ok"),
+        "the row lost the outcome it always showed:\n{glass}"
+    );
+}
+
+/// The clause's own row is the door: a click on it holds every word the call carried, with the rest of
+/// the call under them.
+#[test]
+fn a_click_on_that_clause_opens_the_whole_of_what_the_call_carried() {
+    let mut a = with_call("task_message", &a_message_to("fold-tests", BRIEF));
+    a.screen(110, 30);
+    let (y, _) = a.brief_rows[0];
+    a.key(Key::Click { x: 10, y: y as u16 });
+    assert!(
+        a.diff_popup.is_some(),
+        "a click on the clause opened nothing"
+    );
+    let whole = super::redcard::popup_text(&mut a);
+    assert!(
+        super::redcard::holds(&whole, BRIEF),
+        "the popup does not hold every word:\n{whole}"
+    );
+    assert!(
+        super::redcard::holds(&whole, "task: fold-tests"),
+        "the call's other argument is not under the text:\n{whole}"
+    );
+}
+
+/// `alt-t` is the same door with hands on the keyboard.
+#[test]
+fn alt_t_opens_the_same_text_from_the_keyboard() {
+    let mut a = with_call("task_message", &a_message_to("fold-tests", BRIEF));
+    a.screen(110, 30);
+    a.key(Key::AltT);
+    assert!(
+        a.diff_popup.is_some(),
+        "alt-t opened nothing where a row promised it"
+    );
+    assert!(super::redcard::holds(
+        &super::redcard::popup_text(&mut a),
+        BRIEF
+    ));
+}
+
+/// A `bash` command is prose too and nobody is asked to read it: the verbs this covers are the ones
+/// whose arguments are a message to somebody.
+#[test]
+fn a_call_that_is_not_one_of_the_child_verbs_draws_no_clause() {
+    let mut a = with_call(
+        "bash",
+        &format!("{{\"command\":{}}}", serde_json::json!(BRIEF)),
+    );
+    let glass = a.screen(110, 30).join("\n");
+    assert!(
+        !glass.contains("chars of it"),
+        "a bash command grew a clause:\n{glass}"
+    );
+    assert!(
+        a.brief_rows.is_empty(),
+        "and a door with it: {:?}",
+        a.brief_rows
+    );
+}
+
+/// Short text was never cut, so the row makes no promise and `alt-t` has nothing to open.
+#[test]
+fn a_short_message_to_a_child_draws_no_clause_and_alt_t_says_so() {
+    let mut a = with_call(
+        "task_message",
+        &a_message_to("fold-tests", "carry on where you left off"),
+    );
+    let glass = a.screen(110, 30).join("\n");
+    assert!(
+        !glass.contains("chars of it"),
+        "a text that fit grew a clause:\n{glass}"
+    );
+    a.key(Key::AltT);
+    assert!(
+        a.diff_popup.is_none(),
+        "alt-t opened a popup over a call that cut nothing"
+    );
+    assert!(
+        a.notice.clone().unwrap_or_default().contains("no call"),
+        "and it said nothing either: {:?}",
+        a.notice
+    );
+}

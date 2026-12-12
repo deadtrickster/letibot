@@ -113,6 +113,11 @@ pub(crate) enum Target {
     /// A markdown card's rows in the conversation (`app::preview`): the header and the excerpt it
     /// drew. A click opens the document whole, in the popup the change and the picture open in.
     Document,
+    /// The clause at the foot of a call's row saying the whole of its arguments are somewhere other than
+    /// its header - a child's brief, a message sent to one. Its stop is the index in `items` of the call's
+    /// OWN row, the number the clause was drawn from, and the door opens what the clause promised
+    /// (`App::open_call_brief`). The header above it keeps the click it already had.
+    CallArgs,
     /// One line of the open payload window; a click puts that line at the top of the window
     /// (`App::payload_click`), the same offset the arrows and the wheel move. The header and the
     /// seam are not this target: they are not lines of the payload.
@@ -356,6 +361,22 @@ impl App {
                     target: Target::Conversation,
                     stops,
                 });
+                // The clause that opens a call's whole text - one rectangle on its own row, whole width, like
+                // the notice rows and the markdown cards, whose rows `compose_screen` has already shifted to
+                // the terminal's. Recorded before the payload window's lines on purpose: while a window is open
+                // on this row its lines answer, which is what the reader is looking at.
+                for (r, k) in self.brief_rows.iter().copied() {
+                    self.hits.push(Hit {
+                        rect: Rect {
+                            x: 0,
+                            y: r,
+                            w: term_w,
+                            h: 1,
+                        },
+                        target: Target::CallArgs,
+                        stops: vec![(r, k)],
+                    });
+                }
                 // The open window's lines, over the conversation they are drawn in: one rectangle
                 // a row, whole width. Recorded before the notices and cards, so a line of the
                 // window is the conversation's own and anything drawn over it keeps it.

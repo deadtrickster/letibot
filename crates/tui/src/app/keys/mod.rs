@@ -181,6 +181,12 @@ impl App {
                 self.open_latest_notice();
                 return None;
             }
+            // alt-t opens the newest call whose arguments carry prose its row cut short - a child's brief, a
+            // message sent to one. The clause under such a row says so, and names this key.
+            Key::AltT => {
+                self.open_latest_brief();
+                return None;
+            }
             // alt-h folds the questions waiting on you away, and back - not Esc, which already
             // means "stop" and "back to the bottom".
             Key::AltH => {
@@ -846,6 +852,9 @@ pub enum Key {
     /// alt-n: open the newest notice whole - the popup a click on its one line opens:
     /// every notice is one line, and the keyboard needs a way to the rest of it.
     AltN,
+    /// alt-t: open the newest call whose arguments carry prose its row could not show - the popup a click
+    /// on the clause under that row opens (`ui::transcript::tool_result`).
+    AltT,
     /// alt-h: fold what is waiting on you away, or back - the questions' yellow line goes,
     /// and the composer's bottom edge counts them (`app/waiting.rs`).
     AltH,
@@ -1039,6 +1048,7 @@ impl Key {
             | Key::AltR
             | Key::AltP
             | Key::AltN
+            | Key::AltT
             | Key::AltH
             | Key::AltL
             | Key::AltJ

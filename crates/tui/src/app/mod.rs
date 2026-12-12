@@ -569,6 +569,11 @@ pub struct App {
     /// One entry per row of a card, naming the row it belongs to: a card is several rows and every
     /// one of them is a door to the same document.
     pub(crate) document_refs: Vec<String>,
+    /// The rows that open a call's whole text - the clause under a `task`, `task_start` or
+    /// `task_message` row whose arguments the header cut short - as `(screen row, index into
+    /// items)`. One row per call, not one per row of the row: the clause is the door, and the
+    /// header keeps the click it already had (the payload window). See `App::brief_rows_in`.
+    pub(crate) brief_rows: Vec<(usize, usize)>,
     /// The page render in flight. One at a time: a rasterizer runs under the renderer's own time and
     /// memory caps, and two of them against one cache is nothing a reader can see.
     pub(crate) pdf_job: Option<Job>,
@@ -1696,6 +1701,7 @@ impl App {
             preview: Previews::default(),
             document_rows: Vec::new(),
             document_refs: Vec::new(),
+            brief_rows: Vec::new(),
             picture_rows: Vec::new(),
             picture_refs: Vec::new(),
             prompt: None,

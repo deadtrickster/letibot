@@ -497,6 +497,8 @@ fn item_rendered(
         targets: &targets,
         // One row on its own: there is no round above it to read a call's rows from.
         asked: &[],
+        // Nor a call to open the whole of, for the same reason.
+        call_brief: None,
         answered: &answered,
         subagents: &[],
         job_tails: &Default::default(),

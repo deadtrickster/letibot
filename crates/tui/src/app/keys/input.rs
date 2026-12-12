@@ -45,6 +45,9 @@ fn key(k: KeyEvent) -> Option<Key> {
         KeyCode::Char('p') if m == Mods::ALT => Key::AltP,
         // alt-n: open the newest notice line whole - the key for what a click on one does.
         KeyCode::Char('n') if m == Mods::ALT => Key::AltN,
+        // alt-t: open the newest call whose arguments carry prose its row cut short - the key for what a
+        // click on the clause under it does (`ui::transcript::tool_result`).
+        KeyCode::Char('t') if m == Mods::ALT => Key::AltT,
         // alt-h: fold the questions waiting on you away, and back (`app/asks.rs`).
         KeyCode::Char('h') if m == Mods::ALT => Key::AltH,
         // alt-l / alt-j: the rooms sidebar on or off, and into it (`app/sidebar.rs`).
@@ -389,6 +392,8 @@ mod tests {
             (b"\x1bp", Key::AltP),
             // The newest notice, opened whole.
             (b"\x1bn", Key::AltN),
+            // The newest call's whole arguments, opened.
+            (b"\x1bt", Key::AltT),
             (b"\x1bh", Key::AltH),
             (b"\x1bl", Key::AltL),
             (b"\x1bj", Key::AltJ),

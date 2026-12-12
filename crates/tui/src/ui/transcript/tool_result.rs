@@ -420,7 +420,123 @@ pub(crate) fn tool_result_row_lines(
             ctx,
         ));
     }
+    // The whole of a call whose arguments are prose the header cut short - a child's brief, a
+    // message sent to a child. The clause says the words exist and names both doors onto them. Under
+    // the row's card and never instead of it (`asked_card`'s rule), and LAST: `App::brief_rows_in`
+    // claims exactly the row's last line, so a clause drawn anywhere else is a door on nothing.
+    if let Some(brief) = ctx.call_brief {
+        rendered.extend(row_strings(
+            &[call_clause(brief.text.chars().count()).into()],
+            p,
+        ));
+    }
     (RowClass::Activity, step_in(rendered, ind))
+}
+
+/// The tools whose call is mostly prose: a child's brief, and a message sent to a child. Every
+/// other call's argument is a path, an id or a pattern, and its row shows the whole of it.
+const PROSE_TOOLS: [&str; 3] = ["task", "task_start", "task_message"];
+
+/// Shorter than this and the row's header still shows the whole at an ordinary width, so there is
+/// nothing to open. The bound is the header's own: `layout` cuts a subject to the columns the row
+/// has left, and a clause under eighty characters survives that cut.
+const PROSE_MIN_CHARS: usize = 80;
+
+/// A call whose arguments carry prose its row cannot show: the child it was aimed at, for the
+/// popup's title, and the whole text.
+pub(crate) struct CallBrief {
+    /// The child the call names in its own arguments, or `None` when it names nobody.
+    pub(crate) who: Option<String>,
+    /// The prose whole, with the rest of the call's arguments under it.
+    pub(crate) text: String,
+}
+
+/// The whole text a call carried, when its row could not show it. `task`, `task_start` and
+/// `task_message` write a brief or a message into their arguments, and the result row's header shows
+/// a cut of it: the operator reads `task_message a-child "The two revie…" · ok` and the words the
+/// model sent are nowhere on the screen. Read back off the assistant row that proposed the call - the
+/// same lookback `rows_asked` uses, because a result row says how a call ended and never what was
+/// written into it.
+///
+/// `None` for every other tool, for prose short enough for the header, and for a row with no round
+/// above it (an operator-run call).
+pub(crate) fn call_brief(items: &[SnapshotItem], at: usize) -> Option<CallBrief> {
+    let Some(TranscriptItem::ToolResult { name, call_id, .. }) =
+        items.get(at).and_then(|it| it.item.as_ref())
+    else {
+        return None;
+    };
+    if !PROSE_TOOLS.contains(&name.as_str()) {
+        return None;
+    }
+    (0..at)
+        .rev()
+        .take(ASKED_LOOKBACK_ROWS)
+        .find_map(|i| match items[i].item.as_ref() {
+            Some(TranscriptItem::Assistant { tool_calls, .. }) => Some(
+                tool_calls
+                    .iter()
+                    .find(|c| &c.id == call_id)
+                    .and_then(|c| brief_in_arguments(&c.arguments)),
+            ),
+            _ => None,
+        })
+        .flatten()
+}
+
+/// A call's arguments as a person reads them: the prose first and whole, then the rest of the
+/// arguments as `key: value` lines. Raw JSON escapes every newline, which is what made the row's `…`
+/// unreadable; the popup shows the message the model wrote, with the facts of the call under it.
+///
+/// `None` when no string in the arguments is long enough to need a door of its own.
+fn brief_in_arguments(arguments: &str) -> Option<CallBrief> {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(arguments)
+    else {
+        return None;
+    };
+    // The prose is the longest string the call carries - `prompt` for a spawn, `text` for a message
+    // - and the only one whose cut left the row unreadable.
+    let (key, prose) = map
+        .iter()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.as_str(), s)))
+        .max_by_key(|(_, s)| s.chars().count())?;
+    if prose.chars().count() < PROSE_MIN_CHARS {
+        return None;
+    }
+    let mut text = prose.trim_end().to_string();
+    // The rest of the call under it: which child, which role, which model. The header names some of
+    // them; the popup that holds the words holds the call.
+    let rest: Vec<String> = map
+        .iter()
+        .filter(|(k, _)| k.as_str() != key)
+        .map(|(k, v)| {
+            format!(
+                "{k}: {}",
+                match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                }
+            )
+        })
+        .collect();
+    if !rest.is_empty() {
+        text = format!("{text}\n\n{}", rest.join("\n"));
+    }
+    // The child the call was aimed at, in its own spelling: `task` is the handle a message or a
+    // result names, and `slug` the name a spawn gave.
+    let who = ["task", "slug"]
+        .iter()
+        .filter_map(|k| map.get(*k).and_then(|v| v.as_str()))
+        .find(|s| !s.trim().is_empty())
+        .map(str::to_string);
+    Some(CallBrief { who, text })
+}
+
+/// The clause under a call whose arguments the header cut short: that the words exist, how big they
+/// are, and the two doors onto them. One function, because the row that says it and the key that
+/// answers it are decided apart (`alt-t`, `App::brief_rows_in`).
+pub(crate) fn call_clause(chars: usize) -> String {
+    format!("· the whole {chars} chars of it · click it, or alt-t")
 }
 
 /// The payload's own sentences, the tool's before the harness's `[note]`s: a folded row shows one

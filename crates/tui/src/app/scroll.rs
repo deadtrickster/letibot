@@ -361,6 +361,9 @@ impl App {
                 // The same rows the drawing walk hands the card, so a card that shows what its call
                 // asked for is as many rows here as it is there (R457).
                 let asked = crate::ui::transcript::tool_result::rows_asked(&self.items, k);
+                // And the clause a `task` row draws under its card: this walk measures the rows the
+                // drawing walk draws, so it counts that row too (R457).
+                let call_brief = crate::ui::transcript::tool_result::call_brief(&self.items, k);
                 item_lines(
                     &self.items[k],
                     &ItemCtx {
@@ -378,6 +381,7 @@ impl App {
                         raw,
                         targets: &targets,
                         asked: &asked,
+                        call_brief: call_brief.as_ref(),
                         answered: &answered,
                         subagents: &self.subagents,
                         job_tails: &self.job_tails,
@@ -710,6 +714,29 @@ impl App {
         // The history buffer is a cache of the rendered rows, and the offset changes what one of
         // them renders to - see [`App::page_payload`].
         self.invalidate_history();
+    }
+
+    /// Which rows open a call's whole text: the clause the walk draws at the foot of a `task`,
+    /// `task_start` or `task_message` row whose arguments the header cut short. The predicate is the
+    /// drawing's own (`tool_result::call_brief`), asked of the same row, so a clause cannot be drawn
+    /// with no door behind it and a door cannot stand on a row that carries no clause.
+    ///
+    /// ONE row per call - the clause's own - and not the row above it: that header is already a door
+    /// (it opens the call's payload window), and a row cannot answer two clicks.
+    pub(crate) fn brief_rows_in(&self, start: usize, end: usize) -> Vec<(usize, usize)> {
+        let end = end.min(self.hist_lines.len());
+        self.spans
+            .iter()
+            .filter(|sp| {
+                crate::ui::transcript::tool_result::call_brief(&self.items, sp.row).is_some()
+            })
+            .filter_map(|sp| {
+                // The clause is the row's LAST line, by construction: `tool_result_row_lines` appends
+                // it after the header, the payload and any card the head draws under the row.
+                let line = sp.at + sp.lines.checked_sub(1)?;
+                (line >= start && line < end).then_some((line - start, sp.row))
+            })
+            .collect()
     }
 
     /// Which rows of the conversation are lines of the open payload window, read off the rows the walk drew,

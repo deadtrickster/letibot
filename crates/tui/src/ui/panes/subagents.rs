@@ -258,6 +258,10 @@ impl App {
                 raw: false,
                 targets: &targets,
                 asked: &asked,
+                // And no clause naming a call's whole text: both doors onto it - the click pass and
+                // `alt-t` - read THIS head's conversation rows, so a clause here would promise a way
+                // in that this pane does not have.
+                call_brief: None,
                 answered: &answered,
                 subagents: &self.subagents,
                 // No tails for a peeked child: the jobs it names are its own, and this head

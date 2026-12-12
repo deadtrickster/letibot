@@ -382,6 +382,45 @@ impl App {
         });
     }
 
+    /// A call's whole text, opened: the prose a `task`, `task_start` or `task_message` call carried, with
+    /// the rest of its arguments under it. Read back off the round's assistant row by the SAME door that
+    /// drew the clause promising it, so what opens cannot be other than what the row said was there - the
+    /// row's own copy is one line, cut, which is the whole reason for the door. `at` is the call's row.
+    pub(crate) fn open_call_brief(&mut self, at: usize) {
+        let Some(brief) = crate::ui::transcript::tool_result::call_brief(&self.items, at) else {
+            return;
+        };
+        let Some(letibot_transcript::TranscriptItem::ToolResult { name, .. }) =
+            self.items.get(at).and_then(|it| it.item.as_ref())
+        else {
+            return;
+        };
+        let title = match brief.who {
+            Some(who) => format!("{name} · {who}"),
+            None => name.clone(),
+        };
+        self.open_text_popup(brief.text, (title, Role::Faint));
+    }
+
+    /// `alt-t`: the NEWEST call on the conversation whose arguments carry prose its row cut short. The
+    /// newest and not the marked, for `alt-n`'s reason: the thing the reader has just watched happen is
+    /// the one they want the whole of. A conversation with no such call says so rather than opening
+    /// nothing in silence.
+    pub(crate) fn open_latest_brief(&mut self) {
+        let at = self
+            .spans
+            .iter()
+            .rev()
+            .find(|sp| {
+                crate::ui::transcript::tool_result::call_brief(&self.items, sp.row).is_some()
+            })
+            .map(|sp| sp.row);
+        match at {
+            Some(at) => self.open_call_brief(at),
+            None => self.say("no call on the conversation carries text its row cut short"),
+        }
+    }
+
     /// The newest notice line on the conversation, opened - `alt-n`: the keyboard's way
     /// to what a click on the line does. The newest of the notes' cards and the rows a click
     /// opens, by where they are drawn.
