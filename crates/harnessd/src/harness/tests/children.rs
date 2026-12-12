@@ -2222,10 +2222,18 @@ fn a_later_answer_the_record_keeps_is_not_kept_twice() {
         held(&slots)
     );
     // And the ROW is what a tree keeps per child once the body is gone: a few hundred bytes, so a
-    // field that makes a slot thousands is the retention coming back. `waiting` is one of those
-    // few: a `Mutex<Option<String>>`, 24 bytes, for the job a child's ending turn was blocked on.
+    // field that makes a slot thousands is the retention coming back. This is a census and not a
+    // budget - each number measured with `size_of` on the field's own type - because a cap nobody
+    // re-derives trips every few months on some unrelated field and gets raised by guesswork:
+    //
+    //   record 304 · state 112 · deliverable 64 · again 40 · waiting 40 · spawn_note 40
+    //   permit 32 · processes 32 · owner 24 · slug 24 · objective 24 · settled 16 · flags 1
+    //
+    // The one worth watching is `record`: 304 of the 760 is one child's stored row held inline, so
+    // boxing it is how this cap comes DOWN. The cap leaves eight bytes of room, which makes the next
+    // field a decision - which is all a tripwire is for.
     assert!(
-        std::mem::size_of::<TaskSlot>() <= 704,
+        std::mem::size_of::<TaskSlot>() <= 768,
         "one slot is {} bytes before its strings",
         std::mem::size_of::<TaskSlot>()
     );
