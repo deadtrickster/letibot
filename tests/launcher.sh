@@ -980,11 +980,46 @@ with open(os.environ["STUB_ARGV"], "a") as log:
     # `detach` (perl's setsid + exec on a Mac, setsid under a systemd scope on Linux),
     # so this is the only place that says the limit survived that path.
     log.write("openfiles %d\n" % resource.getrlimit(resource.RLIMIT_NOFILE)[0])
+# THE FOLDER'S OWN STORE, for the cases that need sessions living in ANOTHER project's file:
+# `$T/here-sessions` is one `id<TAB>project` row per session this folder has, newest first, so a
+# case writes the store it is about. Absent, the answers below stand; empty, the folder holds no
+# conversation and `--latest-session` refuses the way the real binary does.
+here = os.path.join(os.path.dirname(os.environ["STUB_ARGV"]), "here-sessions")
+def here_rows():
+    try:
+        return [l.rstrip("\n").split("\t") for l in open(here) if l.strip()]
+    except FileNotFoundError:
+        return None
+# `--show-session` is the launcher's one question about a row's project file, which is a fact of
+# the SHARED index: `project` is `-` when the store cannot say, and the launcher then passes none.
+if "--show-session" in sys.argv:
+    sid = sys.argv[sys.argv.index("--show-session") + 1]
+    key = "-"
+    for row in here_rows() or []:
+        if row[0] == sid:
+            key = row[1]
+    print("id        %s" % sid)
+    print("project   %s" % key)
+    sys.exit(0)
 if "--latest-session" in sys.argv:
-    print("s-latest")
+    rows = here_rows()
+    if rows is None:
+        print("s-latest")
+        sys.exit(0)
+    if not rows:
+        sys.stderr.write("the 3 session(s) under this folder are all sub-sessions - task "
+                         "children and the merge queue's reviewers - and a sub-session is not "
+                         "a conversation to continue\n")
+        sys.exit(1)
+    print(rows[0][0])
     sys.exit(0)
 if "--find-session" in sys.argv:
     name = sys.argv[sys.argv.index("--find-session") + 1]
+    # An id this folder's store holds is this folder's session, whatever project file its rows
+    # are in: the same answer the real `--find-session` gives for `here`.
+    if name in [row[0] for row in here_rows() or []]:
+        print("here\t" + name)
+        sys.exit(0)
     if name == "my-work":
         print("here\ts-named-1")
         sys.exit(0)
@@ -1049,8 +1084,9 @@ echo "letibot-tui: THE HEAD RAN"
 STUB
   chmod +x "$T/bin/harnessd" "$T/bin/letibot-tui"
 
-  # A `--resolve-session` call is the launcher's store query, not a daemon start.
-  daemon_argv() { grep '^harnessd ' "$T/argv.log" 2> /dev/null | grep -v -e '--find-session' || true; }
+  # A `--resolve-session` call is the launcher's store query, not a daemon start: none of the three
+  # store verbs is the daemon this case is reading the flags of.
+  daemon_argv() { grep '^harnessd ' "$T/argv.log" 2> /dev/null | grep -v -e '--find-session' -e '--show-session' -e '--latest-session' || true; }
   head_argv() { grep '^tui ' "$T/argv.log" 2> /dev/null || true; }
   # `printf '%s'`, no newline: the launcher hashes the bare workspace path, and a piped
   # `$(pwd -P)` would hash a different one.
@@ -1346,7 +1382,82 @@ PYTTY
     "--session s-1791394076177451000( |\$)"
   refuse "  ...and nothing is asked about a folder" "$out" "Open it there\?"
   refuse "  ...and no lookup failure is reported" "$out" "the lookup failed"
+  refuse "  ...and no project file is named for a row the store has never seen" "$(daemon_argv)" \
+    "--project"
   stop_case "$T/hereid"
+
+  # -----------------------------------------------------------------------------------------
+  # A FOLDER'S SESSIONS ARE FOUND WHEREVER THEY LIVE. A seat's daemon records the key of the folder
+  # IT served, so a folder inside a repository holds sessions whose history is in the REPOSITORY's
+  # project file and not in the folder's own hash: the operator's planner-loop, whose 279-row
+  # conversation sat in arangodb's file, was told "the session(s) are all sub-sessions" by
+  # `--restart` and started nothing. `$T/here-sessions` is that store for the stub: one
+  # `id<TAB>project` row per session the folder has, newest first.
+  mkdir -p "$T/elsewhere"
+  printf 's-elsewhere\t0790e23e4a60\n' > "$T/here-sessions"
+  fresh
+  out="$(RUN_WS="$T/elsewhere" run "$DEFAULT_ONLY" --continue)"
+  expect "a folder whose conversation lives in another project file is continued" "$(daemon_argv)" \
+    "--session s-elsewhere( |\$)"
+  expect "  ...and the daemon is started on that project file" "$(daemon_argv)" \
+    "--project 0790e23e4a60( |\$)"
+  refuse "  ...and not on the folder's own key, which holds nothing" "$(daemon_argv)" \
+    "--project $(key_of "$T/elsewhere")( |\$)"
+  expect "  ...and the head runs" "$out" "THE HEAD RAN"
+  stop_case "$T/elsewhere"
+
+  # `--session ID` reads the same row for the same fact: the resume is of ONE session, and a daemon
+  # opened on the folder's key would answer `store: not found: transcript`.
+  mkdir -p "$T/elsewhere-id"
+  printf 's-elsewhere-id\t0790e23e4a60\n' > "$T/here-sessions"
+  fresh
+  out="$(RUN_WS="$T/elsewhere-id" run "$DEFAULT_ONLY" --session s-elsewhere-id)"
+  expect "--session ID of another project file starts the daemon on it" "$(daemon_argv)" \
+    "--project 0790e23e4a60( |\$)"
+  expect "  ...and on that session" "$(daemon_argv)" "--session s-elsewhere-id( |\$)"
+  stop_case "$T/elsewhere-id"
+
+  # `--restart` is `--continue` after a stop, so it reads the same listing: with the record naming a
+  # pid no process can have, nothing is signalled and the case is the start alone.
+  mkdir -p "$T/elsewhere-restart" "$T/run/letibot"
+  _ew_ws="$(cd "$T/elsewhere-restart" && pwd -P)"
+  _ew_key="$(printf '%s' "$_ew_ws" | key12)"
+  printf 's-elsewhere-2\t0790e23e4a60\n' > "$T/here-sessions"
+  printf '{"pid": 4000000000, "workspace": "%s", "socket": "%s"}' \
+    "$_ew_ws" "$T/run/letibot/$_ew_key.sock" > "$T/run/letibot/$_ew_key.json"
+  fresh
+  out="$(RUN_WS="$T/elsewhere-restart" run "$DEFAULT_ONLY" --restart)"
+  expect "--restart finds a conversation whose rows are in another project file" \
+    "$(daemon_argv)" "--session s-elsewhere-2( |\$)"
+  expect "  ...and opens the daemon on that project file" "$(daemon_argv)" \
+    "--project 0790e23e4a60( |\$)"
+  refuse "  ...without stopping a daemon the stale record named" "$out" "^stopped "
+  stop_case "$T/elsewhere-restart"
+
+  # AND A FOLDER THAT REALLY HOLDS ONLY SUB-SESSIONS STILL REFUSES: the listing may be wider than it
+  # was (any project file, any origin) but it may not invent a conversation, and the sentence has to
+  # say which of the three empties this one is.
+  mkdir -p "$T/allsubs"
+  : > "$T/here-sessions"
+  fresh
+  out="$(RUN_WS="$T/allsubs" run "$DEFAULT_ONLY" --continue)"
+  rc=$?
+  expect "a folder whose sessions are all sub-sessions says so" "$out" \
+    "are all sub-sessions"
+  expect "  ...and the launcher adds its own remedy" "$out" \
+    "no session with anything in it under .*allsubs"
+  if [ "$rc" -ne 0 ]; then echo "ok   ...and exits non-zero"; else
+    echo "FAIL ...and exits non-zero: exit $rc"
+    fails=$((fails + 1))
+  fi
+  if [ -z "$(daemon_argv)" ] && [ -z "$(head_argv)" ]; then
+    echo "ok   ...and starts no daemon and no head"
+  else
+    echo "FAIL ...and starts no daemon and no head:"
+    { daemon_argv; head_argv; } | sed 's/^/     /'
+    fails=$((fails + 1))
+  fi
+  rm -f "$T/here-sessions"
 
   for d in "$T/plain" "$T/cont" "$T/new"; do stop_case "$d"; done
 else

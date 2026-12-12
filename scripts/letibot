@@ -2213,6 +2213,14 @@ EOF
   fi
   open_in "${ids[$i]}" "${titles[$i]}" "${wss[$i]}"
 }
+# project_of ID -- the project file this session's rows are in, from its own row in the shared index
+# (`--show-session`'s `project`). Empty when the row records none, and on a binary that predates the
+# fact: then the launcher passes no `--project` and the daemon's own start follows the row instead.
+project_of() { # project_of ID
+  [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
+  "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
+    awk '$1 == "project" && $2 != "-" { print $2; exit }'
+}
 # Is this pid gone, waited for, bounded. The one place the launcher decides whether a daemon
 # stopped. "stopped" is said after the process is gone, never after the signal: a daemon can
 # swallow SIGTERM.
@@ -3376,7 +3384,12 @@ case "${1:-}" in
     # subdirectory. stderr is not captured: harnessd names the pick before the head opens.
     # Only when no id was given.
     if [ -z "$SESSION" ]; then
-      if ! SESSION="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --latest-session --scope "$WORKSPACE")"; then
+      # `--any-origin`: the folder's own conversation whatever started it. A session a seat opened
+      # over the socket (`--parent-seat`, which is how a coding agent's bridge starts one) records
+      # `origin = package`, and the strict pick refuses that word - so a folder holding a live
+      # conversation was told "these are all sub-sessions" and `--restart` stopped its daemon and
+      # started nothing.
+      if ! SESSION="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --latest-session --any-origin --scope "$WORKSPACE")"; then
         echo "letibot: no session with anything in it under $WORKSPACE." >&2
         echo '         "letibot --sessions" lists what is on disk; plain "letibot" starts a new one.' >&2
         exit 1
@@ -3400,6 +3413,19 @@ case "${1:-}" in
     [ $# -gt 0 ] && shift || true
     ;;
 esac
+
+# THE SESSION'S ROWS ARE IN THE PROJECT FILE ITS OWN ROW RECORDS, which for a folder inside a
+# repository is the REPOSITORY's key and not the hash of the folder the person is standing in. A
+# daemon opened on the folder's key reads another file, and the resume dies `store: not found:
+# transcript`. `--project` says which one to open, and it is passed only when the two differ: a
+# box with one project per folder spawns exactly the daemon it spawned before.
+PROJECT_ARGS=()
+if [ -n "$SESSION" ] && [ -n "$KEY" ] && { [ $# -gt 0 ] || ! live; }; then
+  _session_project="$(project_of "$SESSION")"
+  if [ -n "$_session_project" ] && [ "$_session_project" != "$KEY" ]; then
+    PROJECT_ARGS=(--project "$_session_project")
+  fi
+fi
 
 # A session on a host is attached through its forward (`docs/remote-hosts.md` RH4). A dropped
 # forward leaves its socket file, so the socket is probed, not the file, and the forward redone.
@@ -3650,7 +3676,7 @@ if [ $# -gt 0 ]; then
     --role "$ROLE" ${ADJ:+--adjudicator console} ${MODE:+--mode "$MODE"}
     ${SUPERVISE:+--supervise} ${ORACLE:+--oracle "$ORACLE"} ${ORACLE_BUDGET:+--oracle-budget-ms "$ORACLE_BUDGET"}
     ${EXEC_ARGS[@]+"${EXEC_ARGS[@]}"} ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
-    ${SESSION:+--session "$SESSION"} --prompt "$*")
+    ${PROJECT_ARGS[@]+"${PROJECT_ARGS[@]}"} ${SESSION:+--session "$SESSION"} --prompt "$*")
   scope_run letibot-oneshot
   if [ "${#SCOPE_RUN[@]}" -gt 0 ] && scope_join "${ONESHOT[@]}"; then
     scope_wait
@@ -3712,7 +3738,7 @@ if ! live; then
     --role "$ROLE" ${ADJ:+--adjudicator "$ADJ"} ${MODE:+--mode "$MODE"} \
     ${SUPERVISE:+--supervise} ${ORACLE:+--oracle "$ORACLE"} ${ORACLE_BUDGET:+--oracle-budget-ms "$ORACLE_BUDGET"} \
     ${EXEC_ARGS[@]+"${EXEC_ARGS[@]}"} ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
-    ${SESSION:+--session "$SESSION"} ${NEW_TITLE:+--title "$NEW_TITLE"} \
+    ${PROJECT_ARGS[@]+"${PROJECT_ARGS[@]}"} ${SESSION:+--session "$SESSION"} ${NEW_TITLE:+--title "$NEW_TITLE"} \
     >>"$LOG" 2>&1 </dev/null &
   DPID=$!
   [ "$LOG" = "$SHARED_LOG" ] ||

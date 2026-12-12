@@ -46,6 +46,14 @@ records the key of the daemon that ran there - the repository's, for a folder in
 the folder's own key instead made the resume die `store: not found: transcript …` on a file that
 held no rows.
 
+`scripts/letibot` asks the same question, so the daemon it starts is the one the row needs: it
+reads `--show-session`'s `project` (the index's own column) and passes `--project <key>` when that
+is not the folder's hash. Its list of a folder's sessions is `--latest-session --any-origin`,
+which reads `session` in the shared file - every project file's rows - and takes the newest
+top-level conversation whatever `origin` says. `origin = package` is what a `--parent-seat` daemon
+records, so the strict pick walked past the operator's own MCP-started conversations and reported
+a folder of 279 rows as "all sub-sessions".
+
 While the box is being carved (§ Carving one project) the shared file is still called
 `sessions.db`: it holds the shared tables and the project tables of every project not carved yet,
 and a project's own file appears beside it as that project is taken out.

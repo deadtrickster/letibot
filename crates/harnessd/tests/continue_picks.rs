@@ -173,6 +173,28 @@ fn latest(store: &Path) -> (i32, String, String) {
     )
 }
 
+/// [`latest`] with `--any-origin`: the pick the LAUNCHER asks for, because a folder's own
+/// conversation may be one a bridge's seat opened.
+fn latest_any_origin(store: &Path) -> (i32, String, String) {
+    let out = letibot_testenv::command(env!("CARGO_BIN_EXE_harnessd"))
+        .arg("--store")
+        .arg(store)
+        .arg("--latest-session")
+        .arg("--any-origin")
+        .arg("--scope")
+        .arg(WS)
+        .env("XDG_RUNTIME_DIR", runtime_beside(store))
+        .env("XDG_DATA_HOME", data_beside(store))
+        .env("LETIBOT_VERBOSE", "1")
+        .output()
+        .expect("running harnessd");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 /// `letibot --sessions --all`: the census, which is the only listing that groups rows - a plain
 /// listing is the pick list of resumable conversations, and the group a reviewer lands in is
 /// exactly what this asserts it is not one of.
@@ -318,6 +340,103 @@ fn a_workspace_holding_nothing_but_children_says_so_and_exits_one() {
         stderr.contains("sub-session") && stderr.contains("--session ID"),
         "the sentence names what is there and what to do about it: {stderr}"
     );
+}
+
+/// A session a BRIDGE's seat started is still the folder's own conversation. `origin = package`
+/// is what a `--parent-seat` daemon records (`leticode_start`), and `is_conversation` refuses
+/// that word - so `letibot --continue` in the operator's planner-loop was told "the session(s)
+/// are all sub-sessions" over a conversation of 279 rows, and `--restart` stopped the daemon and
+/// started nothing. The launcher asks with `--any-origin`, which reads the store's marks instead
+/// of a guess at who typed: no parent edge, not one of the harness's own helpers, and rows.
+#[test]
+fn the_folders_own_conversation_is_continued_whatever_started_it() {
+    let scratch = Scratch::new("any-origin");
+    let path = scratch.store();
+    let store = Store::open(&path).expect("opening");
+
+    session_row(
+        &store,
+        "s-bridged",
+        Some("the planner's conversation"),
+        None,
+        None,
+    );
+    store
+        .set_session_origin("s-bridged", "package")
+        .expect("the origin a bridge's seat records");
+    let after = rows_for(&store, "s-bridged", 4, 0);
+    // A newer child, which must never be the pick.
+    session_row(
+        &store,
+        "s-child",
+        Some("a task child"),
+        Some("coder"),
+        Some("s-bridged"),
+    );
+    rows_for(&store, "s-child", 9, after);
+
+    // The strict rule refuses it, and now says which empty this is rather than calling a
+    // conversation a sub-session.
+    let (code, stdout, stderr) = latest(&path);
+    assert_eq!(code, 1, "the strict pick walks past it: {stderr}");
+    assert!(stdout.is_empty(), "and prints no id: {stdout:?}");
+    assert!(
+        stderr.contains("hold no conversation to reopen"),
+        "and does not call a conversation a sub-session: {stderr}"
+    );
+
+    // The launcher's question finds it, and not the child.
+    let (code, stdout, stderr) = latest_any_origin(&path);
+    assert_eq!(code, 0, "the folder has a conversation: {stderr}");
+    assert_eq!(
+        stdout, "s-bridged\n",
+        "stdout is the id and nothing else, as `$(harnessd --latest-session)` reads it: {stderr}"
+    );
+}
+
+/// A folder holding only a one-shot's leftover is not a folder of children, and the sentence has
+/// to say so: the earlier one named task children for every kind of row it walked past.
+#[test]
+fn a_folder_of_leftovers_is_not_called_a_folder_of_sub_sessions() {
+    let scratch = Scratch::new("leftovers");
+    let path = scratch.store();
+    let store = Store::open(&path).expect("opening");
+    session_row(&store, "s-oneshot", Some("a run from a script"), None, None);
+    store
+        .set_session_origin("s-oneshot", "one_shot")
+        .expect("the origin a --prompt run records");
+    rows_for(&store, "s-oneshot", 2, 0);
+
+    let (code, _, stderr) = latest_any_origin(&path);
+    assert_eq!(code, 1, "a one-shot's row is not a conversation to reopen");
+    assert!(
+        stderr.contains("hold no conversation to reopen") && stderr.contains("0 of them are"),
+        "the sentence counts them for what they are: {stderr}"
+    );
+}
+
+/// `--show-session` carries the project file the row's history is in, which is the one fact the
+/// row's own file cannot hold. A single-file store has no such key, and `-` is that answer.
+#[test]
+fn show_session_says_which_project_file_the_row_is_in() {
+    let scratch = Scratch::new("project");
+    let path = scratch.store();
+    let store = Store::open(&path).expect("opening");
+    session_row(&store, "s-shown", Some("a conversation"), None, None);
+
+    let out = letibot_testenv::command(env!("CARGO_BIN_EXE_harnessd"))
+        .arg("--store")
+        .arg(&path)
+        .arg("--show-session")
+        .arg("s-shown")
+        .env("XDG_RUNTIME_DIR", runtime_beside(&path))
+        .env("XDG_DATA_HOME", data_beside(&path))
+        .output()
+        .expect("running harnessd");
+    assert_eq!(out.status.code(), Some(0), "the query answers");
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains("project   -\n"), "{said}");
+    assert!(said.contains("workspace /ws/one-project\n"), "{said}");
 }
 
 /// Every session is ONE line: the name, its rows, how long ago it moved, and - for a row somebody

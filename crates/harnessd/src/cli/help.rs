@@ -412,6 +412,12 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--any-origin"],
+        None,
+        "with --latest-session: the folder's own, whatever started it",
+        None,
+    ),
+    flag(
         &["--resolve-session"],
         Some("NAME"),
         "a session's id from its name, or from an id",

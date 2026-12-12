@@ -2322,15 +2322,21 @@ fn no_flag_appears_twice() {
 fn show_session_prints_one_fact_per_line_and_the_archive_reason() {
     let mut s = stored(&[("s-1", Some("gate red"))]).remove(0);
     let now = s.created_ms + 3 * 3_600_000;
-    let out = show_session(&s, now);
+    let out = show_session(&s, now, Some("0790e23e4a60"));
     assert!(out.contains("id        s-1\n"), "{out}");
     assert!(out.contains("title     gate red\n"), "{out}");
+    // The project file the row is in: the one fact its own file cannot carry, and what the
+    // launcher passes as `--project` when it differs from the folder's own hash.
+    assert!(out.contains("project   0790e23e4a60\n"), "{out}");
     assert!(out.contains("role      -\n"), "{out}");
     assert!(out.contains("created   3h ago\n"), "{out}");
     assert!(out.ends_with("archived  no\n"), "{out}");
+    // A store that cannot say is `-`, never a blank field a reader would take for a key.
+    let unsaid = show_session(&s, now, None);
+    assert!(unsaid.contains("project   -\n"), "{unsaid}");
     s.archived_ms = Some(now - 120_000);
     s.archived_reason = Some("landed".into());
-    assert!(show_session(&s, now).ends_with("archived  2m ago: landed\n"));
+    assert!(show_session(&s, now, None).ends_with("archived  2m ago: landed\n"));
 }
 
 /// The daemon takes the launcher's five words and refuses anything else by naming them.

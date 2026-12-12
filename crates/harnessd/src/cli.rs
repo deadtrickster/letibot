@@ -757,6 +757,10 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // grouped by what each one is, which is what a plain listing drew before it could tell them
     // apart.
     let mut list_all = false;
+    // `--any-origin`: the newest session of a folder whatever started it. `is_conversation` refuses a
+    // session a bridge's seat opened, which is the word every `leticode_start` root records, and the
+    // launcher's `--continue` asks for the folder's own and nothing narrower.
+    let mut any_origin = false;
     // How many answered calls a replay reads. A corpus on a working box is thousands of rows and a
     // model arm is one call per row, so a measurement needs a cap it can be trusted to finish
     // inside: `--limit 300` is a sample, and the table says how many rows it actually is.
@@ -828,6 +832,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 query = Some(Query::Revert { transcript, backup });
             }
             "--latest-session" => query = Some(Query::Latest),
+            "--any-origin" => any_origin = true,
             "--resolve-session" => query = Some(Query::Resolve(next()?)),
             "--find-session" => query = Some(Query::Find(next()?)),
             "--tsv" => tsv = true,
@@ -1384,6 +1389,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             tsv,
             list_all,
             show_archived,
+            any_origin,
             limit,
         );
     }
@@ -2963,6 +2969,7 @@ fn run_query(
     tsv: bool,
     list_all: bool,
     show_archived: letibot_tokencore::store::Archived,
+    any_origin: bool,
     limit: usize,
 ) -> Result<i32, String> {
     // The three Claude Code verbs that need no store of ours, answered before `--store` is
@@ -2996,6 +3003,12 @@ fn run_query(
     let store = at
         .open_existing()
         .map_err(|e| format!("opening {}: {e}", at.display()))?;
+    // What `--show-session` can say that the row's own file cannot: the project key the shared index
+    // records for it. A folder inside a repository records the REPOSITORY's key, not its own hash.
+    let project = match &q {
+        Query::Show(id) => recorded_project(&at, id),
+        _ => None,
+    };
 
     match q {
         // Answered above, before the store was asked for. Here only because a `match` must be
@@ -3324,7 +3337,7 @@ fn run_query(
                 .session(&id)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| no_such_session(format!("no such session: {id}")))?;
-            print!("{}", show_session(&s, now_ms()));
+            print!("{}", show_session(&s, now_ms(), project.as_deref()));
             Ok(0)
         }
         Query::Resolve(name) => {
@@ -3356,7 +3369,12 @@ fn run_query(
             Ok(0)
         }
         Query::Latest => {
-            let latest = newest_conversation(scoped(&store, scope)?, scope);
+            // `--any-origin` is the launcher's question: the folder's own conversation, whether a
+            // person or a bridge's seat opened it. Without it this is the operator's own, strictly.
+            let latest = match any_origin {
+                true => newest_in_folder(scoped(&store, scope)?, scope),
+                false => newest_conversation(scoped(&store, scope)?, scope),
+            };
             // What the pick walked past is said, not silently dropped: it says which conversation
             // the next thing typed lands in. Routine, so it waits for `letibot -v`.
             let verbose = std::env::var_os("LETIBOT_VERBOSE").is_some_and(|v| !v.is_empty());
@@ -3826,6 +3844,9 @@ struct Latest {
     in_scope: usize,
     /// Rows that are sessions and not conversations: a task child, or the queue's reviewer.
     hidden: usize,
+    /// How many of `hidden` have a parent edge. *Nothing but children* is a sentence of its own;
+    /// the rest of `hidden` is a one-shot's leftover, the queue's own session or a shadow's record.
+    children: usize,
     /// Conversations nobody ever said anything in.
     empty: usize,
 }
@@ -3834,8 +3855,34 @@ struct Latest {
 /// rule Of the sessions stored under the scope, take the ones that are conversations
 /// ([`is_conversation`]) and have at least one row, and return the newest.
 fn newest_conversation(
+    all: Vec<letibot_tokencore::store::StoredSession>,
+    scope: Option<&std::path::Path>,
+) -> Latest {
+    latest_by(all, scope, |s| is_conversation(s) && is_operators(s))
+}
+
+/// The folder's own conversation, whatever STARTED it - what the launcher's `--continue` reopens.
+/// [`is_conversation`] also refuses `origin = package`, the word a root records when a bridge's
+/// seat opened it (`--parent-seat`), and that is most of the operator's own sessions on a box a
+/// coding agent drives: the folder was told *nothing is here* over a conversation of 279 rows.
+/// The marks read here are the store's, not a guess at who typed them: no parent edge, not one of
+/// the harness's own helpers, and at least one row said in it.
+fn newest_in_folder(
+    all: Vec<letibot_tokencore::store::StoredSession>,
+    scope: Option<&std::path::Path>,
+) -> Latest {
+    latest_by(all, scope, |s| {
+        s.parent_session_id.is_none() && !letibot_sessionlog::is_daemon_helper(&group_row(s))
+    })
+}
+
+/// The pick both rules share: an exact workspace match first, then newest activity, and the counts
+/// that tell the three ways of having nothing apart. `keep` is the rule, so the arithmetic and the
+/// sentences cannot drift between them.
+fn latest_by(
     mut all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,
+    keep: impl Fn(&letibot_tokencore::store::StoredSession) -> bool,
 ) -> Latest {
     // An exact workspace match beats a descendant of it. Standing in `~` and asking to
     // continue should not hand back the conversation you were having in `~/Projects/rano`
@@ -3845,11 +3892,15 @@ fn newest_conversation(
     }
     let in_scope = all.len();
     let mut hidden = 0usize;
+    let mut children = 0usize;
     let mut empty = 0usize;
     let mut rows = Vec::with_capacity(all.len());
     for s in all {
-        if !is_conversation(&s) || !is_operators(&s) {
+        if !keep(&s) {
             hidden += 1;
+            if s.parent_session_id.is_some() {
+                children += 1;
+            }
         } else if s.items == 0 {
             empty += 1;
         } else {
@@ -3860,6 +3911,7 @@ fn newest_conversation(
         pick: rows.into_iter().next(),
         in_scope,
         hidden,
+        children,
         empty,
     }
 }
@@ -3874,13 +3926,24 @@ fn nothing_to_continue(latest: &Latest, scope: Option<&std::path::Path>) -> Stri
     if latest.in_scope == 0 {
         return format!("no stored session{here}");
     }
-    if latest.hidden == latest.in_scope {
+    if latest.hidden == latest.in_scope && latest.children == latest.in_scope {
         return format!(
             "the {} session(s){here} are all sub-sessions — task children and the merge \
              queue's reviewers — and a sub-session is not a conversation to continue. \
              `letibot` starts a new one here, `letibot session list` lists the conversations on disk, \
              and `--session ID` opens a sub-session by id.",
             latest.in_scope
+        );
+    }
+    if latest.hidden == latest.in_scope {
+        // Named rather than counted as sub-sessions: a folder holding a finished one-shot or the
+        // queue's own row is not a folder of children, and saying it is sends the person looking
+        // for a subagent that was never there.
+        return format!(
+            "the {} session(s){here} hold no conversation to reopen: {} of them are sub-sessions, \
+             and the rest are a one-shot's, the queue's or a shadow's own. `letibot` starts a new \
+             one here, and `--session ID` opens one by id.",
+            latest.in_scope, latest.children
         );
     }
     format!(
@@ -3898,7 +3961,14 @@ fn now_ms() -> i64 {
 }
 
 /// `session show`: one `key value` line per fact, so a shell can `awk` a field out of it.
-pub(crate) fn show_session(s: &letibot_tokencore::store::StoredSession, now: i64) -> String {
+/// `project` is the key the SHARED index records, which is the one fact the row's own file cannot
+/// hold: it is the file the row is in. The launcher passes it as `--project` when it differs from
+/// the folder's own hash, and `-` means this store does not say.
+pub(crate) fn show_session(
+    s: &letibot_tokencore::store::StoredSession,
+    now: i64,
+    project: Option<&str>,
+) -> String {
     let or_dash = |v: Option<&str>| match v {
         Some(v) if !v.is_empty() => v.to_string(),
         _ => "-".to_string(),
@@ -3914,6 +3984,7 @@ pub(crate) fn show_session(s: &letibot_tokencore::store::StoredSession, now: i64
         ("id", s.id.clone()),
         ("title", or_dash(s.title.as_deref())),
         ("workspace", s.workspace_root.clone()),
+        ("project", or_dash(project)),
         ("model", or_dash(Some(&s.model_id))),
         ("role", or_dash(s.role.as_deref())),
         ("origin", or_dash(s.origin.as_deref())),
