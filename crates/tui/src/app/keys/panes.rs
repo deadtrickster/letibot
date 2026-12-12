@@ -495,6 +495,14 @@ impl App {
             }
             SubStop::Agent(i) => {
                 let row = &self.subagents[i];
+                // A QUEUED child has no session to attach to, but the brief it was spawned with is
+                // already here: the `Subagent` event carried it whole and the row cannot show it.
+                // Enter reads the brief instead of the refusal - a row with text behind it is a
+                // thing you open, the rule the todos pane keeps.
+                if row.is_queued() {
+                    self.read_queued_brief(i);
+                    return ControlFlow::Break(None);
+                }
                 if let Some(why) = row.no_session_yet() {
                     // Nothing to attach to yet, and the daemon would refuse the switch by name
                     // anyway; saying it here keeps the operator in the pane they were using.
@@ -508,6 +516,29 @@ impl App {
                 ControlFlow::Break(self.switch_to(id))
             }
         }
+    }
+
+    /// The brief a queued child was spawned with, opened whole: the text the `Subagent` event
+    /// carried and the pane's row has no room for, with the daemon's own sentence about the cap it
+    /// is waiting behind under it. This reads the BRIEF, not the session - there is no session yet,
+    /// which is why `p` and `M` keep their refusals.
+    fn read_queued_brief(&mut self, i: usize) {
+        // `task` is the brief the spawn carried and the only text behind the row. `prompt` is not a
+        // stand-in for it: on a queued row that is the daemon's one-line reason for waiting, which the
+        // row already shows - a popup of it would pass a reason off as the instruction.
+        let row = &self.subagents[i];
+        let text = row.task.trim().to_string();
+        let name = row.name();
+        if text.is_empty() {
+            self.say("that subagent is queued, and the daemon sent no brief with it");
+            return;
+        }
+        // The daemon's own sentence about what it is waiting behind, under the brief it was sent with.
+        let text = match row.queued_for() {
+            Some(why) => format!("{text}\n\n{why}"),
+            None => text,
+        };
+        self.open_text_popup(text, (format!("queued · {name}"), rano::style::Role::Faint));
     }
 
     /// `p`: reading, not moving. The output opens on the `Peeked` reply and this head never leaves

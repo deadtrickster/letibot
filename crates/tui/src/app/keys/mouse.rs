@@ -2,6 +2,7 @@
 //! frame recorded under the pointer (`app::hits`), in that target's own rows.
 
 use super::*;
+use crate::app::panes::SubStop;
 use std::ops::ControlFlow;
 
 impl App {
@@ -357,7 +358,20 @@ impl App {
                     self.queue_sel = k;
                     return self.open_act(Surface::Queue);
                 }
-                Surface::Subagents => self.subagents_sel = k,
+                Surface::Subagents => {
+                    self.subagents_sel = k;
+                    // A QUEUED child's row is a door and not a mark: its Enter opens the brief the
+                    // spawn carried, and a click that only moved the cursor left that text behind a
+                    // key. Every other row keeps the mark alone, because its Enter LEAVES this
+                    // session - a click on a row is nobody's way to navigate away.
+                    if matches!(
+                        self.subagent_stops().get(k),
+                        Some(SubStop::Agent(i))
+                            if self.subagents.get(*i).is_some_and(|r| r.is_queued())
+                    ) {
+                        return self.open_act(Surface::Subagents);
+                    }
+                }
                 Surface::Jobs => self.jobs_sel = k,
                 Surface::Monitors => self.monitors_sel = k,
                 Surface::PluginPane => self.plugin_sel = k,

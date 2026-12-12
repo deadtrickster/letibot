@@ -2263,10 +2263,11 @@ fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
     );
 }
 
-/// A queued child has a handle and no session, so Enter and `p` on its row stay in the pane and say
-/// why instead of asking the daemon for a session it refuses by id.
+/// A queued child has a handle and no session, so `p` stays in the pane and says why. Enter is not that
+/// refusal: the brief the spawn carried is already in the row and the row has no room for it, so Enter
+/// opens it - and `esc` comes back to the pane, not to the conversation.
 #[test]
-fn enter_on_a_queued_child_stays_in_the_pane_and_says_it_has_no_session() {
+fn enter_on_a_queued_child_opens_its_brief_and_esc_comes_back_to_the_pane() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -2298,13 +2299,25 @@ fn enter_on_a_queued_child_stays_in_the_pane_and_says_it_has_no_session() {
         None,
         "Enter asked for a session that does not exist"
     );
-    assert!(a.is_open(Surface::Subagents), "Enter left the pane");
-    let notice = a.notice.clone().unwrap_or_default();
+    let whole = super::redcard::popup_text(&mut a);
     assert!(
-        notice.contains("queued") && notice.contains("nothing to attach to yet"),
-        "{notice:?}"
+        super::redcard::holds(&whole, "port the widgets"),
+        "the brief the spawn carried is not what opened:\n{whole}"
+    );
+    assert!(
+        super::redcard::holds(&whole, "the `[subagents]` running cap is full"),
+        "the row's own reason for waiting is not under the brief:\n{whole}"
+    );
+    assert!(a.is_open(Surface::Subagents), "Enter closed the pane");
+
+    a.key(Key::Esc);
+    assert!(a.diff_popup.is_none(), "esc left the popup open");
+    assert!(
+        a.is_open(Surface::Subagents),
+        "esc took the pane with the popup"
     );
 
+    // `p` is the other door, and it has nothing behind it: reading a child means a session.
     assert_eq!(
         a.key(Key::Char('p')),
         None,
@@ -2312,6 +2325,124 @@ fn enter_on_a_queued_child_stays_in_the_pane_and_says_it_has_no_session() {
     );
     let notice = a.notice.clone().unwrap_or_default();
     assert!(notice.contains("nothing to read yet"), "{notice:?}");
+}
+
+/// A queued row with no brief in it is the one queued row that still has nothing to open, and it says
+/// that rather than opening an empty popup.
+#[test]
+fn a_queued_child_with_no_brief_says_so_instead_of_opening_nothing() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", true)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "queued".into(),
+            prompt: "queued: waiting for a place".into(),
+            role: "coder".into(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    a.key(Key::CtrlG);
+    a.key(Key::Enter);
+    assert!(a.diff_popup.is_none(), "an empty brief opened a popup");
+    let notice = a.notice.clone().unwrap_or_default();
+    assert!(
+        notice.contains("no brief"),
+        "the refusal does not say what is missing: {notice:?}"
+    );
+}
+
+/// A click on a queued child's row is the same door as its Enter. A click on any OTHER row is not: that
+/// row's Enter leaves this session, and a click is nobody's way to navigate away from where they are.
+#[test]
+fn a_click_on_a_queued_child_opens_its_brief_and_on_a_running_one_only_marks() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", true)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-q".into(),
+            state: "queued".into(),
+            prompt: "queued: the cap is full".into(),
+            role: "coder".into(),
+            task: "port the widgets".into(),
+            model: String::new(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-r".into(),
+            state: "running".into(),
+            prompt: "fix the reader".into(),
+            role: "coder".into(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: String::new(),
+        },
+    )));
+    a.key(Key::CtrlG);
+    a.screen(160, 24);
+    let stops = a.subagent_stops();
+    let queued = stops
+        .iter()
+        .position(|s| {
+            matches!(s, SubStop::Agent(i) if a.subagents.get(*i).is_some_and(|r| r.is_queued()))
+        })
+        .expect("the queued child is a stop in the pane");
+    let running = stops
+        .iter()
+        .position(|s| {
+            matches!(s, SubStop::Agent(i) if a.subagents.get(*i).is_some_and(|r| !r.is_queued()))
+        })
+        .expect("the running child is a stop in the pane");
+    // The row the frame drew for a stop, off the frame's own record: the click is aimed by it.
+    let row_of = |a: &App, k: usize| {
+        a.hits
+            .iter()
+            .find(|h| matches!(h.target, Target::Surface(Surface::Subagents)))
+            .and_then(|h| h.stops.iter().find(|(_, s)| *s == k))
+            .map(|(y, _)| *y)
+            .expect("the pane records its rows for the click")
+    };
+
+    let y = row_of(&a, queued);
+    a.key(Key::Click { x: 10, y: y as u16 });
+    assert!(
+        a.diff_popup.is_some(),
+        "a click on the queued row opened nothing"
+    );
+    let whole = super::redcard::popup_text(&mut a);
+    assert!(super::redcard::holds(&whole, "port the widgets"), "{whole}");
+    a.key(Key::Esc);
+
+    a.screen(160, 24);
+    let y = row_of(&a, running);
+    a.key(Key::Click { x: 10, y: y as u16 });
+    assert!(
+        a.diff_popup.is_none(),
+        "a click on a running row opened a popup instead of marking it"
+    );
+    assert_eq!(a.subagents_sel, running, "the click did not mark the row");
+    assert!(
+        a.is_open(Surface::Subagents),
+        "a click on a running row left the pane"
+    );
 }
 
 /// The composer's top edge as the last frame drew it: the row, and the frame's record of where its count
