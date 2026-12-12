@@ -40,12 +40,7 @@ impl Drop for Scratch {
 impl Scratch {
     /// The delivery log's lines, parsed.
     fn records(&self, sid: &str) -> Vec<serde_json::Value> {
-        std::fs::read_to_string(
-            self.0
-                .join("logs")
-                .join(sid)
-                .join(LOG),
-        )
+        std::fs::read_to_string(self.0.join("logs").join(sid).join(LOG))
             .unwrap_or_default()
             .lines()
             .map(|l| serde_json::from_str(l).expect("a record line is JSON"))
@@ -360,7 +355,10 @@ fn a_fold_that_fails_gives_what_it_held_back_to_the_conversation() {
     h.submit_operator("first").expect("the first turn runs");
     let was = h.transcript_id.clone();
     let out = h.compact();
-    assert!(out.is_err(), "the summary turn failed, so the fold did not land");
+    assert!(
+        out.is_err(),
+        "the summary turn failed, so the fold did not land"
+    );
     assert_eq!(h.transcript_id, was, "a failed fold forks nothing");
     assert_eq!(
         crate::room::wake::waiting(sid),
