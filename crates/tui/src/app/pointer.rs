@@ -159,6 +159,10 @@ pub(crate) fn brighten(row: &str, x0: usize, x1: usize) -> String {
     out
 }
 
+/// The placeholder a kitty terminal's graphics protocol fills with a slice of a picture
+/// (`rano::term::graphics`'s rows), which no copy may carry: a picture is `[image N]` instead.
+const PLACEHOLDER: char = '\u{10EEEE}';
+
 /// The first and one-past-last visible, non-blank cells of a row - `None` for a blank one.
 pub(crate) fn text_span(cs: &[char]) -> Option<(usize, usize)> {
     let blank = |c: &char| matches!(*c, ' ' | '\0');
@@ -200,6 +204,18 @@ fn content_span(cs: &[char], gutter: usize) -> Option<(usize, usize)> {
         r + 1
     };
     Some((start, end.max(start)))
+}
+
+/// The id a picture's placeholder cells name: rano sets it as the row's own foreground colour
+/// (`38;2;r;g;b`), the one thing that tells two pictures stacked with no row between them apart.
+/// `None` when the row carries no colour, and then a run of placeholder rows counts as one picture.
+fn picture_id(row: &str) -> Option<u32> {
+    let at = row.find("38;2;")?;
+    let mut field = row[at + 5..].split(|c: char| !c.is_ascii_digit());
+    let r: u32 = field.next()?.parse().ok()?;
+    let g: u32 = field.next()?.parse().ok()?;
+    let b: u32 = field.next()?.parse().ok()?;
+    Some((r << 16) | (g << 8) | b)
 }
 
 /// What a click on a conversation row acts on, below a run marker's clause: the one table a click and
@@ -519,6 +535,11 @@ impl App {
         let gutter = Self::gutter(self.term_cols);
         let (lo, hi) = self.surface_columns(x0);
         let mut lines = Vec::new();
+        // A picture draws as graphics-protocol placeholders, not words, so a copy of them is noise.
+        // A picture is `[image N]` - N counting the pictures the copy meets - one line however many
+        // rows it takes; `shown` is the picture the row above wrote, so its rows are said once.
+        let mut pictures = 0u32;
+        let mut shown: Option<Option<u32>> = None;
         for y in y0..=y1 {
             let Some(row) = self.hint_rows.get(y) else {
                 break;
@@ -526,17 +547,26 @@ impl App {
             let cs = keyhints::cells(row.text());
             // A frame row is none of the selection's: no line, not even an empty one.
             let Some((s, e)) = content_span(&cs, gutter) else {
+                shown = None;
                 continue;
             };
             let (s, e) = (s.max(lo), e.min(hi));
             let from = if y == y0 { x0.max(s) } else { s };
             let to = if y == y1 { (x1 + 1).min(e) } else { e };
-            let line: String = cs
+            let picked = cs
                 .get(from.min(cs.len())..to.max(from).min(cs.len()))
-                .unwrap_or(&[])
-                .iter()
-                .filter(|c| **c != '\0')
-                .collect();
+                .unwrap_or(&[]);
+            if picked.contains(&PLACEHOLDER) {
+                let id = picture_id(row.text());
+                if shown != Some(id) {
+                    pictures += 1;
+                    lines.push(format!("[image {pictures}]"));
+                    shown = Some(id);
+                }
+                continue;
+            }
+            shown = None;
+            let line: String = picked.iter().filter(|c| **c != '\0').collect();
             lines.push(line.trim_end().to_string());
         }
         let text = lines.join("\n");

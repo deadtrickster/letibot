@@ -261,3 +261,219 @@ fn behind_tmux_a_picture_is_uploaded_as_the_wrapped_form() {
         );
     }
 }
+
+/// The same prompt with the picture twice: two parts, so the row draws two thumbnails.
+fn a_prompt_with_two_pictures() -> App {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(1, testing::appended("s.0", "user"))));
+    let picture = || UserPart::Image {
+        media_type: "image/png".into(),
+        data_ref: png_data_ref(320, 200),
+    };
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::TranscriptContent {
+            item_id: "s.0".into(),
+            item: Box::new(TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![
+                    UserPart::Text {
+                        text: "and these two?".into(),
+                    },
+                    picture(),
+                    picture(),
+                ],
+            }),
+        },
+    )));
+    a
+}
+
+/// Copy the rows `from..=to` the way the operator does: a press at the first column of `from`, a
+/// drag across the frame to `to`, and the button up - which is the copy, through `clipboard_out`
+/// (OSC 52). `None` when nothing reached the clipboard at all.
+fn copy_rows(a: &mut App, from: usize, to: usize) -> Option<String> {
+    a.press_at(0, from as u16);
+    a.drag_to(60, to as u16);
+    a.release();
+    a.clipboard_out.clone()
+}
+
+/// The marks the protocol uses to say which row of a picture a placeholder is - a cell of them is
+/// part of the noise a copy used to carry, never a word.
+fn placeholder_marks(copied: &str) -> usize {
+    copied
+        .chars()
+        .filter(|c| ('\u{0300}'..='\u{036F}').contains(c))
+        .count()
+}
+
+/// Copying a conversation is the operator's other door onto a picture, and what a kitty terminal
+/// is handed to fill is the graphics protocol's placeholder cells. A copy carries `[image N]`
+/// instead - on one line, N counting the pictures the copy meets - and the words around it as they were.
+#[test]
+fn a_copied_conversation_names_its_picture_and_carries_no_placeholder_cells() {
+    let mut a = a_prompt_with_a_picture();
+    a.set_proto(rano::term::Proto::Kitty);
+    a.set_features(rano::term::Features::ALL);
+    let screen = a.screen(100, 30);
+    let rows = picture_rows_on(&screen);
+    assert!(!rows.is_empty(), "no thumbnail:\n{}", screen.join("\n"));
+    let words = screen
+        .iter()
+        .position(|l| l.contains("what is this?"))
+        .expect("the operator's row");
+    let copied = copy_rows(&mut a, words, *rows.last().unwrap()).expect("the selection was copied");
+    assert_eq!(
+        copied.matches("[image 1]").count(),
+        1,
+        "one picture, one line of the copy: {copied:?}"
+    );
+    assert!(
+        !copied.contains(PLACEHOLDER),
+        "the placeholder cells survived: {copied:?}"
+    );
+    assert_eq!(
+        placeholder_marks(&copied),
+        0,
+        "the row marks survived: {copied:?}"
+    );
+    assert!(
+        copied.contains("what is this?"),
+        "the operator's own words are kept: {copied:?}"
+    );
+    // The picture's own rows are the one line, and it is the last of the copy; the picture takes
+    // several rows on the glass.
+    assert!(rows.len() > 1, "the premise: a picture of several rows");
+    assert_eq!(
+        copied.lines().last(),
+        Some("[image 1]"),
+        "the picture is one line, after the words: {copied:?}"
+    );
+}
+
+/// Two pictures are two lines, numbered in the order the copy meets them.
+#[test]
+fn two_copied_pictures_are_numbered_in_the_order_the_copy_meets_them() {
+    let mut a = a_prompt_with_two_pictures();
+    a.set_proto(rano::term::Proto::Kitty);
+    a.set_features(rano::term::Features::ALL);
+    let screen = a.screen(100, 40);
+    let rows = picture_rows_on(&screen);
+    assert!(rows.len() > 2, "two thumbnails:\n{}", screen.join("\n"));
+    let words = screen
+        .iter()
+        .position(|l| l.contains("and these two?"))
+        .expect("the operator's row");
+    let copied = copy_rows(&mut a, words, *rows.last().unwrap()).expect("the selection was copied");
+    let first = copied.find("[image 1]").expect("the first picture");
+    let second = copied.find("[image 2]").expect("the second picture");
+    assert!(first < second, "the order the copy met them: {copied:?}");
+    assert_eq!(copied.matches("[image 1]").count(), 1, "{copied:?}");
+    assert_eq!(copied.matches("[image 2]").count(), 1, "{copied:?}");
+    assert!(!copied.contains(PLACEHOLDER), "{copied:?}");
+    assert_eq!(placeholder_marks(&copied), 0, "{copied:?}");
+}
+
+/// A conversation with no picture copies exactly as it did: the rows' own text, the blank line
+/// between two paragraphs kept, and not one character added.
+#[test]
+fn a_text_only_conversation_copies_as_it_always_did() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(
+        1,
+        testing::appended("r.1", "assistant"),
+    )));
+    a.record_item(
+        "r.1",
+        TranscriptItem::Assistant {
+            text: "first paragraph.\n\nsecond paragraph.".into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        },
+    );
+    a.set_features(rano::term::Features::ALL);
+    let screen = a.screen(100, 20);
+    let first = screen
+        .iter()
+        .position(|l| l.contains("first paragraph."))
+        .expect("the reply");
+    let last = screen
+        .iter()
+        .position(|l| l.contains("second paragraph."))
+        .expect("the reply's second paragraph");
+    assert_eq!(last, first + 2, "the premise: a blank row between them");
+    let copied = copy_rows(&mut a, first, last).expect("the selection was copied");
+    assert_eq!(copied, "first paragraph.\n\nsecond paragraph.");
+}
+
+/// An operator's prompt with a picture, then a tool result whose picture the rung can hide.
+fn a_prompt_and_a_results_picture() -> App {
+    let mut a = a_prompt_with_a_picture();
+    a.set_proto(rano::term::Proto::Kitty);
+    let media = letibot_transcript::media::Media::of("shot.png", &png_header(8, 4)).expect("a png");
+    a.apply(ServerFrame::Event(env(
+        3,
+        testing::appended("r.img", "tool_result"),
+    )));
+    a.record_item(
+        "r.img",
+        TranscriptItem::ToolResult {
+            call_id: "c0".into(),
+            name: "read".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "image/png 8×4".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: Some(media),
+            ran_ms: None,
+            decision: None,
+        },
+    );
+    a
+}
+
+/// What the visibility rung hid adds nothing to a copy - not a line, and not a number: the
+/// operator's own picture stays `[image 1]` at the rung that drops the model's working.
+#[test]
+fn a_picture_the_visibility_rung_hides_adds_nothing_to_a_copy() {
+    let mut a = a_prompt_and_a_results_picture();
+    a.set_features(rano::term::Features::ALL);
+    let height = 60;
+    let showing = a.screen(100, height);
+    assert!(
+        placeholders(&showing) > 1,
+        "the premise: both pictures are drawn at the rung that keeps the working:\n{}",
+        showing.join("\n")
+    );
+    let copied = copy_rows(&mut a, 0, height - 1).expect("the selection was copied");
+    assert!(copied.contains("[image 1]"), "{copied:?}");
+    assert!(
+        copied.contains("[image 2]"),
+        "the second picture while it is drawn: {copied:?}"
+    );
+    a.drop_selection();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let hidden = a.screen(100, height);
+    assert!(
+        placeholders(&hidden) > 0 && placeholders(&hidden) < placeholders(&showing),
+        "the rung hid one picture and not the other:\n{}",
+        hidden.join("\n")
+    );
+    let copied = copy_rows(&mut a, 0, height - 1).expect("the selection was copied");
+    assert!(
+        copied.contains("[image 1]"),
+        "the operator's picture still copies: {copied:?}"
+    );
+    assert!(
+        !copied.contains("[image 2]"),
+        "a picture the frame does not draw was named: {copied:?}"
+    );
+    assert!(!copied.contains(PLACEHOLDER), "{copied:?}");
+    assert_eq!(placeholder_marks(&copied), 0, "{copied:?}");
+}
