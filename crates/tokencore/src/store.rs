@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 67;
+pub const SCHEMA_VERSION: i64 = 68;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3232,6 +3232,24 @@ impl Store {
             if table && !have {
                 self.conn()
                     .execute_batch("ALTER TABLE session ADD COLUMN subagent_cap INTEGER")?;
+            }
+        }
+        if from < 68 {
+            // v68: whose the point on a session's row is - `own` for one a person or a seat chose,
+            // `inherited` for a record of the point a child was handed. Additive: a NULLed column,
+            // and every row already here reads as a CHOICE, which is what every row was before a
+            // child could record what it ran at. Guarded by the TABLE, not by the v27 arm that
+            // makes it, for the reason the v66 arm is: a fixture's hand-written `session_mode`
+            // table takes this one too.
+            let table = self.probe(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_mode'",
+            )?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('session_mode') WHERE name = 'point_from'",
+            )?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session_mode ADD COLUMN point_from TEXT")?;
             }
         }
         Ok(())

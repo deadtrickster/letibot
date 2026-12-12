@@ -248,8 +248,10 @@ const EXERCISED: &[&str] = &[
     "set_session_marks",
     "session_marks",
     "set_session_mode",
+    "set_session_mode_from",
     "session_mode",
     "session_mode_at",
+    "session_point_from",
     "confirm_session_allow_all",
     "session_allow_all_confirmed",
     "put_process",
@@ -570,6 +572,27 @@ fn every_project_method_runs_on_a_split_set() {
     s.set_session_mode("s1", "allow-all", None).unwrap();
     assert!(s.session_mode("s1").unwrap().is_some());
     assert!(s.session_mode_at("s1").unwrap().is_some());
+    // And whose the point is: a choice clears the mark, a child's record leaves it, and a session
+    // with no row at all answers `None` rather than guessing.
+    assert_eq!(s.session_point_from("s1").unwrap(), None);
+    s.set_session_mode_from(
+        "s1",
+        "allow-all",
+        Some("2026-12-04T00:00:00Z"),
+        Some("inherited"),
+    )
+    .unwrap();
+    assert_eq!(
+        s.session_point_from("s1").unwrap().as_deref(),
+        Some("inherited")
+    );
+    s.set_session_mode("s1", "allow-all", None).unwrap();
+    assert_eq!(
+        s.session_point_from("s1").unwrap(),
+        None,
+        "a choice clears a mark somebody else left"
+    );
+    assert_eq!(s.session_point_from("s-nobody").unwrap(), None);
     // The record a person's confirm leaves (R418): a stamp only lands on a row that exists, and it
     // outlives the point, so a session that comes back down to automode still says it was confirmed.
     assert!(

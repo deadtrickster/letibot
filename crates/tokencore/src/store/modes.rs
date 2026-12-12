@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS session_mode (
     mode         TEXT NOT NULL,
     consented_at TEXT,
     set_at       INTEGER NOT NULL,
+    -- Whose the point is: NULL (and `own`) for one a person or a seat put HERE, `inherited` for
+    -- the point a child's parent handed it, `inherited-clamped` for the same point seen through
+    -- the child's seat. A record of what a child RAN AT, so the store answers that question and a
+    -- restore reads it; never a choice, or a clamp becomes the child's own word.
+    point_from   TEXT,
     -- R418: the last instant a PERSON confirmed `allow-all` for THIS session, kept when the point
     -- later drops. `consented_at` belongs to the point in force and `set_session_mode` overwrites
     -- it with every move, so a session that came back down to automode lost the fact that its
@@ -173,13 +178,44 @@ impl Store {
         mode: &str,
         consented: Option<&str>,
     ) -> Result<()> {
+        self.set_session_mode_from(session_id, mode, consented, None)
+    }
+
+    /// [`Store::set_session_mode`], with whose the point is.
+    ///
+    /// `from` is `None` for a point somebody CHOSE - a person's `/mode`, a seat's verb, a restore -
+    /// and the word [`Store::session_point_from`] answers when the row is a child's record of the
+    /// point it inherited. A choice clears the mark, so a row cannot go on saying it was inherited
+    /// after somebody moved the session themselves.
+    pub fn set_session_mode_from(
+        &self,
+        session_id: &str,
+        mode: &str,
+        consented: Option<&str>,
+        from: Option<&str>,
+    ) -> Result<()> {
         self.exec(
-            "INSERT INTO session_mode (session_id, mode, consented_at, set_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(session_id) DO UPDATE SET mode = ?2, consented_at = ?3, set_at = ?4",
-            params![session_id, mode, consented, now_ms()],
+            "INSERT INTO session_mode (session_id, mode, consented_at, set_at, point_from)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(session_id) DO UPDATE SET mode = ?2, consented_at = ?3, set_at = ?4,
+                 point_from = ?5",
+            params![session_id, mode, consented, now_ms(), from],
         )?;
         Ok(())
+    }
+
+    /// Whose the point on this session's row is: `None` for one somebody chose, or for no row at
+    /// all, else the word the writer left ([`Store::set_session_mode_from`]).
+    pub fn session_point_from(&self, session_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .at("session_mode")
+            .query_row(
+                "SELECT point_from FROM session_mode WHERE session_id = ?1",
+                params![session_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     /// Stamp the row that a PERSON confirmed `allow-all` for this session at `when`. Only an

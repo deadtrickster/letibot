@@ -108,8 +108,11 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     // never names, so a confirm kept here is invisible to it, which is what
     // that reader always saw - a point with nothing kept beside it
     (67, Arm::Additive), // session.subagent_cap: a NULLed column an older reader never names, so a
-                         // cap set here is invisible to it - and what it reads instead is the
-                         // tree's own `[subagents] max_running`, the number it read before
+    // cap set here is invisible to it - and what it reads instead is the
+    // tree's own `[subagents] max_running`, the number it read before
+    (68, Arm::Additive), // session_mode.point_from: a NULLed column an older reader never names, so
+                         // a child's record of the point it inherited is a row that reader reads
+                         // exactly as it read it before - a point somebody chose
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],
