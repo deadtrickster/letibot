@@ -1036,6 +1036,11 @@ impl Harness {
             self.recall_map.clear();
         }
         if out.is_ok() {
+            // What reached the session while the fold ran, said into the base it landed: a room line,
+            // a child's answer or a job's end is the NEWEST thing the conversation has, and the fork
+            // has just replaced the conversation it arrived in. Said before the wall is measured, so
+            // the count the controller reads is the base as it now stands.
+            self.say_what_the_fold_held();
             let base = self.measure_resident();
             let transcript = self.session.transcript_id.clone();
             // What the new base carries most of, in the units the wall is judged in: the answer to
@@ -1059,6 +1064,67 @@ impl Harness {
             self.apply_a_switch_the_fold_brought();
         }
         out
+    }
+
+    /// What arrived while the fold ran, said as the FIRST row the new base carries.
+    ///
+    /// A fold replaces the conversation, and the delivery doors are the ones that would have said
+    /// these: the room's pen and the watcher's queue hold them for the turn that is running, and a
+    /// fold is not a turn. Left there, they wait for the next wake - another fold, an idle pass away -
+    /// and said into the history before the fork they would be folded away with it. So the fold is
+    /// the door: it takes once, after the summary, and marks what it said. A fold that FAILS takes
+    /// nothing, which is why the failure path needs no put-back: the next door still owes all of it.
+    fn say_what_the_fold_held(&mut self) {
+        let Some(d) = self.deliveries() else {
+            return;
+        };
+        let gatekeepers = &self.gatekeepers;
+        let now = d.between_turns_unread(
+            |c| gatekeepers.contains(&c.job),
+            crate::delivery::Rule::TurnEnd,
+        );
+        if now.is_empty() {
+            return;
+        }
+        let text = now.text();
+        self.trail.say(Speaker::Agent, &text, Some(Instant::now()));
+        let mut sink = CapturingSink::new(self.hub.clone());
+        let row = TranscriptItem::User {
+            // The harness's own voice, the same row a wake writes: this is the session telling
+            // itself what reached it, never the words of whoever sent it.
+            speaker: letibot_transcript::Speaker::Agent,
+            parts: vec![UserPart::Text { text }],
+        };
+        match self.session.append_items(&self.engine, &[row], &mut sink) {
+            Ok(()) => {
+                self.reconcile(&mut sink, &[]);
+                if let Err(e) = self.persist() {
+                    self.hub.warn(
+                        "fork_unstored",
+                        format!(
+                            "what reached this session during the fold is in the conversation \
+                             and not yet in the store ({e}); it is written with the next store \
+                             write, and a restart before then would lose it"
+                        ),
+                    );
+                }
+                // Said, so the same delivery is not owed again: the store's `delivered`, the room's
+                // seen mark, and the one line each in the delivery log.
+                d.stored(&now);
+            }
+            Err(e) => {
+                // The ledger refused the row, so nothing was said: hand it all back, unacked, and
+                // the next door says it in the conversation as it stands.
+                d.put_back(now);
+                self.hub.warn(
+                    "fork_unstored",
+                    format!(
+                        "what reached this session during the fold could not be added to the \
+                         compacted conversation ({e}); it is held again and the next turn says it"
+                    ),
+                );
+            }
+        }
     }
 
     /// The prompt this daemon would seat a NEW conversation with, and the store row for it, or `None` when that
