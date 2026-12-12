@@ -796,6 +796,20 @@ owned by a `session` or `explicit` scope. Everything else ends as a plain `--sto
 daemon that predates this never takes the marker, and the launcher says its jobs ended. The
 reaper's stop of a daemon leaves the same marker and removes one the daemon did not take (d.3).
 
+A restart is all or nothing, because the alternative is a spent turn and no replacement. Before it
+touches anything the launcher asks: is a daemon listening (no: nothing to restart), does it answer
+this build's probe (no: the skew sentence), is the pid it will signal the one holding the socket,
+does that pid name a socket here and this folder, does the record name a LIVE process that is not
+the daemon, and can the marker be written beside the daemon's own socket. Each refusal says which
+check failed and that nothing was interrupted. Only then is the
+signal sent, and the daemon taking the marker is the only proof it heard it - a signal mask
+inherited across `exec` leaves SIGTERM pending for ever, and no check before the signal can see
+that. A daemon that has not taken it in five seconds has nothing interrupted: the marker is removed
+and the refusal says `--stop --force` is the next step. The turns are ended by the daemon's own
+stop (`Registry::close_for_restart`), never by an intercept ahead of it, so a restart that cannot
+complete leaves the turn running; and a stop that returns while the socket still answers is a
+restart that starts nothing over it.
+
 - **Wrapper.** A background job runs as
   `sh -c JOIN letibot-scope <procs> <token> sh -c WRAPPER letibot-job <status> <boundary…> <shell> <command>`.
   Its stdout and stderr are `job-<id>.raw` in the session's scratch directory, opened for append;

@@ -1828,7 +1828,11 @@ impl Harness {
             // its rows carry, and a notice filed after a finished turn is the row that used to
             // make one look unfinished. A park restored with the session owes its turn at its own
             // instant, not now.
-            mid_turn: self.limit_park.is_none() && crate::restart::mid_turn(self.items()),
+            mid_turn: self
+                .limit_park
+                .is_none()
+                .then(|| crate::restart::cut_off(self.items()))
+                .flatten(),
             settlements,
             due: Rows::of(
                 self.due_todo_rows()

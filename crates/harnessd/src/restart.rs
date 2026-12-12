@@ -563,7 +563,73 @@ fn down_span(stop: &Stopped, back_ms: u64) -> String {
 /// boundaries: they change nothing, because one filed after a finished turn is exactly the shape
 /// that used to wake a session at every restart for work it had already done.
 pub fn mid_turn(items: &[TranscriptItem]) -> bool {
-    open_turn_began(items).is_some()
+    cut_off(items).is_some()
+}
+
+/// The turn a stop cut off: what it began with, and whose words those were. A restart notice that
+/// only says "a turn was in flight" leaves the model to guess what was lost - and the operator to
+/// find it in the scrollback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cut {
+    /// The opening row's words, one line, cut to [`CUT_WORDS`].
+    pub said: String,
+    /// The operator's own words (or a peer's), as against a row the harness wrote for itself.
+    pub theirs: bool,
+}
+
+/// How much of a cut turn's opening row a sentence quotes.
+pub const CUT_WORDS: usize = 160;
+
+/// The turn the rows stop in, named by its opening row, `None` when no turn is open.
+pub fn cut_off(items: &[TranscriptItem]) -> Option<Cut> {
+    let began = open_turn_began(items)?;
+    let at = items.get(began)?;
+    let (said, theirs) = match at {
+        TranscriptItem::User { parts, speaker } => (
+            words_of(parts),
+            matches!(speaker, Speaker::Operator | Speaker::Peer { .. }),
+        ),
+        TranscriptItem::Notice { text, .. } => (text.clone(), false),
+        TranscriptItem::Assistant { text, .. } => (text.clone(), false),
+        TranscriptItem::ToolResult { name, .. } => (format!("the {name} call"), false),
+        TranscriptItem::Reasoning { text, .. } => (text.clone(), false),
+        TranscriptItem::System { text, .. } => (text.clone(), false),
+        TranscriptItem::Offer { title, .. } => (title.clone(), false),
+        TranscriptItem::SegmentMark { label, .. } => (label.clone(), false),
+    };
+    Some(Cut {
+        said: one_line(&said, CUT_WORDS),
+        theirs,
+    })
+}
+
+/// The text a `User` row carries: its words joined, and anything that is not text named as what it
+/// was, since a cut turn that was a picture has no sentence to send again.
+fn words_of(parts: &[letibot_transcript::UserPart]) -> String {
+    let mut said: Vec<String> = Vec::new();
+    for part in parts {
+        match part {
+            letibot_transcript::UserPart::Text { text } => said.push(text.clone()),
+            letibot_transcript::UserPart::Image { .. } => said.push("(a picture)".to_string()),
+            letibot_transcript::UserPart::Document { filename, .. } => {
+                said.push(format!("(the document {filename})"))
+            }
+            letibot_transcript::UserPart::FileRef { path, .. } => {
+                said.push(format!("(the file {path})"))
+            }
+        }
+    }
+    said.join(" ")
+}
+
+/// One line of at most `most` characters, on a character boundary, with an ellipsis when it was
+/// cut: a notice is a sentence, and a prompt is a paragraph.
+pub fn one_line(text: &str, most: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match flat.char_indices().nth(most) {
+        Some((at, _)) => format!("{}…", &flat[..at]),
+        None => flat,
+    }
 }
 
 /// Where the turn the rows stop in BEGAN: the index of the row that opened it, `None` when no turn
@@ -702,8 +768,10 @@ fn cut(content: &str) -> String {
 /// and not a row. Every arm is a fact in the store or on the board. None of them is prose.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Owed {
-    /// A turn was in flight when the rows stopped - [`mid_turn`].
-    pub mid_turn: bool,
+    /// The turn that was in flight when the rows stopped, with the words it began with -
+    /// [`cut_off`]. `None` for a session between turns: a notice filed after a finished turn is
+    /// not one.
+    pub mid_turn: Option<Cut>,
     /// Settlements this daemon wrote and nobody has been told about - a child that answered
     /// or a job that ended, into a session nobody was holding
     /// (`Harness::deliver_settlements_left_undelivered`).
@@ -726,7 +794,7 @@ pub struct Owed {
 impl Owed {
     /// Whether there is anything at all - the one question the door is chosen on.
     pub fn any(&self) -> bool {
-        self.mid_turn
+        self.mid_turn.is_some()
             || self.promise
             || self.announced.is_some()
             || self.settlements > 0
@@ -745,7 +813,9 @@ impl Owed {
             }
         }
         let mut parts: Vec<String> = Vec::new();
-        if self.mid_turn {
+        if self.mid_turn.is_some() {
+            // The cut's own words are a SENTENCE of their own (`nothing_running_but`): the arms
+            // here are fixed words a head reads by prefix, and a prompt is not.
             parts.push("a turn was in flight when the rows stopped".into());
         }
         if let Some(said) = &self.announced {
@@ -814,9 +884,20 @@ pub fn nothing_running_but(stop: &Stopped, back_ms: u64, owed: &Owed) -> String 
     } else {
         ""
     };
+    // The turn a stop cut off is the one thing here that is NOT on the board, so it says how to
+    // get it back: the operator's words are theirs to send again, and a row the harness wrote is
+    // work that this turn is already for.
+    let cut = match &owed.mid_turn {
+        Some(cut) if cut.theirs => format!(
+            " The turn that was cut off began with the operator's words \"{}\" - nothing of it \
+             carried over, so send it again if it is still wanted.",
+            cut.said
+        ),
+        _ => String::new(),
+    };
     format!(
-        "{clock} Nothing was running. This session owes work — {work}. Carry on with that work \
-         now{promise} and report it. {QUIET_END}"
+        "{clock} Nothing was running. This session owes work — {work}.{cut} Carry on with that \
+         work now{promise} and report it. {QUIET_END}"
     )
 }
 

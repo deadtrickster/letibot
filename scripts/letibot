@@ -180,6 +180,23 @@ pid_argv() { # pid_argv PID
   fi
   tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null
 }
+# The socket a daemon ITSELF was started on, read off its argv. `$SOCKET` is what a head talks to,
+# and inside a session that is `$LETIBOT_SOCKET` - the PEER socket - while the daemon's own is the
+# one it named: the restart marker is looked for beside THIS one, or the daemon never sees it and
+# its jobs end as a plain stop ends them.
+daemon_socket() { # daemon_socket PID
+  local prev="" w
+  while IFS= read -r w; do
+    if [ "$prev" = --socket ]; then
+      printf '%s' "$w"
+      return 0
+    fi
+    prev="$w"
+  done <<EOF
+$(pid_argv "$1")
+EOF
+  return 1
+}
 # The pids listening on a unix socket, by its bound path — which both `ss` and `lsof`
 # still report after the file has been unlinked, the case `live` below is written for.
 # Each listing runs to completion before the match, for the SIGPIPE reason `live` gives.
@@ -2216,6 +2233,10 @@ STOP_TENTHS=60
 # A forced stop keeps FIVE seconds for its SIGTERM window: the SIGKILL is the whole of what
 # `--force` is for, and the daemon's own VM and child teardown is bounded by then (cli.rs).
 FORCE_TENTHS=10
+# How long a restart waits for its daemon to TAKE the signal - the marker beside the socket going
+# away, which a daemon does in its handler. It is not the stop's bound: a daemon that has not
+# taken the signal by then is a restart that must not interrupt anything (five seconds, in tenths).
+HEARD_TENTHS=10
 
 # log_at LOG -- how many bytes the log holds now, 0 when there is none. A stop reads what the
 # daemon wrote AFTER this point, so the step a PREVIOUS run last said is never read as this one's.
@@ -2869,9 +2890,68 @@ SESSIONS_EOF
     restart_args=()
     _restart_provider="$(json_str provider "$RECORD")"
     _restart_model="$(json_str model "$RECORD")"
+    # restart_ready -- every check a restart can make before it touches anything. A restart is all
+    # or nothing: a turn spent on a daemon that is then never replaced is worse than a refusal, so
+    # each refusal here says which check failed and that nothing was interrupted.
+    # Sets RESTART_SOCKET: the socket the DAEMON named, which is where the marker goes.
+    restart_ready() {
+      local pid listening recorded
+      if ! live; then
+        die "nothing is listening on $SOCKET, so there is no daemon to restart
+         Nothing was signalled and no turn was interrupted; \`letibot\` starts one."
+      fi
+      # Listening with its socket file gone: nothing can reach it, and its own refusal says what to
+      # do about it (a hand on the process). Nothing has been signalled here either.
+      if live_detached; then refuse_detached; fi
+      # `up` is the probe, not a socket dump: it is the one question that separates a daemon that
+      # speaks this build's protocol from a file something else left behind.
+      if ! up; then
+        # A skew is the one refusal with a sentence of its own: both numbers, and `--stop`.
+        version_skew_or_continue
+        die "the daemon on $SOCKET did not answer this build's probe (${PROBE:-no answer})
+         Nothing was signalled and no turn was interrupted; \`letibot --stop\` sends SIGKILL."
+      fi
+      pid="$(daemon_pid || true)"
+      listening="$(socket_pids "$SOCKET" | head -1 || true)"
+      if [ -z "$pid" ] || [ "$pid" != "$listening" ]; then
+        die "the daemon that would be signalled is not the one listening on $SOCKET
+         The record/kernel said ${pid:-nothing}, the socket said ${listening:-nothing}.
+         Nothing was signalled and no turn was interrupted; \`letibot --ls\` lists what is here."
+      fi
+      # The socket the daemon itself names: inside a session `$SOCKET` is the peer socket a head
+      # talks to, and the marker has to sit beside the daemon's own or it is never read.
+      RESTART_SOCKET="$(daemon_socket "$pid" || true)"
+      if [ -z "$RESTART_SOCKET" ] || [ ! -S "$RESTART_SOCKET" ]; then
+        die "pid $pid does not name a socket this launcher can write beside
+         Nothing was signalled and no turn was interrupted; \`letibot --ls\` lists what is here."
+      fi
+      # And it has to be THIS folder's daemon: a recycled pid would be another process, and a
+      # daemon's argv names the folder it serves.
+      if ! pid_argv "$pid" | grep -qxF -- "$WORKSPACE"; then
+        die "pid $pid is not this folder's daemon, so nothing was signalled
+         Nothing was signalled and no turn was interrupted; \`letibot --ls\` lists what is here."
+      fi
+      # The record is what the restart re-opens the daemon with (model, provider) and what a box
+      # without `ss`/`lsof` stops by pid. A record naming a process that is ALIVE and is not the
+      # daemon is the one that would hit the wrong process; one naming a pid that is gone is a
+      # leftover, and `--stop` removes it.
+      recorded="$(record_field pid)"
+      if [ -n "$recorded" ] && [ "$recorded" != "$pid" ] && pid_alive "$recorded"; then
+        die "the record beside $SOCKET names pid $recorded, a live process that is not the daemon ($pid)
+         A record naming another process cannot be stopped by pid without hitting the wrong one.
+         Nothing was signalled and no turn was interrupted; \`letibot --status\` says what is up."
+      fi
+      if [ ! -w "$(dirname "$RESTART_SOCKET")" ]; then
+        die "the restart marker cannot be written beside $RESTART_SOCKET
+         Nothing was signalled and no turn was interrupted."
+      fi
+    }
+    RESTART_SOCKET=""
     if daemon_pid >/dev/null; then
-      marker="$SOCKET.restart"
-      : >"$marker"
+      restart_ready
+      marker="$RESTART_SOCKET.restart"
+      : >"$marker" || die "the restart marker could not be written at $marker
+         Nothing was signalled and no turn was interrupted."
       if ! LETIBOT_STOP_REASON="letibot --restart" LETIBOT_RESTART_STEPS=1 "$0" --stop; then
         rm -f "$marker"
         exit 1
@@ -2879,6 +2959,12 @@ SESSIONS_EOF
       if [ -e "$marker" ]; then
         rm -f "$marker"
         echo "letibot: that daemon predates --restart, so it ended its jobs as --stop does" >&2
+      fi
+      # A stop that says it succeeded while the socket still answers killed something else, or a
+      # second daemon took the folder. Either way nothing may be started over it.
+      if live; then
+        die "the daemon at $SOCKET is still serving after its stop, so no new daemon was started over it
+         Its pid is $(daemon_pid 2>/dev/null || echo unknown); \`letibot --stop --force\` is the next step."
       fi
     fi
     if [ -n "$_restart_provider" ]; then restart_args+=(--provider "$_restart_provider"); fi
@@ -2910,15 +2996,15 @@ SESSIONS_EOF
     [ -n "$STOP_AT" ] && STOP_REASON="$STOP_REASON $STOP_AT"
     # interrupt SOCKET -- abort the daemon's running turns; on failure INTR_FAILED holds why.
     # Not `|| true`: a failed interrupt is why a daemon then goes on past SIGTERM,
-    # and the sentence after it has to say so instead of blaming the signal.
+    # and the sentence after it has to say so instead of blaming the signal. A restart never gets
+    # here: its turns are ended by the daemon's own stop, AFTER the signal is known to be heard.
     INTR_FAILED=""
+    # Where a restart's log readings begin: taken BEFORE its signal, so what the daemon says as it
+    # starts stopping is this stop's and not a previous run's.
+    RESTART_LOG_FROM=""
     interrupt() {
       local out
       INTR_FAILED=""
-      if [ "$RESTART_STEPS" = 1 ]; then
-        interrupt_steps "$1"
-        return 0
-      fi
       if out="$("$BIN/letibot-tui" --socket "$1" --interrupt-all --reason "$STOP_REASON" 2>&1)"; then
         [ -z "$out" ] || printf '%s\n' "$out"
       else
@@ -2927,52 +3013,37 @@ SESSIONS_EOF
         echo "letibot: the interrupt did not go through: $INTR_FAILED" >&2
       fi
     }
-    # interrupt_steps SOCKET -- `interrupt` as a restart's step: the turns named as the
-    # interrupt reaches them, and the clock while they wind down. No turns, no line.
-    interrupt_steps() {
-      local out ipid rc t0 ids line="" said="" i=0
-      out="$(mktemp "${TMPDIR:-/tmp}/letibot-intr.XXXXXX")"
-      t0="$(now_us)"
-      "$BIN/letibot-tui" --socket "$1" --interrupt-all --reason "$STOP_REASON" >"$out" 2>&1 &
-      ipid=$!
-      while kill -0 "$ipid" 2>/dev/null; do
-        ids="$(sed -n 's/^  \(.*\) · interrupted$/\1/p' "$out")"
-        if [ -n "$ids" ]; then
-          line="$(turns_line "$ids")"
-          if [ "$i" -ge 5 ] && [ "$line" != "$said" ]; then
-            said="$line"
-            step_said "$line"
-          fi
-          step_live "$line · $(since "$t0")"
-        fi
-        sleep 0.2
+    # restart_heard PID -- signal the daemon and wait for it to TAKE the signal. The restart marker
+    # it removes is the only proof a daemon heard it (a mask inherited across `exec` leaves the
+    # signal pending for ever, and no check before the signal can see that). Returns 1 with
+    # NOTHING interrupted: the turns are still running on a daemon that is still up.
+    restart_heard() {
+      local pid="$1" marker i=0
+      # Beside the socket the DAEMON named, not the one this process resolved: inside a session
+      # `$SOCKET` is the peer socket, and a marker there is one the daemon never reads.
+      marker="$(daemon_socket "$pid" || true)"
+      [ -n "$marker" ] || marker="$SOCKET"
+      marker="$marker.restart"
+      if ! kill "$pid" 2>/dev/null; then
+        rm -f "$marker"
+        echo "letibot: pid $pid could not be signalled, so it was NOT stopped" >&2
+        echo "         Nothing was interrupted: its turns are still running." >&2
+        return 1
+      fi
+      while [ "$i" -lt "$HEARD_TENTHS" ]; do
+        # Taken, or the daemon is gone - either way it heard it. A daemon that predates the
+        # marker dies without removing it, which is why the pid is the second half of the test.
+        [ -e "$marker" ] || return 0
+        pid_alive "$pid" || return 0
+        sleep 0.5
         i=$((i + 1))
       done
-      rc=0
-      wait "$ipid" || rc=$?
-      ids="$(sed -n 's/^  \(.*\) · interrupted$/\1/p' "$out")"
-      [ -z "$ids" ] || line="$(turns_line "$ids")"
-      if [ "$rc" = 0 ]; then
-        [ -z "$line" ] || step_line "$line · stopped ($(since "$t0"))"
-      else
-        INTR_FAILED="$(sed 's/^letibot-tui: //' "$out" | tail -1)"
-        [ -n "$INTR_FAILED" ] || INTR_FAILED="letibot-tui --interrupt-all failed"
-        [ -z "$line" ] || step_line "$line · not stopped ($(since "$t0"))"
-        echo "letibot: the interrupt did not go through: $INTR_FAILED" >&2
-      fi
-      rm -f "$out"
-    }
-    # turns_line IDS -- `restart: interrupting 2 running turns (s-1, s-2)`, at most two ids named.
-    turns_line() {
-      local n shown
-      n="$(printf '%s\n' "$1" | grep -c .)"
-      shown="$(printf '%s\n' "$1" | head -2 | paste -sd, - | sed 's/,/, /g')"
-      [ "$n" -le 2 ] || shown="$shown, +$((n - 2))"
-      if [ "$n" = 1 ]; then
-        echo "restart: interrupting 1 running turn ($shown)"
-      else
-        echo "restart: interrupting $n running turns ($shown)"
-      fi
+      rm -f "$marker"
+      echo "letibot: the daemon (pid $pid) did not take SIGTERM in $((HEARD_TENTHS / 2))s, so it was NOT stopped" >&2
+      echo "         Nothing was interrupted: its turn is still running. A daemon started by a parent" >&2
+      echo "         that blocks the stop signals inherits the mask, and only SIGKILL takes it:" >&2
+      echo "         \`letibot --stop --force\` is the next step (it ends the host jobs)." >&2
+      return 1
     }
     # not_stopped LINE PID ADVICE LOG FROM SECONDS -- the sentence for a daemon still there after
     # its wait, and only THEN the advice: `--force` is the last resort, not the first suggestion.
@@ -2993,13 +3064,21 @@ SESSIONS_EOF
       fi
       echo "  $3    sends SIGKILL; the record is kept until it is gone" >&2
     }
-    # stop_one LINE PID LOG ADVICE -- signal one daemon and wait for it as long as this verb
-    # promises, relaying what it says it is waiting for. `--force` keeps its five seconds and
+    # stop_one LINE PID LOG ADVICE [SIGNALLED] -- signal one daemon and wait for it as long as this
+    # verb promises, relaying what it says it is waiting for. `--force` keeps its five seconds and
     # then SIGKILLs; a plain stop waits STOP_TENTHS and never kills. Returns 0 when it is gone.
+    # A restart passes SIGNALLED=1: its signal went out in `restart_heard`, and a second one is the
+    # daemon's own `exiting now` arm, which settles nothing. Its log lines are read from
+    # RESTART_LOG_FROM, taken before that signal, or the first thing the daemon says about stopping
+    # would be before the window and never relayed.
     stop_one() {
-      local line="$1" pid="$2" log="$3" advice="$4" from waited
-      from="$(log_at "$log")"
-      kill "$pid" 2>/dev/null || true
+      local line="$1" pid="$2" log="$3" advice="$4" signalled="${5:-}" from waited
+      if [ "$signalled" = 1 ] && [ -n "$RESTART_LOG_FROM" ]; then
+        from="$RESTART_LOG_FROM"
+      else
+        from="$(log_at "$log")"
+      fi
+      [ "$signalled" = 1 ] || kill "$pid" 2>/dev/null || true
       if [ "$FORCE" = 1 ]; then
         waited=$((FORCE_TENTHS / 2))
         wait_gone "$pid" "$FORCE_TENTHS" || true
@@ -3073,14 +3152,24 @@ SESSIONS_EOF
     fi
     need_where
     if p="$(daemon_pid)"; then
-      # Abort the turns before the signal: a busy worker otherwise finishes after SIGTERM with
-      # its socket gone, and the next start is refused by the lock. The room is skipped, since
-      # `--interrupt-all` speaks the session protocol, which its socket does not.
-      [ "$(record_field role)" = room ] || interrupt "$SOCKET"
+      if [ "$RESTART_STEPS" = 1 ]; then
+        # A restart is all or nothing: the signal goes FIRST, and nothing is interrupted until
+        # the daemon has shown it heard it (it takes the marker beside its socket). Its own stop
+        # then ends the turns - `Registry::close_for_restart` interrupts every session with one in
+        # flight - so a daemon that cannot take the signal leaves its turn RUNNING instead of
+        # spending it for a replacement that never comes.
+        RESTART_LOG_FROM="$(log_at "$LOG")"
+        restart_heard "$p" || exit 1
+      else
+        # Abort the turns before the signal: a busy worker otherwise finishes after SIGTERM with
+        # its socket gone, and the next start is refused by the lock. The room is skipped, since
+        # `--interrupt-all` speaks the session protocol, which its socket does not.
+        [ "$(record_field role)" = room ] || interrupt "$SOCKET"
+      fi
       # "stopped" is said after the process is gone, and only then is the record removed. The wait
       # is the daemon's own bound (thirty seconds), with its `stopping: ...` lines relayed.
       line="$(daemon_line)"
-      if stop_one "$line" "$p" "$LOG" "letibot --stop --force${STOP_AT:+ $STOP_AT}"; then
+      if stop_one "$line" "$p" "$LOG" "letibot --stop --force${STOP_AT:+ $STOP_AT}" "$RESTART_STEPS"; then
         [ "$RESTART_STEPS" = 1 ] || echo "stopped $line"
         rm -f "$RECORD"
       else

@@ -792,7 +792,9 @@ fn launcher_interrupt_before_close_keeps_child_resumable() {
         stub.arrived() >= 1
     });
 
-    // `letibot --restart`'s interrupt, the way `letibot-tui --interrupt-all` sends it.
+    // The interrupt a STOP sends over the socket, the way `letibot-tui --interrupt-all` sends it
+    // (`--stop` asks a head to; a `--restart` sends none, and the daemon's own close ends the
+    // turns - both land here).
     let socket = letibot_sessionlog::testing::socket_path(&dir.root, "d.sock");
     let server = letibot_sessionlog::server::serve_registry(one.registry.clone(), &socket)
         .expect("the socket binds");

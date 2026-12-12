@@ -221,7 +221,10 @@ fn the_tuis_restart_card_fixtures_are_what_the_daemon_writes() {
         &nothing_running_but(&quick, BACK, &promise),
     );
     let mut work = promise.clone();
-    work.mid_turn = true;
+    work.mid_turn = Some(crate::restart::Cut {
+        said: "deploy it, then tell me what the gate said".into(),
+        theirs: true,
+    });
     work.settlements = 2;
     work.due = Rows::of(["deploy, once the gate is green"].into_iter());
     work.plan = Rows::of(["finish the migration", "then update the notes"].into_iter());

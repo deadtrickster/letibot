@@ -305,6 +305,16 @@ impl Daemon {
                 libc::signal(sig, on_signal as *const () as libc::sighandler_t);
             }
         }
+        // A signal MASK survives `exec`, and `letibot-mcp` blocks SIGTERM around the daemons it
+        // starts: that daemon's SIGTERM stays pending for ever and only SIGKILL takes it. Unblocked
+        // here, after the handlers and before the signal thread, which inherits it.
+        unsafe {
+            let mut unblock: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut unblock);
+            libc::sigaddset(&mut unblock, libc::SIGTERM);
+            libc::sigaddset(&mut unblock, libc::SIGINT);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &unblock, std::ptr::null_mut());
+        }
 
         let registry = self.registry().clone();
         let rfd = read.as_raw_fd();

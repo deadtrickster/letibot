@@ -649,7 +649,9 @@ fn a_restart_keeps_the_job_through_every_stop_step_and_the_next_daemon_takes_it_
     assert!(text.contains("still running, reattached"), "{text}");
 }
 
-/// The marker the launcher leaves is the one the daemon takes: two spellings of one path.
+/// The marker the launcher leaves is the one the daemon takes: two spellings of one path. It is
+/// beside the socket the DAEMON named - inside a session the launcher's `$SOCKET` is the peer
+/// socket a head talks to, and a marker there is one the daemon never reads.
 #[test]
 fn the_restart_marker_is_where_the_launcher_leaves_it() {
     let at = crate::daemon::restart_marker(std::path::Path::new("/run/user/1/letibot/h-abc.sock"));
@@ -659,7 +661,15 @@ fn the_restart_marker_is_where_the_launcher_leaves_it() {
     );
     let launcher = include_str!("../../../../../scripts/letibot");
     assert!(
-        launcher.contains("marker=\"$SOCKET.restart\""),
+        launcher.contains("marker=\"$RESTART_SOCKET.restart\"")
+            && launcher.contains("marker=\"$marker.restart\""),
         "the launcher moved it"
+    );
+    // Both spellings come off the daemon's own argv rather than the launcher's `$SOCKET`: that is
+    // the peer socket inside a session, and the marker written beside it is never taken.
+    assert!(
+        launcher.contains("RESTART_SOCKET=\"$(daemon_socket \"$pid\" || true)\"")
+            && launcher.contains("marker=\"$(daemon_socket \"$pid\" || true)\""),
+        "the launcher writes the marker beside a socket the daemon did not name"
     );
 }

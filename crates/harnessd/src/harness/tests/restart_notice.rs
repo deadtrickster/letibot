@@ -532,6 +532,12 @@ fn a_turn_cut_off_mid_work_makes_the_restart_a_turn() {
         text.contains("a turn was in flight when the rows stopped"),
         "{text}"
     );
+    // Nothing here was the operator's to send again: the row that opened the turn is the harness's
+    // own, so the notice asks for no prompt back.
+    assert!(
+        !text.contains("send it again"),
+        "a cut turn the harness opened is not a prompt to send again: {text}"
+    );
     assert_eq!(
         h.restart_notices,
         vec![text.clone()],
@@ -565,6 +571,16 @@ fn a_prompt_nobody_answered_makes_the_restart_a_turn() {
     let mut h = reopened(&dir, id);
     let text = h.restore_after_restart().expect("a restart is said");
     assert!(text.contains("a turn was in flight"), "{text}");
+    // The turn the stop cut off is named by the words it began with, and the notice says how to
+    // run them again: the operator's prompt does not run itself on the new daemon.
+    assert!(
+        text.contains("\"carry on with the second half\""),
+        "the notice quotes the words the cut turn began with: {text}"
+    );
+    assert!(
+        text.contains("send it again if it is still wanted"),
+        "and says how to run them on this daemon: {text}"
+    );
     assert_eq!(
         h.restart_notices,
         vec![text.clone()],

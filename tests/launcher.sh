@@ -1404,6 +1404,9 @@ sock = sys.argv[sys.argv.index("--socket") + 1]
 key = hashlib.sha256(ws.encode()).hexdigest()[:12]
 log = os.path.join(os.environ["HOME"], "logs", "harnessd-" + key + ".log")
 slow = "--stuck" not in sys.argv
+# A daemon that TAKES SIGTERM and does nothing with it: what a signal mask inherited across `exec`
+# looks like from outside, and the case `letibot --restart` must refuse rather than spend a turn on.
+deaf = "--deaf" in sys.argv
 s = socket.socket(socket.AF_UNIX)
 try:
     os.unlink(sock)
@@ -1412,6 +1415,8 @@ except FileNotFoundError:
 s.bind(sock)
 s.listen(4)
 def bye(_sig, _frm):
+    if deaf:
+        return
     # A daemon of this build reads the restart marker, which is what keeps its jobs.
     try:
         os.unlink(sock + ".restart")
@@ -1507,18 +1512,18 @@ STUB
     "$T/run/letibot/$key.json" 2> /dev/null | head -1)" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
 
-  # A restart says each step as it happens, one line per step, in order, and a slow interrupt and a slow exit each say what they
-  # wait for. Off a terminal, so no live redraws.
+  # A restart is ALL OR NOTHING: the signal goes first, the daemon taking the restart marker is the
+  # proof it heard it, and nothing is interrupted until then. A restart therefore never calls
+  # `--interrupt-all` - the daemon's own stop ends its turns - and the stub refuses it by name so a
+  # regression that reintroduces the interrupt is a failed case and not a silent extra.
   cat > "$T/bin/letibot-tui" << 'STUB'
 #!/usr/bin/env bash
 for a in "$@"; do
   case "$a" in
     --probe) exit 0 ;;
     --interrupt-all)
-      echo "  s-restart-1 · interrupted"
-      sleep 2
-      echo "all turns stopped"
-      exit 0
+      echo "letibot-tui: the interrupt ran on a restart" >&2
+      exit 9
       ;;
   esac
 done
@@ -1529,8 +1534,6 @@ STUB
   restart_pid="$(slow_daemon "$T/restart")"
   out="$(RUN_WS="$T/restart" run "$DEFAULT_ONLY" --restart)"
   in_order "--restart says its steps in order" "$out" \
-    "^restart: interrupting 1 running turn \(s-restart-1\)$" \
-    "^restart: interrupting 1 running turn \(s-restart-1\) · stopped \([0-9]+\.[0-9]s\)$" \
     "^restart: waiting for the daemon to exit \(pid $restart_pid\)" \
     "^restart: the daemon exited \(pid $restart_pid, [0-9]+\.[0-9]s\)$" \
     "^restart: starting harnessd \(built [0-9]{2}:[0-9]{2}\) · up \(" \
@@ -1538,10 +1541,65 @@ STUB
     "THE HEAD RAN"
   expect "  ...and the slow exit names what the daemon waits on" "$out" \
     "^restart: waiting for the daemon to exit \(pid $restart_pid\) - waiting up to 5s for subagent threads"
+  refuse "  ...and a restart never interrupts a turn: the daemon's own stop ends it" "$out" \
+    "the interrupt ran on a restart"
   refuse "  ...and none of the plain stop's and start's lines" "$out" \
     "^stopped |no harnessd for|all turns stopped|predates --restart"
   kill "$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
     "$T/run/letibot/$(printf '%s' "$(cd "$T/restart" && pwd -P)" | key12).json" 2> /dev/null | head -1)" 2> /dev/null || true
+  rm -f "$T/run/letibot/"*.json
+
+  # AND A STOP THAT CANNOT COMPLETE INTERRUPTS NOTHING. A daemon that takes SIGTERM and does
+  # nothing with it (what a mask inherited across `exec` looks like from outside) is exactly the
+  # case that spent a turn for a daemon that was never replaced: five seconds, a refusal, and the
+  # turn still running on a daemon that is still up.
+  mkdir -p "$T/deaf"
+  deaf_pid="$(slow_daemon "$T/deaf" --deaf)"
+  out="$(RUN_WS="$T/deaf" run "$DEFAULT_ONLY" --restart)"
+  expect "a restart whose daemon does not take SIGTERM is refused by name" "$out" \
+    "^letibot: the daemon \(pid $deaf_pid\) did not take SIGTERM in 5s, so it was NOT stopped"
+  expect "  ...and says nothing was interrupted" "$out" "Nothing was interrupted: its turn is still running"
+  refuse "  ...and the turn was not interrupted" "$out" "the interrupt ran on a restart"
+  refuse "  ...and no daemon was started over the one still up" "$out" "THE HEAD RAN"
+  expect "  ...the daemon is still there" "$([ -z "$(ps -o stat= -p "$deaf_pid" 2> /dev/null)" ] && echo gone || echo up)" "^up$"
+  refuse "  ...and the marker is not left behind for a plain stop to read" \
+    "$([ -e "$T/run/letibot/$(printf '%s' "$(cd "$T/deaf" && pwd -P)" | key12).sock.restart" ] && echo there || echo no)" "^there$"
+  kill "$deaf_pid" 2> /dev/null || true
+  rm -f "$T/run/letibot/"*.json
+
+  # A RECORD THAT NAMES ANOTHER PROCESS is a restart with nowhere to send its signal: every check
+  # that can be made is made before anything happens, and the refusal names the check.
+  mkdir -p "$T/moved"
+  moved_pid="$(slow_daemon "$T/moved")"
+  bash -c 'sleep 60; :' _ & other_pid=$!
+  _moved_ws="$(cd "$T/moved" && pwd -P)"
+  _moved_key="$(printf '%s' "$_moved_ws" | key12)"
+  printf '{"pid": %s, "workspace": "%s", "socket": "%s"}' "$other_pid" "$_moved_ws" \
+    "$T/run/letibot/$_moved_key.sock" > "$T/run/letibot/$_moved_key.json"
+  out="$(RUN_WS="$T/moved" run "$DEFAULT_ONLY" --restart)"
+  expect "a record naming another pid refuses the restart before anything" "$out" \
+    "^letibot: the record beside .* names pid $other_pid, a live process that is not the daemon \\($moved_pid\\)"
+  expect "  ...and says nothing was interrupted" "$out" "Nothing was signalled and no turn was interrupted"
+  refuse "  ...and nothing was interrupted" "$out" "the interrupt ran on a restart"
+  refuse "  ...and no second daemon was started" "$out" "THE HEAD RAN"
+  expect "  ...neither process was signalled" "$([ -z "$(ps -o stat= -p "$other_pid" 2> /dev/null)" ] && echo gone || echo up)" "^up$"
+  kill "$other_pid" "$moved_pid" 2> /dev/null || true
+  rm -f "$T/run/letibot/"*.json
+
+  # NOTHING LISTENING, a record naming a live pid: a daemon is not there, so there is nothing to
+  # restart and no signal to send. Refused before anything, naming what it found.
+  mkdir -p "$T/absent"
+  bash -c 'sleep 60; :' _ & absent_pid=$!
+  _absent_ws="$(cd "$T/absent" && pwd -P)"
+  _absent_key="$(printf '%s' "$_absent_ws" | key12)"
+  printf '{"pid": %s, "workspace": "%s", "socket": "%s"}' "$absent_pid" "$_absent_ws" \
+    "$T/run/letibot/$_absent_key.sock" > "$T/run/letibot/$_absent_key.json"
+  out="$(RUN_WS="$T/absent" run "$DEFAULT_ONLY" --restart)"
+  expect "a restart of a folder with nothing listening is refused" "$out" \
+    "^letibot: nothing is listening on .* so there is no daemon to restart"
+  expect "  ...and says nothing was signalled" "$out" "Nothing was signalled and no turn was interrupted"
+  refuse "  ...and no daemon was started" "$out" "THE HEAD RAN"
+  kill "$absent_pid" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
 else
   echo "skip the stop and start-wait cases: no python3"
