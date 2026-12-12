@@ -157,4 +157,5 @@ mod switch_cost;
 mod unbounded;
 mod usage_notice;
 mod waiting;
+mod watch_waits;
 mod workspace;

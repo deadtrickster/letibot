@@ -726,6 +726,10 @@ impl Harness {
         // The room's lines are not said here: they share a queue with the results, said in arrival
         // order below ([`Deliveries::between_turns_unread`]). Restored children get one line each,
         // counted with the queue's notices since both are store facts, not settlements.
+        // Every watch that ends rings a wake, and this is that door: the row that waited on it
+        // stops waiting here, not at the idle pass a session kept busy by prompts never reaches.
+        // The note it pushes rides the turn below, beside the sentence saying the watch ended.
+        self.resolve_ended_waits();
         let board_taken = std::mem::take(&mut self.board_notices);
         notices.extend(self.say_all(&Facts::Steer, board_taken.clone()));
         // And what an operator's verb left for this session without knowing which thread serves
