@@ -231,7 +231,9 @@ impl HubSteering {
             CommandKind::Slash { line } => matches!(
                 crate::slash::Slash::parse(line),
                 crate::slash::Slash::ModelsSet {
-                    when: crate::slash::ModelsWhen::NextRound | crate::slash::ModelsWhen::Now,
+                    when: crate::slash::ModelsWhen::NextRound
+                        | crate::slash::ModelsWhen::Now
+                        | crate::slash::ModelsWhen::OnCompaction,
                     ..
                 }
             ),

@@ -926,7 +926,8 @@ fn a_switch_waiting_for_the_turn_rides_the_status_row_until_it_lands() {
 
 /// The pending line carries the two shortcuts while the daemon's row says the switch waits for
 /// the turn's end, each a click that sends the verb's own line with the moment; once the row says
-/// it waits for a round only `abort now` is left, and when the switch lands both go.
+/// it waits for a round only `abort now` is left, the fold's moment is spelled out in full, and a
+/// switch that has landed takes the line and its shortcuts together.
 #[test]
 fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     // Wide enough for the whole line: this fixture's clock words are long, and the row cuts from the
@@ -1025,6 +1026,21 @@ fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     );
     let (x, y) = word_at(&one, "abort now");
     a.key(Key::Click { x, y });
+    // The fold's moment: its words are longer than its siblings' and are not cut, and the two
+    // moments a click CAN move stay on offer beside them.
+    a.apply(row("on-compaction"));
+    let fold = a.screen(200, H);
+    let at2 = fold
+        .iter()
+        .position(|r| r.contains("when this session next compacts"))
+        .unwrap_or_else(|| panic!("the fold's moment is not on any row:\n{}", fold.join("\n")));
+    assert!(
+        fold[at2].contains("switching to glm/glm-4.6 when this session next compacts")
+            && fold[at2].contains("· next round")
+            && fold[at2].contains("abort now"),
+        "the moment is spelled out in full, with what a click can still move: {}",
+        fold[at2]
+    );
     // And when the switch lands, the line and the shortcuts go together.
     a.apply(ServerFrame::Event(env(
         seq + 4,

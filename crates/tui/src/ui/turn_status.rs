@@ -182,6 +182,11 @@ impl App {
             PendingWhen::Now => {
                 format!("switching to {target} now: the call in flight is cancelled")
             }
+            // Longer than its siblings, and said in full: the moment is not one of the two a reader
+            // can move, and "at a fold" would read as a turn.
+            PendingWhen::OnCompaction => {
+                format!("switching to {target} when this session next compacts")
+            }
         };
         let shortcuts = self.model_shortcuts();
         if !shortcuts.is_empty() {

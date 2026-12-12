@@ -625,6 +625,10 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
     // `deepseek` door answering where they expect it. The name must be one the box's registry
     // knows - `grok` is, and no other scenario spends it.
     let silent = silent_model();
+    // J's door: a turn with an END of its own (a streaming round, another streaming round, an
+    // answer), so the card it is posed over has a turn to be answered in. `glm-coding-cn` is the
+    // one chat-completions preset of the box's registry none of the other scenarios spends.
+    let ending = model(&[Act::TicksThenTool, Act::TicksThenTool, Act::Answer]);
     let providers = format!(
         "# Written by model_switch_when.rs. Nothing here is the operator's file.\n\
          [deepseek]\nkey = \"sk-test\"\n\
@@ -634,8 +638,10 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
          [glm-coding]\nkey = \"sk-test\"\n\
          url = \"http://127.0.0.1:{}/v1/chat/completions\"\n\n\
          [grok]\nkey = \"sk-test\"\n\
+         url = \"http://127.0.0.1:{}/v1/chat/completions\"\n\n\
+         [glm-coding-cn]\nkey = \"sk-test\"\n\
          url = \"http://127.0.0.1:{}/v1/chat/completions\"\n",
-        here.port, next.port, later.port, silent.port
+        here.port, next.port, later.port, silent.port, ending.port
     );
     std::fs::write(scratch.join("letibot/providers.toml"), providers).expect("the config file");
 
@@ -825,7 +831,12 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
         "{}",
         card.summary
     );
-    assert_eq!(card.choices.len(), 3, "three moments: {:?}", card.choices);
+    assert_eq!(
+        card.choices.len(),
+        5,
+        "four moments and the cancel: {:?}",
+        card.choices
+    );
     assert!(
         card.choices[0].starts_with("after the current turn"),
         "{:?}",
@@ -839,6 +850,21 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
     assert!(
         card.choices[2].starts_with("now, abort the current call"),
         "{:?}",
+        card.choices
+    );
+    assert!(
+        card.choices[3].starts_with("on compaction -"),
+        "the fourth moment, and it says who writes the summary: {:?}",
+        card.choices
+    );
+    assert!(
+        card.choices[3].contains("glm/glm-4.6's first request is the round on the compacted base"),
+        "{}",
+        card.choices[3]
+    );
+    assert!(
+        card.choices[4].starts_with("cancel -"),
+        "and the way out: {:?}",
         card.choices
     );
     assert!(
@@ -1140,6 +1166,188 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
         "the turn completed on the new model: {:?}",
         assistant_texts(&hub)
     );
+
+    // J. The card's CANCEL. The switch the line pre-pended is called off - said once, in the
+    // pending line's own words - and the turn finishes on the door it started on. The new door is
+    // never asked at all, and nothing is applied.
+    ending.forget();
+    next.forget();
+    let (e, _n) = (ending.clone(), next.clone());
+    let (rec, _hub) = drive(
+        &parts,
+        config(&scratch, &gguf, "card-cancel", "glm-coding-cn"),
+        move |client, rx, hub, rec| {
+            client.prompt(0, PROMPT).expect("the prompt is accepted");
+            until("the streaming round to arrive", || e.count() >= 1);
+            let_it_tick();
+            client
+                .slash(0, &format!("models {THERE} when"))
+                .expect("the ask is accepted");
+            watch(rx, rec, |rec| rec.card.is_some());
+            let card = rec.card.clone().expect("the card was posed");
+            client
+                .answer_question(&card.req_id, QuestionAnswer::choosing(4))
+                .expect("the cancel goes out");
+            watch(rx, rec, |rec| {
+                rec.pending.iter().any(|p| p.contains("called off"))
+            });
+            until("the turn to finish where it started", || answered(hub));
+        },
+    );
+    assert_eq!(
+        rec.pending.len(),
+        2,
+        "the wait the card was posed over, then the calling-off: {:?}",
+        rec.pending
+    );
+    assert!(
+        rec.pending[0].contains("when this turn ends"),
+        "R500's pre-pend, which is what the cancel has to undo: {:?}",
+        rec.pending
+    );
+    assert!(
+        rec.pending[1].contains("the switch to glm/glm-4.6 is called off")
+            && rec.pending[1].contains("turns stay on glm-coding-cn/deepseek-chat"),
+        "the cancel is said in the pending line's words, naming where turns stay: {:?}",
+        rec.pending
+    );
+    assert!(
+        rec.applied.is_empty(),
+        "nothing was made: {:?}",
+        rec.applied
+    );
+    assert_eq!(
+        next.count(),
+        0,
+        "the new door was never asked: {:?}",
+        next.sent()
+    );
+    assert_eq!(
+        ending.count(),
+        3,
+        "the turn ran to its end on the door it started on: {:?}",
+        ending.sent()
+    );
+    assert!(rec.refused.is_empty(), "{:?}", rec.refused);
+    assert_eq!(rec.failed, 0, "the turn went on: {:?}", rec.failures);
+
+    // K. `on-compaction`, typed BETWEEN turns: the switch is recorded and said, and no turn takes
+    // it. The turn after it runs on the model the session is on, because the moment it waits for is
+    // a fold and none has come. (A turn-end switch typed here would have been applied by that turn.)
+    ending.forget();
+    next.forget();
+    let (e, _n) = (ending.clone(), next.clone());
+    let (rec, _hub) = drive(
+        &parts,
+        config(&scratch, &gguf, "fold-moment", "glm-coding-cn"),
+        move |client, rx, _hub, rec| {
+            client.prompt(0, PROMPT).expect("the prompt is accepted");
+            until("the first turn to answer", || e.count() >= 3);
+            client
+                .slash(0, &format!("models {THERE} on-compaction"))
+                .expect("the fold-bound line is accepted");
+            watch(rx, rec, |rec| {
+                rec.pending
+                    .iter()
+                    .any(|p| p.contains("when this session next compacts"))
+            });
+            // A turn after it, which is where a switch that waited for the turn would have taken
+            // effect.
+            client
+                .prompt(1, PROMPT)
+                .expect("the second prompt is accepted");
+            until("the second turn to answer", || e.count() >= 4);
+        },
+    );
+    assert_eq!(
+        rec.pending.len(),
+        1,
+        "the fold-bound wait, said once: {:?}",
+        rec.pending
+    );
+    assert!(
+        rec.pending[0].contains("glm/glm-4.6")
+            && rec.pending[0].contains("when this session next compacts"),
+        "{}",
+        rec.pending[0]
+    );
+    assert!(
+        rec.applied.is_empty(),
+        "a turn is not a fold: {:?}",
+        rec.applied
+    );
+    assert_eq!(
+        next.count(),
+        0,
+        "the new door was never asked, so no turn went there: {:?}",
+        next.sent()
+    );
+    assert_eq!(
+        ending.count(),
+        4,
+        "both turns ran on the model the session is on: {:?}",
+        ending.sent()
+    );
+    assert!(rec.refused.is_empty(), "{:?}", rec.refused);
+    assert_eq!(rec.failed, 0, "{:?}", rec.failures);
+
+    // L. The CHILDREN's card cancelled while this session's OWN switch waits. One `the_ask` answers
+    // both scopes' cards, so the leak this pins is a cancel on the children's card reaching for the
+    // conversation's pending switch. A fold-bound switch is pended by the same turn (nothing but a
+    // fold takes it), the children's cancel is answered over it, and the switch is still waiting.
+    ending.forget();
+    next.forget();
+    let (e, n) = (ending.clone(), next.clone());
+    let (rec, _hub) = drive(
+        &parts,
+        config(&scratch, &gguf, "children-cancel", "glm-coding-cn"),
+        move |client, rx, hub, rec| {
+            client.prompt(0, PROMPT).expect("the prompt is accepted");
+            until("the streaming round to arrive", || e.count() >= 1);
+            let_it_tick();
+            client
+                .slash(0, &format!("models {THERE} on-compaction"))
+                .expect("the fold-bound line is accepted");
+            client
+                .slash(0, &format!("models {THERE} --subagents when"))
+                .expect("the children's ask is accepted");
+            watch(rx, rec, |rec| rec.card.is_some());
+            let card = rec.card.clone().expect("the children's card was posed");
+            assert!(
+                card.summary.contains("subagents"),
+                "the card posed was the children's: {:?}",
+                card.summary
+            );
+            client
+                .answer_question(&card.req_id, QuestionAnswer::choosing(4))
+                .expect("the cancel goes out");
+            watch(rx, rec, |rec| {
+                rec.refused
+                    .iter()
+                    .any(|r| r.contains("subagents was cancelled"))
+            });
+            until("the turn to finish", || answered(hub));
+        },
+    );
+    assert!(
+        rec.pending
+            .iter()
+            .any(|p| p.contains("when this session next compacts")),
+        "this session's own fold-bound switch is still waiting: {:?}",
+        rec.pending
+    );
+    assert!(
+        !rec.pending.iter().any(|p| p.contains("called off")),
+        "the children's cancel did not call off the conversation's switch: {:?}",
+        rec.pending
+    );
+    assert!(
+        rec.applied.is_empty(),
+        "a children's cancel moves nothing: {:?}",
+        rec.applied
+    );
+    assert_eq!(n.count(), 0, "the new door was never asked: {:?}", n.sent());
+    assert_eq!(rec.failed, 0, "the turn went on: {:?}", rec.failures);
 
     let _ = std::fs::remove_dir_all(&scratch);
 }

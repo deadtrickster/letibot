@@ -1053,6 +1053,10 @@ impl Harness {
                 self.observe_wall(base.tokens);
             }
             self.publish_settings();
+            // The switch whose moment is a fold stands HERE, and nowhere else: the summary turn above
+            // was written on the model the session was on, and the round that goes on this compacted
+            // base is the new model's first. A switch waiting for any other moment is untouched.
+            self.apply_a_switch_the_fold_brought();
         }
         out
     }

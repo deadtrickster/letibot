@@ -48,6 +48,10 @@ pub(crate) enum SwitchWhen {
     /// The call in flight is cancelled and the round asked again on the new model, once; what the
     /// turn already produced stays.
     Now,
+    /// At the session's next fold: the model the session is ON writes the summary turn, and the
+    /// switch stands right after the fold lands, so the new model's first request is the round that
+    /// goes on the compacted base. A session that never compacts never makes this switch.
+    OnCompaction,
 }
 
 impl SwitchWhen {
@@ -57,6 +61,7 @@ impl SwitchWhen {
             SwitchWhen::TurnEnd => "turn-end",
             SwitchWhen::NextRound => "next-round",
             SwitchWhen::Now => "now",
+            SwitchWhen::OnCompaction => "on-compaction",
         }
     }
 
@@ -68,6 +73,7 @@ impl SwitchWhen {
             crate::slash::ModelsWhen::TurnEnd => Some(SwitchWhen::TurnEnd),
             crate::slash::ModelsWhen::NextRound => Some(SwitchWhen::NextRound),
             crate::slash::ModelsWhen::Now => Some(SwitchWhen::Now),
+            crate::slash::ModelsWhen::OnCompaction => Some(SwitchWhen::OnCompaction),
         }
     }
 
@@ -77,6 +83,7 @@ impl SwitchWhen {
             SwitchWhen::TurnEnd => "as the turn ended",
             SwitchWhen::NextRound => "at a round boundary",
             SwitchWhen::Now => "by cancelling a call",
+            SwitchWhen::OnCompaction => "at a fold",
         }
     }
 
@@ -737,15 +744,10 @@ impl Harness {
                 return Ok(self.pend_switch(choice, target));
             }
             // Choosing the model already on while a switch waits is the way to call it off: the
-            // turn ends on this model, and so does every turn after it.
-            if let Some(gone) = self.pending_switch.take() {
-                self.switch_not_carried_out(gone.id, "called off: the model already on was chosen");
-                let said = format!(
-                    "the switch to {} is called off - turns stay on {target}",
-                    gone.model
-                );
-                self.hub.warn("model_switch_pending", said.clone());
-                self.publish_settings_quietly();
+            // turn ends on this model, and so does every turn after it. The switch card's cancel
+            // option takes this same door, so a called-off switch has one spelling in the tree.
+            if let Some(said) = self.call_off_the_pending_switch("the model already on was chosen")
+            {
                 return Ok(said);
             }
         }
@@ -766,6 +768,23 @@ impl Harness {
             ));
         }
         Ok(line)
+    }
+
+    /// The one door a pending switch leaves by without being made: called off. Its intent row is
+    /// closed, the pending line's segment goes away with the settings publish, and the sentence is
+    /// what the caller returns. Two handles come here and only these: the in-flight arm above, where
+    /// the model already on was chosen again, and the switch card's cancel option.
+    pub(crate) fn call_off_the_pending_switch(&mut self, why: &str) -> Option<String> {
+        let gone = self.pending_switch.take()?;
+        self.switch_not_carried_out(gone.id, &format!("called off: {why}"));
+        let said = format!(
+            "the switch to {} is called off - turns stay on {}",
+            gone.model,
+            self.model_name()
+        );
+        self.hub.warn("model_switch_pending", said.clone());
+        self.publish_settings_quietly();
+        Some(said)
     }
 
     /// The model a child with none named inherits, kept current with `cfg.provider` by every arm of
@@ -961,14 +980,27 @@ impl Harness {
         self.hub.warn(
             "model_switch_pending",
             format!(
-                "turns go to {target} {}; the daemon restarted with the switch waiting for a turn \
-                 that died with it",
+                "turns go to {target} {}; {}",
                 match when {
                     SwitchWhen::TurnEnd => "from the next turn on".to_string(),
+                    SwitchWhen::OnCompaction => {
+                        "when this session next compacts".to_string()
+                    }
                     other => format!(
                         "{}, when the turn that died would have reached it",
                         other.missed()
                     ),
+                },
+                match when {
+                    // A fold is not a turn: this one waited for a compaction that never came, and it
+                    // still does, so the restart neither makes it nor drops it.
+                    SwitchWhen::OnCompaction =>
+                        "the daemon restarted with the switch still waiting \
+                                  for a fold that had not come"
+                            .to_string(),
+                    _ =>
+                        "the daemon restarted with the switch waiting for a turn that died with it"
+                            .to_string(),
                 }
             ),
         );
@@ -1292,6 +1324,34 @@ impl Harness {
         ) {
             Ok(crate::slash::ModelsRequest::Conversation(choice, more)) => {
                 lines.extend(more);
+                // A fold is not a turn, so a switch waiting for one cannot be MADE here even
+                // between turns - the door below would move the session now and the moment named
+                // would be lost. Every other moment means "now" to a door with no call in flight,
+                // which is what `apply_model_choice` is.
+                if when == Some(SwitchWhen::OnCompaction) {
+                    let (pc, target) = match *choice {
+                        crate::slash::ModelChoice::Metered(ref pc) => {
+                            (Some(pc.clone()), model_name_of(&Some(pc.clone())))
+                        }
+                        crate::slash::ModelChoice::OwnServer => (None, "local".to_string()),
+                        // A fleet entry is switched by its own door, which RE-SEATS the
+                        // conversation, and a pending switch carries a metered config and nothing
+                        // else. So the moment cannot be kept for it, and that is said rather than
+                        // quietly answered with a different one.
+                        crate::slash::ModelChoice::Local(ref m) => {
+                            lines.push(format!(
+                                "`{}` is a fleet model: a switch to it re-seats the conversation, \
+                                 which a switch waiting for a fold cannot carry, so nothing moved - a \
+                                 plain `/models {}` between turns does",
+                                m.name, m.name
+                            ));
+                            return crate::slash::SlashReply { lines, ok: false };
+                        }
+                    };
+                    let said = self.pend_switch_at(pc, target, SwitchWhen::OnCompaction);
+                    lines.push(said);
+                    return crate::slash::SlashReply { lines, ok: true };
+                }
                 self.apply_model_choice(*choice, lines)
             }
             Ok(crate::slash::ModelsRequest::Subagents {
@@ -1861,6 +1921,14 @@ impl Harness {
     /// [`Harness::apply_pending_switch`] and [`Harness::apply_a_switch_that_waited`]: `stands` opens
     /// the sentence that says it was made, `waited_for` closes the one that says it was not.
     fn apply_the_waiting_switch(&mut self, stands: &str, waited_for: &str) {
+        // A switch that waits for a fold does not wait for a turn. A turn's end is not a compaction,
+        // and neither is the start of the turn after a restart, so it stays recorded: said once when
+        // it was chosen, and drawn on the pending line until the fold that takes it.
+        if matches!(self.pending_switch.as_ref(), Some(p)
+            if p.when == SwitchWhen::OnCompaction)
+        {
+            return;
+        }
         let Some(pending) = self.pending_switch.take() else {
             return;
         };
@@ -1874,6 +1942,28 @@ impl Harness {
             ),
         };
         self.apply_a_pending_switch(pending, &how, waited_for);
+    }
+
+    /// The switch whose moment is a fold, taken where the fold lands: `Harness::compact_with`, after
+    /// the summary turn has been written. The model the session was on is the one that wrote it -
+    /// that is the whole point of the moment - and the round that goes on the new base is the new
+    /// model's first. A switch waiting for any other moment is left exactly where it is.
+    pub(crate) fn apply_a_switch_the_fold_brought(&mut self) {
+        if matches!(self.pending_switch.as_ref(), Some(p)
+            if p.when == SwitchWhen::OnCompaction)
+        {
+            let Some(pending) = self.pending_switch.take() else {
+                return;
+            };
+            let before = self.model_name();
+            self.apply_a_pending_switch(
+                pending,
+                &format!(
+                    "this session compacted, and {before} wrote the summary, so the switch stands here"
+                ),
+                "for this session to compact",
+            );
+        }
     }
 
     /// One switch applied and said: `how` is the first half of the row, and the switch's own line
@@ -2547,6 +2637,10 @@ pub(crate) fn pending_said(now: &str, target: &str, when: SwitchWhen) -> String 
         SwitchWhen::Now => format!(
             "the call in flight on {now} is cancelled and asked again on {target} once; what this \
              turn already produced stays"
+        ),
+        SwitchWhen::OnCompaction => format!(
+            "turns go to {target} when this session next compacts; {now} writes the summary and \
+             the switch stands where the fold lands"
         ),
     }
 }

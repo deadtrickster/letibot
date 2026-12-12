@@ -656,6 +656,12 @@ impl Harness {
     /// the switch is recorded for the end the caller applies - in the words that say which moment
     /// was asked for and missed.
     fn the_asked_switch_the_turn_outlived(&mut self) {
+        // A cancel read here is the record's end, not a moment the turn outlived: the switch is
+        // called off and the door below has nothing to record. It is asked first because a cancel
+        // is not a `SwitchWhen` and `resolve` refuses one.
+        if self.the_switch_was_cancelled() {
+            return;
+        }
         let Some(Ok(asked)) = self.switch_ask.resolve() else {
             self.switch_ask.stand_down();
             return;
@@ -4317,7 +4323,10 @@ impl Harness {
             // shortcut that answered nothing for a minute reads as a click nobody heard (R500).
             if let Some(moment) = SwitchWhen::of_line(when) {
                 self.switch_ask.stash_line(line.clone(), moment);
-                if moment == SwitchWhen::TurnEnd {
+                // A fold's moment is recorded the way the turn's end is: read here, so it is pended
+                // and said ONCE. The `else` says the pending line's words itself and leaves the round
+                // to read the stashed line at its boundary, which would say them a second time.
+                if matches!(moment, SwitchWhen::TurnEnd | SwitchWhen::OnCompaction) {
                     made |= self
                         .read_the_asked_switch(ReadAs::Boundary)
                         .unwrap_or(false);

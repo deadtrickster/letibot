@@ -1,6 +1,8 @@
 //! A `/models` typed mid-turn is a `model_switch` intent in the store: a daemon that dies before the
 //! turn ends leaves it for the next one, which draws the pending line again from the store, applies
 //! the switch at the next turn's start, and lets a later `/models` replace it, naming it.
+//! A switch whose moment is a FOLD is the same row with a moment no turn takes: only `compact_with`'s
+//! door applies it, and a restart brings it back still waiting for that fold.
 
 use super::*;
 use letibot_tokencore::store::IntentKind;
@@ -288,5 +290,152 @@ fn a_later_switch_replaces_the_pending_one_in_the_store_and_names_it() {
         "{notes:?}"
     );
     h.prompt_in_flight.store(false, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A switch whose moment is a fold: no turn takes it, and the fold's door does, said once. The
+/// summary is written by the model the session is on and the round after the fork is the new one's.
+#[test]
+fn a_switch_whose_moment_is_a_fold_is_applied_by_the_fold_and_by_no_turn() {
+    let (dir, store, cfg) = scratch("fold");
+    let mut h = open(&cfg);
+    h.set_provider(Some(on("deepseek", "deepseek-flash")))
+        .expect("the first model");
+    // The typed line, through the one door every `/models …` goes through. Nothing is in flight, and
+    // this moment is still held: a fold is not a turn, so "now" is not what the line asked for.
+    let reply = h.apply_models_line(
+        "glm",
+        Some("glm-4.6"),
+        None,
+        false,
+        Some(models::SwitchWhen::OnCompaction),
+        Vec::new(),
+    );
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert!(
+        reply
+            .lines
+            .iter()
+            .any(|l| l.contains("glm/glm-4.6") && l.contains("when this session next compacts")),
+        "{:?}",
+        reply.lines
+    );
+    assert_eq!(
+        h.model_name(),
+        "deepseek/deepseek-flash",
+        "the line names a fold, so nothing has moved yet"
+    );
+
+    // A turn's start is not a fold: the switch stays where it is, and this turn runs on the model
+    // the session is on.
+    let mut seen = Vec::new();
+    crate::turn_tail::run_turn(
+        &mut h,
+        &mut crate::turn_tail::Bare,
+        crate::turn_tail::Door::Prompt,
+        |h| {
+            seen.push(h.model_name());
+            Ok(None)
+        },
+    );
+    assert_eq!(seen, vec!["deepseek/deepseek-flash"], "no turn takes it");
+    assert!(h.pending_switch.is_some(), "still waiting for the fold");
+    assert!(
+        warnings(&h, "model_switch_applied").is_empty(),
+        "nothing has been made to apply"
+    );
+
+    // The fold lands, and with it the switch: the sentence names who wrote the summary.
+    h.apply_a_switch_the_fold_brought();
+    assert_eq!(h.model_name(), "glm/glm-4.6", "the fold made the switch");
+    assert!(h.pending_switch.is_none(), "taken, not carried on");
+    let applied = warnings(&h, "model_switch_applied");
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert!(
+        applied[0].contains("this session compacted")
+            && applied[0].contains("deepseek/deepseek-flash wrote the summary"),
+        "{}",
+        applied[0]
+    );
+    let (open, delivered, notes) = switches(&store, &cfg.session_id);
+    assert_eq!(
+        (open, delivered),
+        (0, 1),
+        "delivered by the fold's apply: {notes:?}"
+    );
+
+    // A fold after it finds nothing, and says nothing.
+    h.apply_a_switch_the_fold_brought();
+    assert_eq!(warnings(&h, "model_switch_applied").len(), 1, "said once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same moment across a restart: the row comes back still waiting for a FOLD, the next turn's
+/// start leaves it alone, and the fold after that is what takes it.
+#[test]
+fn a_fold_bound_switch_waits_across_a_restart_for_a_fold() {
+    let (dir, store, cfg) = scratch("fold-restart");
+    {
+        let mut one = open(&cfg);
+        one.set_provider(Some(on("deepseek", "deepseek-flash")))
+            .expect("the first model");
+        one.persist_provider_choice()
+            .expect("the row follows the switch");
+        one.apply_models_line(
+            "glm",
+            Some("glm-4.6"),
+            None,
+            false,
+            Some(models::SwitchWhen::OnCompaction),
+            Vec::new(),
+        );
+        let (open, _, _) = switches(&store, &cfg.session_id);
+        assert_eq!(open, 1, "the fold-bound switch is in the store too");
+        drop(one);
+    }
+
+    let mut two = open(&cfg);
+    two.restore_provider_choice();
+    two.restore_pending_switch();
+    assert_eq!(
+        two.model_name(),
+        "deepseek/deepseek-flash",
+        "the open makes nothing"
+    );
+    let said = warnings(&two, "model_switch_pending");
+    assert!(
+        said.iter()
+            .any(|s| s.contains("when this session next compacts")
+                && s.contains("waiting for a fold that had not come")),
+        "the restart says which moment it waits for: {said:?}"
+    );
+
+    // The next turn's start, which is where a switch that waited for a TURN is applied: this one is
+    // not, because a turn is not the fold it named.
+    let mut seen = Vec::new();
+    crate::turn_tail::run_turn(
+        &mut two,
+        &mut crate::turn_tail::Bare,
+        crate::turn_tail::Door::Prompt,
+        |h| {
+            seen.push(h.model_name());
+            Ok(None)
+        },
+    );
+    assert_eq!(
+        seen,
+        vec!["deepseek/deepseek-flash"],
+        "a turn's start is not the fold it waits for"
+    );
+    assert!(two.pending_switch.is_some(), "it still waits");
+
+    two.apply_a_switch_the_fold_brought();
+    assert_eq!(two.model_name(), "glm/glm-4.6");
+    let (open, delivered, notes) = switches(&store, &cfg.session_id);
+    assert_eq!(
+        (open, delivered),
+        (0, 1),
+        "delivered by the fold, and once: {notes:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

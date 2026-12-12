@@ -1929,14 +1929,20 @@ impl<'a> Sessions<'a> {
                 };
                 // The act itself is the harness's - `Harness::apply_models_line`, the ONE
                 // implementation of this verb, scoped or not. The harness's own slash door and a
-                // subagent's are its other callers.
-                let _ = when;
+                // subagent's are its other callers. One moment survives this door: a fold has not
+                // come, and a turn that ended is not one, so `on-compaction` still means later.
+                let moment = match crate::harness::SwitchWhen::of_line(when) {
+                    Some(crate::harness::SwitchWhen::OnCompaction) => {
+                        Some(crate::harness::SwitchWhen::OnCompaction)
+                    }
+                    _ => None,
+                };
                 h.apply_models_line(
                     &provider,
                     model.as_deref(),
                     key.as_deref(),
                     subagents,
-                    None,
+                    moment,
                     Vec::new(),
                 )
             }

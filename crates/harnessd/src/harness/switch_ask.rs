@@ -19,6 +19,10 @@ use crate::config::ProviderConfig;
 /// chose waits for the turn to end at the deadline, and that is today's `/models NAME`.
 pub(crate) const WHEN_PATIENCE: Duration = Duration::from_secs(300);
 
+/// The card's cancel: the last option, on the conversation's card and the children's card alike, so
+/// one answer means one thing whichever card was up.
+pub(crate) const CANCEL_OPTION: usize = 4;
+
 /// What the card's costs are computed from, read off the harness at every round's start: the
 /// conversation's count in the window's own units, and what the wall reserves for a reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +53,15 @@ pub(crate) enum Asked {
         /// The line was `/models … --subagents`: the moment belongs to this session's CHILDREN and
         /// this session's own turns do not move.
         subagents: bool,
+    },
+    /// The card's CANCEL: no switch at all. Not a moment, so not a `SwitchWhen` - and not carried
+    /// in an `AskedSwitch` either, which would have to invent a moment it does not have. The turn
+    /// takes it by name ([`SwitchAsk::take_cancel`]) and acts through the one door a called-off
+    /// switch has, `Harness::call_off_the_pending_switch`.
+    Cancelled {
+        target: String,
+        /// Who answered, so the refusal of an agent's cancel can name the seat it came from.
+        by: String,
     },
 }
 
@@ -133,8 +146,12 @@ impl SwitchAsk {
     }
 
     /// What the turn should act on, taken: an answered card, or a shortcut's line resolved through
-    /// the one rule every switch goes through. `Open` and an empty cell answer `None`.
+    /// the one rule every switch goes through. `Open`, an empty cell and the card's CANCEL answer
+    /// `None` - a cancel is no switch, and the turn asks for it by name first.
     pub(crate) fn resolve(&self) -> Option<Result<AskedSwitch, String>> {
+        if matches!(*self.lock(), Some(Asked::Cancelled { .. })) {
+            return None;
+        }
         match self.lock().take()? {
             Asked::Answered {
                 choice,
@@ -160,7 +177,21 @@ impl SwitchAsk {
                     },
                 ))
             }
-            Asked::Open { .. } => None,
+            Asked::Open { .. } | Asked::Cancelled { .. } => None,
+        }
+    }
+
+    /// The card's cancel, taken: the target the switch was waiting on, and the identity that
+    /// answered. Every door that reads a switch asks for this BEFORE [`Self::resolve`], because a
+    /// cancel is not a switch and must not be read as one that was never answered.
+    pub(crate) fn take_cancel(&self) -> Option<(String, String)> {
+        let mut cell = self.lock();
+        match cell.take() {
+            Some(Asked::Cancelled { target, by }) => Some((target, by)),
+            other => {
+                *cell = other;
+                None
+            }
         }
     }
 
@@ -323,21 +354,63 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
         (false, None) => return,
     };
     let (when, by, note) = match asker.ask(&q) {
-        Ok((a, by)) => match chosen(&a) {
-            Some(when) => (when, by, None),
-            // Words that named no choice, or an abstention: nothing changed, and said.
-            None => {
-                ask.clear();
-                hub.warn(
-                    "model_switch_not_asked",
-                    format!(
-                        "nobody chose when to switch to {target}, so nothing changed: `/models \
-                         {target}` switches at the end of the turn"
-                    ),
-                );
+        Ok((a, by)) => {
+            // The cancel is asked for BEFORE the moments: it is an option of the same card, and an
+            // option index that names no moment would otherwise be read as "nobody chose".
+            if cancelled(&a) {
+                // The CHILDREN's card has no record to call off: a children's switch is never pended
+                // for a moment (`apply_queued_model` asks for it without recording one), so its cancel
+                // is the operator hearing that nothing moves - and it must not reach for this
+                // session's own pending switch, which is another question's answer entirely.
+                if subagents {
+                    ask.clear();
+                    hub.warn(
+                        "model_switch_not_asked",
+                        format!(
+                            "the switch to {target} for this session's subagents was cancelled: they \
+                             stay on the model they run on now, and `/models {target} --subagents` \
+                             switches them at the next child"
+                        ),
+                    );
+                    return;
+                }
+                // A model's seat may not call a switch off. This is the rule an option carrying an
+                // operator verb already has (`answers.rs::run_their_verb`), and the same predicate:
+                // cancelling is the operator's act, so an agent that answered it changes nothing and
+                // the switch keeps waiting for its moment.
+                if letibot_sessionlog::is_agent_identity(&by) {
+                    ask.clear();
+                    hub.warn(
+                        "model_switch_not_asked",
+                        format!(
+                            "the cancel of the switch to {target} came from `{by}`, which is not the \
+                             operator's own seat, so it was not taken: the switch still waits for its \
+                             moment, and `/models {target}` switches at the end of the turn"
+                        ),
+                    );
+                    return;
+                }
+                *ask.lock() = Some(Asked::Cancelled { target, by });
+                ask.bell.ring_wake(&ask.session_id);
+                hub.wake_its_own_reader();
                 return;
             }
-        },
+            match chosen(&a) {
+                Some(when) => (when, by, None),
+                // Words that named no choice, or an abstention: nothing changed, and said.
+                None => {
+                    ask.clear();
+                    hub.warn(
+                        "model_switch_not_asked",
+                        format!(
+                            "nobody chose when to switch to {target}, so nothing changed: `/models \
+                             {target}` switches at the end of the turn"
+                        ),
+                    );
+                    return;
+                }
+            }
+        }
         Err(AskError::Expired(_)) => (
             SwitchWhen::TurnEnd,
             "timeout".into(),
@@ -373,12 +446,14 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
     hub.wake_its_own_reader();
 }
 
-/// Which moment an answer chose. An option index first; then words that name one of the three.
+/// Which moment an answer chose. An option index first; then words that name one of the four. The
+/// cancel is option [`CANCEL_OPTION`] and is NOT a moment: [`cancelled`] reads it, before this.
 fn chosen(a: &QuestionAnswer) -> Option<SwitchWhen> {
     let picked = match a.option {
         Some(0) => Some(SwitchWhen::TurnEnd),
         Some(1) => Some(SwitchWhen::NextRound),
         Some(2) => Some(SwitchWhen::Now),
+        Some(3) => Some(SwitchWhen::OnCompaction),
         Some(_) => return None,
         None if a.abstain => return None,
         None => None,
@@ -392,7 +467,9 @@ fn chosen(a: &QuestionAnswer) -> Option<SwitchWhen> {
         a.note.as_deref().unwrap_or_default()
     )
     .to_ascii_lowercase();
-    if words.contains("now") {
+    if words.contains("compact") {
+        Some(SwitchWhen::OnCompaction)
+    } else if words.contains("now") {
         Some(SwitchWhen::Now)
     } else if words.contains("round") {
         Some(SwitchWhen::NextRound)
@@ -403,9 +480,30 @@ fn chosen(a: &QuestionAnswer) -> Option<SwitchWhen> {
     }
 }
 
-/// The card for a scope of CHILDREN: three choices, each in the child's own terms. No wall or cache
-/// arithmetic is borrowed from this session - every number on it would be one conversation's, and a
-/// child that moves pays for its own - so each row says what happens to the children and when.
+/// The card's CANCEL: its last option, or words that say make no switch at all. Read before
+/// [`chosen`], because "stay on it for now" means the model already on, not the round.
+fn cancelled(a: &QuestionAnswer) -> bool {
+    // An explicit abstention is never an act, whatever index came with it: the cancel is a decision
+    // to leave the switch where it waits, and "no preference" is not that decision.
+    if a.abstain {
+        return false;
+    }
+    if let Some(i) = a.option {
+        return i == CANCEL_OPTION;
+    }
+    let words = format!(
+        "{} {}",
+        a.free.as_deref().unwrap_or_default(),
+        a.note.as_deref().unwrap_or_default()
+    )
+    .to_ascii_lowercase();
+    words.contains("cancel") || words.contains("stay") || words.contains("no switch")
+}
+
+/// The card for a scope of CHILDREN: the moments and the cancel, each in the child's own terms. No
+/// wall or cache arithmetic is borrowed from this session - every number on it would be one
+/// conversation's, and a child that moves pays for its own - so each row says what happens to the
+/// children and when. The option numbers are the conversation card's, so one answer means one thing.
 pub(crate) fn children_question(target: &str, window: Option<u64>) -> Question {
     let wall = match window {
         Some(w) => format!(
@@ -429,6 +527,13 @@ pub(crate) fn children_question(target: &str, window: Option<u64>) -> Question {
                 "now, in every child — each call in flight is cancelled and asked again on \
                  {target} once, and only the half answer is lost"
             ),
+            "at each child's next compaction — the child writes its own summary on the model it is \
+             on, and goes on there after the fold lands, so the round on the compacted base is the \
+             new model's first"
+                .to_string(),
+            "cancel — leave the running children on the models they are on: no child is told, and \
+             nothing changes for the conversation in front of you"
+                .to_string(),
         ],
         because: format!(
             "the choice is this session's and every running child is told it, each at its own \
@@ -437,14 +542,15 @@ pub(crate) fn children_question(target: &str, window: Option<u64>) -> Question {
              the deadline, the running children switch as their turns end, as `/models {target} \
              --subagents` does"
         ),
-        verbs: vec![None; 3],
+        verbs: vec![None; 5],
         default: None,
         timeout: Some(WHEN_PATIENCE),
     }
 }
 
-/// The card: three choices, each with what it costs, said once. The cache sentence is the card's
-/// own, since every choice pays it; the wall's is per choice, since when the fold happens differs.
+/// The card: the four moments and the cancel, each with what it costs, said once. The cache sentence
+/// is the card's own, since every choice pays it; the wall's is per choice, since when the fold
+/// happens differs.
 pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFacts) -> Question {
     let wall = |when: SwitchWhen| match window {
         Some(w) if over_the_window(facts.tokens, facts.headroom, w) => format!(
@@ -454,6 +560,10 @@ pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFact
                 SwitchWhen::TurnEnd => "the next turn compacts first",
                 SwitchWhen::NextRound | SwitchWhen::Now => {
                     "the turn stops at the wall and compacts before it goes on there"
+                }
+                // The fold this moment waits for and the fold the wall is coming to are one fold.
+                SwitchWhen::OnCompaction => {
+                    "the fold it waits for is that next turn's, and it stands where that lands"
                 }
             }
         ),
@@ -483,6 +593,16 @@ pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFact
                 wall(SwitchWhen::NextRound)
             ),
             format!("{now_row}{}", wall(SwitchWhen::Now)),
+            format!(
+                "on compaction - {now} writes the summary of this conversation, and the switch \
+                 stands right after the fold lands, so {target}'s first request is the round on the \
+                 compacted base{}",
+                wall(SwitchWhen::OnCompaction)
+            ),
+            format!(
+                "cancel - stay on {now}: the switch is dropped, no turn goes to {target}, and \
+                 nothing else changes"
+            ),
         ],
         because: format!(
             "a turn is in flight on {now}, and the cache is not reused: about {} tokens are sent \
@@ -490,9 +610,10 @@ pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFact
              to end, as `/models {target}` always has",
             facts.tokens
         ),
-        // None of these three options carries an operator verb: the answer is the moment, and
-        // the switch is this session's own act.
-        verbs: vec![None; 3],
+        // None of these options carries an operator verb: the answer is a moment or the cancel, and
+        // both are this session's own act. That an agent's seat may not CANCEL is refused where the
+        // cancel is taken, not by a verb it does not have.
+        verbs: vec![None; 5],
         default: None,
         timeout: Some(WHEN_PATIENCE),
     }
@@ -520,10 +641,42 @@ impl Harness {
         });
     }
 
+    /// The card's CANCEL, taken and acted on, before any door reads the answer as a moment. A
+    /// cancel is not a `SwitchWhen` and [`SwitchAsk::resolve`] refuses one on purpose, so a door
+    /// that reads the answer without asking for the cancel first reads it as "nothing waiting" and
+    /// the switch lives for ever. `true` means the answer WAS the cancel and it has been carried
+    /// out; anything else the cell holds is left untouched for `resolve`.
+    pub(crate) fn the_switch_was_cancelled(&mut self) -> bool {
+        let Some((target, by)) = self.switch_ask.take_cancel() else {
+            return false;
+        };
+        // The `ask` moment pre-pends the switch before the card goes up, so there is normally a
+        // record to call off. A fold or a turn that got there first leaves nothing, and that is
+        // said rather than left silent: the head drew a card and an answer, and it is owed a line.
+        if self
+            .call_off_the_pending_switch(&format!("the switch card's cancel was chosen by {by}"))
+            .is_none()
+        {
+            self.hub.warn(
+                "model_switch_pending",
+                format!(
+                    "the switch to {target} is called off by {by} - nothing was waiting for it any \
+                     more, so turns stay on {}",
+                    self.model_name()
+                ),
+            );
+        }
+        self.switch_ask.stand_down();
+        true
+    }
+
     /// The switch asked for or promoted while this turn ran, read where the turn can act on it:
     /// a `turn-end` answer is recorded for the turn's end, and any other is applied here and now,
     /// said once. `Ok(false)` with nothing waiting.
     pub(crate) fn read_the_asked_switch(&mut self, how: ReadAs) -> Result<bool, HarnessError> {
+        if self.the_switch_was_cancelled() {
+            return Ok(true);
+        }
         let Some(read) = self.switch_ask.resolve() else {
             return Ok(false);
         };
@@ -538,8 +691,11 @@ impl Harness {
         if asked.subagents {
             return Ok(self.apply_the_asked_children_switch(asked));
         }
-        if asked.when == SwitchWhen::TurnEnd {
-            self.pend_switch(asked.choice, asked.target);
+        if matches!(asked.when, SwitchWhen::TurnEnd | SwitchWhen::OnCompaction) {
+            // Both moments are "not this boundary": a turn's end and a fold are each later than the
+            // round the answer is read at, so neither is made here. `pend_switch_at` keeps the
+            // moment, which is what decides which of the two doors takes it.
+            self.pend_switch_at(asked.choice, asked.target, asked.when);
             return Ok(true);
         }
         let target = asked.target.clone();
@@ -607,6 +763,9 @@ impl Harness {
     /// The local path's `now`: the engine kept the half answer and the turn ends with it, as any
     /// interrupt does. The switch is recorded for that end and the cancel is said once.
     pub(crate) fn the_call_was_kept_for_a_switch(&mut self) {
+        if self.the_switch_was_cancelled() {
+            return;
+        }
         let Some(Ok(asked)) = self.switch_ask.resolve() else {
             return;
         };
@@ -638,6 +797,9 @@ impl Harness {
     /// A switch answered between turns: nothing is in flight, so it is made now through the door
     /// a typed line takes, and said the way that door says it.
     pub(crate) fn the_asked_switch_between_turns(&mut self) {
+        if self.the_switch_was_cancelled() {
+            return;
+        }
         let Some(read) = self.switch_ask.resolve() else {
             return;
         };
@@ -663,6 +825,18 @@ impl Harness {
                     ),
                 );
                 reply
+            }
+            Ok(asked) if asked.when == SwitchWhen::OnCompaction => {
+                // Between turns is when every OTHER moment is made - but a fold is not a turn, and
+                // a turn that ended is not one either. The switch stands for the next fold, and the
+                // line says so in the same words the pending line draws later.
+                let said = self.pend_switch_at(asked.choice, asked.target, asked.when);
+                crate::slash::SlashReply {
+                    lines: vec![format!(
+                        "the turn had ended before the switch was chosen, so it is not made now: {said}"
+                    )],
+                    ok: true,
+                }
             }
             Ok(asked) => {
                 let choice = match asked.choice {
@@ -704,12 +878,27 @@ mod tests {
             local: false,
         };
         let q = the_question("deepseek/deepseek-flash", Some(128_000), &facts);
-        assert_eq!(q.options.len(), 3);
+        assert_eq!(q.options.len(), 5);
         assert!(
             q.options[0].starts_with("after the current turn - this one finishes on glm/glm-5.4")
         );
         assert!(q.options[1].contains("the next call goes to deepseek/deepseek-flash"));
         assert!(q.options[2].contains("asked again on deepseek/deepseek-flash once"));
+        // The fold's row says which model writes the summary - the one the session is ON - and that
+        // the new door's first request is the round on the compacted base.
+        assert!(
+            q.options[3].starts_with("on compaction - glm/glm-5.4 writes the summary")
+                && q.options[3]
+                    .contains("deepseek/deepseek-flash's first request is the round on "),
+            "{}",
+            q.options[3]
+        );
+        assert!(
+            q.options[4].starts_with("cancel - stay on glm/glm-5.4")
+                && q.options[4].contains("no turn goes to deepseek/deepseek-flash"),
+            "{}",
+            q.options[4]
+        );
         assert!(
             !q.options[0].contains("window"),
             "under the window, no wall is claimed: {}",
@@ -731,6 +920,87 @@ mod tests {
             "{}",
             over.options[2]
         );
+        // Over the wall, the fold the moment waits for and the fold the wall brings are ONE fold -
+        // so the row says where it lands rather than promising a second compaction.
+        assert!(
+            over.options[3].ends_with(
+                "so the fold it waits for is that next turn's, and it stands where that lands"
+            ),
+            "{}",
+            over.options[3]
+        );
+    }
+
+    /// The cancel is the card's fifth row and it is read BEFORE the moments: the words that mean it
+    /// also carry the word `now`, and an option index that names no moment would otherwise be taken
+    /// for "nobody chose".
+    #[test]
+    fn the_cancel_row_is_read_before_the_moments() {
+        let a = |option: Option<usize>, free: &str| QuestionAnswer {
+            option,
+            note: None,
+            free: (!free.is_empty()).then(|| free.to_string()),
+            abstain: false,
+        };
+        assert!(cancelled(&a(Some(CANCEL_OPTION), "")));
+        // The words a person types, in the order they are tested: `stay` and `no switch` win over
+        // the `now` that rides along with them.
+        assert!(cancelled(&a(None, "cancel the switch")));
+        assert!(cancelled(&a(None, "stay on it for now")));
+        assert!(cancelled(&a(None, "no switch, thanks")));
+        // A moment's own words are not a cancel, and an abstention is not one either.
+        assert!(!cancelled(&a(None, "switch now")));
+        assert!(!cancelled(&a(Some(2), "")));
+        let abstained = QuestionAnswer {
+            option: Some(CANCEL_OPTION),
+            note: None,
+            free: None,
+            abstain: true,
+        };
+        assert!(!cancelled(&abstained), "an abstention is no cancel");
+    }
+
+    /// A cancel is not a switch: `resolve` answers `None` for it so no door applies one, and only
+    /// `take_cancel` removes it - and takes nothing else, which is what lets every door ask for it
+    /// first without eating a moment that was chosen instead.
+    #[test]
+    fn a_cancel_is_not_a_moment_and_only_take_cancel_moves_it() {
+        let ask = SwitchAsk::new(
+            Arc::new(std::sync::Mutex::new(None)),
+            Bell::new(),
+            "s".into(),
+            None,
+        );
+        *ask.lock() = Some(Asked::Cancelled {
+            target: "deepseek/deepseek-flash".into(),
+            by: "dead".into(),
+        });
+        assert!(
+            ask.resolve().is_none(),
+            "a cancel is not an answer to apply"
+        );
+        assert!(
+            matches!(*ask.lock(), Some(Asked::Cancelled { .. })),
+            "resolve leaves the cancel for the door that takes it by name"
+        );
+        let (target, by) = ask.take_cancel().expect("the cancel is taken");
+        assert_eq!(target, "deepseek/deepseek-flash");
+        assert_eq!(by, "dead");
+        assert!(ask.lock().is_none());
+        // And a moment is not a cancel: it is left exactly where it was.
+        *ask.lock() = Some(Asked::Answered {
+            choice: None,
+            target: "local".into(),
+            when: SwitchWhen::NextRound,
+            by: "dead".into(),
+            subagents: false,
+        });
+        assert!(ask.take_cancel().is_none());
+        assert!(
+            matches!(*ask.lock(), Some(Asked::Answered { .. })),
+            "asking for a cancel costs the answer that was given"
+        );
+        assert!(ask.resolve().is_some(), "and it is still there to read");
     }
 
     /// A local server keeps an interrupted round's half answer, and the card says so rather than
@@ -752,7 +1022,7 @@ mod tests {
         assert!(!q.options[2].contains("asked again"), "{}", q.options[2]);
     }
 
-    /// An answer chooses by option, or by a word among the three; anything else is no choice.
+    /// An answer chooses by option, or by a word among the moments; anything else is no choice.
     #[test]
     fn an_answer_names_its_moment() {
         let a = |option: Option<usize>, free: &str| QuestionAnswer {
@@ -762,11 +1032,16 @@ mod tests {
             abstain: false,
         };
         assert_eq!(chosen(&a(Some(2), "")), Some(SwitchWhen::Now));
+        assert_eq!(chosen(&a(Some(3), "")), Some(SwitchWhen::OnCompaction));
         assert_eq!(chosen(&a(Some(7), "")), None);
         assert_eq!(chosen(&a(None, "switch now")), Some(SwitchWhen::Now));
         assert_eq!(
             chosen(&a(None, "at the next round")),
             Some(SwitchWhen::NextRound)
+        );
+        assert_eq!(
+            chosen(&a(None, "when it next compacts")),
+            Some(SwitchWhen::OnCompaction)
         );
         assert_eq!(chosen(&a(None, "")), None);
     }

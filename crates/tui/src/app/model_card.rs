@@ -92,6 +92,9 @@ pub(crate) enum PendingWhen {
     TurnEnd,
     NextRound,
     Now,
+    /// The session's next fold. No shortcut of the head's moves a turn into a fold, so the line
+    /// that draws it says what it waits for and the two shortcuts still offer the earlier moments.
+    OnCompaction,
 }
 
 /// One line of the card. A model's or a provider's line carries its index in the card's takeable
@@ -170,16 +173,20 @@ impl App {
         let when = match r.choices.first()?.as_str() {
             "next-round" => PendingWhen::NextRound,
             "now" => PendingWhen::Now,
+            "on-compaction" => PendingWhen::OnCompaction,
             _ => PendingWhen::TurnEnd,
         };
         Some((r.value.clone(), when))
     }
 
-    /// The shortcuts the pending line offers: both while the switch waits for the turn's end, only
-    /// `abort now` once it waits for a round, and none once it is being made.
+    /// The shortcuts the pending line offers: both while the switch waits for the turn's end or for
+    /// a fold - a round and this moment are each earlier than those - only `abort now` once it waits
+    /// for a round, and none once it is being made.
     pub(crate) fn model_shortcuts(&self) -> Vec<ModelWhen> {
         match self.model_pending_when().map(|(_, when)| when) {
-            Some(PendingWhen::TurnEnd) => vec![ModelWhen::NextRound, ModelWhen::AbortNow],
+            Some(PendingWhen::TurnEnd) | Some(PendingWhen::OnCompaction) => {
+                vec![ModelWhen::NextRound, ModelWhen::AbortNow]
+            }
             Some(PendingWhen::NextRound) => vec![ModelWhen::AbortNow],
             Some(PendingWhen::Now) | None => Vec::new(),
         }

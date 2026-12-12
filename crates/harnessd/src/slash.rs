@@ -62,6 +62,9 @@ pub enum ModelsWhen {
     NextRound,
     /// The call in flight is cancelled and asked again on the new model, once (`now`).
     Now,
+    /// The session's next fold: the model it is on writes the summary, and the switch stands right
+    /// after the fold lands (`on-compaction`).
+    OnCompaction,
 }
 
 impl ModelsWhen {
@@ -72,6 +75,7 @@ impl ModelsWhen {
             ModelsWhen::Ask => "when",
             ModelsWhen::NextRound => "next-round",
             ModelsWhen::Now => "now",
+            ModelsWhen::OnCompaction => "on-compaction",
         }
     }
 
@@ -88,6 +92,7 @@ impl ModelsWhen {
             "turn-end" => Some(ModelsWhen::TurnEnd),
             "next-round" => Some(ModelsWhen::NextRound),
             "now" => Some(ModelsWhen::Now),
+            "on-compaction" => Some(ModelsWhen::OnCompaction),
             _ => None,
         }
     }
