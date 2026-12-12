@@ -83,11 +83,6 @@ fn session_texts() -> Vec<(&'static str, String)> {
                 .into(),
         ),
         (
-            "parent message",
-            "message from your parent session `s-g`: Two new constraints, fold them in.\n\n1. A"
-                .into(),
-        ),
-        (
             "intent check",
             "[intent check] this turn declared 6 item(s); 0 tool call(s) succeeded and 0 ran \
              without producing a result.\n  - #1 \"x\" was declared\nboard: 0 of 6 complete - 0 in \
@@ -207,6 +202,28 @@ fn every_session_card_opens_on_a_click_whichever_row_carried_it() {
             &format!("{name} (notice row)"),
         );
     }
+}
+
+/// A parent's message is not a click card at all: the whole of it is on the screen as the prompt it
+/// was written as, so nothing on the row says `click for details` (the shape is pinned in
+/// `one_line_walls`' parent tests).
+#[test]
+fn a_parents_message_says_no_click_for_details() {
+    let mut a = with_item(agent(
+        "[parent] Two new constraints from the operator, fold them into the plan before you \
+         finish. First, the retry budget is three attempts per endpoint and the fourth refusal is \
+         final.",
+    ));
+    let screen = a.screen(120, 30);
+    let joined = screen.join("\n");
+    assert!(
+        legend_cells(&screen).is_empty(),
+        "a prompt is read, not clicked:\n{joined}"
+    );
+    assert!(
+        super::redcard::holds(&joined, "the fourth refusal is final."),
+        "the brief is not on the screen:\n{joined}"
+    );
 }
 
 #[test]

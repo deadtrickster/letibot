@@ -80,6 +80,21 @@ pub(crate) fn peer_block(from: &str, text: &str, ts: u64, cfg: &RenderConfig) ->
     row_strings(&lines, cfg.palette())
 }
 
+/// A parent's message to this child, drawn as the prompt it was written as: the speaker named once
+/// on the head of it, the whole text wrapped under that, no card head and no `click for details`.
+/// The peer's register, never the operator's `▌` bar - a reader must not take it for the person typing.
+pub(crate) fn parent_block(head: &str, text: &str, ts: u64, cfg: &RenderConfig) -> Vec<String> {
+    let lines = labelled_lines(
+        &format!("{head} ▸ "),
+        rano::style::Role::Info,
+        None,
+        text,
+        &clock_time(ts),
+        cfg.width,
+    );
+    row_strings(&lines, cfg.palette())
+}
+
 /// The shadow's row in the watched session, under `shadow · `: it is a second model's suggestion,
 /// not something the session said.
 pub(crate) fn shadow_card_block(

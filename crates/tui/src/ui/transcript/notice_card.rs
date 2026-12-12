@@ -113,7 +113,7 @@ pub(crate) fn room_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<Card
 /// What a parent said to this child, and who to say named it: the tag the daemon writes for its
 /// own spawn (`[parent] …`) and the named form an older row carries. Nothing else - a message from
 /// another session is the one-line notice it always was, and its reader names who spoke.
-fn parent_said(text: &str) -> Option<(String, &str)> {
+pub(crate) fn parent_said(text: &str) -> Option<(String, &str)> {
     if let Some(said) = text.strip_prefix("[parent] ") {
         return Some(("parent".to_string(), said));
     }
@@ -126,6 +126,9 @@ fn parent_said(text: &str) -> Option<(String, &str)> {
 /// they said wrapped under it. A child's spawn brief arrives on this edge and runs to thousands of
 /// characters, and the card cut it at its first clause - the whole instruction a click away in the
 /// one session whose business it is. The room's rule (`room_rows`), on the parent's edge.
+///
+/// Only a row that mixes the parent's message with another notice reaches here: a row that is
+/// nothing but that message is drawn as the prompt it was written as, by `session_row`.
 ///
 /// `None` when the card's line fits `cols`: the one row a short message still draws, which is what
 /// every other notice is measured by.

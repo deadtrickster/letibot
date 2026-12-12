@@ -112,6 +112,18 @@ fn session_row(
     job_tails: &std::collections::HashMap<String, crate::ui::transcript::job_card::JobTail>,
     cards: &crate::app::Cards<'_>,
 ) -> (Vec<String>, Vec<Option<String>>) {
+    // A parent's message to this child is the prompt it was written as, not a notice: the whole of it
+    // on the screen under the name of who said it, no card head and no click. Only a row that is
+    // NOTHING but that message - one carrying another notice beside it keeps the walk below, where
+    // each part is a line of the card. `RowClass::Other` stays: the row is the harness's own.
+    use crate::ui::transcript::notice_card::{notices, parent_said};
+    if let Some((head, said)) = parent_said(text)
+        && notices(text).len() == 1
+    {
+        let lines = crate::ui::transcript::blocks::parent_block(&head, said, ts, cfg);
+        let n = lines.len();
+        return (lines, vec![None; n]);
+    }
     // A job's completion notice is two lines a job, and the whole card is a click away (the notice
     // popup); see `job_card` for the shape and for where the output line comes from.
     let cols = session_text_cols(ts, cfg);

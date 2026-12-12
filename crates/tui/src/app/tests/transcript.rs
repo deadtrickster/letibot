@@ -7756,8 +7756,8 @@ fn a_fork_replaces_the_rows_it_carried_and_keeps_the_rest_of_what_it_left() {
     assert_eq!(drawn(&frame, "compacted here"), 1, "no seam: {frame}");
 }
 
-/// A parent's message is drawn as the session's own grey block and not as the person's words: messages are
-/// attributed to agents and rendered slightly differently, which is the shape the whole feature was asked for.
+/// A parent's message is the child's prompt, under the speaker's name and not as the person's words:
+/// the row is still the session's own class (the harness spoke it), and the words are on the screen.
 #[test]
 fn a_parents_message_is_drawn_as_the_sessions_own_block() {
     use crate::ui::transcript::item::RowClass;
@@ -7774,8 +7774,8 @@ fn a_parents_message_is_drawn_as_the_sessions_own_block() {
         "a parent's message is the session's own row, drawn in the grey class"
     );
     let drawn = lines.join("\n");
-    // The head already has a one-line card for this sentence, which is the existing treatment of a parent's words:
-    // the sender's name, the gist, and the whole sentence a click away. What matters is that the AGENT arm draws it.
+    // The row names the session that wrote it and carries its sentence whole - a prompt the child
+    // reads, not a card cut at a clause. What matters is that the AGENT arm draws it, not the operator's.
     assert!(
         drawn.contains("parent s-the-father"),
         "the row names the session that said it: {drawn}"

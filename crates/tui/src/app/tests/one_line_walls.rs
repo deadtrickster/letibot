@@ -20,10 +20,9 @@ fn cfg80() -> RenderConfig {
     }
 }
 
-/// One session row, drawn through the transcript's own renderer at eighty columns: its screen
-/// rows, the glass, and the text its popup holds.
-fn drawn(text: &str) -> (usize, String, String) {
-    let rows = session_row_lines(
+/// One session row's own drawn lines, at eighty columns - the block the transcript writes for it.
+fn row_drawn(text: &str) -> Vec<String> {
+    session_row_lines(
         text,
         TS,
         &cfg80(),
@@ -31,7 +30,12 @@ fn drawn(text: &str) -> (usize, String, String) {
         &std::collections::HashMap::new(),
         &Cards::readers_only(),
     )
-    .len();
+}
+
+/// One session row, drawn through the transcript's own renderer at eighty columns: its screen
+/// rows, the glass, and the text its popup holds.
+fn drawn(text: &str) -> (usize, String, String) {
+    let rows = row_drawn(text).len();
     let mut a = with_notice(text);
     let glass = a.screen(80, 40).join("\n");
     (rows, glass, newest_notice(&mut a))
@@ -158,23 +162,30 @@ fn the_length_caps_new_closing_is_one_row_at_eighty_columns() {
     assert_eq!(popup, text);
 }
 
-/// A parent's brief to its child is prose, not a notice cut at its first clause: one row names
-/// who spoke, and the message's own words are on the screen under it. The popup still holds the
-/// row whole, which is what every notice's door is.
+/// A parent's brief in its CHILD's conversation is the prompt it was written as: the speaker named
+/// once on the head of it, the whole text wrapped under that, no notice head and no `click for
+/// details` - the child reads its instructions, it does not click for them. The named form, as the
+/// older rows in the store carry it.
 #[test]
-fn a_parents_message_is_drawn_as_prose_at_eighty_columns() {
+fn a_parents_message_is_drawn_as_a_prompt_at_eighty_columns() {
     let text = "message from your parent session `s-gatekeeper`: Two new constraints from the \
                 operator, fold them into the plan before you finish. First, the retry budget is \
                 three attempts per endpoint and the fourth refusal is final. Second, the notes go \
                 in a commit of their own. Say in your reply which rows carry them.";
     let (rows, glass, popup) = drawn(text);
+    let lines = row_drawn(text);
     assert!(
         rows > 1,
         "the parent's message drew {rows} row and lost the rest of it:\n{glass}"
     );
     assert!(
-        glass.contains("parent s-gatekeeper · click for details"),
-        "{glass}"
+        lines[0].trim_start().starts_with("parent s-gatekeeper ▸"),
+        "the row opens with the speaker who wrote it, not a notice head: {:?}",
+        lines[0]
+    );
+    assert!(
+        !glass.contains(crate::ui::transcript::line_cards::CLICK),
+        "a prompt is read, not clicked:\n{glass}"
     );
     assert!(
         // Read past the wrap: the prose is drawn across rows, and the sentence a cut card lost is the
@@ -182,36 +193,91 @@ fn a_parents_message_is_drawn_as_prose_at_eighty_columns() {
         super::redcard::holds(&glass, "Say in your reply which rows carry them."),
         "the last sentence is off the screen:\n{glass}"
     );
-    assert_eq!(popup, text, "the popup is the row whole");
+    assert_eq!(popup, text, "the popup is still the row whole");
 }
 
-/// A parent's message as the daemon writes it now: the tag is the relation, and the
-/// session id that the child cannot act on is gone - so the head row names the parent alone and
-/// the brief is the body under it.
+/// The same, as the daemon writes it now: the tag is the relation and the session id the child
+/// cannot act on is gone - so the speaker is the word `parent`, and no `session ·` head is on it.
 #[test]
-fn a_tagged_parent_message_is_drawn_as_prose_at_eighty_columns() {
+fn a_tagged_parent_brief_is_drawn_as_a_prompt_at_eighty_columns() {
     let text = "[parent] Two new constraints from the operator, fold them into the plan before you \
                 finish. First, the retry budget is three attempts per endpoint and the fourth \
                 refusal is final. Second, the notes go in a commit of their own.";
     let (rows, glass, popup) = drawn(text);
+    let lines = row_drawn(text);
     assert!(
         rows > 1,
         "the spawn brief drew {rows} row and lost the rest of it:\n{glass}"
     );
-    assert!(glass.contains("parent · click for details"), "{glass}");
+    assert!(
+        lines[0].trim_start().starts_with("parent ▸"),
+        "the row opens with the speaker, not `session · parent`: {:?}",
+        lines[0]
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains("session ·")),
+        "a prompt carries no notice head:\n{lines:?}"
+    );
+    assert!(
+        !glass.contains(crate::ui::transcript::line_cards::CLICK),
+        "a prompt is read, not clicked:\n{glass}"
+    );
     assert!(
         super::redcard::holds(&glass, "Second, the notes go in a commit of their own."),
         "the last sentence is off the screen:\n{glass}"
     );
     assert!(!glass.contains("s-"), "no session id on the row: {glass}");
-    assert_eq!(popup, text, "the popup is the row whole");
+    assert_eq!(popup, text, "the popup is still the row whole");
 }
 
-/// The wall still holds where the prose fits: a parent's message of one clause is the one row
-/// every other notice is measured by, and the popup is the same text.
+/// The wall still holds where the prose fits: a parent's message of one clause is one row, and the
+/// popup is the same text.
 #[test]
 fn a_parents_message_short_enough_is_still_one_row() {
     assert_one_line("[parent] Fold the retry budget into the plan.");
+}
+
+/// A row that carries a parent's message AND another notice keeps the card walk: the other notice is
+/// its own line, the parent's part is prose under its head, and the card still says what it opens.
+/// The prompt block is for the row that is nothing but the parent's message.
+#[test]
+fn a_row_mixing_a_parents_message_with_a_notice_keeps_the_card() {
+    let text = "[parent] Two new constraints from the operator, fold them into the plan before you \
+                finish. First, the retry budget is three attempts per endpoint and the fourth \
+                refusal is final.\n\n[monitor] `ci` fired: the run exited 0.";
+    let (rows, glass, popup) = drawn(text);
+    assert!(rows >= 2, "the mixed row drew {rows} row:\n{glass}");
+    assert!(
+        glass.contains(crate::ui::transcript::line_cards::CLICK),
+        "a card says what it opens:\n{glass}"
+    );
+    assert!(
+        holds(&glass, "monitor · ci the run exited 0"),
+        "the watch lost its own line:\n{glass}"
+    );
+    assert!(
+        holds(&glass, "refusal is final."),
+        "the parent's part is prose, not a clause:\n{glass}"
+    );
+    assert_eq!(popup, text, "the popup is the row whole");
+}
+
+/// And the same words on the OTHER edge stay a notice: a parent's own transcript holds a message
+/// FROM a session, not the prompt it wrote, so it is the one line every notice is measured by.
+#[test]
+fn the_same_words_from_another_session_are_still_one_row() {
+    let brief = "Two new constraints from the operator, fold them into the plan before you finish. \
+                 First, the retry budget is three attempts per endpoint and the fourth refusal is \
+                 final. Second, the notes go in a commit of their own. Say in your reply which rows \
+                 carry them.";
+    let text = format!("message from session `s-1-child`: {brief}");
+    let (rows, glass, popup) = drawn(&text);
+    assert_eq!(rows, 1, "{glass}");
+    assert!(
+        !holds(&glass, "Say in your reply which rows carry them."),
+        "the notice is cut, and the whole of it is the click away it always was:\n{glass}"
+    );
+    assert_eq!(popup, text, "the popup is the row whole");
 }
 
 /// And an edge that is not the parent's stays a notice: a message from another session names who
