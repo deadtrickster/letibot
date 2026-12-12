@@ -958,7 +958,9 @@ pub(crate) enum ChildCommand {
     ModeSet,
 }
 
-pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind) -> ChildCommand {
+/// What this child does with one command. `voice` is read for one rule only: of the mode door's
+/// four words, the CONSENT is a person's; every other word is the same whatever the sender is.
+pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind, voice: &Voice) -> ChildCommand {
     use letibot_sessionlog::CommandKind as K;
     match kind {
         K::Prompt { .. } => ChildCommand::Answer,
@@ -1008,7 +1010,10 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind) -> ChildComm
         // `HarnessTaskRunner` is that a child may not widen itself, and a consent claimed in one
         // session's name is that session's to apply - not this one's.
         K::ModeConfirm { .. } => ChildCommand::ModeAsk,
-        K::ModeConsent { .. } => ChildCommand::ModeConsent,
+        // Only a person's answer crosses this one: `Voice::is_operator` is false for every program's
+        // identity, and `Harness::answer_mode_confirm` asks which heads were asked and never whose -
+        // so the refusal is made here, where the voice is still known, and not inside that door.
+        K::ModeConsent { .. } if voice.is_operator() => ChildCommand::ModeConsent,
         K::ModeWithdraw { .. } => ChildCommand::ModeWithdraw,
         K::Mode {
             consented: false, ..
@@ -1032,6 +1037,16 @@ pub(crate) fn child_leave_said(
         K::Slash { line } => format!("`{line}`"),
         other => format!("a `{}` command", other.verb()),
     };
+    // The one refused command whose reason is not *a child's parent owns it*: this door IS the
+    // child's, and what stopped it is who the answer came from. Saying "its parent's" would send the
+    // operator to the parent session for a card only they can answer, where they are already standing.
+    if matches!(kind, K::ModeConsent { .. }) {
+        return format!(
+            "{what} was not run in {sub_id}: a mode confirmation is answered by a person in a \
+             head, and this one came from a program. Nothing was changed — the card is still \
+             open, and answering it there is the way."
+        );
+    }
     format!(
         "{what} was not run in {sub_id}: it is {why}. A subagent's compaction, `!` line, slash \
          commands and todo edits are its parent's, and so is a consent claimed for a wider point \
@@ -1768,7 +1783,7 @@ pub(crate) fn serve_child_with(
                 )
             }
         };
-        match child_command(&kind) {
+        match child_command(&kind, &voice) {
             // The same door the first prompt took: a child is a session, and a prompt to it is a turn
             // through the shared tail like any other. The operator's answer to a row's question arrives here
             // too, on the thread that owns this board.
@@ -1999,12 +2014,12 @@ pub(crate) fn serve_child_with(
                 turns.rearm(sub, false);
             }
             ChildCommand::Leave(why) => {
-                eprintln!(
-                    "  {sub_id}: left a command in this subagent's queue — {why}. A child's \
-                     machinery is its parent's, so nothing was run."
-                );
-                // And the head that sent it is told.
-                hub.warn("child_door_refused", child_leave_said(sub_id, &kind, why));
+                // The console says WHAT THE HEAD IS TOLD, not a second sentence of its own: for a
+                // consent refused for the voice it came from, the reason is not that the parent owns
+                // the door, and a line claiming it would be read beside the warning.
+                let said = child_leave_said(sub_id, &kind, why);
+                eprintln!("  {said}");
+                hub.warn("child_door_refused", said);
                 // Nothing ran and nothing moved, so the clock keeps its own anchor.
                 turns.rearm(sub, false);
             }

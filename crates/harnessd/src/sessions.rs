@@ -5374,6 +5374,12 @@ impl<'a> Sessions<'a> {
             // ANSWERS it. Two arms rather than one because they come from different heads and mean
             // different things
             CommandKind::ModeConfirm { name, seat } => {
+                // A parked child's ask is its own thread's to open: `self.harness` would build a
+                // second harness for a session that already has one, on a thread that does not serve
+                // it. The same hand-back as a message or `/clear`, for the same reason.
+                if self.hand_back_to_the_owner(session_id, &hub, cmd) {
+                    return Outcome::HandedOn;
+                }
                 let said = match self.harness(session_id) {
                     Ok(h) => h.ask_mode_confirm(
                         name,
@@ -5406,6 +5412,9 @@ impl<'a> Sessions<'a> {
                 }
             }
             CommandKind::ModeConsent { req_id, yes } => {
+                if self.hand_back_to_the_owner(session_id, &hub, cmd) {
+                    return Outcome::HandedOn;
+                }
                 let said = match self.harness(session_id) {
                     Ok(h) => h.answer_mode_confirm(req_id, *yes, &cmd.head_id, &cmd.identity),
                     Err(e) => Err(e.to_string()),
@@ -5432,6 +5441,9 @@ impl<'a> Sessions<'a> {
             // The asker takes its ask back (R405): a timed-out ask is refused here, not left to be
             // settled by whatever asks next. A refusal of the take-back itself is the asker's to read.
             CommandKind::ModeWithdraw { ask } => {
+                if self.hand_back_to_the_owner(session_id, &hub, cmd) {
+                    return Outcome::HandedOn;
+                }
                 let said = match self.harness(session_id) {
                     Ok(h) => h.withdraw_mode_confirm(ask, &cmd.head_id, &cmd.identity),
                     Err(e) => Err(e.to_string()),
@@ -5456,6 +5468,13 @@ impl<'a> Sessions<'a> {
                 }
             }
             CommandKind::Mode { name, consented } => {
+                // The point this moves is a field of the harness the OWNING thread holds, so for a
+                // session served on its own thread - a parked child between its turns - this arm has
+                // nothing to move: `self.open` holds no entry for it, and the answer was `session …
+                // is not open` while the harness that could move it sat idle on another thread.
+                if self.hand_back_to_the_owner(session_id, &hub, cmd) {
+                    return Outcome::HandedOn;
+                }
                 let mode = match letibot_tools::mode::Mode::parse(name) {
                     Ok(m) => m,
                     Err(e) => {

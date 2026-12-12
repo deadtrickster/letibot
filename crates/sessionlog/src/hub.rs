@@ -2799,11 +2799,19 @@ impl Hub {
     }
 
     /// A command the daemon took off this queue but must not run itself. The worker and a
-    /// subagent's own thread take from one queue, so the taker must say which it is.
+    /// subagent's own thread take from one queue, so the taker must say which it is. The mode door is
+    /// in the list for the same reason `/clear` is: the point it moves is a field of the harness the
+    /// OWNING thread holds, which for a subagent is not the thread that took the command.
     pub fn give_back_to_its_own_reader(&self, cmd: QueuedCommand) -> bool {
         if !matches!(
             cmd.kind,
-            CommandKind::Interrupt { .. } | CommandKind::Message { .. } | CommandKind::Slash { .. }
+            CommandKind::Interrupt { .. }
+                | CommandKind::Message { .. }
+                | CommandKind::Slash { .. }
+                | CommandKind::Mode { .. }
+                | CommandKind::ModeConfirm { .. }
+                | CommandKind::ModeConsent { .. }
+                | CommandKind::ModeWithdraw { .. }
         ) {
             return false;
         }

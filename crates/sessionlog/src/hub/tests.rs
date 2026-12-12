@@ -501,8 +501,66 @@ fn a_wake_handed_to_the_own_reader_is_taken_there_and_rings_nothing() {
     }
     assert!(quiet(&r), "and still nothing for the daemon's worker");
 
-    // Only those two go back: a prompt is work the daemon CAN serve, by opening the
-    // session, and putting one back would take a head's own words away from it.
+    // The mode door too, which is what a subagent's `/mode` depends on: the point it moves is a
+    // field of the harness the OWNING thread holds, so the worker answering it would move a point
+    // no thread serves. At the base this answer is `false`, which is the report.
+    let mode = QueuedCommand {
+        head_id: DAEMON_SUBMITTER.to_string(),
+        identity: "s-parent".into(),
+        client_request_id: "mode-1".into(),
+        at_seq: hub.head_seq(),
+        enqueued_ms: 0,
+        kind: CommandKind::Mode {
+            name: "read-only".into(),
+            consented: false,
+        },
+    };
+    assert!(hub.give_back_to_its_own_reader(mode));
+    match hub.take_own_work() {
+        OwnWork::Command(c) => assert!(
+            matches!(c.kind, CommandKind::Mode { .. }),
+            "the mode line is back in front of the session's own reader: {c:?}"
+        ),
+        other => panic!("expected the mode line back, got {other:?}"),
+    }
+    assert!(quiet(&r), "and still nothing for the daemon's worker");
+
+    // The door's other three words ride the same rule, the withdraw included: a seat's
+    // `leticode_mode` sends one when it stops waiting, and what it closes is the ask the OWNING
+    // thread opened. Each is asked by its verb, so a kind dropped from the list names itself.
+    for kind in [
+        CommandKind::ModeConfirm {
+            name: "allow-all".into(),
+            seat: String::new(),
+        },
+        CommandKind::ModeConsent {
+            req_id: "r-1".into(),
+            yes: true,
+        },
+        CommandKind::ModeWithdraw { ask: "r-1".into() },
+    ] {
+        let verb = kind.verb();
+        let cmd = QueuedCommand {
+            head_id: DAEMON_SUBMITTER.to_string(),
+            identity: "s-parent".into(),
+            client_request_id: format!("{verb}-1"),
+            at_seq: hub.head_seq(),
+            enqueued_ms: 0,
+            kind,
+        };
+        assert!(
+            hub.give_back_to_its_own_reader(cmd),
+            "a `{verb}` command is the owning thread's, not the worker's"
+        );
+        assert!(
+            matches!(hub.take_own_work(), OwnWork::Command(_)),
+            "the `{verb}` command reaches that reader"
+        );
+    }
+    assert!(quiet(&r), "and still nothing for the daemon's worker");
+
+    // A prompt does not go back: it is work the daemon CAN serve, by opening the session, and
+    // putting one back would take a head's own words away from it.
     let prompt = QueuedCommand {
         head_id: "h1".into(),
         identity: "dead@lab2x1".into(),

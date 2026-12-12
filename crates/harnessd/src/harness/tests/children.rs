@@ -1663,30 +1663,40 @@ fn a_completion_notice_names_the_job_and_says_do_not_wait() {
 #[test]
 fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
     use letibot_sessionlog::CommandKind as K;
+    let person = crate::harness::Voice::Operator(None);
     assert_eq!(
-        child_command(&K::Prompt {
-            text: "do this next".into(),
-            attachments: Vec::new(),
-            context: None,
-            from: None,
-            delivery: Default::default(),
-        }),
+        child_command(
+            &K::Prompt {
+                text: "do this next".into(),
+                attachments: Vec::new(),
+                context: None,
+                from: None,
+                delivery: Default::default(),
+            },
+            &person
+        ),
         ChildCommand::Answer,
         "the operator asking a child something is a turn, not a no-op"
     );
     assert_eq!(
-        child_command(&K::Message {
-            from: "s-parent".into(),
-            text: "change of plan".into(),
-            intent: None,
-        }),
+        child_command(
+            &K::Message {
+                from: "s-parent".into(),
+                text: "change of plan".into(),
+                intent: None,
+            },
+            &person
+        ),
         ChildCommand::Hear,
         "a parent's message is heard: the child's own turn reads it"
     );
     assert_eq!(
-        child_command(&K::Interrupt {
-            reason: "esc".into()
-        }),
+        child_command(
+            &K::Interrupt {
+                reason: "esc".into()
+            },
+            &person
+        ),
         ChildCommand::Stop,
         "an interrupt IS this child's stop between turns — its children go first, then it does"
     );
@@ -1698,7 +1708,7 @@ fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
         },
     ] {
         assert_eq!(
-            child_command(&kind),
+            child_command(&kind, &person),
             ChildCommand::Leave("a door a child does not own"),
             "{kind:?}"
         );
@@ -1714,37 +1724,103 @@ fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
 #[test]
 fn a_child_answers_the_ask_for_its_own_approval_point() {
     use letibot_sessionlog::CommandKind as K;
+    let person = crate::harness::Voice::Operator(None);
     assert_eq!(
-        child_command(&K::ModeConfirm {
-            name: "read-only".into(),
-            seat: String::new(),
-        }),
+        child_command(
+            &K::ModeConfirm {
+                name: "read-only".into(),
+                seat: String::new(),
+            },
+            &person
+        ),
         ChildCommand::ModeAsk,
         "the ask a seat makes for THIS child is answered on its own thread"
     );
     // And its take-back (R405): a seat that stopped waiting for that card closes the question
     // on the same thread that opened it.
     assert_eq!(
-        child_command(&K::ModeWithdraw { ask: "h3-1".into() }),
+        child_command(&K::ModeWithdraw { ask: "h3-1".into() }, &person),
         ChildCommand::ModeWithdraw,
         "the asker taking its question back is the child's own door too"
     );
     assert_eq!(
-        child_command(&K::Mode {
-            name: "read-only".into(),
-            consented: false,
-        }),
+        child_command(
+            &K::Mode {
+                name: "read-only".into(),
+                consented: false,
+            },
+            &person
+        ),
         ChildCommand::ModeSet,
         "a head typing `/mode read-only` on the child's own tab moves that child"
     );
     assert_eq!(
-        child_command(&K::Mode {
-            name: "allow-all".into(),
-            consented: true,
-        }),
+        child_command(
+            &K::Mode {
+                name: "allow-all".into(),
+                consented: true,
+            },
+            &person
+        ),
         ChildCommand::Leave("a door a child does not own"),
         "a claimed consent is the parent's to apply, never the child's"
     );
+}
+
+/// The one word of that door a program may not speak: its OWN consent. `Harness::answer_mode_confirm`
+/// guards the request id and which heads were asked and never asks WHOSE identity answered, so the test
+/// belongs at the door. Being sent elsewhere for a card on the operator's screen is the failure here.
+#[test]
+fn a_program_cannot_answer_a_childs_mode_consent_for_itself() {
+    use crate::harness::Voice;
+    use letibot_sessionlog::CommandKind as K;
+    let consent = K::ModeConsent {
+        req_id: "h3-1".into(),
+        yes: true,
+    };
+    // A person's answer is the child's own door to walk.
+    assert_eq!(
+        child_command(&consent, &Voice::Operator(None)),
+        ChildCommand::ModeConsent
+    );
+    // Every program's identity is refused at the door: the bridge's seat, another agent, the harness.
+    for voice in [
+        Voice::Peer("letibot-mcp".into()),
+        Voice::Peer("agent:s-parent".into()),
+        Voice::Agent,
+    ] {
+        let ChildCommand::Leave(why) = child_command(&consent, &voice) else {
+            panic!("a program's consent ({voice:?}) must not reach a child's mode door");
+        };
+        let said = child_leave_said("s-1-sub-2", &consent, why);
+        assert!(
+            said.contains("a person") && said.contains("program"),
+            "{said}"
+        );
+        assert!(!said.contains("parent session"), "{said}");
+    }
+    // The door's other three words are the child's whatever the sender is: the ask, its withdraw and
+    // an unconsented point each move or close the CHILD's own state, and a program the operator
+    // pointed at this child is speaking for them.
+    for kind in [
+        K::ModeConfirm {
+            name: "allow-all".into(),
+            seat: String::new(),
+        },
+        K::ModeWithdraw { ask: "h3-1".into() },
+        K::Mode {
+            name: "read-only".into(),
+            consented: false,
+        },
+    ] {
+        assert!(
+            !matches!(
+                child_command(&kind, &Voice::Peer("letibot-mcp".into())),
+                ChildCommand::Leave(_)
+            ),
+            "{kind:?} is the child's own door for a program's voice too"
+        );
+    }
 }
 
 /// `/models` is a door a child DOES own: a child is a session with a model of its own, so the line
@@ -1754,6 +1830,7 @@ fn a_child_answers_the_ask_for_its_own_approval_point() {
 #[test]
 fn a_child_answers_models_itself_for_its_own_conversation_and_its_own_children() {
     use letibot_sessionlog::CommandKind as K;
+    let person = crate::harness::Voice::Operator(None);
     for line in [
         "models",
         "models list",
@@ -1763,7 +1840,7 @@ fn a_child_answers_models_itself_for_its_own_conversation_and_its_own_children()
         "models inherit --subagents now",
     ] {
         assert_eq!(
-            child_command(&K::Slash { line: line.into() }),
+            child_command(&K::Slash { line: line.into() }, &person),
             ChildCommand::Models,
             "{line}"
         );
@@ -1771,7 +1848,7 @@ fn a_child_answers_models_itself_for_its_own_conversation_and_its_own_children()
     // And the verbs that are NOT the child's stay left: the rule narrowed, it did not open.
     for line in ["reseat", "compact", "mode allow-all", "permissions"] {
         assert_eq!(
-            child_command(&K::Slash { line: line.into() }),
+            child_command(&K::Slash { line: line.into() }, &person),
             ChildCommand::Leave("a door a child does not own"),
             "{line}"
         );
@@ -3232,7 +3309,11 @@ fn a_parents_task_model_moves_the_child_it_started_and_its_next_turn_answers_on_
         panic!("the child's queue held no command: {work:?}");
     };
     assert_eq!(
-        crate::harness::children::child_command(&cmd.kind),
+        crate::harness::children::child_command(
+            &cmd.kind,
+            // The line came from the parent's tool, not from a person at a head.
+            &crate::harness::Voice::Peer("s-parent".into()),
+        ),
         crate::harness::children::ChildCommand::Models,
         "a parent's model line is the child's own `/models`, answered by the child"
     );
