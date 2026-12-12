@@ -341,6 +341,80 @@ impl Placement {
     }
 }
 
+/// When a model a parent hands a child takes effect - the card's four moments, in the card's own
+/// words. `Ask` is deliberately NOT one of them: a tool call has no person in front of it, so a
+/// parent cannot put a card in front of a child on a tool call's say-so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModelWhen {
+    /// At the end of the turn the child is in - what `/models X` does with nothing on the line, and
+    /// what the card leaves selected. Its remaining rounds run on the model it started on.
+    #[default]
+    TurnEnd,
+    /// At its next round boundary: the round in flight finishes as it started.
+    NextRound,
+    /// Now: the call in flight is cancelled and the round restarts on the new model.
+    Now,
+    /// When its next fold lands - the moment the card's fourth row names.
+    OnCompaction,
+}
+
+impl ModelWhen {
+    /// The four words, in the order the card offers them.
+    pub const WORDS: [&'static str; 4] = ["turn-end", "next-round", "now", "on-compaction"];
+
+    /// The word a `/models` line carries for this moment - the same word the card's row says.
+    pub fn word(self) -> &'static str {
+        match self {
+            ModelWhen::TurnEnd => "turn-end",
+            ModelWhen::NextRound => "next-round",
+            ModelWhen::Now => "now",
+            ModelWhen::OnCompaction => "on-compaction",
+        }
+    }
+
+    /// The moment a word names, or `None` for a word that is not one of the four. An empty word is
+    /// the argument left off, which is `turn-end`.
+    pub fn of_word(word: &str) -> Option<ModelWhen> {
+        match word.trim() {
+            "" | "turn-end" => Some(ModelWhen::TurnEnd),
+            "next-round" => Some(ModelWhen::NextRound),
+            "now" => Some(ModelWhen::Now),
+            "on-compaction" => Some(ModelWhen::OnCompaction),
+            _ => None,
+        }
+    }
+}
+
+/// The model a child answers on, as its daemon reads it: what a parent's `task_result` row says
+/// beside the liveness, because a `task_model` call answers only *queued* and the row is where the
+/// parent finds out what the child is on now and what is still waiting.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChildModel {
+    /// What its turns go to now, in `/models`' spelling.
+    pub model: String,
+    /// The switch that put it there: the moment's word, and the wall clock rendered by the DAEMON
+    /// (this crate has no clock of the wall to render it with).
+    pub taken: Option<LandedModel>,
+    /// A switch the child has been told about and has not taken: what it will move to, and the
+    /// moment it will be taken at.
+    pub waiting: Option<WaitingModel>,
+}
+
+/// A switch that landed, said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandedModel {
+    pub when: String,
+    /// The clock it landed at, as the daemon renders it (`22:41`).
+    pub at: String,
+}
+
+/// A switch that has been named and not taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingModel {
+    pub model: String,
+    pub when: String,
+}
+
 /// Whether the spawn a tree PLACEMENT belongs to has been stopped while it opened.
 ///
 /// A stop is a question the opening thread asks at every step it can leave - one file of the
@@ -1066,6 +1140,13 @@ impl TaskStatus {
     /// for, or `None` when there is no reading to give. The state and its evidence are the tools
     /// crate's one judgement; only the move differs, and here it names `task_message`.
     pub fn child_now(&self) -> Option<String> {
+        self.child_now_saying(None)
+    }
+
+    /// The same clause with the model fact beside the liveness: which model the child answers on,
+    /// when that changed, and what is still waiting. The reading is the daemon's (`ChildModel`), and
+    /// `None` draws the clause exactly as [`Self::child_now`] does - a runner with nothing to say.
+    pub fn child_now_saying(&self, model: Option<&ChildModel>) -> Option<String> {
         let doing = self.doing()?;
         let child = match self {
             TaskStatus::Running { child, .. } | TaskStatus::Done { child, .. } => child.as_ref()?,
@@ -1095,11 +1176,29 @@ impl TaskStatus {
             }
         };
         Some(format!(
-            "it is {} ({}) — {next}",
+            "it is {} ({}){} — {next}",
             doing.said(),
-            child_evidence(child)
+            child_evidence(child),
+            model.map(model_said).unwrap_or_default()
         ))
     }
+}
+
+/// The model clause in a running child's row. `since` is said only for a child whose switch this
+/// daemon saw land: a child on the model it opened on has no moment it was taken at, and inventing
+/// one would be a lie about a switch nobody made.
+fn model_said(m: &ChildModel) -> String {
+    if m.model.is_empty() {
+        return String::new();
+    }
+    let mut said = match &m.taken {
+        Some(t) => format!(" · on {} since {} ({})", m.model, t.at, t.when),
+        None => format!(" · on {}", m.model),
+    };
+    if let Some(w) = &m.waiting {
+        said.push_str(&format!(" · switching to {} at {}", w.model, w.when));
+    }
+    said
 }
 
 /// What a finished `task_start` child's branch became, the answer to [`TaskRunner::finished`]. The
@@ -1295,16 +1394,28 @@ pub trait TaskRunner: Send + Sync {
         ))
     }
 
-    /// Move a live subagent onto another model, in `/models`' own words. A runner that holds no
-    /// session of its own refuses: a child's model is the answer of the session that answers with
-    /// it, and only the runner that started one can put a new one in place. Nothing is changed on
-    /// the refusal.
-    fn set_model(&self, handle: &str, _model: &str) -> Result<String, String> {
+    /// Move a live subagent onto another model, in `/models`' own words, to be taken at `when`. A
+    /// runner that holds no session of its own refuses: a child's model is the answer of the session
+    /// that answers with it, and only the runner that started one can put a new one in place. Nothing
+    /// is changed on the refusal.
+    fn set_model(
+        &self,
+        handle: &str,
+        _model: &str,
+        _when: ModelWhen,
+    ) -> Result<String, String> {
         Err(format!(
             "this session's runner cannot move `{handle}` to another model: a subagent answers \
              on the model its own session resolved, which only the runner that started it can \
              change. Nothing was moved, and the child is still on the model it was on."
         ))
+    }
+
+    /// Which model a child answers on, with the switch that put it there and any switch it has been
+    /// told about and has not taken. The default is *nothing to say*, which is what a runner holding
+    /// no session of its own answers, and the row is drawn without the clause.
+    fn child_model(&self, _handle: &str) -> Option<ChildModel> {
+        None
     }
 
     /// Stop every child this session still owns: a parent being stopped stops its children first,
@@ -3159,10 +3270,11 @@ impl Tool for TaskMessageTool {
 
 /// `task_model`: move a live subagent onto another model, from the parent's seat. It is not a
 /// second way to choose a model: the name is resolved by the same door `/models` resolves a typed
-/// line, and what travels to the child is that line, which the child answers as itself. So the
-/// moment the switch takes is the child's own answer, not a rule invented here: a metered provider
-/// is taken at the child's next round boundary, and a model whose weights have to be re-seated
-/// waits for its current turn to end. Either way a call already running is never re-seated under.
+/// line, and what travels to the child is that line, which the child answers as itself. The parent
+/// also says WHEN it is taken - the card's four moments, `turn-end` when the argument is left off -
+/// and the answer names the one it took, because the honest answer to a call is only *queued*: the
+/// line lands at the child's own boundary, and `task_result`'s row is where the parent reads what
+/// the child is on now.
 pub struct TaskModelTool {
     runner: Arc<dyn TaskRunner>,
     reach: TaskReach,
@@ -3201,21 +3313,24 @@ impl Tool for TaskModelTool {
             format!(
                 "Move a live subagent onto another model — `/models` at that child, from your seat. \
                  Give `task` (the handle `task` returned, {who}, or `parent` for the session that \
-                 started this one) and `model` (the same word `/models` takes: a provider, \
-                 `provider/model`, or a model this fleet declares). The name is resolved before \
+                 started this one), `model` (the same word `/models` takes: a provider, \
+                 `provider/model`, or a model this fleet declares) and optionally `when`, the moment \
+                 it is taken at - one of `turn-end` (the default: the child finishes the turn it is \
+                 in on the model it started on), `next-round`, `now` (the call in flight is \
+                 cancelled and the round restarts on the new model), `on-compaction`. The name is \
+                 resolved before \
                  anything is queued, so an unknown provider, an ambiguous one, or a provider with \
-                 no key is refused with the fix `/models` gives and nothing moves. The line is \
-                 queued at the child and answered by the child, at its own boundary: a metered \
-                 provider is taken at its next round, a model that re-seats weights waits for its \
-                 current turn to end, and a call already in flight is never re-seated under. The \
-                 child's row in `task_result` says which model it is on, and its own `/models` \
-                 lists what it could take next.{only_its_own}"
+                 no key is refused with the fix `/models` gives and nothing moves; so is a `when` \
+                 that is not one of the four. The answer names the moment it took, and the child's \
+                 row in `task_result` says which model it answers on, since when, and what is \
+                 still pending.{only_its_own}"
             ),
             json!({
                 "type": "object",
                 "properties": {
                     "task": {"type": "string", "description": format!("The handle `task` returned (or the child's slug), {who} to move, or `parent` — the session that started this one.")},
-                    "model": {"type": "string", "description": "What the child should answer on, in the words `/models` takes: a provider door, `provider/model`, or a model this fleet declares."}
+                    "model": {"type": "string", "description": "What the child should answer on, in the words `/models` takes: a provider door, `provider/model`, or a model this fleet declares."},
+                    "when": {"type": "string", "enum": ["turn-end", "next-round", "now", "on-compaction"], "description": "The moment the child takes it — the four the `/models` card offers. Omitted means `turn-end`. `ask` is not one of them: a tool call has no person in front of it to answer a card."}
                 },
                 "required": ["task", "model"]
             }),
@@ -3258,7 +3373,29 @@ impl Tool for TaskModelTool {
         {
             return refused;
         }
-        match self.runner.set_model(handle, model) {
+        // The moment is read and refused HERE, before the runner is asked: a word that is not one of
+        // the four must not reach the child as a line the child would then misread, and nothing has
+        // been queued at the point this refusal answers.
+        let when = match args.get("when") {
+            None => ModelWhen::default(),
+            Some(v) => match v.as_str().map(ModelWhen::of_word) {
+                Some(Some(when)) => when,
+                _ => {
+                    return Invocation::failed(
+                        format!(
+                            "`{}` is not a moment a switch is taken at",
+                            v.as_str().unwrap_or_default()
+                        ),
+                        format!(
+                            "`when` is one of the four the `/models` card offers: {}. Nothing was \
+                             queued at the child, and it is still on the model it was on.",
+                            ModelWhen::WORDS.join(", ")
+                        ),
+                    );
+                }
+            },
+        };
+        match self.runner.set_model(handle, model, when) {
             Ok(said) => Invocation::ok(said),
             // A refusal comes back unchanged, like `task_message`'s: the runner is the only thing
             // that knows whether the child took the line, and a refusal dressed as a success would

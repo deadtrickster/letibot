@@ -1936,6 +1936,9 @@ fn a_taken_derived_slug_gets_the_next_free_suffix() {
 struct Named {
     kids: std::sync::Mutex<Vec<ChildName>>,
     asked: std::sync::Mutex<Vec<String>>,
+    /// Every `set_model` that REACHED the runner, with the moment's word it carried. A call the tool
+    /// refuses never lands here, which is what makes this the proof that nothing was queued.
+    moved: std::sync::Mutex<Vec<(String, String, String)>>,
 }
 
 impl Named {
@@ -1956,6 +1959,7 @@ impl Named {
                 kid("s-1-sub-4", None, true),
             ]),
             asked: Default::default(),
+            moved: Default::default(),
         }
     }
 }
@@ -2010,9 +2014,16 @@ impl TaskRunner for Named {
         self.asked.lock().unwrap().push(handle.to_string());
         Ok(format!("stopped `{handle}`"))
     }
-    fn set_model(&self, handle: &str, model: &str) -> Result<String, String> {
+    fn set_model(&self, handle: &str, model: &str, when: ModelWhen) -> Result<String, String> {
         self.asked.lock().unwrap().push(handle.to_string());
-        Ok(format!("`{handle}` is set to answer on `{model}`"))
+        self.moved
+            .lock()
+            .unwrap()
+            .push((handle.into(), model.into(), when.word().into()));
+        Ok(format!(
+            "`{handle}` is set to answer on `{model}` at `{}`",
+            when.word()
+        ))
     }
 }
 
@@ -2253,6 +2264,163 @@ fn the_task_tools_take_a_slug_and_name_the_child_by_it() {
         list.payload.contains("  s-1-sub-4 — answered"),
         "{}",
         list.payload
+    );
+}
+
+/// A registry holding only `task_model`, over the named family: the answer and the runner's log of
+/// what it was handed are both read off the same call.
+fn model_tool() -> (
+    Arc<Named>,
+    impl FnMut(&str) -> crate::ToolResult,
+) {
+    use crate::runtime::{Registry, ToolRuntime};
+    use letibot_transcript::ToolCall;
+
+    let runner = Arc::new(Named::family());
+    let mut reg = Registry::new();
+    reg.register(Box::new(TaskModelTool::new(runner.clone())))
+        .unwrap();
+    let d = crate::backend::tempdir::TempDir::new();
+    let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+    let rt = ToolRuntime::new(reg, Box::new(backend));
+    let mut sink = crate::NullToolSink;
+    // The TempDir is moved into the backend and lives as long of `rt` as the call needs.
+    (runner, move |args: &str| {
+        rt.invoke(
+            "t1",
+            &ToolCall {
+                id: "c1".into(),
+                name: "task_model".into(),
+                arguments: args.into(),
+            },
+            &mut sink,
+        )
+    })
+}
+
+/// `task_model` carries the card's moment to the runner, in the card's own word, and the answer
+/// names it: a parent that asked for `now` must not be told "at its own boundary". Leaving `when`
+/// off is `turn-end`, the card's default - not a fifth moment and not silence about which one.
+#[test]
+fn task_model_takes_the_moment_the_card_offers() {
+    use letibot_transcript::ToolOutcome;
+
+    let (runner, mut call) = model_tool();
+    for (given, word) in [
+        (None, "turn-end"),
+        (Some("turn-end"), "turn-end"),
+        (Some("next-round"), "next-round"),
+        (Some("now"), "now"),
+        (Some("on-compaction"), "on-compaction"),
+    ] {
+        let args = match given {
+            Some(w) => format!(
+                r#"{{"task": "fix-login", "model": "glm-coding/glm-5.4", "when": "{w}"}}"#
+            ),
+            None => r#"{"task": "fix-login", "model": "glm-coding/glm-5.4"}"#.to_string(),
+        };
+        let said = call(&args);
+        assert!(
+            !matches!(said.outcome, ToolOutcome::Failed { .. }),
+            "{given:?}: {:?}",
+            said.outcome
+        );
+        assert_eq!(
+            runner.moved.lock().unwrap().as_slice(),
+            [("s-1-sub-1".to_string(), "glm-coding/glm-5.4".to_string(), word.to_string())],
+            "the runner was handed the moment the call named (or the default)"
+        );
+        assert!(
+            said.payload.contains(word),
+            "the answer names the moment it took: {}",
+            said.payload
+        );
+        runner.moved.lock().unwrap().clear();
+    }
+}
+
+/// A `when` that is not one of the four is refused in the tool, naming the four, and the child's
+/// queue never sees the attempt: a line the child would have to guess at is worse than a refusal.
+#[test]
+fn an_unknown_moment_is_refused_and_nothing_is_queued() {
+    use letibot_transcript::ToolOutcome;
+
+    let (runner, mut call) = model_tool();
+    for word in ["mid-round", "ask", "later"] {
+        let refused = call(&format!(
+            r#"{{"task": "fix-login", "model": "glm-coding/glm-5.4", "when": "{word}"}}"#
+        ));
+        assert!(
+            matches!(refused.outcome, ToolOutcome::Failed { .. }),
+            "{word}: {:?}",
+            refused.outcome
+        );
+        for w in ModelWhen::WORDS {
+            assert!(
+                refused.payload.contains(w),
+                    "{word}: the fix must name the moments there are: {}",
+                    refused.payload
+            );
+        }
+        assert!(
+            runner.moved.lock().unwrap().is_empty(),
+            "{word}: nothing reached the runner"
+        );
+    }
+}
+
+/// The running child's row says which model it answers on, when that changed and what is still
+/// waiting. A child that never switched has no `since`: inventing one would claim a switch nobody
+/// made, and a runner with nothing to read gets the row exactly as it was.
+#[test]
+fn a_running_childs_row_says_its_model_and_the_moment_it_landed() {
+    use std::time::Duration;
+    let status = TaskStatus::Running {
+        note: None,
+        child: Some(RunningChild {
+            age: Duration::from_secs(45 * 60),
+            quiet_for: Some(Duration::from_secs(8)),
+            working: true,
+            unknown: None,
+            older_daemon: None,
+        }),
+    };
+    let said = status
+        .child_now_saying(Some(&ChildModel {
+            model: "glm-coding/glm-5.4".into(),
+            taken: Some(LandedModel {
+                when: "next-round".into(),
+                at: "22:41".into(),
+            }),
+            waiting: Some(WaitingModel {
+                model: "deepseek/deepseek-flash".into(),
+                when: "now".into(),
+            }),
+        }))
+        .expect("a working child has a row");
+    assert!(
+        said.contains("· on glm-coding/glm-5.4 since 22:41 (next-round)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("· switching to deepseek/deepseek-flash at now"),
+        "{said}"
+    );
+
+    let plain = status
+        .child_now_saying(Some(&ChildModel {
+            model: "glm-coding/glm-5.4".into(),
+            taken: None,
+            waiting: None,
+        }))
+        .expect("the same child");
+    assert!(plain.contains("· on glm-coding/glm-5.4"), "{plain}");
+    assert!(!plain.contains("since"), "{plain}");
+
+    assert_eq!(
+        status.child_now(),
+        status.child_now_saying(None),
+        "a runner with no model to say draws the row it always drew"
     );
 }
 

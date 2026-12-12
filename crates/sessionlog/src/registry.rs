@@ -802,6 +802,20 @@ struct Entry {
     role: String,
     /// This session's shadow as its harness last published it.
     shadow: Option<ShadowBrief>,
+    /// The switch that put this session on the model it answers on, and where it landed.
+    model_taken: Option<ModelTaken>,
+}
+
+/// A model switch that has LANDED, as the registry holds it: the model, the moment's word it was
+/// taken at (the card's `turn-end`, `next-round`, `now`, `on-compaction`, or `between turns` for one
+/// made with nothing in flight), and the wall clock it was taken at. A session's own harness writes
+/// it; a parent reading a child reads it back, so a `task_result` row can say which model the child
+/// answers on and when that changed without a store write or a shared harness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelTaken {
+    pub model: String,
+    pub when: String,
+    pub at_ms: u64,
 }
 
 struct Inner {
@@ -1465,6 +1479,7 @@ impl Registry {
                     origin: SessionOrigin::Operator,
                     role: String::new(),
                     shadow: None,
+                    model_taken: None,
                 },
             );
         }
@@ -1559,6 +1574,7 @@ impl Registry {
                 origin: SessionOrigin::Operator,
                 role: String::new(),
                 shadow: None,
+                model_taken: None,
             },
         );
         drop(g);
@@ -1619,6 +1635,7 @@ impl Registry {
                 origin: SessionOrigin::Operator,
                 role: String::new(),
                 shadow: None,
+                model_taken: None,
             },
         );
         Ok(())
@@ -2030,6 +2047,30 @@ impl Registry {
         }
         e.wiring.model = model.to_string();
         g.roster_changes += 1;
+    }
+
+    /// Record that a switch LANDED here: the model it landed on, the moment's word it was taken at,
+    /// and now. Its own harness calls this where a queued switch is applied; a parent's `task_result`
+    /// reads it back through [`Registry::model_taken`], which is the only way a fact taken inside one
+    /// session's turn reaches a reader of another.
+    pub fn note_model_taken(&self, session_id: &str, model: &str, when: &str) {
+        let mut g = self.lock();
+        let Some(e) = g.entry_mut(session_id) else {
+            return;
+        };
+        e.model_taken = Some(ModelTaken {
+            model: model.to_string(),
+            when: when.to_string(),
+            at_ms: now_ms(),
+        });
+    }
+
+    /// The switch that put this session on the model it answers on, or `None` for a session that has
+    /// never switched under this daemon.
+    pub fn model_taken(&self, session_id: &str) -> Option<ModelTaken> {
+        self.lock()
+            .entry(session_id)
+            .and_then(|e| e.model_taken.clone())
     }
 
     /// What a session is attached to. Empty for a session nobody registered.
