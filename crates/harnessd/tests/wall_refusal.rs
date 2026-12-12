@@ -735,15 +735,27 @@ fn the_nag_door_compacts_before_sending_when_the_next_turn_would_not_fit() {
         30,
     );
     let nag_answer = a_plain_answer_turn(vocab, "checking", "the plan is on track", 30);
-    let spare = a_plain_answer_turn(vocab, "checking", "the plan is on track", 30);
+    // One scripted answer per pass, because the script is positional: this window leaves the fold
+    // four passes, and the door's own answer comes after them. One too few and the door's turn
+    // takes a summary's answer; one too few REQUESTS and the client waits on a socket nobody
+    // accepts, which is a hang rather than a failure.
+    let middle = |tag: &str| {
+        a_plain_answer_turn(
+            vocab,
+            "summarising",
+            &format!("the middle of the history: the same file, read again; {tag}"),
+            30,
+        )
+    };
     let scripts = vec![
         Reply::Frames(a_turn_of_ten_reads(vocab, &rel)),
         Reply::Frames(half),
         Reply::Frames(half2),
+        Reply::Frames(middle("and nothing else happened")),
+        Reply::Frames(middle("between the two ends")),
         Reply::Frames(nag_answer),
-        Reply::Frames(spare),
     ];
-    let serv = canned::Canned::serve_replies(scripts, 5);
+    let serv = canned::Canned::serve_replies(scripts, 8);
     cfg.endpoint = serv.endpoint.clone();
     let hub = Hub::new(&cfg.session_id);
     let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
@@ -819,15 +831,25 @@ fn the_wake_door_compacts_before_sending_when_the_next_turn_would_not_fit() {
         30,
     );
     let wake_answer = a_plain_answer_turn(vocab, "waking", "the condition is met", 30);
-    let spare = a_plain_answer_turn(vocab, "waking", "the condition is met", 30);
+    // The same arithmetic as the nag's door, and the same trap: the script is positional, this
+    // window leaves the fold four passes, and too few REQUESTS hangs on a socket nobody accepts.
+    let middle = |tag: &str| {
+        a_plain_answer_turn(
+            vocab,
+            "summarising",
+            &format!("the middle of the history: the same file, read again; {tag}"),
+            30,
+        )
+    };
     let scripts = vec![
         Reply::Frames(a_turn_of_ten_reads(vocab, &rel)),
         Reply::Frames(half),
         Reply::Frames(half2),
+        Reply::Frames(middle("and nothing else happened")),
+        Reply::Frames(middle("between the two ends")),
         Reply::Frames(wake_answer),
-        Reply::Frames(spare),
     ];
-    let serv = canned::Canned::serve_replies(scripts, 5);
+    let serv = canned::Canned::serve_replies(scripts, 8);
     cfg.endpoint = serv.endpoint.clone();
     let hub = Hub::new(&cfg.session_id);
     let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
