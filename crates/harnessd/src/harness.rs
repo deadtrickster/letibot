@@ -967,12 +967,18 @@ impl Harness {
         let dropped = self.gate().set_mode(mode)?;
         let mut said = format!("this session is at `{}` from the next call", mode.name);
         if vouched {
-            // Said here and not only on the card: the banner, the log warning and this sentence are what
-            // a person reads later.
-            said.push_str(
-                " — nothing confines this box, and this point stands on your \
-                 confirmation rather than on a boundary",
-            );
+            // Said here and not only on the card: the banner, the log warning and this sentence are
+            // what a person reads later. What it says about confinement is the SUBSTRATE's fact and
+            // not the point's name: a move changes what is ASKED and never the substrate, so a box
+            // that builds a boundary keeps it - and this sentence is reached on such a box too, since
+            // a consented `allow-all` selects the point whose boundary is the person's word.
+            said.push_str(if self.runtime.backend.boundary().is_none() {
+                " — nothing confines this box, and this point stands on your confirmation rather \
+                 than on a boundary"
+            } else {
+                " — the boundary this box builds for a session's commands still stands, and this \
+                 point stands on your confirmation rather than on that boundary"
+            });
         }
         if dropped > 0 {
             said.push_str(&format!(
