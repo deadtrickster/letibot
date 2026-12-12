@@ -837,7 +837,6 @@ impl App {
             _ if verb_arg(cmd, "todo").is_some() => {
                 self.todo_command(verb_arg(cmd, "todo").unwrap_or(""))
             }
-            "subagents" => self.toggle_surface(Surface::Subagents),
             "promote" => self.promote(),
             // `/peek ID` reads one subagent's scrollback into the pane the tree's Enter opens. An id the daemon does
             // not hold is refused by name, since the head keeps no list of subagents to validate against.
@@ -943,6 +942,12 @@ impl App {
                     // model moved in another head would draw a stale `← now`, but `/models` with no argument answers with
                     // the whole provider listing.
                     return Some(Action::Settings);
+                }
+                // A bare `/subagents` is the pane, as bare `/models` is the menu: with a word after it
+                // the line is the daemon's cap verb, which is how `/subagents 3` and
+                // `/subagents default` reach it at all.
+                if verb == "subagents" && other.trim() == verb {
+                    return self.toggle_surface(Surface::Subagents);
                 }
                 if self.session_id.is_empty() {
                     self.say("not attached to a session yet");

@@ -122,9 +122,19 @@ pub const VERBS: &[&str] = &[
     "prune",
     "queue",
     "shadow",
+    "subagents",
     "supervise",
     "tools",
 ];
+
+/// What `/subagents` asks for: the number in force, a new one for this session's tree, or the
+/// config's number back. Only the operator's line reaches any of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapWant {
+    Report,
+    Set(usize),
+    Default,
+}
 
 /// `flowy status`, `flowy login …`, `flowy logout`, `models …` - parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +248,9 @@ pub enum Slash {
         want: Option<bool>,
         at: Option<String>,
     },
+    /// How many subagents this session's tree runs at once: `/subagents`, `/subagents N`,
+    /// `/subagents default`. See `crate::harness::subagent_cap`.
+    Subagents(CapWant),
     /// The operator's pause of this session's idle plan-check - `/nag`, `/nag pause
     /// [DURATION]`, `/nag resume`. See [`crate::nag_pause`].
     Nag(crate::nag_pause::NagVerb),
@@ -671,6 +684,24 @@ impl Slash {
                 Some(other) => Slash::Help(format!(
                     "/supervise [on|off|status|HOST:PORT] — `{other}` is none of those"
                 )),
+            },
+            // The running-children cap of THIS session's tree. A bare verb reports: the number in
+            // force is the thing an operator reads before moving it, and unlike `supervise` there is
+            // no obvious direction to default a bare word to.
+            Some("subagents") => match words.get(1).copied() {
+                None | Some("status") | Some("?") => Slash::Subagents(CapWant::Report),
+                Some("default") | Some("clear") => Slash::Subagents(CapWant::Default),
+                Some(w) => match w.parse::<usize>() {
+                    Ok(n) if n > 0 => Slash::Subagents(CapWant::Set(n)),
+                    Ok(_) => Slash::Help(
+                        "/subagents N: N is at least one - a cap of zero leaves the tree never \
+                         able to spawn"
+                            .into(),
+                    ),
+                    Err(_) => Slash::Help(format!(
+                        "/subagents [N|default] — `{w}` is neither a number nor `default`"
+                    )),
+                },
             },
             // `/queue` is two verbs under one word, and only one is the daemon's.
             Some("queue") => match words.get(1).copied() {
@@ -2926,6 +2957,36 @@ mod the_verb_table_is_the_parser {
                 target: Some("main".into())
             })
         );
+    }
+
+    /// `/subagents` has three shapes and no others: the report, a number, and the config's back. A
+    /// zero is refused at the parse, because a cap of zero is a spawn that queues for ever.
+    #[test]
+    fn subagents_reads_a_report_a_number_and_the_default() {
+        assert_eq!(Slash::parse("subagents"), Slash::Subagents(CapWant::Report));
+        assert_eq!(
+            Slash::parse("subagents status"),
+            Slash::Subagents(CapWant::Report)
+        );
+        assert_eq!(
+            Slash::parse("subagents 3"),
+            Slash::Subagents(CapWant::Set(3))
+        );
+        assert_eq!(
+            Slash::parse("subagents default"),
+            Slash::Subagents(CapWant::Default)
+        );
+        assert_eq!(
+            Slash::parse("subagents clear"),
+            Slash::Subagents(CapWant::Default)
+        );
+        for line in ["subagents 0", "subagents many"] {
+            assert!(
+                matches!(Slash::parse(line), Slash::Help(_)),
+                "{line} is not a number of children: {:?}",
+                Slash::parse(line)
+            );
+        }
     }
 
     /// Every arm's first word is in [`VERBS`], and every name there has an arm. The list is

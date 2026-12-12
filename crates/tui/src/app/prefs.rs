@@ -728,6 +728,15 @@ impl App {
                         self.say(&format!("{line} (asking the daemon)"));
                         Some(Action::Slash { line })
                     }
+                    // The one row whose answer is a COUNT nobody can toggle: the pane closes and the
+                    // line goes to the composer, so the verb stays the only writer and the operator
+                    // types the number rather than the head guessing one.
+                    k if k == letibot_sessionlog::protocol::SUBAGENT_CAP_KEY => {
+                        self.close_surface(Surface::Config);
+                        self.set_composer("/subagents ");
+                        self.say("type a count after `/subagents `, or `default` for the config's");
+                        None
+                    }
                     // A repository's checkbox: flip it with `/listen`, then re-read the rows, since
                     // the daemon pushes nothing when a mute changes.
                     k if k.starts_with(LISTEN_ROW) => {

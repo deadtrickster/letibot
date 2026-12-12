@@ -599,6 +599,11 @@ pub struct Harness {
     /// thread has ended. The one place a per-child fact (a model to move, a queue to tell) can be
     /// enumerated from, since a finished child's hub may outlive its thread.
     tree_slots: children::TaskSlots,
+    /// The daemon's running-children allowance, as the runner admits through it: the SAME `Arc`, so
+    /// the number `/subagents` moves is the number the next spawn is measured against. This is the
+    /// one fact about children that is the session's rather than the config's, and it is held here
+    /// because both of its doors - the verb and the settings row - are this struct's.
+    admission: std::sync::Arc<admission::Admission>,
     /// The mode confirmation a head asked for and nobody has answered
     /// (`PROTOCOL_VERSION` 54, B8). One per session: a second ask supersedes it.
     mode_confirm: Option<PendingModeConfirm>,
@@ -1754,6 +1759,10 @@ impl Harness {
             choices: Vec::new(),
             tools: Vec::new(),
         });
+        // How many children this session's tree runs at once, as the number IN FORCE: the head cannot
+        // derive it, because a `/subagents` cap lives in the daemon's allowance and the config's
+        // number lives in a file the head does not read.
+        rows.push(self.cap_row());
         // The switch waiting for its moment, for the head that draws its shortcuts: absent with
         // nothing pending, which is what clears the line on a head that attached mid-turn.
         rows.extend(SwitchWhen::row(self.pending_switch.as_ref()));
@@ -2519,6 +2528,9 @@ pub(crate) mod switch_ask;
 pub(crate) use switch_ask::{ReadAs, SwitchAsk};
 // Where each open session's own watcher set and slots are, by id - see the module's header.
 pub(crate) mod admission;
+// The session's own cap on its running subagents: `/subagents`, the store row behind it, and the
+// settings row that shows the number in force. See the module's header.
+mod subagent_cap;
 pub(crate) mod trees;
 // A session's estate - what it was still holding when it ended, what ended with it, and what
 // it handed to the session that outlives it. See the module's header for why the substrate's own

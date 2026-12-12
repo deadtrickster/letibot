@@ -158,3 +158,154 @@ fn a_duplicate_objective_is_refused_naming_the_running_child() {
         None
     );
 }
+
+/// Poll a fact another thread produces, with a bound: a spawn that never wakes is the thing these
+/// tests are about, and it must fail rather than hang the suite.
+fn wait_until(what: &str, fact: impl Fn() -> bool) {
+    for _ in 0..600 {
+        if fact() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{what} never happened");
+}
+
+/// A raise is the operator's answer to the spawns already waiting, and the queue is the order they
+/// asked in: the place goes to whoever asked first, whoever the wake reaches first.
+#[test]
+fn a_raise_admits_the_waiting_in_the_order_they_asked() {
+    let cap = limits(1, 32, WhenFull::Queue);
+    let adm = Arc::new(Admission::default());
+    adm.open_tree(1, true, Some(1));
+    let admitted: Arc<std::sync::Mutex<Vec<&'static str>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    // The first child holds its place until the operator raises the cap, so the two after it are
+    // parked when the raise lands - no timing in this test but the scheduler's own.
+    let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+    let mut held = Some(held_rx);
+    let mut threads = Vec::new();
+    for (name, holds) in [("first", true), ("second", false), ("third", false)] {
+        let (spawner, told, gate) = (adm.clone(), admitted.clone(), held.take());
+        threads.push(std::thread::spawn(move || {
+            let place = spawner
+                .admit_or_wait(1, cap, || false)
+                .expect("the wait ends with a place, not with a stop");
+            told.lock().unwrap().push(name);
+            if holds {
+                // The child runs until the operator's raise lands, which is what frees its place.
+                let _ = gate.expect("the first child is the one that holds").recv();
+            }
+            drop(place);
+        }));
+        // One at a time, so the queue's order is the order this test asked in: the first takes the
+        // only place, and the two after it register and stay there.
+        let want = threads.len() - 1;
+        wait_until("the spawn reaches the queue", || {
+            if want == 0 {
+                adm.snapshot(1).0 == 1
+            } else {
+                adm.snapshot(1).2 == want
+            }
+        });
+    }
+    assert_eq!(adm.snapshot(1).2, 2, "two spawns wait for the one place");
+    adm.set_cap(1, Some(3));
+    // Free the first place too, so nothing depends on the raise alone.
+    held_tx.send(()).unwrap();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    assert_eq!(
+        *admitted.lock().unwrap(),
+        vec!["first", "second", "third"],
+        "the places a raise opened went to the two that asked first"
+    );
+}
+
+/// A lowering is not a stop order: the children already running keep their places, and the new
+/// number is what the NEXT spawn meets - quoted as this session's, not the daemon's.
+#[test]
+fn a_lowering_leaves_the_running_children_and_stops_the_next_spawn() {
+    let cap = limits(1, 32, WhenFull::Refuse);
+    let adm = Arc::new(Admission::default());
+    adm.open_tree(1, true, Some(3));
+    let mut held = Vec::new();
+    for _ in 0..3 {
+        held.push(adm.try_admit(1, cap).expect("the cap holds three"));
+    }
+    adm.set_cap(1, Some(2));
+    assert_eq!(
+        adm.snapshot(1).0,
+        3,
+        "the children already running keep their places"
+    );
+    let why = adm
+        .try_admit(1, cap)
+        .expect_err("the next spawn waits under the new number")
+        .which();
+    assert!(why.contains("`[subagents] max_running` is 2"), "{why}");
+    assert!(
+        why.contains("/subagents"),
+        "the sentence says whose number the spawn met: {why}"
+    );
+    assert!(
+        !why.contains("daemon_max_running"),
+        "the daemon's cap is not what filled: {why}"
+    );
+    drop(held);
+    wait_until("the places come back", || adm.snapshot(1).0 == 0);
+    adm.try_admit(1, cap)
+        .expect("under two there is room again");
+}
+
+/// `/subagents default` puts the config's number back, and the refusal stops naming a session's cap.
+#[test]
+fn a_cleared_cap_puts_the_configs_number_back() {
+    let cap = limits(1, 32, WhenFull::Refuse);
+    let adm = Arc::new(Admission::default());
+    adm.open_tree(1, true, Some(2));
+    let held = (
+        adm.try_admit(1, cap).expect("two under the session's cap"),
+        adm.try_admit(1, cap).expect("two under the session's cap"),
+    );
+    adm.set_cap(1, None);
+    let why = adm
+        .try_admit(1, cap)
+        .expect_err("the config's one is in force again")
+        .which();
+    assert!(why.contains("`[subagents] max_running` is 1"), "{why}");
+    assert!(
+        !why.contains("/subagents"),
+        "no session's number is in force now: {why}"
+    );
+    drop(held);
+}
+
+/// One session's cap is its own tree's: moving it here does not widen the tree next to it.
+#[test]
+fn a_cap_moves_one_tree_and_not_another() {
+    let cap = limits(1, 32, WhenFull::Refuse);
+    let adm = Arc::new(Admission::default());
+    adm.open_tree(1, true, Some(1));
+    adm.open_tree(2, true, None);
+    let a = adm
+        .try_admit(1, cap)
+        .expect("one place, this session's cap");
+    let c = adm
+        .try_admit(2, cap)
+        .expect("the other tree's own one place");
+    let why = adm
+        .try_admit(2, cap)
+        .expect_err("the other tree keeps the config's number")
+        .which();
+    assert!(why.contains("`[subagents] max_running` is 1"), "{why}");
+    adm.set_cap(1, Some(2));
+    let b = adm
+        .try_admit(1, cap)
+        .expect("the raise is in force for its own tree");
+    assert_eq!(adm.cap_of(2), None, "the other tree has no override");
+    assert_eq!(adm.snapshot(1).0, 2);
+    assert_eq!(adm.snapshot(2).0, 1);
+    drop((a, b, c));
+}

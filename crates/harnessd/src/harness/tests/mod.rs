@@ -153,6 +153,8 @@ mod spawn_model_words;
 mod status_model;
 mod steer_door;
 mod store_writes;
+// `/subagents` at the session's door: the row, the refusal, the cap that comes back on a restart.
+mod subagent_cap;
 mod switch_cost;
 mod unbounded;
 mod usage_notice;

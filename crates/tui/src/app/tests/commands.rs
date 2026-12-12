@@ -672,6 +672,23 @@ fn slash_models_reaches_the_daemon() {
     assert!(a.pick == Some(Pick::Mode) || a.settings.is_empty());
 }
 
+/// The same split for `/subagents`, a word the head owns as the subagent tree: bare it is the pane,
+/// and a word after it is the daemon's cap verb - the line the config pane seeds with Enter, so the
+/// number has a way in from the row that shows it.
+#[test]
+fn slash_subagents_reaches_the_daemon_with_a_number() {
+    let mut a = app();
+    a.session_id = "s1".into();
+    assert_eq!(a.command("subagents"), None, "bare /subagents is the pane");
+    assert!(a.is_open(Surface::Subagents), "and it opens it");
+    for line in ["subagents 3", "subagents default"] {
+        match a.command(line) {
+            Some(Action::Slash { line: sent }) => assert_eq!(sent, line, "{line} goes as typed"),
+            other => panic!("{line} must go to the daemon, got {other:?}"),
+        }
+    }
+}
+
 /// `/theme` is the setting's whole door: bare it lists every palette this build offers - the three
 /// it ships, `auto`, and the reader's own files - with the one in force marked; with a name it sets
 /// one and writes the ONE line of `head.toml` that keeps it, leaving every other line alone.

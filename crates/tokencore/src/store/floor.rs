@@ -105,8 +105,11 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     (65, Arm::Additive), // session.starter and its index: a NULLed column, which an older reader
     // never names - so a seat's hold recorded here moves nothing it reads
     (66, Arm::Additive), // session_mode.allow_all_confirmed_at: a NULLed column an older reader
-                         // never names, so a confirm kept here is invisible to it, which is what
-                         // that reader always saw - a point with nothing kept beside it
+    // never names, so a confirm kept here is invisible to it, which is what
+    // that reader always saw - a point with nothing kept beside it
+    (67, Arm::Additive), // session.subagent_cap: a NULLed column an older reader never names, so a
+                         // cap set here is invisible to it - and what it reads instead is the
+                         // tree's own `[subagents] max_running`, the number it read before
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],

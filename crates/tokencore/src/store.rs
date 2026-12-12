@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 66;
+pub const SCHEMA_VERSION: i64 = 67;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -417,13 +417,19 @@ CREATE TABLE IF NOT EXISTS session (
                                      -- `name/model`, `local` or a fleet entry's name: the spelling
                                      -- `subagent_model` resolves. A session's fact and not the
                                      -- daemon's, so a restart brings it back.
-    starter         TEXT             -- v65; the SEAT that started this session - the room's own
+    starter         TEXT,            -- v65; the SEAT that started this session - the room's own
                                      -- seat id, `<host>/cc-<conversation>`, as the bridge speaks
                                      -- it. NULL = nobody said: a session opened before the column,
                                      -- or by a door that is not a seat. A bridge's hold on a
                                      -- session is this fact and not its process's map, so a
                                      -- reconnected seat re-derives its holds here; see
                                      -- `Store::sessions_started_by`.
+    subagent_cap    INTEGER          -- v67; the cap on this session's RUNNING subagents that
+                                     -- `/subagents N` set, over the tree's `[subagents] max_running`.
+                                     -- NULL = no override, so the config's number is in force. A
+                                     -- session's fact and not the box's, for the reason
+                                     -- `subagent_model` has its own column: one session's number
+                                     -- cannot live in a file every daemon shares.
 );
 
 -- A seat's sessions, for the bridge that re-derives its holds (v65). Partial: the column is NULL
@@ -3208,6 +3214,21 @@ impl Store {
                 )?;
             }
         }
+        if from < 67 {
+            // v67: the cap `/subagents N` set on this session's running subagents. Additive: a
+            // NULLed column, and every row already here reads as *no override*, which is exactly
+            // what every session that never set one is. Guarded by the TABLE and not by the arm
+            // that makes it, because a fixture's hand-written `session` table takes this one too -
+            // the same reason the v64 and v65 arms ask rather than assume.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self
+                .probe("SELECT 1 FROM pragma_table_info('session') WHERE name = 'subagent_cap'")?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN subagent_cap INTEGER")?;
+            }
+        }
         Ok(())
     }
 
@@ -4751,6 +4772,49 @@ impl Store {
         let n = self.exec(
             "UPDATE session SET subagent_model = ?2 WHERE id = ?1",
             params![id, choice],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// The cap the operator set on this session's RUNNING subagents (`/subagents N`), or `None` for
+    /// a session that never set one - and then the tree's `[subagents] max_running` is in force,
+    /// which is what it always was. A non-positive row reads as no override: the number can be
+    /// moved but never switched off, and a hand-written 0 must not read as a cap of nothing.
+    pub fn subagent_cap(&self, id: &str) -> Result<Option<usize>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT subagent_cap FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| *n > 0))
+    }
+
+    /// Record the cap on this session's running subagents, or clear it with `None` - which puts the
+    /// tree's `[subagents] max_running` back in force. Beside [`Store::set_subagent_model`] and for
+    /// its reason: the number is the session's, so a daemon that dies does not take the operator's
+    /// decision with it. Zero is refused rather than stored: the cap can be moved but not switched
+    /// off, which is the config's rule for `[subagents] max_running` too.
+    pub fn set_subagent_cap(&self, id: &str, cap: Option<usize>) -> Result<()> {
+        let cap = match cap {
+            Some(0) => {
+                return Err(StoreError::Refused(
+                    "a subagent cap of 0 would admit nothing; clear it instead".into(),
+                ));
+            }
+            Some(n) => Some(i64::try_from(n).unwrap_or(i64::MAX)),
+            None => None,
+        };
+        let n = self.exec(
+            "UPDATE session SET subagent_cap = ?2 WHERE id = ?1",
+            params![id, cap],
         )?;
         if n == 0 {
             return Err(StoreError::NotFound(format!("session {id}")));

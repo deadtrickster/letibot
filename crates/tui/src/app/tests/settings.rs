@@ -148,6 +148,50 @@ fn the_config_pane_edits_head_rows_in_place_and_persists_them() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `subagents.max_running` is a row the pane reaches but does not write: Enter closes the pane and
+/// seeds the composer with `/subagents `, because the number is typed and the verb is the one writer.
+#[test]
+fn the_subagent_cap_row_hands_its_number_to_the_verb() {
+    let dir = std::env::temp_dir().join(format!("letibot-cap-row-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut a = app();
+    a.prefs_path = Some(dir.join("head.toml"));
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", true)],
+        Hub::new("s").snapshot(),
+    ));
+    assert_eq!(a.command("config"), Some(Action::Settings));
+    a.apply(ServerFrame::Settings {
+        rows: vec![letibot_sessionlog::protocol::SettingRow {
+            key: letibot_sessionlog::protocol::SUBAGENT_CAP_KEY.into(),
+            value: "3".into(),
+            source: "this session's `/subagents`".into(),
+            editable: "`/subagents N` caps this session's tree now".into(),
+            choices: Vec::new(),
+            tools: Vec::new(),
+        }],
+    });
+    // Past the seven head rows onto the daemon's one, and Enter.
+    for _ in 0..7 {
+        a.key(Key::Down);
+    }
+    // The pane shows a row's source under the cursor, so this is where the number's origin reads.
+    let screen = a.screen(120, 30).join("\n");
+    assert!(
+        screen.contains("subagents.max_running") && screen.contains("this session's"),
+        "the row is drawn with the number and where it came from: {screen}"
+    );
+    assert_eq!(a.key(Key::Enter), None, "the pane sends nothing of its own");
+    assert_eq!(
+        a.editor.text(),
+        "/subagents ",
+        "the line is seeded for the verb to take the number"
+    );
+    assert!(!a.is_open(Surface::Config), "and the pane steps aside");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The file is read at start and applied: a head that wrote `unified`
 /// yesterday draws unified today.
 #[test]

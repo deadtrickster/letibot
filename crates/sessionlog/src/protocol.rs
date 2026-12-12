@@ -171,6 +171,12 @@ pub const MODELS_PENDING_KEY: &str = "models.pending";
 /// the session's and not the box's - `/default-model` is the other scope and a head draws both.
 pub const SUBAGENT_MODEL_KEY: &str = "subagents.model";
 
+/// How many subagents THIS session's tree runs at once, as the number in force: the value is the
+/// count, and `source` says whether it is this session's `/subagents` or the config's own. A row of
+/// the session's own like [`SUBAGENT_MODEL_KEY`], because the cap is the session's rather than the
+/// box's - `[subagents] daemon_max_running` is the other scope and no verb here moves it.
+pub const SUBAGENT_CAP_KEY: &str = "subagents.max_running";
+
 /// The window this session's wall is judged against, in the units the header's count is in - the
 /// provider's own on a metered door, the ledger's on a local one. The head draws the context size
 /// AGAINST it, and cannot derive it: `--context-window`, a provider block's `window` and a `/props`

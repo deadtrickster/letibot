@@ -183,6 +183,10 @@ pub const OPERATOR_VERBS: &[(&str, Option<&str>)] = &[
     ("gate", None),
     ("supervise", None),
     ("mode", None),
+    // How many children a session runs at once is the machine's cap, and a session that could lift
+    // it would be setting its own limit. There is no self-scoped form on purpose. The word is the
+    // head's as well - a bare `/subagents` is its pane - and the line with a word after it is this.
+    ("subagents", None),
 ];
 
 /// The model's own verbs, one session deep: the name is the whole scope.

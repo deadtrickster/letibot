@@ -1723,6 +1723,15 @@ impl<'a> Sessions<'a> {
                     ok: false,
                 },
             },
+            // Who asked is the verb's own rule, and the harness says it by name: the cap on
+            // running subagents is not a thing a session lifts for itself.
+            Slash::Subagents(want) => match self.open.get_mut(session_id) {
+                Some(h) => h.subagents_cap_verb(want, by),
+                None => SlashReply {
+                    lines: vec![format!("session {session_id} is not open")],
+                    ok: false,
+                },
+            },
             Slash::FlowyStatus => crate::slash::flowy_status(self.seat.as_ref()),
             Slash::FlowyLogout => match self.detach_seat() {
                 Some(name) => SlashReply {

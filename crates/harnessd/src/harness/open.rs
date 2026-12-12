@@ -2648,6 +2648,19 @@ impl Harness {
         // turn - see `crates::trees`. One map, or the two would hand out different children.
         let tree_slots: crate::harness::children::TaskSlots =
             parts.tree_slots.clone().unwrap_or_default();
+        // The cap on this tree's RUNNING subagents, seeded the same way from the session's own row:
+        // `/subagents N` wrote it, so a restart brings the number back with the session. A row that
+        // says nothing means the config's `[subagents] max_running` is in force, and `fresh` - this
+        // open CREATED the tree - makes even that nothing a write: a tree's key is a pointer address,
+        // and a new tree must not inherit the cap a dead one left at the same address.
+        parts.trees.admission.open_tree(
+            crate::harness::admission::tree_key(&tree_slots),
+            parts.tree_slots.is_none(),
+            store
+                .as_ref()
+                .and_then(|s| s.subagent_cap(&cfg.session_id).ok())
+                .flatten(),
+        );
         let task_runner: Arc<dyn letibot_tools::builtins::task::TaskRunner> =
             Arc::new(HarnessTaskRunner {
                 vocab: parts.vocab.clone(),
@@ -4605,6 +4618,11 @@ impl Harness {
             model_door: model_door.clone(),
             subagent_choice,
             tree_slots: tree_slots.clone(),
+            // The daemon's running-children allowance, for the one fact of it that is this session's
+            // rather than the config's: `/subagents` moves its tree's cap through here, and the
+            // settings row reads the number in force from here. The same `Arc` the runner admits
+            // through, so the verb and the spawn see one number.
+            admission: parts.trees.admission.clone(),
             // Nothing has asked for a confirmation yet - and a request outlives no restart by
             // design: a card is about now, and the head that was waiting for the answer is a
             // process that stopped with the daemon.

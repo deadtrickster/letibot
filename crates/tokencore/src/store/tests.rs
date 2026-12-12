@@ -5501,6 +5501,103 @@ fn the_subagent_model_is_a_sessions_fact_that_survives_a_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A session's RUNNING-subagent cap is a fact of the SESSION (`session.subagent_cap`), beside
+/// `subagent_model` and for its reason: `/subagents N` moves one session's number, and a config file
+/// holds one answer for every daemon. It reads back through a reopen, `None` says *the tree's
+/// `[subagents] max_running` is in force* rather than *no cap*, and zero is refused rather than
+/// written - the number can be moved but not switched off, which is the config's rule too.
+#[test]
+fn the_subagent_cap_is_a_sessions_fact_that_survives_a_reopen() {
+    let dir = std::env::temp_dir().join(format!("letibot-subagent-cap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sessions.db");
+    {
+        let s = Store::open(&path).unwrap();
+        seeded(&s);
+        assert_eq!(
+            s.subagent_cap("sess-1").unwrap(),
+            None,
+            "a session that never set one runs under the tree's `[subagents] max_running`"
+        );
+        s.set_subagent_cap("sess-1", Some(3)).unwrap();
+        assert_eq!(s.subagent_cap("sess-1").unwrap(), Some(3));
+        assert!(
+            s.set_subagent_cap("sess-1", Some(0)).is_err(),
+            "a cap of zero admits nothing, and the config refuses that number too"
+        );
+        assert_eq!(
+            s.subagent_cap("sess-1").unwrap(),
+            Some(3),
+            "the refusal wrote nothing"
+        );
+    }
+    {
+        // A second opener - the restart - and the number is still there.
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.subagent_cap("sess-1").unwrap(), Some(3));
+        s.set_subagent_cap("sess-1", None).unwrap();
+        assert_eq!(
+            s.subagent_cap("sess-1").unwrap(),
+            None,
+            "clearing is a write like any other"
+        );
+    }
+    // A store that never had the column, built the way a fixture hand-writes one: the v67 arm adds
+    // it and every row says NULL, which is the config's number in force - what that store always
+    // meant. Not `ALTER TABLE ... DROP COLUMN`: the cap is this table's newest column, and sqlite
+    // refuses that drop for the reason `schema_without_session_starter` spells out.
+    let prior = dir.join("pre-v67.db");
+    {
+        let c = rusqlite::Connection::open(&prior).unwrap();
+        c.execute_batch(&schema_without_subagent_cap()).unwrap();
+        // A version row, not an UPDATE: tables with no version read as an interrupted creation.
+        c.execute("INSERT INTO schema_version (version) VALUES (66)", [])
+            .unwrap();
+    }
+    let s = Store::open(&prior).unwrap();
+    seeded(&s);
+    assert_eq!(
+        s.subagent_cap("sess-1").unwrap(),
+        None,
+        "a row written before the column is not a cap the operator set"
+    );
+    s.set_subagent_cap("sess-1", Some(12)).unwrap();
+    assert_eq!(
+        s.subagent_cap("sess-1").unwrap(),
+        Some(12),
+        "the arm made a column a write lands in"
+    );
+    // An id this store does not hold is refused rather than silently written nowhere.
+    assert!(
+        s.set_subagent_cap("sess-nobody", Some(4)).is_err(),
+        "a write against a missing row says so"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `SCHEMA_SQL` without `session.subagent_cap`: the schema a v66 store has. The cut runs from the
+/// comma that ends the definition BEFORE the cap to the table's own `)` - and takes the cap's
+/// comment with it, since the newest column of a table carries no comma of its own.
+fn schema_without_subagent_cap() -> String {
+    let at = SCHEMA_SQL
+        .find("subagent_cap")
+        .expect("`session` has a `subagent_cap` column");
+    let head = &SCHEMA_SQL[..at];
+    // `starter` is the column before it, and the comma that ends its definition is the first one
+    // AFTER its name - the nearest comma before the cap is inside `starter`'s comment.
+    let starter = head.rfind("starter").expect("the column before the cap");
+    let comma = starter
+        + SCHEMA_SQL[starter..]
+            .find(',')
+            .expect("the comma that ends its definition");
+    let close = at
+        + SCHEMA_SQL[at..]
+            .find("\n);")
+            .expect("the end of the `session` table");
+    format!("{}{}", &SCHEMA_SQL[..comma], &SCHEMA_SQL[close..])
+}
+
 /// `SCHEMA_SQL` without `session.starter`: the schema a v64 store has, which is what a fixture
 /// that wants a store the column was never in needs. The cut runs from the comma that ends the
 /// definition BEFORE `starter` to the table's own `)` - the one column, because the newest is the

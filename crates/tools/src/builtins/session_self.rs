@@ -284,8 +284,9 @@ pub fn operator_verb_note(name: &str) -> Option<String> {
         ),
         None => format!(
             "`{name}` is the operator's own verb, and there is no self-scoped form of it: a \
-             session that could decide its own queue's verdicts would be the reviewer of every \
-             branch it wrote. Ask the person who is attached to this session"
+             session that could rule on the things that limit it - its queue's verdicts, how many \
+             subagents it runs - would be the judge of its own case. Ask the person who is \
+             attached to this session"
         ),
     })
 }
