@@ -1440,7 +1440,7 @@ fn a_child_of_an_allow_all_parent_runs_exec_without_a_card() {
     assert_eq!(
         gate_verdict(&child, CROSSES_THE_BOX),
         letibot_tools::GateDecision::Admit,
-        "the child's command is put in front of a person"
+        "the gate should admit the child's command with nothing put in front of a person"
     );
     let ran = ran_a_command(&child, CROSSES_THE_BOX);
     assert!(
@@ -1533,7 +1533,7 @@ fn a_stored_allow_all_beats_the_daemons_argv_mode_for_a_child() {
     assert_eq!(
         gate_verdict(&child, CROSSES_THE_BOX),
         letibot_tools::GateDecision::Admit,
-        "the child's command is put in front of a person"
+        "the gate should admit the child's command with nothing put in front of a person"
     );
     let ran = ran_a_command(&child, CROSSES_THE_BOX);
     assert!(
@@ -1591,7 +1591,7 @@ fn a_childs_deny_list_narrows_the_point_it_inherits() {
     assert_eq!(
         gate_verdict(&child, CROSSES_THE_BOX),
         letibot_tools::GateDecision::Admit,
-        "a downgraded child's command is put in front of a person"
+        "the gate should admit a downgraded child's plain command with nothing asked"
     );
     let ran = ran_a_command(&child, CROSSES_THE_BOX);
     assert!(ran.is_grounded(), "{}", ran.payload);
@@ -1616,5 +1616,46 @@ fn a_childs_deny_list_narrows_the_point_it_inherits() {
         wrote.payload
     );
     assert!(!dir.0.join("nothing.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir.0);
+}
+
+/// The vouched move's claim about CONFINEMENT is the substrate's, so it is pinned against what this
+/// box built and not against the operating system: a session that opened at a narrower point keeps
+/// the boundary it opened with through the move, and the sentence used to say "nothing confines
+/// this box" in the same breath as "its commands keep the substrate this session opened with".
+/// `wired.rs` pins the same rule live, and skips wherever no guard model is serving.
+#[test]
+fn a_vouched_move_says_the_confinement_the_substrate_holds() {
+    let dir = Scratch::new("move-point-says-the-substrate");
+    let cards: Cards = Default::default();
+    // Opened at `writes allowed`, so whatever boundary this box builds for a shell WAS built, and a
+    // move cannot rebuild it. The assertion reads the measurement, so it has teeth on a box that
+    // bounds a session (this Mac's Seatbelt seat, bubblewrap on Linux) and on one that does not.
+    let parts = Parts::load(&seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED)).expect("parts");
+    let mut parent = opened(
+        &parts,
+        seated(&dir.0, "s-parent", Mode::WRITES_ALLOWED),
+        &cards,
+    );
+    let bounded = parent.commands_are_bounded();
+    let said = parent
+        .move_mode(Mode::ALLOW_ALL, true)
+        .expect("the operator's own switch");
+    eprintln!("the move said: {said} (commands_are_bounded: {bounded})");
+    assert!(
+        said.contains("confirmation"),
+        "a consented move says what it stands on, on any box: {said}"
+    );
+    assert_eq!(
+        said.contains("nothing confining"),
+        !bounded,
+        "the move says nothing confines it while the substrate bounds it \
+         (commands_are_bounded: {bounded}): {said}"
+    );
+    assert!(
+        !(said.contains("nothing confining") && said.contains("keep the substrate")),
+        "one sentence said the commands run with nothing confining them AND that the substrate \
+         survives the move: {said}"
+    );
     let _ = std::fs::remove_dir_all(&dir.0);
 }

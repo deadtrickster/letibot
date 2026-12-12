@@ -830,8 +830,9 @@ impl Harness {
                     cfg.mode = letibot_tools::mode::Mode::ALLOW_ALL_HERE;
                     mode_source = format!("this session's own, at your word of {when}");
                     notes.push(format!(
-                        "`allow-all` for this session — on this box, with nothing confining it, \
-                     because you said so on {when}. `/mode <other>` takes it back."
+                        "`allow-all` for this session — {}, because you said so on {when}. `/mode \
+                         <other>` takes it back.",
+                        super::consent_stands(!Self::commands_run_unbounded(cfg))
                     ));
                 } else {
                     notes.push(format!(
@@ -865,10 +866,11 @@ impl Harness {
                     cfg.mode = letibot_tools::mode::Mode::ALLOW_ALL_HERE;
                     mode_source = format!("project store, at your word of {when}");
                     notes.push(format!(
-                        "`allow-all` for {} — on this box, with nothing confining it, because you \
-                     said so on {when}. Nothing is asked here and the always-ask list is \
-                     admitted; `/mode <other>` takes it back and forgets the answer.",
-                        cfg.workspace.display()
+                        "`allow-all` for {} — {}, because you said so on {when}. Nothing is asked \
+                     here and the always-ask list is admitted; `/mode <other>` takes it back and \
+                     forgets the answer.",
+                        cfg.workspace.display(),
+                        super::consent_stands(!Self::commands_run_unbounded(cfg))
                     ));
                 } else if cfg.mode.name != before {
                     notes.push(format!(
@@ -906,6 +908,22 @@ impl Harness {
             .to_string();
         eprintln!("letibot: {said}");
         hub.warn(UNCONFINED_SESSION, said);
+    }
+
+    /// Whether this session's commands run with NO boundary at all: the point admits everything and
+    /// nothing else bounds them - not a guest (the guest IS the boundary), not a far host (that
+    /// host's own probe decides), and not a review-queue seat, whose clone IS its boundary.
+    ///
+    /// ONE computation, read twice: by the arm that chooses the substrate, and by the two stored-row
+    /// disclosures in `resolve_the_point`, which run before any backend exists. The sentence a
+    /// consent is disclosed in (`consent_stands`) must not claim what this denies. The exception's
+    /// exception: a reviewer whose point it INHERITED from a session at `allow-all` here (`point_of`
+    /// set) stands as that session does - allow-all reaches the children.
+    fn commands_run_unbounded(cfg: &Config) -> bool {
+        cfg.mode.admits_everything()
+            && !cfg.in_a_guest()
+            && cfg.placement.host().is_none()
+            && (!is_review_seat(cfg) || cfg.point_of.is_some())
     }
 
     /// A session at a point that admits everything says what it runs on: no boundary at all, on
@@ -1166,16 +1184,10 @@ impl Harness {
             }
             None => None,
         };
-        // A point that admits everything runs with NO boundary here - no bubblewrap, no fence on
-        // the file tools - because that is what the operator selected. Not inside a VM (the VM is
-        // the boundary), not over ssh (that host's own probe decides), and not for a review-queue
-        // seat, whose clone IS its boundary and whose gate already refuses what leaves it.
-        let unbounded = cfg.mode.admits_everything()
-            && !in_vm
-            && remote.is_none()
-            // The exception's exception: a reviewer whose point it inherited from a session at
-            // `allow-all` on this box stands as that session does. Allow-all reaches the children.
-            && (!is_review_seat(cfg) || cfg.point_of.is_some());
+        // A point that admits everything runs with NO boundary here, because that is what the
+        // operator selected - the reason, and the three cases that still bound it, are in
+        // `commands_run_unbounded`, which the disclosures of a consent read from the same place.
+        let unbounded = Self::commands_run_unbounded(cfg);
         // `unconfined` is "rooted at the whole host", which is exactly this. Set here rather than
         // read from the flag because a point resolved out of the store may be the one asking.
         cfg.unconfined |= unbounded;
@@ -3483,26 +3495,30 @@ impl Harness {
                 && !cfg.in_a_guest()
             {
                 cfg.mode = letibot_tools::mode::Mode::ALLOW_ALL_HERE;
-                if have.contains(&Prereq::Confinement) {
-                    // A boundary this box CAN build is still there, so the disclosure says what
-                    // stands rather than claiming there is nothing.
-                    mode_source = format!("{FLAG_SOURCE}, on this box at your word");
-                    notes.push(
-                        "`allow-all` from the command line, on this box, at your word: nothing \
-                         is asked, the always-ask list included. The boundary this box builds for a \
-                         session's commands still stands, because a point moves what is ASKED and \
-                         not the substrate. `/mode <other>` takes it back."
-                            .to_string(),
-                    );
-                } else {
-                    mode_source = format!("{FLAG_SOURCE}, on this box with nothing confining it");
-                    notes.push(
-                        "`allow-all` from the command line — on this box, with nothing confining it: \
-                         no bubblewrap and no fence on the file tools, your own home and network \
-                         exactly as your own shell. `/mode <other>` takes it back."
-                            .to_string(),
-                    );
-                }
+                // What the note claims about confinement is the SUBSTRATE's fact, in the one
+                // sentence every door that lands a confirmed `allow-all` uses. The unbounded arm
+                // keeps its colour, because a person choosing this should know what is exposed.
+                let bounded = backend_confined;
+                mode_source = format!(
+                    "{FLAG_SOURCE}, on this box {}",
+                    if bounded {
+                        "at your word"
+                    } else {
+                        "with nothing confining it"
+                    }
+                );
+                notes.push(format!(
+                    "`allow-all` from the command line, at your word: nothing is asked, the \
+                     always-ask list included; {}.{} `/mode <other>` takes it back.",
+                    super::consent_stands(bounded),
+                    if bounded {
+                        String::new()
+                    } else {
+                        " No fence on the file tools either - your own home and network exactly as \
+                         your own shell."
+                            .to_string()
+                    }
+                ));
             }
             // A child's point is its parent's, clamped by this seat: `seats` and `have` do not
             // exist any earlier, which is why the clamp is not beside the mode-store lookup. It is

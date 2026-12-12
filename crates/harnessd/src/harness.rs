@@ -177,6 +177,23 @@ fn workspace_gone(workspace: &std::path::Path) -> String {
     )
 }
 
+/// What a person's confirmed `allow-all` stands on, in the words they are told when it lands: the
+/// SUBSTRATE's fact, never the point's name. `bounded` is what the session's commands run inside -
+/// a guest, or the boundary the substrate was built with.
+///
+/// ONE phrase because three doors disclose a confirmed `allow-all` (`Harness::move_point`, the
+/// `--mode allow-all` flag arm, and the two stored-row disclosures at open) and all of them said
+/// "with nothing confining it" whatever the session ran inside - false, beside the next clause of
+/// the same sentence, on any box that builds a sandbox (this Mac's Seatbelt seat, bubblewrap on
+/// Linux). The point moves what is ASKED; only the substrate confines what a command reaches.
+pub(crate) fn consent_stands(bounded: bool) -> &'static str {
+    if bounded {
+        "with the boundary it runs inside still standing"
+    } else {
+        "on this box, with nothing confining it"
+    }
+}
+
 /// One session: the engine, the transcript, the tools, the log and the store.
 pub struct Harness {
     cfg: Config,
@@ -968,17 +985,12 @@ impl Harness {
         let mut said = format!("this session is at `{}` from the next call", mode.name);
         if vouched {
             // Said here and not only on the card: the banner, the log warning and this sentence are
-            // what a person reads later. What it says about confinement is the SUBSTRATE's fact and
-            // not the point's name: a move changes what is ASKED and never the substrate, so a box
-            // that builds a boundary keeps it - and this sentence is reached on such a box too, since
-            // a consented `allow-all` selects the point whose boundary is the person's word.
-            said.push_str(if self.runtime.backend.boundary().is_none() {
-                " — nothing confines this box, and this point stands on your confirmation rather \
-                 than on a boundary"
-            } else {
-                " — the boundary this box builds for a session's commands still stands, and this \
-                 point stands on your confirmation rather than on that boundary"
-            });
+            // what a person reads later, and what they say about confinement is the SUBSTRATE's
+            // fact - a session that opened at a narrower point keeps the sandbox it opened with.
+            said.push_str(&format!(
+                " — {}, and this point stands on your confirmation",
+                consent_stands(self.commands_are_bounded())
+            ));
         }
         if dropped > 0 {
             said.push_str(&format!(
@@ -994,8 +1006,12 @@ impl Harness {
         }
         // A move cannot rebuild the substrate: the backend, its view and its fence are built at
         // open. Said aloud, because "allow-all" would otherwise read as a promise about the
-        // commands this session runs, and it is a promise about what it ASKS.
-        if mode.admits_everything() && !self.cfg.mode.admits_everything() {
+        // commands this session runs, and it is a promise about what it ASKS. Asked of the built
+        // boundary, because a session that opened at a point admitting everything has none to keep.
+        if self.runtime.backend.boundary().is_some()
+            && mode.admits_everything()
+            && !self.cfg.mode.admits_everything()
+        {
             said.push_str(
                 "; its commands keep the substrate this session opened with - only a restart gives \
                  it the unbounded one",
@@ -1213,6 +1229,15 @@ impl Harness {
     /// `letibot --help` raised cards for a night's children of an `allow-all` parent).
     fn on_this_box(&self) -> bool {
         !self.cfg.in_a_guest()
+    }
+
+    /// Whether something bounds this session's commands: a guest (the guest IS the boundary), or the
+    /// boundary the substrate was built with - which for a session placed on another host is that
+    /// host's own measured confinement. Measured off what was built, because a move changes what is
+    /// ASKED and never what confines. This is the fact [`consent_stands`] words its sentence from, so
+    /// a pin on that sentence reads it here rather than guessing it from the operating system.
+    pub fn commands_are_bounded(&self) -> bool {
+        self.cfg.in_a_guest() || self.runtime.backend.boundary().is_some()
     }
 
     /// Hold this child under its parent's live point from now on, and narrow it at once if the

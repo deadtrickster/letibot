@@ -940,13 +940,23 @@ fn consenting_to_allow_all_admits_a_shell_command_unasked() {
         .set_mode_consented(letibot_tools::mode::Mode::ALLOW_ALL, true)
         .expect("consent moves the session");
     eprintln!("  set_mode_consented -> {said}");
-    // A Linux seat that shells is boxed by the wide seat, so the move needs no confirmation to
-    // stand on and says only the point; a box with no boundary says it stands on the confirmation.
-    let boxed = cfg!(target_os = "linux");
+    // A consented `allow-all` is the consented point on every box that is not a guest, so the move
+    // says what it stands on the confirmation wherever it runs. What it says about CONFINEMENT is
+    // the substrate's fact, read off the session rather than guessed from the operating system: the
+    // `cfg!(target_os = "linux")` this pinned by was wrong twice over - this Mac's wide seat builds
+    // a Seatbelt boundary that a session which opened at a narrower point keeps through the move
+    // (the sentence that lied about it), and a session that OPENED at a point admitting everything
+    // builds no boundary on Linux either, because `allow-all` is what was selected.
+    // (MEASURED 2026-12-12; `harness/tests/child_mode.rs` pins the same rule where no oracle is
+    // needed, since this test skips wherever nothing is serving the guard model.)
+    assert!(
+        said.contains("confirmation"),
+        "a consented move always says what it stands on: {said}"
+    );
     assert_eq!(
-        said.contains("this box") || said.contains("confirmation"),
-        !boxed,
-        "the move says it stands on the confirmation exactly when nothing confines it: {said}"
+        said.contains("nothing confining"),
+        !h.commands_are_bounded(),
+        "the move claims nothing confining it exactly when the substrate holds none: {said}"
     );
 }
 
