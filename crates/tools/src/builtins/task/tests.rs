@@ -2269,10 +2269,7 @@ fn the_task_tools_take_a_slug_and_name_the_child_by_it() {
 
 /// A registry holding only `task_model`, over the named family: the answer and the runner's log of
 /// what it was handed are both read off the same call.
-fn model_tool() -> (
-    Arc<Named>,
-    impl FnMut(&str) -> crate::ToolResult,
-) {
+fn model_tool() -> (Arc<Named>, impl FnMut(&str) -> crate::ToolResult) {
     use crate::runtime::{Registry, ToolRuntime};
     use letibot_transcript::ToolCall;
 
@@ -2314,9 +2311,9 @@ fn task_model_takes_the_moment_the_card_offers() {
         (Some("on-compaction"), "on-compaction"),
     ] {
         let args = match given {
-            Some(w) => format!(
-                r#"{{"task": "fix-login", "model": "glm-coding/glm-5.4", "when": "{w}"}}"#
-            ),
+            Some(w) => {
+                format!(r#"{{"task": "fix-login", "model": "glm-coding/glm-5.4", "when": "{w}"}}"#)
+            }
             None => r#"{"task": "fix-login", "model": "glm-coding/glm-5.4"}"#.to_string(),
         };
         let said = call(&args);
@@ -2327,7 +2324,11 @@ fn task_model_takes_the_moment_the_card_offers() {
         );
         assert_eq!(
             runner.moved.lock().unwrap().as_slice(),
-            [("s-1-sub-1".to_string(), "glm-coding/glm-5.4".to_string(), word.to_string())],
+            [(
+                "s-1-sub-1".to_string(),
+                "glm-coding/glm-5.4".to_string(),
+                word.to_string()
+            )],
             "the runner was handed the moment the call named (or the default)"
         );
         assert!(
@@ -2358,8 +2359,8 @@ fn an_unknown_moment_is_refused_and_nothing_is_queued() {
         for w in ModelWhen::WORDS {
             assert!(
                 refused.payload.contains(w),
-                    "{word}: the fix must name the moments there are: {}",
-                    refused.payload
+                "{word}: the fix must name the moments there are: {}",
+                refused.payload
             );
         }
         assert!(
@@ -2421,6 +2422,93 @@ fn a_running_childs_row_says_its_model_and_the_moment_it_landed() {
         status.child_now(),
         status.child_now_saying(None),
         "a runner with no model to say draws the row it always drew"
+    );
+}
+
+/// THE WIRING, not the clause: `task_result` ASKS its runner what the child answers on, so a daemon
+/// that knows puts it in the answer and one that does not (every fake, `NoTaskRunner`) is said
+/// exactly what it was said before. The clause itself is pinned by the test above; a runner that
+/// answers and a row that never asks look the same from there.
+#[test]
+fn a_task_result_look_asks_its_runner_for_the_childs_model() {
+    use crate::runtime::{Registry, ToolRuntime};
+    use std::time::Duration;
+
+    /// A working child, and a runner that either knows what it answers on or does not.
+    struct OnModel(Option<ChildModel>);
+    impl TaskRunner for OnModel {
+        fn start(&self, _p: &str, _s: &TaskSpec) -> Result<String, String> {
+            Ok("sub-m".into())
+        }
+        fn collect(&self, _h: &str, _t: Duration) -> TaskStatus {
+            TaskStatus::Running {
+                note: None,
+                child: Some(RunningChild {
+                    age: Duration::from_secs(60),
+                    quiet_for: Some(Duration::from_secs(2)),
+                    working: true,
+                    unknown: None,
+                    older_daemon: None,
+                }),
+            }
+        }
+        fn child_model(&self, _h: &str) -> Option<ChildModel> {
+            self.0.clone()
+        }
+        fn started(&self) -> Vec<String> {
+            vec!["sub-m".into()]
+        }
+    }
+
+    let look = |on: Option<ChildModel>| {
+        let runner: Arc<dyn TaskRunner> = Arc::new(OnModel(on));
+        let d = crate::backend::tempdir::TempDir::new();
+        let backend = crate::backend::HostBackend::new(d.path()).unwrap();
+        let mut reg = Registry::new();
+        reg.register(Box::new(TaskResultTool::new(runner))).unwrap();
+        let rt = ToolRuntime::new(reg, Box::new(backend));
+        rt.invoke(
+            "t1",
+            &letibot_transcript::ToolCall {
+                id: "c0".into(),
+                name: "task_result".into(),
+                arguments: r#"{"task": "sub-m"}"#.into(),
+            },
+            &mut crate::NullToolSink,
+        )
+    };
+
+    let known = look(Some(ChildModel {
+        model: "glm-coding/glm-5.4".into(),
+        taken: Some(LandedModel {
+            when: "next-round".into(),
+            at: "22:41".into(),
+        }),
+        waiting: Some(WaitingModel {
+            model: "deepseek/deepseek-flash".into(),
+            when: "on-compaction".into(),
+        }),
+    }));
+    assert!(
+        known
+            .payload
+            .contains("· on glm-coding/glm-5.4 since 22:41 (next-round)"),
+        "the look names the model the child answers on: {}",
+        known.payload
+    );
+    assert!(
+        known
+            .payload
+            .contains("· switching to deepseek/deepseek-flash at on-compaction"),
+        "and what it has been told and has not taken: {}",
+        known.payload
+    );
+
+    let unknown = look(None);
+    assert!(
+        !unknown.payload.contains(" · on "),
+        "a runner with nothing to read is said the row it always was: {}",
+        unknown.payload
     );
 }
 

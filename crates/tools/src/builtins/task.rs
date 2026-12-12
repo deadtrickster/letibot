@@ -1398,12 +1398,7 @@ pub trait TaskRunner: Send + Sync {
     /// runner that holds no session of its own refuses: a child's model is the answer of the session
     /// that answers with it, and only the runner that started one can put a new one in place. Nothing
     /// is changed on the refusal.
-    fn set_model(
-        &self,
-        handle: &str,
-        _model: &str,
-        _when: ModelWhen,
-    ) -> Result<String, String> {
+    fn set_model(&self, handle: &str, _model: &str, _when: ModelWhen) -> Result<String, String> {
         Err(format!(
             "this session's runner cannot move `{handle}` to another model: a subagent answers \
              on the model its own session resolved, which only the runner that started it can \
@@ -2933,6 +2928,10 @@ impl Tool for TaskResultTool {
         // name, and its answer needs the same caveat.
         let lost = self.runner.lost(handle);
         let label = self.runner.label_of(handle);
+        // What the child answers on, read ONCE for this look and carried into every clause below:
+        // the row says the model beside the liveness, and a runner with nothing to read (every fake,
+        // and `NoTaskRunner`) draws the row exactly as it drew it before.
+        let on_model = self.runner.child_model(handle);
         // A deadline always applies, and its expiry is its own outcome rather
         // than being reported as completion - `job_wait`'s rule, for the same
         // reason: a wait that ran out and a child that answered are two facts.
@@ -2955,9 +2954,11 @@ impl Tool for TaskResultTool {
                     // The steering clause, in a value rather than inside the `format!`: the
                     // reading's own sentence when the daemon has one, and the pair of tools that
                     // have always been named when it has none (every fake, and `NoTaskRunner`).
-                    let next = status.child_now().unwrap_or_else(|| {
-                        "`task_message` steers it and `job_kill` stops it".into()
-                    });
+                    let next = status
+                        .child_now_saying(on_model.as_ref())
+                        .unwrap_or_else(|| {
+                            "`task_message` steers it and `job_kill` stops it".into()
+                        });
                     return Invocation::ok(format!(
                         "nothing to wait for: {}, and its answer reaches you on its own when it \
                          finishes — the daemon is watching it and, because you asked, hands you \
@@ -2999,7 +3000,9 @@ impl Tool for TaskResultTool {
                 // The child has finished, so its branch goes to be landed: the one door the tool
                 // layer has onto a child's finish. A plain `task` child answers `NoBranch`, which
                 // is why nothing is appended for it. The answer comes first, the queue line after.
-                let now = status.child_now().map(|said| format!("\n\n[child] {said}"));
+                let now = status
+                    .child_now_saying(on_model.as_ref())
+                    .map(|said| format!("\n\n[child] {said}"));
                 match self.runner.finished(handle) {
                     Ok(Finished::Queued { id, branch }) => Invocation::ok(format!(
                         "{answer}\n\n[merge queue] `{branch}` is enqueued as `{id}` and is \
@@ -3053,7 +3056,7 @@ impl Tool for TaskResultTool {
                      a child that ran no turn.",
                     the_daemons_note(&status),
                     status
-                        .child_now()
+                        .child_now_saying(on_model.as_ref())
                         .map(|said| format!(" Right now {said}."))
                         .unwrap_or_default()
                 ),
@@ -3069,7 +3072,7 @@ impl Tool for TaskResultTool {
                          finishes.{}{}",
                         the_daemons_note(&status),
                         status
-                            .child_now()
+                            .child_now_saying(on_model.as_ref())
                             .map(|said| format!(" Right now {said}."))
                             .unwrap_or_default()
                     ),
@@ -3084,7 +3087,7 @@ impl Tool for TaskResultTool {
                      later.",
                     the_daemons_note(&status),
                     status
-                        .child_now()
+                        .child_now_saying(on_model.as_ref())
                         .map(|said| format!("Right now {said}."))
                         .unwrap_or_default()
                 ),

@@ -3294,12 +3294,16 @@ fn a_parent_and_the_child_it_started(tag: &str) -> ParentAndChild {
 /// that reported a move it had not made, or made one by writing a row no session was reading.
 #[test]
 fn a_parents_task_model_moves_the_child_it_started_and_its_next_turn_answers_on_it() {
-    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
     let mut world = a_parent_and_the_child_it_started("parent-task-model");
 
     let said = world
         .runner
-        .set_model(A_CHILD_OF_S_PARENT, "deepseek/deepseek-flash")
+        .set_model(
+            A_CHILD_OF_S_PARENT,
+            "deepseek/deepseek-flash",
+            ModelWhen::default(),
+        )
         .expect("the child is live, the name is the box's, so the line is queued");
     assert!(said.contains("deepseek/deepseek-flash"), "{said}");
     // The parent's call moved nothing by itself. It has no hand in the child's engine: the child
@@ -3365,13 +3369,13 @@ fn a_parents_task_model_moves_the_child_it_started_and_its_next_turn_answers_on_
 /// refusals cannot drift, and nothing was queued at the child either way.
 #[test]
 fn a_parents_task_model_refuses_a_name_the_box_cannot_answer_to_with_the_same_fix() {
-    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
     let mut world = a_parent_and_the_child_it_started("parent-task-model-refused");
 
     for want in ["no-such-door-at-all", "glm-coding"] {
         let refused = world
             .runner
-            .set_model(A_CHILD_OF_S_PARENT, want)
+            .set_model(A_CHILD_OF_S_PARENT, want, ModelWhen::default())
             .expect_err("{want} is not a model this box answers on");
         // The child's own door, asked the same word in its own file: one implementation, so the
         // parent's refusal is `/models`'s refusal, fix line and all.
@@ -3405,7 +3409,7 @@ fn a_parents_task_model_refuses_a_name_the_box_cannot_answer_to_with_the_same_fi
 /// A word the parent can name because the line it sends is `/models`' line, moment words included.
 #[test]
 fn a_parents_model_line_waits_for_the_childs_turn_to_end() {
-    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
     let mut world = a_parent_and_the_child_it_started("parent-task-model-turn-end");
     // A turn in flight, told the way the daemon tells it: the flag the round sets and the queue
     // reads. A fixture's provider answers in a millisecond, so this is the fact, not a race.
@@ -3416,7 +3420,11 @@ fn a_parents_model_line_waits_for_the_childs_turn_to_end() {
 
     world
         .runner
-        .set_model(A_CHILD_OF_S_PARENT, "deepseek/deepseek-flash turn-end")
+        .set_model(
+            A_CHILD_OF_S_PARENT,
+            "deepseek/deepseek-flash",
+            ModelWhen::TurnEnd,
+        )
         .expect("the child is live and the word is one `/models` takes");
     // The running turn's own door reads the line - the only one that could move it mid-turn - and
     // what it does with a `turn-end` is stand at the turn's end.
@@ -3444,13 +3452,162 @@ fn a_parents_model_line_waits_for_the_childs_turn_to_end() {
     let _ = std::fs::remove_dir_all(&world.dir);
 }
 
+/// The four moments a parent can name are `/models`' own four, and the answer says which one the
+/// call took. THE DEFECT: one hedged sentence for all four, so a parent that said `now` and a parent
+/// that said nothing were told the same thing, and could not tell a cancelled round from a waited
+/// one. The WORD rides the child's line too - except the turn's end, which a bare line already is.
+#[test]
+fn a_parents_task_model_says_which_moment_it_took() {
+    use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
+    for (when, word, in_the_answer) in [
+        (ModelWhen::TurnEnd, "", "at the END of the turn it is in"),
+        (
+            ModelWhen::NextRound,
+            " next-round",
+            "at its next round boundary",
+        ),
+        (ModelWhen::Now, " now", "the call in flight is cancelled"),
+        (
+            ModelWhen::OnCompaction,
+            " on-compaction",
+            "when its NEXT FOLD lands",
+        ),
+    ] {
+        let world = a_parent_and_the_child_it_started("parent-task-model-moment");
+        // A turn in flight, told the way the parent's door reads it: `Hub::turn_in_flight` is the
+        // hub's turn view, not the harness's round flag. The moment is a real choice only then, and
+        // it is the one shape where the four sentences differ from each other.
+        world
+            .child_hub
+            .publish(letibot_sessionlog::SessionEvent::TurnStarted {
+                turn_id: "t-the-moment".into(),
+                model: String::new(),
+                ledger_head: String::new(),
+                began_ms: Some(letibot_sessionlog::registry::now_ms()),
+            });
+        let said = world
+            .runner
+            .set_model(A_CHILD_OF_S_PARENT, "deepseek/deepseek-flash", when)
+            .expect("the child is live and the moment is one the card offers");
+        assert!(said.contains(in_the_answer), "{when:?} was said as: {said}");
+        let letibot_sessionlog::hub::OwnWork::Command(cmd) =
+            world.child_hub.take_own_work_until(None)
+        else {
+            panic!("the child's queue held no command for {when:?}");
+        };
+        assert_eq!(
+            cmd.kind,
+            letibot_sessionlog::CommandKind::Slash {
+                line: format!("models deepseek/deepseek-flash{word}")
+            },
+            "the moment the parent named rides into the child's own line"
+        );
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+}
+
+/// What the child's row in `task_result` reads: the model it answers on, the moment the switch that
+/// put it there was taken at, and what it has been told and has not taken. All three are the CHILD's
+/// facts - a parent's `task_model` answer can only say *queued*, and this is the next look.
+#[test]
+fn a_running_childs_model_fact_says_what_landed_and_what_waits() {
+    use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
+    let mut world = a_parent_and_the_child_it_started("child-model-fact");
+    let plain = world
+        .runner
+        .child_model(A_CHILD_OF_S_PARENT)
+        .expect("the child's session is open, so its wiring row is there");
+    assert!(
+        !plain.model.is_empty(),
+        "the row always names what the child answers on: {plain:?}"
+    );
+    assert!(
+        plain.taken.is_none(),
+        "nothing has landed: {:?}",
+        plain.taken
+    );
+    assert!(plain.waiting.is_none(), "and nothing waits");
+    // A switch told to wait for a fold is RECORDED, and said as waiting with its moment.
+    world
+        .child
+        .prompt_in_flight
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    world
+        .runner
+        .set_model(
+            A_CHILD_OF_S_PARENT,
+            "deepseek/deepseek-flash",
+            ModelWhen::OnCompaction,
+        )
+        .expect("the child is live");
+    assert!(world.child.apply_queued_model(), "the child read its line");
+    let waiting = world
+        .runner
+        .child_model(A_CHILD_OF_S_PARENT)
+        .expect("the child's session is open");
+    assert_eq!(
+        waiting
+            .waiting
+            .as_ref()
+            .map(|w| (w.model.as_str(), w.when.as_str())),
+        Some(("deepseek/deepseek-flash", "on-compaction")),
+        "the row says what is pending and at which moment"
+    );
+    assert_ne!(
+        waiting.model, "deepseek/deepseek-flash",
+        "and it has not landed yet"
+    );
+    // A turn's end is not a fold, so the switch stands; the fold's own door takes it, and there the
+    // moment it was taken at goes on the record.
+    world.child.apply_pending_switch();
+    assert_ne!(
+        world
+            .runner
+            .child_model(A_CHILD_OF_S_PARENT)
+            .expect("the child is open")
+            .model,
+        "deepseek/deepseek-flash",
+        "a turn's end is not a fold"
+    );
+    world.child.apply_a_switch_the_fold_brought();
+    let landed = world
+        .runner
+        .child_model(A_CHILD_OF_S_PARENT)
+        .expect("the child is open");
+    assert_eq!(landed.model, "deepseek/deepseek-flash");
+    assert_eq!(
+        landed.taken.as_ref().map(|t| t.when.as_str()),
+        Some("on-compaction"),
+        "the row names the moment the switch was taken at"
+    );
+    assert!(landed.waiting.is_none(), "and nothing is left pending");
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
+/// Two spellings of one thing: the word a parent names in a tool call, and the word `/models`
+/// parses out of the line the child reads. A word that drifted between them would make a parent's
+/// `now` the child's turn's end, and nothing else in the tree would say so.
+#[test]
+fn the_parents_moment_words_are_the_childs_moment_words() {
+    use crate::harness::models::SwitchWhen;
+    use letibot_tools::builtins::task::ModelWhen;
+    for (parent, child) in [
+        (ModelWhen::TurnEnd, SwitchWhen::TurnEnd),
+        (ModelWhen::NextRound, SwitchWhen::NextRound),
+        (ModelWhen::Now, SwitchWhen::Now),
+        (ModelWhen::OnCompaction, SwitchWhen::OnCompaction),
+    ] {
+        assert_eq!(parent.word(), child.word(), "one moment, one word");
+    }
+}
+
 /// A parent moves ITS children, and nobody else's. `task_result` reads the whole tree on purpose -
 /// an ancestor collects what a grandchild answered - but a model is the other direction: the
 /// session that started a child chose what it answers on, and only that session can change it.
 #[test]
 fn a_parent_cannot_move_a_child_it_did_not_start() {
     use crate::harness::children::TaskSlot;
-    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
     let world = a_parent_and_the_child_it_started("parent-task-model-not-mine");
     // A second runner over the SAME parts, standing for another session of the same tree: the slot
     // list is shared down the tree, so its handle is on the list, and only the owner is not this.
@@ -3463,7 +3620,11 @@ fn a_parent_cannot_move_a_child_it_did_not_start() {
         Vec::new(),
     );
     let refused = other
-        .set_model(A_CHILD_OF_S_PARENT, "deepseek/deepseek-flash")
+        .set_model(
+            A_CHILD_OF_S_PARENT,
+            "deepseek/deepseek-flash",
+            ModelWhen::default(),
+        )
         .expect_err("a child of another session is not this one's to move");
     assert!(refused.contains("s-parent"), "{refused}");
     assert!(
@@ -3478,7 +3639,11 @@ fn a_parent_cannot_move_a_child_it_did_not_start() {
     ));
     let refused = world
         .runner
-        .set_model("s-a-nobody-sub-1", "deepseek/deepseek-flash")
+        .set_model(
+            "s-a-nobody-sub-1",
+            "deepseek/deepseek-flash",
+            ModelWhen::default(),
+        )
         .expect_err("the slot is on the shared list and is not this session's");
     assert!(refused.contains("s-a-nobody"), "{refused}");
     assert!(
@@ -3897,7 +4062,7 @@ fn a_child_inherits_the_self_hosted_door_its_parent_is_on() {
 /// answer will read".
 #[test]
 fn a_task_model_switch_to_a_self_hosted_door_keeps_its_hosting() {
-    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
     let (dir, file) = a_self_hosted_door("task-model");
     let mut base = Config::for_this_box(&dir);
     at_always_ask(&mut base);
@@ -3943,7 +4108,7 @@ fn a_task_model_switch_to_a_self_hosted_door_keeps_its_hosting() {
     .expect("the child opens");
 
     let said = runner
-        .set_model(child_id, "fleet")
+        .set_model(child_id, "fleet", ModelWhen::default())
         .expect("the child is live and the name is the session's own door");
     assert!(said.contains("fleet"), "{said}");
     // The child answers the queued line itself, which is the door its next turn answers on.

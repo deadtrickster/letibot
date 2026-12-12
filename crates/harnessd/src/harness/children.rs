@@ -4925,11 +4925,16 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
     /// what the child's own answer reads), so a word this box cannot answer to, a word two doors
     /// serve and a door with no key behind it each come back with `/models`'s own fix and the
     /// child's queue never saw the attempt. What travels is the LINE, and the child answers it as
-    /// itself (`ChildCommand::Models`, on the thread that owns its harness) — which is what makes
-    /// the MOMENT the child's answer rather than a rule invented here: a metered provider is taken
-    /// at its next round boundary, a model whose weights must be re-seated waits for the turn in
-    /// flight to end, and a call already running is never re-seated under it.
-    fn set_model(&self, handle: &str, model: &str) -> Result<String, String> {
+    /// itself (`ChildCommand::Models`, on the thread that owns its harness). The MOMENT the parent
+    /// chose rides on that line as the card's own word, so the child answers it at exactly the
+    /// boundary a person would have chosen from the card - and the answer says which one it took.
+    fn set_model(
+        &self,
+        handle: &str,
+        model: &str,
+        when: letibot_tools::builtins::task::ModelWhen,
+    ) -> Result<String, String> {
+        use letibot_tools::builtins::task::ModelWhen;
         // WHICH child first, and nothing else until that is settled: the resolution below stores a
         // pasted key, so a handle that names nobody must fail before a credential is written.
         let Some(slot) = self.slot(handle) else {
@@ -4987,8 +4992,12 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         // The name, now that a reader exists. Parsed as the line it will become, so the grammar the
         // tool accepts is `/models`'s grammar and not a second one: a provider, `provider/model`, a
         // model this fleet declares, and the same `--key` and moment words.
-        let line = format!("models {}", model.trim());
-        let (provider, want, key, when, subagents) = match crate::slash::Slash::parse(&line) {
+        let line = format!("models {} {}", model.trim(), when.word());
+        // The parsed moment is named apart: it decides the WORD on the line the child reads, while
+        // the parameter decides the sentence the parent is answered with. `turn-end` is the one pair
+        // that differs - the line carries no word for it, because a bare line already means that.
+        let (provider, want, key, parsed_when, subagents) = match crate::slash::Slash::parse(&line)
+        {
             crate::slash::Slash::ModelsSet {
                 provider,
                 model,
@@ -5020,13 +5029,13 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                  Nothing was queued."
             ));
         }
-        if matches!(when, crate::slash::ModelsWhen::Ask) {
+        if matches!(parsed_when, crate::slash::ModelsWhen::Ask) {
             // Nothing is interpolated into this one, so it is a string and not a `format!`: the
             // sentence is the same whatever the call named, because the call named nothing.
             return Err(
                 "`when` asks a person which moment to take, and a tool call has no person in \
-                 front of it: name one (`turn-end`, `next-round`, `now`) or leave the word off and \
-                 the child answers at its own boundary. Nothing was queued."
+                 front of it: name one (`turn-end`, `next-round`, `now`, `on-compaction`) or leave \
+                 the word off and the child takes it at the end of its turn. Nothing was queued."
                     .to_string(),
             );
         }
@@ -5053,7 +5062,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         };
         // The moment the parent named rides into the line; an unnamed one has no word, which is
         // the plain switch the child reads at whatever boundary it stands at.
-        let queued = match when.word() {
+        let queued = match parsed_when.word() {
             "" => format!("models {target}"),
             w => format!("models {target} {w}"),
         };
@@ -5074,24 +5083,87 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                  still answering on the model it was on."
             ));
         }
-        let mut said = if running {
-            format!(
-                "`{handle}` was told to answer on `{target}`: its turn is running, so it takes the \
-                 line at its own boundary — a metered provider at its next round, a model that \
-                 re-seats weights when this turn ends. A call already in flight is not re-seated \
-                 under; the child's row in `task_result` says which model it is on."
-            )
-        } else {
+        let mut said = if !running {
+            // No turn in flight: the idle loop reads the line now, and the moment named is behind
+            // them. Said plainly - a hedged sentence here read as a switch that might not happen.
             format!(
                 "`{handle}` was told to answer on `{target}`: it was between turns, so its idle \
-                 loop reads the line now and its next turn answers on the new model. Its row in \
-                 `task_result` says which model it is on."
+                 loop reads the line now and its next turn answers on `{target}`."
             )
+        } else {
+            // What it answers on until this one lands: a moment is only true against the model being
+            // left, and the call named the moment to change it.
+            let wiring = self.registry.wiring(handle);
+            let old = if wiring.model.is_empty() {
+                "the model it opened on".to_string()
+            } else {
+                wiring.model
+            };
+            // The clock the line went in at: this answer is a fact about a queue, and a queue is a
+            // thing that happens at a time. The DAEMON renders it - the tools crate has no zone.
+            let now = letibot_sessionlog::registry::now_ms();
+            let at =
+                letibot_provider::usage_poll::clock(now, now, super::usage::local_offset_s(now));
+            match when {
+                ModelWhen::TurnEnd => format!(
+                    "`{handle}` was told to answer on `{target}` at the END of the turn it is in \
+                     (queued {at}): its remaining rounds run on `{old}`, and its next turn answers \
+                     on `{target}`."
+                ),
+                ModelWhen::NextRound => format!(
+                    "`{handle}` was told to answer on `{target}` at its next round boundary \
+                     (queued {at}): the round in flight finishes as it started, on `{old}`."
+                ),
+                ModelWhen::Now => format!(
+                    "`{handle}` was told to answer on `{target}` NOW (queued {at}): the call in \
+                     flight is cancelled and its round restarts on `{target}`."
+                ),
+                ModelWhen::OnCompaction => format!(
+                    "`{handle}` was told to answer on `{target}` when its NEXT FOLD lands \
+                     (queued {at}): until one does it answers on `{old}`, and the model it is on \
+                     writes that summary."
+                ),
+            }
         };
         for note in notes {
             said.push_str(&format!(" {note}"));
         }
         Ok(said)
+    }
+
+    /// What the child answers on, read where the child's own harness writes it: the wiring row is
+    /// the model its turns go to NOW, `model_taken` is the switch that put it there and the moment
+    /// it was taken at, and the pending settings row is the switch it has been told about and has
+    /// not taken. All three are the CHILD's facts, which is the point: a parent's `task_model` call
+    /// can only say *queued*, and this is what its next look reads back.
+    fn child_model(&self, handle: &str) -> Option<letibot_tools::builtins::task::ChildModel> {
+        use letibot_tools::builtins::task::{ChildModel, LandedModel, WaitingModel};
+        let model = self.registry.wiring(handle).model;
+        if model.is_empty() {
+            return None;
+        }
+        let taken = self.registry.model_taken(handle).map(|t| LandedModel {
+            when: t.when,
+            at: letibot_provider::usage_poll::clock(
+                t.at_ms,
+                letibot_sessionlog::registry::now_ms(),
+                super::usage::local_offset_s(t.at_ms),
+            ),
+        });
+        let waiting = self
+            .registry
+            .settings(handle)
+            .into_iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::MODELS_PENDING_KEY)
+            .map(|r| WaitingModel {
+                model: r.value,
+                when: r.choices.first().cloned().unwrap_or_default(),
+            });
+        Some(ChildModel {
+            model,
+            taken,
+            waiting,
+        })
     }
 
     /// Where the child has got to, which is two facts: the SLOT is the record of its first turn, and the

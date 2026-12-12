@@ -756,6 +756,13 @@ impl Harness {
         // replaced is named.
         let waiting = self.pending_switch.take();
         let mut line = self.set_provider_now(choice)?;
+        // A switch made with nothing in flight has no moment of the card's to name: it was taken
+        // between turns, and that is what is said rather than one of the four invented.
+        self.session_registry.note_model_taken(
+            &self.cfg.session_id,
+            &self.model_name(),
+            "between turns",
+        );
         if let Some(gone) = waiting {
             let now = self.model_name();
             self.switch_not_carried_out(
@@ -1974,8 +1981,18 @@ impl Harness {
         how: &str,
         waited_for: &str,
     ) {
+        // The moment is read before `pending` is taken apart by the call below.
+        let moment = pending.when;
         match self.set_provider_now(pending.choice) {
             Ok(line) => {
+                // Say on the record WHICH moment this landed at, for a reader of this session that
+                // is not this session: a parent's `task_model` answer can only say *queued*, and the
+                // child's row in `task_result` says this. The capture is before the move below.
+                self.session_registry.note_model_taken(
+                    &self.cfg.session_id,
+                    &self.model_name(),
+                    moment.word(),
+                );
                 // The session row follows it, as a switch made between turns does: the row is what a
                 // restart resumes on, and a deferred switch that only reached this process would
                 // expire with it.
