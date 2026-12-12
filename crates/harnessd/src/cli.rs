@@ -3862,11 +3862,9 @@ fn newest_conversation(
 }
 
 /// The folder's own conversation, whatever STARTED it - what the launcher's `--continue` reopens.
-/// [`is_conversation`] also refuses `origin = package`, the word a root records when a bridge's
-/// seat opened it (`--parent-seat`), and that is most of the operator's own sessions on a box a
-/// coding agent drives: the folder was told *nothing is here* over a conversation of 279 rows.
-/// What it keeps refusing is the harness's own work: a child, the queue's session, a reviewer, a
-/// shadow's record, and a one-shot's leftover, which is a row nobody was ever talking in.
+/// `is_conversation` also refuses `origin = package`, which a bridge's seat records for every
+/// `--parent-seat` root: a folder was told *nothing is here* over a conversation of 279 rows.
+/// The harness's own work stays out: a child, the queue's session, a reviewer, a one-shot's row.
 fn newest_in_folder(
     all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,
