@@ -757,7 +757,17 @@ impl Harness {
             // project, and a session that came back wider than its own project is the same bug
             // with the two rows the other way round. Both rows carry `set_at` for this comparison.
             let mut superseded = None;
-            let own = match store.session_at(&cfg.session_id) {
+            // The recorded row beats a `--mode` on the command line: the argv is a NEW session's
+            // default, and this session's own row is a person's decision about it. A row that is
+            // there and unreadable is not an absence, so it is said rather than fallen through.
+            let (recorded, unreadable) = store.session_row(&cfg.session_id);
+            if let Some(why) = unreadable {
+                notes.push(format!(
+                    "this session's recorded point could not be read ({why}) — the row is still \
+                     there, so nothing here guesses what it said, and `/mode` writes a readable one"
+                ));
+            }
+            let own = match recorded {
                 Some((m, when, at)) if cfg.parent_session_id.is_none() => {
                     match store.project_set_at(&cfg.workspace) {
                         Some(project_at) if project_at > at => {

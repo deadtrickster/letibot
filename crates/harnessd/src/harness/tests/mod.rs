@@ -130,6 +130,7 @@ mod package_shadow;
 mod parallel_reads;
 mod parentage;
 mod pending_switch;
+mod point_on_open;
 mod prefix_on_open;
 mod prefix_pin;
 mod price_notice;

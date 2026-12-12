@@ -16,6 +16,10 @@ pub struct Unreadable {
     pub why: String,
 }
 
+/// A session's recorded point as its row keeps it: the point, the operator's word beside it, and
+/// when the row was written.
+pub type RecordedPoint = (Mode, Option<String>, i64);
+
 /// The mapping, as last read from the store.
 #[derive(Debug, Clone, Default)]
 pub struct ModeStore {
@@ -222,10 +226,38 @@ impl ModeStore {
 
     /// [`ModeStore::session`], with the moment the row was written: an open compares it with the
     /// project's row so that a project moved LATER than the session is not overruled by it.
-    pub fn session_at(&self, session_id: &str) -> Option<(Mode, Option<String>, i64)> {
-        let db = self.session_db.as_ref()?;
-        let (name, when, at) = Store::open(db).ok()?.session_mode_at(session_id).ok()??;
-        Some((Mode::parse(&name).ok()?, when, at))
+    pub fn session_at(&self, session_id: &str) -> Option<RecordedPoint> {
+        self.session_row(session_id).0
+    }
+
+    /// [`ModeStore::session_at`], and WHY a row that is there could not be read. A row this build
+    /// cannot parse is still the operator's recorded decision for this session, so an open that
+    /// fell back to the command line's `--mode` without saying so would be applying a default over
+    /// a decision. `None` as the reason is a session nobody ever moved.
+    pub fn session_row(&self, session_id: &str) -> (Option<RecordedPoint>, Option<String>) {
+        let Some(db) = &self.session_db else {
+            return (None, None);
+        };
+        let (name, when, at) = match Store::open(db).and_then(|st| st.session_mode_at(session_id)) {
+            Ok(Some(row)) => row,
+            Ok(None) => return (None, None),
+            Err(e) => {
+                return (
+                    None,
+                    Some(format!(
+                        "its point recorded in {} could not be read: {e}",
+                        db.display()
+                    )),
+                );
+            }
+        };
+        match Mode::parse(&name) {
+            Ok(m) => (Some((m, when, at)), None),
+            Err(why) => (
+                None,
+                Some(format!("its recorded point `{name}` cannot be read: {why}")),
+            ),
+        }
     }
 
     /// Record the point this session was put at.
