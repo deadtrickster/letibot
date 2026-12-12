@@ -1386,11 +1386,13 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             &cfg,
             q,
             scope.as_deref(),
-            tsv,
-            list_all,
-            show_archived,
-            any_origin,
-            limit,
+            QueryAsk {
+                tsv,
+                list_all,
+                show_archived,
+                any_origin,
+                limit,
+            },
         );
     }
 
@@ -2962,16 +2964,33 @@ fn follow_the_session(cfg: &mut Config, project_given: bool) {
     cfg.store_key = Some(key);
 }
 
-fn run_query(
-    cfg: &Config,
-    q: Query,
-    scope: Option<&std::path::Path>,
+/// The answers a query's own flags carry: what shape to print, whose rows count, and how many.
+///
+/// One value rather than five parameters, because `run_query` is the door every `--list-sessions`,
+/// `--find-session` and `--show-session` walks through and a sixth flag should be a field and not
+/// an argument nobody can read at the call site.
+#[derive(Clone, Copy)]
+struct QueryAsk {
     tsv: bool,
     list_all: bool,
     show_archived: letibot_tokencore::store::Archived,
     any_origin: bool,
     limit: usize,
+}
+
+fn run_query(
+    cfg: &Config,
+    q: Query,
+    scope: Option<&std::path::Path>,
+    ask: QueryAsk,
 ) -> Result<i32, String> {
+    let QueryAsk {
+        tsv,
+        list_all,
+        show_archived,
+        any_origin,
+        limit,
+    } = ask;
     // The three Claude Code verbs that need no store of ours, answered before `--store` is
     // required - so `--list-claude` works on a box whose daemon has never started, and
     // `--note`/`--revert` act on a file rather than on a session. Package H.
