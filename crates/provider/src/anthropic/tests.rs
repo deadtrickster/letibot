@@ -1245,3 +1245,130 @@ fn no_text_block_is_ever_empty() {
     );
     assert!(text.contains("(no output)"), "{text}");
 }
+
+// -- the beat: a silent door must not make the round deaf ----------------------------------------
+
+/// A door that accepts the connection, reads what was sent and answers with NOTHING for `hold`: the
+/// whole of a slot wait, and the shape in which a round that cannot hear an interrupt is
+/// indistinguishable from a hang.
+fn quiet_post(url_from: TcpListener, hold: std::time::Duration) {
+    std::thread::spawn(move || {
+        for conn in url_from.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut buf = [0u8; 4096];
+            let _ = conn.read(&mut buf);
+            std::thread::sleep(hold);
+            let _ = conn.write_all(b"HTTP/1.1 200 X\r\nContent-Length: 0\r\n\r\n");
+        }
+    });
+}
+
+/// The interrupt, from another thread, at `after`: the person pressed esc while the door was silent.
+fn stop_after(after: std::time::Duration) -> Arc<std::sync::atomic::AtomicBool> {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let t = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        t.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    stop
+}
+
+/// The POST is where a door that is holding the request for a slot sits, and `ureq` blocks there:
+/// without the beat nothing in this process runs between sending the body and the first byte, so the
+/// interrupt lands at the deadline instead of at the next tick. Red at the base, where the round dies
+/// at the two-second first-byte deadline having never been asked whether to stop.
+#[test]
+fn an_interrupt_during_a_silent_post_is_heard_at_the_beat_not_at_the_deadline() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+    quiet_post(listener, std::time::Duration::from_secs(5));
+    let p = provider_at(&url).with_first_byte(std::time::Duration::from_secs(2));
+    let stop = stop_after(std::time::Duration::from_millis(1000));
+    let beats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = beats.clone();
+    let items = vec![user("hi")];
+    let started = std::time::Instant::now();
+    let done = p.complete(&request("", &items, &[]), &mut |d| {
+        if matches!(d, Delta::Idle) {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+            StreamFlow::Stop
+        } else {
+            StreamFlow::Continue
+        }
+    });
+    let took = started.elapsed();
+    assert!(
+        beats.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "a silent post asked the caller nothing, so an interrupt had nowhere to land"
+    );
+    assert!(
+        matches!(done, Err(BackendError::Aborted)),
+        "a stop given during a silent post must end the round as stopped: {done:?}"
+    );
+    assert!(
+        took < std::time::Duration::from_secs(2),
+        "the round was heard at {took:?}, which is the first-byte deadline and not a beat"
+    );
+}
+
+/// A door that streamed its first events and then goes quiet is the other half: the body read blocks
+/// in `lines()`, and without a beat on THAT read an interrupt given mid-answer waits for the next
+/// byte - or for `timeout_recv_body`, minutes out.
+#[test]
+fn an_interrupt_during_a_silent_mid_answer_is_heard_at_the_beat_too() {
+    let all = text_answer("claude-opus-5-5", "the rest of it never arrives");
+    // Cut at the end of the first whole event, so what goes out is a well-formed beginning.
+    let cut = all.find("\n\n").expect("an SSE event") + 2;
+    let (first, rest) = all.split_at(cut);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
+    let (head, rest) = (first.to_string(), rest.to_string());
+    let total = all.len();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut buf = [0u8; 4096];
+            let _ = conn.read(&mut buf);
+            // The whole length is promised, so the reader waits for the rest instead of seeing an EOF.
+            let _ = write!(
+                conn,
+                "HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\nContent-Length: {total}\r\n\r\n{head}"
+            );
+            let _ = conn.flush();
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let _ = conn.write_all(rest.as_bytes());
+        }
+    });
+    let p = provider_at(&url);
+    let stop = stop_after(std::time::Duration::from_millis(1000));
+    let beats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = beats.clone();
+    let items = vec![user("hi")];
+    let started = std::time::Instant::now();
+    let done = p.complete(&request("", &items, &[]), &mut |d| {
+        if matches!(d, Delta::Idle) {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+            StreamFlow::Stop
+        } else {
+            StreamFlow::Continue
+        }
+    });
+    let took = started.elapsed();
+    assert!(
+        beats.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "a door that went quiet mid-answer asked the caller nothing"
+    );
+    assert!(
+        matches!(done, Err(BackendError::Aborted)),
+        "a stop given mid-answer must end the round as stopped: {done:?}"
+    );
+    assert!(
+        took < std::time::Duration::from_secs(2),
+        "the round was heard at {took:?}: the rest of the body arrived, so nothing was interrupted"
+    );
+}

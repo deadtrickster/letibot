@@ -1,6 +1,5 @@
 //! The OpenAI-shaped chat-completions client, streaming.
 
-use std::io::{BufRead, BufReader};
 use std::time::{Duration, Instant};
 
 use letibot_backend::{
@@ -10,6 +9,7 @@ use letibot_backend::{
 use letibot_transcript::ToolCall;
 use serde_json::{Value, json};
 
+use crate::beat::{BEAT, lines_off_thread, off_thread};
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
 
@@ -1199,55 +1199,6 @@ impl OpenAiProvider {
             &self.catalogue.get(),
         ))
     }
-}
-
-/// How long a silent wait goes before the caller is asked whether to stop.
-const BEAT: std::time::Duration = std::time::Duration::from_millis(250);
-
-/// Run a blocking exchange on a thread of its own and wait for it in beats, saying
-/// [`Delta::Idle`] at each: a `Stop` leaves the thread to finish on its own and answers `Aborted`.
-fn off_thread<T: Send + 'static>(
-    on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, BackendError> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(work());
-    });
-    loop {
-        match rx.recv_timeout(BEAT) {
-            Ok(v) => return Ok(v),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if on_delta(&Delta::Idle) == StreamFlow::Stop {
-                    return Err(BackendError::Aborted);
-                }
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(BackendError::unreachable(
-                    "the request's thread ended without an answer".to_string(),
-                    None,
-                ));
-            }
-        }
-    }
-}
-
-/// The body's lines, read on a thread of its own: `None` at the end. Once the receiver is gone the
-/// thread stops at the next line, which drops the connection.
-fn lines_off_thread(
-    body: impl std::io::Read + Send + 'static,
-) -> std::sync::mpsc::Receiver<Option<std::io::Result<String>>> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(body).lines() {
-            let stop = line.is_err();
-            if tx.send(Some(line)).is_err() || stop {
-                return;
-            }
-        }
-        let _ = tx.send(None);
-    });
-    rx
 }
 
 /// The refusal a provider sends INSIDE its stream, which has no status of its own: the response's

@@ -8,7 +8,6 @@ pub mod stream;
 #[cfg(test)]
 mod tests;
 
-use std::io::{BufRead, BufReader};
 use std::time::{Duration, Instant};
 
 use letibot_backend::{
@@ -16,6 +15,7 @@ use letibot_backend::{
 };
 use serde_json::{Value, json};
 
+use crate::beat::{BEAT, lines_off_thread, off_thread};
 use crate::catalogue::Catalogue;
 use crate::keys::Credentials;
 use crate::messages::Withheld;
@@ -283,38 +283,52 @@ impl AnthropicProvider {
         let body = self.body_for(req, policy, thinking)?;
         let payload = body.to_string();
         let started = Instant::now();
-        // A signal is not the provider failing: the same one retry the OpenAI client takes.
-        let mut interrupted = false;
         // `ANTHROPIC_AUTH_TOKEN` is a bearer token: a proxy reached by base URL reads that header.
         let bearer = (self.creds.from == "$ANTHROPIC_AUTH_TOKEN")
             .then(|| format!("Bearer {}", self.creds.key));
-        let resp = loop {
-            let mut post = self.agent.post(&self.url);
-            if let Some(b) = &bearer {
-                post = post.header("Authorization", b);
-            }
-            // A door the operator runs may carry no key: an empty `x-api-key` is still a header.
-            if self.creds.has_key() {
-                post = post.header("x-api-key", &self.creds.key);
-            }
-            match post
-                .header("anthropic-version", API_VERSION)
-                .header("Content-Type", "application/json")
-                .header("Accept", "text/event-stream")
-                // Kimi's plan admits coding clients by this header (`kimi-coding` is a Messages
-                // door to it), and our own name is the honest one on every other door.
-                .header("User-Agent", crate::kimi::USER_AGENT)
-                .send(payload.as_bytes())
-            {
-                Ok(resp) => break resp,
-                Err(ureq::Error::Io(e))
-                    if e.kind() == std::io::ErrorKind::Interrupted && !interrupted =>
-                {
-                    interrupted = true;
+        // The post goes on a thread of its own and this one waits in beats - see [`crate::beat`]. A
+        // door that is holding the request for a slot answers in minutes, and a round that sat in
+        // `send` heard nothing at all in between: no interrupt, no `/models --abort now`, no line
+        // typed while the person waited.
+        let (agent, url, key, sent) = (
+            self.agent.clone(),
+            self.url.clone(),
+            self.creds.has_key().then(|| self.creds.key.clone()),
+            payload.clone(),
+        );
+        let resp = off_thread(on_delta, move || {
+            // A signal is not the provider failing: the same one retry the OpenAI client takes.
+            let mut interrupted = false;
+            loop {
+                let mut post = agent.post(&url);
+                if let Some(b) = &bearer {
+                    post = post.header("Authorization", b);
                 }
-                Err(e) => return Err(BackendError::unreachable(e.to_string(), io_kind(&e))),
+                // A door the operator runs may carry no key: an empty `x-api-key` is still a header.
+                if let Some(k) = &key {
+                    post = post.header("x-api-key", k);
+                }
+                match post
+                    .header("anthropic-version", API_VERSION)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    // Kimi's plan admits coding clients by this header (`kimi-coding` is a Messages
+                    // door to it), and our own name is the honest one on every other door.
+                    .header("User-Agent", crate::kimi::USER_AGENT)
+                    .send(sent.as_bytes())
+                {
+                    Ok(resp) => break Ok(resp),
+                    Err(ureq::Error::Io(e))
+                        if e.kind() == std::io::ErrorKind::Interrupted && !interrupted =>
+                    {
+                        interrupted = true;
+                    }
+                    Err(e) => {
+                        break Err(BackendError::unreachable(e.to_string(), io_kind(&e)));
+                    }
+                }
             }
-        };
+        })??;
         let status = resp.status().as_u16();
         // Every header the answer carried, read before the body consumes the response.
         let headers = crate::refusals::headers_of(resp.headers());
@@ -366,10 +380,24 @@ impl AnthropicProvider {
                 retry_after,
             });
         }
-        let reader = BufReader::new(resp.into_body().into_reader());
+        // The lines come off a thread of their own for the same reason as the post: a door that has
+        // sent its headers and is thinking sends no line at all, and the beat is the only place the
+        // round can hear a stop while that goes on.
+        let lines = lines_off_thread(resp.into_body().into_reader());
         let mut acc = stream::Accumulator::default();
         let mut aborted = false;
-        for line in reader.lines() {
+        loop {
+            let line = match lines.recv_timeout(BEAT) {
+                Ok(Some(line)) => line,
+                Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if on_delta(&Delta::Idle) == StreamFlow::Stop {
+                        aborted = true;
+                        break;
+                    }
+                    continue;
+                }
+            };
             let line = line.map_err(|e| {
                 BackendError::unreachable(format!("mid-stream: {e}"), Some(e.kind()))
             })?;
