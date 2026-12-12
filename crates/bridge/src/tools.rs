@@ -1462,6 +1462,10 @@ impl Bridge {
     /// Move the session's model, at the next turn boundary - `leticode_model`. The daemon's
     /// `/models` verb is per session and writes its row, so a restart restores it; a mid-turn switch
     /// takes at the turn's end, the daemon's rule.
+    ///
+    /// A CHILD is a session with a model of its own, so a `…-sub-…` id answers this too, through the
+    /// same door `leticode_mode` uses. Before it the verb was unreachable for the one session an
+    /// operator was looking at: `/models` is a line, and a line has one addressee.
     pub fn set_model(&self, session: &str, model: &str) -> Result<Value, String> {
         let model = model.trim();
         if model.is_empty() {
@@ -1471,7 +1475,7 @@ impl Bridge {
                     .into(),
             );
         }
-        let h = self.head(session)?;
+        let h = self.head_or_child(session)?;
         // The same rule as the mode: a session whose worker is opening cannot answer `/models`, and
         // giving up on it is how a package's brief came to run on the daemon's own model.
         if in_a_vm(&h) {
