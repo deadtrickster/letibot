@@ -109,7 +109,9 @@ impl MessagesBackend for Echo {
         }
         let _ = on_delta(&Delta::Text(text.clone()));
         Ok(Completion {
-            text: text.into(),
+            // The field is a `String`, so this is the value itself: `.into()` on it is a copy
+            // clippy calls useless and `-D warnings` refuses.
+            text,
             reasoning: String::new(),
             tool_calls: Vec::new(),
             finish: Finish::Stop,
