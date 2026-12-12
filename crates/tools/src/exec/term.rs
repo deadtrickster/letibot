@@ -646,6 +646,7 @@ mod tests {
 
     /// A pane on this box's real tree, in a scope of its own capped at `cap` bytes. The scope is
     /// the caller's to end: `drop` of the session does it, as a pane's close would.
+    #[cfg(target_os = "linux")]
     fn scoped(
         tree: &Arc<dyn ScopeTree>,
         cap: u64,
@@ -687,6 +688,7 @@ mod tests {
     }
 
     /// This box's tree, when it is one whose scopes can be capped: what the scoped tests need.
+    #[cfg(target_os = "linux")]
     fn capped_tree() -> Option<Arc<dyn ScopeTree>> {
         let tree = super::super::host_tree()
             .ok()
@@ -701,6 +703,7 @@ mod tests {
 
     /// The tree's root goes once the test's scope has: `prune` leaves a fresh directory alone, and
     /// a root per run under the delegated parent is debris a later sweep would have to explain.
+    #[cfg(target_os = "linux")]
     fn uproot(tree: &Arc<dyn ScopeTree>) {
         if let Some(root) = tree.root() {
             let _ = std::fs::remove_dir(root);
