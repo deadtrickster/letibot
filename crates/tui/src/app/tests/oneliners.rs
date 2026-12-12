@@ -198,15 +198,17 @@ fn a_warning_no_card_reads_is_held_whole_and_never_a_row() {
     assert!(held.contains("Runs in flight are ended"), "{held}");
 }
 
-/// The hint is the last thing a narrow screen cuts - the facts go first.
+/// The hint is the last thing a narrow screen cuts - the facts go first. A PARENT's message is no
+/// longer the example: at this width it is drawn as prose, which `one_line_walls` pins; this is the
+/// edge that is still one cut row, and the rule it always held.
 #[test]
 fn a_narrow_screen_cuts_the_facts_and_keeps_the_hint() {
     let mut a = with_notice(
-        "message from your parent session `s-gatekeeper`: Two new constraints from the \
-         operator, fold them into the plan before you finish and say so in your reply.",
+        "message from session `s-gatekeeper`: Two new constraints from the operator, fold them \
+         into the plan before you finish and say so in your reply.",
     );
     let screen = a.screen(80, 30);
-    let line = rows_with(&screen, "parent s-gatekeeper")
+    let line = rows_with(&screen, "s-gatekeeper")
         .first()
         .map(|l| l.to_string())
         .unwrap_or_else(|| panic!("{}", screen.join("\n")));

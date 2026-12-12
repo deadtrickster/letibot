@@ -158,35 +158,72 @@ fn the_length_caps_new_closing_is_one_row_at_eighty_columns() {
     assert_eq!(popup, text);
 }
 
-/// A parent's brief to its child is prose, and it is not a review: only review-shaped ones were
-/// folded, so every other one was drawn as it arrived.
+/// A parent's brief to its child is prose, not a notice cut at its first clause: one row names
+/// who spoke, and the message's own words are on the screen under it. The popup still holds the
+/// row whole, which is what every notice's door is.
 #[test]
-fn a_parents_message_is_one_row_at_eighty_columns() {
+fn a_parents_message_is_drawn_as_prose_at_eighty_columns() {
     let text = "message from your parent session `s-gatekeeper`: Two new constraints from the \
                 operator, fold them into the plan before you finish. First, the retry budget is \
                 three attempts per endpoint and the fourth refusal is final. Second, the notes go \
                 in a commit of their own. Say in your reply which rows carry them.";
     let (rows, glass, popup) = drawn(text);
-    assert_eq!(rows, 1, "{glass}");
     assert!(
-        glass.contains("parent s-gatekeeper · Two new constraints"),
+        rows > 1,
+        "the parent's message drew {rows} row and lost the rest of it:\n{glass}"
+    );
+    assert!(
+        glass.contains("parent s-gatekeeper · click for details"),
         "{glass}"
     );
-    assert_eq!(popup, text);
+    assert!(
+        // Read past the wrap: the prose is drawn across rows, and the sentence a cut card lost is the
+        // one this test is about (`redcard::holds` normalises the line breaks out of the glass).
+        super::redcard::holds(&glass, "Say in your reply which rows carry them."),
+        "the last sentence is off the screen:\n{glass}"
+    );
+    assert_eq!(popup, text, "the popup is the row whole");
 }
 
 /// A parent's message as the daemon writes it now: the tag is the relation, and the
-/// session id that the child cannot act on is gone.
+/// session id that the child cannot act on is gone - so the head row names the parent alone and
+/// the brief is the body under it.
 #[test]
-fn a_tagged_parent_message_is_one_row_at_eighty_columns() {
+fn a_tagged_parent_message_is_drawn_as_prose_at_eighty_columns() {
     let text = "[parent] Two new constraints from the operator, fold them into the plan before you \
                 finish. First, the retry budget is three attempts per endpoint and the fourth \
                 refusal is final. Second, the notes go in a commit of their own.";
     let (rows, glass, popup) = drawn(text);
-    assert_eq!(rows, 1, "{glass}");
-    assert!(glass.contains("parent · Two new constraints"), "{glass}");
+    assert!(
+        rows > 1,
+        "the spawn brief drew {rows} row and lost the rest of it:\n{glass}"
+    );
+    assert!(glass.contains("parent · click for details"), "{glass}");
+    assert!(
+        super::redcard::holds(&glass, "Second, the notes go in a commit of their own."),
+        "the last sentence is off the screen:\n{glass}"
+    );
     assert!(!glass.contains("s-"), "no session id on the row: {glass}");
-    assert_eq!(popup, text);
+    assert_eq!(popup, text, "the popup is the row whole");
+}
+
+/// The wall still holds where the prose fits: a parent's message of one clause is the one row
+/// every other notice is measured by, and the popup is the same text.
+#[test]
+fn a_parents_message_short_enough_is_still_one_row() {
+    assert_one_line("[parent] Fold the retry budget into the plan.");
+}
+
+/// And an edge that is not the parent's stays a notice: a message from another session names who
+/// spoke on its one line, and its whole text is the click away it always was.
+#[test]
+fn a_message_from_another_session_is_still_one_row() {
+    let text = "message from session `s-1795108307956455000`: The review came back with two gaps \
+                and both are real, so take them before you answer the parent: the first is the \
+                click door and the second is the row the frame draws under it.";
+    let (rows, glass, popup) = drawn(text);
+    assert_eq!(rows, 1, "{glass}");
+    assert_eq!(popup, text, "the popup is the row whole");
 }
 
 /// The intent check's own findings list: the head of it says the counts and the board, and the

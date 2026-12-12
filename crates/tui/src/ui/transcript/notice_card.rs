@@ -110,6 +110,47 @@ pub(crate) fn room_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<Card
     Some(out)
 }
 
+/// What a parent said to this child, and who to say named it: the tag the daemon writes for its
+/// own spawn (`[parent] …`) and the named form an older row carries. Nothing else - a message from
+/// another session is the one-line notice it always was, and its reader names who spoke.
+fn parent_said(text: &str) -> Option<(String, &str)> {
+    if let Some(said) = text.strip_prefix("[parent] ") {
+        return Some(("parent".to_string(), said));
+    }
+    let rest = text.strip_prefix("message from your parent session `")?;
+    let (id, said) = rest.split_once("`: ")?;
+    Some((format!("parent {id}"), said))
+}
+
+/// A parent's message to this child, drawn as the prose it is: the row naming who spoke, then what
+/// they said wrapped under it. A child's spawn brief arrives on this edge and runs to thousands of
+/// characters, and the card cut it at its first clause - the whole instruction a click away in the
+/// one session whose business it is. The room's rule (`room_rows`), on the parent's edge.
+///
+/// `None` when the card's line fits `cols`: the one row a short message still draws, which is what
+/// every other notice is measured by.
+pub(crate) fn parent_rows(text: &str, cols: usize, card: &Card) -> Option<Vec<CardLine>> {
+    if visible_width(&card.line) <= cols {
+        return None;
+    }
+    let (head, said) = parent_said(text)?;
+    let text = trim_to(&format!("{head} · {CLICK}"), cols);
+    let accent = (text.len() >= head.len()).then_some((0..head.len(), Role::Info));
+    let mut out = vec![CardLine { text, accent }];
+    for line in said.split('\n') {
+        if line.trim().is_empty() {
+            out.push(CardLine::plain(String::new()));
+            continue;
+        }
+        // Indented under the head, every row of a wrapped line alike, and never wider than `cols`
+        // - the room body's rule, and the reason a wrapped row carries no accent.
+        for row in wrap(line, cols.saturating_sub(2)) {
+            out.push(CardLine::plain(format!("  {row}")));
+        }
+    }
+    Some(out)
+}
+
 /// Whether a `\n\n` group opens a notice of its own - where [`notices`] splits a row.
 fn opens_notice(group: &str) -> bool {
     const OPENINGS: &[&str] = &[

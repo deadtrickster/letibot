@@ -190,6 +190,13 @@ fn notice_parts(
             // A room message the card's one line cannot hold: drawn as the chat block it is, each
             // row cut to the width - never at its first clause (see `room_rows`).
             out.extend(lines.into_iter().map(|l| (l, None)));
+        } else if let Some(lines) =
+            crate::ui::transcript::notice_card::parent_rows(part, cols, &card)
+        {
+            // A parent's message to this child that the card's one line cannot hold - its spawn
+            // brief, usually: drawn as the prose it is, under the row naming who spoke
+            // (see `parent_rows`).
+            out.extend(lines.into_iter().map(|l| (l, None)));
         } else {
             out.push((card.cut(cols), None));
         }
