@@ -304,6 +304,45 @@ impl ModeStore {
             .flatten()
     }
 
+    /// Whose the point on this session's row is: `None` for one a person or a seat chose, else the
+    /// word [`ModeStore::record_inherited`] left. Never a guess: a row that cannot be read answers
+    /// `None`, which is the reading every row written before this column had.
+    pub fn point_from(&self, session_id: &str) -> Option<String> {
+        let db = self.session_db.as_ref()?;
+        Store::open(db).ok()?.session_point_from(session_id).ok()?
+    }
+
+    /// Record the point a CHILD opened at, with whose it is - the point its parent handed it, or the
+    /// same point seen through the child's own seat. The operator's rule: *a child's mode is its
+    /// parent's live mode at spawn, consent included*, and this row is what answers *what did this
+    /// child run at* afterwards (MEASURED 2026-12-12: none of a night's children had a row at all,
+    /// so the store could not say).
+    ///
+    /// It is a RECORD and not a choice: the mark [`POINT_INHERITED`] is what makes a later open read
+    /// it as a copy of the ceiling rather than as the child's own word, so a parent that narrows
+    /// still narrows the child. `allow_all_confirmed_at` is deliberately NOT written - that column
+    /// is *a person confirmed allow-all for THIS session* (R418), and the word was given for the
+    /// parent's conversation.
+    ///
+    /// `when` is the moment that word was given, when the point is the consented `allow-all`: passed
+    /// down rather than stamped now, because `stored_row` would otherwise date it to this record and
+    /// a restore would quote an instant nobody answered at.
+    pub fn record_inherited(
+        &self,
+        session_id: &str,
+        mode: Mode,
+        when: Option<&str>,
+        from: &str,
+    ) -> std::io::Result<()> {
+        let Some(db) = &self.session_db else {
+            return Ok(());
+        };
+        let (name, when) = stored_row(mode, when);
+        Store::open(db)
+            .and_then(|st| st.set_session_mode_from(session_id, name, when.as_deref(), Some(from)))
+            .map_err(std::io::Error::other)
+    }
+
     /// One row, written; then the table read back.
     fn write(&mut self, root: &Path, mode: Mode, consent: Option<String>) -> std::io::Result<()> {
         let (name, consent) = stored_row(mode, consent.as_deref());
@@ -387,6 +426,23 @@ fn stored_row(mode: Mode, consented: Option<&str>) -> (&'static str, Option<Stri
     } else {
         (mode.name, consented.map(str::to_string))
     }
+}
+
+/// The point on a session's row is one the session CHOSE: a person's `/mode`, a seat's verb, a
+/// restore. NULL in the column reads the same way, which is every row written before it.
+pub const POINT_OWN: &str = "own";
+
+/// The point on a session's row is the one its parent handed it at spawn: a RECORD, not a choice.
+pub const POINT_INHERITED: &str = "inherited";
+
+/// The same point seen through the child's own seat, which could not carry the parent's. A record
+/// as well, and the mark that tells a reader the child is not standing somewhere it chose.
+pub const POINT_INHERITED_CLAMPED: &str = "inherited-clamped";
+
+/// Whether a row's mark says the point on it was INHERITED rather than chosen. The one test the
+/// open makes, kept beside the words so the two cannot drift.
+pub fn was_inherited(from: &str) -> bool {
+    from == POINT_INHERITED || from == POINT_INHERITED_CLAMPED
 }
 
 /// A moved session's rows: its own, and its project's when `project` names one (a root's).
