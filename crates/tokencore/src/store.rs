@@ -1075,6 +1075,11 @@ pub struct Started {
     pub archived: bool,
 }
 
+/// What a job's row reads when a daemon stopped under it: its process died with the daemon, so no
+/// state word of its own is ever coming. A fact, not an absence - the row is the whole of what is
+/// known, and what it says is that this job will never report.
+pub const LOST_AT_RESTART: &str = "lost at restart";
+
 /// One job's row as the store keeps it: the durable half of the process table, which dies with
 /// the daemon. A job is on disk from the moment it is backgrounded and its settlement updates
 /// that one row, so `running` means the daemon was watching when it died, not that it runs now.

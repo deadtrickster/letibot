@@ -117,6 +117,7 @@ mod jobs;
 mod kept_jobs;
 mod late_notice;
 mod limit_child;
+mod lost_job_waits;
 mod marks;
 mod misc;
 mod model_switch_cancel;

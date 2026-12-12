@@ -117,8 +117,13 @@ fn a_failed_or_missing_job_says_so() {
     );
     assert_eq!(
         job_ended_words("j7", None, None),
-        "j7 is not in this session's job table (lost in a restart, or a wrong handle), so its \
-         result is unavailable"
+        "j7 is not in this session's job table, so its result is unavailable"
+    );
+    // A restart cut it off: said as that, not as an ending the job gave, because there is no
+    // result to go and read.
+    assert_eq!(
+        job_ended_words("j19836", Some("lost at restart"), Some("12-12 21:16")),
+        "j19836 was lost at the restart and will not report at 12-12 21:16"
     );
 }
 

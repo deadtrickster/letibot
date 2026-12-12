@@ -1355,7 +1355,7 @@ impl Harness {
         }
         for job in relics {
             let mut lost = job.clone();
-            lost.state = "lost at restart".into();
+            lost.state = letibot_tokencore::store::LOST_AT_RESTART.into();
             let _ = store.put_job(&sid, &lost);
             // Owed, not delivered: the ending is told when the notice's row is stored, and a
             // daemon that stops again before that still owes the telling.
@@ -1558,7 +1558,7 @@ impl Harness {
             // Said once: the row stops reading `running`, so the next open does not remind
             // again and the pane does not draw a job nobody runs.
             let mut lost = job.clone();
-            lost.state = "lost at restart".into();
+            lost.state = letibot_tokencore::store::LOST_AT_RESTART.into();
             let _ = store.put_job(&sid, &lost);
             // Owed, not delivered: the ending is told when the notice's row is stored, and a
             // daemon that stops again before that still owes the telling.

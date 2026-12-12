@@ -253,21 +253,26 @@ impl Harness {
         let resolved = board.resolve_waits(
             |need| match need {
                 TodoNeed::Job { handle } => {
+                    // Only a word that says the job ENDED frees the wait. A row still reading
+                    // `running` has no ending to report, and a handle with no row at all is an
+                    // absence: freeing on either would end a wait nothing can speak for.
                     let state = match self.job_fate(handle) {
                         JobFate::Running => return None,
                         _ if graced(handle) => return None,
-                        // A row that still says `running` with nothing live behind it died with its daemon.
-                        JobFate::Ended { state } if state != "running" => Some(state),
-                        JobFate::Ended { .. } | JobFate::Unknown => None,
+                        JobFate::Ended { state } if state == "running" => return None,
+                        JobFate::Ended { state } => state,
+                        // A restart cut it off: nothing will ever report, so the wait is over.
+                        JobFate::Lost => letibot_tokencore::store::LOST_AT_RESTART.to_string(),
+                        JobFate::Unknown => return None,
                     };
-                    let at = state.as_ref().and_then(|_| {
+                    let at = {
                         let store = self.store.as_ref()?;
                         let ms = store.job_updated_ms(&self.cfg.session_id, handle).ok()??;
                         Some(super::open::seated_at(ms as i64))
-                    });
+                    };
                     Some(letibot_tools::builtins::todo::job_ended_words(
                         handle,
-                        state.as_deref(),
+                        Some(&state),
                         at.as_deref(),
                     ))
                 }

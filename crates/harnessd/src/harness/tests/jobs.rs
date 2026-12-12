@@ -61,7 +61,14 @@ fn a_conditions_sentence_says_which_kind_of_gone_it_was() {
     let unknown = fate_line("j121", &JobFate::Unknown);
     assert_eq!(
         unknown,
-        "`j121`: unknown job (lost in a restart, or a wrong handle); its result is unavailable."
+        "`j121`: no such job here (a wrong handle, or a row this store does not hold); its result \
+         is unavailable."
+    );
+    // And the ending that is nobody's word: a restart cut the job off, so the sentence says it
+    // will not report rather than dressing an absence up as an ending.
+    assert_eq!(
+        fate_line("j19836", &JobFate::Lost),
+        "`j19836` was lost at the restart and will not report"
     );
     // A running job is not due, and the sentence exists anyway: a function that panics on the arm
     // nobody reaches is a function whose contract is a rumour, and this one is reachable the moment
@@ -146,12 +153,19 @@ fn the_evaluator_fires_a_row_whose_handle_is_gone() {
         },
         "the record is what survives a restart"
     );
+    // The row a restart leaves on a job whose process died with it: an ending of its own kind, and
+    // not the absence a handle with no row at all is.
+    assert_eq!(
+        fate_of(None, Some(&record("j19836", "lost at restart"))),
+        JobFate::Lost,
+        "a row lost at the restart is an ending, and an absence is not"
+    );
     // And a handle nobody has run: met, and not dressed up as an ending - the distinction is
     // the operator's, since the result can be read up for one and not for the other.
     assert_eq!(
         fate_of(None, None),
         JobFate::Unknown,
-        "a job this daemon never heard of has ended; that is what a restart looks like"
+        "no row is an absence: the condition is met, and nothing says what became of the job"
     );
 
     // The filter, over a board the world answers for. Four skips, a row with no condition, a running

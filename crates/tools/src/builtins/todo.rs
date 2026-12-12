@@ -1255,16 +1255,20 @@ fn need_key(need: &TodoNeed) -> Option<String> {
 }
 
 /// How a job a row waited on ended, as the note says it. `state` is the job table's word
-/// (`exited 0`, `killed by job_kill`), `None` for a job the table no longer holds. A non-zero
-/// exit is called failed, so the model does not read the wait's end as success.
+/// (`exited 0`, `killed by job_kill`), `None` for a job the table no longer holds: a non-zero exit
+/// is called failed, and a job a restart cut off is said as that rather than as its own ending.
 pub fn job_ended_words(handle: &str, state: Option<&str>, at: Option<&str>) -> String {
     let at = at.map(|at| format!(" at {at}")).unwrap_or_default();
     let Some(state) = state else {
         return format!(
-            "{handle} is not in this session's job table (lost in a restart, or a wrong \
-             handle){at}, so its result is unavailable"
+            "{handle} is not in this session's job table{at}, so its result is unavailable"
         );
     };
+    // The word a restart writes when it cut a job off: no process ever reported it and none will,
+    // so it is not an ending with a result to read.
+    if state == letibot_tokencore::store::LOST_AT_RESTART {
+        return format!("{handle} was lost at the restart and will not report{at}");
+    }
     let how = match state.strip_prefix("exited ").map(str::trim) {
         Some("0") => "exit 0".to_string(),
         Some(code) => format!("exit {code}, failed"),

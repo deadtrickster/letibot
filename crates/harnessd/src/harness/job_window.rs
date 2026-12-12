@@ -33,17 +33,20 @@ pub struct JobWindow {
     pub next: Option<u64>,
 }
 
-/// What the world says about one handle: three answers, because a reader acts differently on each.
-/// `Unknown` MEETS the condition, since a job that is not running has ended and a handle this daemon
-/// never heard of is what that looks like after a restart. It does not say what became of the job.
+/// What the world says about one handle: four answers, because a reader acts differently on each.
+/// `Lost` and `Unknown` are kept apart on purpose - one is a row a restart left behind, the other
+/// is no row at all, and a wait may be freed by the first and not by the second.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobFate {
     /// Still running here. The condition is not met.
     Running,
     /// It ended, and this is its own word - `exited 0`, `killed by job_kill`, `signalled 15`.
     Ended { state: String },
-    /// Not a job this session knows: it ended before this daemon came back, or the handle is
-    /// wrong. The condition is met and the result is not here.
+    /// A restart cut it off: the row says so, its process died with the daemon that held it, and
+    /// nothing will ever report a state for it. An ending, and one nobody gave.
+    Lost,
+    /// No row here, so the handle is wrong or its store is not this one. The condition is met, and
+    /// an absence is not an ending: a wait on it is not freed by it.
     Unknown,
 }
 
@@ -56,9 +59,10 @@ pub(crate) fn fate_line(handle: &str, fate: &JobFate) -> String {
         // that panics on the arm nobody reaches is a function whose contract is a rumour.
         JobFate::Running => format!("`{handle}` is still running"),
         JobFate::Ended { state } => format!("`{handle}` {state}"),
+        JobFate::Lost => format!("`{handle}` was lost at the restart and will not report"),
         JobFate::Unknown => format!(
-            "`{handle}`: unknown job (lost in a restart, or a wrong handle); its result is \
-             unavailable."
+            "`{handle}`: no such job here (a wrong handle, or a row this store does not hold); its \
+             result is unavailable."
         ),
     }
 }
@@ -90,6 +94,9 @@ pub(crate) fn fate_of(
         };
     }
     match record {
+        // The row a restart leaves: its own word says no process will ever report a state again,
+        // so it is an ending - and a different one from a job that ended with something to say.
+        Some(row) if row.state == letibot_tokencore::store::LOST_AT_RESTART => JobFate::Lost,
         Some(row) => JobFate::Ended {
             state: row.state.clone(),
         },
