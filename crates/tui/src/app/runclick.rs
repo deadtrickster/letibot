@@ -405,8 +405,8 @@ impl App {
     }
 
     /// The lines of the compaction notes among window rows `start..end`, each as the clause that unfolds the fold's
-    /// summary - the whole run, through the one door a marker's clause goes through. The run draws no marker of its
-    /// own, and a note has no span, so its lines are found by the sentence the walk drew for it, under its seam.
+    /// summary - the whole run, through the one door a marker's clause goes through. A note has no span, so its
+    /// lines are found by the sentence the walk drew for it, under its seam.
     fn fold_note_clauses(&self, start: usize, end: usize) -> Vec<MarkerHit> {
         let end = end.min(self.hist_lines.len());
         let runs = self.runs_index();
@@ -419,17 +419,16 @@ impl App {
             if !matches!(n, Note::Compacted { .. }) {
                 continue;
             }
-            let Some((s0, e0)) = crate::ui::transcript::markers::unseen_run_at(&runs, live, *at)
+            let Some((s0, _)) = crate::ui::transcript::markers::unseen_run_at(&runs, live, *at)
             else {
                 continue;
             };
-            // The note opens the run its summary heads, even when the fold's carried tail adds hidden
-            // rows of its own to it (a tool result, a thought): a mid-turn fold carries exactly that,
-            // and the note was then no door at all.
-            let first_hidden = (s0..e0).find(|r| {
-                crate::ui::transcript::markers::row_hidden(&self.items, self.visibility, *r)
-            });
-            if first_hidden != Some(*at) {
+            // The note is the door when the row at its seam is one the rung HIDES, which the fold's
+            // summary is at every rung that hides the working. Requiring it to be the run's FIRST
+            // hidden row made the note a door that opened nothing whenever the kept history ended on a
+            // thought or a tool result, so the run began above it. `unseen_run_at` above already says
+            // the seam is in a run; this says the run is the fold's and not the live tail's.
+            if !crate::ui::transcript::markers::row_hidden(&self.items, self.visibility, *at) {
                 continue;
             }
             let run = self.items[s0].item_id.clone();

@@ -4,7 +4,7 @@
 use super::redcard::{popup_text, with_warning};
 use super::*;
 use crate::ui::transcript::line_cards::CLICK;
-use letibot_transcript::{NoticeKind, OfferKind, Speaker, SystemOrigin};
+use letibot_transcript::{NoticeKind, OfferKind, ReasoningField, Speaker, SystemOrigin};
 
 /// A head attached to `s` with `item` as its one row.
 fn with_item(item: TranscriptItem) -> App {
@@ -296,4 +296,122 @@ fn text_that_opens_nothing_shows_the_default_pointer() {
     a.key(Key::Hover { x: 4, y: y as u16 });
     a.screen(120, 30);
     assert_eq!(a.take_pointer(), None, "the hand over plain text");
+}
+
+/// A row of the conversation the head holds under the fold's seam, one row a call.
+fn history_row(a: &mut App, seq: u64, id: &str, item: TranscriptItem) {
+    let kind = match item {
+        TranscriptItem::Assistant { .. } => "assistant",
+        TranscriptItem::Reasoning { .. } => "reasoning",
+        _ => "system",
+    };
+    a.apply(ServerFrame::Event(env(seq, testing::appended(id, kind))));
+    a.record_item(id, item);
+}
+
+/// A fold as the daemon publishes one - the carried tail under the new ids, and then the statement
+/// naming the transcript that went - whose kept history ends on `above`, its twentieth row. On this
+/// Mac's sessions that row is a thought or a tool result as often as it is prose, and the rung that
+/// hides the working hides exactly those.
+fn a_fold_over(above: TranscriptItem) -> App {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    // Twenty rows the fold KEEPS and twenty it carries: `stay` is what is held above the seam, so
+    // the twentieth is the row the note is drawn under.
+    for i in 0..40u64 {
+        let item = if i == 19 {
+            above.clone()
+        } else {
+            TranscriptItem::Assistant {
+                text: format!("row {i} says a thing"),
+                tool_calls: Vec::new(),
+                truncated: false,
+            }
+        };
+        history_row(&mut a, i * 2 + 1, &format!("s.{i}"), item);
+    }
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    let ids: Vec<String> = (0..21).map(|i| format!("s#t1.{i}")).collect();
+    shell_row(
+        &mut a,
+        100,
+        &ids[0],
+        "system",
+        TranscriptItem::System {
+            text: "Earlier conversation is replaced by this summary. THE SUMMARY'S OWN WORDS"
+                .into(),
+            origin: SystemOrigin::Update,
+        },
+    );
+    for (i, id) in ids[1..].iter().enumerate() {
+        a.apply(ServerFrame::Event(env(
+            102 + (i as u64) * 2,
+            testing::appended(id, "assistant"),
+        )));
+        a.apply(ServerFrame::Event(env(
+            103 + (i as u64) * 2,
+            testing::content(id, &format!("carried {i} says a thing")),
+        )));
+    }
+    a.apply(ServerFrame::Event(env(200, testing::forked("s#t1", "s"))));
+    a
+}
+
+/// Where `needle` starts on the screen, as `(x, y)` in terminal cells.
+fn on_screen(screen: &[String], needle: &str) -> (u16, u16) {
+    for (y, l) in screen.iter().enumerate() {
+        let cells: String = crate::app::keyhints::cells(l).into_iter().collect();
+        if let Some(x) = cells.find(needle) {
+            return (cells[..x].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("{needle:?} not on screen:\n{}", screen.join("\n"));
+}
+
+/// A compaction note is the door to the fold's summary, and the row the kept history ends on does not
+/// decide that: a thought above the seam is hidden by the same rung as the summary, so the run the
+/// note heads begins above it and the note opened nothing.
+#[test]
+fn a_compaction_note_below_a_hidden_row_still_unfolds_the_fold_summary() {
+    let mut a = a_fold_over(TranscriptItem::Reasoning {
+        text: "the last thing the model thought before the fold".into(),
+        field: ReasoningField::ReasoningContent,
+        truncated: false,
+    });
+    let screen = a.screen(100, 120);
+    let shown = screen.join("\n");
+    // The shape, asserted rather than assumed: the run's own counts are drawn over the note, which is
+    // what makes the seam a row of that run instead of its head.
+    let counts = on_screen(&screen, "1 thinking line");
+    let (x, y) = on_screen(&screen, "compacted here");
+    assert!(
+        counts.1 < y,
+        "the run's counts sit above the note:\n{shown}"
+    );
+    a.key(Key::Hover { x: x + 1, y });
+    let hovered = a.screen(100, 120).join("\n");
+    assert_eq!(
+        a.take_pointer(),
+        Some(true),
+        "the hand is over the note:\n{hovered}"
+    );
+    a.key(Key::Click { x: x + 1, y });
+    let open = a.screen(100, 120).join("\n");
+    assert!(
+        open.contains("system · compacted summary"),
+        "the fold's summary is drawn under the note:\n{open}"
+    );
+    // And the second click puts it back, the toggle every other door here is.
+    let (x, y) = on_screen(&a.screen(100, 120), "compacted here");
+    a.key(Key::Click { x: x + 1, y });
+    assert!(
+        !a.screen(100, 120)
+            .join("\n")
+            .contains("system · compacted summary"),
+        "the second click folds the summary back"
+    );
 }
