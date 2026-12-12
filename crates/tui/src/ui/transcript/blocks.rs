@@ -66,33 +66,98 @@ pub(crate) fn peer_label(from: &str) -> String {
     format!("{from} ▸ ")
 }
 
+/// Another agent's words under a label of its own, drawn as the markdown they were written as: the
+/// label on the head of the row, the indent under it, the clock at the end of the last one. A prompt
+/// and a peer's message are both prose somebody wrote, so both go through the renderer an answer's
+/// body does - `labelled_lines` only wraps, and a brief's `## heading` read as four literal columns.
+fn prose_block(
+    label: &str,
+    label_role: rano::style::Role,
+    text: &str,
+    stamp: &str,
+    cfg: &RenderConfig,
+) -> Vec<String> {
+    use rano::agent::text::{clean, visible_width};
+    use rano::render::text::truncate_owned;
+    use rano::render::{Line, Span};
+    let w = cfg.width.max(20);
+    // The columns the prose has: the row's own two, the label and the clock. One number for the wrap
+    // and the cut, the rule [`labelled_lines`] follows.
+    let cols = w
+        .saturating_sub(visible_width(label) + visible_width(stamp) + 4)
+        .max(8);
+    let mut at = cfg.clone();
+    at.width = cols;
+    // Somebody else's bytes: the sanitiser runs before the lexer, so the lexer, the wrapper and the
+    // width arithmetic below all work on one string.
+    let text = clean(text);
+    let blocks = rano::markdown::lex(&text);
+    // Unbounded on purpose: a prompt is read whole, which is what this row is for.
+    let mut body = if blocks.is_empty() {
+        Vec::new()
+    } else {
+        rano::markdown::render_blocks(
+            blocks.iter(),
+            cols,
+            &crate::ui::render::md_options(&at, usize::MAX),
+        )
+    };
+    // A text that renders to nothing still takes the row's one line, which is where the label and
+    // the clock go: a row that drew no line at all would take the message off the screen.
+    if body.is_empty() {
+        body.push(Line::new(Vec::new()));
+    }
+    let indent = " ".repeat(visible_width(label));
+    let last = body.len() - 1;
+    let drawn: Vec<Line> = body
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let Line {
+                spans: cells,
+                style,
+            } = row;
+            let lead = if i == 0 {
+                Span::role(label.to_string(), label_role)
+            } else {
+                Span::raw(indent.clone())
+            };
+            let mut spans = vec![Span::raw("  "), lead];
+            spans.extend(cells);
+            if i == last && !stamp.is_empty() {
+                spans.push(Span::raw(format!("  {stamp}")));
+            }
+            let mut line = Line::new(spans);
+            line.style = style;
+            truncate_owned(line, w)
+        })
+        .collect();
+    row_strings(&drawn, cfg.palette())
+}
+
 /// An agent's line, sent through the bridge: words, under the sender's handle, in their own
 /// register. Never the operator's `▌` bar, since a reader must not take it for the person typing.
 pub(crate) fn peer_block(from: &str, text: &str, ts: u64, cfg: &RenderConfig) -> Vec<String> {
-    let lines = labelled_lines(
+    prose_block(
         &peer_label(from),
         rano::style::Role::Info,
-        None,
         text,
         &clock_time(ts),
-        cfg.width,
-    );
-    row_strings(&lines, cfg.palette())
+        cfg,
+    )
 }
 
 /// A parent's message to this child, drawn as the prompt it was written as: the speaker named once
-/// on the head of it, the whole text wrapped under that, no card head and no `click for details`.
+/// on the head of it, the whole of it rendered under that, no card head and no `click for details`.
 /// The peer's register, never the operator's `▌` bar - a reader must not take it for the person typing.
 pub(crate) fn parent_block(head: &str, text: &str, ts: u64, cfg: &RenderConfig) -> Vec<String> {
-    let lines = labelled_lines(
+    prose_block(
         &format!("{head} ▸ "),
         rano::style::Role::Info,
-        None,
         text,
         &clock_time(ts),
-        cfg.width,
-    );
-    row_strings(&lines, cfg.palette())
+        cfg,
+    )
 }
 
 /// The shadow's row in the watched session, under `shadow · `: it is a second model's suggestion,

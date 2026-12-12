@@ -7819,6 +7819,128 @@ fn a_parents_message_is_drawn_as_the_sessions_own_block() {
     );
 }
 
+/// A parent's message is drawn as the markdown it was written as: a brief is a document, and a child
+/// that reads `## Two constraints` and a wall of `**bold**` is reading the wire instead of its
+/// instructions. The label, the indent and the clock are the row's own and do not move.
+#[test]
+fn a_parents_message_is_drawn_as_markdown() {
+    use crate::ui::transcript::item::RowClass;
+
+    const BRIEF: &str = "[parent] ## Two constraints\n\
+        One, fold them into the plan **before** you finish.\n\
+        \n\
+        - the retry budget is three attempts per endpoint\n\
+        - the notes go in a commit of their own\n\
+        \n\
+        ```rust\n\
+        let retry = 3;\n\
+        ```\n\
+        \n\
+        Say in your reply which rows carry them, and call `todo_write` with the board.";
+    let parent = TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Agent,
+        parts: vec![UserPart::Text { text: BRIEF.into() }],
+    };
+    let (class, lines) = item_rendered(false, parent.clone());
+    assert_eq!(
+        class,
+        RowClass::Other,
+        "a prompt is still the session's row"
+    );
+    let drawn = lines.join("\n");
+    assert!(
+        !drawn.contains("**") && !drawn.contains('`'),
+        "the markdown's own markers are drawn: {drawn}"
+    );
+    // A heading keeps its `#` marks in this renderer: they are the level for a reader with no colour
+    // (rano's `render_block`, "the hashes stay, faint"). What proves it IS a heading is the register
+    // its words are drawn in, asserted below - not the absence of the marker.
+    assert!(
+        lines.iter().any(|l| l.contains("## Two constraints")),
+        "the heading is one row of its own: {drawn}"
+    );
+    for item in [
+        "· the retry budget is three attempts per endpoint",
+        "· the notes go in a commit of their own",
+    ] {
+        assert!(
+            lines.iter().any(|l| l.trim_start() == item),
+            "the list is a row an item: {item:?} missing from {drawn}"
+        );
+    }
+    // The fence is a box, and its body is the code's OWN row - not the paragraph's next line.
+    assert!(
+        lines.iter().any(|l| l.trim_start() == "│ let retry = 3;")
+            && lines.iter().any(|l| l.trim_start() == "┌─ rust"),
+        "the fence is drawn as its box, one row a line: {drawn}"
+    );
+    assert!(
+        lines.first().is_some_and(|l| l.starts_with("  parent ▸ ")),
+        "the speaker is on the head of the row: {:?}",
+        lines.first()
+    );
+
+    // And the registers: the heading is a heading and the fence's `let` is code, which no wrapping of
+    // plain text could produce.
+    let (_, painted) = item_rendered(true, parent);
+    let palette = RenderConfig {
+        color: true,
+        ..RenderConfig::default()
+    }
+    .palette();
+    // `Look::sgr` is the whole opening sequence, `ESC [` and `m` included - the bytes `ui::rows::row`
+    // writes for a span - so the assertion reads exactly what the frame carries.
+    let sgr = |r| rano::render::Style::of(r).look(palette).sgr();
+    let heading = painted
+        .iter()
+        .find(|l| l.contains("Two constraints"))
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        heading.contains(&sgr(rano::style::Role::Subheading)),
+        "the heading's words are drawn as a heading: {heading:?} wanted {:?}",
+        sgr(rano::style::Role::Subheading)
+    );
+    let code = painted
+        .iter()
+        .find(|l| l.contains("retry = "))
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        code.contains(&sgr(rano::style::Role::Keyword))
+            && code.contains(&sgr(rano::style::Role::NumberLit)),
+        "the fence's body carries the code's own syntax roles: {code:?}"
+    );
+}
+
+/// The clock stays at the end of the last row a parent's message draws, however many rows the
+/// markdown gives it.
+#[test]
+fn a_parents_messages_clock_stays_at_the_end_of_its_last_row() {
+    let ts = 1_760_000_000_000u64;
+    let cfg = RenderConfig {
+        width: 100,
+        color: false,
+        ..RenderConfig::default()
+    };
+    let stamp = crate::ui::transcript::blocks::clock_time(ts);
+    let lines = crate::ui::transcript::blocks::parent_block(
+        "parent",
+        "## Two constraints\n\n- one\n- two\n\nthe end of it",
+        ts,
+        &cfg,
+    );
+    let last = lines.last().expect("a row");
+    assert!(
+        last.trim_end().ends_with(&stamp),
+        "the clock closes the row: {last:?}"
+    );
+    assert!(
+        lines.iter().filter(|l| l.contains(&stamp)).count() == 1,
+        "on the last row and nowhere else: {lines:?}"
+    );
+}
+
 /// An agent's line through the bridge is drawn under its handle, with its own marker, and never
 /// with the operator's `▌` bar; its own `cc@rano:` signature is not drawn twice.
 #[test]
@@ -7837,6 +7959,22 @@ fn an_agent_line_is_drawn_under_its_handle_and_never_with_the_operators_bar() {
         "the operator's bar on an agent's line: {drawn}"
     );
     assert_eq!(drawn.matches("cc@rano").count(), 1, "{drawn}");
+
+    // A peer's line is another agent's prose, so it is drawn by the same door a parent's message is:
+    // the markers of its markdown are rendered, not drawn as columns.
+    let marked = TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::peer("cc@rano"),
+        parts: vec![UserPart::Text {
+            text: "cc@rano: the gate is **green** now, and `check-fmt` is clean".into(),
+        }],
+    };
+    let (_, lines) = item_rendered(false, marked);
+    let drawn = lines.join("\n");
+    assert!(
+        !drawn.contains("**") && !drawn.contains('`'),
+        "a peer's markdown is rendered too: {drawn}"
+    );
+    assert!(drawn.contains("the gate is green now"), "{drawn}");
 
     let operator = TranscriptItem::User {
         speaker: letibot_transcript::Speaker::Operator,
