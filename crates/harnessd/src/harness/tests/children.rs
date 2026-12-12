@@ -1130,6 +1130,193 @@ fn a_child_whose_turn_said_its_ending_is_not_said_again_by_the_exit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What `job_kill` owes the subagents pane. The row a stop leaves says `stopping`, and the head's own
+/// rule is that only a finished state moves a row out of the running set - so a child whose thread
+/// ended without a terminal word sat under `running` for the rest of the daemon's life. The child
+/// here is the one the operator met: it had ANSWERED (its `done` was said, and `claim_ending` spent),
+/// and the stop came after. Every other door is shut behind that claim; the child's thread is the
+/// last thing that knows it, so its exit says the ending.
+#[test]
+fn a_child_stopped_after_its_answer_gets_its_ending_at_the_threads_exit() {
+    use crate::harness::children::{STOPPED_NOT_AN_ANSWER, STOPPING_STATE};
+    use letibot_tools::builtins::task::{TaskRunner as _, TaskStatus};
+
+    let (runner, hub, dir) = a_parent_with_a_hub("child-stopped-after-answering");
+    let handle = "s-parent-sub-wind-down";
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("wind-down"));
+    // It answered, and its turn said so. The claim is what shuts every other ending door: the
+    // thread's exit used to be silent, and `stopping` was the last word the daemon ever said.
+    slot.claim_ending();
+    slot.settle(TaskStatus::Done {
+        answer: "the branch is here".into(),
+        child: None,
+    });
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), slot.clone()));
+    // Its session is still open - the thread serving it has not ended - which is the only state
+    // `job_kill` can reach at all.
+    runner
+        .registry
+        .create_under(
+            handle,
+            "wind down",
+            Default::default(),
+            Some("s-parent".into()),
+        )
+        .expect("the child's session, to stop it");
+
+    runner
+        .kill(handle)
+        .expect("job_kill reaches a child whose session is open");
+    let rows = the_childs_rows(&hub, handle);
+    assert_eq!(
+        rows.last().map(|(state, _)| state.as_str()),
+        Some(STOPPING_STATE),
+        "the stop says one word, and it is `stopping`: {rows:?}"
+    );
+
+    // The thread ends: the stop reached its queue, the serve loop left, and nothing else was said
+    // for it. That exit is the last place an ending can come from.
+    runner.end_the_childs_thread(handle, &slot, Ok("the branch is here".into()));
+    let rows = the_childs_rows(&hub, handle);
+    assert_eq!(
+        rows.last(),
+        Some(&("failed".to_string(), STOPPED_NOT_AN_ANSWER.to_string())),
+        "THE DEFECT: a stopped child's row ends on `stopping`, a state no reader counts as \
+         finished, so its row never leaves the running set: {rows:?}"
+    );
+
+    // Once. Whatever reaches the same exit again says nothing more - one `stopping` row, one ending.
+    runner.end_the_childs_thread(handle, &slot, Ok("the branch is here".into()));
+    assert_eq!(
+        the_childs_rows(&hub, handle),
+        rows,
+        "a second ending for one child"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The shape the operator met, as near as a fixture gets: a child that had answered and PARKED - its
+/// thread ended, its session still open - and `job_kill` reached it there. Nothing about that child
+/// was going to end again, so a `stopping` row was a row nobody would ever answer, and the top edge
+/// read `1 subagent running` for the rest of the daemon's life. The kill itself owes the ending.
+#[test]
+fn a_child_stopped_after_it_parked_gets_its_ending_from_the_kill_itself() {
+    use crate::harness::children::{STOPPED_NOT_AN_ANSWER, STOPPING_STATE};
+    use letibot_tools::builtins::task::{TaskRunner as _, TaskStatus};
+
+    let (runner, hub, dir) = a_parent_with_a_hub("child-stopped-while-parked");
+    let handle = "s-parent-sub-parked";
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("parked"));
+    slot.claim_ending();
+    slot.settle(TaskStatus::Done {
+        answer: "shut down".into(),
+        child: None,
+    });
+    // The thread's last two acts, in the order the thread does them.
+    slot.mark_parked();
+    slot.mark_exited();
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), slot.clone()));
+    runner
+        .registry
+        .create_under(handle, "park", Default::default(), Some("s-parent".into()))
+        .expect("the child's session, to stop it");
+
+    runner
+        .kill(handle)
+        .expect("job_kill reaches a parked child's session");
+    let rows = the_childs_rows(&hub, handle);
+    assert_eq!(
+        rows.last(),
+        Some(&("failed".to_string(), STOPPED_NOT_AN_ANSWER.to_string())),
+        "THE DEFECT: a parked child's row is left on `{}`, which no thread can ever answer: {rows:?}",
+        STOPPING_STATE
+    );
+    assert!(
+        !rows.iter().any(|(s, _)| s == STOPPING_STATE),
+        "a wait no thread will ever end was said anyway: {rows:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The guard's other side: an ending is owed by a stop, not by an exit. A child that answered and
+/// ended normally passes through the same door, and must add nothing there - or every finished
+/// child would gain a `failed` row beside its `done`.
+#[test]
+fn a_child_that_was_never_stopped_says_nothing_at_its_threads_exit() {
+    use letibot_tools::builtins::task::TaskStatus;
+
+    let (runner, hub, dir) = a_parent_with_a_hub("child-never-stopped");
+    let handle = "s-parent-sub-ordinary";
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("ordinary"));
+    slot.claim_ending();
+    slot.settle(TaskStatus::Done {
+        answer: "done here".into(),
+        child: None,
+    });
+    runner.end_the_childs_thread(handle, &slot, Ok("done here".into()));
+    runner.end_the_childs_thread(handle, &slot, Ok("done here".into()));
+    assert!(
+        the_childs_rows(&hub, handle).is_empty(),
+        "an unstopped child invented an ending at its exit: {:?}",
+        the_childs_rows(&hub, handle)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The other silent arm: a child `job_kill` reached while it WAITED on a job it started. That arm
+/// settles the slot and publishes nothing, so `stopping` again stood as the last word; the ending it
+/// is owed carries the WAIT's sentence, not the generic one, because that is what the slot holds.
+#[test]
+fn a_child_stopped_while_it_waited_says_the_waits_own_words_at_the_exit() {
+    use crate::harness::children::{STOPPING_STATE, WAITING_WHEN_STOPPED};
+    use letibot_tools::builtins::task::{TaskRunner as _, TaskStatus};
+
+    let (runner, hub, dir) = a_parent_with_a_hub("child-stopped-while-waiting");
+    let handle = "s-parent-sub-held";
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("hold-the-build"));
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), slot.clone()));
+    runner
+        .registry
+        .create_under(
+            handle,
+            "hold the build",
+            Default::default(),
+            Some("s-parent".into()),
+        )
+        .expect("the child's session, to stop it");
+    runner
+        .kill(handle)
+        .expect("job_kill reaches a child whose session is open");
+
+    // What the waiting arm does and no more: settle, publish nothing.
+    slot.settle(TaskStatus::Failed {
+        why: WAITING_WHEN_STOPPED.into(),
+    });
+    runner.end_the_childs_thread(handle, &slot, Ok(String::new()));
+    let rows = the_childs_rows(&hub, handle);
+    assert_eq!(
+        rows,
+        vec![
+            (STOPPING_STATE.to_string(), String::new()),
+            ("failed".to_string(), WAITING_WHEN_STOPPED.to_string()),
+        ],
+        "the wait's own sentence is the ending the row is owed"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A stop takes THIS session's children and nobody else's, and not the ones that are gone. The list is the TREE's, so
 /// stopping needs the owner back: a root stopping every slot it could see would stop its grandchildren in one go, and a
 /// child its siblings' work. And a child that has ANSWERED is still alive, so `exited` is the fact that decides.

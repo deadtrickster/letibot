@@ -201,10 +201,22 @@ pub(crate) struct TaskSlot {
     permit: std::sync::Mutex<Option<super::admission::Permit>>,
     /// Whether the child is waiting for a place and has not opened yet: a kill then has no turn to interrupt.
     queued: std::sync::atomic::AtomicBool,
-    /// Whether this child's ending (`done` or `failed`) has been claimed for the parent's hub. A child
-    /// that ran publishes its own as its turn ends; the thread's exit claims it for a child that never
-    /// opened, and a second ending for one child would be a second row for one fact.
-    ending_claimed: std::sync::atomic::AtomicBool,
+    /// Whether this child's ending has been claimed for the parent's hub, and whether a `stopping`
+    /// row is still unanswered - the two flags in ONE byte. A slot is per child and the tree holds one
+    /// per child for the daemon's life, so its size has a ceiling that
+    /// `a_later_answer_the_record_keeps_is_not_kept_twice` reads; a third `AtomicBool` here would
+    /// cross it for one bit.
+    ///
+    /// `ENDING_CLAIMED_BIT`: the child's `done` or `failed` has been said. A child that ran publishes
+    /// its own as its turn ends; the thread's exit claims it for a child that never opened, and a
+    /// second ending for one child would be a second row for one fact.
+    ///
+    /// `STOPPING_ROW_OPEN_BIT`: the parent's hub holds a row saying `stopping` that no terminal word
+    /// has answered. `job_kill` sets it as it publishes that row, every terminal publish clears it,
+    /// and the child's thread takes it at its exit to say the ending. NOT the same question as the
+    /// claim: a child that answered and was stopped AFTERWARDS has its ending claimed and its row left
+    /// hanging on `stopping`, which is the defect this bit exists for.
+    ending_flags: std::sync::atomic::AtomicU8,
     /// The spawn's prompt, normalised, so a second spawn of the same objective is refused.
     objective: Option<String>,
     /// The child's own process table, installed as soon as its harness exists so the PARENT can read
@@ -218,6 +230,14 @@ pub(crate) struct TaskSlot {
     /// [`letibot_tools::builtins::task::TaskRunner::moved_at_spawn`]) and never looked at again.
     spawn_note: std::sync::Mutex<Option<String>>,
 }
+
+/// `TaskSlot::ending_flags`: this child's terminal word (`done` or `failed`) has been said on the
+/// parent's hub.
+const ENDING_CLAIMED_BIT: u8 = 0b01;
+
+/// `TaskSlot::ending_flags`: a `stopping` row is on the parent's hub and no terminal word has
+/// answered it yet.
+const STOPPING_ROW_OPEN_BIT: u8 = 0b10;
 
 /// What a slot's answer becomes once a reader has it, and what a second reader falls back to when the
 /// store holds no record of the child: the child's own session is where the text still is.
@@ -280,7 +300,7 @@ impl TaskSlot {
             waiting: std::sync::Mutex::new(None),
             permit: std::sync::Mutex::new(None),
             queued: std::sync::atomic::AtomicBool::new(false),
-            ending_claimed: std::sync::atomic::AtomicBool::new(false),
+            ending_flags: std::sync::atomic::AtomicU8::new(0),
             objective: None,
             processes: std::sync::Mutex::new(None),
             spawn_note: std::sync::Mutex::new(None),
@@ -333,9 +353,33 @@ impl TaskSlot {
     /// Claim the child's ending for the hub: `true` for the first caller and `false` after, so the
     /// turn's own ending and the thread's exit cannot both publish one.
     pub(crate) fn claim_ending(&self) -> bool {
-        !self
-            .ending_claimed
-            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        self.ending_flags
+            .fetch_or(ENDING_CLAIMED_BIT, std::sync::atomic::Ordering::SeqCst)
+            & ENDING_CLAIMED_BIT
+            == 0
+    }
+
+    /// A row saying `stopping` is now on the parent's hub, unanswered. Set before that publish, so a
+    /// thread that ends while it is in flight still sees it. See [`TaskSlot::ending_flags`].
+    pub(crate) fn say_stopping_row(&self) {
+        self.ending_flags
+            .fetch_or(STOPPING_ROW_OPEN_BIT, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// A terminal word has been said for this child: whatever `stopping` row was open is answered by
+    /// it, and the thread's exit owes nothing. Called by every publish of `done` or `failed`.
+    pub(crate) fn an_ending_has_been_said(&self) {
+        self.ending_flags
+            .fetch_and(!STOPPING_ROW_OPEN_BIT, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The thread's exit's question: is a `stopping` row still unanswered? `true` once, and the row
+    /// is then spoken for, so a second exit or a second door adds no row.
+    pub(crate) fn a_stopping_row_is_open(&self) -> bool {
+        self.ending_flags
+            .fetch_and(!STOPPING_ROW_OPEN_BIT, std::sync::atomic::Ordering::SeqCst)
+            & STOPPING_ROW_OPEN_BIT
+            != 0
     }
 
     #[cfg(test)]
@@ -641,7 +685,7 @@ impl TaskSlot {
                 if self.killed.load(std::sync::atomic::Ordering::SeqCst) =>
             {
                 letibot_tools::builtins::task::TaskStatus::Failed {
-                    why: "stopped by `job_kill` — this is not an answer".into(),
+                    why: STOPPED_NOT_AN_ANSWER.into(),
                 }
             }
             other => other,
@@ -717,6 +761,11 @@ pub(crate) const STOPPED_BEFORE_ITS_TURN: &str =
 /// there is no answer to hand up.
 pub(crate) const WAITING_WHEN_STOPPED: &str =
     "stopped while it was waiting on a job it started — this is not an answer";
+
+/// How a child `job_kill` reached settles when nothing about its ending says more: it has no answer,
+/// whichever turn it was stopped in. The one sentence for the case, so `as_settled` and the row the
+/// thread's exit publishes cannot drift apart in wording.
+pub(crate) const STOPPED_NOT_AN_ANSWER: &str = "stopped by `job_kill` — this is not an answer";
 
 /// What `kill` says of the messages a child that never started took with it.
 fn dropped_with_it(dropped: usize) -> String {
@@ -3675,7 +3724,63 @@ impl HarnessTaskRunner {
         if !slot.claim_ending() {
             return;
         }
+        slot.an_ending_has_been_said();
         self.publish_unopened(sub_id, slot, task, model, "failed", why);
+    }
+
+    /// The ending of a child whose row is still reading `stopping`. The child's own thread says it, at
+    /// its exit, because the turn is not the only thing that ends a child and the arms that do it
+    /// silently are the ones `job_kill` reaches: a child that had ALREADY answered and was stopped
+    /// afterwards (`ChildExit::Stopped`, whose ending was claimed and so is beyond every other door),
+    /// and a child stopped while it WAITED on a job, which settles without a word of its own.
+    ///
+    /// Once only, and only for a row that is open: [`TaskSlot::a_stopping_row_is_open`] is the take,
+    /// so a child that ended on its own word (which cleared the row) or that reaches here twice says
+    /// nothing the second time. NOT said while the daemon is ending: a stop during an orderly shutdown
+    /// is the daemon's act and not the child's, and the next daemon resumes this one into its tree -
+    /// the same rule `finish_child_thread` reads before reaping, and for the same reason.
+    fn say_a_stopped_childs_ending(&self, sub_id: &str, slot: &TaskSlot) {
+        if !slot.a_stopping_row_is_open() || self.registry.is_stopping() {
+            return;
+        }
+        // The slot's own last word if it has one - a wait stopped mid-flight settles with the sentence
+        // for that case - and the kill's words otherwise, which is the child that had already answered.
+        let why = slot
+            .settled_status()
+            .map(|s| slot.as_settled(s))
+            .and_then(|s| match s {
+                letibot_tools::builtins::task::TaskStatus::Failed { why } => Some(why),
+                letibot_tools::builtins::task::TaskStatus::Killed { why, .. } => Some(why),
+                _ => None,
+            })
+            .unwrap_or_else(|| STOPPED_NOT_AN_ANSWER.to_string());
+        // Every other field empty, as `publish_stopping` leaves them: the row keeps the name, task and
+        // model it already has, and only its state and its words move.
+        if let Some(hub) = self.registry.get(&self.base.session_id) {
+            hub.publish(SessionEvent::Subagent {
+                subagent_id: sub_id.to_string(),
+                state: "failed".to_string(),
+                prompt: why,
+                role: String::new(),
+                task: String::new(),
+                model: String::new(),
+                answer: None,
+                slug: slot.slug.clone().unwrap_or_default(),
+            });
+        }
+    }
+
+    /// A child's thread is over. One door for the two acts its exit owes - the reap, and the ending a
+    /// `job_kill` left unsaid - because the exit is one moment and a fixture that has to stand at it
+    /// must stand at the same one the thread stands at.
+    pub(crate) fn end_the_childs_thread(
+        &self,
+        sub_id: &str,
+        slot: &TaskSlot,
+        ran: Result<String, String>,
+    ) {
+        finish_child_thread(slot, ran, &self.registry);
+        self.say_a_stopped_childs_ending(sub_id, slot);
     }
 
     /// The child's thread, for a fresh child and a resumed one alike: the slot, the thread that runs
@@ -3760,7 +3865,7 @@ impl HarnessTaskRunner {
                         Some(permit) if !slot.was_killed() => slot.hold(permit),
                         _ => {
                             me.publish_an_unopened_ending(&id, &slot, &prompt, &model, QUEUED_STOP);
-                            finish_child_thread(&slot, Err(QUEUED_STOP.into()), &me.registry);
+                            me.end_the_childs_thread(&id, &slot, Err(QUEUED_STOP.into()));
                             slot.mark_exited();
                             return;
                         }
@@ -3782,7 +3887,7 @@ impl HarnessTaskRunner {
                 if let Err(why) = &ran {
                     me.publish_an_unopened_ending(&id, &slot, &prompt, &model, why);
                 }
-                finish_child_thread(&slot, ran, &me.registry);
+                me.end_the_childs_thread(&id, &slot, ran);
                 // And this is where the child's thread ends - the fact stopping needs. See
                 // [`TaskSlot::exited`]: a child that answered is still alive (it parks and can be
                 // asked more), so `stop_all` cannot read "has an answer" as "is gone".
@@ -5280,6 +5385,20 @@ impl HarnessTaskRunner {
         let Some(hub) = self.registry.get(&self.base.session_id) else {
             return;
         };
+        // Spoken for before it is said: a thread that ends in the next microsecond has to see that a
+        // `stopping` row exists, or its last word is this one and the row hangs. Cleared by every
+        // terminal publish, and taken at the thread's exit by [`Self::say_a_stopped_childs_ending`].
+        slot.say_stopping_row();
+        // That exit is what answers the row - unless the thread is already gone. A child whose turn
+        // ended and parked is store-only with its thread ended (`mark_parked` then `mark_exited`, the
+        // same thread), and `job_kill` on it reaches a session that is still here and a thread that is
+        // not: nothing would ever answer a `stopping` row, which is the row that hangs. So the ending
+        // is said here instead. `mark_exited` is a thread's LAST act, after its own exit door, so this
+        // test and that door cannot both speak for one child.
+        if slot.has_exited() {
+            self.say_a_stopped_childs_ending(handle, slot);
+            return;
+        }
         hub.publish(SessionEvent::Subagent {
             subagent_id: handle.to_string(),
             state: STOPPING_STATE.to_string(),
@@ -5918,6 +6037,8 @@ impl HarnessTaskRunner {
             // The ending is claimed here first, so the thread's exit knows not to say a second one.
             if matches!(state, "done" | "failed") {
                 slot.claim_ending();
+                // And a `stopping` row this said is no longer open: the terminal word is on the hub.
+                slot.an_ending_has_been_said();
             }
             if let Some(hub) = self.registry.get(&parent) {
                 hub.publish(SessionEvent::Subagent {

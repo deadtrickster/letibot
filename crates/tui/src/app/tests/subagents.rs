@@ -124,6 +124,86 @@ fn two_running_children(a: &App) -> usize {
         .count()
 }
 
+/// The other half of the row `job_kill` leaves. `stopping` is not an ending, and this head moves a
+/// row out of the running set only on a finished state - so the pair the daemon now sends, `stopping`
+/// at the stop and `failed` at the child's thread's exit, has to be taken as one row that ENDS. No
+/// rule of the head's own needed changing: this pins that it takes the pair, keeps what the earlier
+/// rows said (an empty field on an event is silence, not an erasure), and files the child under
+/// `finished` rather than leaving it marked as winding down.
+#[test]
+fn a_stopped_child_moves_under_finished_when_the_daemon_says_the_ending() {
+    let mut a = app();
+    // The daemon's own shape: the running row carries the role and the task, and every later word
+    // about this child says only what moved - an empty field is silence, not an erasure.
+    let say = |state: &str, words: &str, role: &str, task: &str| {
+        ServerFrame::Event(env(
+            1,
+            SessionEvent::Subagent {
+                subagent_id: "s-sub-wind".into(),
+                state: state.into(),
+                prompt: words.into(),
+                role: role.into(),
+                task: task.into(),
+                model: String::new(),
+                answer: None,
+                slug: "wind-down".into(),
+            },
+        ))
+    };
+    a.apply(say(
+        "running",
+        "wind down the batch",
+        "coder",
+        "wind down the batch",
+    ));
+    assert_eq!(two_running_children(&a), 1, "one child, working");
+    // `job_kill` reached it: the row says so, and it is neither running nor over.
+    a.apply(say("stopping", "", "", ""));
+    assert_eq!(
+        two_running_children(&a),
+        0,
+        "a stopping child is not a running one"
+    );
+    let row = a
+        .subagents
+        .iter()
+        .find(|s| s.session_id == "s-sub-wind")
+        .expect("the row");
+    assert!(!row.is_finished(), "`stopping` is not an ending");
+    // The daemon's second word, at the child's thread's exit: the stop's words, and every other
+    // field empty - silence about those fields, which is how the row keeps what it had.
+    a.apply(say(
+        "failed",
+        "stopped by `job_kill` — this is not an answer",
+        "",
+        "",
+    ));
+    let row = a
+        .subagents
+        .iter()
+        .find(|s| s.session_id == "s-sub-wind")
+        .expect("the row");
+    assert_eq!(row.state, "failed");
+    assert!(row.is_finished(), "the terminal word did not end the row");
+    assert!(!row.is_stopping());
+    assert_eq!(two_running_children(&a), 0);
+    assert_eq!(
+        row.task, "wind down the batch",
+        "the row lost what it was for"
+    );
+    assert_eq!(row.slug, "wind-down", "the row lost its name");
+    a.key(Key::CtrlG);
+    let screen = a.screen(110, 30).join("\n");
+    assert!(
+        screen.contains("finished (1)"),
+        "the ended child is not filed under finished: {screen}"
+    );
+    assert!(
+        !screen.contains("stopping"),
+        "the pane still says `stopping` for a child that ended: {screen}"
+    );
+}
+
 #[test]
 fn ctrl_g_opens_the_subagent_tree_and_esc_closes_it() {
     let mut a = app();
