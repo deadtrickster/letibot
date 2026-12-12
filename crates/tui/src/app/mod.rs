@@ -1374,6 +1374,12 @@ pub struct App {
     /// then the round begins - so the pane that exists at the time is the previous one. Taken down by
     /// the first thing that proves the door answered (a delta, a prefill frame) and by every ending.
     pub(crate) first_byte: Option<crate::app::events::FirstByteWait>,
+    /// How many requests the door is holding for a slot, as it last said (`SessionEvent::DoorQueue`).
+    /// A self-hosted door with every slot busy answers NOTHING for minutes, and a row that says only
+    /// `waiting for X · 212k sent` cannot tell a prompt being worked on from one standing in a line -
+    /// the operator watched 132 s of the latter with nothing to read. `None` is the door saying
+    /// nothing, which is the row as it was: a cloud door has no queue this head can see.
+    pub(crate) door_queue: Option<u64>,
     /// A drawn status line and where the waiting words sit in it, from the last frame that computed
     /// them: an unchanged frame records the `Target::WaitingMonitor` door from this without
     /// recomputing `waiting_words` or rescanning the row, which is what keeps the per-frame path
@@ -1924,6 +1930,7 @@ impl App {
             activity: letibot_sessionlog::activity::Activity::Quiet,
             activity_since_ms: None,
             first_byte: None,
+            door_queue: None,
             waiting_hit: (String::new(), None),
             auto_compact_off: None,
             nags_paused: None,

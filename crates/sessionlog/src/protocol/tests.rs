@@ -116,6 +116,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | crate::SessionEvent::ProviderTrouble { .. }
             | crate::SessionEvent::ModelRetry { .. }
             | crate::SessionEvent::FirstByte { .. }
+            | crate::SessionEvent::DoorQueue { .. }
             | crate::SessionEvent::TurnFinished { .. }
             | crate::SessionEvent::TurnEnded { .. }
             | crate::SessionEvent::TurnInterrupted { .. }
@@ -167,8 +168,15 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 89,
-        "the match above was last reconciled with the frame list at 89. 89 added \
+        PROTOCOL_VERSION, 90,
+        "the match above was last reconciled with the frame list at 90. 90 added \
+             `SessionEvent::DoorQueue`: the door said how many requests it is holding for a slot, so a \
+             round waiting behind others on a self-hosted model reads as a queue rather than as a hang \
+             (sushi with one slot held a session for 132 s with nothing on the screen but \
+             `waiting for sushi/qwen · 45s`). Live-only, and enrichment of the row below: the wait's \
+             clock stays `FirstByte`'s and this adds why it is a wait. A whole variant, so a head \
+             older than it is sent none and draws the wait exactly as it drew it before - nothing to \
+             translate. 89 added \
              `SessionEvent::FirstByte`: the prompt is OUT on a door and nothing has come back yet, \
              carrying the model, the endpoint, the prompt's size, whether that door has been sent \
              this session's prompt before, which send of the first-byte ladder it is and the silence \

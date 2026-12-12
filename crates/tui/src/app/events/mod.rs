@@ -152,9 +152,10 @@ impl App {
         self.activity = s.activity.clone();
         self.activity_since_ms = None;
         // A wait for a first byte is not in a snapshot either: what a snapshot can say is that a
-        // turn runs, and the daemon publishes the wait per SEND. The one this head was drawing
-        // described a send that may have answered since, so it goes the way `held` does.
-        self.first_byte = None;
+        // turn runs, and the daemon publishes the wait per SEND - and the door's queue clause with
+        // it, per round. The row this head was drawing described a send that may have answered
+        // since, so it goes the way `held` does.
+        self.end_the_wait_row();
         // A snapshot renumbers nothing, so the ids a collapse was made on come back, and the pairings are
         // pruned below where the new rows are known. Clearing them here was the event that un-collapsed every
         // notice. The same session or a different one is read once at the top, since three things ask.
@@ -590,6 +591,8 @@ impl App {
             | SessionEvent::HeldResults { .. }
             | SessionEvent::ActivityChanged { .. }
             | SessionEvent::FirstByte { .. }
+            // The door's queue depth rides the wait row, so it is the turn's event and not a list.
+            | SessionEvent::DoorQueue { .. }
             | SessionEvent::TurnStarted { .. }
             | SessionEvent::PromptProgress { .. }
             | SessionEvent::TokensGenerated { .. }

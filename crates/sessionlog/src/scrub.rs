@@ -66,6 +66,9 @@ pub fn is_interactive(event: &SessionEvent) -> bool {
         // Ephemeral, and for the same reason: a wait for a first byte is true NOW, and replayed to
         // a head four minutes later it would draw a screen waiting on a door that has answered.
         SessionEvent::FirstByte { .. } => true,
+        // Ephemeral, and it is the wait above's own clause: the door's queue depth is true NOW, and
+        // replayed it would draw a request waiting behind others that were served minutes ago.
+        SessionEvent::DoorQueue { .. } => true,
         // Ephemeral, and it is the same reason one turn on: a pane's view is the answer to a
         // look, and a look from four minutes ago describes four minutes ago. A head asks again
         // when the operator opens the pane.
@@ -417,6 +420,9 @@ mod tests {
                     // either answered or failed, so a replay would draw a screen waiting on
                     // nothing.
                     | SessionEvent::FirstByte { .. }
+                    // The door's queue depth is the same claim one stage earlier: the request it
+                    // counted has been served by the time a replay runs.
+                    | SessionEvent::DoorQueue { .. }
                     // Ephemeral for the same reason `JobOutput` is: a window is what the job had
                     // written, and a held count is what was held at that moment. Neither is
                     // durable and neither is drawn from a replay.

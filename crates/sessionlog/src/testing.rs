@@ -423,6 +423,12 @@ pub fn one_of_each() -> Vec<SessionEvent> {
             of: 3,
             deadline_ms: Some(120_000),
         },
+        // The door's word that the prompt is waiting for a slot (`PROTOCOL_VERSION` 90): which door,
+        // and how many requests it named ahead of ours. Live-only, like the wait row above it.
+        SessionEvent::DoorQueue {
+            host: "127.0.0.1:12345".into(),
+            queued: 3,
+        },
     ]
 }
 

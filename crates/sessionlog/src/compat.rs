@@ -7,9 +7,10 @@ use letibot_transcript::{Speaker, TranscriptItem};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    COMPACTION_PREFILL_SINCE, FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, MODE_CONFIRM_SEAT_SINCE,
-    MODE_WITHDRAW_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE,
-    QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE, FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE,
+    MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
+    OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE,
+    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -28,6 +29,14 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: DOOR_QUEUE_SINCE,
+        what: "`SessionEvent::DoorQueue`: the door said how many requests it is holding for a slot, \
+               so a wait on a self-hosted model reads as a queue rather than a hang. A whole \
+               variant, and live-only like the wait row it enriches: a head older than it is sent \
+               none and draws the wait as it drew it before, so there is nothing here to translate",
+        translated: true,
+    },
     Since {
         version: FIRST_BYTE_SINCE,
         what: "`SessionEvent::FirstByte`: the prompt is out on a door and nothing has come back, with \

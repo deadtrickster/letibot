@@ -334,9 +334,17 @@ impl App {
     /// frame never coming - and before this nothing but an ending took the bar down, so one
     /// missed frame held the row for the rest of the round (R523, mac1 #4548).
     pub(crate) fn first_byte_of_round(&mut self) {
-        self.first_byte = None;
+        self.end_the_wait_row();
         if let Some(t) = self.turn.as_mut() {
             t.progress = None;
         }
+    }
+
+    /// The round's wait row is down. Its two clauses - the daemon's `FirstByte` and the door's
+    /// `DoorQueue` depth - are one line, so they are retired together and never one without the
+    /// other: a depth left standing over the next send is a sentence about a request that is gone.
+    pub(crate) fn end_the_wait_row(&mut self) {
+        self.first_byte = None;
+        self.door_queue = None;
     }
 }

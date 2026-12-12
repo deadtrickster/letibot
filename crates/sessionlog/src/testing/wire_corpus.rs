@@ -133,6 +133,12 @@ fn after_attach(hub: &Hub) {
         // last round measured: an estimate, and said to be one.
         model_prompt: Some(crate::event::PromptSize::Estimated(63_000)),
     });
+    // The door's queue depth: live-only like the fold's bar above, and the enrichment of the wait
+    // row, so its spelling is on the record for an older decoder to be checked against.
+    hub.publish(SessionEvent::DoorQueue {
+        host: "127.0.0.1:12345".into(),
+        queued: 3,
+    });
     // The operator's own run, started: the event a head reads a `!` line's job and start off.
     hub.publish(SessionEvent::OperatorShellStarted {
         job: "j7".into(),

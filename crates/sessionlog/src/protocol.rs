@@ -12,7 +12,13 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 89;
+pub const PROTOCOL_VERSION: u32 = 90;
+
+/// The first version whose heads read [`crate::event::SessionEvent::DoorQueue`]: the door said how
+/// many requests it is holding for a slot, which is the difference between a self-hosted model
+/// that is busy and one that has stopped answering. A whole variant like the wait it enriches, so
+/// a head older than it is sent none and draws the wait row as it drew it before.
+pub const DOOR_QUEUE_SINCE: u32 = 90;
 
 /// The first version whose heads read [`crate::event::SessionEvent::FirstByte`]: the prompt is out
 /// on a door and nothing has come back, with the facts a reader needs to tell a cold prefill from

@@ -1809,6 +1809,26 @@ pub enum SessionEvent {
         /// own - the local one, whose silence is its own prefill and not a hang.
         deadline_ms: Option<u64>,
     },
+    /// The door said where this request stands in its own queue: how many requests it is holding
+    /// for a slot. Said while a round waits for one, and only while the door says it - a door with
+    /// no queue of its own publishes none of these.
+    ///
+    /// It is [`FirstByte`]'s enrichment, not a second wait row: the clock on the row is that
+    /// event's, and this says WHY the wait is one. A self-hosted door with too few slots answers a
+    /// second request by holding it, and nothing on the wire said so - a screen reading
+    /// `waiting for sushi/qwen · 45s` could not tell a queue from a hang, which is the hole R514
+    /// closed for a cold prefill, one stage earlier. The daemon's prefill watch publishes it from
+    /// the endpoint it reads the prefill bar from, and a `queued` of `0` takes the clause down.
+    ///
+    /// Ephemeral, like the wait it enriches: a queue count from a minute ago is a lie about now.
+    DoorQueue {
+        /// The door that answered, as the daemon spells a host - the spelling [`FirstByte`]'s
+        /// `host` carries.
+        host: String,
+        /// How many requests the door says it is holding. `0` is the door saying its queue is
+        /// empty, which is what clears the row's clause.
+        queued: u64,
+    },
 }
 
 /// The default for a `TurnFinished` that does not say: absent means an ending, because a daemon
@@ -1914,6 +1934,7 @@ impl SessionEvent {
             SessionEvent::ActivityChanged { .. } => "ActivityChanged",
             SessionEvent::ModelRetry { .. } => "ModelRetry",
             SessionEvent::FirstByte { .. } => "FirstByte",
+            SessionEvent::DoorQueue { .. } => "DoorQueue",
         }
     }
 }

@@ -1384,3 +1384,164 @@ fn a_second_send_is_not_called_cold_and_a_narrow_row_keeps_the_clock() {
     assert!(narrow.contains("1m01s of 4m00s"), "{narrow}");
     assert!(!narrow.contains("glm-coding"), "{narrow}");
 }
+
+/// The door's own word for the line in front of this prompt. A self-hosted model with every slot
+/// taken answers NOTHING for minutes, and a row that says only `waiting for X · 212k sent` cannot
+/// tell a prompt being worked on from one standing in a queue - the operator watched 132 s of the
+/// second with nothing to read. The number is the door's (`SessionEvent::DoorQueue`) and never a
+/// reading of progress: the bar, when the door has counters, carries the counters and no queue fact.
+#[test]
+fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "sushi/qwen".into(),
+            host: "127.0.0.1:12345".into(),
+            tokens: 212_000,
+            cold: false,
+            attempt: 1,
+            of: 3,
+            deadline_ms: Some(120_000),
+        },
+    )));
+    a.clock(46_000);
+    let row = a.turn_status(W);
+    assert!(
+        !row.contains("queued"),
+        "a door that has said nothing about its queue is drawn as it was: {row}"
+    );
+    a.apply(ServerFrame::Event(env_at(
+        seq + 2,
+        46_000,
+        SessionEvent::DoorQueue {
+            host: "127.0.0.1:12345".into(),
+            queued: 3,
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(
+        row.contains("3 queued"),
+        "the door's number is not on the row: {row}"
+    );
+    assert!(row.contains("212k sent"), "{row}");
+    assert!(
+        row.contains("45s of 2m00s"),
+        "the clock is still the row's: {row}"
+    );
+    // A deeper line is said again, and it is the only thing on the row that moved.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 3,
+        46_000,
+        SessionEvent::DoorQueue {
+            host: "127.0.0.1:12345".into(),
+            queued: 5,
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(row.contains("5 queued"), "{row}");
+    assert!(
+        !row.contains("3 queued"),
+        "the old depth is not left standing: {row}"
+    );
+    // At 70 columns the size gives way and the queue does not: the queue is WHY this round has not
+    // started, the size is a fact about a prompt that left already.
+    let mid = a.turn_status(70);
+    assert!(mid.contains("5 queued"), "{mid}");
+    assert!(!mid.contains("sent"), "{mid}");
+    // At 52 the ladder goes and the queue stays with the clock.
+    let tight = a.turn_status(52);
+    assert!(tight.contains("5 queued"), "{tight}");
+    assert!(!tight.contains("attempt"), "{tight}");
+    // At 34 the last thing to go is the clock, as on every other width.
+    let narrow = a.turn_status(34);
+    assert!(narrow.contains("45s of 2m00s"), "{narrow}");
+    // The door admits us: `0` is its word for an empty line, and the clause goes down while the
+    // wait row keeps everything else it had.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 4,
+        46_000,
+        SessionEvent::DoorQueue {
+            host: "127.0.0.1:12345".into(),
+            queued: 0,
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(
+        !row.contains("queued"),
+        "the door said its line is empty: {row}"
+    );
+    assert!(row.contains("waiting for sushi/qwen"), "{row}");
+    // The bar takes the row when the door has counters, and carries no queue fact at all.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 5,
+        46_000,
+        SessionEvent::PromptProgress {
+            turn_id: "t1".into(),
+            progress: letibot_sessionlog::event::PromptProgress {
+                total: 4_000,
+                cache: 0,
+                processed: 1_024,
+                time_ms: 3_000,
+            },
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(!row.contains("queued"), "the bar has the row now: {row}");
+    assert!(!row.contains("waiting for"), "the wait row is down: {row}");
+}
+
+/// A fresh SEND is a new prompt out of the door, so a depth read for the attempt before it is a
+/// sentence about a request that is no longer the one waiting. The door says the line again if it
+/// is still holding requests.
+#[test]
+fn a_retry_does_not_keep_the_depth_of_the_send_it_replaced() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "sushi/qwen".into(),
+            host: "127.0.0.1:12345".into(),
+            tokens: 212_000,
+            cold: false,
+            attempt: 1,
+            of: 3,
+            deadline_ms: Some(120_000),
+        },
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        seq + 2,
+        1_000,
+        SessionEvent::DoorQueue {
+            host: "127.0.0.1:12345".into(),
+            queued: 3,
+        },
+    )));
+    assert!(a.turn_status(W).contains("3 queued"));
+    a.clock(61_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 3,
+        61_000,
+        SessionEvent::FirstByte {
+            model: "sushi/qwen".into(),
+            host: "127.0.0.1:12345".into(),
+            tokens: 212_000,
+            cold: false,
+            attempt: 2,
+            of: 3,
+            deadline_ms: Some(120_000),
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(
+        !row.contains("queued"),
+        "the second send is a new prompt, and the depth was the first one's: {row}"
+    );
+    assert!(row.contains("attempt 2 of 3"), "{row}");
+}

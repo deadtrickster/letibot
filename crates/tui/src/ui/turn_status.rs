@@ -90,7 +90,9 @@ impl App {
                 // waiting for, not `Responding`: over a cold 700k prefill that word was 4m37s of a
                 // screen that told a person nothing (mac1 #4531, R514).
                 None => match self.first_byte.as_ref() {
-                    Some(wait) => first_byte_line(wait, self.now_ms, w, status.slow),
+                    Some(wait) => {
+                        first_byte_line(wait, self.door_queue, self.now_ms, w, status.slow)
+                    }
                     None => status.line(w),
                 },
             },
@@ -643,12 +645,24 @@ impl App {
 }
 
 /// The wait before a door's first byte, in the row's own words (R514):
-/// `waiting for glm-coding/glm-5.4 · 700k sent cold · attempt 2 of 3 · 45s of 2m00s`.
+/// `waiting for glm-coding/glm-5.4 · 700k sent cold · 3 queued · attempt 2 of 3 · 45s of 2m00s`.
 ///
 /// The facts are the daemon's ([`FirstByteWait`]); the clock is the head's, counted from the envelope
 /// that announced this SEND - which is what makes the row move while not one byte of the answer
 /// exists. A narrow row drops facts and keeps the clock, the only thing on it that changes on its own.
-fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> Line {
+///
+/// `queued` is the door's own word for how many requests it is holding for a slot
+/// (`SessionEvent::DoorQueue`): on a server with every slot taken it is the difference between a
+/// prompt being worked on and one standing in a line, which for 132 s was the whole of what the
+/// operator could not see. It is a fact about the DOOR and never a reading of progress: the bar, when
+/// one exists, carries the token counters and nothing else.
+fn first_byte_line(
+    wait: &FirstByteWait,
+    queued: Option<u64>,
+    now_ms: u64,
+    w: usize,
+    slow: bool,
+) -> Line {
     let tone = if slow { Role::Pending } else { Role::Success };
     let elapsed = now_ms.saturating_sub(wait.since_ms);
     // `45s of 2m00s`, or the bare clock for a door with no first-byte bound of its own (the local
@@ -658,6 +672,9 @@ fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> L
         None => span(elapsed),
     };
     let attempt = (wait.attempt > 0).then(|| format!("attempt {} of {}", wait.attempt, wait.of));
+    // The door's number, in the row's shortest spelling: a cut from the right needs the short form,
+    // and `ahead of you` is the same fact in more columns.
+    let queue = queued.map(|n| format!("{n} queued"));
     let size = (wait.tokens > 0).then(|| {
         format!(
             "{} sent{}",
@@ -673,12 +690,24 @@ fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> L
         }
         s
     };
-    // Longest first, and each is the one above with a fact DROPPED - never with one invented.
+    // Longest first, and each is the one above with a fact DROPPED - never with one invented. The size
+    // gives way before the queue does: the queue is why this round has not started, the size is a fact
+    // about a prompt that left already.
     let candidates = [
         mood(
             &wait.model,
-            vec![size, attempt.clone(), Some(clock.clone())],
+            vec![
+                size.clone(),
+                queue.clone(),
+                attempt.clone(),
+                Some(clock.clone()),
+            ],
         ),
+        mood(
+            &wait.model,
+            vec![queue.clone(), attempt.clone(), Some(clock.clone())],
+        ),
+        mood(&wait.model, vec![queue, Some(clock.clone())]),
         mood(&wait.model, vec![attempt, Some(clock.clone())]),
         mood(&wait.model, vec![Some(clock.clone())]),
         format!("waiting · {clock}"),

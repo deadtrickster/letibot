@@ -98,6 +98,10 @@ pub(crate) struct CapturingSink {
     /// Set on a `PromptProgress`, for the prefill watch: the stream itself carried the progress, so
     /// the door has no endpoint to poll and the next round must not try one.
     progress: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Set on a `PromptProgress` as well as `progress`: the door said SOMETHING about this round, so
+    /// the silence watch has no stall to claim. Deliberately not `spoke` - R451 counts a round that
+    /// produced nothing, and a prefill frame is not an answer to the prompt.
+    said: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The round's prefill frames, windowed: what the daemon learns the server's speed from when a
     /// door reports no `prompt_ms` of its own (a chat-completions door reports none, and the frames
     /// are the only measurement there is).
@@ -118,6 +122,7 @@ impl CapturingSink {
             started: None,
             streamed: None,
             progress: None,
+            said: None,
             prefill: None,
         }
     }
@@ -136,6 +141,12 @@ impl CapturingSink {
     /// endpoint the watch polls.
     pub(crate) fn note_progress_to(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         self.progress = Some(flag);
+    }
+
+    /// Arm the flag the silence watch reads beside `spoke`: the door has said something about this
+    /// round - a prefill frame on its stream, or a reading its watch took - without answering it.
+    pub(crate) fn note_said_to(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.said = Some(flag);
     }
 
     /// Arm the flag the silence watch reads for this round. Set by the round loop, since it is the
@@ -198,7 +209,7 @@ impl EventSink for CapturingSink {
                 }
             }
             TurnEvent::PromptProgress { progress, .. } => {
-                if let Some(flag) = &self.progress {
+                for flag in [&self.progress, &self.said].into_iter().flatten() {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
                 if let Some(window) = &self.prefill {
@@ -3628,6 +3639,10 @@ impl Harness {
             sink.note_stream_to(streamed.clone());
             let progress = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             sink.note_progress_to(progress.clone());
+            // The door has said SOMETHING about this round - a prefill frame on its stream, or a
+            // queue depth its watch read - which is not an answer and so is not `spoke`.
+            let said = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            sink.note_said_to(said.clone());
             // First: a reading it takes sets `spoke`, which the silence watch reads.
             let prefill = super::prefill_watch::PrefillWatch::start(
                 self.hub.clone(),
@@ -3643,6 +3658,7 @@ impl Harness {
                     spoke: spoke.clone(),
                     streamed,
                     progress,
+                    said: said.clone(),
                 },
                 self.cfg
                     .deadlines_for(self.cfg.provider.as_ref())
@@ -3665,6 +3681,9 @@ impl Harness {
                 // arrived at all is what makes a timeout a first byte's rather than the answer
                 // budget's (R451), and the watch moves nothing.
                 spoke.clone(),
+                // And the door's own word that it is busy with this prompt: a prefill bar or a queue
+                // depth on the screen is the progress the stall claim was contradicting.
+                said,
                 self.stalled.clone(),
             );
             // The prompt is about to go out and nothing has come back. Said BEFORE the send, so the
@@ -6454,8 +6473,13 @@ impl SilenceWatch {
     /// Start watching, or return an inert watcher when there is nothing to say.
     /// `host` is `Some` only for a metered route. `model` and `streak` go into the typed event.
     /// `spoke` is the round's own word that it has started answering, set by the sink it streams through.
+    /// `said` is the door's word that it is busy with this prompt - a prefill frame on its stream, or a
+    /// reading its watch took - which is not an answer and so is not `spoke`.
     /// `stalled` is the session's own flag, set here when the notice fires: the steering poll reads
     /// it to decide whether a plain `/models` line cuts THIS call rather than waits (R421).
+    // One per flag the watch reads, and they are three subjects: the round's speech, the door's
+    // word about this prompt, the session's stall. A struct would only rename them.
+    #[allow(clippy::too_many_arguments)]
     fn start(
         hub: std::sync::Arc<letibot_sessionlog::hub::Hub>,
         host: Option<String>,
@@ -6463,6 +6487,7 @@ impl SilenceWatch {
         model: String,
         streak: u32,
         spoke: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        said: std::sync::Arc<std::sync::atomic::AtomicBool>,
         stalled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         use std::sync::atomic::Ordering;
@@ -6493,6 +6518,14 @@ impl SilenceWatch {
                 // start alone, every streamed round past the threshold named a stall while text
                 // was arriving; after the first delta the read timeout is the liveness instrument.
                 if spoke.load(Ordering::SeqCst) {
+                    return;
+                }
+                // Nor is a round the door has said something ABOUT. Measured on a self-hosted door:
+                // its prefill counters arrived for a minute and a half while this published
+                // `model_slow_first_byte` and a `stall` trouble beside the moving bar - and a door
+                // holding the request in its slot queue is the same claim with nothing even moving
+                // on the screen, which is why the watch says the queue depth too.
+                if said.load(Ordering::SeqCst) {
                     return;
                 }
                 let silent = started.elapsed();
@@ -7183,9 +7216,10 @@ mod endpoint_retry {
             std::time::Duration::from_millis(50),
             "deepseek/deepseek-flash".into(),
             0,
-            // Never set: this round says nothing at all.
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            // Never set: this round says nothing at all, and the door says nothing about it either.
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // spoke
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // said
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // stalled
         );
         // Long enough for several 100 ms slices - so a version that published per
         // slice would be caught here rather than in production.
@@ -7242,8 +7276,9 @@ mod endpoint_retry {
             threshold,
             "glm".into(),
             0,
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // spoke
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // said
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // stalled
         );
         let said = || {
             hub.retained()
@@ -7386,6 +7421,7 @@ mod endpoint_retry {
             0,
             spoke,
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         sink.emit(TurnEvent::Delta {
             turn_id: "t#1".into(),
@@ -7408,13 +7444,14 @@ mod endpoint_retry {
         assert_eq!(said, 0, "a streaming round was named silent");
     }
 
-    /// A progress frame does NOT end the silence watch, and this is the misread a self-hosted door
-    /// pays for: `spoke` is set by a `Delta` alone, so a prefill that streams `prompt_progress` for
-    /// longer than `slow_notice_seconds` (15 by default) is announced as a stall - while the counters
-    /// are arriving and the server is working. Pinned rather than changed: the rule and the threshold
-    /// are the operator's to rule on.
+    /// A progress frame DOES end the silence watch, and `spoke` still says the round has not
+    /// answered: the two are deliberately different flags. A prefill streaming `prompt_progress` for
+    /// longer than `slow_notice_seconds` (15 by default) was announced as a stall while the counters
+    /// were arriving - the operator's ruling on the shape this file used to pin the other way. R451's
+    /// first-byte ladder keeps reading `spoke`, so a door that showed a prefill and then timed out is
+    /// still a round that produced NOTHING and is not sent again on the ordinary rung wait.
     #[test]
-    fn a_progress_frame_does_not_end_the_silence_watch() {
+    fn a_progress_frame_ends_the_silence_watch() {
         use letibot_sessionlog::SessionEvent;
         use letibot_turn::{EventSink, TurnEvent};
         let hub = letibot_sessionlog::hub::Hub::new("silence-prefill");
@@ -7423,6 +7460,8 @@ mod endpoint_retry {
         sink.note_speech_to(spoke.clone());
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         sink.note_progress_to(progress.clone());
+        let door_said = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        sink.note_said_to(door_said.clone());
         let watch = SilenceWatch::start(
             hub.clone(),
             // A `hosting = "self"` door is a PROVIDER route, so it is on this side of the fork.
@@ -7430,7 +7469,8 @@ mod endpoint_retry {
             std::time::Duration::from_millis(50),
             "darwin/qwen3.8-flash-next".into(),
             0,
-            spoke,
+            spoke.clone(),
+            door_said.clone(),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         sink.emit(TurnEvent::PromptProgress {
@@ -7452,10 +7492,21 @@ mod endpoint_retry {
             })
             .count();
         assert!(progress.load(std::sync::atomic::Ordering::SeqCst));
-        watch.finish();
+        assert!(
+            door_said.load(std::sync::atomic::Ordering::SeqCst),
+            "a prefill frame is the door speaking about the round"
+        );
+        assert!(
+            !spoke.load(std::sync::atomic::Ordering::SeqCst),
+            "a prefill frame is not an ANSWER: R451's first-byte ladder reads `spoke`"
+        );
+        assert!(
+            !watch.finish(),
+            "a round with a prefill on the screen is not a stalled round, and the streak must not grow"
+        );
         assert_eq!(
-            said, 1,
-            "a prefill longer than the notice is announced as a stall"
+            said, 0,
+            "a round whose prefill is arriving was named silent beside its own counters"
         );
     }
 
@@ -7542,8 +7593,9 @@ mod endpoint_retry {
             std::time::Duration::from_millis(50),
             "deepseek/deepseek-flash".into(),
             0,
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // spoke
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // said
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // stalled
         );
         std::thread::sleep(std::time::Duration::from_millis(300));
         let said = hub

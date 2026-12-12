@@ -80,6 +80,19 @@ pub(crate) fn reading(metrics: &serde_json::Value) -> Option<(u64, u64)> {
     (total > 0).then(|| (n("prefill_tokens_live").unwrap_or(0).min(total), total))
 }
 
+/// A reading of the same gauges for the wait BEFORE a prefill: how many requests the door is holding
+/// for a slot. This is the stage `reading` cannot see - nothing is prefilling, so there is no bar -
+/// and the one the operator's own server makes them sit through: a door with one slot answered a
+/// second request 132 s later with nothing on the screen but the wait row, which reads as a hang.
+/// `None` only when the door says no gauge at all; a `0` is the door saying its queue is empty, and
+/// that is what takes the row's clause down.
+pub(crate) fn waiting(metrics: &serde_json::Value) -> Option<u64> {
+    metrics
+        .get("gauges")?
+        .get("requests_waiting")
+        .and_then(|v| v.as_u64())
+}
+
 /// A reading of llama.cpp's `/slots`: the slot still PREFILLING, since a generating one is at 100%
 /// and is the round's own answer. Nothing ties a request to a slot from here, so it is the door's
 /// first slot working through a prompt (`processed < total`).
@@ -115,6 +128,11 @@ pub(crate) struct Round {
     /// Set by the sink when the stream itself carried the progress: the door needs no endpoint, and
     /// a round that says nothing this way takes the door off `Stream`.
     pub progress: Arc<AtomicBool>,
+    /// Set on ANYTHING the door has said about this round - a progress frame on its stream, a prefill
+    /// reading the watch took, a queue depth. The silence watch reads this as well as `spoke`, and R451
+    /// does not: a door that said "three ahead of you" has not started answering, and a prompt that is
+    /// re-sent while it waits is the very thing the first-byte ladder exists to stop.
+    pub said: Arc<AtomicBool>,
 }
 
 pub(crate) struct PrefillWatch {
@@ -177,8 +195,11 @@ impl PrefillWatch {
             if matches!(plan, Plan::Stream | Plan::Probe | Plan::Nothing) {
                 return;
             }
-            let (turn, spoke, streamed) = (round.turn, round.spoke, round.streamed);
+            let (turn, spoke, streamed, said) =
+                (round.turn, round.spoke, round.streamed, round.said);
             let mut last: Option<Reading> = None;
+            // The queue depth already said, so a wait of two minutes is ONE row that moves.
+            let mut seen: Option<u64> = None;
             let publish = |(processed, total, cache): Reading| {
                 let Some(turn_id) = turn.lock().ok().and_then(|t| t.clone()) else {
                     return;
@@ -198,6 +219,19 @@ impl PrefillWatch {
                 spoke.store(true, Ordering::SeqCst);
                 publish(now);
             }
+            // The queue depth, said to the head that is waiting in it. Once per CHANGE, and a `0` is
+            // a change: it is what takes the clause down when the door admits the request.
+            let tell = {
+                let hub = hub.clone();
+                let door = door.clone();
+                move |queued: u64| {
+                    said.store(true, Ordering::SeqCst);
+                    hub.publish(SessionEvent::DoorQueue {
+                        host: door.clone(),
+                        queued,
+                    });
+                }
+            };
             // The local path's last frame is processed == total, which is what takes the bar down.
             let done = |last: Option<Reading>| {
                 if let Some((processed, total, cache)) = last
@@ -212,18 +246,28 @@ impl PrefillWatch {
                 }
                 // A failure ends the watch: an endpoint that stopped answering is not polled again
                 // this round, and the door keeps its plan for the next one.
-                let Ok(now) = poll(&ep, plan) else {
-                    return done(last);
-                };
-                match now {
-                    Some(now) if last != Some(now) => {
+                match poll(&ep, plan) {
+                    Err(()) => return done(last),
+                    Ok(Some(Pick::Reading(now))) if last != Some(now) => {
                         last = Some(now);
                         spoke.store(true, Ordering::SeqCst);
                         publish(now);
                     }
-                    Some(_) => {}
-                    None if last.is_some() => return done(last),
-                    None => {}
+                    Ok(Some(Pick::Reading(_))) => {}
+                    // Nothing is prefilling and the door says requests are waiting for a slot: this
+                    // round is one of them. Said ONCE per change - two minutes in the line is one row
+                    // that moves, not a frame every poll - and the watch keeps polling, because the
+                    // wait ends with a reading and the bar takes the clause's place.
+                    Ok(Some(Pick::Queued(n))) if last.is_none() => {
+                        if seen != Some(n) {
+                            seen = Some(n);
+                            tell(n);
+                        }
+                    }
+                    // Our OWN prefill ended and the depth the door reports now is somebody else's.
+                    Ok(Some(Pick::Queued(_))) => return done(last),
+                    Ok(None) if last.is_some() => return done(last),
+                    Ok(None) => {}
                 }
                 std::thread::sleep(every);
             }
@@ -249,8 +293,15 @@ impl PrefillWatch {
     }
 }
 
+/// What one poll of a decided door answers: its prefill's own reading, or how many requests it is
+/// holding for a slot. One body carries both, so the wait before the bar is not a second request.
+enum Pick {
+    Reading(Reading),
+    Queued(u64),
+}
+
 /// One poll of a decided endpoint, or `Err` when it stopped answering.
-fn poll(ep: &letibot_http::Endpoint, plan: Plan) -> Result<Option<Reading>, ()> {
+fn poll(ep: &letibot_http::Endpoint, plan: Plan) -> Result<Option<Pick>, ()> {
     let path = match plan {
         Plan::Metrics => "/metrics.json",
         Plan::Slots => "/slots",
@@ -258,8 +309,14 @@ fn poll(ep: &letibot_http::Endpoint, plan: Plan) -> Result<Option<Reading>, ()> 
     };
     let v = answers(ep, path).ok_or(())?;
     Ok(match plan {
-        Plan::Metrics => reading(&v).map(|(processed, total)| (processed, total, 0)),
-        _ => slot_reading(&v),
+        // The prefill first: while a prompt is working the depth the door reports is another
+        // request's, and the bar is the fact this round has.
+        Plan::Metrics => reading(&v)
+            .map(|(processed, total)| Pick::Reading((processed, total, 0)))
+            // A depth of nothing is no fact: it must not take the row's clause down (the bar does
+            // that) and above all it must not be read as the door having said something.
+            .or_else(|| waiting(&v).filter(|n| *n > 0).map(Pick::Queued)),
+        _ => slot_reading(&v).map(Pick::Reading),
     })
 }
 
@@ -422,6 +479,7 @@ mod tests {
             spoke: flag(false),
             streamed: flag(streamed),
             progress: flag(progress),
+            said: flag(false),
         }
     }
 
@@ -435,6 +493,109 @@ mod tests {
             Duration::from_millis(10),
         );
         (hub, w)
+    }
+
+    /// The queue depths the hub was told, in order.
+    fn queue(hub: &Hub) -> Vec<u64> {
+        hub.retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                SessionEvent::DoorQueue { queued, .. } => Some(*queued),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The same endpoint's other fact: the request has not reached a slot, so there is no token
+    /// counter to read - only the depth of the line it is standing in.
+    fn queued(waiting: u64) -> serde_json::Value {
+        serde_json::json!({"gauges": {
+            "requests_prefilling": 0u64,
+            "prefill_tokens_live": 0u64,
+            "prefill_tokens_expected": 0u64,
+            "requests_waiting": waiting,
+            "requests_running": 2u64,
+        }})
+    }
+
+    /// The depth of the line in front of us, off the same body the bar comes from. Present and zero
+    /// is a fact; no gauge at all is not a zero.
+    #[test]
+    fn the_waiting_gauge_is_the_line_and_its_absence_is_nothing() {
+        assert_eq!(
+            waiting(&serde_json::json!({"gauges": {"requests_waiting": 3u64}})),
+            Some(3)
+        );
+        assert_eq!(
+            waiting(&serde_json::json!({"gauges": {"requests_waiting": 0u64}})),
+            Some(0)
+        );
+        assert_eq!(
+            waiting(&serde_json::json!({"gauges": {"requests_running": 2u64}})),
+            None
+        );
+        assert_eq!(waiting(&serde_json::json!({})), None);
+    }
+
+    /// The door is full and says so BEFORE there is a token counter to read: the depth is said once
+    /// per change, and when the door admits the prompt the bar takes the clause's place carrying the
+    /// REAL counters. This is the whole of what the operator could not see for 132 s.
+    #[test]
+    fn a_round_waiting_for_a_slot_says_its_depth_then_the_bar() {
+        let said = Arc::new(AtomicBool::new(false));
+        let at = serve(vec![
+            queued(3),
+            queued(3),
+            queued(5),
+            gauges(1, 1024, 4000),
+            gauges(1, 3072, 4000),
+            gauges(0, 0, 0),
+        ]);
+        let (hub, w) = watch(
+            at.0,
+            false,
+            Round {
+                said: said.clone(),
+                ..round(false, false)
+            },
+        );
+        std::thread::sleep(Duration::from_millis(400));
+        w.finish();
+        assert_eq!(
+            queue(&hub),
+            vec![3, 5],
+            "one row per CHANGE in the line, not one per poll"
+        );
+        assert_eq!(
+            progress(&hub),
+            vec![(1024, 4000), (3072, 4000), (4000, 4000)],
+            "the bar is the door's counters, never its queue depth"
+        );
+        assert!(said.load(Ordering::SeqCst), "the stall watch is told");
+    }
+
+    /// A door that reports an empty line says nothing at all: no row, and above all no word to the
+    /// stall watch - a round whose door is merely idle is the round that watch exists for.
+    #[test]
+    fn a_door_with_nothing_waiting_says_nothing() {
+        let said = Arc::new(AtomicBool::new(false));
+        let at = serve(vec![queued(0), queued(0), queued(0)]);
+        let (hub, w) = watch(
+            at.0,
+            false,
+            Round {
+                said: said.clone(),
+                ..round(false, false)
+            },
+        );
+        std::thread::sleep(Duration::from_millis(120));
+        w.finish();
+        assert!(queue(&hub).is_empty(), "no depth, no row");
+        assert!(progress(&hub).is_empty());
+        assert!(
+            !said.load(Ordering::SeqCst),
+            "an idle door has said nothing"
+        );
     }
 
     #[test]

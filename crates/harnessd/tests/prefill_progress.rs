@@ -35,6 +35,8 @@ enum Kind {
     Slots,
     /// A silent stream and sushi's `/metrics.json`.
     Metrics,
+    /// The same gauges with every slot taken: nothing is prefilling and the door holds the request.
+    Waiting,
 }
 
 /// A door on loopback that records every request it was asked for, and answers the three endpoints
@@ -87,6 +89,15 @@ impl Stub {
                         );
                         reply(&mut s, 200, "application/json", &body);
                     }
+                    "/metrics.json" if kind == Kind::Waiting => {
+                        // The line in front of us, and no token counter to read: the door holds the
+                        // request for a slot, which is the fact the bar cannot carry.
+                        let body = "{\"gauges\":{\"requests_prefilling\":0,\
+                             \"prefill_tokens_live\":0,\"prefill_tokens_expected\":0,\
+                             \"requests_waiting\":3,\"requests_running\":2}}"
+                            .to_string();
+                        reply(&mut s, 200, "application/json", &body);
+                    }
                     "/slots" if kind == Kind::Slots => {
                         // `llama-server`'s own shape, one object per slot, mid-prefill.
                         let body = format!(
@@ -105,8 +116,13 @@ impl Stub {
                             stream_answer(&mut s, true);
                         } else {
                             // Long enough that the round waits for its first token while the watch
-                            // polls - the wait is the thing a bar is drawn for.
-                            std::thread::sleep(Duration::from_millis(2500));
+                            // polls - the wait is the thing a bar is drawn for. A door holding every
+                            // slot is the same wait with nothing even started.
+                            std::thread::sleep(Duration::from_millis(if kind == Kind::Waiting {
+                                3000
+                            } else {
+                                2500
+                            }));
                             stream_answer(&mut s, false);
                         }
                     }
@@ -244,6 +260,18 @@ fn readings(hub: &Hub, from: usize) -> Vec<(u64, u64)> {
         .collect()
 }
 
+/// What the door said about the line in front of this round: `(host, depth)`, in order.
+fn depths(hub: &Hub, from: usize) -> Vec<(String, u64)> {
+    hub.retained()
+        .into_iter()
+        .skip(from)
+        .filter_map(|e| match e.event {
+            SessionEvent::DoorQueue { host, queued } => Some((host, queued)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A config for one session of this file, on the byte vocabulary and one self-hosted door, so
 /// nothing here needs a GGUF, a llama.cpp or a model file of any kind.
 fn config(scratch: &std::path::Path, tag: &str, door: &str) -> Config {
@@ -272,8 +300,9 @@ fn config(scratch: &std::path::Path, tag: &str, door: &str) -> Config {
 }
 
 /// One session on `door`, opened on its own registry and hub, with `turns` prompts run on this
-/// thread. The hub is read afterwards, which is where every reading this file asserts on lives.
-fn run(parts: &Parts, cfg: &Config, door_url: &str, turns: usize) -> (Vec<(u64, u64)>, usize) {
+/// thread. The hub comes back as well as the readings, which is where everything this file asserts
+/// on lives - the bar and the door's queue depth alike.
+fn run(parts: &Parts, cfg: &Config, door_url: &str, turns: usize) -> (Arc<Hub>, Vec<(u64, u64)>) {
     let registry = Registry::new();
     let hub = registry.new_hub(cfg.session_id.clone());
     registry
@@ -309,7 +338,7 @@ fn run(parts: &Parts, cfg: &Config, door_url: &str, turns: usize) -> (Vec<(u64, 
     let seen = readings(&hub, before);
     drop(h);
     registry.close();
-    (seen, before)
+    (hub, seen)
 }
 
 #[test]
@@ -329,6 +358,7 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
     let on_the_stream = Stub::serve(Kind::Stream);
     let silent = Stub::serve(Kind::Slots);
     let metrics = Stub::serve(Kind::Metrics);
+    let held = Stub::serve(Kind::Waiting);
     let file = |door: &str, url: &str| {
         format!(
             "[provider.{door}]\nprotocol = \"chat-completions\"\nkey = \"sk-not-used\"\n\
@@ -339,10 +369,11 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         scratch.join("letibot/providers.toml"),
         format!(
             "# Written by prefill_progress.rs. Nothing here is the operator's file.\n\
-             {}{}{}",
+             {}{}{}{}",
             file("darwin", &on_the_stream.url()),
             file("silent", &silent.url()),
             file("sushi", &metrics.url()),
+            file("held", &held.url()),
         ),
     )
     .expect("the config file");
@@ -353,7 +384,7 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
 
     // ── A. The door answers `return_progress`: the stream carries the bar ─────────────────────
     let cfg = config(&scratch, "stream", "darwin");
-    let (seen, _) = run(&parts, &cfg, &on_the_stream.url(), 1);
+    let (_, seen) = run(&parts, &cfg, &on_the_stream.url(), 1);
     assert!(
         seen.contains(&(TOTAL / 2, TOTAL)),
         "the stream's own prompt_progress became the bar: {seen:?}"
@@ -380,7 +411,7 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
 
     // ── B. A silent stream and a llama.cpp `/slots`: polled, once the door is learned ────────
     let cfg = config(&scratch, "slots", "silent");
-    let (first, _) = run(&parts, &cfg, &silent.url(), 1);
+    let (_, first) = run(&parts, &cfg, &silent.url(), 1);
     assert!(
         first.is_empty(),
         "a stream-progress door is not polled on its first round: {first:?}"
@@ -393,7 +424,7 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
     );
     // The same door, learned: the next rounds ask its own endpoint instead.
     let cfg = config(&scratch, "slots-2", "silent");
-    let (second, _) = run(&parts, &cfg, &silent.url(), 2);
+    let (_, second) = run(&parts, &cfg, &silent.url(), 2);
     assert!(
         second.contains(&(TOTAL / 2, TOTAL)),
         "the slot's counters became the bar: {second:?}"
@@ -412,13 +443,13 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
 
     // ── C. sushi's shape, unchanged: a silent stream whose door answers `/metrics.json` ──────
     let cfg = config(&scratch, "metrics", "sushi");
-    let (first, _) = run(&parts, &cfg, &metrics.url(), 1);
+    let (_, first) = run(&parts, &cfg, &metrics.url(), 1);
     assert!(
         first.is_empty(),
         "nothing to poll on the first round: {first:?}"
     );
     let cfg = config(&scratch, "metrics-2", "sushi");
-    let (second, _) = run(&parts, &cfg, &metrics.url(), 2);
+    let (_, second) = run(&parts, &cfg, &metrics.url(), 2);
     assert!(
         second.contains(&(TOTAL / 2, TOTAL)),
         "the gauges became the bar, as they always did: {second:?}"
@@ -427,5 +458,28 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         metrics.asked("/metrics.json") >= 1,
         "its gauges are the endpoint polled: {:?}",
         metrics.paths()
+    );
+
+    // ── D. sushi with every slot taken: the wait row says how many stand ahead of us ─────────
+    // The first round is the one that learns this door answers `/metrics.json`; the second is the
+    // wait. The gauges carry `requests_waiting: 3` and NO prefill counter, which is the whole of
+    // what the door knows while it holds the request - and the bar must not start on it.
+    let cfg = config(&scratch, "held", "held");
+    let _ = run(&parts, &cfg, &held.url(), 1);
+    // A second session on the SAME door: what was learned is the door's, not the session's.
+    let cfg = config(&scratch, "held-2", "held");
+    let (hub, second) = run(&parts, &cfg, &held.url(), 2);
+    let said = depths(&hub, 0);
+    assert!(
+        said.iter().any(|(_, n)| *n == 3),
+        "a door holding every slot says how many requests stand ahead: {said:?}"
+    );
+    assert!(
+        said.iter().all(|(host, _)| host.starts_with("127.0.0.1:")),
+        "the line names the door it was said by, as the wait row does: {said:?}"
+    );
+    assert!(
+        second.is_empty(),
+        "a queue depth is not a prefill bar - it counts requests, not tokens: {second:?}"
     );
 }
