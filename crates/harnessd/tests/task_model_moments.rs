@@ -2,10 +2,13 @@
 //! door each of the child's rounds actually reached, and that the switch did not end its turn.
 //!
 //! The property is the landing, not the queueing. A line that reaches the child's queue is what
-//! the base already did; what these pin is that the child's own turn takes it at the moment named
-//! - `next-round` moves the NEXT round and finishes the one in flight, `turn-end` finishes EVERY
-//! round of the turn on the model it started on, `now` drops the call in flight and re-asks that
-//! same round on the new model - and that in all three the child answers, with no `turn_failed`.
+//! the base already did; what these pin is that the child's own turn takes it at the moment named:
+//!
+//! - `next-round` moves the NEXT round and finishes the one in flight;
+//! - `turn-end` finishes EVERY round of the turn on the model it started on;
+//! - `now` drops the call in flight and re-asks that same round on the new model;
+//!
+//! and that in all three the child answers, with no `turn_failed`.
 //!
 //! The evidence is which loopback door received which of the child's requests, and the `model`
 //! field of the body it received: the child starts on `deepseek` (door A) and is told `glm`, whose
