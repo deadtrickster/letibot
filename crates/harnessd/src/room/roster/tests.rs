@@ -282,14 +282,14 @@ fn a_child_and_a_gatekeeper_join_their_roots_project_room() {
     std::fs::create_dir_all(&clone).expect("a clone");
     let roster = Roster::new(letibot_sessionlog::registry::Registry::new());
     let want = letibot_room::project_key(&project.display().to_string());
-    let top = roster.room_key_of("s-top", None, &project.display().to_string());
+    let top = roster.room_key_of("s-top", None, None, &project.display().to_string());
     assert_eq!(top, want, "a plain folder is its own project");
     // The child is not in the registry yet, so its parent's row is absent too: the own-workspace
     // answer is what a dangling chain gives, and the registry-backed chain is `project_of_session`.
-    let child = roster.room_key_of("s-child", Some("s-top"), &clone.display().to_string());
+    let child = roster.room_key_of("s-child", Some("s-top"), None, &clone.display().to_string());
     assert_ne!(child, "");
     let gate_id = letibot_sessionlog::gatekeeper_session(&project);
-    let gate = roster.room_key_of(&gate_id, None, &clone.display().to_string());
+    let gate = roster.room_key_of(&gate_id, None, None, &clone.display().to_string());
     assert_eq!(gate, want, "a gatekeeper carries its project's key");
     let (ps, cs) = (project.display().to_string(), clone.display().to_string());
     let rows = vec![

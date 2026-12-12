@@ -915,6 +915,7 @@ fn tell(s: &Seated, rows: Vec<Member>) {
     let said = s.call(Request::Members {
         rows,
         root: String::new(),
+        subtree: false,
     });
     assert!(
         !matches!(said, Response::Refused { .. }),

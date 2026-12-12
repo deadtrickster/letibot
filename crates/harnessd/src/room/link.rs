@@ -22,6 +22,10 @@ pub const PANE_READ_EVERY_MS: u64 = 1_000;
 #[derive(Default)]
 pub struct LateRoom {
     slot: Mutex<Option<Arc<SessionRoom>>>,
+    /// What to say while there is no connection, in this session's own case - set by the daemon that
+    /// opened it. A session with no room refuses for one of four different reasons, and the one
+    /// sentence this type used to carry said the coordinator was down for all of them.
+    why: Mutex<String>,
 }
 
 impl LateRoom {
@@ -32,13 +36,31 @@ impl LateRoom {
     pub fn set(&self, room: Arc<SessionRoom>) {
         *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(room);
     }
+
+    /// Say why this session has no room, in the words a model reading the refusal is owed.
+    pub fn explaining(&self, why: impl Into<String>) {
+        *self.why.lock().unwrap_or_else(|e| e.into_inner()) = why.into();
+    }
+
+    fn refusal(&self, verb: &str, args: &serde_json::Value) -> Result<String, String> {
+        let why = self.why.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if why.is_empty() {
+            // Nobody said why - a fixture, or a caller that built this slot itself.
+            return letibot_tools::builtins::room::RoomLink::call(
+                &letibot_tools::builtins::room::NoRoom,
+                verb,
+                args,
+            );
+        }
+        Err(why)
+    }
 }
 
 impl letibot_tools::builtins::room::RoomLink for LateRoom {
     fn call(&self, verb: &str, args: &serde_json::Value) -> Result<String, String> {
         match self.get() {
             Some(room) => room.call(verb, args),
-            None => letibot_tools::builtins::room::NoRoom.call(verb, args),
+            None => self.refusal(verb, args),
         }
     }
 
@@ -94,6 +116,13 @@ pub struct SessionRoom {
     todo_seen: Mutex<Option<std::collections::BTreeMap<String, String>>>,
     /// The harness's presence facts, sent on every tick. `None` on a fixture's link.
     seat: Arc<Mutex<Option<Arc<super::seat::SeatCell>>>>,
+    /// The Claude/MCP seat whose SUBTREE this session's room is, when it is one: the seat is asked in
+    /// as a guest (its side of the conversation reads the room as channel items), and the room ends
+    /// with its last member. `None` on a session that is in its project's room.
+    subtree: Mutex<Option<String>>,
+    /// Set once the seat was taken in, so the tick stops asking. A seat that is not connected yet is
+    /// asked again a second later: a bridge redials, and the room outlives that.
+    seat_taken_in: std::sync::atomic::AtomicBool,
 }
 
 /// Tell the room `session` has taken chat up to `seq`, which is its seen mark: the room retells
@@ -207,6 +236,32 @@ pub fn retire(session: &str) -> Result<String, String> {
 
 /// Chat lines the daemon keeps per session for its feed.
 pub const RECENT_CHAT: usize = 100;
+
+/// A subtree room ends with its last member: the link tells the room the tree it was holding has lost
+/// this session - the rest of the tree, as its roster has it - and the room drops it when the members
+/// left are none and nobody is connected. Which of those rows are still connected is the ROOM's
+/// question, and it prunes them there: a link's own picture is a second old, and two members closing
+/// together would each vouch for the other.
+impl Drop for SessionRoom {
+    fn drop(&mut self) {
+        if self.subtree_seat().is_none() {
+            return;
+        }
+        let Some(roster) = self.roster.as_ref() else {
+            return;
+        };
+        let rows: Vec<letibot_room::Member> = roster
+            .members(&self.project)
+            .into_iter()
+            .filter(|m| m.session != self.session)
+            .collect();
+        let _ = self.client.request(&Request::Members {
+            rows,
+            root: String::new(),
+            subtree: true,
+        });
+    }
+}
 
 impl std::fmt::Debug for SessionRoom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -384,6 +439,8 @@ impl SessionRoom {
             // been up for an hour did not witness anything, so no marker is written.
             seen: Mutex::new(letibot_room::room_started_ms(socket)),
             bell,
+            subtree: Mutex::new(None),
+            seat_taken_in: std::sync::atomic::AtomicBool::new(false),
         });
         SessionRoom::reader(&room);
         links()
@@ -414,6 +471,10 @@ impl SessionRoom {
                     // poll rather than on a change is what makes that self-healing.
                     me.say_who_is_here();
                     me.say_how_i_am();
+                    // The seat whose subtree this room is, taken in as a guest: its side of the
+                    // conversation reads the room as channel items, and until it is in, the room is
+                    // the sessions' alone. Asked again each tick until it answers yes.
+                    me.ask_the_seat_in();
                     // And a gap in the bell, said once. A connection that was down and is back
                     // was handed a count with its `Welcome`; the events are gone, so the session is
                     // woken to re-read the state rather than left believing it heard everything.
@@ -437,12 +498,52 @@ impl SessionRoom {
         };
         let rows = roster.members(&self.project);
         let root = roster.root(&self.project);
-        let _ = self.client.request(&Request::Members { rows, root });
+        let _ = self.client.request(&Request::Members {
+            rows,
+            root,
+            subtree: self.subtree_seat().is_some(),
+        });
     }
 
     /// The cell this link reads the session's presence from.
     pub fn set_seat(&self, seat: Arc<super::seat::SeatCell>) {
         *self.seat.lock().unwrap_or_else(|e| e.into_inner()) = Some(seat);
+    }
+
+    /// This session's room is a Claude/MCP seat's SUBTREE: `seat` is taken in as a guest, and the
+    /// room ends when its last member's link closes. Called by the daemon that opened a session whose
+    /// parent edge names a seat, before the link is handed out.
+    pub fn subtree_of(&self, seat: impl Into<String>) {
+        *self.subtree.lock().unwrap_or_else(|e| e.into_inner()) = Some(seat.into());
+    }
+
+    fn subtree_seat(&self) -> Option<String> {
+        self.subtree
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Ask this room to take the seat in as a guest. Idempotent - the room answers a second ask for a
+    /// seat that is already in with the same roster - and quiet: a seat that is not connected yet is
+    /// the ordinary case at the moment a session opens.
+    fn ask_the_seat_in(&self) {
+        use std::sync::atomic::Ordering;
+        let Some(seat) = self.subtree_seat() else {
+            return;
+        };
+        if self.seat_taken_in.load(Ordering::Relaxed) {
+            return;
+        }
+        let request = Request::Invite {
+            room: self.mine.clone(),
+            session: seat,
+        };
+        // A seat nobody answers to yet, and a coordinator too busy to say, are both the next tick's
+        // problem: neither is worth a line in the log.
+        if let Ok(Response::Roster { .. }) = self.client.request(&request) {
+            self.seat_taken_in.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn seat(&self) -> Option<Arc<super::seat::SeatCell>> {

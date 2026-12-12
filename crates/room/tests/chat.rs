@@ -940,6 +940,7 @@ fn a_room_is_labelled_by_its_project_folder() {
     a1.call(Request::Members {
         rows: Vec::new(),
         root: root.display().to_string(),
+        subtree: false,
     });
     // The operator is the seat that reads every project's row; a bridge is in its own project's
     // now, and `rooms` tells it which.
@@ -969,6 +970,7 @@ fn tell(s: &Seated, rows: Vec<letibot_room::Member>) {
     s.call(Request::Members {
         rows,
         root: String::new(),
+        subtree: false,
     });
 }
 
@@ -1320,6 +1322,7 @@ fn a_review_queue_reads_and_answers_as_gatekeeper_at_its_project() {
     gk.call(Request::Members {
         rows: Vec::new(),
         root: root.display().to_string(),
+        subtree: false,
     });
     let a1 = seat(&server, "s-a1", &key, Seat::Session);
 
@@ -1622,6 +1625,7 @@ fn a_gatekeeper_sits_in_its_project_room_and_not_in_host() {
     gk.call(Request::Members {
         rows: Vec::new(),
         root: root.display().to_string(),
+        subtree: false,
     });
     let a1 = seat(&server, "s-a1", &key, Seat::Session);
 

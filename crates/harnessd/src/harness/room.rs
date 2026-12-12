@@ -45,12 +45,11 @@ impl Harness {
 
     /// The room's reminders and asks onto this session's board: a row per held item and per owed
     /// answer, with settled asks applied. Carried by the idle check, so no model call is needed. A
-    /// subagent returns 0 (top-level only); a room that does not answer clears the rows.
+    /// session with no room - a subagent - returns 0; a room that does not answer clears the rows.
     pub fn fill_room_board(&mut self) -> usize {
-        // The room's rule, said here as well as at the door. See this function's own doc.
-        if self.cfg.parent_session_id.is_some() {
-            return 0;
-        }
+        // The rule is HAS A ROOM, not HAS A PARENT: a session a Claude seat started has a parent and
+        // a room of its own (the seat's subtree), and its asks and reminders are the ones this pass
+        // exists to carry. A subagent has neither a link nor a connector, so it still gets 0.
         self.relink_room();
         let Some(room) = self.room.clone() else {
             return 0;

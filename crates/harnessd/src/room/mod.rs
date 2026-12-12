@@ -94,6 +94,11 @@ pub fn socket_exists() -> bool {
 /// Whether a session is a top-level service, the kind that joins the room. A subagent speaks
 /// through its parent, and so does a package a Claude Code seat started (`--parent-seat`).
 /// A tag's agent is the exception: a child that holds a seat of its own.
+///
+/// A session a seat STARTED is the other exception, and it is not asked here: its parent edge names
+/// the seat rather than a session, which is a question about the tree and not about the config -
+/// `crate::room::roster::Roster::seat_of`, read by `Harness::open`, and the room it joins is that
+/// seat's subtree (`subtree_key`).
 pub fn is_top_level(cfg: &crate::config::Config) -> bool {
     if cfg.parent_seat.is_some() {
         return false;

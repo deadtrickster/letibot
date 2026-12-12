@@ -6245,6 +6245,14 @@ impl SessionSource for StoreSessions {
         Some(self.keyed_brief(&g, s))
     }
 
+    /// Which seat started each session, in one read: what a seat's SUBTREE room is worked out from.
+    /// A store that cannot be read says nobody started anything, which leaves every session in the
+    /// room its folder makes - the behaviour there was before subtree rooms.
+    fn starters(&self) -> Vec<(String, String)> {
+        let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        g.session_starters().unwrap_or_default()
+    }
+
     /// Conversation search: one session's rows, or the project's the asking session belongs to.
     /// `all` takes the sessions that are not the operator's own; without it a search reads the
     /// conversations they started - archived ones included - and nothing a subagent, a package,

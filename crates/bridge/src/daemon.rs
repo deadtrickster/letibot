@@ -342,9 +342,12 @@ fn daemon_args(
         "--bash".into(),
         // See this function's doc: a package's daemon serves no queue.
         "--no-queue".into(),
-        // A package is this seat's child, not a top-level service, so it stays out of the room.
+        // A package is this seat's child, not a top-level service. The value is the SEAT'S ID and
+        // not the label it is drawn by: a session that seat started joins its starter's SUBTREE
+        // room, and the id is the one identity both halves of a start agree on - `lab2x1/cc-<conv>`
+        // here, and `cc-<conv>` as the parent edge of a session created later in a running daemon.
         "--parent-seat".into(),
-        crate::rooms::handle(),
+        crate::rooms::seat(),
     ];
     // The id the daemon's own first session must have. A package's owner row, its worktree and the
     // branch `pk/<sid8>/<name>` are all named by it, and all three exist before the session does, so
@@ -1575,8 +1578,9 @@ mod tests {
         }
     }
 
-    /// A package is the seat's child: every daemon the bridge starts names the seat, so its
-    /// sessions are not top-level services and never join the room.
+    /// A package is the seat's child, and the daemon is told the seat's ID rather than the label it
+    /// is drawn by: the id is what a session created later in a running daemon carries as its parent,
+    /// so the two halves of one seat meet in one subtree room.
     #[test]
     fn every_daemon_the_bridge_starts_names_its_parent_seat() {
         let d = a_daemon();
@@ -1585,10 +1589,14 @@ mod tests {
             .iter()
             .position(|a| a == "--parent-seat")
             .unwrap_or_else(|| panic!("no --parent-seat: {args:?}"));
+        let said = args.get(at + 1).cloned().unwrap_or_default();
+        let id =
+            letibot_room::SeatId::parse(&said).unwrap_or_else(|| panic!("not a seat id: {said:?}"));
         assert!(
-            args.get(at + 1).is_some_and(|h| h.starts_with("cc@")),
-            "{args:?}"
+            id.local().starts_with("cc-"),
+            "a bridge's seat is `cc-…`: {said:?}"
         );
+        assert_eq!(said, super::super::rooms::seat(), "the seat it speaks as");
     }
 
     /// A provider is `--provider NAME`; anything else is the local binding `--model`. A bridge

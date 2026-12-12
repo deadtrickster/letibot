@@ -1028,6 +1028,39 @@ room. Nothing about it is a protocol change: `room` was always the field a `hell
 `room_say` or `room_ask` with no `room` argument says it in that seat's own room, exactly as a
 session's `say` does; `rooms` lists the two it may use.
 
+**The seat's subtree room.** A session started from a Claude seat has no room of its own: it hangs
+from the seat's conversation (`parent_session_id = cc-<conversation>`, or a daemon started with
+`--parent-seat <seat id>`), which is no session at all, so nothing holds it and it would be in no
+room. It is instead in ONE room per seat - that seat's *subtree* - so the seat and everything it
+started can talk to each other and to the person.
+
+- **Its name is derived, never invented.** `letibot_room::subtree_key(seat)` is the first twelve hex
+  of `sha256("letibot/subtree/" + the seat's local half)`, and the room is `room_name(host key, that
+  key)` - the one shape a room's name has. A full seat id (`lab2x1/cc-abc`) and the local half alone
+  (`cc-abc`) answer the same key, which is what makes a daemon started with `--parent-seat` and a
+  session created later in a running daemon land in one room.
+- **Its members are the tree the seat hangs from.** A session is in it when the top of its parent
+  chain hangs from the seat - by the store's `starter` (what the bridge writes), or, before that
+  write lands, by a parent edge that names no session. Children of those sessions are in the tree
+  too, at any depth, as `sub` rows - the tree is the tree, exactly as it is in a project's room, and
+  a room's roster draws only its top-level rows - so a subagent is in the room it works under and is
+  not an addressee (it speaks through its parent). The seat itself is a GUEST of the room, asked in
+  by a member's link, so its side of the conversation reads the room as channel items.
+- **Who sees it.** The members, the operator (a wide seat is in every room), and a guest the room
+  was asked to take in. Another project's seat is refused exactly as it is for a project's room
+  (`not_your_room`), and its name is not one this room answers.
+- **It ends with its last member.** The room is told, with the tree, that the room is a SEAT's
+  subtree (`Members`' `subtree`, the daemon's word - a project's room of a fixture is folder-less and
+  empty too, so a key or a root cannot say it). When a member's link closes, the daemon says what is
+  left of its tree; the room prunes a leaving member's list to the connections it has now (a link's
+  picture is a second old, and two members closing together would each vouch for the other), and
+  DROPS a subtree room whose tree is empty and which nobody is left connected to. A room with a
+  queued item in it is not empty in the sense that matters and is left alone. A coordinator restart
+  rebuilds rooms from the connections that come back, and the chat log keeps every message: the
+  derived name means the same seat's next session finds the same room again. Nothing but a member's
+  own link can end it, which is the point - a room that died under a running child would be worse
+  than one that outlived a SIGKILL.
+
 **The seat, and the name it is drawn by.** A seat has two things and they are not the same thing.
 
 Its **id** is `<host>/<local>`: `lab2x1/s-1792687430252160872` for a letibot session,

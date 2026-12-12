@@ -80,6 +80,35 @@ pub fn project_key(root: &str) -> String {
         .collect()
 }
 
+/// What a subtree key hashes: a domain of its own, so a seat's room can never be a folder's by
+/// accident, and a seat renamed by hand cannot land on a project's key.
+const SUBTREE_DOMAIN: &str = "letibot/subtree/";
+
+/// The room one Claude/MCP seat's sessions share - the seat's SUBTREE room. `starter` is the seat's
+/// identity as the tree spells it: a full seat id (`lab2x1/cc-<conversation>`) or the local half
+/// alone (`cc-<conversation>`). Both answer the same key, because the digest is taken over the local
+/// half only - which is what lets an `--parent-seat` daemon and a session it creates later in the
+/// same seat meet in one room. Twelve hex, so a room's name keeps the one shape it has.
+///
+/// Empty for an empty starter: a seat nobody named is no room.
+pub fn subtree_key(starter: &str) -> String {
+    use sha2::Digest;
+    let starter = starter.trim();
+    let local = crate::SeatId::parse(starter).map_or_else(|| starter.to_string(), |id| id.local);
+    if local.is_empty() {
+        return String::new();
+    }
+    let mut h = sha2::Sha256::new();
+    h.update(SUBTREE_DOMAIN.as_bytes());
+    h.update(local.as_bytes());
+    let digest = h.finalize();
+    digest
+        .iter()
+        .take(PROJECT_KEY_LEN / 2)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The room a project is: `<host key>/<project key>`, or the bare host key for [`DEFAULT_PROJECT`].
 /// Both halves are needed - the host key tells two boxes apart, the project key two projects on one box
 /// - and [`room_of_name`] reads the pair back.

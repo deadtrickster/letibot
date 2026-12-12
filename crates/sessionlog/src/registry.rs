@@ -679,6 +679,14 @@ pub trait SessionSource: Send + Sync {
             .filter(|s| s.parent_session_id.as_deref() == Some(parent_id))
             .collect()
     }
+    /// `(session, the seat that started it)` for every session on disk that records one. A session's
+    /// starter is the one trace a seat's SUBTREE hangs from when the parent edge names no session
+    /// (a daemon's own first session under `--parent-seat` has no edge at all), so the room's roster
+    /// reads them in one call rather than one per row. The default is empty: a source that keeps
+    /// none says so instead of costing a walk.
+    fn starters(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
     /// Make the name durable. An empty title clears it. The default refuses, and refusing is the
     /// point: a registry with no source has nowhere to write it.
     fn set_title(&self, _session_id: &str, _title: &str) -> Result<(), String> {
@@ -2836,6 +2844,13 @@ impl Registry {
         let rows = self.live_rows(|_, _| true);
         let stored: Vec<StoredBrief> = self.source().map(|s| s.list()).unwrap_or_default();
         self.assemble(rows, stored)
+    }
+
+    /// `(session, the seat that started it)` for the store's rows, in one read - what a seat's
+    /// subtree room is worked out from. Empty for a registry with no store, and for a store whose
+    /// rows record no starter (a session this build's daemons and bridges did not open).
+    pub fn starters(&self) -> Vec<(String, String)> {
+        self.source().map(|s| s.starters()).unwrap_or_default()
     }
 
     /// The live entries `keep` accepts (called with the id and the entry's parent), cloned out

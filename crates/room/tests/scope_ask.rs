@@ -116,6 +116,7 @@ impl Seated {
         self.call(Request::Members {
             rows,
             root: root.to_string_lossy().into_owned(),
+            subtree: false,
         });
     }
 

@@ -32,6 +32,10 @@ pub struct Roster {
     cache: Mutex<Option<Snapshot>>,
     /// How many times the store was listed, for the tests and the measurement.
     lists: std::sync::atomic::AtomicU64,
+    /// This session, and the Claude/MCP seat it hangs from when it hangs from one - set by the daemon
+    /// that opened it, so the room it is in holds it even in the seconds before the seat's own
+    /// `starter` write lands on the store's row.
+    own: Mutex<Option<(String, Option<String>)>>,
 }
 
 /// A listing is also dropped after this long, because another daemon writes the shared store and
@@ -42,6 +46,9 @@ struct Snapshot {
     version: u64,
     at: std::time::Instant,
     briefs: Arc<Vec<SessionBrief>>,
+    /// `(session, the seat that started it)`, read with the listing: a seat's subtree is worked out
+    /// from it, and it is one read per rebuild rather than one per row.
+    starters: HashMap<String, String>,
     answers: HashMap<String, (Vec<Member>, String)>,
 }
 
@@ -52,7 +59,20 @@ impl Roster {
             projects: Mutex::new(HashMap::new()),
             cache: Mutex::new(None),
             lists: std::sync::atomic::AtomicU64::new(0),
+            own: Mutex::new(None),
         })
+    }
+
+    /// Say which session this roster belongs to and which seat it hangs from, if any. Chained by the
+    /// open, before the roster is handed to a link as a [`RosterSource`].
+    pub fn knowing(&self, me: &str, seat: Option<&str>) -> &Self {
+        *self.own.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((me.to_string(), seat.map(str::to_string)));
+        self
+    }
+
+    fn own(&self) -> Option<(String, Option<String>)> {
+        self.own.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// How many full listings of the store this roster has made.
@@ -76,6 +96,7 @@ impl Roster {
                 version,
                 at: std::time::Instant::now(),
                 briefs: Arc::new(self.registry.list()),
+                starters: self.registry.starters().into_iter().collect(),
                 answers: HashMap::new(),
             });
         }
@@ -107,14 +128,31 @@ impl Roster {
                 .into_iter()
                 .filter(|r| in_the_roster(r.live, r.moved_ms, now))
                 .collect();
-            let members = members_of(&rows, project, |w| self.project_of(w));
-            let root = snap
-                .briefs
-                .iter()
-                .filter(|b| b.parent_session_id.is_none())
-                .map(|b| self.project_of(&b.wiring.workspace))
-                .find(|root| !root.is_empty() && letibot_room::project_key(root) == project)
-                .unwrap_or_default();
+            // A room whose key is a SEAT's is that seat's subtree, and its membership is the tree the
+            // seat started rather than any folder's. The own row is held aside because a session
+            // opened ages before its seat's `starter` reaches the store is still in its own room.
+            let own = self.own();
+            let (members, root) =
+                match subtree_starter(&rows, &snap.starters, own.as_ref(), project) {
+                    Some(starter) => (
+                        subtree_members_of(&rows, &snap.starters, &starter, own.as_ref()),
+                        // No folder: a subtree is one seat's work, and naming its root would put a
+                        // project's label on a room that is not the project's.
+                        String::new(),
+                    ),
+                    None => {
+                        let root = snap
+                            .briefs
+                            .iter()
+                            .filter(|b| b.parent_session_id.is_none())
+                            .map(|b| self.project_of(&b.wiring.workspace))
+                            .find(|root| {
+                                !root.is_empty() && letibot_room::project_key(root) == project
+                            })
+                            .unwrap_or_default();
+                        (members_of(&rows, project, |w| self.project_of(w)), root)
+                    }
+                };
             snap.answers
                 .insert(project.to_string(), (members.clone(), root.clone()));
             (members, root)
@@ -172,10 +210,18 @@ impl Roster {
 }
 
 impl Roster {
-    /// The room key a session joins: a queue reviewer's is the key its id carries, any other
-    /// session's is its chain root's project, so a child or a clone under a temp dir is in its
-    /// parent's room. `parent` and `workspace` stand in for a session the registry has not got yet.
-    pub fn room_key_of(&self, id: &str, parent: Option<&str>, workspace: &str) -> String {
+    /// The room key a session joins. A queue reviewer's is the key its id carries; a session started
+    /// from a Claude/MCP seat - a parent edge that names no session row - is in that seat's SUBTREE
+    /// room; any other session's is its chain root's project, so a child or a clone under a temp dir
+    /// is in its parent's room. `parent`, `seat` and `workspace` stand in for a session the registry
+    /// has not got yet, `seat` being the `--parent-seat` a daemon was started with.
+    pub fn room_key_of(
+        &self,
+        id: &str,
+        parent: Option<&str>,
+        seat: Option<&str>,
+        workspace: &str,
+    ) -> String {
         if letibot_sessionlog::is_gatekeeper_session(id)
             && let Some(key) = id
                 .rsplit('-')
@@ -198,12 +244,53 @@ impl Roster {
                 moved_ms: 0,
             });
         }
+        // The parent edge decides when there is one: a subagent's parent is a session, and a session
+        // a bridge started hangs off the seat's local half, which is no session at all. `seat` is
+        // only asked when the edge says nothing - and never for a child, because every session a
+        // bridge-started daemon opens inherits that daemon's `--parent-seat`.
+        let starter = match parent.filter(|p| !p.trim().is_empty()) {
+            Some(_) => {
+                let starters: HashMap<String, String> =
+                    self.registry.starters().into_iter().collect();
+                starter_of_row(&rows, &starters, id)
+            }
+            None => seat
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    let starters: HashMap<String, String> =
+                        self.registry.starters().into_iter().collect();
+                    starter_of_row(&rows, &starters, id)
+                }),
+        };
+        if let Some(starter) = starter {
+            return letibot_room::subtree_key(&starter);
+        }
         let root = self.project_of_session(&rows, id);
         if root.is_empty() {
             String::new()
         } else {
             letibot_room::project_key(&root)
         }
+    }
+
+    /// The Claude/MCP seat this session's room hangs from, or `None` for one that hangs from a
+    /// session (a subagent) or from nothing. The same answer [`Roster::room_key_of`] derives its key
+    /// from, asked by the open for the two things the link needs besides the key: whether this
+    /// session joins a room at all, and which seat to ask in as a guest.
+    pub fn seat_of(&self, id: &str, parent: Option<&str>, seat: Option<&str>) -> Option<String> {
+        if let Some(parent) = parent.filter(|p| !p.trim().is_empty()) {
+            return is_seat(parent).then(|| parent.to_string());
+        }
+        seat.filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                let briefs = self.with_snapshot(|s| s.briefs.clone());
+                let rows = Self::rows_of(&briefs);
+                let starters: HashMap<String, String> =
+                    self.registry.starters().into_iter().collect();
+                starter_of_row(&rows, &starters, id)
+            })
     }
 }
 
@@ -271,13 +358,116 @@ pub fn members_of(
             }
         })
         .collect();
+    arranged(rows, &mine)
+}
+
+/// Whether `name` is a Claude/MCP seat's identity rather than a session's: the local half of a seat
+/// id (`cc-<conversation>`, which is what a bridge writes as a session's parent), a full seat id
+/// whose local half is one, or the `cc@<folder>:<name>` handle an older `--parent-seat` carried. A
+/// session id, a gatekeeper's and anything else answer no: only a seat has a subtree room.
+pub fn is_seat(name: &str) -> bool {
+    let name = name.trim();
+    if let Some(id) = letibot_room::SeatId::parse(name) {
+        return id.local().starts_with("cc-");
+    }
+    name.starts_with("cc-") || name.starts_with("cc@")
+}
+
+/// The seat a session's whole chain hangs from, or `None` when it hangs from a session or from
+/// nothing. The top of the chain is walked first, and two facts can say which seat it is: the
+/// store's `starter` for that row (what a bridge or a daemon wrote down), or - before that write
+/// lands - a parent edge that names no session at all.
+pub fn starter_of_row(
+    rows: &[Row<'_>],
+    starters: &HashMap<String, String>,
+    id: &str,
+) -> Option<String> {
+    let mut at = id.to_string();
+    for _ in 0..64 {
+        let row = rows.iter().find(|r| r.session == at)?;
+        match row.parent {
+            // A parent the tree holds is a session: nothing under a subagent is a seat's subtree.
+            Some(parent) if rows.iter().any(|r| r.session == parent) => at = parent.to_string(),
+            // A parent that names no row is the seat, when it is one.
+            Some(parent) => return is_seat(parent).then(|| parent.to_string()),
+            None => {
+                return starters.get(row.session).filter(|s| is_seat(s)).cloned();
+            }
+        }
+    }
+    None
+}
+
+/// The seat whose subtree room `key` is, judged against the tree and the starters - and against the
+/// session asking, which knows its own seat before the store does.
+fn subtree_starter(
+    rows: &[Row<'_>],
+    starters: &HashMap<String, String>,
+    own: Option<&(String, Option<String>)>,
+    key: &str,
+) -> Option<String> {
+    if key.is_empty() {
+        return None;
+    }
+    if let Some((_, Some(seat))) = own
+        && is_seat(seat)
+        && letibot_room::subtree_key(seat) == key
+    {
+        return Some(seat.clone());
+    }
+    rows.iter().find_map(|r| {
+        starter_of_row(rows, starters, r.session)
+            .filter(|seat| letibot_room::subtree_key(seat) == key)
+    })
+}
+
+/// The members of a SEAT's subtree room: every session the seat started, at any depth, and their
+/// subagents - the tree hangs off the seat rather than off a folder, so a seat's sessions in two
+/// worktrees are one room. `own` is the session asking, added when the store has not recorded its
+/// seat yet: a room must hold the session that is in it.
+pub fn subtree_members_of(
+    rows: &[Row<'_>],
+    starters: &HashMap<String, String>,
+    starter: &str,
+    own: Option<&(String, Option<String>)>,
+) -> Vec<Member> {
+    let mine: Vec<&Row<'_>> = rows
+        .iter()
+        .filter(|r| starter_of_row(rows, starters, r.session).as_deref() == Some(starter))
+        .collect();
+    let mut out = arranged(rows, &mine);
+    if let Some((me, Some(seat))) = own
+        && is_seat(seat)
+        && letibot_room::subtree_key(seat) == letibot_room::subtree_key(starter)
+        && !out.iter().any(|m| m.session == me.as_str())
+        && !rows.iter().any(|r| r.session == me.as_str())
+    {
+        // A session that is in the room and has no row in this listing yet: it is not a name
+        // anybody can reach through this roster, and it is a member all the same.
+        out.push(Member {
+            session: me.clone(),
+            label: String::new(),
+            handle: String::new(),
+            group: Group::Top,
+            parent: None,
+            depth: 0,
+            live: true,
+        });
+    }
+    letibot_room::tree_order(&mut out);
+    out
+}
+
+/// The rows of one room, drawn: the groups, the handles, the parents that only count when this tree
+/// holds them, and the tree's own order.
+fn arranged(_rows: &[Row<'_>], mine: &[&Row<'_>]) -> Vec<Member> {
     let mut out: Vec<Member> = mine
         .iter()
         .map(|r| Member {
             session: r.session.to_string(),
             label: label_of(r),
             handle: String::new(),
-            group: group_of(&mine, r),
+            group: group_of(mine, r),
             // A parent this tree does not hold is no parent, exactly as `group_of` reads it: the
             // row is pushed at the top, and a consumer that drew its edge would draw one to
             // nothing. A bridge's session hangs off the seat's conversation, which is not a row.
@@ -285,7 +475,7 @@ pub fn members_of(
                 .parent
                 .filter(|p| mine.iter().any(|x| x.session == *p))
                 .map(str::to_string),
-            depth: depth_of(&mine, r),
+            depth: depth_of(mine, r),
             live: r.live,
         })
         .collect();
@@ -293,7 +483,7 @@ pub fn members_of(
     // in punctuation, from before names were unique) leaves the later one to its id. `m.parent` and
     // not `r.parent`: a parent this tree does not hold is no parent, and the row is at the top.
     let mut seen = std::collections::HashSet::new();
-    for (m, r) in out.iter_mut().zip(&mine) {
+    for (m, r) in out.iter_mut().zip(mine) {
         if m.group != Group::Top || m.parent.is_some() {
             continue;
         }

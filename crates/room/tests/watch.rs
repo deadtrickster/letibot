@@ -451,6 +451,7 @@ fn a_sessions_unaddressed_post_reaches_the_seat_that_drives_it() {
             live: true,
         }],
         root: String::new(),
+        subtree: false,
     });
     assert!(
         matches!(described, Response::Members { .. }),

@@ -4773,6 +4773,22 @@ impl Store {
             .filter(|s: &String| !s.is_empty()))
     }
 
+    /// Every session that records a starter, as `(session, the seat that started it)`. One read,
+    /// because the caller (a room's roster) asks once per rebuild and a per-row question would be
+    /// one query per session on the box.
+    pub fn session_starters(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT id, starter FROM session WHERE starter IS NOT NULL AND starter <> ''",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// Say which seat started this session. Written once, by the door that opened it, and refused
     /// rather than forgotten when no such session exists: a hold silently recorded against nobody
     /// is a hold its seat never gets back.

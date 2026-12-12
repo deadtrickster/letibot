@@ -562,6 +562,7 @@ fn a_sessions_own_name_is_held_as_well() {
     session.call(Request::Members {
         rows: vec![top("s-a", "db-fuzz-fable")],
         root: String::new(),
+        subtree: false,
     });
     let bridge = seated(&server, "cc@app", "lab2x1/cc-1111", "", Seat::External, "");
     match bridge.nick("db-fuzz-fable") {
@@ -646,6 +647,7 @@ fn a_nick_in_a_to_reaches_the_seat_it_names() {
     a.call(Request::Members {
         rows: vec![top("s-a", "mac")],
         root: String::new(),
+        subtree: false,
     });
     let b = seated(
         &server,

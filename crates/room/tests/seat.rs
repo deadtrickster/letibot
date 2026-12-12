@@ -87,6 +87,7 @@ fn the_roster_derives_each_seats_state_from_its_facts_and_the_room() {
     a.request(&Request::Members {
         rows: vec![top("s-a"), top("s-b"), top("s-c")],
         root: String::new(),
+        subtree: false,
     })
     .unwrap();
 

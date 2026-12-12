@@ -32,6 +32,8 @@ pub const REPLAY_WINDOW: usize = 256;
 pub struct Room {
     lease_ms: u64,
     items: BTreeMap<u64, Item>,
+    /// One Claude/MCP seat's subtree rather than a folder's room - see [`Room::set_subtree`].
+    subtree: bool,
     next_item: u64,
     questions: Vec<Question>,
     next_question: u64,
@@ -1052,6 +1054,7 @@ impl Room {
         Self {
             lease_ms,
             items: BTreeMap::new(),
+            subtree: false,
             next_item: 0,
             questions: Vec::new(),
             next_question: 0,
@@ -1106,6 +1109,17 @@ impl Room {
     pub fn set_members(&mut self, rows: Vec<crate::tree::Member>) {
         self.members = rows;
         crate::tree::tree_order(&mut self.members);
+    }
+
+    /// Whether this room is one Claude/MCP seat's SUBTREE - the daemon's word, sent with its tree.
+    /// A project's room is never one, and the difference is what lets a subtree end with its last
+    /// member while a project's room waits for its sessions.
+    pub fn set_subtree(&mut self, subtree: bool) {
+        self.subtree = subtree;
+    }
+
+    pub fn subtree(&self) -> bool {
+        self.subtree
     }
 
     /// Record the project's folder.

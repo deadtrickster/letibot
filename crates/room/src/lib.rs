@@ -51,7 +51,7 @@ pub use signal::{Act, Ledger, SIGNAL_WINDOW_MS, Scorecard, SignalRow};
 pub use store::Store;
 pub use tree::{
     DEFAULT_PROJECT, Group, Member, PROJECT_KEY_LEN, is_project_key, project_key, project_labels,
-    room_name, room_of_name, tree_order,
+    room_name, room_of_name, subtree_key, tree_order,
 };
 pub use watch::{Matcher, Meaning, Watch, Watches};
 pub use wire::{Answer, ROOM_PROTOCOL_VERSION, Request, Response, SayKind};

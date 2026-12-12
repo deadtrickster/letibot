@@ -504,6 +504,39 @@ impl Server {
         f(room)
     }
 
+    /// End a room whose last member's link has closed - a seat's SUBTREE room, whose name is derived
+    /// and whose members are the sessions that seat started. The room is dropped, not archived: its
+    /// chat stays in the chat log and its queue in the item store, and the next member to connect
+    /// recreates it by the same name.
+    ///
+    /// Three facts, and every one of them is needed. The room is a SEAT's SUBTREE, which is the
+    /// daemon's word (`Request::Members`' `subtree`) and not something a key or a root could say: a
+    /// project's room of a fixture is folder-less and empty too, and is not a subtree. Nobody is
+    /// CONNECTED to it - a member's last word about the tree is a second old, so its rows say
+    /// nothing about who is here now. And the tree left in it is EMPTY: the daemon whose link closes
+    /// says what is left of its tree. A wide seat - the operator - is not a member and keeps no
+    /// room open; a room with a queue in it is not empty in the sense that matters.
+    fn end_if_empty(&self, project: &str) {
+        if project.is_empty() {
+            return;
+        }
+        let here = self
+            .conn_list()
+            .into_iter()
+            .any(|c| !c.seat.is_wide() && c.project == project);
+        if here {
+            return;
+        }
+        let mut rooms = self.inner.rooms.lock().expect("the rooms lock");
+        let Some(room) = rooms.get(project) else {
+            return;
+        };
+        if !room.subtree() || !room.members().is_empty() || !room.all().is_empty() {
+            return;
+        }
+        rooms.remove(project);
+    }
+
     /// Which projects have a room here, sorted - the default project included, because it is a
     /// project and not an absence.
     pub fn projects(&self) -> Vec<String> {
@@ -1785,6 +1818,57 @@ impl Server {
                 .room_holding(*question)
                 .unwrap_or_else(|| project.to_string()),
             _ => project.to_string(),
+        };
+        // A tree DESCRIBES a room; it does not make one. Every connection's `Hello` has already made
+        // the room it names, so an absent room here is one that ended - and a member's link closing a
+        // moment after its sibling's must not recreate the room it is here to end.
+        if let Request::Members { .. } = frame
+            && !project.is_empty()
+            && !self
+                .inner
+                .rooms
+                .lock()
+                .expect("the rooms lock")
+                .contains_key(project)
+        {
+            return Answer {
+                response: Response::Members { count: 0 },
+                events: Vec::new(),
+            };
+        }
+        // A tree that does not hold the SENDER is a member leaving, and it is the picture its link had
+        // a moment ago: two members closing together each still name the other, so a list left as it
+        // came would be a room nobody is in that never empties. Pruned to the connections the room
+        // has now - which is the one thing only the room knows.
+        let pruned;
+        let frame = if let Request::Members {
+            rows,
+            root,
+            subtree,
+        } = frame
+            && *subtree
+            && root.is_empty()
+            && !project.is_empty()
+            && !rows.iter().any(|m| m.session == who.session)
+        {
+            let here: std::collections::BTreeSet<String> = self
+                .conn_list()
+                .into_iter()
+                .filter(|c| !c.seat.is_wide() && c.project == project)
+                .map(|c| c.who.session.clone())
+                .collect();
+            pruned = Request::Members {
+                rows: rows
+                    .iter()
+                    .filter(|m| here.contains(&m.session))
+                    .cloned()
+                    .collect(),
+                root: String::new(),
+                subtree: true,
+            };
+            &pruned
+        } else {
+            frame
         };
         // The room lock is released before anything else is read. `identity_at` reads the items
         // and the connections, and the room's mutex is not reentrant: filling the answer inside the
@@ -7008,6 +7092,11 @@ impl Server {
                     )
                 });
                 me.route(&project, &events);
+                // A subtree room ends with its last member's LINK, and a socket closing is that
+                // fact however two members' closes are ordered - see `Server::end_if_empty`. LAST,
+                // because everything above this line speaks to the room, and speaking to a room
+                // makes one.
+                me.end_if_empty(&project);
             });
     }
 

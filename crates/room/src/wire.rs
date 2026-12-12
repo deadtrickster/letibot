@@ -445,6 +445,16 @@ pub enum Request {
         rows: Vec<crate::tree::Member>,
         #[serde(default)]
         root: String,
+        /// This room is one Claude/MCP SEAT's subtree and no folder's - the daemon's word, and the
+        /// only way the room can tell such a room from a project's. It is what lets the room end
+        /// with its last member (`Server::end_if_empty`) without ending a project's room that
+        /// happens to be empty, which is a state a fixture is in.
+        ///
+        /// `serde(default)` and no protocol bump: a coordinator older than this field parses the
+        /// frame and drops it, so a subtree room on an old coordinator simply never ends (what it
+        /// did before), and a daemon older than it sends `false`, which is the same nothing.
+        #[serde(default)]
+        subtree: bool,
     },
     /// This seat's facts, from whoever holds it, every tick: what its roster presence is derived
     /// from. A replacement with no id, like [`Request::Members`]. A bridge sends it too - it is a
@@ -1085,9 +1095,14 @@ impl Room {
             // The tree, replaced. No id and no event: a membership is a set, a repeat is the same
             // set, and a bell for *somebody else joined the project* would be a turn for every
             // session on every change.
-            Request::Members { rows, root } => {
+            Request::Members {
+                rows,
+                root,
+                subtree,
+            } => {
                 self.set_members(rows.clone());
                 self.set_root(root.clone());
+                self.set_subtree(*subtree);
                 Answer::quiet(Response::Members {
                     count: self.members().len() as u64,
                 })

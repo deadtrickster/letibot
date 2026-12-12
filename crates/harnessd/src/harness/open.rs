@@ -2768,6 +2768,10 @@ impl Harness {
         // The host's room, registered before `with_session_tools` so the real link is the one
         // seated. Two conditions are the design: a coordinator exists on this box, and this session
         // is top-level, since a subagent speaks through its parent. A tag's agent is the exception.
+        //
+        // A session a Claude/MCP seat STARTED is the second exception: its parent edge names the
+        // seat (`cc-<conversation>`), not a session, so nothing holds it and it joins the one room
+        // that seat's sessions share - see `docs/room.md`, *A seat's subtree*.
         let top_level = crate::room::is_top_level(&cfg);
         //
         // A connection that cannot be made is said once and is not fatal: a session whose room is
@@ -2775,7 +2779,40 @@ impl Harness {
         let mut room_connector: Option<crate::room::link::Connector> = None;
         let room_late = std::sync::Arc::new(crate::room::link::LateRoom::default());
         let seat = crate::room::seat::SeatCell::new(cfg.workspace.clone(), Some(hub.clone()));
-        let room = match (cfg.room_link, top_level, crate::room::socket_path()) {
+        // The tree, which the room cannot see for itself. One roster per daemon would be one cache
+        // per daemon; this is one per open, which is what the link needs and nothing more -
+        // `Registry::list` is the same call the plugin feed makes per frame. It is built before the
+        // room decision, because the seat a session hangs from is a question about the tree.
+        let roster = crate::room::roster::Roster::new(session_registry.clone());
+        let seat_parent = if cfg.room {
+            None
+        } else {
+            roster.seat_of(
+                &cfg.session_id,
+                cfg.parent_session_id.as_deref(),
+                cfg.parent_seat.as_deref(),
+            )
+        };
+        roster.knowing(&cfg.session_id, seat_parent.as_deref());
+        // Which room this session is in: the project its chain hangs from, keyed the way the rest of
+        // the tree keys a folder; the seat's SUBTREE when the chain hangs from a Claude/MCP seat; and
+        // the box's own room for one it cannot place. The coordinator's own sessions serve every
+        // project, so they are in the host room only.
+        let project = if cfg.room {
+            String::new()
+        } else {
+            roster.room_key_of(
+                &cfg.session_id,
+                cfg.parent_session_id.as_deref(),
+                seat_parent.as_deref(),
+                &cfg.workspace.display().to_string(),
+            )
+        };
+        let room = match (
+            cfg.room_link,
+            top_level || seat_parent.is_some(),
+            crate::room::socket_path(),
+        ) {
             (true, true, Some(socket)) => {
                 let bell: std::sync::Arc<dyn Fn(&str) + Send + Sync> = {
                     let bell = std::sync::Arc::clone(session_registry.bell());
@@ -2788,26 +2825,13 @@ impl Harness {
                     crate::room::supervise::Launcher::found()
                         .filter(|_| cfg.restart_room)
                         .map(|l| std::sync::Arc::new(l) as _);
-                // Which room this session is in: the project its chain hangs from, keyed the way the
-                // rest of the tree keys a folder, and the box's own room for one it cannot place. The
-                // coordinator's own sessions serve every project, so they are in the host room only.
-                let project = if cfg.room {
-                    String::new()
-                } else {
-                    crate::room::roster::Roster::new(session_registry.clone()).room_key_of(
-                        &cfg.session_id,
-                        cfg.parent_session_id.as_deref(),
-                        &cfg.workspace.display().to_string(),
-                    )
-                };
-                // The tree, which the room cannot see for itself. One roster per daemon would
-                // be one cache per daemon; this is one per open, which is what the link needs and
-                // nothing more - `Registry::list` is the same call the plugin feed makes per frame.
-                let roster: std::sync::Arc<dyn crate::room::roster::RosterSource> =
-                    crate::room::roster::Roster::new(session_registry.clone());
+                // Which room this session is in, from the one answer above.
+                let roster: std::sync::Arc<dyn crate::room::roster::RosterSource> = roster;
                 let session = cfg.session_id.clone();
                 let path = socket.clone();
+                let here = project.clone();
                 let seat = seat.clone();
+                let subtree = seat_parent.clone();
                 // The queue's rows the `read` claim check looks up: the store THIS daemon opened,
                 // which a link without one reports as a check it could not make.
                 let db = store
@@ -2818,13 +2842,18 @@ impl Harness {
                     let room = crate::room::link::SessionRoom::connect(
                         &session,
                         &path,
-                        &project,
+                        &here,
                         Some(roster.clone()),
                         bell.clone(),
                         supervisor.clone(),
                     )?;
                     room.set_seat(seat.clone());
                     room.set_store(db.clone());
+                    // Set before the link is handed out: the tick takes the seat in, and the room
+                    // ends with its last member.
+                    if let Some(seat) = &subtree {
+                        room.subtree_of(seat.clone());
+                    }
                     Ok(room)
                 });
                 // No socket yet is not an error: the coordinator may start after this session, and
@@ -2840,8 +2869,25 @@ impl Harness {
                         room_late.set(room.clone());
                         Some(room)
                     }
-                    Err(why) if why.is_empty() => None,
+                    Err(why) if why.is_empty() => {
+                        room_late.explaining(format!(
+                            "this session has no room yet: the coordinator is a daemon of its own \
+                             (`harnessd --room`, which `letibot --room` starts) and nothing is \
+                             listening at {} yet. Its room is `{}`; it joins by itself once that \
+                             answers",
+                            socket.display(),
+                            room_words(&project)
+                        ));
+                        None
+                    }
                     Err(why) => {
+                        room_late.explaining(format!(
+                            "this session has no room: the coordinator at {} refused the \
+                             connection ({why}), and its room is `{}`. Nothing can be posted, \
+                             claimed or held until that answers - which it retries once a second",
+                            socket.display(),
+                            room_words(&project)
+                        ));
                         notes.push(format!(
                             "the room at {} could not be reached ({why}), so `room` will refuse \
                              until it is: the coordinator is a daemon of its own (`harnessd \
@@ -2852,9 +2898,36 @@ impl Harness {
                     }
                 }
             }
-            _ => None,
+            // A session that is in no room, and the true reason for each. The one sentence this
+            // case used to carry said the coordinator was down whatever the reason was.
+            (true, false, _) => {
+                room_late.explaining(subagent_sentence(&cfg));
+                None
+            }
+            (true, true, None) => {
+                room_late.explaining(format!(
+                    "this session has no room yet: the coordinator is a daemon of its own (`harnessd \
+                     --room`, which `letibot --room` starts) and this box has no socket for one \
+                     (`{}` is unset and there is no runtime directory to put one in). Its room is \
+                     `{}`; it joins by itself once that answers",
+                    crate::room::SOCKET_ENV,
+                    room_words(&project),
+                ));
+                None
+            }
+            (false, _, _) => {
+                room_late.explaining(
+                    "this session has no room: the daemon opened it with rooms off (`[room] off`, \
+                     or a fixture), so nothing here can post, claim or hold"
+                        .to_string(),
+                );
+                None
+            }
         };
-        if room_connector.is_some() {
+        // Registered whatever the answer above was: this session's `room` tool then refuses in the
+        // words of its OWN case - a subagent, a box with no coordinator, a coordinator that refused
+        // the connection - instead of one sentence that blamed the coordinator for all three.
+        {
             registry
                 .register(Box::new(letibot_tools::builtins::room::RoomTool::new(
                     room_late.clone(),
@@ -7372,6 +7445,26 @@ mod floor_layer_tests {
             "no layer, no floor: the point settles a write inside the workspace"
         );
     }
+}
+
+/// The room a `project` key names, in the words a model reads: `project/<key>`, or the box's own
+/// room for a session that is in none.
+fn room_words(project: &str) -> String {
+    if project.is_empty() {
+        letibot_room::HOST_ROOM.to_string()
+    } else {
+        letibot_room::project_room(project)
+    }
+}
+
+/// Why a subagent has no room, in its own terms - it speaks through the session that started it.
+fn subagent_sentence(cfg: &Config) -> String {
+    let parent = cfg.parent_session_id.as_deref().unwrap_or("a session");
+    format!(
+        "this session has no room: it is a subagent of `{parent}`, and a subagent speaks through the \
+         session that started it - `task_message` from there, and its `task_result` is what that \
+         session reads. A seat's own sessions share their subtree room instead"
+    )
 }
 
 /// `[boundary] firecode_only` as a route for a session whose commands run on this machine; one in

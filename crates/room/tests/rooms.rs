@@ -140,6 +140,7 @@ fn tell(s: &Seated, rows: Vec<Member>) {
     s.call(Request::Members {
         rows,
         root: String::new(),
+        subtree: false,
     });
 }
 
