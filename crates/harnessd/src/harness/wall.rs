@@ -1066,18 +1066,15 @@ impl Harness {
         out
     }
 
-    /// What arrived while the fold ran, said as the FIRST row the new base carries.
-    ///
-    /// A fold replaces the conversation, and the delivery doors are the ones that would have said
-    /// these: the room's pen and the watcher's queue hold them for the turn that is running, and a
-    /// fold is not a turn. Left there, they wait for the next wake - another fold, an idle pass away -
-    /// and said into the history before the fork they would be folded away with it. So the fold is
-    /// the door: it takes once, after the summary, and marks what it said. A fold that FAILS takes
-    /// nothing, which is why the failure path needs no put-back: the next door still owes all of it.
+    /// What arrived while the fold ran, said as the FIRST row the new base carries: the room's pen
+    /// and the watcher's queue hold a delivery for a turn that is running, and a fold is not a turn,
+    /// so left there it waits for a wake that may be another fold away.
     fn say_what_the_fold_held(&mut self) {
         let Some(d) = self.deliveries() else {
             return;
         };
+        // One take, the door a wake uses: the room's lines and the results in arrival order. The
+        // fold that FAILS never reaches this, so it takes nothing and needs no put-back.
         let gatekeepers = &self.gatekeepers;
         let now = d.between_turns_unread(
             |c| gatekeepers.contains(&c.job),
