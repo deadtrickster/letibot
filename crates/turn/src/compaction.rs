@@ -7,7 +7,7 @@
 //! the backend. Building the new base is not here: it needs the store, which this module lacks.
 
 use letibot_dialect::StablePrefix;
-use letibot_transcript::{SystemOrigin, TranscriptItem, UserPart};
+use letibot_transcript::{Speaker, SystemOrigin, TranscriptItem, UserPart};
 
 use crate::engine::{Session, TurnEngine, TurnFailure, TurnOk};
 use crate::events::{DeltaTarget, EventSink, NullSink, TurnEvent};
@@ -1274,8 +1274,10 @@ fn append_salvage_notice(
 pub enum OverrunPlan {
     /// There is room to summarise in place; use the ordinary path.
     NotOverrun,
-    /// Cut here: `items[..cut]` is summarised as the old half, `items[tail_from..]` as the tail,
-    /// and the two are joined onto a new base.
+    /// Cut here: the history arrived over what the window can summarise in place. `cut` is the
+    /// largest `items[..cut]` one summary turn can be asked about and `tail_from` where the newest
+    /// items that fit one window begin - the two windows the old plan read. The fold itself is a
+    /// [`RollingPlan`], which reads everything between them as well.
     Cut {
         cut: usize,
         tail_from: usize,
@@ -1739,6 +1741,112 @@ pub fn plan_cut(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> Overrun
         old_tokens: item_tokens[..cut].iter().sum(),
         tail_tokens: item_tokens[tail_from..].iter().sum(),
     }
+}
+
+/// The room one pass of a rolling fold holds back for the record it carries in from the pass
+/// before, in ledger units: the most a record may be ([`MAX_SUMMARY_TOKENS`]), so a pass is sized
+/// as *prompt + record + slice + instruction* - the prompt it is really sent.
+///
+/// Ledger units of a record are its LEDGER count, and the record is written in the door's own
+/// tokens, so on a door that tokenises finer than the ledger the record's row can be a few times
+/// this. The reserve errs low on purpose: reserving the worst case would spend most of a small
+/// window on the reserve and double the passes, while a pass whose record outgrew it fails and
+/// says so with the conversation still whole.
+pub const CARRY_ROOM: u64 = MAX_SUMMARY_TOKENS;
+
+/// One pass of a rolling fold: the slice of the history that pass is sent, as a range of items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldPass {
+    /// The first item this pass reads.
+    pub from: usize,
+    /// One past the last item it reads.
+    pub to: usize,
+}
+
+/// A history read in as many passes as its window needs, oldest first. Every pass is sent the
+/// record the one before it wrote, in front of its own slice, so each item is read exactly once
+/// and the last pass's answer stands for all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollingPlan {
+    passes: Vec<FoldPass>,
+}
+
+impl RollingPlan {
+    /// The passes, oldest first. Contiguous and covering: pass `i + 1` begins where pass `i` ended.
+    pub fn passes(&self) -> &[FoldPass] {
+        &self.passes
+    }
+
+    /// How many passes, in the unit the progress line carries.
+    pub fn n(&self) -> u64 {
+        self.passes.len() as u64
+    }
+
+    /// Does this plan read every one of `len` items, once each, oldest first? The one property the
+    /// whole shape is for, asked in one place so a caller and a test ask the same question.
+    pub fn reads_every_item(&self, len: usize) -> bool {
+        let mut at = 0usize;
+        for p in &self.passes {
+            if p.from != at || p.to <= p.from {
+                return false;
+            }
+            at = p.to;
+        }
+        at == len
+    }
+}
+
+/// The token room one pass may spend on its slice: the window, less the prompt, less the record
+/// carried in and the ask that goes after it. `None` when the prompt leaves no room for a slice at
+/// all, which is a fold no plan can make.
+pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
+    window
+        .checked_sub(prefix_tokens)?
+        .checked_sub(CARRY_ROOM)?
+        .checked_sub(ASK_ROOM)
+        .filter(|room| *room > 0)
+}
+
+/// The plan for a history that must be read in passes: every item, oldest first, each pass sized
+/// by [`rolling_room`].
+///
+/// A pass always takes at least one item - one item larger than the whole room goes alone, as
+/// `plan_cut` already does for an item bigger than its budget - so the walk always advances and
+/// the number of passes is at most the number of items. That is why this terminates, and why the
+/// count is a fact about the history and the window rather than a guess: it is `ceil` of what the
+/// room can carry, with the item boundaries landing where they land.
+pub fn plan_rolling(
+    item_tokens: &[u64],
+    prefix_tokens: u64,
+    window: u64,
+) -> Option<RollingPlan> {
+    let room = rolling_room(window, prefix_tokens)?;
+    if item_tokens.is_empty() {
+        return None;
+    }
+    let mut passes: Vec<FoldPass> = Vec::new();
+    let mut from = 0usize;
+    while from < item_tokens.len() {
+        let mut acc = 0u64;
+        let mut to = from;
+        while to < item_tokens.len() {
+            let next = acc.saturating_add(item_tokens[to]);
+            // `to > from` is what guarantees progress: the first item of a pass is taken
+            // whatever it costs, so a single body larger than the room cannot stall the fold.
+            if next > room && to > from {
+                break;
+            }
+            acc = next;
+            to += 1;
+            if acc >= room {
+                break;
+            }
+        }
+        passes.push(FoldPass { from, to });
+        from = to;
+    }
+    let plan = RollingPlan { passes };
+    plan.reads_every_item(item_tokens.len()).then_some(plan)
 }
 
 #[cfg(test)]
@@ -2288,6 +2396,49 @@ mod overrun_planning {
         );
     }
 
+    /// The rolling plan: every item once, oldest first, each pass no larger than the room the
+    /// window leaves after the prompt, the record carried in and the ask.
+    #[test]
+    fn a_rolling_plan_reads_every_item_once_and_sizes_each_pass_to_the_room() {
+        let items: Vec<u64> = std::iter::repeat_n(1_000, 1_000).collect();
+        let plan = plan_rolling(&items, P, W).expect("a window this size plans");
+        assert!(plan.reads_every_item(items.len()));
+        let room = rolling_room(W, P).expect("the room is positive");
+        assert_eq!(room, W - P - CARRY_ROOM - ASK_ROOM);
+        for pass in plan.passes() {
+            let spent: u64 = items[pass.from..pass.to].iter().sum();
+            assert!(
+                spent <= room,
+                "pass {pass:?} spends {spent} of a room of {room}"
+            );
+        }
+        // One item past a full pass is the next pass's first, so nothing is left out: the total of
+        // the passes is the history.
+        let read: u64 = plan
+            .passes()
+            .iter()
+            .map(|p| items[p.from..p.to].iter().sum::<u64>())
+            .sum();
+        assert_eq!(read, items.iter().sum::<u64>());
+        assert_eq!(
+            plan.n(),
+            1_000_000u64.div_ceil(room),
+            "a thousand items of a thousand tokens, in passes of `room`"
+        );
+    }
+
+    /// The plan terminates on any history: a pass always takes at least one item, so a single item
+    /// larger than the whole room goes alone and is read rather than left out.
+    #[test]
+    fn an_item_larger_than_the_room_goes_alone_and_the_walk_still_ends() {
+        let items = vec![W * 4, 1_000, 1_000];
+        let plan = plan_rolling(&items, P, W).expect("a plan");
+        assert_eq!(plan.passes()[0], FoldPass { from: 0, to: 1 });
+        assert!(plan.reads_every_item(3), "{:?}", plan.passes());
+        // And a window that leaves the prompt no room at all has no plan, rather than a wrong one.
+        assert_eq!(plan_rolling(&items, W - 1, W), None);
+    }
+
     /// A prefix that fills the window cannot be helped by cutting history.
     #[test]
     fn a_prefix_too_big_for_the_window_is_hopeless() {
@@ -2312,82 +2463,58 @@ mod overrun_planning {
     }
 }
 
-/// Summarise an over-budget conversation into a scratchpad, in two halves: `plan_overrun` decides
-/// when, and this is the two summary turns that make the new base. `rows` is the plan the session
-/// is working from, which is what the eviction may not touch.
+/// Summarise an over-budget conversation into a scratchpad in AS MANY PASSES AS ITS WINDOW NEEDS,
+/// oldest first: [`plan_rolling`] decides how many, and every pass is sent the record the pass
+/// before it wrote, in front of the next slice. So each item is read exactly once - the record
+/// that comes out stands for all of them - and a history longer than two windows has no middle
+/// that no summary ever saw. `rows` is the plan the session is working from, which is what the
+/// eviction may not touch.
+///
+/// A pass that fails returns its error with the conversation untouched: these are scratch
+/// transcripts, and nothing is forked onto a record until the last pass has answered.
 #[allow(clippy::too_many_arguments)]
-pub fn summarise_overrun(
+pub fn summarise_rolling(
     engine: &mut TurnEngine,
     prefix: &StablePrefix,
     scratch_id: &str,
     items: &[TranscriptItem],
-    plan: &OverrunPlan,
+    plan: &RollingPlan,
     rows: &[String],
     store: &dyn crate::evict::BodyStore,
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
     measured: Option<(u64, u64)>,
 ) -> Result<Harvest, TurnFailure> {
-    let OverrunPlan::Cut { cut, tail_from, .. } = plan else {
-        return Ok(Harvest::default());
-    };
-
-    let tail = summarise_one(
-        engine,
-        prefix,
-        &format!("{scratch_id}-tail"),
-        &items[*tail_from..],
-        rows,
-        1,
-        2,
-        store,
-        sink,
-        answerer,
-        measured,
-    )?;
-    let old = summarise_one(
-        engine,
-        prefix,
-        &format!("{scratch_id}-old"),
-        &items[..*cut],
-        rows,
-        2,
-        2,
-        store,
-        sink,
-        answerer,
-        measured,
-    )?;
-
-    // The overlap is stated rather than hidden. A reader that finds the same
-    // decision in both halves should know the halves were meant to share a seam,
-    // or it will read the repetition as the conversation going round twice.
-    let overlapped = cut.saturating_sub(*tail_from);
-    let mut summary = String::new();
-    summary.push_str(&old.summary);
-    summary.push_str("\n\n");
-    if overlapped > 0 {
-        summary.push_str(&format!(
-            "## The most recent {} exchange(s)\n\n_The record above and the one below \
-             deliberately overlap by {overlapped} exchange(s), so that anything decided \
-             across the seam is stated with its context on at least one side._\n\n",
-            items.len() - tail_from
-        ));
-    } else {
-        summary.push_str("## The most recent exchanges\n\n");
+    let n = plan.n();
+    let mut carried = String::new();
+    let mut all = Harvest::default();
+    for (i, pass) in plan.passes().iter().enumerate() {
+        let one = summarise_one(
+            engine,
+            prefix,
+            &format!("{scratch_id}-{}", i + 1),
+            &items[pass.from..pass.to],
+            &carried,
+            rows,
+            i as u64 + 1,
+            n,
+            store,
+            sink,
+            answerer,
+            measured,
+        )?;
+        // The record this pass wrote is what the next one is handed. Text is the record: the
+        // units a pass evicted are the fork's, and they are put under their ids once, by the
+        // caller, when the whole fold has landed.
+        carried = one.summary.clone();
+        all.units.extend(one.units);
+        all.tool_calls += one.tool_calls;
+        all.truncated |= one.truncated;
+        all.summary = one.summary;
     }
-    summary.push_str(&tail.summary);
-
-    let mut units = old.units;
-    units.extend(tail.units);
-    Ok(Harvest {
-        summary,
-        tool_calls: old.tool_calls + tail.tool_calls,
-        truncated: old.truncated || tail.truncated,
-        evicted: units.len(),
-        gone: units.iter().map(|u| u.gone).sum(),
-        units,
-    })
+    all.evicted = all.units.len();
+    all.gone = all.units.iter().map(|u| u.gone).sum();
+    Ok(all)
 }
 
 /// The progress line's own clock, in millis since this process started: monotonic, so a box whose
@@ -2399,6 +2526,13 @@ fn monotonic_ms() -> u64 {
         .elapsed()
         .as_millis() as u64
 }
+
+/// What a rolling pass is told the record in front of it is: the harness's own words, so the model
+/// extends the record it is handed rather than writing a second, unrelated one.
+pub const CARRIED_RECORD_LEAD: &str = "\
+The record so far, written from the earlier part of this conversation. Every fact still \
+needed from it is in there; carry those facts into the record you are asked for below, and \
+add what the conversation after it says:\n\n";
 
 /// Keep only the last [`SUMMARY_TAIL_CHARS`] of `buf`, cut on a character boundary so a multi-byte
 /// character split by the bound is dropped rather than mangled.
@@ -2567,16 +2701,18 @@ impl EventSink for CompactionSink<'_> {
     }
 }
 
-/// One summary turn over one slice, in a throwaway session. `half` and `halves` build the
-/// progress line. The slice is reduced first: bodies of finished, answered or superseded
-/// calls go as stubs, so the record is asked only about what cannot be evicted.
-#[allow(clippy::too_many_arguments)] // the slice and its place among the halves are the caller's facts
+/// One summary turn over one slice, in a throwaway session, with `carried` in front of it: the
+/// record the pass before this one wrote, or empty for the first pass of a fold. `half` and
+/// `halves` build the progress line. The slice is reduced first: bodies of finished, answered or
+/// superseded calls go as stubs, so the record is asked only about what cannot be evicted.
+#[allow(clippy::too_many_arguments)] // the slice and its place among the passes are the caller's facts
 fn summarise_one(
     engine: &mut TurnEngine,
     prefix: &StablePrefix,
     scratch_id: &str,
     slice: &[TranscriptItem],
-    plan: &[String],
+    carried: &str,
+    rows: &[String],
     half: u64,
     halves: u64,
     store: &dyn crate::evict::BodyStore,
@@ -2589,8 +2725,21 @@ fn summarise_one(
     // The rows go to a `NullSink` and stay there; see `CompactionSink` for why that is
     // the right answer for the slice and the wrong one for the progress.
     let mut quiet = NullSink;
-    let reduced = crate::evict::reduce(slice, plan, store);
+    let reduced = crate::evict::reduce(slice, rows, store);
     let mut scratch = engine.open(scratch_id, prefix).map_err(TurnFailure::from)?;
+    // The record so far, BEFORE the slice: this is what makes the fold roll rather than start
+    // again, and it is a message the harness sent, never the operator's words.
+    if !carried.is_empty() {
+        let record = TranscriptItem::User {
+            speaker: Speaker::Agent,
+            parts: vec![UserPart::Text {
+                text: format!("{CARRIED_RECORD_LEAD}{carried}"),
+            }],
+        };
+        scratch
+            .append_items(engine, &[record], &mut quiet)
+            .map_err(TurnFailure::from)?;
+    }
     scratch
         .append_items(engine, &reduced.items, &mut quiet)
         .map_err(TurnFailure::from)?;
@@ -2711,8 +2860,8 @@ pub fn plan_fold(
 }
 
 /// Carry out `plan_fold`: one summary turn over `items[..split]`, returned as the record that
-/// stands in for those items. `row` is the plan the session is working from, which is what the
-/// eviction may not touch.
+/// stands in for those items, with no record in front of it - this fold has only one pass. `row`
+/// is the plan the session is working from, which is what the eviction may not touch.
 #[allow(clippy::too_many_arguments)]
 pub fn summarise_first_half(
     engine: &mut TurnEngine,
@@ -2731,6 +2880,7 @@ pub fn summarise_first_half(
         prefix,
         scratch_id,
         &items[..split],
+        "",
         rows,
         1,
         1,
