@@ -694,6 +694,45 @@ fn a_fold_the_server_named_no_total_for_says_the_ledger_count_and_draws_no_bar()
     }
 }
 
+/// A fold of a history longer than two windows runs more passes than there were halves, and the
+/// row says the plan's own count: `half i of n`, whatever n is. Nothing in the head assumes two.
+#[test]
+fn the_folds_row_says_the_plans_own_count_when_the_fold_has_more_passes() {
+    let (mut a, _hub) = conversation(false);
+    let seq = a.seq;
+    let frame = SessionEvent::CompactionProgress {
+        half: 3,
+        halves: 7,
+        prompt_tokens: 241_000,
+        processed: 120_000,
+        written: 0,
+        unit: "tokens".into(),
+        tail: String::new(),
+        progress: Some(letibot_sessionlog::event::PromptProgress {
+            total: 241_000,
+            cache: 0,
+            processed: 120_000,
+            time_ms: 1_000,
+        }),
+        model_prompt: None,
+    };
+    a.apply(ServerFrame::Event(env(seq + 1, frame)));
+    let (row, _) = a.status_row(120);
+    assert!(
+        row.contains("Compacting half 3 of 7"),
+        "the plan's count, drawn as it is: {row}"
+    );
+    let title = a
+        .summary
+        .as_ref()
+        .map(|v| v.title())
+        .expect("the frame opens the summary view");
+    assert!(
+        title.contains("half 3 of 7"),
+        "and the popup's own title says the same: {title}"
+    );
+}
+
 /// The server's last frame says the prompt is read - `processed == total` - and the bar goes down
 /// with it, as the turn's own prefill bar does, until the first token is written.
 #[test]
