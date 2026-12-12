@@ -131,7 +131,10 @@ fn every_role_with_bash_holds_the_job_verbs_beside_it() {
         coder.tools.len(),
         coder.max_tools
     );
-    assert_eq!(coder.max_tools, 21, "the ceiling R513 raised it to");
+    assert_eq!(
+        coder.max_tools, 22,
+        "the ceiling R513 raised, and `todo_read` one further"
+    );
 }
 
 /// Claim 2, for the messages this crate composes: rendered for every role, each names only tools

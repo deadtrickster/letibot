@@ -261,6 +261,12 @@ mod tests {
             std::sync::Arc::new(PlanNotes),
         )))
         .unwrap();
+        // And the board's read, one seat along again: `m2_coder` names it beside `todo_write`,
+        // and the fixture would otherwise walk the name-not-in-the-registry branch.
+        r.register(Box::new(crate::builtins::todo::TodoReadTool::new(
+            std::sync::Arc::new(crate::builtins::todo::TodoBoard::new(Vec::new())),
+        )))
+        .unwrap();
         r
     }
 

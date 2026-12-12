@@ -8,7 +8,7 @@ default.
 
 ## The seat
 
-`Role::leticode` (`crates/tools/src/runtime.rs`) seats 41 tools, and `max_tools` is 41 - the list's
+`Role::leticode` (`crates/tools/src/runtime.rs`) seats 43 tools, and `max_tools` is 43 - the list's
 own count and nothing like the crate's default ceiling, with the one spare the session's own verbs
 and the optional web tools are added under. In groups: **files and search** (`read`, `write`,
 `edit`, `grep`, `glob`, `notes`); **exec and its follow-ups** (`bash` with
@@ -19,7 +19,8 @@ never itself); **delegation** (`task`, `task_result`, `task_message`,
 `task_resume`, `task_start`, `hosts`, `fanout`, `scenario`); **the box and its work** (`room`,
 `queue`, `merge_gate`, `decisions`, `harness`, `host_changelog`, `host_config`, `config`,
 `transcript`,
-`digest`, `plugin`, `plugin_hooks`); and **asking the person** (`ask_user_question`, `todo_write`,
+`digest`, `plugin`, `plugin_hooks`); and **asking the person** (`ask_user_question`, `todo_write`
+with `todo_read` beside it - the board's write, and the board drawn and changed by nothing -
 `skill`, `lsp`).
 
 ## The instruction files, and the config layer

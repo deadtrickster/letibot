@@ -28,6 +28,10 @@ fn runtime_with(initial: Vec<TodoItem>) -> (ToolRuntime, Arc<TodoBoard>) {
     let mut reg = Registry::new();
     reg.register(Box::new(TodoWriteTool::new(board.clone())))
         .unwrap();
+    // The board's read, over the same `Arc`: a call to it goes through the gate on its way past too,
+    // and `Access::Read` is what makes it free.
+    reg.register(Box::new(super::TodoReadTool::new(board.clone())))
+        .unwrap();
     let d = TempDir::new();
     let backend = HostBackend::new(d.path()).unwrap();
     // The temp dir outlives the backend only within one test; leak it there
@@ -41,6 +45,15 @@ fn call(args: &str) -> ToolCall {
         id: "c0".into(),
         name: "todo_write".into(),
         arguments: args.into(),
+    }
+}
+
+/// The read's call: the schema takes no argument at all, which is the whole of its shape.
+fn read_call() -> ToolCall {
+    ToolCall {
+        id: "c1".into(),
+        name: "todo_read".into(),
+        arguments: "{}".into(),
     }
 }
 
@@ -322,6 +335,7 @@ mod operator;
 mod partial;
 mod quotes;
 mod r93;
+mod read;
 mod room;
 mod seat_tasks;
 mod seat_waits;

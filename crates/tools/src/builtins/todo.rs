@@ -1,6 +1,7 @@
 //! `todo_write`: the session's plan, as a board with one half per author - the model, the
 //! operator, a parent session, the merge queue - where a row is addressed by its own words and
-//! nothing removes one. The harness persists the board and watches its version.
+//! nothing removes one. The harness persists the board and watches its version. `todo_read` is
+//! the same board, drawn whole and changed by nothing, so a session can look at it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -3793,6 +3794,41 @@ impl Tool for TodoWriteTool {
     }
 }
 
+/// The read tool: the same board, drawn whole, and nothing else. A session's only door to its plan
+/// was `todo_write`, whose shortest answer is a write - so a model that wanted to LOOK had to send
+/// something, and an empty list was refused as an attempt to clear the board it was asking about.
+pub struct TodoReadTool {
+    board: Arc<TodoBoard>,
+}
+
+impl TodoReadTool {
+    pub fn new(board: Arc<TodoBoard>) -> Self {
+        TodoReadTool { board }
+    }
+}
+
+impl Tool for TodoReadTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema::new(
+            "todo_read",
+            "Read this session's todo board: every row with its state, who wrote it and what it \
+             waits for, and one count line. Read-only - it writes nothing, so it is always safe to \
+             call, and it is the way to see the board. Rows marked `the operator's` are theirs: \
+             `todo_write`'s `operator` changes their state and nothing else does.",
+            json!({
+                "type": "object",
+                "properties": {},
+                "required": []
+            }),
+            Access::Read,
+        )
+    }
+
+    fn invoke(&self, _ctx: &mut InvokeCtx<'_>, _args: &Value) -> Invocation {
+        Invocation::ok(render_reading(&self.board.snapshot()))
+    }
+}
+
 impl TodoWriteTool {
     /// The whole of `todo_write`, over a job table in hand - `invoke` is this with the
     /// session's own table. A parameter rather than a read, as [`Self::wait_on`]'s is, so the
@@ -4046,11 +4082,12 @@ impl TodoWriteTool {
             && done.is_empty()
         {
             return Invocation::failed(
-                "this call names no rows",
-                "**nothing was written**: there is no delete and no way to clear the board. \
-                 `todos` is the whole list, `update` moves one of YOUR rows by quoting it, \
-                 `operator` moves one of the operator's. Send one of the three — and to retire a \
-                 row, mark it `completed` rather than leaving it out.",
+                "this call names no rows — `todo_read` shows the board; to retire a row, mark it \
+                 done",
+                "**nothing was written**: `todo_read` shows the board as it stands. `todos` is the \
+                 whole list, `update` moves one of YOUR rows by quoting it, `operator` moves one of \
+                 the operator's. Send one of the three — and to retire a row, mark it `completed` \
+                 rather than leaving it out.",
             );
         }
         // ONE WRITE for everything this session can settle on its own: the states, the list and the
@@ -6444,6 +6481,32 @@ fn render_answer(todos: &[TodoItem], changed: &[&TodoItem]) -> String {
     for (i, t) in changed.iter().enumerate() {
         out.push_str(&row_line(t, i + 1));
     }
+    out.push_str(&count_line(todos));
+    out
+}
+
+/// The board whole, as `todo_read` answers it: every row in the words, marks and authors
+/// `todo_write` draws, then the same count line its own answer ends with.
+fn render_reading(todos: &[TodoItem]) -> String {
+    let mut out = if todos.is_empty() {
+        "the todo list is empty — nothing is on this board\n".to_string()
+    } else {
+        let rows: Vec<&TodoItem> = todos.iter().collect();
+        let mut out = format!("the todo list as it stands ({} rows):\n", rows.len());
+        for (i, t) in rows.iter().enumerate() {
+            out.push_str(&row_line(t, i + 1));
+        }
+        out.push_str(&legends(&rows));
+        out
+    };
+    out.push_str(&count_line(todos));
+    out
+}
+
+/// The count line both answers end with: the open rows (of which the ones being worked on), the
+/// ones waiting on something, and the finished ones. Not a list - a long plan's list is
+/// `todo_read`'s to draw.
+fn count_line(todos: &[TodoItem]) -> String {
     let open = todos
         .iter()
         .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress) && !waits(t))
@@ -6456,7 +6519,16 @@ fn render_answer(todos: &[TodoItem], changed: &[&TodoItem]) -> String {
         .iter()
         .filter(|t| t.status == TodoStatus::Completed)
         .count();
-    out.push_str(&format!("{open} open, {waiting} waiting, {done} done"));
+    let mut out = format!("{open} open, {waiting} waiting, {done} done");
+    // `open` counts the rows being worked on too; the number on its own does not say how many of
+    // them have been started, which is the one thing a reader wants to know first.
+    let working = todos
+        .iter()
+        .filter(|t| t.status == TodoStatus::InProgress && !waits(t))
+        .count();
+    if working > 0 {
+        out.push_str(&format!(", {working} in progress"));
+    }
     // Rows the operator set aside or struck off are not work, and counting them apart keeps the
     // count line honest about what the board holds.
     let aside = todos
@@ -6612,9 +6684,15 @@ fn render_rows(todos: &[TodoItem], keep: impl Fn(&TodoItem) -> bool) -> String {
     for (i, t) in todos.iter().enumerate() {
         out.push_str(&row_line(t, i + 1));
     }
-    // And what `[p]` means, because the model has to stop proposing the row without being told
-    // twice: a mark with no legend reads as mine to pick up. Said only when such a row exists.
-    if todos.iter().any(|t| t.status == TodoStatus::Postponed) {
+    out.push_str(&legends(&todos));
+    out
+}
+
+/// What the operator's two marks mean, said only when a row carries one: a mark with no legend
+/// reads as the model's to pick up, and both of these are rows it must not propose again.
+fn legends(rows: &[&TodoItem]) -> String {
+    let mut out = String::new();
+    if rows.iter().any(|t| t.status == TodoStatus::Postponed) {
         out.push_str(
             "\n`[p]` is a row the OPERATOR has set aside — it is still on the board, it is not work \
              you are being asked for, and your own `todo_write` does not lift it: do not propose it \
@@ -6623,7 +6701,7 @@ fn render_rows(todos: &[TodoItem], keep: impl Fn(&TodoItem) -> bool) -> String {
     }
     // And what `[c]` means, one word over: a row the operator struck off stays in the history and
     // is not work, so it must not be proposed, restored or re-worded.
-    if todos.iter().any(|t| t.status == TodoStatus::Cancelled) {
+    if rows.iter().any(|t| t.status == TodoStatus::Cancelled) {
         out.push_str(
             "\n`[c]` is a row the OPERATOR has STRUCK OFF — it stays in the history and it is not \
              work you are owed: do not propose it, do not restore it, and do not put it back on the \

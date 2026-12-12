@@ -1477,6 +1477,9 @@ pub mod roles {
                 // `max_tools` below; the comment there says why.
                 "notes",
                 "todo_write",
+                // The board's read, beside its write: a session that can only WRITE its plan has
+                // to send something to see it, and an empty list is a refusal about clearing.
+                "todo_read",
                 "skill",
                 "lsp",
                 "task",
@@ -1579,7 +1582,9 @@ pub mod roles {
         // 42 with `task_model` (R482): moving a child's model is the fourth thing a parent does to
         // work it handed off — start it, read it, correct it, stop it — and none of the three that
         // were here reaches which model the child answers on. Nothing left the list for it.
-        r.max_tools = 42;
+        //
+        // 43 with `todo_read`, which is the board's own read beside its write and displaced nothing.
+        r.max_tools = 43;
         r
     }
 
@@ -1598,6 +1603,7 @@ pub mod roles {
                 "read_spill",
                 "recall",
                 "todo_write",
+                "todo_read",
                 "room",
                 // `config`: a setting that is wrong is the model's to see and the operator's to
                 // change. The tool reads the reference, shows a redacted file and puts a
@@ -1635,6 +1641,7 @@ pub mod roles {
                 "read_spill",
                 "recall",
                 "todo_write",
+                "todo_read",
             ],
         )
     }
@@ -1695,6 +1702,9 @@ pub mod roles {
                 // to the operator's tree, read into every later session's prompt, so it rides
                 // the write decision rather than arriving with a read-only seat.
                 "notes",
+                // Its own board, read: a child's rows are the ones its PARENT puts there with
+                // `target`, and without this the only way it could look at them was to write.
+                "todo_read",
                 "task",
                 "task_result",
                 "task_message",
@@ -1702,12 +1712,13 @@ pub mod roles {
                 // Three tools LEFT this table for the seven above (R513): `hosts`, `task_model`
                 // and `task_resume`. A child starts children and reads and corrects them; it does
                 // not arrange a placement on another machine or move a child's model, and both
-                // were here only to fill the seat beside `task`. Twenty-one against
-                // `DEFAULT_MAX_TOOLS` (17): the ceiling is raised by four, here, where somebody
-                // deciding can read the number.
+                // were here only to fill the seat beside `task`. Twenty-two against
+                // `DEFAULT_MAX_TOOLS` (17): the ceiling is raised by five, here, where somebody
+                // deciding can read the number — four for the job surface (R513) and one for
+                // its board's read.
             ],
         );
-        r.max_tools = 21;
+        r.max_tools = 22;
         r
     }
 

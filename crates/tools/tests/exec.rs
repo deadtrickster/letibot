@@ -577,13 +577,13 @@ fn the_exec_surface_of_each_role_is_exactly_what_was_decided() {
         );
     }
     // The coder child is the one seat that is NOT at the default: R513 gave it the seven verbs a
-    // `bash` call's follow-up needs (and took `hosts`, `task_model`, `task_resume` away), which is
-    // twenty-one against the default seventeen. The number is declared where somebody deciding
-    // reads it.
+    // `bash` call's follow-up needs (and took `hosts`, `task_model`, `task_resume` away), and
+    // `todo_read` gave it the one way to look at the board its parent writes. That is twenty-two
+    // against the default seventeen. The number is declared where somebody deciding reads it.
     assert_eq!(
         roles::m2_coder().max_tools,
-        21,
-        "the coder child's ceiling was raised by four for the job surface (R513)"
+        22,
+        "the coder child's ceiling: four for the job surface (R513) and one for `todo_read`"
     );
     let seated = reg.resolve_role(&role).unwrap();
     assert_eq!(seated.len(), 14);

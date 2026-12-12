@@ -113,6 +113,9 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
             "read_spill",
             "recall",
             "todo_write",
+            // The board's read, seated with its write: a session that can only WRITE its plan
+            // has to send something to see it, and an empty list is refused as a clear.
+            "todo_read",
             "room",
             "config",
             "reseat_self",
@@ -319,6 +322,45 @@ fn a_write_seat_with_an_adjudicator_opens_fully_wired() {
     let all = lines.join("\n");
     assert!(all.contains("write"), "{all}");
     assert!(all.contains("auth trail"), "{all}");
+}
+
+// ---------------------------------------------------------------------------
+// The board's read, on the two seats that are not the operator's own
+// ---------------------------------------------------------------------------
+
+/// A `task` child (`coder`) and a session `leticode` starts for a Claude Code conversation both
+/// seat `todo_read`. Without it the only way either could look at its own plan was to WRITE it,
+/// and an empty write is refused as an attempt to clear the board.
+#[test]
+fn a_child_seat_and_a_leticode_seat_carry_the_board_read() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    for seat in [Seat::Coder, Seat::Leticode] {
+        let mut cfg = seat_config(seat);
+        cfg.session_id = format!("seat-board-read-{}", seat.as_str());
+        let p = parts(&cfg);
+        let hub = Hub::new(&cfg.session_id);
+        let h = Harness::open_with(&p, cfg, hub, Some(Box::new(Attached)), None)
+            .unwrap_or_else(|e| panic!("{} opens: {e}", seat.as_str()));
+        let w = h.wiring();
+        assert!(
+            w.seated.iter().any(|t| t == "todo_read"),
+            "`{}` does not seat the board's read: {:?}",
+            seat.as_str(),
+            w.seated
+        );
+        // And the tool behind it is the session's own board, resolved on the registry the
+        // prompt was built from - not a name in a list.
+        assert!(
+            h.config()
+                .seat_facts
+                .as_ref()
+                .is_some_and(|f| f.has("todo_read")),
+            "`{}` names `todo_read` in the prompt without seating it",
+            seat.as_str()
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

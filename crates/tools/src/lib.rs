@@ -178,6 +178,9 @@ pub fn with_session_tools(
     // default is the same, so only a `false` in the operator's file travels.
     todo_partial: bool,
 ) -> Result<Registry, RegisterError> {
+    // Both tools read the one board, so the read cannot answer about a different list than the
+    // write moved: a session's plan has one holder, and these are its two doors.
+    let read = builtins::todo::TodoReadTool::new(board.clone());
     let todo = match children {
         Some(children) => builtins::todo::TodoWriteTool::with_children(board, children),
         None => builtins::todo::TodoWriteTool::new(board),
@@ -196,6 +199,10 @@ pub fn with_session_tools(
         None => todo,
     };
     reg.register(Box::new(todo))?;
+    // The same board, drawn and changed by nothing: a session's only door to its plan was the
+    // write, so a model that wanted to look had to send an empty list and be refused as though it
+    // were clearing the board. Seated beside the write, so a role that names one names both.
+    reg.register(Box::new(read))?;
     // The children read the same corpus as the tool, so a `task {skills}` name is checked
     // against what `skill list` answers: a second registry would be a second answer to
     // "is there a skill called this".
@@ -394,16 +401,12 @@ pub fn runner_tools_with(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_m1_tool_set_fits_under_the_ceiling() {
-        // The seat's ceiling is a hard stop, and the set that ships must be seatable by
-        // the role that ships it.
+    /// The registry a session opens against: the read-only set plus the tools
+    /// [`with_session_tools`] seats beside it, and nothing a daemon would add.
+    fn session_registry() -> Registry {
         let reg = read_only_tools(std::sync::Arc::new(builtins::retrieval::Unavailable))
             .expect("the read-only registry");
-        // `todo_write` is a session tool, so it is not in `read_only_tools` - but the role
-        // names it, and a role naming a tool nobody registers is the failure this test
-        // exists to catch.
-        let reg = with_session_tools(
+        with_session_tools(
             reg,
             std::sync::Arc::new(builtins::todo::TodoBoard::new(Vec::new())),
             None,
@@ -416,15 +419,49 @@ mod tests {
             builtins::task::TaskReach::anywhere(),
             true, // `[tools] todo_write_partial`, the default
         )
-        .expect("todo_write registers");
+        .expect("the session tools register")
+    }
+
+    #[test]
+    fn the_m1_tool_set_fits_under_the_ceiling() {
+        // The seat's ceiling is a hard stop, and the set that ships must be seatable by
+        // the role that ships it.
+        //
+        // `todo_write` is a session tool, so it is not in `read_only_tools` - but the role
+        // names it, and a role naming a tool nobody registers is the failure this test
+        // exists to catch.
+        let reg = session_registry();
         // The ceiling binds what a SESSION is given, not what the registry holds: this one
         // is a superset on purpose, so the number that has to fit is the resolved seat's.
         let seated = reg.resolve_role(&roles::m1_orchestrator()).unwrap();
         // `room` resolves here because `with_session_tools` registers a `NoRoom` behind it -
         // the rule this test is about: a role that names a tool must resolve on any registry
         // this crate builds, and the tool then says what is not behind it.
-        assert_eq!(seated.len(), 10, "{:?}", seated.names());
+        assert_eq!(seated.len(), 11, "{:?}", seated.names());
         assert!(seated.len() <= DEFAULT_MAX_TOOLS, "{} tools", seated.len());
+    }
+
+    /// The board's read is where the board's write is: the registry a session opens against holds
+    /// both, and both seats that are not the operator's own name it - a `task` child (`coder`,
+    /// which is the seat a profile naming none gets) and a session `leticode` starts for a Claude
+    /// Code conversation. `tests/wired.rs` is the same claim over the real sessions.
+    #[test]
+    fn todo_read_is_registered_and_both_seats_name_it() {
+        let reg = session_registry();
+        assert!(
+            reg.get("todo_read").is_some(),
+            "`with_session_tools` does not register the board's read"
+        );
+        for (whose, role) in [
+            ("a child", roles::m2_coder()),
+            ("a leticode session", roles::leticode()),
+        ] {
+            assert!(
+                role.tools.iter().any(|t| t == "todo_read"),
+                "{whose} does not name `todo_read`: {:?}",
+                role.tools
+            );
+        }
     }
 
     #[test]
