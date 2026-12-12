@@ -1815,11 +1815,7 @@ pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
 /// the number of passes is at most the number of items. That is why this terminates, and why the
 /// count is a fact about the history and the window rather than a guess: it is `ceil` of what the
 /// room can carry, with the item boundaries landing where they land.
-pub fn plan_rolling(
-    item_tokens: &[u64],
-    prefix_tokens: u64,
-    window: u64,
-) -> Option<RollingPlan> {
+pub fn plan_rolling(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> Option<RollingPlan> {
     let room = rolling_room(window, prefix_tokens)?;
     if item_tokens.is_empty() {
         return None;

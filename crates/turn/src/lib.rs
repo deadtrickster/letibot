@@ -24,7 +24,7 @@ pub mod stream;
 
 pub use capture::{CaptureSession, FrameCapture};
 pub use compaction::{
-    CARRY_ROOM, CARRIED_RECORD_LEAD, CHARS_PER_TOKEN, CompactionOutcome, FoldPass, Harvest,
+    CARRIED_RECORD_LEAD, CARRY_ROOM, CHARS_PER_TOKEN, CompactionOutcome, FoldPass, Harvest,
     LOCAL_TAIL_PER_MILLE, MAX_SUMMARY_TOKENS, MIN_SUMMARY_TOKENS, OverrunPlan, PINNED_PER_MILLE,
     PROGRESS_EVERY_MS, RollingPlan, SELF_HOSTED_TAIL_PER_MILLE, SUMMARY_FIDELITY_PER_MILLE,
     SUMMARY_INSTRUCTION, SUMMARY_REASONING_TOKENS, SUMMARY_SECTIONS, Section, SummaryAsk,
