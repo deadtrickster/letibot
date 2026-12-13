@@ -145,8 +145,11 @@ impl App {
                         self.want_new_session = false;
                         // A resume, and not a `/new`: the switch below is its second half, and the
                         // `Hello` that seats it says who opens the session. `fetching` is set by
-                        // every door that resumes and by no door that creates.
-                        if self.fetching.as_deref() == Some(id.as_str()) {
+                        // every door that resumes and by no door that creates. A child's trip is the
+                        // exception the door cannot sign for: this same frame is also the answer for
+                        // a child still open, and that one is held, so nothing is opened here.
+                        if self.fetching.as_deref() == Some(id.as_str()) && self.trip != Trip::Child
+                        {
                             self.resuming = Some(id.clone());
                         }
                         self.queued.push(Action::Switch(id));
