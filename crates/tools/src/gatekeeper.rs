@@ -13,9 +13,15 @@ pub struct ReviewRequest {
     /// The branch the work landed on. Named in the verdict, because a verdict
     /// against a branch nobody can name is not evidence.
     pub branch: String,
-    /// The base SHA the branch was cut from. The diff is `base...head`, and the
-    /// verdict names it for the same reason.
+    /// The base the diff RUNS FROM: `merge-base <branch> <target>` at the moment this reviewer was
+    /// started, which is what `base...head` and `base..head` both mean. Not the sha the branch was
+    /// cut from - that is [`ReviewRequest::cut_from`], and the two part company as soon as the
+    /// target takes commits of its own under the branch.
     pub base_sha: String,
+    /// The base the ROW records, written once when the branch was enqueued. The prompt names it
+    /// only when it disagrees with `base_sha`, so a reviewer is never left wondering which of two
+    /// shas it was given. Empty when there is no row behind the request.
+    pub cut_from: String,
     /// The head under review: the diff read is `base...head_sha`, not `base...branch`, so a
     /// commit made while the review runs is not part of what was judged. Empty means the
     /// branch as it is.
@@ -299,6 +305,19 @@ pub fn review_prompt_with(
             req.cwd
         )
     };
+    // The row's own field, named only where it disagrees with the base the diff runs from. A
+    // reviewer given two shas and no word about them reads the older one as the branch's base and
+    // judges the target's own commits as though they were the author's work.
+    let cut = if req.cut_from.trim().is_empty() || req.cut_from.trim() == req.base_sha.trim() {
+        String::new()
+    } else {
+        format!(
+            "- enqueued at: {cut_from}, which is where the row recorded the branch being cut. The \
+             target has taken commits of its own since, so it is NOT the base your diff runs from; \
+             the base above is.\n",
+            cut_from = req.cut_from.trim()
+        )
+    };
     let head_block = format!(
         "You are the gatekeeper. A subagent has finished work on a branch, and you \
          judge whether it may land. You were not given the subagent's report, and \
@@ -310,8 +329,10 @@ pub fn review_prompt_with(
          The placement:\n\
          - branch: {branch}\n\
          - head:   {head} — the commit you judge; the queue lands only this one\n\
-         - base:   {base}\n\
-         {cwd}\n",
+         - base:   {base} — `merge-base <branch> <target>` as of now\n\
+         - range:  {base}..{head} — this branch's own work, and the whole of it. A commit \
+         outside this range is the target's own, and is not what this row is about.\n\
+         {cut}{cwd}\n",
         brief = req.brief,
         branch = req.branch,
         base = req.base_sha,
@@ -477,6 +498,7 @@ mod tests {
             brief: "add a gatekeeper seat and a brief-first protocol".into(),
             branch: "agent/gatekeeper".into(),
             base_sha: "a4fbe70".into(),
+            cut_from: String::new(),
             head_sha: String::new(),
             cwd: String::new(),
         }
@@ -499,6 +521,57 @@ mod tests {
             p.contains("You were not given the subagent's report"),
             "the prompt must say the report is not given:\n{p}"
         );
+    }
+
+    /// The reviewer is told which commits are its to judge: the base is named as the merge base read
+    /// NOW, and the range is the branch's own work with a sentence saying what a commit outside it is.
+    /// Without that sentence a reviewer handed one sha and a range reads anything the target committed
+    /// under the branch as the author's work - which is what cost a real review its verdict.
+    #[test]
+    fn the_prompt_names_the_merge_base_and_the_range_that_is_the_branchs_own_work() {
+        let mut req = request();
+        req.head_sha = "9f2c1ab".into();
+        let p = review_prompt(&req);
+        assert!(
+            p.contains("`merge-base <branch> <target>` as of now"),
+            "the base must be named as what git answers now, not as a sha from a row:\n{p}"
+        );
+        assert!(
+            p.contains("- range:  a4fbe70..9f2c1ab"),
+            "the range the reviewer is to read must be base..head:\n{p}"
+        );
+        assert!(
+            p.contains("A commit outside this range is the target's own"),
+            "the prompt must say what a commit outside the range is:\n{p}"
+        );
+    }
+
+    /// The row's own `base_sha` is said only where it disagrees with the base the diff runs from, and
+    /// said as the older fact. Two shas with no word about them is a reviewer choosing between them.
+    #[test]
+    fn the_rows_own_cut_sha_is_said_only_where_it_is_a_different_commit() {
+        let mut req = request();
+        req.base_sha = "7d1a002".into();
+        req.cut_from = "a4fbe70".into();
+        let p = review_prompt(&req);
+        assert!(
+            p.contains("- enqueued at: a4fbe70"),
+            "a row whose base has been overtaken must say so:\n{p}"
+        );
+        assert!(
+            p.contains("it is NOT the base your diff runs from"),
+            "and must say which of the two is not the base:\n{p}"
+        );
+        // Where the two are the same commit, or the row recorded nothing, the line is not there: a
+        // reviewer told about a difference that is not one looks for it.
+        for cut in ["", "  ", "7d1a002"] {
+            req.cut_from = cut.into();
+            let p = review_prompt(&req);
+            assert!(
+                !p.contains("enqueued at"),
+                "no line about a cut that is the base itself ({cut:?}):\n{p}"
+            );
+        }
     }
 
     /// The verdict names the branch and base it judged, and what it looked at.

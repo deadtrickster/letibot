@@ -671,7 +671,7 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
         }
         if let Some(said) = p.desk.take_verdict(&child) {
             out.moved = true;
-            verdict(p, &r, &child, &open.req.cwd, said)?;
+            verdict(p, &r, &child, &open.req, said)?;
             continue;
         }
         if let Some(runs) = runs {
@@ -682,7 +682,7 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
                     // The conversation is kept for the next head - and the run's handle ends with
                     // it, whatever the store says about the row itself.
                     p.keep_the_conversation(&r, answer.session_id.as_deref())?;
-                    verdict(p, &r, &child, &open.req.cwd, answer.verdict)?;
+                    verdict(p, &r, &child, &open.req, answer.verdict)?;
                 }
                 // A run that ended without `structured_output`, and a run the queue ended at its
                 // time limit: neither judged anything, and both are one attempt spent. A limit of
@@ -950,6 +950,39 @@ fn what_a_row_is_about(r: &ReviewRow) -> String {
     }
 }
 
+/// The base a reviewer is GIVEN, asked now rather than read off the row: `merge-base <target>
+/// <head>` in the entry's own repository. The row's `base_sha` answers the same question once, at
+/// enqueue, and is never asked again; once the target has taken commits of its own under the branch
+/// the two part company, and a reviewer handed the row's old answer reads `base..head` and finds
+/// the target's work listed as though it were the author's. The row's field is kept beside it (as
+/// `cut_from`) so the brief can say which is which. `None` when git cannot name a base, which is a
+/// red target row (its head IS the target's tip, so its base is the red commit's parent by design)
+/// or a sha this repository no longer carries.
+pub fn the_base_now(repo: &Path, r: &ReviewRow) -> Option<String> {
+    if r.kind == ReviewKind::Target {
+        return None;
+    }
+    git::merge_base(repo, &r.target, &r.head_sha)
+}
+
+/// The [`ReviewRequest`] one reviewer of this row is asked with, and stamped with afterwards: the
+/// head the row names, and the base asked of git NOW, falling back to the row's own field when git
+/// cannot answer.
+fn request_of(repo: &Path, r: &ReviewRow, cwd: String) -> ReviewRequest {
+    let base_now = the_base_now(repo, r);
+    ReviewRequest {
+        brief: r.brief.clone(),
+        branch: r.branch.clone(),
+        // The base the diff runs from: the fresh merge base when git named one, the row's field
+        // otherwise. `cut_from` is the row's field either way, and the prompt only says it when it
+        // is a different commit from the one the diff runs from.
+        base_sha: base_now.clone().unwrap_or_else(|| r.base_sha.clone()),
+        cut_from: r.base_sha.clone(),
+        head_sha: r.head_sha.clone(),
+        cwd,
+    }
+}
+
 /// A Claude Code reviewer: a process on THIS machine, in the queue's own clone - it judges the same
 /// tree a letibot reviewer would, and answers the same verdict through the same row.
 fn start_a_claude_run(
@@ -961,13 +994,7 @@ fn start_a_claude_run(
 ) -> Result<Started, CouldNotStart> {
     let what = what_a_row_is_about(r);
     let dir = clone_at(p, r, repo, &what)?;
-    let req = ReviewRequest {
-        brief: r.brief.clone(),
-        branch: r.branch.clone(),
-        base_sha: r.base_sha.clone(),
-        head_sha: r.head_sha.clone(),
-        cwd: dir.display().to_string(),
-    };
+    let req = request_of(repo, r, dir.display().to_string());
     let prompt = {
         let shaped = p.layers.and_then(|l| l.brief(&req));
         match r.kind {
@@ -1109,13 +1136,7 @@ fn start_a_session(
             cwd
         }
     };
-    let req = ReviewRequest {
-        brief: r.brief.clone(),
-        branch: r.branch.clone(),
-        base_sha: r.base_sha.clone(),
-        head_sha: r.head_sha.clone(),
-        cwd,
-    };
+    let req = request_of(repo, r, cwd);
     let prompt = {
         let shaped = p.layers.and_then(|l| l.brief(&req));
         match r.kind {
@@ -1287,14 +1308,15 @@ pub fn red_target_prompt_with(
     )
 }
 
-/// A verdict handed in - moved onto the row conditionally, and acted on. `req_cwd` is the
-/// tree the child was GIVEN (the desk's own record of what it was asked with), and it is
-/// read before the verdict is: see the check below.
+/// A verdict handed in - moved onto the row conditionally, and acted on. `asked` is the desk's own
+/// record of what this reviewer was GIVEN (its tree, its head, its base), and it is read before the
+/// verdict is: see the check below. The stamp the verdict leaves is `asked`'s, not the row's, so the
+/// books name the tree that was actually judged.
 fn verdict(
     p: &Pool,
     r: &ReviewRow,
     child: &str,
-    req_cwd: &str,
+    asked: &ReviewRequest,
     said: letibot_tools::gatekeeper::Submission,
 ) -> Result<(), StoreError> {
     // The queue's `review_verdict` floor, applied before anything reads the decision, through the
@@ -1317,6 +1339,7 @@ fn verdict(
     // A verdict about a tree that is not there is not a verdict about the branch: a reviewer whose
     // clone was removed under it answers `cannot_decide`. An empty cwd is a reviewer on another
     // machine, so there is no tree here to have gone away.
+    let req_cwd = asked.cwd.as_str();
     let tree = Path::new(&req_cwd);
     let there = req_cwd.is_empty()
         || (tree.is_dir()
@@ -1340,28 +1363,55 @@ fn verdict(
         return Ok(());
     }
     let by = format!("reviewer:{child}");
+    // The tree THIS verdict is about: the head the reviewer was handed, and the base it was told to
+    // diff from. Not the row's fields read again now: a branch that moved while its reviewer worked
+    // would otherwise be stamped with a commit nobody looked at, and an accept on the head judged
+    // and an accept on the head that has since landed would read identically in the books. An empty
+    // head in the request means "the branch as it is", and then the row's head is the honest answer.
+    let judged_sha = if asked.head_sha.trim().is_empty() {
+        r.head_sha.clone()
+    } else {
+        asked.head_sha.clone()
+    };
+    let judged_base = asked.base_sha.clone();
+    // A second opinion on a head that is not the row's current one is said as one, in the words the
+    // operator and the session both read.
+    let moved = judged_sha != r.head_sha;
     let reasons = serde_json::to_string(&said.reasons).unwrap_or_else(|_| "[]".into());
     let files = serde_json::to_string(&said.looked_at.files).unwrap_or_else(|_| "[]".into());
     let commands = serde_json::to_string(&said.looked_at.commands).unwrap_or_else(|_| "[]".into());
     let judged = |word: &str, why: String| {
-        Move::new(&by, why)
+        let mv = Move::new(&by, why)
             .owned_by(p.me)
             .set("owner", "")
             .clear("deadline_ms")
             .set("verdict", word)
             .set("verdict_by", by.clone())
-            .set("reviewed_sha", r.head_sha.clone())
+            .set("reviewed_sha", judged_sha.clone())
             .set("reasons_json", reasons.clone())
             .set("files_json", files.clone())
-            .set("commands_json", commands.clone())
+            .set("commands_json", commands.clone());
+        if judged_base.trim().is_empty() {
+            mv.clear("reviewed_base")
+        } else {
+            mv.set("reviewed_base", judged_base.clone())
+        }
     };
     let reasons_line = said.reasons.join("; ");
     match (r.kind, said.decision) {
         (ReviewKind::Branch, Decision::Accept) => {
             let merge_id = format!("m-{}-{}", r.id, now_ms());
             let why = format!(
-                "accepted at {} by {by}{}",
-                r.head_sha,
+                "accepted at {} by {by}{}{}",
+                judged_sha,
+                if moved {
+                    format!(
+                        ", and the row is at {} now, which this verdict is NOT about",
+                        r.head_sha
+                    )
+                } else {
+                    String::new()
+                },
                 if reasons_line.is_empty() {
                     String::new()
                 } else {
@@ -1373,11 +1423,8 @@ fn verdict(
                 &Approval {
                     expect: ReviewState::Reviewing,
                     expect_owner: Some(p.me.to_string()),
-                    reviewed_sha: r.head_sha.clone(),
-                    // The rule that fills this in is the next commit's: this is
-                    // the store half, where the field exists and nothing yet
-                    // knows the base a verdict read.
-                    reviewed_base: String::new(),
+                    reviewed_sha: judged_sha.clone(),
+                    reviewed_base: judged_base.clone(),
                     by: by.clone(),
                     reasons: said.reasons.clone(),
                     files: said.looked_at.files.clone(),
@@ -1392,13 +1439,35 @@ fn verdict(
             }
         }
         (ReviewKind::Branch, Decision::Reject) => {
-            let why = format!("rejected at {} by {by}: {reasons_line}", r.head_sha);
+            let why = format!(
+                "rejected at {} by {by}{}: {reasons_line}",
+                judged_sha,
+                if moved {
+                    format!(
+                        ", and the row is at {} now, which this verdict is NOT about",
+                        r.head_sha
+                    )
+                } else {
+                    String::new()
+                }
+            );
             if p.mv(r, ReviewState::Rejected, judged("reject", why))? {
                 deliver_refusal(p, r, &said.reasons);
             }
         }
         (_, Decision::NeedsHuman) => {
-            let why = format!("{by} could not decide at {}: {reasons_line}", r.head_sha);
+            let why = format!(
+                "{by} could not decide at {}{}: {reasons_line}",
+                judged_sha,
+                if moved {
+                    format!(
+                        ", and the row is at {} now, which this verdict is NOT about",
+                        r.head_sha
+                    )
+                } else {
+                    String::new()
+                }
+            );
             if p.mv(
                 r,
                 ReviewState::CannotDecide,

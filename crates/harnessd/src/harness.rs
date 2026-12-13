@@ -2799,6 +2799,7 @@ mod gatekeeper_reviews {
             brief: "make the reader keep the last record".into(),
             branch: "agent/reader".into(),
             base_sha: "abc123".into(),
+            cut_from: String::new(),
             head_sha: "def456".into(),
             cwd: String::new(),
         }

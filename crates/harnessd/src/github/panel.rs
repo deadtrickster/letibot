@@ -270,6 +270,9 @@ pub fn request_of(job: &Job<'_>) -> ReviewRequest {
         brief,
         branch: pull.branch.clone(),
         base_sha: pull.base_sha.clone(),
+        // A pull request's own base is what its diff runs from, and there is no queue row behind it
+        // with an older sha to name.
+        cut_from: String::new(),
         head_sha: pull.head_sha.clone(),
         cwd: job.session.worktree.display().to_string(),
     }

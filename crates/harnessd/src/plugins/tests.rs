@@ -3135,6 +3135,7 @@ fn a_session_layer_of_the_reviewed_branch_does_not_reach_its_reviewer() {
         brief: "add a gatekeeper seat".into(),
         branch: "agent/reviewed".into(),
         base_sha: "a4fbe70".into(),
+        cut_from: String::new(),
         head_sha: "9d1c2ab".into(),
         cwd: "/build/wt-reviewed".into(),
     };
@@ -3336,6 +3337,7 @@ fn the_builtin_review_layer_briefs_as_the_native_prompt_did() {
         brief: "add a gatekeeper seat and a brief-first protocol".into(),
         branch: "agent/gatekeeper".into(),
         base_sha: "a4fbe70".into(),
+        cut_from: String::new(),
         head_sha: "9d1c2ab".into(),
         cwd: "/build/wt-gatekeeper".into(),
     };

@@ -1510,6 +1510,7 @@ fn refuse(fx: &Fixture, id: &str, reasons: &[&str]) {
             brief: "the ask".into(),
             branch: format!("agent/{id}"),
             base_sha: "base".into(),
+            cut_from: String::new(),
             head_sha: "head".into(),
             cwd: judged_tree.display().to_string(),
         },

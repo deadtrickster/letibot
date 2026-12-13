@@ -49,6 +49,22 @@ pub fn change_id(dir: &Path, onto: &str, head: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Where `head` and `onto` part company: `git merge-base onto head`, the commit a diff of `head`
+/// against `onto` RUNS FROM. This is not the row's `base_sha`, which is the same question asked
+/// once at enqueue and never asked again: once the target has taken commits of its own under the
+/// branch, the two answers differ, and only this one names the branch's own work. `None` when git
+/// cannot name it (no common ancestor, or either sha is gone), which is the case a caller falls
+/// back on the row's field for.
+pub fn merge_base(repo: &Path, onto: &str, head: &str) -> Option<String> {
+    if head.trim().is_empty() || onto.trim().is_empty() {
+        return None;
+    }
+    git(repo, &["merge-base", onto, head])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 /// How many of `head`'s patches `tip` does not have, by patch id: `git cherry tip head`'s `+`
 /// lines. Zero is the answer that matters - every patch is on the target under SOME commit,
 /// however its sha was rewritten - and a `-` line is a patch the target already carries.
