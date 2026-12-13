@@ -3746,6 +3746,68 @@ fn a_running_childs_model_fact_says_what_landed_and_what_waits() {
     let _ = std::fs::remove_dir_all(&world.dir);
 }
 
+/// The fold's own half of the door a PARKED child reads. `child_command`'s `Models` arm answers a
+/// queued `/models` line through `apply_a_models_line`, which had thrown the moment away: a parent's
+/// `task_model NAME on-compaction` reaching a child between turns moved it AT ONCE, so the model that
+/// was supposed to write the next summary was already gone and the switch the caller asked to wait
+/// for had nothing left to wait for. A turn's end is not a fold, and the fold's door is the only
+/// thing that takes it.
+#[test]
+fn a_fold_lands_the_switch_a_parents_line_pended_at_the_child() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let mut world = a_parent_and_the_child_it_started("child-models-on-compaction-fold");
+    // The line `HarnessTaskRunner::set_model` queues for `task_model NAME on-compaction`, as the
+    // child's own door reads it.
+    let reply = world
+        .child
+        .apply_a_models_line("models deepseek/deepseek-flash on-compaction");
+    assert!(reply.ok, "{:?}", reply.lines);
+    assert_eq!(
+        world.child.model_name(),
+        "local",
+        "no fold has come, so the child still answers on the model it was on: {:?}",
+        reply.lines
+    );
+    // The wait is a fact another session can read: the pending row, with its moment.
+    let waiting = world
+        .runner
+        .child_model(A_CHILD_OF_S_PARENT)
+        .expect("the child's session is open");
+    assert_eq!(
+        waiting
+            .waiting
+            .as_ref()
+            .map(|w| (w.model.as_str(), w.when.as_str())),
+        Some(("deepseek/deepseek-flash", "on-compaction")),
+        "the child's row says what waits and at which moment: {waiting:?}"
+    );
+    // A turn's end is not a fold: the switch stands, said once when it was chosen.
+    world.child.apply_pending_switch();
+    assert_eq!(
+        world.child.model_name(),
+        "local",
+        "a turn's end took a switch that waits for a fold"
+    );
+    // The fold lands: the model the child was on wrote the summary, and the round after it is the
+    // new model's first.
+    world.child.apply_a_switch_the_fold_brought();
+    assert_eq!(
+        world.child.model_name(),
+        "deepseek/deepseek-flash",
+        "the fold's door did not take the switch it is the door for"
+    );
+    assert!(
+        world
+            .runner
+            .child_model(A_CHILD_OF_S_PARENT)
+            .expect("the child is open")
+            .waiting
+            .is_none(),
+        "a switch the fold took is still said as waiting"
+    );
+    let _ = std::fs::remove_dir_all(&world.dir);
+}
+
 /// THE WAIT a pended switch never covered: the door that takes a `next-round` or `now` line up is the
 /// steering poll, which has no way back to the harness, so the row is said from the ask itself. THE
 /// DEFECT: a parent that told its working child `next-round` and then looked saw `· on <the model it

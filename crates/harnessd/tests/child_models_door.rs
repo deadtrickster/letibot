@@ -115,6 +115,31 @@ fn card_on(hub: &Hub) -> Option<(String, Vec<String>)> {
     })
 }
 
+/// The switch this child has pended for a moment, as the daemon published it: the target and the
+/// moment word. This is the row a head draws under the status line, and the one a parent's
+/// `task_result` reads, so a wait only said once in a warning is not a wait another session can see.
+fn pending_row(registry: &Registry, child: &str) -> Option<(String, String)> {
+    registry.settings(child).into_iter().find_map(|r| {
+        (r.key == letibot_sessionlog::protocol::MODELS_PENDING_KEY).then(|| (r.value, r.choices.join(",")))
+    })
+}
+
+/// The row, when it comes at all: it is written by the same act that says the wait, so a child that
+/// never pended is the failure this names.
+fn wait_for_pending_row(registry: &Registry, child: &str) -> (String, String) {
+    let mut found = None;
+    support::wait::wait_until(support::wait::PATIENCE, || {
+        found = pending_row(registry, child);
+        found.is_some()
+    });
+    found.unwrap_or_else(|| {
+        panic!(
+            "no pending-switch row for `{child}` within {:?}",
+            support::wait::PATIENCE
+        )
+    })
+}
+
 /// Wait for what a correct build produces in milliseconds, and name the whole log when it does not.
 fn wait_for<T>(hub: &Hub, mut what: impl FnMut(&Hub) -> Option<T>) -> T {
     let mut found = None;
@@ -136,6 +161,9 @@ fn wait_for<T>(hub: &Hub, mut what: impl FnMut(&Hub) -> Option<T>) -> T {
 /// minus the first turn, because between turns is exactly where this door lives.
 struct ParkedChild {
     hub: std::sync::Arc<Hub>,
+    /// The child's harness publishes its rows here, which is where a pending switch is read from:
+    /// the same place a head's `Settings` request is answered from.
+    registry: std::sync::Arc<Registry>,
     /// The attached head's own id: the card at the child is answered the way a head answers one,
     /// through the hub's submit door, which only speaks for an attached head.
     head_id: String,
@@ -188,6 +216,7 @@ fn park_a_child(child: &str, dir: &std::path::Path) -> ParkedChild {
         .expect("the child's serving thread starts");
     ParkedChild {
         hub,
+        registry,
         head_id: head.head_id,
         joined: Some(parked),
     }
@@ -385,5 +414,202 @@ fn models_cancel_at_a_parked_child_calls_off_its_waiting_switch() {
         warnings_on(&kid.hub, "model_switch_applied").is_empty(),
         "a called-off switch never got made"
     );
+    kid.release();
+}
+
+/// A parent's `task_model NAME on-compaction` at a parked child: the MOMENT is the whole point of the
+/// call - the model the child is on writes the summary, the one named takes the round after it - so a
+/// line that carries it must not move the child. THE DEFECT, read off the tree: `apply_a_models_line`
+/// destructured the parse without its `when` and called `apply_models_line(.., None, ..)`, so this door
+/// made the switch the moment it read the line and the fold the caller named had nothing left to land
+/// on. The model moving is the red here; the fold that takes the wait is the lib test
+/// `a_fold_lands_the_switch_a_parents_line_pended_at_the_child`, which is the only place a child's fold
+/// door can be reached (a parked child's harness lives on its own thread, and the child's door has no
+/// compact arm to ask one for).
+#[test]
+fn a_parents_on_compaction_line_waits_for_the_childs_fold() {
+    let dir = TempDir::new("harnessd-child-models-on-compaction");
+    let child = "s-child-told-to-wait-for-a-fold";
+    let kid = park_a_child(child, dir.path());
+
+    // Exactly the line `HarnessTaskRunner::set_model` queues for that call, under the identity it
+    // queues it under.
+    assert!(
+        kid.hub.submit_daemon(
+            format!("agent:{PARENT}"),
+            "task_model".to_string(),
+            CommandKind::Slash {
+                line: "models glm/glm-4.6 on-compaction".into(),
+            },
+        ),
+        "the parent's line is taken at the child's hub"
+    );
+
+    let said = wait_for(&kid.hub, |h| {
+        warnings_on(h, "model_switch_pending")
+            .into_iter()
+            .find(|d| d.contains("glm/glm-4.6"))
+    });
+    assert!(
+        said.contains("when this session next compacts"),
+        "the wait is said with the moment it waits for: {said}"
+    );
+    assert!(
+        !warnings_on(&kid.hub, "slash")
+            .iter()
+            .any(|d| d.contains("turns go to glm/glm-4.6")),
+        "the child moved at the door that was told to wait: {:?}",
+        warnings_on(&kid.hub, "slash")
+    );
+
+    // The wait is a ROW and not only a sentence: this is what a head draws under the status line, and
+    // what a parent's `task_result` reads for its child.
+    let (target, moment) = wait_for_pending_row(&kid.registry, child);
+    assert_eq!(target, "glm/glm-4.6", "the row names the model that waits");
+    assert_eq!(
+        moment, "on-compaction",
+        "and the moment it waits for - the half this door threw away"
+    );
+
+    // A parent's line is not a question: the parent asked once and chose, so no card is posed.
+    assert!(
+        card_on(&kid.hub).is_none(),
+        "a line that arrived by message posed a card: {:?}",
+        card_on(&kid.hub)
+    );
+
+    kid.release();
+}
+
+/// The other side, so the fix is not "never apply": a line naming `now` at a parked child is the
+/// switch at once. This one is GREEN AT BASE as well (base applied every line at once) and stands as
+/// the side a fix that only ever pended would fail.
+#[test]
+fn a_parents_now_line_moves_the_child_at_once() {
+    let dir = TempDir::new("harnessd-child-models-now");
+    let child = "s-child-told-to-move-now";
+    let kid = park_a_child(child, dir.path());
+
+    assert!(
+        kid.hub.submit_daemon(
+            format!("agent:{PARENT}"),
+            "task_model".to_string(),
+            CommandKind::Slash {
+                line: "models glm/glm-4.6 now".into(),
+            },
+        ),
+        "the parent's line is taken at the child's hub"
+    );
+
+    wait_for(&kid.hub, |h| {
+        warnings_on(h, "slash")
+            .into_iter()
+            .find(|d| d.contains("turns go to glm/glm-4.6"))
+    });
+    assert!(
+        pending_row(&kid.registry, child).is_none(),
+        "a switch that was made is still said as waiting"
+    );
+    assert!(
+        card_on(&kid.hub).is_none(),
+        "a moment was named, so nothing is asked: {:?}",
+        card_on(&kid.hub)
+    );
+
+    kid.release();
+}
+
+/// `18cb5f438`'s rule, untouched by the moment now riding through the same door: a line that names NO
+/// moment asks when it will take effect, in either of the two spellings that name nothing - the bare
+/// line and the ask word. The bare line is what
+/// `a_models_line_at_a_parked_child_asks_when_and_moves_nothing` already drives; the `when` spelling is
+/// what this adds.
+#[test]
+fn a_line_naming_no_moment_still_asks() {
+    for (n, line) in ["models glm/glm-4.6", "models glm/glm-4.6 when"]
+        .iter()
+        .enumerate()
+    {
+        let dir = TempDir::new(&format!("harnessd-child-models-asks-{n}"));
+        let child = format!("s-child-asked-about-{n}");
+        let kid = park_a_child(&child, dir.path());
+        assert!(
+            kid.hub.submit_daemon(
+                "dead",
+                format!("operator-{n}"),
+                CommandKind::Slash {
+                    line: (*line).to_string(),
+                },
+            ),
+            "{line} is taken at the child's hub"
+        );
+        let (summary, choices) = wait_for(&kid.hub, |h| card_on(h));
+        assert!(
+            summary.contains("glm/glm-4.6"),
+            "{line}: the card is about the model it names: {summary}"
+        );
+        assert!(
+            choices.iter().any(|c| c.starts_with("3. ")),
+            "{line}: the card still offers the fold: {choices:?}"
+        );
+        assert!(
+            !warnings_on(&kid.hub, "slash")
+                .iter()
+                .any(|d| d.contains("turns go to glm/glm-4.6")),
+            "{line} named no moment and still moved the child: {:?}",
+            warnings_on(&kid.hub, "slash")
+        );
+        kid.release();
+    }
+}
+
+/// A wait a PARENT'S line pended at a child is cancellable the way a session's own is. `models cancel`
+/// reaches the child's `ModelsCancel` arm whoever sent it, but at BASE there was never a wait to call
+/// off - the line had already moved the child - so the drawn word had nothing to cancel. The red at
+/// base is the "called off" never arriving.
+#[test]
+fn a_parents_on_compaction_line_is_cancellable_at_the_child() {
+    let dir = TempDir::new("harnessd-child-models-on-compaction-cancel");
+    let child = "s-child-whose-wait-is-called-off";
+    let kid = park_a_child(child, dir.path());
+
+    assert!(
+        kid.hub.submit_daemon(
+            format!("agent:{PARENT}"),
+            "task_model".to_string(),
+            CommandKind::Slash {
+                line: "models glm/glm-4.6 on-compaction".into(),
+            },
+        ),
+        "the parent's line is taken at the child's hub"
+    );
+    let (target, _) = wait_for_pending_row(&kid.registry, child);
+    assert_eq!(target, "glm/glm-4.6", "the wait the cancel is about");
+
+    // The operator at the child's own head changes their mind.
+    assert!(
+        kid.hub.submit_daemon(
+            "dead",
+            "operator-changed-mind".to_string(),
+            CommandKind::Slash {
+                line: "models cancel".into(),
+            },
+        ),
+        "the cancel is taken at the child's hub"
+    );
+    wait_for(&kid.hub, |h| {
+        warnings_on(h, "slash")
+            .into_iter()
+            .find(|d| d.contains("called off") && d.contains("glm/glm-4.6"))
+    });
+    assert!(
+        warnings_on(&kid.hub, "model_switch_applied").is_empty(),
+        "the switch got made on the way to being called off"
+    );
+    assert!(
+        pending_row(&kid.registry, child).is_none(),
+        "a switch that was called off is still on the row"
+    );
+
     kid.release();
 }
