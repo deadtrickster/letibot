@@ -454,12 +454,19 @@ fn a_parents_on_compaction_line_waits_for_the_childs_fold() {
         said.contains("when this session next compacts"),
         "the wait is said with the moment it waits for: {said}"
     );
+    // The words that say a switch was MADE where the line was read are `from the next one on`; the
+    // wait's own sentence starts with the same four words `turns go to`, so the discriminator is what
+    // follows the name, not the name.
     assert!(
         !warnings_on(&kid.hub, "slash")
             .iter()
-            .any(|d| d.contains("turns go to glm/glm-4.6")),
+            .any(|d| d.contains("glm/glm-4.6 from the next one on")),
         "the child moved at the door that was told to wait: {:?}",
         warnings_on(&kid.hub, "slash")
+    );
+    assert!(
+        warnings_on(&kid.hub, "model_switch_applied").is_empty(),
+        "a fold has not come, and the switch is said as landed"
     );
 
     // The wait is a ROW and not only a sentence: this is what a head draws under the status line, and
@@ -549,7 +556,7 @@ fn a_line_naming_no_moment_still_asks() {
             "{line}: the card is about the model it names: {summary}"
         );
         assert!(
-            choices.iter().any(|c| c.starts_with("3. ")),
+            choices.iter().any(|c| c.contains("after the next compaction")),
             "{line}: the card still offers the fold: {choices:?}"
         );
         assert!(
