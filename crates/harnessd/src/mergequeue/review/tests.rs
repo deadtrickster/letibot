@@ -2607,3 +2607,357 @@ fn a_verdict_about_a_tree_that_went_away_is_a_wait_and_says_so() {
         heard.raised("queue_blocked")
     );
 }
+
+// ===== The base a reviewer is given, and the tree a verdict is about =====
+
+/// One reviewer's verdict handed in with a request the TEST wrote: the row claimed, the desk opened
+/// with `req`, the submission, one pass of [`serve`]. `judge` and `judged_under` cannot be used here:
+/// what is under test is the request a verdict stamps from, and both hard-code one. The tree is the
+/// helper's own - a verdict about a `cwd` that is not a directory is a wait, not a verdict.
+fn judged_with(
+    store: &Store,
+    reviewer: &str,
+    decision: Decision,
+    req: ReviewRequest,
+    said: Vec<String>,
+    heard: Arc<Heard>,
+) -> ReviewState {
+    let from = store.review_row(ID).unwrap().expect("the row").state;
+    assert!(
+        store
+            .move_review(
+                ID,
+                from,
+                ReviewState::Reviewing,
+                &Move::new(ME, "claimed")
+                    .set("owner", ME)
+                    .set("reviewer", reviewer),
+                2,
+            )
+            .unwrap(),
+        "the fixture must really have claimed the row"
+    );
+    let desk = ReviewDesk::new();
+    let tree = a_tree("given-tree");
+    desk.opened(
+        HOST,
+        reviewer,
+        ID,
+        ReviewRequest {
+            cwd: tree.0.display().to_string(),
+            ..req
+        },
+    );
+    desk.submit(
+        reviewer,
+        Submission {
+            decision,
+            reasons: said,
+            looked_at: LookedAt {
+                files: vec!["crates/x.rs".into()],
+                commands: vec!["git diff base...head-1".into()],
+            },
+        },
+    )
+    .expect("the reviewer's verdict is taken at the desk");
+    let events = {
+        let heard = heard.clone();
+        move |e: SessionEvent| {
+            if let SessionEvent::Warning { code, detail, .. } = e {
+                heard.raised.lock().unwrap().push((code, detail));
+            }
+        }
+    };
+    let deliver = a_daemon(&[CHILD, ROOT], heard.clone());
+    let settings = |_: &Path| Ok(QueueSettings::default());
+    let live = |_: &str| true;
+    let clones_dir = TempDir::new("review-given-clones");
+    let pool = Pool {
+        reviewer_skills: &[],
+        machines: crate::mergequeue::review::hosts::ReviewHosts::new(),
+        reviewer_hosts: Some(vec!["local".to_string()]),
+        store,
+        runner: &Reviewers,
+        desk: &desk,
+        host: HOST,
+        me: ME,
+        placement: ReviewerPlacement::Host,
+        events: &events,
+        warn: &|_: &str, e| events(e),
+        deliver: &deliver,
+        live: &live,
+        settings: &settings,
+        clones: clones_dir.0.join(CLONES_DIR),
+        slots: &Vec::new,
+        claude: None,
+        layers: None,
+    };
+    serve(&pool).expect("a pass");
+    store.review_row(ID).unwrap().expect("the row").state
+}
+
+/// A row put up for review of a branch that really exists, in a real repository.
+fn a_row_in_a_repository(
+    store: &Store,
+    repository: &str,
+    kind: ReviewKind,
+    base_sha: &str,
+    head_sha: &str,
+    worktree: Option<&str>,
+) {
+    store
+        .enqueue_review(
+            &NewReview {
+                id: ID.into(),
+                repository: repository.into(),
+                target: "main".into(),
+                kind,
+                session_id: CHILD.into(),
+                branch: BRANCH.into(),
+                worktree: worktree.map(str::to_string),
+                base_sha: base_sha.into(),
+                head_sha: head_sha.into(),
+                brief: "do the work".into(),
+                priority: MergePriority::Subagent,
+                fixes: None,
+                evidence: "enqueued".into(),
+            },
+            "test",
+            1,
+        )
+        .expect("the review row");
+}
+
+/// The base a reviewer is GIVEN is `merge-base <target> <head>` read NOW, not the row's `base_sha`.
+/// That field answers the question once, when the branch was put up, and a target that takes commits
+/// of its own under the branch leaves it behind: a reviewer told the old one reads `base..head` and
+/// finds the target's work listed as though the author had written it. The row keeps its own - it is
+/// the branch's birth fact and readers key on it - and the request carries both, each named.
+#[test]
+fn a_reviewer_is_given_the_merge_base_and_not_the_sha_the_branch_was_cut_from() {
+    use crate::mergequeue::serve::tests::{branch, commit, repo, sh};
+    let dir = TempDir::new("base-now");
+    let repo = repo(&dir.0);
+    let (wt, cut, head) = branch(&repo, "the-work", "a.txt");
+    let key = git::repository_key(&repo).expect("the repository's key");
+    let store = Store::open(&dir.0.join("sessions.db")).expect("the store");
+    session(&store, ROOT, None);
+    session(&store, CHILD, Some(ROOT));
+    a_row_in_a_repository(
+        &store,
+        &key,
+        ReviewKind::Branch,
+        &cut,
+        &head,
+        Some(&wt.display().to_string()),
+    );
+
+    // The target takes work of its own and the branch is rebased onto it - what the queue's own
+    // landing pass leaves behind. From here the row's base sits BEHIND the target's commit.
+    let moved = commit(&repo, "b.txt", "the target's own\n", "the target moves on");
+    sh(&wt, &["rebase", "main"]);
+    let head = sh(&wt, &["rev-parse", "HEAD"]);
+    assert!(
+        store
+            .move_review(
+                ID,
+                ReviewState::Waiting,
+                ReviewState::Waiting,
+                &Move::new(ME, "the branch moved").set("head_sha", &head),
+                2,
+            )
+            .unwrap(),
+        "the queue reads the new head onto the row"
+    );
+    let r = store.review_row(ID).unwrap().expect("the row");
+
+    assert_eq!(r.base_sha, cut, "the row keeps the sha it was born with");
+    assert_eq!(
+        the_base_now(&repo, &r).as_deref(),
+        Some(moved.as_str()),
+        "git names the target's tip the branch now sits on"
+    );
+
+    let req = request_of(&repo, &r, wt.display().to_string());
+    assert_eq!(req.base_sha, moved, "the diff runs from the merge base");
+    assert_eq!(
+        req.cut_from, cut,
+        "the row's own sha rides beside it as the cut"
+    );
+    assert_eq!(req.head_sha, head);
+
+    // The whole point, in counts: over the merge base the range the reviewer is told to read is the
+    // branch's ONE commit; over the row's base it is two, and the second is the target's own work.
+    assert_eq!(
+        sh(
+            &repo,
+            &[
+                "rev-list",
+                "--count",
+                &format!("{}..{}", req.base_sha, head)
+            ]
+        ),
+        "1",
+        "the range the reviewer is given is its own work only"
+    );
+    assert_eq!(
+        sh(
+            &repo,
+            &["rev-list", "--count", &format!("{}..{}", cut, head)]
+        ),
+        "2",
+        "the row's stale base would have handed the reviewer the target's commit as the author's"
+    );
+}
+
+/// A red target row is about the target itself, and its `base_sha` is the red commit's parent by
+/// design (`{sha}^`, written at the enqueue). `merge-base <target> <head>` answers the HEAD for it -
+/// the head IS the target's tip - which would leave an empty range and a prompt with nothing in it.
+/// So this kind is asked nothing, and the row's own field is what the brief carries.
+#[test]
+fn a_red_target_keeps_the_parents_own_commit_as_its_base() {
+    use crate::mergequeue::serve::tests::{commit, repo, sh};
+    let dir = TempDir::new("base-target");
+    let repo = repo(&dir.0);
+    let parent = sh(&repo, &["rev-parse", "main"]);
+    let red = commit(&repo, "broken", "", "the target goes red");
+    let key = git::repository_key(&repo).expect("the repository's key");
+    let store = Store::open(&dir.0.join("sessions.db")).expect("the store");
+    session(&store, ROOT, None);
+    a_row_in_a_repository(&store, &key, ReviewKind::Target, &parent, &red, None);
+    let r = store.review_row(ID).unwrap().expect("the row");
+
+    assert_eq!(
+        the_base_now(&repo, &r),
+        None,
+        "a row about the target has no merge base to be handed"
+    );
+    let req = request_of(&repo, &r, String::new());
+    assert_eq!(
+        req.base_sha, parent,
+        "the brief keeps the red commit's parent"
+    );
+    assert_eq!(
+        req.cut_from, req.base_sha,
+        "and there is no second sha for the prompt to have to explain"
+    );
+}
+
+/// A verdict stamps the tree it was GIVEN. The row belongs to the branch, and the branch can move
+/// while a reviewer works: stamping the row's own fields would record an accept on a head nobody read
+/// and leave a reader no way to see the difference. So `reviewed_sha` and `reviewed_base` are the
+/// request's, `head_sha` stays where the branch is, the landing is born at the head that was judged,
+/// and the move's words say the two are not the same commit.
+#[test]
+fn a_verdict_stamps_the_head_and_base_it_was_handed_and_says_the_row_is_elsewhere() {
+    let (_dir, store) = the_queue("stamped");
+    let heard = Arc::new(Heard::default());
+    // The branch moves while its reviewer holds the tree: the row now names a head nobody is reading.
+    assert!(
+        store
+            .move_review(
+                ID,
+                ReviewState::Waiting,
+                ReviewState::Waiting,
+                &Move::new(ME, "the branch moved").set("head_sha", "head-2"),
+                2,
+            )
+            .unwrap(),
+        "the queue reads the new head onto the row"
+    );
+
+    let state = judged_with(
+        &store,
+        "s-gatekeeper-sub-1",
+        Decision::Accept,
+        ReviewRequest {
+            brief: "do the work".into(),
+            branch: BRANCH.into(),
+            base_sha: "the-merge-base".into(),
+            cut_from: "base".into(),
+            head_sha: HEAD.into(),
+            cwd: String::new(),
+        },
+        vec!["the retry is bounded and the test covers it".into()],
+        heard.clone(),
+    );
+    assert_eq!(state, ReviewState::Approved);
+    let r = store.review_row(ID).unwrap().unwrap();
+    assert_eq!(r.head_sha, "head-2", "the row is where the branch is");
+    assert_eq!(
+        r.reviewed_sha.as_deref(),
+        Some(HEAD),
+        "the stamp is the head the reviewer was handed"
+    );
+    assert_eq!(
+        r.reviewed_base.as_deref(),
+        Some("the-merge-base"),
+        "and the base it was told to diff from"
+    );
+
+    let merges = store.merge_rows(Some("/the/repository")).unwrap();
+    assert_eq!(
+        merges.len(),
+        1,
+        "one landing, born of this verdict: {merges:?}"
+    );
+    assert_eq!(
+        merges[0].approved_sha, HEAD,
+        "the landing carries the head that was judged, not the one the row happens to name"
+    );
+
+    let why = store
+        .transitions("review", ID)
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|t| t.to_state == "approved")
+        .expect("the approval's own transition")
+        .why
+        .clone();
+    assert!(why.contains(HEAD), "it names the head judged: {why}");
+    assert!(
+        why.contains("head-2") && why.contains("NOT about"),
+        "and says the row is at another head now, which this verdict is not about: {why}"
+    );
+}
+
+/// The other half of the stamp: a reviewer handed the row's own head and base says nothing about a
+/// move - a verdict that matches the row must not read as one that does not.
+#[test]
+fn a_verdict_about_the_rows_own_head_says_nothing_about_a_move() {
+    let (_dir, store) = the_queue("stamped-as-is");
+    let heard = Arc::new(Heard::default());
+    let state = judged_with(
+        &store,
+        "s-gatekeeper-sub-1",
+        Decision::Accept,
+        ReviewRequest {
+            brief: "do the work".into(),
+            branch: BRANCH.into(),
+            base_sha: "base".into(),
+            cut_from: "base".into(),
+            head_sha: HEAD.into(),
+            cwd: String::new(),
+        },
+        vec![],
+        heard.clone(),
+    );
+    assert_eq!(state, ReviewState::Approved);
+    let r = store.review_row(ID).unwrap().unwrap();
+    assert_eq!(r.reviewed_sha.as_deref(), Some(HEAD));
+    assert_eq!(r.reviewed_base.as_deref(), Some("base"));
+    let why = store
+        .transitions("review", ID)
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|t| t.to_state == "approved")
+        .expect("the approval's own transition")
+        .why
+        .clone();
+    assert!(
+        !why.contains("NOT about"),
+        "a verdict about the head the row names says nothing about a move: {why}"
+    );
+}
