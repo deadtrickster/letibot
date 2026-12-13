@@ -1274,7 +1274,7 @@ impl<'a> Sessions<'a> {
                 return reply;
             }
         }
-        self.slash_parsed(session_id, crate::slash::Slash::parse(line), by)
+        self.slash_parsed(session_id, crate::slash::Slash::parse(line), by, line)
     }
 
     /// The project root and the user config dir command files are read from.
@@ -1389,6 +1389,10 @@ impl<'a> Sessions<'a> {
         session_id: &str,
         parsed: crate::slash::Slash,
         by: crate::nag_pause::NagBy,
+        // The line the verb was parsed from. Most arms do not need it - the parsed pieces are the
+        // whole act - but a door that POSes a card needs the words the operator sent, and rebuilding
+        // them from the pieces would drop a `--key` that came with them.
+        line: &str,
     ) -> crate::slash::SlashReply {
         use crate::slash::{Slash, SlashReply};
         match parsed {
@@ -1925,12 +1929,12 @@ impl<'a> Sessions<'a> {
                 provider,
                 model,
                 key,
-                // Between turns no moment is owed: a when-word the picker sent for a turn that
-                // has since ended means the switch is made now, which is the plain line's answer.
-                // The same for a scope of children - with no call in flight there is no moment to be
-                // asked about, and a card nobody was in front of would be a question asked of the
-                // queue. A running turn takes the line FIRST (`mid_turn_switch_ok`), so the moment
-                // the operator chose is not lost to this door.
+                // A when-word the picker sent for a turn that has since ended means the switch is
+                // made now, which is the plain line's answer. The same for a scope of children -
+                // with no call in flight there is no moment to be asked about, and a card nobody was
+                // in front of would be a question asked of the queue. A running turn takes the line
+                // FIRST (`mid_turn_switch_ok`), so the moment the operator chose is not lost to this
+                // door.
                 when,
                 subagents,
             } => {
@@ -1940,6 +1944,38 @@ impl<'a> Sessions<'a> {
                         ok: false,
                     };
                 };
+                // A plain line with no turn in flight was the one switch nobody was asked about, and
+                // it is the expensive one: the next turn's request goes to a door with nothing cached
+                // for this conversation, while the next fold asks a smaller question. That is a
+                // choice worth putting in front of the operator, so the card is posed here too - on
+                // its own thread, so the court is not held - and its answer comes back through
+                // `the_asked_switch_between_turns`, the door a card answered between turns has always
+                // had. A line that carries a MOMENT word asks nothing - the moment is already the
+                // answer - while one that carries the ask word is the question asked for, so it is
+                // posed here too. `Harness::ask_when_between_turns` says `Plain` for every
+                // line the card cannot carry, and those are switched as they were before it existed.
+                if !subagents
+                    && matches!(
+                        when,
+                        crate::slash::ModelsWhen::Unasked | crate::slash::ModelsWhen::Ask
+                    )
+                {
+                    match h.ask_when_between_turns(line) {
+                        crate::harness::switch_ask::BetweenTurns::Plain => {}
+                        crate::harness::switch_ask::BetweenTurns::Asked(said) => {
+                            return SlashReply {
+                                lines: vec![said],
+                                ok: true,
+                            };
+                        }
+                        crate::harness::switch_ask::BetweenTurns::Refused(why) => {
+                            return SlashReply {
+                                lines: vec![why],
+                                ok: false,
+                            };
+                        }
+                    }
+                }
                 // The act itself is the harness's - `Harness::apply_models_line`, the ONE
                 // implementation of this verb, scoped or not. The harness's own slash door and a
                 // subagent's are its other callers. One moment survives this door: a fold has not

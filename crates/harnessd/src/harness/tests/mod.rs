@@ -122,6 +122,7 @@ mod lost_job_waits;
 mod marks;
 mod misc;
 mod model_switch_cancel;
+mod models_ask_between_turns;
 mod monitor_once;
 mod note_accept;
 mod notice_door;
