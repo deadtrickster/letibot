@@ -1,7 +1,11 @@
-//! When a finished job or subagent is told to the model: [`decide`], over the [`Facts`] of
-//! one completion. A running turn is not interrupted, so a result is held by default. It is
-//! delivered at once only for what the work actually waits on, which includes the job a session
-//! ENDED its turn over: that child is parked on it, and its ending is the turn it wakes for.
+//! When a finished job or subagent is told to the model: [`decide`], over the [`Facts`] of one
+//! completion. A running turn is not interrupted, so a result is held by default, and said at once
+//! only for what the work waits on - which includes the job a session ENDED its turn over.
+//!
+//! This is a TURN's door and never a wake. `sort` is read from inside a turn that has started, at
+//! a round boundary or a turn's start; a parked session's wake is rung by the settlement itself
+//! (`JobWatchers::push`) and by a turn ending with something held (`turn_ended`), and an ATTACH
+//! rings nothing at all: `Hub::attach_as` only appends `HeadAttached` and hands a snapshot.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -177,8 +181,9 @@ pub enum Why {
     Monitor,
     /// A target emergency.
     Emergency,
-    /// The session's last turn ENDED with this handle still running: it is parked on the work it
-    /// started (a child the head draws as `held`), so this ending is the turn it is waiting for.
+    /// The session's last ENDED turn left this handle running, so its ending is said at the next
+    /// round boundary of whatever turn is running now, rather than held to that turn's end or to
+    /// the cap. It changes the WORD and that mid-turn timing; it wakes nobody - see the header.
     HeldChild,
 }
 
@@ -270,9 +275,9 @@ pub fn decide(f: &Facts) -> Delivery {
         // `wake: "later"` is a declaration about the WAIT, not about the delivery: the model said
         // it does not need waking for it, so the result is held and batched like any other.
         Some(WantedNow::WakeLater) => Delivery::Held,
-        // Nothing was asked, but this session ended its last turn over this handle: holding
-        // exists so a RUNNING turn is not interrupted, and there is no turn to interrupt. Its
-        // next turn IS this ending, and the cap is a break a parked session does not take.
+        // Nothing asked, but the last ENDED turn left this handle running. Held, that ending waits
+        // for whatever turn is running now to finish, or for the cap - and the live record shows
+        // such a result waiting through a tool-running turn: 40 records, median 610 s, max 1863 s.
         None if f.ended_over => Delivery::Immediate(Why::HeldChild),
         None => Delivery::Held,
     }

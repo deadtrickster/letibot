@@ -130,6 +130,47 @@ fn the_decision_holds_routine_results_and_delivers_what_the_work_waits_on() {
     );
 }
 
+/// The parked handle: nothing was asked and nothing on the board names it, but the session's last
+/// ENDED turn left it running, so its ending is not held. It is the LAST arm: an asked reason keeps
+/// its own word, and a `wake: "later"` - a model that said it does not need waking - still holds.
+#[test]
+fn a_handle_the_last_ended_turn_left_running_is_said_at_once() {
+    let parked = Facts {
+        ended_over: true,
+        ..Facts::routine(ResultKind::Job)
+    };
+    assert_eq!(decide(&parked), Delivery::Immediate(Why::HeldChild));
+    assert_eq!(
+        decide(&Facts {
+            wanted: Some(WantedNow::WakeLater),
+            ..parked
+        }),
+        Delivery::Held,
+        "a session that said it does not need waking is not woken by this rule"
+    );
+    assert_eq!(
+        decide(&Facts {
+            wanted: Some(WantedNow::WakeNow),
+            ..parked
+        }),
+        Delivery::Immediate(Why::WakeNow),
+        "the asked reason keeps its own word, not the parked one"
+    );
+    assert_eq!(
+        decide(&Facts {
+            kind: ResultKind::Monitor,
+            ..parked
+        }),
+        Delivery::Immediate(Why::Monitor),
+        "a monitor is a monitor whatever the turn ended over"
+    );
+    assert_eq!(
+        decide(&Facts::routine(ResultKind::Job)),
+        Delivery::Held,
+        "and the ordinary result is untouched"
+    );
+}
+
 /// The facts are read off the board as it is: an open row's `when` and `needs`
 /// name a job by its id or its name and a child by its handle; a finished row
 /// depends on nothing.

@@ -1431,11 +1431,35 @@ fn a_taken_batch_is_told_before_the_row_that_stores_it() {
     );
 }
 
-/// The parked child: its turn ENDED over the job it started, so that ending is the wake it is
-/// waiting for. The ring is the base's; what the parked word adds is that the result is said at
-/// once instead of held for a break that is not coming.
+/// The one thing the parked word changes about WHEN: the last turn ENDED over `j1`, a LATER turn is
+/// running when `j1` lands, and the ending is said at that turn's next round instead of held to its
+/// end. At base this fixture returns nothing at the boundary and the result waits for the turn or
+/// the cap - the live record's 40 `starvation` lines (median 610 s, max 1863 s) are this shape.
 #[test]
-fn a_child_that_ended_its_turn_over_a_job_is_woken_when_it_ends() {
+fn a_job_the_last_turn_ended_over_is_said_at_the_next_round_of_the_turn_running() {
+    let dir = Scratch::new("held-child-round");
+    let (hub, w, _registry) = rung_watchers();
+    let d = deliveries(&w, Vec::new(), &dir, Duration::from_secs(600));
+    // Turn one ends with `j1` still running: the word the child's answer door gives it.
+    w.turn_ended(TurnEnd::Done);
+    w.ended_turn_over(&["j1".to_string()]);
+    // A second turn is running by the time the job lands.
+    let mut s = steering(&hub, d.clone());
+    w.queue_for_test(settled("j1", "exited 0", SystemTime::now()));
+    let got = boundary(&mut s).expect("the ending reached the running turn's next round");
+    assert!(got.text.contains("`j1` exited 0"), "{}", got.text);
+    let rec = dir.records();
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert_eq!(rec[0]["rule"], "immediate:held_child", "{rec:?}");
+    assert_eq!(w.held_count(), 0, "nothing of it is left held");
+}
+
+/// The shape the report was about, pinned as the product behaves. A parked child with NO head
+/// attached is rung by its own settlement (`SettlementQueue::push`, the base's own ring - green at
+/// base, as the live record's 20 `idle` lines at median 0 s agree) and told the ending at once.
+/// What this branch adds is the WORD: the record says `held_child`, not `idle`.
+#[test]
+fn a_parked_child_is_rung_by_its_own_settlement_and_told_at_once() {
     let dir = Scratch::new("held-child-wake");
     let (_hub, w, registry) = rung_watchers();
     let d = deliveries(&w, Vec::new(), &dir, Duration::from_secs(600));
@@ -1456,9 +1480,46 @@ fn a_child_that_ended_its_turn_over_a_job_is_woken_when_it_ends() {
     assert_eq!(rec[0]["rule"], "immediate:held_child", "{rec:?}");
 }
 
-/// The same settlement for a session that is WORKING: nothing was ended over it, so it is held for
-/// the next break and recorded as the batch. The guard that the parked word cannot leak into a
-/// running turn, which is the whole reason holding exists, and that a turn over nothing clears it.
+/// Several jobs the last turn ended over: ONE round boundary says them all, each with its own
+/// record and the same reason, and every handle is spent by the saying - so a later result for one
+/// of them is an ordinary held batch rather than a second promotion.
+#[test]
+fn every_job_the_last_turn_ended_over_is_said_once() {
+    let dir = Scratch::new("held-child-several");
+    let (hub, w, _registry) = rung_watchers();
+    let d = deliveries(&w, Vec::new(), &dir, Duration::from_secs(600));
+    w.turn_ended(TurnEnd::Done);
+    w.ended_turn_over(&["j1".into(), "j2".into(), "j3".into()]);
+    let mut s = steering(&hub, d.clone());
+    for j in ["j1", "j2", "j3"] {
+        w.queue_for_test(settled(j, "exited 0", SystemTime::now()));
+    }
+    let got = boundary(&mut s).expect("all three reached the same round");
+    for j in ["j1", "j2", "j3"] {
+        assert!(got.text.contains(&format!("`{j}`")), "{}", got.text);
+    }
+    let rec = dir.records();
+    assert_eq!(rec.len(), 3, "{rec:?}");
+    assert!(
+        rec.iter().all(|r| r["rule"] == "immediate:held_child"),
+        "{rec:?}"
+    );
+    assert!(
+        !(w.ended_over("j1") || w.ended_over("j2") || w.ended_over("j3")),
+        "a handle is spent by being said"
+    );
+    // A second result for one of them finds nothing promoting it: the ordinary holding is back.
+    w.queue_for_test(settled("j1", "exited 0", SystemTime::now()));
+    assert!(
+        boundary(&mut s).is_none(),
+        "the spent handle was promoted a second time"
+    );
+    assert_eq!(w.held_count(), 1, "it is held, not dropped");
+}
+
+/// The guard beside it: a session whose last turn ended over NOTHING gets the ordinary holding, so
+/// the parked promotion cannot leak into a working turn - the whole reason holding exists. A turn
+/// that ends over nothing clears a name left from the turn before, which is what the set is for.
 #[test]
 fn a_session_that_did_not_end_its_turn_over_the_job_still_batches_it() {
     let dir = Scratch::new("held-child-mid");
@@ -1486,11 +1547,13 @@ fn a_session_that_did_not_end_its_turn_over_the_job_still_batches_it() {
     assert_eq!(rec[0]["rule"], "turn_end", "{rec:?}");
 }
 
-/// An ATTACH is not a delivery: a head attaching to a parked child rings nothing, drains nothing,
-/// and changes nothing about WHEN its job's ending is said - one wake, one notice, the same rule
-/// as with no head attached at all.
+/// An ATTACH is not a delivery, and this is the twin of
+/// [`a_parked_child_is_rung_by_its_own_settlement_and_told_at_once`] with a head attached: the same
+/// one wake, the same one notice, the same rule word. The door appends `HeadAttached` and hands a
+/// snapshot; it rings no wake, drains no queue, and so has nothing to change about when a parked
+/// child's ending is said. (A head that ENTERS a child and gets a turn is a prompt, not a delivery.)
 #[test]
-fn an_attach_delivers_nothing_and_changes_nothing_for_a_parked_child() {
+fn an_attach_rings_no_wake_and_delivers_nothing_for_a_parked_child() {
     let dir = Scratch::new("held-child-attach");
     let (hub, w, registry) = rung_watchers();
     let d = deliveries(&w, Vec::new(), &dir, Duration::from_secs(600));
