@@ -188,18 +188,21 @@ impl App {
     }
 
     /// A password field owns the keyboard: while a command is waiting, characters and pastes go
-    /// into the buffer, Enter sends it and Ctrl+C refuses. Esc puts the card away and sends
-    /// nothing - unless the card is the operator's own `!` run's, while that run is in flight and
-    /// the daemon can take the stop: then Esc stops the run, the way it would with no card up, and
-    /// the daemon settles the card with the run. Nothing reaches the composer, the ladder or the
-    /// scrollback, so a password cannot land in a prompt.
+    /// into the buffer, Enter sends it, and Esc and Ctrl+C both refuse it - the same frame, because
+    /// both are the operator declining, and a card that only looks refused leaves the program
+    /// waiting out its deadline for a password nobody is going to type. Esc on the operator's own
+    /// `!` run, while that run is in flight and the daemon can take the stop, stops the run
+    /// instead, the way it would with no card up, and the daemon settles the card with the run.
+    /// Nothing reaches the composer, the ladder or the scrollback while the card is up, so a
+    /// password cannot land in a prompt; when it comes down, the composer takes keys and echo back.
     pub(crate) fn key_secret(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
-        if let Some(ask) = &self.secret
-            && !self.secret_away
-        {
+        if let Some(ask) = &self.secret {
             let req_id = ask.req_id.clone();
             let keep = ask.keep_ms;
-            // What the put-away sentence says is still waiting. Named off the command, because
+            // A key ask has no command: the card says "an API key is needed" and the sentence
+            // names a key rather than a program, or it reads as a refusal of a command that ran.
+            let keyless = ask.command.is_empty();
+            // What the refusal sentence names as the thing that asked. Off the command, because
             // the field is every program's ask and not `sudo`'s.
             let who = crate::ui::cards::asks::asker_name(&ask.command);
             // `! sudo …` waiting on its password: the run is in flight, the card names its command,
@@ -248,15 +251,22 @@ impl App {
                     return ControlFlow::Break(self.esc_on_operator_run());
                 }
                 Key::Esc => {
-                    // Put away, not closed: the daemon keeps waiting for the password, and
-                    // alt-a brings the card back. The refusal is ctrl-c's - a key that types
-                    // nothing into the field - so no keystroke aimed elsewhere sends it.
+                    // The refusal, on ctrl-c's frame. This arm used to put the card away and send
+                    // nothing: the ask stayed open at the daemon, and the composer, still masked,
+                    // drew nothing the operator typed after it - a prompt that read as dead until
+                    // the head was restarted.
                     self.secret_buf.clear();
-                    self.secret_away = true;
-                    self.say(&format!(
-                        "the password card is put away — {who} keeps waiting · alt-a brings it back"
-                    ));
-                    return ControlFlow::Break(None);
+                    self.secret = None;
+                    self.say(&if keyless {
+                        "no key given - the ask was refused".to_string()
+                    } else {
+                        format!("no password given - {who} was refused")
+                    });
+                    return ControlFlow::Break(Some(Action::Secret {
+                        req_id,
+                        secret: None,
+                        keep_ms: None,
+                    }));
                 }
                 Key::CtrlC => {
                     self.secret_buf.clear();

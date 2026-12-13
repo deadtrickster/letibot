@@ -196,7 +196,7 @@ impl App {
     pub(crate) fn card_up(&self) -> Option<Card> {
         if self.mode_confirm.is_some() {
             Some(Card::ModeConfirm)
-        } else if self.secret.is_some() && !self.secret_away {
+        } else if self.secret.is_some() {
             Some(Card::Secret)
         } else if self.term_ask.is_some() {
             Some(Card::TermAsk)
@@ -216,7 +216,7 @@ impl App {
     /// cannot disagree. A card in front hides it, and its keys fall to whatever is in front.
     pub(crate) fn pick_card_up(&self) -> bool {
         self.pick.is_some()
-            && (self.secret.is_none() || self.secret_away)
+            && self.secret.is_none()
             && self.term_ask.is_none()
             && (self.prompt.is_none() || self.prompt_away)
             && self.key_ask.is_none()

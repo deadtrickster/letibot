@@ -214,13 +214,10 @@ impl App {
         } else {
             self.prompt.as_ref()
         };
-        // A password card Esc put away is not drawn, exactly as a prompt card is not: the ask
-        // stays open at the daemon, and the slot falls to whatever waits behind it.
-        let shown_secret = if self.secret_away {
-            None
-        } else {
-            self.secret.as_ref()
-        };
+        // A password card is drawn whenever its ask is open. It has no put-away state: the field
+        // owns every key while the ask is open, so a card that hid itself and kept the ask alive
+        // would leave the composer masked with nothing to type into.
+        let shown_secret = self.secret.as_ref();
         // Which rows of the card are which value's, set only when the card in the slot IS
         // the setting card - see `mode_hits` below.
         let mut pick_spans: Option<Vec<std::ops::Range<usize>>> = None;

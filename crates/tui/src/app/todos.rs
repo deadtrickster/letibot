@@ -459,7 +459,7 @@ impl App {
         }
         // The typed cards are not in `open`, and a sudo password or an API key typed into the
         // open file is a leak: while one is up the editor does not hold the keyboard.
-        let typed_card = (self.secret.is_some() && !self.secret_away)
+        let typed_card = self.secret.is_some()
             || (self.prompt.is_some() && !self.prompt_away)
             || self.key_ask.is_some()
             || self.mode_confirm.is_some();
@@ -581,12 +581,6 @@ impl App {
         if self.prompt.is_some() && self.prompt_away {
             self.prompt_away = false;
             self.prompt_buf.clear();
-            return;
-        }
-        // Then the password card Esc put away: sudo keeps waiting, and this is the only
-        // way back to it. Behind a card that is up it waits its turn, as questions do.
-        if self.secret.is_some() && self.secret_away && self.card_up().is_none() {
-            self.secret_away = false;
             return;
         }
         // And then an allow-all another head asked for: the request is still open at the

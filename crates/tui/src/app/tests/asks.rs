@@ -91,8 +91,8 @@ fn the_key_ask_is_the_secret_card_worded_for_a_key() {
             keep_ms: None,
         })
     );
-    // A second ask: Esc puts the card away and sends nothing, ctrl-c is the refusal, and
-    // alt-a is the way back - noted as the operator's refusal of a key either way.
+    // A second ask: esc is the refusal, on ctrl-c's frame, and the card goes with it - the
+    // operator's refusal of a key either way.
     a.apply(ServerFrame::Event(env(
         2,
         SessionEvent::SecretRequested {
@@ -107,17 +107,21 @@ fn the_key_ask_is_the_secret_card_worded_for_a_key() {
             waiting: 1,
         },
     )));
-    assert_eq!(a.key(Key::Esc), None, "esc refused the ask");
-    assert!(a.secret_away, "esc closed the ask");
-    a.key(Key::AltA);
     assert_eq!(
-        a.key(Key::CtrlC),
+        a.key(Key::Esc),
         Some(Action::Secret {
             req_id: "secret-s-2".into(),
             secret: None,
             keep_ms: None,
-        })
+        }),
+        "esc refuses the key ask"
     );
+    assert!(a.secret.is_none(), "the card came down with the refusal");
+    // The prompt is the operator's again: keys reach the editor and are drawn.
+    for c in "hi".chars() {
+        a.key(Key::Char(c));
+    }
+    assert_eq!(a.editor.text(), "hi", "esc left the composer dead");
     a.apply(ServerFrame::Event(env(
         3,
         SessionEvent::SecretSettled {
@@ -173,7 +177,7 @@ fn the_password_card_is_a_card_and_says_it_once() {
         let keys = rows.last().expect("a hint row");
         assert!(line_width(keys) <= w, "w={w}: {keys:?}");
         assert!(
-            keys.contains("ctrl-c refuses") && keys.contains("esc puts it away"),
+            keys.contains("esc or ctrl-c refuses"),
             "w={w}: the keys were cut: {keys:?}"
         );
         let countdown = rows

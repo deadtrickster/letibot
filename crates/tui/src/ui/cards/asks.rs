@@ -53,8 +53,9 @@ impl App {
     /// keys. The masked field and the countdown are rano's; the words are this head's, because
     /// rano titles every ask with a command "sudo wants a password" whichever program asked.
     ///
-    /// Esc puts the card away and sends nothing; ctrl-c is the refusal. `alt-k` is the second
-    /// answer - keep the value - and appears only when the asker allowed a window.
+    /// Enter sends what was typed and Esc refuses with nothing, the same answer ctrl-c gives.
+    /// `alt-k` is the second answer - keep the value - and appears only when the asker allowed
+    /// a window.
     pub(crate) fn secret_lines(&self, ask: &SecretAsk, w: usize) -> Vec<String> {
         use rano::agent::text::{one, trim_to, wrapped};
         use rano::style::Role;
@@ -112,7 +113,7 @@ impl App {
             None => String::new(),
         };
         lines.push(rano::agent::pane::faint(rano::agent::text::trim_to(
-            &format!("  ctrl-c refuses · esc puts it away — alt-a brings it back{keep}"),
+            &format!("  enter sends it · esc or ctrl-c refuses{keep}"),
             w,
         )));
         row_strings(&lines, self.cfg.palette())

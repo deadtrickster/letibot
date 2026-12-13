@@ -420,13 +420,14 @@ fn a_card_that_owns_the_keyboard_has_its_own_bar() {
     );
     let bar = b.hint_bar(200);
     assert!(bar.contains("type the password"), "{bar}");
-    assert!(bar.contains("ctrl-c refuses"), "{bar}");
+    assert!(bar.contains("esc refuses"), "{bar}");
     assert!(!bar.contains("ctrl-s"), "{bar}");
 }
 
-/// Esc puts a card away and sends nothing, on every card: the refusal is an explicit key's
-/// (n on the allow-all card, ctrl-c on the password field), and the card says which. A card
-/// put away is not gone - the daemon's request keeps waiting, and alt-a brings it back.
+/// Esc puts a card away and sends nothing, on the cards whose program keeps waiting: the refusal
+/// is an explicit key's (n on the allow-all card), and the card says which. A card put away is
+/// not gone - the daemon's request keeps waiting, and alt-a brings it back. The password field is
+/// the exception: there is nothing to come back to once the ask is refused, so esc answers it.
 #[test]
 fn esc_puts_a_card_away_and_the_explicit_key_refuses() {
     let mut a = app();
@@ -463,8 +464,9 @@ fn esc_puts_a_card_away_and_the_explicit_key_refuses() {
         })
     );
 
-    // The password card: esc puts it away with nothing sent, ctrl-c is the refusal, and
-    // alt-a is the way back to a sudo that keeps waiting.
+    // The password card: esc refuses it, on ctrl-c's frame, and the card is gone with the
+    // refusal. It used to put the card away with nothing sent, which left the ask open at the
+    // daemon and the composer masked under it.
     let mut b = app();
     ask(
         &mut b,
@@ -481,16 +483,39 @@ fn esc_puts_a_card_away_and_the_explicit_key_refuses() {
             waiting: 1,
         },
     );
-    assert_eq!(b.key(Key::Esc), None, "esc refused the ask");
-    assert!(b.secret.is_some() && b.secret_away, "the ask was closed");
-    let away = b.screen(100, 20).join("\n");
-    assert!(!away.contains("sudo wants a password"), "{away}");
-    b.key(Key::AltA);
-    assert!(!b.secret_away, "alt-a did not bring the card back");
+    assert_eq!(
+        b.key(Key::Esc),
+        Some(Action::Secret {
+            req_id: "secret-s".into(),
+            secret: None,
+            keep_ms: None,
+        }),
+        "esc refuses the ask"
+    );
+    let gone = b.screen(100, 20).join("\n");
+    assert!(!gone.contains("sudo wants a password"), "{gone}");
+    assert!(b.secret.is_none(), "the card came down with the refusal");
+    assert!(b.secret_buf.is_empty(), "half a password was kept");
+    // ctrl-c is the same refusal, unchanged, on a fresh ask.
+    ask(
+        &mut b,
+        2,
+        SessionEvent::SecretRequested {
+            req_id: "secret-s2".into(),
+            prompt: "[sudo] password for dead: ".into(),
+            command: "sudo ls".into(),
+            deadline: 1_000_000,
+            for_what: String::new(),
+            key: None,
+            keep_ms: None,
+            host: String::new(),
+            waiting: 1,
+        },
+    );
     assert_eq!(
         b.key(Key::CtrlC),
         Some(Action::Secret {
-            req_id: "secret-s".into(),
+            req_id: "secret-s2".into(),
             secret: None,
             keep_ms: None,
         })

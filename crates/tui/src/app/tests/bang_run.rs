@@ -728,23 +728,25 @@ fn the_password_cards_esc_stops_the_sudo_run_too() {
     )));
     assert!(a.secret.is_none());
 
-    // A daemon below the frame: the card's Esc puts it away, as before, and nothing is sent.
+    // A daemon below the frame: the stop frame is the one it cannot parse, so Esc on the card
+    // refuses the ask instead - `Secret` is older than that daemon, and the ask is answered.
     let mut a = typed_bang("! sudo ~/bench/ramtest.sh");
     a.daemon_protocol = Some(letibot_sessionlog::protocol::OPERATOR_SHELL_INTERRUPT_SINCE - 1);
     a.apply(started(1, "j7", "sudo ~/bench/ramtest.sh"));
     a.apply(card(2));
     assert_eq!(
         a.key(Key::Esc),
-        None,
-        "a frame the daemon cannot parse ends the connection; none was sent"
+        Some(Action::Secret {
+            req_id: "secret-s-1".into(),
+            secret: None,
+            keep_ms: None,
+        }),
+        "the refusal goes to an older daemon: the frame is older than it is"
     );
+    assert!(a.secret.is_none(), "the card is down with the refusal");
     assert!(
-        a.secret.is_some() && a.secret_away,
-        "the card is put away, not closed, as it always was"
-    );
-    assert!(
-        a.notice.as_deref().is_some_and(|n| n.contains("put away")),
-        "with its own sentence: {:?}",
+        a.notice.as_deref().is_some_and(|n| n.contains("refused")),
+        "and says so: {:?}",
         a.notice
     );
     // And with no card up, Esc on the run names the way that works there.

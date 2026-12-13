@@ -91,8 +91,7 @@ impl App {
                 false,
             ),
             Card::Secret => (
-                "type the password · enter gives it · ctrl-c refuses · esc puts it away"
-                    .to_string(),
+                "type the password · enter gives it · esc refuses".to_string(),
                 false,
             ),
             Card::TermAsk => (

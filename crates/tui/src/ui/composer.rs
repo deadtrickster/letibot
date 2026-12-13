@@ -99,6 +99,11 @@ impl App {
         let (lines, (crow, ccol)) = if self.secret.is_some() {
             // A dot per character, and the caret after the last one. The text
             // itself is never rendered, not even to compute a width.
+            //
+            // This field has no "put away" state, and must not grow one: it owns every key while
+            // the ask is open, so a card that stopped drawing without letting go of `self.secret`
+            // would leave the composer masked over an empty buffer, which is a prompt that takes
+            // no input at all. The ask ends by being answered or refused ([`App::key_secret`]).
             let n = self.secret_buf.chars().count();
             (vec!["•".repeat(n)], (0, n))
         } else if self.prompt.is_some() && !self.prompt_away {
