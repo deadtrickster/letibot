@@ -763,6 +763,211 @@ fn the_generic_card_names_what_uses_and_offers_keeping_only_when_a_key_was_given
     assert!(a.secret.is_some(), "and the card is still up");
 }
 
+/// A secret request as the daemon sends it: `command` names the program waiting on the other
+/// side, and is empty for the daemon's own key ask.
+fn secret_card(req_id: &str, command: &str) -> SessionEvent {
+    SessionEvent::SecretRequested {
+        req_id: req_id.into(),
+        prompt: "Password: ".into(),
+        command: command.into(),
+        deadline: 1_000_000,
+        for_what: String::new(),
+        key: None,
+        keep_ms: None,
+        host: String::new(),
+        waiting: 1,
+    }
+}
+
+/// The masked card's Esc must ANSWER the ask and give the prompt back: the program on the other
+/// side gets its refusal now rather than sitting out its deadline, the card and what was typed
+/// into it are gone, and the next key the operator presses is a prompt they can SEE. Every kind of
+/// secret the daemon asks for - a sudo password, an ssh passphrase, a git credential helper, the
+/// daemon's own provider key - is this one card, with `command` the only difference.
+#[test]
+fn esc_on_the_secret_card_refuses_and_gives_the_prompt_back() {
+    for (what, command, req_id) in [
+        ("a sudo password", "sudo apt-get update", "secret-sudo"),
+        ("an ssh passphrase", "ssh git@github.com", "secret-ssh"),
+        ("a git credential", "git push origin main", "secret-git"),
+        ("an API key", "", "secret-key"),
+    ] {
+        let mut a = app();
+        a.session_id = "s".into();
+        let _ = a.screen(100, 24);
+        a.apply(ServerFrame::Event(env(1, secret_card(req_id, command))));
+        for c in "hunter2".chars() {
+            a.key(Key::Char(c));
+        }
+        assert_eq!(a.secret_buf, "hunter2", "{what}: the field took no typing");
+        assert_eq!(
+            a.key(Key::Esc),
+            Some(Action::Secret {
+                req_id: req_id.into(),
+                secret: None,
+                keep_ms: None,
+            }),
+            "{what}: esc sat on the ask instead of refusing it"
+        );
+        assert!(a.secret.is_none(), "{what}: the card is still up");
+        assert!(a.secret_buf.is_empty(), "{what}: half a secret was kept");
+        // The prompt: the keys come back to it, and ECHO comes back with them. At base the
+        // characters reached the editor and were never drawn, so the screen read as a dead prompt.
+        for c in "hello".chars() {
+            a.key(Key::Char(c));
+        }
+        assert_eq!(
+            a.editor.text(),
+            "hello",
+            "{what}: the composer took no keys"
+        );
+        let rows = a.composer_rows(90, 3, false).0;
+        assert!(
+            rows.iter().any(|r| r.contains("hello")),
+            "{what}: the composer still draws the masked field: {rows:?}"
+        );
+        let frame = a.screen(100, 24).join("\n");
+        assert!(
+            frame.contains("hello"),
+            "{what}: what was typed after esc is not on the screen:\n{frame}"
+        );
+    }
+}
+
+/// A secret ask that arrives AFTER the card was refused is drawn, owns the keys, and types into
+/// its own field. At base the head kept its own "put away" flag across a new ask: the card was
+/// neither drawn nor answerable, the composer stayed masked, and the daemon waited out its
+/// deadline for a password nobody could see.
+#[test]
+fn a_secret_ask_that_arrives_after_esc_is_drawn_and_typed_into() {
+    let mut a = app();
+    a.session_id = "s".into();
+    let _ = a.screen(100, 24);
+    a.apply(ServerFrame::Event(env(
+        1,
+        secret_card("r1", "ssh git@github.com"),
+    )));
+    assert!(a.key(Key::Esc).is_some(), "esc on the first ask answers it");
+    a.apply(ServerFrame::Event(env(
+        2,
+        secret_card("r2", "git push origin main"),
+    )));
+    assert_eq!(
+        a.secret.as_ref().map(|s| s.req_id.as_str()),
+        Some("r2"),
+        "the new ask is the open one"
+    );
+    let frame = a.screen(100, 24).join("\n");
+    assert!(
+        frame.contains("git push"),
+        "the new card is not on the screen:\n{frame}"
+    );
+    for c in "abc".chars() {
+        assert_eq!(a.key(Key::Char(c)), None, "a key escaped the card");
+    }
+    assert_eq!(
+        a.secret_buf, "abc",
+        "the typing did not reach the new ask's field"
+    );
+    assert!(
+        a.editor.text().is_empty(),
+        "the card's typing landed in the composer"
+    );
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::Secret {
+            req_id: "r2".into(),
+            secret: Some("abc".into()),
+            keep_ms: None,
+        }),
+        "and enter gives it to the program that asked"
+    );
+}
+
+/// The two other cards that type: the picker's key card, and the operator's prompt card. Both
+/// already hand the prompt back, and this pins it, because the masked card's defect was a field
+/// with no way out from under it.
+#[test]
+fn the_other_typed_cards_hand_the_prompt_back_too() {
+    // The picker's key card: `/models deepseek-chat --key`. Its own state and its own handler.
+    let mut a = app();
+    a.session_id = "s".into();
+    let _ = a.screen(100, 24);
+    a.key_ask = Some(crate::app::asks::KeyAsk {
+        choice: "deepseek/deepseek-chat".into(),
+        provider: "deepseek".into(),
+        kind: crate::app::asks::KeyKind::Provider,
+    });
+    for c in "sk-abc".chars() {
+        a.key(Key::Char(c));
+    }
+    assert_eq!(a.key_buf, "sk-abc", "the key is the card's own field");
+    assert_eq!(a.key(Key::Esc), None, "esc cancels the key card");
+    assert!(a.key_ask.is_none(), "and clears its state with it");
+    for c in "hello".chars() {
+        a.key(Key::Char(c));
+    }
+    let rows = a.composer_rows(90, 3, false).0;
+    assert!(
+        rows.iter().any(|r| r.contains("hello")),
+        "the key card left the composer masked: {rows:?}"
+    );
+    assert!(a.key_buf.is_empty(), "the half-typed key was kept");
+
+    // The prompt card is put away rather than refused - its program keeps waiting - and its
+    // drawing lets go of the composer: the guard the masked card's arm did not have.
+    let mut b = app();
+    b.session_id = "s".into();
+    let _ = b.screen(100, 24);
+    b.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::PromptRequested {
+            req_id: "p1".into(),
+            job: "j1".into(),
+            command: "! sudo apt install mc".into(),
+            question: Some("Continue? [Y/n]".into()),
+            reading: letibot_sessionlog::PromptReading::Blocked,
+        },
+    )));
+    assert!(b.key(Key::Esc).is_none(), "esc puts the prompt card away");
+    assert!(b.prompt.is_some(), "the program keeps waiting for its line");
+    for c in "hello".chars() {
+        b.key(Key::Char(c));
+    }
+    let rows = b.composer_rows(90, 3, false).0;
+    assert!(
+        rows.iter().any(|r| r.contains("hello")),
+        "the put-away card kept the composer for itself: {rows:?}"
+    );
+}
+
+/// Enter with nothing typed is a blank answer, the way it is at a terminal, and it frees the
+/// prompt - so it is not a second way to strand the composer.
+#[test]
+fn enter_with_an_empty_field_gives_a_blank_answer_and_frees_the_prompt() {
+    let mut a = app();
+    a.session_id = "s".into();
+    let _ = a.screen(100, 24);
+    a.apply(ServerFrame::Event(env(1, secret_card("r1", "sudo ls"))));
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::Secret {
+            req_id: "r1".into(),
+            secret: Some(String::new()),
+            keep_ms: None,
+        })
+    );
+    assert!(a.secret.is_none(), "the card came down");
+    for c in "hello".chars() {
+        a.key(Key::Char(c));
+    }
+    let rows = a.composer_rows(90, 3, false).0;
+    assert!(
+        rows.iter().any(|r| r.contains("hello")),
+        "the composer is the operator's again: {rows:?}"
+    );
+}
+
 /// A second ask for the same key re-says the card with a higher count, and does not eat what the
 /// person has already typed into it.
 #[test]
