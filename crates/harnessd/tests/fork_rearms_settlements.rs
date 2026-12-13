@@ -130,6 +130,7 @@ impl Fixture {
             outcome: Some(ANSWER.into()),
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 1,
         };

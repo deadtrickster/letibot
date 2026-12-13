@@ -45,6 +45,7 @@ fn run(state: &str) -> SubagentRun {
         outcome: None,
         later_answer: None,
         delivered: false,
+        stopped_by: None,
         started_ms: 0,
         updated_ms: 0,
     }
@@ -90,6 +91,7 @@ fn a_row_the_spawn_could_not_write_is_written_when_the_child_settles() {
             child: None,
         },
         false,
+        letibot_tools::builtins::task::StopBy::Person,
     );
     let written = store
         .with(|s| s.subagent_run("s-1-sub-lost").map_err(|e| e.to_string()))
@@ -471,6 +473,76 @@ fn a_killed_child_is_never_resumed() {
         decide(&run("abandoned"), NEW, false, |_| true, RestoreMode::Resume),
         Decision::Leave
     );
+}
+
+/// What ENDS a child is who stopped it, not that it was stopped: a person's `job_kill` is final,
+/// a daemon closing its own court interrupted it. The state column says `killed` for both, and the
+/// cause column is the whole difference. Neither is respawned by itself - a resume is the parent's
+/// act through `task_resume`.
+#[test]
+fn a_daemons_close_leaves_the_child_resumable_and_a_persons_kill_does_not() {
+    for word in ["daemon:close", "daemon:stop", "daemon:vm-reap"] {
+        let mut r = run("killed");
+        r.stopped_by = Some(word.into());
+        match recorded_status(&r, NEW) {
+            TaskStatus::Failed { why } => {
+                assert!(why.contains(word), "{word}: {why}");
+                assert!(why.contains("task_resume"), "{word}: {why}");
+                assert!(!why.contains("a person"), "{word}: {why}");
+            }
+            other => panic!("{word}: {other:?}"),
+        }
+        assert!(
+            resumable(&r, NEW, false, |_| true).is_ok(),
+            "{word}: a daemon's stop is not final"
+        );
+        assert_eq!(
+            decide(&r, NEW, false, |_| true, RestoreMode::Resume),
+            Decision::Leave,
+            "{word}: a resume is asked for, not taken"
+        );
+    }
+    for (word, says) in [
+        (Some("person"), "stopped by a person"),
+        (Some("parent"), "stopped by its parent `s-1`"),
+        (Some("jobs-killed"), "a job of its own still killed"),
+        // A row written before the cause was recorded: nothing but a person could have stopped it.
+        (None, "stopped by a person"),
+    ] {
+        let mut r = run("killed");
+        r.stopped_by = word.map(str::to_string);
+        let why = resumable(&r, NEW, false, |_| true).unwrap_err();
+        assert!(why.contains(says), "{word:?}: {why}");
+        match recorded_status(&r, NEW) {
+            TaskStatus::Failed { why } => assert!(why.contains(says), "{word:?}: {why}"),
+            other => panic!("{word:?}: {other:?}"),
+        }
+        assert_eq!(
+            decide(&r, NEW, false, |_| true, RestoreMode::Resume),
+            Decision::Leave
+        );
+    }
+}
+
+/// The jobs door leaves no person in the sentence at all: what it says is the job that was killed
+/// under the child, and the words come from the row's own outcome.
+#[test]
+fn a_stop_of_the_jobs_door_names_the_job_and_not_a_person() {
+    let mut r = run("killed");
+    r.stopped_by = Some("jobs-killed".into());
+    r.outcome = Some("jobs killed: cargo build\n\nthe first answer".into());
+    match recorded_status(&r, NEW) {
+        TaskStatus::Failed { why } => {
+            assert!(why.contains("cargo build"), "{why}");
+            assert!(why.contains("the first answer"), "{why}");
+            assert!(!why.contains("a person"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The refusal says which door, and does not blame a person for it.
+    let why = resumable(&r, NEW, false, |_| true).unwrap_err();
+    assert!(why.contains("a job of its own still killed"), "{why}");
+    assert!(!why.contains("a person"), "{why}");
 }
 
 #[test]

@@ -383,7 +383,7 @@ fn a_killed_subagent_settles_as_stopped_rather_than_as_an_answer() {
     ));
 
     let killed = TaskSlot::new("s-parent");
-    killed.kill();
+    killed.kill(letibot_tools::builtins::task::StopBy::Person);
     killed.settle(TaskStatus::Done {
         answer: "half a sentence".into(),
         child: None,
@@ -399,7 +399,7 @@ fn a_killed_subagent_settles_as_stopped_rather_than_as_an_answer() {
     // A real failure is not relabelled. The flag must not overwrite the child's
     // own reason for dying, which is the more useful sentence of the two.
     let failed = TaskSlot::new("s-parent");
-    failed.kill();
+    failed.kill(letibot_tools::builtins::task::StopBy::Person);
     failed.settle(TaskStatus::Failed {
         why: "the model went away".into(),
     });
@@ -441,6 +441,7 @@ fn a_later_turns_answer_is_written_beside_the_first_one() {
             outcome: None,
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 1,
         })
@@ -1467,7 +1468,10 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
         ) -> letibot_tools::builtins::task::TaskStatus {
             letibot_tools::builtins::task::TaskStatus::Unknown
         }
-        fn stop_all(&self) -> Vec<(String, Result<String, String>)> {
+        fn stop_all(
+            &self,
+            _by: letibot_tools::builtins::task::StopBy,
+        ) -> Vec<(String, Result<String, String>)> {
             self.stops.lock().expect("stops").push(self.me.clone());
             vec![(
                 format!("{}-sub-1", self.me),
@@ -2117,7 +2121,10 @@ fn a_child_that_ends_with_children_on_their_task_stops_them() {
         fn unsettled_children(&self) -> usize {
             self.unsettled
         }
-        fn stop_all(&self) -> Vec<(String, Result<String, String>)> {
+        fn stop_all(
+            &self,
+            _by: letibot_tools::builtins::task::StopBy,
+        ) -> Vec<(String, Result<String, String>)> {
             *self.stops.lock().expect("stops") += 1;
             vec![(
                 "s-c-sub-1".into(),
@@ -2226,14 +2233,17 @@ fn a_later_answer_the_record_keeps_is_not_kept_twice() {
     // budget - each number measured with `size_of` on the field's own type - because a cap nobody
     // re-derives trips every few months on some unrelated field and gets raised by guesswork:
     //
-    //   record 304 · state 112 · deliverable 64 · again 40 · waiting 40 · spawn_note 40
+    //   record 328 · state 112 · deliverable 64 · again 40 · waiting 40 · spawn_note 40
     //   permit 32 · processes 32 · owner 24 · slug 24 · objective 24 · settled 16 · flags 1
+    //   stop_by 1
     //
-    // The one worth watching is `record`: 304 of the 760 is one child's stored row held inline, so
-    // boxing it is how this cap comes DOWN. The cap leaves eight bytes of room, which makes the next
+    // The one worth watching is `record`: 328 of the 792 is one child's stored row held inline, so
+    // boxing it is how this cap comes DOWN. `stopped_by` arrived here as 24 bytes of that row (an
+    // `Option<String>`) and took the cap from 768 to 800: who stopped a child is one column of the
+    // row every slot already carries. The cap leaves eight bytes of room, which makes the next
     // field a decision - which is all a tripwire is for.
     assert!(
-        std::mem::size_of::<TaskSlot>() <= 768,
+        std::mem::size_of::<TaskSlot>() <= 800,
         "one slot is {} bytes before its strings",
         std::mem::size_of::<TaskSlot>()
     );
@@ -2286,6 +2296,7 @@ fn recorded_slots(tag: &str, count: usize, later: &str) -> Vec<(String, Arc<Task
                     outcome: None,
                     later_answer: None,
                     delivered: false,
+                    stopped_by: None,
                     started_ms: 1,
                     updated_ms: 1,
                 })
@@ -2705,6 +2716,7 @@ fn a_later_turn_that_fails_leaves_the_first_outcome_in_the_record() {
             outcome: None,
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 1,
         })
@@ -3970,6 +3982,7 @@ fn a_finished_childs_jobs_read_its_recorded_end_not_running() {
             outcome: Some("counted".into()),
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 2,
         })

@@ -675,7 +675,9 @@ fn a_withdrawn_queued_childs_messages_are_dropped_and_the_sender_told_with_the_c
     // Withdrawn: the parent's own stop takes its children with it - the queued one out of the
     // queue - and its messages go with it. (`job_kill` is the same runner door; its card needs a
     // person, which this fixture has none of.)
-    let stopped = parent.harness.stop_children();
+    let stopped = parent
+        .harness
+        .stop_children(letibot_tools::builtins::task::StopBy::Parent);
     assert!(
         stopped.as_deref().is_some_and(|s| s.contains(&queued)),
         "the stop names the child it took: {stopped:?}"
@@ -1048,7 +1050,9 @@ fn a_queued_childs_kept_messages_survive_the_restart_and_are_read_once() {
 /// The daemon's orderly stop, in `cli.rs`'s order (`restart_restore.rs`'s).
 fn stop(d: Parent, lifeline: Option<&Lifeline>) {
     d.registry.close();
-    let _ = d.harness.stop_children();
+    let _ = d
+        .harness
+        .stop_children(letibot_tools::builtins::task::StopBy::DaemonStop);
     assert!(
         d.harness.wait_for_children(PATIENCE),
         "a child thread outlived its daemon's stop"

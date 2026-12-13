@@ -120,7 +120,7 @@ fn a_queued_child_that_is_stopped_never_starts() {
     let s2 = slot.clone();
     let adm2 = adm.clone();
     let waiter = std::thread::spawn(move || adm2.admit_or_wait(9, cap, || s2.was_killed()));
-    slot.kill();
+    slot.kill(letibot_tools::builtins::task::StopBy::Parent);
     assert!(waiter.join().expect("join").is_none());
     let registry = letibot_sessionlog::registry::Registry::new();
     finish_child_thread(&slot, Err(QUEUED_STOP.into()), &registry);

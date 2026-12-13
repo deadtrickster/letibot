@@ -2985,6 +2985,7 @@ fn a_fixer_that_ends_without_a_branch_is_a_stop_after_its_grace() {
             outcome: Some("I could not".into()),
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 1,
         })
@@ -3103,6 +3104,7 @@ fn a_fixer_run_is_read_from_its_project_file() {
         outcome: None,
         later_answer: None,
         delivered: false,
+        stopped_by: None,
         started_ms: 1,
         updated_ms: 1,
     })

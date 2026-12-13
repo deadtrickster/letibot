@@ -947,7 +947,7 @@ fn stop_the_child(sessions: &Sessions<'_>, scene: &Scene, child: &str) {
     let stopped = sessions
         .harness_of(&scene.parent)
         .expect("the parent is open")
-        .stop_children();
+        .stop_children(letibot_tools::builtins::task::StopBy::Parent);
     assert!(
         stopped.as_deref().is_some_and(|s| s.contains(child)),
         "the parent stopped nothing: {stopped:?}"

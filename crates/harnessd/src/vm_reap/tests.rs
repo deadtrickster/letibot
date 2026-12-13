@@ -15,6 +15,7 @@ fn run(child: &str, parent: &str, state: &str, instance: &str) -> SubagentRun {
         outcome: None,
         later_answer: None,
         delivered: false,
+        stopped_by: None,
         started_ms: NOW - 60 * MIN,
         updated_ms: NOW - 60 * MIN,
     }

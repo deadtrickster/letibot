@@ -420,7 +420,7 @@ fn a_daemon_on_a_fleet_default_starts_on_it_and_so_do_its_children() {
     }
     // A child that has answered is parked for the next message rather than ended, so the harness is
     // asked to stop it; `wait_for_children` is what proves the thread really went.
-    let _ = h.stop_children();
+    let _ = h.stop_children(letibot_tools::builtins::task::StopBy::Parent);
     assert!(
         h.wait_for_children(PATIENCE),
         "the child's thread did not end"

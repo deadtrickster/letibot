@@ -160,7 +160,9 @@ impl Daemon {
     /// The daemon's orderly stop, in `cli.rs`'s order.
     fn stop(self, lifeline: Option<&Lifeline>) {
         self.registry.close();
-        let _ = self.parent.stop_children();
+        let _ = self
+            .parent
+            .stop_children(letibot_tools::builtins::task::StopBy::DaemonStop);
         assert!(
             self.parent.wait_for_children(PATIENCE),
             "a child thread outlived its daemon's stop"
@@ -227,6 +229,7 @@ fn run(child: &str, parent: &str, state: &str, spec: &TaskSpec) -> SubagentRun {
         outcome: None,
         later_answer: None,
         delivered: false,
+        stopped_by: None,
         started_ms: 1,
         updated_ms: 1,
     }
@@ -707,7 +710,9 @@ fn a_stopped_childs_fresh_worktree_survives_the_stop_and_is_resumed_into() {
     let old_instance = one.registry.instance().to_string();
     one.registry.close();
     stub.hang_up();
-    let _ = one.parent.stop_children();
+    let _ = one
+        .parent
+        .stop_children(letibot_tools::builtins::task::StopBy::DaemonStop);
     assert!(
         one.parent.wait_for_children(PATIENCE),
         "a child thread outlived its daemon's stop"
@@ -862,7 +867,9 @@ fn launcher_interrupt_before_close_keeps_child_resumable() {
             cv.notify_all();
         }
     });
-    let _ = one.parent.stop_children();
+    let _ = one
+        .parent
+        .stop_children(letibot_tools::builtins::task::StopBy::DaemonStop);
     let child = one.registry.get(&handle).expect("the child's hub");
     wait_until("the child's turn to end", || !child.turn_in_flight());
     // Its settlement is written by the child's thread just after the turn ends. A negative check:

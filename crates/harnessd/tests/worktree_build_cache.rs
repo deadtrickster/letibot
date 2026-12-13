@@ -230,7 +230,7 @@ fn a_task_whose_work_is_in_another_repository_places_the_child_there() {
         "the answer says where the child works: {}",
         started.payload
     );
-    let _ = parent.stop_children();
+    let _ = parent.stop_children(letibot_tools::builtins::task::StopBy::Parent);
     assert!(parent.wait_for_children(std::time::Duration::from_secs(30)));
 }
 
@@ -282,7 +282,7 @@ fn a_task_start_worktree_is_clean_and_has_no_cargo_dir_written() {
         }),
         None
     );
-    let _ = parent.stop_children();
+    let _ = parent.stop_children(letibot_tools::builtins::task::StopBy::Parent);
     assert!(parent.wait_for_children(std::time::Duration::from_secs(30)));
 }
 
@@ -309,7 +309,7 @@ fn a_tracked_cargo_config_is_left_as_the_repository_has_it() {
         TRACKED
     );
     assert_eq!(porcelain(&dir.repo()), "");
-    let _ = parent.stop_children();
+    let _ = parent.stop_children(letibot_tools::builtins::task::StopBy::Parent);
     assert!(parent.wait_for_children(std::time::Duration::from_secs(30)));
 }
 

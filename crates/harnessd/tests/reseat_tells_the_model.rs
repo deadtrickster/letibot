@@ -240,6 +240,7 @@ fn record_a_child(
             outcome: Some("it was not brought back after a daemon restart".into()),
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: now.saturating_sub(120_000),
             updated_ms: now.saturating_sub(60_000),
         })

@@ -891,6 +891,7 @@ fn a_restored_child_waits_for_a_place_and_starts_when_one_frees() {
             outcome: None,
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 1,
         })

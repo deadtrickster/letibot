@@ -223,7 +223,10 @@ impl letibot_tools::builtins::task::TaskRunner for StopRecorder {
     ) -> letibot_tools::builtins::task::TaskStatus {
         letibot_tools::builtins::task::TaskStatus::Unknown
     }
-    fn stop_all(&self) -> Vec<(String, Result<String, String>)> {
+    fn stop_all(
+        &self,
+        _by: letibot_tools::builtins::task::StopBy,
+    ) -> Vec<(String, Result<String, String>)> {
         *self.stops.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         vec![(
             "s-wait-stop-sub-1".into(),

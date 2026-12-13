@@ -467,7 +467,7 @@ fn a_self_hosted_door_keys_on_the_session_across_a_restart_a_compaction_and_a_ch
         "the id the child's request carried is the child's own session"
     );
 
-    let _ = h.stop_children();
+    let _ = h.stop_children(letibot_tools::builtins::task::StopBy::Parent);
     assert!(
         h.wait_for_children(Duration::from_secs(30)),
         "the child's thread ends once it is stopped"
