@@ -1432,6 +1432,57 @@ mod tests {
         assert_eq!(ids, vec!["s-sub-1", "s-sub-2"]);
     }
 
+    /// A note that says only the model leaves the rest of the row alone. The daemon publishes a
+    /// child's own model move as an event naming the model and nothing else, and its doc says an
+    /// empty field is NOT SAID; the head's fold honours that and so must this one, or a child that
+    /// has ANSWERED reads back as `""` - a word `harnessd::facts` counts as still running.
+    #[test]
+    fn a_note_that_says_only_the_model_leaves_the_rest_of_the_row_alone() {
+        let mut log = SessionLog::new("s", LogBounds::default());
+        log.append(turn_started("t1"));
+        log.append(SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "running".into(),
+            prompt: "the child is working".into(),
+            role: "coder".into(),
+            task: "find the bug in the reader".into(),
+            model: "deepseek/deepseek-chat".into(),
+            answer: None,
+            slug: "reader-bug".into(),
+        });
+        log.append(SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "done".into(),
+            prompt: "the reader drops the last byte".into(),
+            role: String::new(),
+            task: String::new(),
+            model: String::new(),
+            answer: Some("the reader drops the last byte".into()),
+            slug: String::new(),
+        });
+        // The child's own `/models` move, said on its parent's hub: the model, silence on the rest.
+        log.append(SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: String::new(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            model: "glm/glm-4.6".into(),
+            answer: None,
+            slug: String::new(),
+        });
+        let row = &fold(&log).snapshot(4, 0).subagents[0];
+        assert_eq!(row.model, "glm/glm-4.6", "the model the note says IS said");
+        assert_eq!(row.state, "done", "the state it does not say stands");
+        assert_eq!(row.task, "find the bug in the reader", "so does the brief");
+        assert_eq!(row.slug, "reader-bug", "and the name it was given");
+        assert_eq!(
+            row.answer.as_deref(),
+            Some("the reader drops the last byte"),
+            "and the answer it ended on"
+        );
+    }
+
     /// An older daemon's snapshot still parses: the field is `#[serde(default)]`, so a head built
     /// from this tree reads a daemon that never sent it.
     #[test]

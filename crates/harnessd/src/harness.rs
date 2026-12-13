@@ -2649,7 +2649,7 @@ pub(crate) use children::{
 };
 pub use children::{
     ChildExit, ChildTurns, JOBS_TURN_BACKS, SubagentModel, derive_title, held_said,
-    jobs_open_notice, message_from_a_session, newest_answer, open_job_clause,
+    jobs_open_notice, later_turn, message_from_a_session, newest_answer, open_job_clause,
     open_jobs_answer_line, open_jobs_clause, serve_child_under, subagent_model, subagent_model_in,
     turn_back_for_jobs, turn_end_news, turned_back_for_its_jobs, waiting_on_jobs, waiting_said,
     waiting_where,

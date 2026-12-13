@@ -2294,7 +2294,10 @@ pub(crate) fn a_later_turns_ending(
 /// A turn of a child after its first: `run_turn`, with the child's record moved to `running` for its
 /// length and put back when it ends, or left running when it ended because the daemon is stopping.
 /// Its answer settles the parent's slot again too - see [`ChildTurns::slot`].
-fn later_turn(
+///
+/// Public for the reason [`serve_child_under`] is: a child's thread's doors are driven from outside
+/// this module, and the row this turn leaves on its parent's hub is the fact a head counts by.
+pub fn later_turn(
     sub: &mut Harness,
     turns: &mut ChildTurns,
     door: crate::turn_tail::Door,

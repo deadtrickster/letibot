@@ -20,10 +20,17 @@ pub type DisclosureSlot = Arc<std::sync::Mutex<Vec<(String, String, String)>>>;
 /// with the configured line.
 pub type ModelDoorSlot = Arc<std::sync::Mutex<Option<String>>>;
 
-/// The state words that mean a child is still there. The empty word is a model-only update -
-/// `note_the_live_model` says the child's model and nothing else - so such a row stays in the
-/// list carrying the new model rather than reading as finished.
+/// The state words that mean a child is still there. The empty word is the belt for a row whose
+/// state was never said: `note_the_live_model` says the child's model and nothing else, and a fold
+/// that replaces the row rather than merging leaves `""` where the state was.
 const STILL_THERE: &[&str] = &["", "queued", "running", "opening", "held"];
+
+/// Whether the count above keeps a child with this state word on the wall. A door rather than the
+/// list, so that a test asking whether a row is still counted running answers from the rule the
+/// count itself uses, and cannot drift from it.
+pub fn still_there(state: &str) -> bool {
+    STILL_THERE.contains(&state)
+}
 
 pub struct DaemonFacts {
     hub: Arc<Hub>,
@@ -110,7 +117,7 @@ impl HarnessFacts for DaemonFacts {
             .snapshot()
             .subagents
             .into_iter()
-            .filter(|s| STILL_THERE.contains(&s.state.as_str()))
+            .filter(|s| still_there(&s.state))
             .collect();
         if !live.is_empty() {
             let mut detail =
