@@ -218,6 +218,10 @@ pub enum Slash {
         /// The name, the key and the moment mean the same thing either way.
         subagents: bool,
     },
+    /// `/models cancel`: call off the switch that is waiting for its moment. The status row's
+    /// shortcut for a switch waiting on a compaction, which is the one wait with no bound on it - a
+    /// conversation that stops growing stops folding, and the switch would stand for ever.
+    ModelsCancel,
     /// What a new session starts on, in `providers.toml`. `None` reports it.
     DefaultModel(Option<String>),
     /// `/log-level [warn|info|debug] [--persist]` - this DAEMON's log level, live: a daemon-wide
@@ -635,6 +639,10 @@ impl Slash {
                     .collect();
                 match argv.first().copied() {
                     None | Some("list") => Slash::Models,
+                    // The pending switch's own cancel: exactly these two words. A switch's target is
+                    // a door's name, and `cancel` is not one, so anything longer is the plain verb
+                    // looking at a provider nobody has, and is answered as it always was.
+                    Some("cancel") if argv.len() == 1 && !subagents => Slash::ModelsCancel,
                     Some(spec) => {
                         let (provider, model) = split_model_name(spec);
                         let key_at = argv
@@ -2208,6 +2216,39 @@ mod tests {
             );
         }
         assert!(matches!(Slash::parse("flowy dance"), Slash::Help(_)));
+    }
+
+    /// `models cancel` is the pending switch's own verb, and ONLY the two words: a moment after a
+    /// name is a switch, `cancel` with anything else on the line is a provider nobody has, and the
+    /// scope flag means the line speaks of children rather than of this conversation's wait.
+    #[test]
+    fn models_cancel_is_the_two_words_and_nothing_longer() {
+        assert_eq!(Slash::parse("models cancel"), Slash::ModelsCancel);
+        assert_eq!(Slash::parse("model cancel"), Slash::ModelsCancel);
+        for line in [
+            "models cancel --subagents",
+            "models cancel now",
+            "models cancel --key k",
+            "models deepseek cancel",
+        ] {
+            assert!(
+                !matches!(Slash::parse(line), Slash::ModelsCancel),
+                "{line} is not the cancel"
+            );
+        }
+        // The longer line keeps the meaning it had before the verb existed: a provider named
+        // `cancel`, which the door refuses by name.
+        match Slash::parse("models cancel --subagents") {
+            Slash::ModelsSet {
+                provider,
+                subagents,
+                ..
+            } => {
+                assert_eq!(provider, "cancel");
+                assert!(subagents);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

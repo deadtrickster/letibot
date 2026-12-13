@@ -965,8 +965,8 @@ fn a_switch_waiting_for_the_turn_rides_the_status_row_until_it_lands() {
 
 /// The pending line carries the two shortcuts while the daemon's row says the switch waits for
 /// the turn's end, each a click that sends the verb's own line with the moment; once the row says
-/// it waits for a round only `abort now` is left, the fold's moment is spelled out in full, and a
-/// switch that has landed takes the line and its shortcuts together.
+/// it waits for a round only `abort now` is left, the fold's moment is spelled out in full with the
+/// cancel beside it (that wait alone has no bound), and a landed switch takes line and shortcuts.
 #[test]
 fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     // Wide enough for the whole line: this fixture's clock words are long, and the row cuts from the
@@ -1018,8 +1018,9 @@ fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     assert!(
         both[at].contains(SHORT)
             && both[at].contains("next round")
-            && both[at].contains("abort now"),
-        "the line is the head's short words, with the two shortcuts on it: {}",
+            && both[at].contains("abort now")
+            && !both[at].contains("cancel"),
+        "the line is the head's short words, with the two shortcuts on it and no cancel: {}",
         both[at]
     );
     for word in ["next round", "abort now"] {
@@ -1076,10 +1077,36 @@ fn the_pending_line_carries_the_two_shortcuts_and_each_promotes_the_switch() {
     assert!(
         fold[at2].contains("switching to glm/glm-4.6 when this session next compacts")
             && fold[at2].contains("· next round")
-            && fold[at2].contains("abort now"),
-        "the moment is spelled out in full, with what a click can still move: {}",
+            && fold[at2].contains("abort now")
+            && fold[at2].contains("· cancel"),
+        "the moment is spelled out in full, with what a click can still move and the cancel: {}",
         fold[at2]
     );
+    // The fold's wait is the one with no bound on it - a conversation that stops growing stops
+    // folding - so its row is the one that carries the words that call the switch off. They name no
+    // target and no moment: the two words are the whole line the head sends.
+    let cells: String = crate::app::keyhints::cells(&fold[at2])
+        .into_iter()
+        .collect();
+    let at_word = cells
+        .find("cancel")
+        .unwrap_or_else(|| panic!("no cancel on the row: {cells}"));
+    let (x, y) = (cells[..at_word].chars().count() as u16, at2 as u16);
+    a.key(Key::Hover { x, y });
+    let lit = a.screen(200, H);
+    assert_eq!(
+        a.take_pointer(),
+        Some(true),
+        "no hand over the cancel at ({x},{y}); the row: {}",
+        lit.get(at2).map(String::as_str).unwrap_or("")
+    );
+    match a
+        .key(Key::Click { x, y })
+        .expect("a click on the cancel sends a line")
+    {
+        Action::Slash { line: sent } => assert_eq!(sent, "models cancel", "a click on the cancel"),
+        other => panic!("a click on the cancel did something else: {other:?}"),
+    }
     // And when the switch lands, the line and the shortcuts go together.
     a.apply(ServerFrame::Event(env(
         seq + 4,

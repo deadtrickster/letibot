@@ -1995,6 +1995,33 @@ impl<'a> Sessions<'a> {
                     Vec::new(),
                 )
             }
+            // `models cancel`, the status row's shortcut for a switch waiting on a fold and the same
+            // two words typed by hand. Of the three moments a pending switch can wait on, the fold's
+            // is the only unbounded one - a conversation that never grows never folds - so the row
+            // that says it waits carries the words that call it off. This is the door the card's own
+            // cancel already goes through, and it says the same sentence.
+            Slash::ModelsCancel => match self.open.get_mut(session_id) {
+                Some(h) => {
+                    match h.call_off_the_pending_switch("the status row's `cancel` was clicked") {
+                        Some(said) => SlashReply {
+                            lines: vec![said],
+                            ok: true,
+                        },
+                        None => SlashReply {
+                            lines: vec![
+                            "no switch is waiting for its moment, so there is nothing to call off. \
+                             `/models` lists the doors."
+                                .into(),
+                        ],
+                            ok: false,
+                        },
+                    }
+                }
+                None => SlashReply {
+                    lines: vec![format!("session {session_id} is not open")],
+                    ok: false,
+                },
+            },
         }
     }
 

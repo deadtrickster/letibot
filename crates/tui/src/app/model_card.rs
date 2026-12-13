@@ -181,11 +181,13 @@ impl App {
 
     /// The shortcuts the pending line offers: both while the switch waits for the turn's end or for
     /// a fold - a round and this moment are each earlier than those - only `abort now` once it waits
-    /// for a round, and none once it is being made.
+    /// for a round, and none once it is being made. The cancel rides only the fold's wait: that is
+    /// the one with no bound on it, since a conversation that stops growing stops folding.
     pub(crate) fn model_shortcuts(&self) -> Vec<ModelWhen> {
         match self.model_pending_when().map(|(_, when)| when) {
-            Some(PendingWhen::TurnEnd) | Some(PendingWhen::OnCompaction) => {
-                vec![ModelWhen::NextRound, ModelWhen::AbortNow]
+            Some(PendingWhen::TurnEnd) => vec![ModelWhen::NextRound, ModelWhen::AbortNow],
+            Some(PendingWhen::OnCompaction) => {
+                vec![ModelWhen::NextRound, ModelWhen::AbortNow, ModelWhen::Cancel]
             }
             Some(PendingWhen::NextRound) => vec![ModelWhen::AbortNow],
             Some(PendingWhen::Now) | None => Vec::new(),
@@ -198,8 +200,11 @@ impl App {
         if !self.model_shortcuts().contains(&w) {
             return None;
         }
+        if matches!(w, ModelWhen::Cancel) {
+            return Some("models cancel".into());
+        }
         let (target, _) = self.model_pending_when()?;
-        Some(format!("models {target} {}", w.line_word()))
+        Some(format!("models {target} {}", w.line_word()?))
     }
 
     /// The doors as the daemon published them: `(door, catalogue)` in its own order. Empty for a

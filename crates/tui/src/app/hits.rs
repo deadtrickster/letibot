@@ -19,12 +19,14 @@ impl Rect {
     }
 }
 
-/// Which of a pending switch's two shortcuts a click hit. The third moment, the turn's end, is
-/// what the switch already waits for, so it is no shortcut.
+/// Which of a pending switch's shortcuts a click hit. The turn's end is what the switch already
+/// waits for, so it is no shortcut; the cancel is not a moment at all, and the row that offers it
+/// is the one whose wait has no bound on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModelWhen {
     NextRound,
     AbortNow,
+    Cancel,
 }
 
 impl ModelWhen {
@@ -33,14 +35,17 @@ impl ModelWhen {
         match self {
             ModelWhen::NextRound => "next round",
             ModelWhen::AbortNow => "abort now",
+            ModelWhen::Cancel => "cancel",
         }
     }
 
-    /// The word `/models` takes after the name for the moment, as the daemon parses it.
-    pub(crate) fn line_word(self) -> &'static str {
+    /// The word `/models` takes after the name for the moment, as the daemon parses it. `None` for
+    /// the cancel, which names no target and no moment: its line is the two words.
+    pub(crate) fn line_word(self) -> Option<&'static str> {
         match self {
-            ModelWhen::NextRound => "next-round",
-            ModelWhen::AbortNow => "now",
+            ModelWhen::NextRound => Some("next-round"),
+            ModelWhen::AbortNow => Some("now"),
+            ModelWhen::Cancel => None,
         }
     }
 }
