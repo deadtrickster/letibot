@@ -4000,8 +4000,15 @@ fn the_cause_rides_the_interrupt_it_came_on() {
     ] {
         let by = StopBy::Ancestor(actor.to_string());
         let id = by.interrupt_id("a1b2c3d4");
-        assert_eq!(StopBy::from_tag(&id), by, "the actor {actor} through the id {id}");
-        assert!(StopBy::from_tag(&id).is_final(), "an ancestor's stop is final");
+        assert_eq!(
+            StopBy::from_tag(&id),
+            by,
+            "the actor {actor} through the id {id}"
+        );
+        assert!(
+            StopBy::from_tag(&id).is_final(),
+            "an ancestor's stop is final"
+        );
     }
     // A door that carried no handle still says a session above the parent acted, and it is still
     // final: the word is not the handle.

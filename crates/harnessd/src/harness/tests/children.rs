@@ -1219,6 +1219,97 @@ fn a_child_a_person_job_killed_refuses_and_says_a_person() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A session ABOVE the parent stopped the child: a grandparent's `job_kill` reaching a grandchild.
+/// The runner that answers is the ACTOR's - it is not the child's parent, and it can see the slot
+/// only because the tree shares one place. The base decided who acted from slot ownership, so a
+/// runner that did not own the child wrote `person`: a sentence no reader in the tree can check, and
+/// a cause that cannot be traced back to the session that ran the door. The row names the actor, and
+/// the refusal says whose stop it was.
+#[test]
+fn a_grandparents_stop_names_the_actor_and_not_a_person() {
+    use letibot_tools::builtins::task::{StopBy, TaskRunner as _};
+    let (runner, handle, slot, store, dir) =
+        a_parent_with_a_queued_child("stop-cause-ancestor-kill");
+    // The actor's own runner: the same store and the same tree's slots, a different session behind
+    // the door. This is what `job_kill` reaches when a session above the parent asks for a child
+    // below its line.
+    let mut above = Config::for_this_box(&dir);
+    at_always_ask(&mut above);
+    above.session_id = "s-grandparent".into();
+    above.store = Some(dir.join("sessions.db"));
+    let parts = Parts::load(&above).expect("the byte vocabulary needs no file");
+    let mut stranger =
+        HarnessTaskRunner::for_enqueue(&parts, above, runner.registry.clone(), Vec::new());
+    stranger.slots = runner.slots.clone();
+    stranger
+        .kill(&handle)
+        .expect("a session above the parent can stop the child");
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        (
+            "killed".to_string(),
+            Some("ancestor:s-grandparent".to_string())
+        ),
+        "the row names the session that acted, and the parent is not it"
+    );
+    assert_eq!(
+        slot.stop_cause(),
+        StopBy::Ancestor("s-grandparent".to_string()),
+        "the slot holds the cause the row does, so a settlement cannot rewrite it to anything else"
+    );
+    // The parent is the one that asks for the child back, and what it is told names the actor.
+    let why = runner
+        .resume(&handle)
+        .expect_err("an ancestor's stop is final, like a parent's");
+    assert!(
+        why.contains("s-grandparent"),
+        "the refusal names the session that stopped it: {why}"
+    );
+    assert!(
+        !why.contains("by a person"),
+        "and it does not claim a person did the thing: {why}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A person's `job_kill` and then the daemon's own sweep over the parent's children. The last
+/// writer used to win, which left the row `daemon:close` - a word that is NOT final - so a child
+/// somebody stopped came back on a resume. A cause already final is not replaced; a daemon's word
+/// still gives way to an act, which is the other half of the same rule.
+#[test]
+fn a_persons_stop_is_not_downgraded_by_the_daemons_sweep_after_it() {
+    use letibot_tools::builtins::task::StopBy;
+    let slot = TaskSlot::new("s-parent");
+    slot.kill(&StopBy::Person);
+    slot.kill(&StopBy::DaemonClose);
+    assert_eq!(
+        slot.stop_cause(),
+        StopBy::Person,
+        "the person's cause stands, whichever door came last"
+    );
+    let open = TaskSlot::new("s-parent");
+    open.kill(&StopBy::DaemonStop);
+    open.kill(&StopBy::Parent);
+    assert_eq!(
+        open.stop_cause(),
+        StopBy::Parent,
+        "a daemon's word is no reason to refuse a later act"
+    );
+    // An ancestor's cause is final too, so a sweep after it cannot make the child resumable.
+    let below = TaskSlot::new("s-parent");
+    below.kill(&StopBy::Ancestor("s-grandparent".to_string()));
+    below.kill(&StopBy::DaemonClose);
+    assert_eq!(
+        below.stop_cause(),
+        StopBy::Ancestor("s-grandparent".to_string()),
+        "the named actor survives the sweep"
+    );
+}
+
 /// A row written before the cause existed has no word beside `killed`, and the reading is the
 /// final one: a stop nobody can show the daemon made is treated as somebody's, which is the way
 /// wrong that costs a resume rather than one that resurrects a child a person ended.
@@ -2384,16 +2475,20 @@ fn a_later_answer_the_record_keeps_is_not_kept_twice() {
     // re-derives trips every few months on some unrelated field and gets raised by guesswork:
     //
     //   record 328 · state 112 · deliverable 64 · again 40 · waiting 40 · spawn_note 40
-    //   permit 32 · processes 32 · owner 24 · slug 24 · objective 24 · settled 16 · flags 1
-    //   stop_by 1
+    //   permit 32 · processes 32 · owner 24 · slug 24 · objective 24 · settled 16
+    //   stop_cause 24 (macOS) · flags 1
     //
-    // The one worth watching is `record`: 328 of the 792 is one child's stored row held inline, so
+    // The one worth watching is `record`: 328 of the 816 is one child's stored row held inline, so
     // boxing it is how this cap comes DOWN. `stopped_by` arrived here as 24 bytes of that row (an
     // `Option<String>`) and took the cap from 768 to 800: who stopped a child is one column of the
-    // row every slot already carries. The cap leaves eight bytes of room, which makes the next
-    // field a decision - which is all a tripwire is for.
+    // row every slot already carries. It came back as a WORD rather than a byte, because an
+    // ancestor's cause carries the handle of the session that acted and the settlement rewrites the
+    // row from the slot. That is a lock plus a box: 24 bytes on this Mac, where `Mutex` is an
+    // `os_unfair_lock` (8) and the boxed word is 16. Measured here at 816. On the gate's Linux box
+    // the same field is `pthread_mutex_t` (40) plus the box, which is 56, so the slot is near 848
+    // THERE and this is the number that can trip - the cap is that shape with room, not this one's.
     assert!(
-        std::mem::size_of::<TaskSlot>() <= 800,
+        std::mem::size_of::<TaskSlot>() <= 856,
         "one slot is {} bytes before its strings",
         std::mem::size_of::<TaskSlot>()
     );

@@ -1395,7 +1395,8 @@ impl StopBy {
     pub fn stop_words(&self) -> String {
         match self {
             StopBy::Person => {
-                "`job_kill` stopped this subagent; whatever it had written is incomplete".to_string()
+                "`job_kill` stopped this subagent; whatever it had written is incomplete"
+                    .to_string()
             }
             StopBy::Parent => {
                 "its parent stopped it with `job_kill`; whatever it had written is incomplete"
@@ -1423,8 +1424,9 @@ impl StopBy {
                 "the daemon reaped the VM it was working in; whatever it had written is incomplete"
                     .to_string()
             }
-            StopBy::JobsKilled => "its turn ended with a job of its own still killed under it"
-                .to_string(),
+            StopBy::JobsKilled => {
+                "its turn ended with a job of its own still killed under it".to_string()
+            }
         }
     }
 
@@ -1602,6 +1604,11 @@ pub trait TaskRunner: Send + Sync {
     /// Stop a subagent. `Ok` is what was done, in the words the operator gets; `Err` is why it
     /// could not be, said rather than swallowed. A subagent is not a process, so the kill is an
     /// interrupt of the child's turn, the only thing it is doing.
+    ///
+    /// This is the door for a caller that cannot say WHO stood at it. A runner that keeps a row
+    /// about the child reads the cause off the call - its own session for a runner, nothing for one
+    /// that holds none - so a caller that DOES know, a person's tool call or an ancestor session, goes
+    /// through [`Self::kill_by`] and the row says what happened rather than what was inferred.
     fn kill(&self, handle: &str) -> Result<String, String> {
         Err(format!(
             "this session's runner cannot stop `{handle}`: a subagent is stopped by \
@@ -1613,6 +1620,10 @@ pub trait TaskRunner: Send + Sync {
     /// Stop one child and record WHO stopped it - the fact that decides whether the child may be
     /// brought back later, so a runner that keeps a row about the child overrides THIS one and not
     /// `kill`. The default has no row to write, so the cause is nothing to record and it forwards.
+    ///
+    /// A cause already recorded and FINAL is not rewritten by a later call: the row keeps the act
+    /// over whatever policy reached the child afterwards, which is the rule [`StopBy::is_final`] is
+    /// read by at the resume door.
     fn kill_by(&self, handle: &str, by: StopBy) -> Result<String, String> {
         let _ = by;
         self.kill(handle)

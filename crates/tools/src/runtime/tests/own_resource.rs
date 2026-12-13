@@ -13,7 +13,9 @@ use crate::adjudicate::{
 };
 use crate::backend::{BackendError, Command, DirEntry, ExecBackend, Output};
 use crate::builtins::jobs::{JobExtend, JobKill, JobList, JobResume};
-use crate::builtins::task::{ChildHost, ChildName, LostChild, TaskRunner, TaskSpec, TaskStatus};
+use crate::builtins::task::{
+    ChildHost, ChildName, LostChild, StopBy, TaskRunner, TaskSpec, TaskStatus,
+};
 use crate::events::RecordingToolSink;
 use crate::exec::{
     ExecError, JobId, JobState, JobView, MemoryCap, Monitors, OutputSlice, PortState, ProcessHost,
@@ -254,6 +256,51 @@ struct Tree {
     hosts: Vec<ChildHost>,
 }
 
+/// A runner that records WHICH stop door it was reached through, and with what cause. `job_kill`
+/// has one fact to get right about a child: whether a PERSON stood at it or the session did. The
+/// only carrier of that fact between the tool and the runner is the method it called and the
+/// `StopBy` it handed over, so a fixture about that must be a runner that can tell the two apart.
+#[derive(Default)]
+struct Doorman {
+    stops: Mutex<Vec<String>>,
+}
+
+impl Doorman {
+    fn stops(&self) -> Vec<String> {
+        self.stops.lock().unwrap().clone()
+    }
+}
+
+impl TaskRunner for Doorman {
+    fn start(&self, _prompt: &str, _spec: &TaskSpec) -> Result<String, String> {
+        Err("a fixture starts nothing".into())
+    }
+
+    fn collect(&self, _handle: &str, _timeout: Duration) -> TaskStatus {
+        TaskStatus::Unknown
+    }
+
+    fn started(&self) -> Vec<String> {
+        vec!["s-1-sub-9".into()]
+    }
+
+    fn kill(&self, handle: &str) -> Result<String, String> {
+        self.stops
+            .lock()
+            .unwrap()
+            .push(format!("{handle}=inferred-by-the-runner"));
+        Ok(format!("`{handle}` was stopped"))
+    }
+
+    fn kill_by(&self, handle: &str, by: StopBy) -> Result<String, String> {
+        self.stops
+            .lock()
+            .unwrap()
+            .push(format!("{handle}={}", by.as_word()));
+        Ok(format!("`{handle}` was stopped"))
+    }
+}
+
 fn a_child(handle: &str, slug: Option<&str>, own: bool) -> ChildName {
     ChildName {
         handle: handle.into(),
@@ -302,7 +349,7 @@ fn call(name: &str, args: &str) -> ToolCall {
 fn runtime(
     mode: Mode,
     table: Arc<Table>,
-    tasks: Option<Arc<Tree>>,
+    tasks: Option<Arc<dyn TaskRunner>>,
 ) -> (ToolRuntime, Arc<AtomicUsize>) {
     let asks = Arc::new(AtomicUsize::new(0));
     let n = asks.clone();
@@ -820,4 +867,38 @@ fn a_childs_handle_is_not_the_parents_to_kill() {
         "the table it looked in is its own, and the child's handle for its own job is nowhere: {text}"
     );
     assert!(table.killed().is_empty());
+}
+
+/// A person's `job_kill` on a subagent is a PERSON's act, and the row must say so: the base handed
+/// every stop to the runner's `kill`, which reads the cause off who owns the child's slot - and the
+/// slot's owner is the parent. A person stopping a child through the head went through the PARENT's
+/// runtime (the `!` line and a card's verb run there), so the row recorded the parent's act and the
+/// resume door refused in the parent's name. The other half matters as much: a call the MODEL made
+/// claims no person, and the runner keeps the reading it can support.
+#[test]
+fn only_a_persons_door_records_a_person_stopping_a_child() {
+    let door = Arc::new(Doorman::default());
+    let (rt, _) = runtime(
+        Mode::ALWAYS_ASK,
+        Arc::new(Table::default()),
+        Some(door.clone()),
+    );
+    let mut sink = RecordingToolSink::default();
+    // The operator's door: the call has been through the admission, so the gate is not asked.
+    let r = rt.invoke_operator("", &call("job_kill", r#"{"job":"s-1-sub-9"}"#), &mut sink);
+    assert!(matches!(r.outcome, ToolOutcome::Ok), "{:?}", r.outcome);
+    assert_eq!(
+        door.stops(),
+        vec!["s-1-sub-9=person"],
+        "the person's door names a person"
+    );
+    // The model's door: no person stands at it, so the tool hands over nothing and the runner
+    // records what it can support about its own session.
+    let r = rt.invoke("t1", &call("job_kill", r#"{"job":"s-1-sub-9"}"#), &mut sink);
+    assert!(matches!(r.outcome, ToolOutcome::Ok), "{:?}", r.outcome);
+    assert_eq!(
+        door.stops()[1..],
+        ["s-1-sub-9=inferred-by-the-runner"],
+        "a model's call does not claim a person"
+    );
 }
