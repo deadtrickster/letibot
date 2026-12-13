@@ -164,4 +164,6 @@ mod unbounded;
 mod usage_notice;
 mod waiting;
 mod watch_waits;
+// The worker's half of the door census: a parked child's later turn is run here, not on a thread.
+mod worker_door;
 mod workspace;
