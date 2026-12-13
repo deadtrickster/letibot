@@ -2258,6 +2258,11 @@ fn later_turn(
     }
     // Read AFTER the turn: what it still holds is what decides whether it has finished.
     let open = sub.open_processes();
+    // And the same word the answer's door gives below: a turn that ends over a job leaves this
+    // session parked on it, so each ending is the wake that turn is for, not a batched notice.
+    if let Some(w) = sub.job_watchers() {
+        w.ended_turn_over(&open);
+    }
     let killed = turns.slot.as_ref().is_some_and(|s| s.was_killed());
     if announces
         && let Some(parent) = parent.as_deref()
@@ -2363,6 +2368,12 @@ pub(crate) fn a_child_turn_ended(
     let Some(slot) = tree.slot(child) else {
         return;
     };
+    // The same word the child's own thread gives at its turn's end. This is the door the daemon's
+    // worker runs a parked child's later turns through, so without it a restart would leave that
+    // child's endings to the cap: the child's OWN tree, not the parent's.
+    if let Some(own) = trees.of(child) {
+        own.watch.ended_turn_over(open);
+    }
     // The turn's own word: the row this turn announced going in comes back out of `running` here,
     // and a stop is not an answer (`TaskSlot::was_killed`). Said only where the announce could be
     // made - this turn is a child of a slot in the parent's tree - so a row is never left hanging.
@@ -6917,6 +6928,12 @@ impl HarnessTaskRunner {
             _ => Vec::new(),
         };
         let waiting = waiting_on_jobs(&open);
+        // Say what this turn ended over, where a HOST child's answer is decided: the child is
+        // parked on these handles now, so each ending is the wake it waits for and not a batch
+        // held for the cap. A VM's jobs died with its turn, so an empty set is honest there.
+        if let Some(w) = sub.job_watchers() {
+            w.ended_turn_over(&open);
+        }
         // The bound is the plan check's, so a child that keeps ending over its jobs is not turned
         // back for ever: what is still running goes up IN the answer, where the parent acts on it -
         // unless this turn is not the child's answer at all. A WAITING child's words are kept for

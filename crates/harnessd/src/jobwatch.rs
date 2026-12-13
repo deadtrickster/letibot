@@ -443,6 +443,10 @@ pub struct JobWatchers {
     /// foreground call promoted out from under it, or `wake: "now"` at its start. See
     /// [`WantedNow`]. Per session: a want is the asking session's, never its tree's.
     wanted: Arc<Mutex<HashMap<String, WantedNow>>>,
+    /// The handles this session's last ENDED turn left running. It is parked on those, so each
+    /// one's ending is the turn it wakes for and `decide` says it at once (`Why::HeldChild`)
+    /// rather than batching it. Replaced whole at every turn's end, so it cannot go stale.
+    ended_over: Arc<Mutex<HashSet<String>>>,
     /// What THIS session is watching, and which kind each handle is - the work whose settlement
     /// reaches this model, plus the caller's NAME (`bash(slug: …)`), since a plan row may name
     /// a job by its slug and a map holding only the handle read such a session as quiet.
@@ -517,6 +521,7 @@ impl JobWatchers {
             rings_held: Arc::new(AtomicBool::new(false)),
             held_said: Arc::new(Mutex::new((0, 0, 0, 0))),
             wanted: Arc::clone(&wanted),
+            ended_over: Arc::new(Mutex::new(HashSet::new())),
             watched: WatchedNow::new(wanted),
             // A root session is its own tree: the root and its own id are one.
             root: hub.session_id(),
@@ -599,6 +604,7 @@ impl JobWatchers {
             rings_held: Arc::new(AtomicBool::new(false)),
             held_said: Arc::new(Mutex::new((0, 0, 0, 0))),
             wanted: Arc::clone(&wanted),
+            ended_over: Arc::new(Mutex::new(HashSet::new())),
             watched: WatchedNow::new(wanted),
             root: hub.session_id(),
             read: Arc::new(Mutex::new(ReadRecord::default())),
@@ -640,6 +646,8 @@ impl JobWatchers {
             rings_held: Arc::new(AtomicBool::new(false)),
             held_said: Arc::clone(&self.held_said),
             wanted: Arc::clone(&self.wanted),
+            // Its own, for `wanted`'s reason: what this session ended its turn over is its own.
+            ended_over: Arc::clone(&self.ended_over),
             // Its own snapshot, over its own `mine`: what this set watches is this set's.
             watched: WatchedNow::new(Arc::clone(&self.wanted)),
             root: self.root.clone(),
@@ -687,6 +695,10 @@ impl JobWatchers {
             rings_held: Arc::new(AtomicBool::new(false)),
             held_said: Arc::clone(&self.held_said),
             wanted: Arc::clone(&self.wanted),
+            // Its OWN, for `held`'s reason: a child parked on its work is woken by its OWN
+            // endings, and a set inherited from `tree` would deliver the parent's parked jobs as
+            // though the child had ended its turn over them.
+            ended_over: Arc::clone(&self.ended_over),
             // Its own, for `held`'s reason: a child that inherited its parent's would report
             // the parent's jobs as its work.
             watched: WatchedNow::new(Arc::clone(&self.wanted)),
@@ -844,7 +856,31 @@ impl JobWatchers {
     /// still outstanding.
     pub fn delivered(&self, handle: &str) {
         self.wanted.lock().expect("wanted results").remove(handle);
+        // The same for a handle a turn ended over: one ending is said once, and a job the model
+        // has been told about is not a reason to deliver the NEXT one at once either.
+        self.ended_over
+            .lock()
+            .expect("ended-over handles")
+            .remove(handle);
         self.watched.rebuild();
+    }
+
+    /// Say what a turn of this session just ended over: the whole set, every turn. A turn that
+    /// ended with nothing running waits on nothing, so a name left here cannot keep promoting
+    /// results for a session that has gone back to work.
+    pub fn ended_turn_over(&self, open: &[String]) {
+        let mut g = self.ended_over.lock().expect("ended-over handles");
+        g.clear();
+        g.extend(open.iter().cloned());
+    }
+
+    /// Did this session's last ended turn leave this handle running? Handle to handle is the whole
+    /// comparison: the set comes from `open_processes` and a settlement carries the same handle.
+    pub fn ended_over(&self, handle: &str) -> bool {
+        self.ended_over
+            .lock()
+            .expect("ended-over handles")
+            .contains(handle)
     }
 
     /// The model has read this handle's output through `job_output`. An ended job's output IS its

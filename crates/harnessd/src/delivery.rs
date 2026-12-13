@@ -1,6 +1,7 @@
 //! When a finished job or subagent is told to the model: [`decide`], over the [`Facts`] of
 //! one completion. A running turn is not interrupted, so a result is held by default. It is
-//! delivered at once only for what the work actually waits on
+//! delivered at once only for what the work actually waits on, which includes the job a session
+//! ENDED its turn over: that child is parked on it, and its ending is the turn it wakes for.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -176,6 +177,9 @@ pub enum Why {
     Monitor,
     /// A target emergency.
     Emergency,
+    /// The session's last turn ENDED with this handle still running: it is parked on the work it
+    /// started (a child the head draws as `held`), so this ending is the turn it is waiting for.
+    HeldChild,
 }
 
 impl Why {
@@ -188,6 +192,7 @@ impl Why {
             Why::DependencyFailed => "dependency_failed",
             Why::Monitor => "monitor",
             Why::Emergency => "emergency",
+            Why::HeldChild => "held_child",
         }
     }
 }
@@ -217,6 +222,9 @@ pub struct Facts {
     pub needed: bool,
     /// What the session said it wants - see [`WantedNow`].
     pub wanted: Option<WantedNow>,
+    /// The session's last ended turn left this handle running. Nothing the model asked, and read
+    /// off what the turn actually did: see [`Why::HeldChild`].
+    pub ended_over: bool,
 }
 
 impl Facts {
@@ -229,6 +237,7 @@ impl Facts {
             when_row: false,
             needed: false,
             wanted: None,
+            ended_over: false,
         }
     }
 }
@@ -260,7 +269,12 @@ pub fn decide(f: &Facts) -> Delivery {
         Some(WantedNow::WakeNow) => Delivery::Immediate(Why::WakeNow),
         // `wake: "later"` is a declaration about the WAIT, not about the delivery: the model said
         // it does not need waking for it, so the result is held and batched like any other.
-        Some(WantedNow::WakeLater) | None => Delivery::Held,
+        Some(WantedNow::WakeLater) => Delivery::Held,
+        // Nothing was asked, but this session ended its last turn over this handle: holding
+        // exists so a RUNNING turn is not interrupted, and there is no turn to interrupt. Its
+        // next turn IS this ending, and the cap is a break a parked session does not take.
+        None if f.ended_over => Delivery::Immediate(Why::HeldChild),
+        None => Delivery::Held,
     }
 }
 
@@ -339,7 +353,9 @@ pub fn sort(
         if skip(&c) {
             continue;
         }
-        match decide(&facts_of(&c, rows, w.wanted(&c.job))) {
+        let mut facts = facts_of(&c, rows, w.wanted(&c.job));
+        facts.ended_over = w.ended_over(&c.job);
+        match decide(&facts) {
             Delivery::Immediate(why) => {
                 w.delivered(&c.job);
                 now.push((c, why));
