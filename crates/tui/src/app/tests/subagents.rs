@@ -3224,14 +3224,15 @@ fn an_enter_queues_no_message_and_no_prompt() {
 }
 
 /// A stopped child's row, titled, both ways it can arrive. The stop says nothing (`publish_stopping`
-/// sends an empty `prompt` and `task`), so the row is titled from whatever else the head holds: one
-/// that attached after the stop has the daemon's list, whose title `fold_subagents` backfills; one
-/// that was here for the hold keeps the WAIT the park left and has no brief over it, and the title
-/// rule refuses a state sentence as a title, so the child's own name goes there.
+/// sends an empty `prompt` and `task`), so an empty field is NOT said and the row keeps what the
+/// hold left - the WAIT - on every path: the daemon's snapshot merges a child's row per field
+/// (`SubagentView::said`), exactly as this head's own live fold does. The row's text is then the
+/// daemon's list, whose title `fold_subagents` backfills, and the title rule refuses a state
+/// sentence as a title, so the wait is never what a person reads as the task.
 #[test]
 fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
-    // The head that attached after the stop: the fold's events left the row with nothing of its own,
-    // and the daemon's list is the only text that can title it.
+    // The head that attached after the stop: the snapshot's fold carries the hold and the stop, and
+    // the stop's empty prompt leaves the hold's wait standing under the list's title.
     let mut a = app();
     a.apply(hello(
         "s",
@@ -3245,8 +3246,8 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
         .expect("the stopped child's row");
     assert_eq!(row.state, "stopping", "the premise: {row:?}");
     assert!(
-        row.prompt.is_empty(),
-        "a stop that says nothing left the hold's wait on the row: {row:?}"
+        row.prompt.contains("waiting on 1 job(s)"),
+        "the stop said nothing, so the hold's wait stands: {row:?}"
     );
     assert_eq!(
         row.task, "port the widgets",
@@ -3261,8 +3262,9 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
         "the row's title is not the store's title for the child: {rows:#?}"
     );
 
-    // The head that was here for the hold and then saw the stop: the event carries no words, so
-    // the row still wears the wait and has no brief to put over it.
+    // The head that was here for the hold and then saw the stop: the event carries no words, and an
+    // empty field is not said - so the LIVE path keeps the wait and the brief the hold left, which
+    // is what the snapshot path above keeps too. Two paths, one answer.
     let mut b = app();
     b.apply(hello(
         "s",
@@ -3289,8 +3291,8 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
         .expect("the stopped child's row");
     assert_eq!(row.state, "stopping");
     assert!(
-        row.task.is_empty() && row.prompt.contains("waiting on"),
-        "the premise: the stop left the hold's words on a row with no brief: {row:?}"
+        row.prompt.contains("waiting on") && row.task == "port the widgets",
+        "the premise: the stop said nothing, so the hold's wait and brief both stand: {row:?}"
     );
     b.key(Key::CtrlG);
     let rows = b.subagents_lines(120);
@@ -3301,8 +3303,8 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
         "a state sentence titles a child's row: {title:?}"
     );
     assert!(
-        title.contains("port-widgets"),
-        "with no brief to put there the title is not the child's own name: {rows:#?}"
+        title.contains("port the widgets"),
+        "the title is not the brief the row holds: {rows:#?}"
     );
 }
 
