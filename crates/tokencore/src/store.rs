@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 68;
+pub const SCHEMA_VERSION: i64 = 69;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3250,6 +3250,25 @@ impl Store {
             if table && !have {
                 self.conn()
                     .execute_batch("ALTER TABLE session_mode ADD COLUMN point_from TEXT")?;
+            }
+        }
+        if from < 69 {
+            // v69: WHO stopped a child, for a row whose state is `killed`. Additive: a NULLed
+            // column, and every `killed` row already here reads as a person's stop, which is what
+            // it was - before this column the only door that wrote `killed` was a person's or a
+            // parent's `job_kill`. A stop the DAEMON made for its own reasons (the idle close, a
+            // shutdown, a VM reaped) is recorded with its cause and is not final: `task_resume`
+            // brings that child back. Guarded by the TABLE, as the v67 and v68 arms are, so a
+            // fixture's hand-written `subagent_run` table takes this one too.
+            let table = self.probe(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'subagent_run'",
+            )?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('subagent_run') WHERE name = 'stopped_by'",
+            )?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE subagent_run ADD COLUMN stopped_by TEXT")?;
             }
         }
         Ok(())

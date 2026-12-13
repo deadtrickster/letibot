@@ -227,6 +227,7 @@ const EXERCISED: &[&str] = &[
     "subagent_runs_of",
     "first_subagent_run_ms",
     "settle_subagent_run",
+    "stop_subagent_run",
     "settle_subagent_run_again",
     "deliver_subagent_run",
     "reopen_subagent_run",
@@ -386,6 +387,7 @@ fn run(child: &str, parent: &str) -> SubagentRun {
         outcome: None,
         later_answer: None,
         delivered: false,
+        stopped_by: None,
         started_ms: 1,
         updated_ms: 1,
     }
@@ -544,6 +546,27 @@ fn every_project_method_runs_on_a_split_set() {
     assert!(s.reopen_subagent_run("s2").unwrap().is_some());
     s.rest_subagent_run("s2", "done").unwrap();
     s.interrupt_subagent_run("s2").unwrap();
+    // A stop records WHO stopped the child beside the state, which is the one column a resume
+    // reads: `killed` alone cannot tell a person's `job_kill` from a daemon closing its court.
+    s.stop_subagent_run("s2", "daemon:close", Some("stopped"))
+        .unwrap();
+    assert_eq!(
+        s.subagent_run("s2")
+            .unwrap()
+            .expect("the stopped row")
+            .stopped_by
+            .as_deref(),
+        Some("daemon:close")
+    );
+    // A settlement after it is not a stop, so the cause goes back to NULL with the state.
+    s.settle_subagent_run("s2", "done", Some("later")).unwrap();
+    assert!(
+        s.subagent_run("s2")
+            .unwrap()
+            .expect("the settled row")
+            .stopped_by
+            .is_none()
+    );
     s.children_without_runs("s1").unwrap();
 
     assert!(

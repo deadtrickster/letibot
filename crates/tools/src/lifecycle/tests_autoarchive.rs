@@ -122,6 +122,7 @@ fn child_collected(store: &Store, id: &str) {
             outcome: Some("done it".into()),
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 1,
         })

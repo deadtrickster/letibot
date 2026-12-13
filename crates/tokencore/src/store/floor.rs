@@ -111,8 +111,11 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     // cap set here is invisible to it - and what it reads instead is the
     // tree's own `[subagents] max_running`, the number it read before
     (68, Arm::Additive), // session_mode.point_from: a NULLed column an older reader never names, so
-                         // a child's record of the point it inherited is a row that reader reads
-                         // exactly as it read it before - a point somebody chose
+    // a child's record of the point it inherited is a row that reader reads
+    // exactly as it read it before - a point somebody chose
+    (69, Arm::Additive), // subagent_run.stopped_by: a NULLed column an older reader never names, so a
+                         // stop whose cause was recorded here is read by it exactly as every stop
+                         // was read before - as a person's, which is what it refuses a resume for
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],

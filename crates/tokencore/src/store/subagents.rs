@@ -13,7 +13,11 @@ pub const SUBAGENTS_SQL: &str = r#"
 -- (role, downgrade, placement, model, worktree, VM source and check) as the daemon wrote it,
 -- opaque to the store. No foreign key to `session`: the row is written BEFORE the child's
 -- session row exists, because a daemon that dies while the child is opening must still know
--- it had one.
+-- it had one. `stopped_by` (schema 69) is set only on a row that went to `killed`: WHO stopped
+-- it, as one word (`person`, `parent`, `daemon:close`, `daemon:stop`, `daemon:vm-reap`). A stop
+-- by a person or a parent is final; one the DAEMON made for its own reasons is not, and
+-- `task_resume` reads this column to tell them apart. NULL is a row written before the column
+-- existed, and nothing but a person's or a parent's stop could have written `killed` then.
 CREATE TABLE IF NOT EXISTS subagent_run (
     child_id    TEXT PRIMARY KEY,
     parent_id   TEXT NOT NULL,
@@ -25,6 +29,7 @@ CREATE TABLE IF NOT EXISTS subagent_run (
     outcome     TEXT,
     later_answer TEXT,
     delivered   INTEGER NOT NULL DEFAULT 0,
+    stopped_by  TEXT,
     started_ms  INTEGER NOT NULL,
     updated_ms  INTEGER NOT NULL
 );
@@ -150,6 +155,11 @@ pub struct SubagentRun {
     /// which a parent's watcher hands over separately. `None` for a child that answered once.
     pub later_answer: Option<String>,
     pub delivered: bool,
+    /// WHO stopped it, for a row whose state is `killed` - `person`, `parent`, or one of the
+    /// daemon's own acts (`daemon:close`, `daemon:stop`, `daemon:vm-reap`). Only a person's or a
+    /// parent's stop is final at the resume door. `None` on a row that is not a stop's, and on a
+    /// `killed` row written before schema 69, which reads as a person's.
+    pub stopped_by: Option<String>,
     pub started_ms: u64,
     pub updated_ms: u64,
 }
@@ -161,11 +171,12 @@ impl Store {
         self.exec(
             "INSERT INTO subagent_run
                (child_id, parent_id, state, prompt, spec_json, instance, resumes, outcome,
-                later_answer, delivered, started_ms, updated_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                later_answer, delivered, stopped_by, started_ms, updated_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(child_id) DO UPDATE SET
                parent_id = ?2, state = ?3, prompt = ?4, spec_json = ?5, instance = ?6,
-               resumes = ?7, outcome = ?8, later_answer = ?9, delivered = ?10, updated_ms = ?12",
+               resumes = ?7, outcome = ?8, later_answer = ?9, delivered = ?10,
+               stopped_by = ?11, updated_ms = ?13",
             params![
                 run.child_id,
                 run.parent_id,
@@ -177,6 +188,7 @@ impl Store {
                 run.outcome,
                 run.later_answer,
                 run.delivered as i64,
+                run.stopped_by,
                 run.started_ms as i64,
                 now_ms(),
             ],
@@ -186,7 +198,9 @@ impl Store {
 
     /// A child's state moved: `state` and `outcome`, and `delivered` back to false. A handle with
     /// no row is a child this store never recorded, and nothing is written. A later answer standing
-    /// before this settlement is dropped so no reader hands out the older turn.
+    /// before this settlement is dropped so no reader hands out the older turn. The stop's cause
+    /// goes with it: a settlement that is not a stop carries no cause, so a child that was stopped,
+    /// brought back and answered must not read as a stop still.
     pub fn settle_subagent_run(
         &self,
         child_id: &str,
@@ -195,9 +209,28 @@ impl Store {
     ) -> Result<()> {
         self.exec(
             "UPDATE subagent_run SET state = ?2, outcome = ?3, later_answer = NULL,
-                    delivered = 0, updated_ms = ?4
+                    delivered = 0, stopped_by = NULL, updated_ms = ?4
               WHERE child_id = ?1",
             params![child_id, state, outcome, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// A child was STOPPED: its row goes to `killed` with WHO did it in `stopped_by`, one of the
+    /// words of `letibot_tools::builtins::task::StopBy`. This is the only write that sets the
+    /// cause, and it is what tells a stop by the daemon from a person's at the resume door.
+    /// `outcome` is the short word the stop carries (`"stopped"`).
+    pub fn stop_subagent_run(
+        &self,
+        child_id: &str,
+        stopped_by: &str,
+        outcome: Option<&str>,
+    ) -> Result<()> {
+        self.exec(
+            "UPDATE subagent_run SET state = 'killed', outcome = ?3, later_answer = NULL,
+                    delivered = 0, stopped_by = ?2, updated_ms = ?4
+              WHERE child_id = ?1",
+            params![child_id, stopped_by, outcome, now_ms()],
         )?;
         Ok(())
     }
@@ -600,7 +633,8 @@ impl Store {
 }
 
 const SELECT_RUN: &str = "SELECT child_id, parent_id, state, prompt, spec_json, instance, \
-                          resumes, outcome, later_answer, delivered, started_ms, updated_ms \
+                          resumes, outcome, later_answer, delivered, stopped_by, started_ms, \
+                          updated_ms \
                           FROM subagent_run";
 
 fn run_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SubagentRun> {
@@ -615,8 +649,9 @@ fn run_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SubagentRun> {
         outcome: r.get(7)?,
         later_answer: r.get(8)?,
         delivered: r.get::<_, i64>(9)? != 0,
-        started_ms: r.get::<_, i64>(10)? as u64,
-        updated_ms: r.get::<_, i64>(11)? as u64,
+        stopped_by: r.get(10)?,
+        started_ms: r.get::<_, i64>(11)? as u64,
+        updated_ms: r.get::<_, i64>(12)? as u64,
     })
 }
 
@@ -636,6 +671,7 @@ mod tests {
             outcome: None,
             later_answer: None,
             delivered: false,
+            stopped_by: None,
             started_ms: 1,
             updated_ms: 1,
         }
