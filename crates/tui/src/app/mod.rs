@@ -1259,6 +1259,11 @@ pub struct App {
     /// picker's resume are two steps, and the `Hello` for the first is not the answer: while this
     /// is set, a `Hello` for another session leaves [`Self::attaching`] up.
     pub(crate) fetching: Option<String>,
+    /// The door the trip `fetching` names asked at. Which of the two a resume got cannot be read off
+    /// the reply - the daemon answers a hub it still holds and a hub it reopened with one frame - so
+    /// it is recorded where it is known, at the ask, and read on arrival to decide whether the head
+    /// may say that THIS daemon opened the session. Every door that sets [`Self::fetching`] sets it.
+    pub(crate) trip: Trip,
     /// The resume whose `Switch` is in flight: the daemon answered `Sessions { created }` for a
     /// session this head asked to resume, and the `Hello` that seats it says who opens the session,
     /// because a session of another folder, held by nobody, is opened by THIS daemon. Taken by that
@@ -1911,6 +1916,7 @@ impl App {
             attaching: false,
             restart: None,
             fetching: None,
+            trip: Trip::List,
             resuming: None,
             open_refused: None,
             restoring: None,

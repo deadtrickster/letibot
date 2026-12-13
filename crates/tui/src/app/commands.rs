@@ -871,7 +871,7 @@ impl App {
                 ));
                 // And the wait the picker's resume is: `fetching` names the trip, so a refusal ends it
                 // naming what was asked for, and the `Hello` that lands it says who opens the session.
-                self.wait_for_session(&id);
+                self.wait_for_session(&id, Trip::Store);
                 Some(Action::ResumeSession(id))
             }
             "interrupt" | "i" => Some(Action::Interrupt("operator typed /interrupt".into())),

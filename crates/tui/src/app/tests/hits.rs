@@ -58,7 +58,12 @@ fn a_click_on_each_pane_selects_the_row_drawn_under_it() {
     a.key(Key::CtrlG);
     click_on(&mut a, "second child's prompt");
     assert_eq!(a.subagents_sel, 1, "the subagents pane took the click");
-    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-2".into())));
+    // Enter on a child's row is the resume door: the row's `live` is the last list's word,
+    // and a daemon that closes a child pushes no new one.
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::ResumeSession("s-sub-2".into()))
+    );
 
     // Jobs.
     let mut a = app();

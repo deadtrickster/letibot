@@ -495,13 +495,14 @@ impl App {
                 ControlFlow::Break(None)
             }
             SubStop::Agent(i) => {
-                // One ask for every state and nothing beside it: no message, no prompt, no wake. A
-                // `queued` or `opening` child has no hub on the daemon yet - what the head shows for a
-                // session that is not there is `agent/a-closed-child-opens-or-says-where-it-is`'s call
-                // for the same shape. Reading without leaving is `p`, where the queued brief lives.
+                // One ask for every state and nothing beside it: no message, no prompt, no wake. It
+                // goes to the store door rather than the live one, because the row is the head's
+                // memory of a child and nothing tells it when the daemon closed one
+                // (`App::enter_child`); a child still open is answered by the same frame either way.
+                // Reading without leaving is `p`, where the queued brief lives.
                 let id = self.subagents[i].session_id.clone();
                 self.close_surface(Surface::Subagents);
-                ControlFlow::Break(self.switch_to(id))
+                ControlFlow::Break(self.enter_child(id))
             }
         }
     }

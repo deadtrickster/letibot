@@ -529,6 +529,7 @@ impl App {
         }
         self.want_new_session = true;
         self.fetching = Some(id.to_string());
+        self.trip = Trip::Store;
         self.queued.push(Action::ResumeSession(id.to_string()));
     }
 
@@ -869,7 +870,29 @@ impl App {
 
     /// Go to another session: the one door every switch goes through, and the reason the wait is a state and not a
     /// gap. A `Switch` is a round trip, so until the second `Hello` lands the screen holds the session being left,
+    /// which is why the wait is a state [`Self::wait_for_session`] rather than a silence. The arm is read
+    /// off the daemon's list; Enter on a child's row does not read it - see [`Self::enter_child`].
     pub(crate) fn switch_to(&mut self, id: String) -> Option<Action> {
+        self.trip_to(id, Trip::List)
+    }
+
+    /// Enter on a CHILD's row: the same trip, asked at the store door whatever the head's list says.
+    /// The list cannot decide this one: a daemon closing a session sends no `Sessions` frame
+    /// (`Sessions::close`, `crates/harnessd/src/sessions.rs:3649`), so a head holds a row for a
+    /// session that is gone, and a `Switch` naming an id the daemon cannot resolve is refused by name
+    /// (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`). A child still open is not
+    /// disturbed by the ask: the door's first arm answers a hub it holds with the same
+    /// `Sessions { created }` and no wake, no publish and no `create_as`
+    /// (`crates/sessionlog/src/server.rs:1648`) - the frame a `Switch` seats on, one round trip later.
+    pub(crate) fn enter_child(&mut self, id: String) -> Option<Action> {
+        self.trip_to(id, Trip::Child)
+    }
+
+    /// The trip both doors take. Only [`Trip::List`] reads the daemon's list to choose the arm; the
+    /// store doors go straight to it. A child's trip says nothing while it waits and claims nothing
+    /// on arrival about who opened the session: the answer is one frame for a hub kept and a hub
+    /// reopened, so the head cannot tell which it got and must not say.
+    fn trip_to(&mut self, id: String, trip: Trip) -> Option<Action> {
         if let Some(f) = self
             .fleet
             .iter()
@@ -889,26 +912,36 @@ impl App {
         }
         // A session on disk but not in this daemon is brought in first: two frames, the second sent
         // on the answer. An archived row is the same case; the daemon unarchives it as it opens it.
-        if self.sessions.iter().any(|b| b.session_id == id && !b.live) || self.archived_here(&id) {
+        if trip != Trip::List
+            || self.sessions.iter().any(|b| b.session_id == id && !b.live)
+            || self.archived_here(&id)
+        {
             self.want_new_session = true;
-            self.say(&format!(
-                "resuming {} from the store…",
-                self.session_label(&id)
-            ));
-            self.wait_for_session(&id);
+            // The store's own doors may say what they are doing; a child's row may not, because the
+            // child may be open and then nothing is being resumed.
+            if trip != Trip::Child {
+                self.say(&format!(
+                    "resuming {} from the store…",
+                    self.session_label(&id)
+                ));
+            }
+            self.wait_for_session(&id, trip);
             return Some(Action::ResumeSession(id));
         }
         // `since_seq` is not sent: this head has no state for the session it is going to, so a snapshot is the only
         // honest ask, and it keeps no per-session marks, which would be a cache with no invalidation rule.
-        self.wait_for_session(&id);
+        self.wait_for_session(&id, trip);
         Some(Action::Switch(id))
     }
 
-    /// The wait a switch is, as one act: both arms of [`Self::switch_to`] call it, which is what makes one pending
-    /// state true rather than a claim. `fetching` is the session asked for and `attaching` is *told nothing yet*, and
-    /// the `Hello` that answers clears both.
-    pub(crate) fn wait_for_session(&mut self, id: &str) {
+    /// The wait a switch is, as one act: every door that goes anywhere calls it, which is what makes
+    /// one pending state true rather than a claim. `fetching` is the session asked for and
+    /// `attaching` is *told nothing yet*, and the `Hello` that answers clears both. The trip goes
+    /// with it because what the arrival is allowed to SAY is decided here, at the ask, and cannot be
+    /// read back off an answer that is the same frame for two different acts.
+    pub(crate) fn wait_for_session(&mut self, id: &str, trip: Trip) {
         self.fetching = Some(id.to_string());
+        self.trip = trip;
         self.begin_attach();
         if self.is_open(Surface::Subagents) {
             self.fold_subagents();
@@ -1173,6 +1206,21 @@ pub(crate) fn pid_word(pid: Option<i32>) -> String {
         Some(p) => format!("pid {p}"),
         None => "a pid the kernel did not name".to_string(),
     }
+}
+
+/// Which door a trip to another session asked at, and so what its arrival may say. The answer the
+/// daemon gives is one frame for two acts, so the promise is made at the door and kept there rather
+/// than read back off the reply.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Trip {
+    /// A row of the picker or of the parent's list: `Switch` while the list says this daemon holds
+    /// the session, the store when it says it does not or the row is archived.
+    List,
+    /// A door that names the store: `/resume ID`, and what `--continue` turns into. The wait says so.
+    Store,
+    /// Enter on a child's row: the store door in every state, and silent, because the child may be
+    /// open and the daemon answers an open hub and a reopened one identically.
+    Child,
 }
 
 /// Whether a session's workspace is a folder other than the one this head was started in - the
