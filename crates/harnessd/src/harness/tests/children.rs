@@ -3589,7 +3589,10 @@ fn a_parents_task_model_moves_the_child_it_started_and_its_next_turn_answers_on_
     let letibot_sessionlog::CommandKind::Slash { line } = &cmd.kind else {
         unreachable!("`child_command` answers `/models` and nothing else");
     };
-    assert_eq!(line, "models deepseek/deepseek-flash", "{line}");
+    // The default moment is spelled, not left off: a bare line is the one a stalled round cuts for
+    // (R421), and this child was told the turn's end. `apply_a_models_line` below is a door with no
+    // call in flight, where every moment but the fold's means now, so the switch still lands.
+    assert_eq!(line, "models deepseek/deepseek-flash turn-end", "{line}");
     let reply = world.child.apply_a_models_line(line);
     assert!(reply.ok, "{:?}", reply.lines);
     assert_eq!(
@@ -3683,16 +3686,20 @@ fn a_parents_model_line_waits_for_the_childs_turn_to_end() {
             ModelWhen::TurnEnd,
         )
         .expect("the child is live and the word is one `/models` takes");
-    // The running turn's own door reads the line - the only one that could move it mid-turn - and
-    // what it does with a `turn-end` is stand at the turn's end.
+    // The running turn's own door reads the line - the only one that could move it mid-turn. The
+    // spelled word takes the when-word arm of it, which RECORDS the switch and answers `true`: that
+    // word's meaning here is "a moment was read, check the new window's wall before the next
+    // attempt" (R500, `apply_queued_model`'s `made`), and the door the line used before the word
+    // rode it answers `false` for the same recorded pend. So the word is not asserted here - the
+    // model is.
     assert!(
-        !world.child.apply_queued_model(),
-        "a turn-end switch was made where a turn is in flight"
+        world.child.apply_queued_model(),
+        "a spelled `turn-end` was not read as the when-word it is"
     );
     assert_eq!(
         world.child.model_name(),
         "local",
-        "THE DEFECT: a parent's switch arriving under a call in flight"
+        "THE DEFECT: a parent's switch arriving under a call in flight moved the model"
     );
     assert_eq!(
         world.child.pending_switch.as_ref().map(|p| p.when),
@@ -3712,12 +3719,17 @@ fn a_parents_model_line_waits_for_the_childs_turn_to_end() {
 /// The four moments a parent can name are `/models`' own four, and the answer says which one the
 /// call took. THE DEFECT: one hedged sentence for all four, so a parent that said `now` and a parent
 /// that said nothing were told the same thing, and could not tell a cancelled round from a waited
-/// one. The WORD rides the child's line too - except the turn's end, which a bare line already is.
+/// one. The WORD rides the child's line too - all four of them, the turn's end included, so the
+/// sentence a parent is answered with and the line the child reads name the same moment.
 #[test]
 fn a_parents_task_model_says_which_moment_it_took() {
     use letibot_tools::builtins::task::{ModelWhen, TaskRunner as _};
     for (when, word, in_the_answer) in [
-        (ModelWhen::TurnEnd, "", "at the END of the turn it is in"),
+        (
+            ModelWhen::TurnEnd,
+            " turn-end",
+            "at the END of the turn it is in",
+        ),
         (
             ModelWhen::NextRound,
             " next-round",
@@ -3971,13 +3983,26 @@ fn the_parents_moment_words_are_the_childs_moment_words() {
         (ModelWhen::OnCompaction, SwitchWhen::OnCompaction),
     ] {
         assert_eq!(parent.word(), child.word(), "one moment, one word");
-        // The spelling that bites: a word the slash parser does not know is read as a MODEL NAME, not
-        // as a moment. (`turn-end` is spelled in the tool and empty in the line - a queued turn-end
-        // line is the bare `models NAME` it always was - so this asks the word, not the line.)
+        // The spelling that bites: a word the slash parser does not know is read as a MODEL NAME and
+        // not as a moment at all. So the ask is not the bare word but the LINE the parent's door
+        // writes, read back: a moment that does not survive `Slash::parse` is a moment the child
+        // never gets, whatever the tool was handed. That is how a `turn-end` arrived as an unnamed
+        // line, and an unnamed line is what a stalled round cuts for (R421).
         assert_eq!(
             crate::slash::ModelsWhen::of_word(parent.word()).and_then(SwitchWhen::of_line),
             Some(child),
             "the word the parent's door writes is a moment the slash parser reads"
+        );
+        let line = format!("models deepseek/deepseek-flash {}", parent.word());
+        let parsed = match crate::slash::Slash::parse(&line) {
+            crate::slash::Slash::ModelsSet { when, .. } => when,
+            other => panic!("`{line}` is not a model switch: {other:?}"),
+        };
+        assert_eq!(
+            SwitchWhen::of_line(parsed),
+            Some(child),
+            "THE MIRROR: the line a parent leaves in its child's queue reads back as the moment it \
+             named - {parent:?} through {line:?}"
         );
     }
 }

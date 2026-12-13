@@ -68,10 +68,20 @@ pub enum ModelsWhen {
 }
 
 impl ModelsWhen {
-    /// The word `/models` takes for it, after the name. Neither a typed line nor a TurnEnd has one.
+    /// The word `/models` takes for it, after the name. Only a line nobody gave a moment to -
+    /// [`Self::Unasked`] - has none: every moment that was NAMED is spelled, the turn's end included.
+    ///
+    /// The turn's end used to be spelled empty, on the reading that a bare line already means that.
+    /// It does, at the door that reads a bare line as a plain switch; it does not everywhere. A bare
+    /// `/models NAME` is what a STALLED round cuts for as `now` would (R421, `harness/hub_io.rs`),
+    /// because an unnamed line has no moment to protect, so a `turn-end` tell that arrived without
+    /// its word cancelled a call in flight that its own answer had promised to wait out. A word the
+    /// caller named has to be sayable, or the moment is only as good as the door that happens to
+    /// read it.
     pub fn word(self) -> &'static str {
         match self {
-            ModelsWhen::Unasked | ModelsWhen::TurnEnd => "",
+            ModelsWhen::Unasked => "",
+            ModelsWhen::TurnEnd => "turn-end",
             ModelsWhen::Ask => "when",
             ModelsWhen::NextRound => "next-round",
             ModelsWhen::Now => "now",
@@ -79,15 +89,17 @@ impl ModelsWhen {
         }
     }
 
-    /// The word as the line spells it, or `None` for a word that is not one of the three.
-    /// `turn-end` is accepted because the daemon itself sends it: a session's choice for its
-    /// subagents is forwarded to each running child as `/models NAME <moment>`, and
-    /// `SwitchWhen::word()` spells the third moment `turn-end` (`models.rs`). Without this arm that
-    /// line parsed as a PLAIN switch, so *after each child's current turn* was silently degraded to
-    /// *at its next round* - the moment the operator answered a card for, and the default a card
-    /// nobody answered falls to, were the same word and the same degradation. `pub(crate)` so the
-    /// census test below can ask it: a word the parent's door writes that this parser does not know
-    /// is read as a model name, and nothing else in the tree would say so.
+    /// The word as the line spells it, or `None` for a word that is not one of the five.
+    ///
+    /// `turn-end` is accepted because the daemon sends it, in both directions: a session's choice
+    /// for its subagents is forwarded to each running child as `/models NAME <moment>`, and a
+    /// parent's `task_model` leaves that same line in one child's queue (`harness/children.rs`).
+    /// Both spell it the way `SwitchWhen::word()` spells the moment (`models.rs`), because a line
+    /// that arrives with no word parses as a PLAIN switch and takes whatever the door it lands at
+    /// does with an unnamed line: *after each child's current turn* was degraded to *at its next
+    /// round*, and a stalled round cuts an unnamed line for as `now` would (R421). `pub(crate)` so
+    /// the census test below can ask it: a word a door writes that this parser does not know is
+    /// read as a model name, and nothing else in the tree would say so.
     pub(crate) fn of_word(word: &str) -> Option<Self> {
         match word {
             "when" => Some(ModelsWhen::Ask),
@@ -2206,6 +2218,12 @@ mod tests {
             ("models deepseek --key next-round", ModelsWhen::Unasked),
             ("models when", ModelsWhen::Unasked),
             ("models fleet/now", ModelsWhen::Unasked),
+            // The line a parent's `task_model` leaves when the moment it named is the turn's end:
+            // spelled, so the stalled round's pickup cannot read it as one with no moment to keep.
+            (
+                "models deepseek/deepseek-flash turn-end",
+                ModelsWhen::TurnEnd,
+            ),
         ] {
             assert!(
                 matches!(

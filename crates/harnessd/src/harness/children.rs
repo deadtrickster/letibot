@@ -5194,8 +5194,8 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         // model this fleet declares, and the same `--key` and moment words.
         let line = format!("models {} {}", model.trim(), when.word());
         // The parsed moment is named apart: it decides the WORD on the line the child reads, while
-        // the parameter decides the sentence the parent is answered with. `turn-end` is the one pair
-        // that differs - the line carries no word for it, because a bare line already means that.
+        // the parameter decides the sentence the parent is answered with. The two spell the same
+        // moment for all four - a word the parent named is a word the child's line carries.
         let (provider, want, key, parsed_when, subagents) = match crate::slash::Slash::parse(&line)
         {
             crate::slash::Slash::ModelsSet {
@@ -5260,8 +5260,11 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             ),
             Err(why) => return Err(why.join("\n")),
         };
-        // The moment the parent named rides into the line; an unnamed one has no word, which is
-        // the plain switch the child reads at whatever boundary it stands at.
+        // The moment the parent named rides into the line AS ITS WORD, the turn's end included. A
+        // bare line is not a quieter way of saying the same thing: a line with no moment is what a
+        // stalled round cuts for as `now` would (R421, `hub_io::plain_switch`), so a parent that
+        // named the turn's end and left the word off was telling the child one thing and handing it
+        // a line that another door reads as the other. `Unasked` is the only moment with no word.
         let queued = match parsed_when.word() {
             "" => format!("models {target}"),
             w => format!("models {target} {w}"),
