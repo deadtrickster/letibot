@@ -120,7 +120,8 @@ fn card_on(hub: &Hub) -> Option<(String, Vec<String>)> {
 /// `task_result` reads, so a wait only said once in a warning is not a wait another session can see.
 fn pending_row(registry: &Registry, child: &str) -> Option<(String, String)> {
     registry.settings(child).into_iter().find_map(|r| {
-        (r.key == letibot_sessionlog::protocol::MODELS_PENDING_KEY).then(|| (r.value, r.choices.join(",")))
+        (r.key == letibot_sessionlog::protocol::MODELS_PENDING_KEY)
+            .then(|| (r.value, r.choices.join(",")))
     })
 }
 
@@ -550,13 +551,15 @@ fn a_line_naming_no_moment_still_asks() {
             ),
             "{line} is taken at the child's hub"
         );
-        let (summary, choices) = wait_for(&kid.hub, |h| card_on(h));
+        let (summary, choices) = wait_for(&kid.hub, card_on);
         assert!(
             summary.contains("glm/glm-4.6"),
             "{line}: the card is about the model it names: {summary}"
         );
         assert!(
-            choices.iter().any(|c| c.contains("after the next compaction")),
+            choices
+                .iter()
+                .any(|c| c.contains("after the next compaction")),
             "{line}: the card still offers the fold: {choices:?}"
         );
         assert!(
