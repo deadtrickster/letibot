@@ -3086,12 +3086,13 @@ fn enter_opens_a_waiting_childs_session() {
     );
 }
 
-/// A child STOPPED while it sat on a job of its own wore the WAIT as its title. The stop says
-/// nothing about the brief or the wait - `publish_stopping` sends empty strings, and a field an event
-/// does not carry is not said - so the row kept the sentence the hold had put there. The title is the
-/// brief the spawn named.
+/// A child STOPPED while it sat on a job of its own wore the WAIT as its title, and Enter answered as
+/// if it had never run. The stop says nothing about the brief or the wait - `publish_stopping` sends
+/// empty strings, and a field an event does not carry is not said - so the row kept the sentence the
+/// hold had put there, and the refusal claimed a child that had run was still opening. The title is
+/// the brief the spawn named; the refusal says the stop.
 #[test]
-fn a_stopped_childs_row_keeps_its_brief_and_not_the_wait_it_left_behind() {
+fn a_stopped_childs_row_keeps_its_title_and_says_it_was_stopped() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -3159,15 +3160,35 @@ fn a_stopped_childs_row_keeps_its_brief_and_not_the_wait_it_left_behind() {
         !title.contains("waiting on"),
         "a stop left the child's old wait as its title: {title:?}"
     );
+
+    // Enter still refuses it - the session is going away - but it says why truly.
+    assert_eq!(
+        a.key(Key::Enter),
+        None,
+        "Enter switched into a stopping child"
+    );
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("told to stop"),
+        "the refusal does not say the child was stopped: {said:?}"
+    );
+    assert!(
+        !said.contains("before it opened"),
+        "the refusal claims a child that ran and was stopped never opened: {said:?}"
+    );
 }
 
 /// The guard Enter keeps, and where: a child with NO SESSION it can be entered through. `opening`
-/// is the daemon still building it, and `queued` is parked on the `[subagents]` cap (its Enter opens
-/// the brief it was spawned with, which is the text that does exist). Neither is a session the head
-/// can attach to.
+/// is the daemon still building it, `queued` is parked on the `[subagents]` cap (its Enter opens the
+/// brief it was spawned with, which is the text that does exist), and `stopping` is one the daemon is
+/// taking away. None of them is a session the head can attach to, and each refusal says which.
 #[test]
 fn enter_still_refuses_a_child_with_no_session() {
-    for (state, why) in [("opening", "still opening"), ("queued", "no brief")] {
+    for (state, why) in [
+        ("opening", "still opening"),
+        ("queued", "no brief"),
+        ("stopping", "told to stop"),
+    ] {
         let mut a = app();
         a.apply(hello(
             "s",

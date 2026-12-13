@@ -364,11 +364,16 @@ impl SubagentState {
     }
 
     /// Why this child has no session to switch into or read yet, or `None` when it has one. A queued
-    /// child is parked on the cap before its session opens, so the daemon would refuse it by id.
+    /// child is parked on the cap before its session opens, so the daemon would refuse it by id. A
+    /// STOPPING one was told to stop, and `Sessions::close` takes it out of the registry, so a switch
+    /// after that is a refusal with nothing to show for it. Such a child had opened and run before
+    /// the stop reached it, so the words say the stop rather than that it never began.
     pub(crate) fn no_session_yet(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "opening" => Some("still opening"),
-            STOPPING_STATE => Some("stopping — it was told to stop before it opened"),
+            STOPPING_STATE => {
+                Some("stopping - it was told to stop, and the daemon is closing its session")
+            }
             QUEUED_STATE => Some(
                 "queued for a `[subagents]` place and has no session until a running child finishes",
             ),
