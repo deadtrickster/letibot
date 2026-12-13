@@ -2382,8 +2382,8 @@ impl Harness {
     }
 
     /// What this session's model is told about the queues: a repository whose target declares no gate,
-    /// said once per daemon with `merge_gate` as the way forward. `watch_opened_pr` arms the watches on a
-    /// pull request this session just opened, through the operator's door, and answers with the sentence.
+    /// said once per daemon with `merge_gate` as the way forward. `watch_opened_pr` arms the watches on
+    /// a pull request this session just opened - the daemon's own act, so it carries no actor.
     pub(crate) fn watch_opened_pr(&self, url: &str, n: u64) -> String {
         let mut armed = Vec::new();
         let mut refused = Vec::new();
@@ -2454,9 +2454,9 @@ impl Harness {
         }
     }
 
-    /// Arms a monitor a layer asked for, through the operator's door, because nobody asked this
-    /// session's model for the watch and so no gate is owed it. The monitor tool's own rules apply
-    /// unchanged, and the answer is a sentence appended to the call's result.
+    /// Arms a monitor a layer asked for, through the ungated door, because nobody asked this
+    /// session's model for the watch and so no gate is owed it. The daemon's own act, so it carries no
+    /// actor, and the monitor tool's own rules apply unchanged.
     fn arm_plugin_monitor(&self, arm: &letibot_plugin::tool_result::Arm) -> String {
         let name = arm.plugin.clone();
         if self

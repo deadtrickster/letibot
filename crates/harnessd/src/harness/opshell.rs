@@ -121,8 +121,9 @@ impl Harness {
         // `Backgrounded`, and an unwatched sink would leave that handle in nobody's table.
         let mut quiet = self.unprompted_sink();
         // `turn_id` is empty on purpose: this call belongs to no turn, and a head that saw a
-        // turn id here would draw the row inside a turn that did not propose it.
-        let result = self.runtime.invoke_operator("", &call, &mut quiet);
+        // turn id here would draw the row inside a turn that did not propose it. The person's own
+        // door, so the call carries that fact: a `job_kill` run here names a person as its actor.
+        let result = self.runtime.invoke_as_person("", &call, &mut quiet);
         // What the model will read, which is what the operator is buying: the payload is already
         // what the spill policy left, and the full size is reported off its `SpillRef` rather than
         // recomputed, because a second implementation of the cap is a second answer.
@@ -164,8 +165,8 @@ impl Harness {
         let mut quiet = self.unprompted_sink();
         // `turn_id` empty on purpose, as the door's runs are: this call belongs to no
         // turn, and a head that saw a turn id would draw the row inside a turn that
-        // did not propose it.
-        let result = self.runtime.invoke_operator("", &call, &mut quiet);
+        // did not propose it. A person typed this line, and the call says so.
+        let result = self.runtime.invoke_as_person("", &call, &mut quiet);
         // The pieces, not the type: [`Self::settle_operator_shell`] takes what the split path
         // carries over the hub, and this path hands it the same shape.
         let spill = result

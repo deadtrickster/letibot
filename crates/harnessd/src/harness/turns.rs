@@ -1516,7 +1516,7 @@ impl Harness {
             }
             // The same call, made again: it was gated when the model first made it, and this re-establishes that
             // declaration rather than making a new one, so it goes through the door with no gate. The recording
-            // wrapper writes the new declaration under this daemon.
+            // wrapper writes the new declaration under this daemon; the daemon's own act carries no actor.
             let call = ToolCall {
                 id: format!("restart-monitor-{}", m.name),
                 name: "monitor".into(),

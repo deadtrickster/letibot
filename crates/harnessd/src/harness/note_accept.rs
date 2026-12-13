@@ -42,7 +42,8 @@ impl Harness {
             Ok(rt) => rt,
             Err(why) => return fail(format!("the note was not written: {why}")),
         };
-        let r = rt.invoke_operator("note-accept", &call, &mut letibot_tools::NullToolSink);
+        // The person's own answer, through the ungated door and carrying that they acted.
+        let r = rt.invoke_as_person("note-accept", &call, &mut letibot_tools::NullToolSink);
         let first = r.payload.lines().next().unwrap_or("").to_string();
         match r.outcome {
             letibot_transcript::ToolOutcome::Ok => SlashReply {

@@ -127,10 +127,10 @@ fn run_and_hand_back(run: OperatorRun) {
     // transcript row is the durable record and every head draws it. Null, and WATCHED
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut quiet = JobWatchSink::new(letibot_tools::events::NullToolSink, watch);
-        // `turn_id` empty on purpose, as the door's runs are: this call belongs to no
-        // turn, and a head that saw a turn id would draw the row inside a turn that
-        // did not propose it.
-        let result = runtime.invoke_operator("", &call, &mut quiet);
+        // `turn_id` empty on purpose, as the door's runs are: this call belongs to no turn, and
+        // a head that saw a turn id would draw the row inside a turn that did not propose it. This
+        // is the person's own door, so a `job_kill` typed here says a person stopped the child.
+        let result = runtime.invoke_as_person("", &call, &mut quiet);
         let payload = result.render();
         let spill = result.spill.as_ref().map(|s| ShellSpill {
             full_bytes: s.full_bytes,
