@@ -641,6 +641,119 @@ fn enter_on_a_child_still_open_lands_without_saying_this_daemon_opened_it() {
     link.detach();
 }
 
+/// The child's Enter, in the shape the change is actually about: a child this daemon never held.
+/// The two above are the other two. `enter_on_a_child_the_daemon_closed_reopens_it...` makes a hub
+/// and closes it, so the head's list still says `live: true` and the row is the daemon's memory of a
+/// session it did hold; `enter_on_a_child_still_open_lands...` has a hub the whole time. Here NO hub
+/// for the id is made in this process at all, so the daemon's list (the rows the `Hello` handed this
+/// head, `ServerFrame::Hello { sessions: registry.list() }`, `crates/sessionlog/src/server.rs:464`)
+/// carries the child as `live: false`. That is `SessionBrief::live` (`crates/sessionlog/src/registry.rs:310`),
+/// and `unheld` sets it false for a stored row with no hub (`crates/sessionlog/src/registry.rs:437`);
+/// the fixture's own type, `StoredBrief` (`crates/sessionlog/src/registry.rs:556`), has no `live`
+/// field to set. Whether a row is live is the registry's answer and never the store's, so "not live"
+/// is made here by NOT calling `create_under`, and asserted off `registry.list()`.
+///
+/// What this pins is not which door the key reaches. With a `live: false` row in the list the base's
+/// `switch_to` took the store arm too; what the base SAID on the way is the defect. Its store arm
+/// promised `resuming X from the store…` while the trip waited, and its arrival promised `held by
+/// nobody when picked: this daemon opens it`. Neither is a child's row's to say, because the same ask
+/// answered by the same frame is what Enter on a child still open sends: `Trip::Child` takes both
+/// sentences back, and this test is the pair of absences, on the frame, over a real socket.
+#[test]
+fn enter_on_a_child_the_list_says_is_not_live_lands_without_promising_a_resume() {
+    const CHILD: &str = "s-child";
+    let mut child = brief(CHILD, "port the widgets", 2);
+    child.parent_session_id = Some(SEATED.into());
+    // Another folder on purpose: the arrival's folder clause prints only for a session whose tree is
+    // not this head's, so a wiring of this one would leave the absence below true for the wrong
+    // reason. The same device `enter_on_a_child_still_open_lands...` reaches for.
+    child.wiring.workspace = "/home/dead/Projects/rano".into();
+    // `Disk` and not `DoorStore`: its `list()` names the child, which is what puts a `live: false`
+    // row in the head's own copy, and `SessionSource::lookup` is the trait's default scan of `list()`
+    // (`crates/sessionlog/src/registry.rs:671`), which is the read the resume door makes. `DoorStore`
+    // hides the child from `list()` for the closed child's test, where a row in the list would have
+    // handed the base the store arm by accident. Here the list is the subject, not a hazard.
+    let (registry, seated, server) = start_with(
+        "child-unheld",
+        Arc::new(Disk(Mutex::new(vec![
+            brief(SEATED, "the session the daemon is in", 0),
+            child,
+        ]))),
+    );
+    // No `create_under`: the child is the store's and never this daemon's. The row the head draws is
+    // the parent's `Subagent` event; the row the door opens from is the store's.
+    publish_a_parked_child(&seated, CHILD);
+
+    let mut link = Link::open(server.path(), "", 0, "tui", "dead").expect("attach");
+    let mut a = app();
+    a.set_daemon_pid(Some(4242));
+    until(&mut link, &mut a, "the first Hello", |a| {
+        (a.session_id() == SEATED).then_some(())
+    });
+    // The premise, in its two halves: no hub here, and the list this head was handed says so.
+    assert!(
+        registry.get(CHILD).is_none(),
+        "the premise: this process holds no hub for the child"
+    );
+    assert!(
+        registry
+            .list()
+            .iter()
+            .any(|b| b.session_id == CHILD && !b.live),
+        "the premise: the row this head holds for the child is the store's, and says `live: false`"
+    );
+
+    press(&mut link, &mut a, Key::CtrlG);
+    press(&mut link, &mut a, Key::Enter);
+    // The wait, on the frame the key drew. `Link::tick` sends what a key produced AFTER the draw
+    // (the actions loop under its step 2, `crates/tui/src/driver.rs`), so nothing can have answered
+    // this pass. The base spoke here; a child's trip says nothing, because this same ask is what
+    // Enter on a child still open sends, and for that child nothing is being resumed.
+    let waiting = a.screen(260, 30).join("\n");
+    assert_eq!(
+        a.session_id(),
+        SEATED,
+        "the ask answered before it was drawn, so the wait is not observable here:\n{waiting}"
+    );
+    assert!(
+        !waiting.contains("from the store"),
+        "the wait promised a store read for a child this daemon may be holding:\n{waiting}"
+    );
+
+    until(&mut link, &mut a, "the child's seating", |a| {
+        (a.session_id() == CHILD).then_some(())
+    });
+    // Not only that a switch was issued: the head stands in the child and is drawing it.
+    let arrived = a.screen(260, 30).join("\n");
+    assert!(
+        arrived.contains("port the widgets"),
+        "seated in the child but not drawing it:\n{arrived}"
+    );
+    assert!(
+        !arrived.contains("held by nobody"),
+        "the arrival promised this daemon opened a session its door may only have answered for:\n{arrived}"
+    );
+    assert!(
+        !arrived.contains("from the store"),
+        "the store read the wait refused to promise did not appear on arrival either:\n{arrived}"
+    );
+
+    // And the conversation arrives: the restore, as `Harness::republish_after` publishes it, drawn
+    // in the child's own pane rather than the parent's.
+    publish_rows(
+        &registry.get(CHILD).expect("the ask brought the child back"),
+        "the widgets, ported",
+    );
+    until(&mut link, &mut a, "the child's own rows", |a| {
+        a.screen(260, 30)
+            .join("\n")
+            .contains("I read the widgets, ported")
+            .then_some(())
+    });
+
+    link.detach();
+}
+
 /// One operator row and one assistant row, published exactly as `Harness::republish_after`
 /// publishes a restored conversation.
 fn publish_rows(hub: &Arc<Hub>, text: &str) {
