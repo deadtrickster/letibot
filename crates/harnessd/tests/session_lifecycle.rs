@@ -1116,6 +1116,205 @@ fn an_attached_head_holds_a_package_and_it_closes_once_the_head_goes() {
     d.registry.close();
 }
 
+/// `id` as a package on a `ttl` idle clock with its lease aged to `lease`: a session quiet past its
+/// own bound, which is what a close fires on unless something renews it.
+fn an_idle_package(store: &letibot_tokencore::store::Store, id: &str, ttl: i64, lease: i64) {
+    let mut owner = letibot_tokencore::store::OwnerRow::live(
+        id,
+        letibot_tokencore::store::OwnerKind::Package,
+        Some("/tmp".into()),
+        lease,
+    );
+    owner.idle_ttl_ms = Some(ttl);
+    store.put_owner(&owner).expect("the owner row");
+}
+
+/// The owner row of a CHILD session, as `Harness::open` writes one for a session started at a
+/// parent's request: the kind a child carries and the parent edge the reaper walks. A child with no
+/// row is invisible to a pass, which reads the tree out of the store and not out of a daemon.
+fn a_child_row(store: &letibot_tokencore::store::Store, child: &str, parent: &str, lease: i64) {
+    let mut row = letibot_tokencore::store::OwnerRow::live(
+        child,
+        letibot_tokencore::store::OwnerKind::Subagent,
+        Some("/tmp".into()),
+        lease,
+    );
+    row.parent_id = Some(parent.to_string());
+    row.idle_ttl_ms = Some(30 * 60 * 1000);
+    store.put_owner(&row).expect("the child's owner row");
+}
+
+/// A child hub of this daemon's registry with its parent edge - the shape a child's open adopts.
+fn a_child_hub(d: &Daemon, child: &str, parent: &str) -> Arc<Hub> {
+    d.registry
+        .create_under(child, "the child", wiring(&d.cfg), Some(parent.to_string()))
+        .expect("the child's hub")
+}
+
+/// A child that is turning holds its parent: the close of an idle session takes its children with
+/// it ("a child's compute does not outlive it"), so an idle parent destroyed the turn the operator
+/// was watching. The child's turn renews the parent's lease, which is what idleness is measured
+/// from; a child that has answered and gone quiet holds nothing.
+#[test]
+fn a_root_past_its_idle_ttl_is_not_closed_while_its_child_turns() {
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-reap-child-turn");
+    let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let now = letibot_metrics::now_ms() as i64;
+    let ttl = 10 * 60 * 1000;
+    an_idle_package(&store, ROOT, ttl, now - ttl - 60_000);
+    let child = format!("{ROOT}-sub-1");
+    a_child_row(&store, &child, ROOT, now - ttl - 60_000);
+    let hub = a_child_hub(&d, &child, ROOT);
+    hub.publish(SessionEvent::TurnStarted {
+        turn_id: "t-child".into(),
+        model: "test-model".into(),
+        ledger_head: "0000".into(),
+        began_ms: Some(now as u64),
+    });
+
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    let held = store.owner(ROOT).unwrap().unwrap();
+    assert_eq!(
+        held.state,
+        letibot_tokencore::store::OwnerState::Live,
+        "a root whose child was turning was closed for idleness: {acts:?}"
+    );
+    assert!(
+        held.lease_ms >= now,
+        "the child's turn did not renew the parent's lease, so the next pass closes it: {acts:?}"
+    );
+    assert!(
+        !acts.iter().any(|l| l.contains("closing in")),
+        "a tree that is working was told it was closing: {acts:?}"
+    );
+    assert_eq!(
+        store.owner(&child).unwrap().unwrap().state,
+        letibot_tokencore::store::OwnerState::Live,
+        "the child that was turning was closed with its parent: {acts:?}"
+    );
+    d.registry.close();
+}
+
+/// The same fact across daemons: a child this daemon does not serve - no hub in this registry -
+/// holding an open job still holds its parent. The renewal may not ask a daemon anything, but the
+/// job is a store row, and it is the same `busy` the closer asks before it fires.
+#[test]
+fn a_root_is_not_closed_while_a_child_holds_an_open_job() {
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-reap-child-job");
+    let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let now = letibot_metrics::now_ms() as i64;
+    let ttl = 10 * 60 * 1000;
+    an_idle_package(&store, ROOT, ttl, now - ttl - 60_000);
+    let child = format!("{ROOT}-sub-1");
+    a_child_row(&store, &child, ROOT, now - ttl - 60_000);
+    assert!(
+        d.registry.get(&child).is_none(),
+        "this test is the child that is in no hub here"
+    );
+    let mut job = letibot_tokencore::store::ProcessRecord::starting(&child, "j1", None, 4242);
+    job.state = letibot_tokencore::store::ProcState::Running;
+    store.put_process(&job).expect("the child's open job");
+
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    let held = store.owner(ROOT).unwrap().unwrap();
+    assert_eq!(
+        held.state,
+        letibot_tokencore::store::OwnerState::Live,
+        "a root whose child holds a running job was closed for idleness: {acts:?}"
+    );
+    assert!(
+        held.lease_ms >= now,
+        "the child's job did not renew the parent's lease: {acts:?}"
+    );
+    d.registry.close();
+}
+
+/// Two levels down is the same fact: a grandchild's turn holds its parent AND its grandparent, so
+/// the renewal walks the parent chain rather than one edge.
+#[test]
+fn a_root_is_not_closed_while_a_grandchild_turns() {
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-reap-grandchild");
+    let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let now = letibot_metrics::now_ms() as i64;
+    let ttl = 10 * 60 * 1000;
+    an_idle_package(&store, ROOT, ttl, now - ttl - 60_000);
+    let child = format!("{ROOT}-sub-1");
+    a_child_row(&store, &child, ROOT, now - ttl - 60_000);
+    let grandchild = format!("{child}-sub-1");
+    a_child_row(&store, &grandchild, &child, now - ttl - 60_000);
+    let hub = a_child_hub(&d, &grandchild, &child);
+    hub.publish(SessionEvent::TurnStarted {
+        turn_id: "t-grandchild".into(),
+        model: "test-model".into(),
+        ledger_head: "0000".into(),
+        began_ms: Some(now as u64),
+    });
+
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    for id in [ROOT, child.as_str()] {
+        let held = store.owner(id).unwrap().unwrap();
+        assert_eq!(
+            held.state,
+            letibot_tokencore::store::OwnerState::Live,
+            "`{id}` was closed for idleness while a session two levels below it was turning: \
+             {acts:?}"
+        );
+        assert!(
+            held.lease_ms >= now,
+            "`{id}`'s lease was not renewed by the grandchild's turn: {acts:?}"
+        );
+    }
+    d.registry.close();
+}
+
+/// The other side of the rule: a child that answered and went quiet holds nothing, so an idle
+/// parent idles out - and the close says what it checked, which now names the tree.
+#[test]
+fn a_root_whose_child_answered_and_went_quiet_is_closed_for_idleness() {
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-reap-child-quiet");
+    let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let now = letibot_metrics::now_ms() as i64;
+    let ttl = 10 * 60 * 1000;
+    an_idle_package(&store, ROOT, ttl, now - ttl - 60_000);
+    let child = format!("{ROOT}-sub-1");
+    a_child_row(&store, &child, ROOT, now - ttl - 60_000);
+    // The child's hub is here and its turn is over: nothing of its own is running either.
+    let _hub = a_child_hub(&d, &child, ROOT);
+
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+    assert_eq!(
+        store.owner(ROOT).unwrap().unwrap().state,
+        letibot_tokencore::store::OwnerState::Closed,
+        "a root with a quiet child was kept alive: {acts:?}"
+    );
+    let journal = store.reap_events_of(ROOT).expect("the journal");
+    assert!(
+        journal.iter().any(|e| {
+            e.act == "close"
+                && e.said
+                    .contains("no job of its own or of a session it started")
+        }),
+        "the idle close does not say what it checked: {journal:?}"
+    );
+    d.registry.close();
+}
+
 /// A package whose daemon record names this very daemon is idle-closed by this daemon's own pass.
 /// The reaper never signals itself, so the close goes through the registry instead: the owner
 /// ends `closed` rather than stuck `closing` with its jobs killed on every later pass.

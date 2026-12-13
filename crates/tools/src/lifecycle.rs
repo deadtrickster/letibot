@@ -454,8 +454,9 @@ impl Found {
 
 // ---------------------------------------------------------------- what an owner creates
 
-/// How long a package or a subagent may sit with no turn, no job and no input before the reaper
-/// closes it (`docs/lifecycle.md` d.3). A session an operator holds is never closed for idleness.
+/// How long a package or a subagent may sit with no turn, no job and no input of its own OR of a
+/// session it started, before the reaper closes it (`docs/lifecycle.md` d.3): a child's work is on
+/// its ancestors' lease, which `reap_pass`'s renewal is what puts there. A held session never is.
 pub const PACKAGE_IDLE_TTL_MS: i64 = 30 * 60 * 1000;
 /// A gate run's own: its work is done the moment its landing ends, so it is closed sooner.
 pub const GATE_IDLE_TTL_MS: i64 = 10 * 60 * 1000;

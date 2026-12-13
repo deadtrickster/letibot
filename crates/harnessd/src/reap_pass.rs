@@ -213,9 +213,25 @@ pub fn live_hold(registry: &Registry, id: &str) -> Option<Option<String>> {
     })
 }
 
-/// Renew in `shared.db` the lease of every owner a head, turn or job still holds. A landed
-/// package's head does not count, so it still idles out. Jobs go through [`lifecycle::busy`], the
-/// closer's own witness, so the lease renews on exactly what a close would refuse to fire on.
+/// How far up the parent chain one renewal travels. The chain is a real parent tree, so this
+/// bounds nothing real: it is the guard against a cycle a corrupted store could hold, the same
+/// shape as the walk in `harness::open`'s `unconfined_by_inheritance`.
+const MAX_ANCESTORS: usize = 32;
+
+/// Renew in `shared.db` the lease of every owner the TREE still holds: a head, a turn or a job of
+/// its own, or one of a session it started, at any depth. Idleness is measured from the lease, so
+/// this is where a session says that its tree is working; a parent whose only activity is a
+/// child's turn used to age out and close, and the close took the child with it.
+///
+/// The witnesses are the three the renewal already had, and no others: a head (a landed package's
+/// head does not count, so it still idles out), a turn in flight, or a job through
+/// [`lifecycle::busy`] - the closer's own witness, so the lease renews on exactly what a close
+/// would refuse to fire on. What changed is the scope: each of those now renews its ancestors too.
+///
+/// Two readings, because a daemon sees its own hubs and the store sees the rest: this daemon's
+/// hubs, and every other live child row the same `busy` answers for - a child another daemon serves
+/// is in no hub here, and this pass may not ask a daemon anything. A child that has answered and
+/// gone quiet is none of these, so it holds nothing: an idle parent still idles out.
 fn renew_held(store: &Store, registry: &Registry, now: i64) {
     for id in registry.ids() {
         let Some(hub) = registry.get(&id) else {
@@ -229,8 +245,46 @@ fn renew_held(store: &Store, registry: &Registry, now: i64) {
         }
         let head = hub.attached_heads() > 0 && owner.landed_sha.is_none();
         if head || hub.turn_in_flight() || lifecycle::busy(store, &owner) {
-            let _ = store.touch_owner(&id, now);
+            let parent = registry.parent_of(&id).or(owner.parent_id);
+            renew_up(store, &id, parent, now);
         }
+    }
+    for owner in store.owners().unwrap_or_default() {
+        // Only a CHILD needs this reading: the closer reads a live owner's own `busy` itself, so
+        // renewing it would change nothing, and a row with no parent has nothing above it to hold.
+        let Some(parent) = owner.parent_id.clone() else {
+            continue;
+        };
+        if owner.state != letibot_tokencore::store::OwnerState::Live || registry.holds(&owner.id) {
+            continue;
+        }
+        if lifecycle::busy(store, &owner) {
+            renew_up(store, &owner.id, Some(parent), now);
+        }
+    }
+}
+
+/// Touch `id` and every live ancestor of it. The parent edge is the registry's when it holds the
+/// session and the owner row's after that - both are written from the spawn's own parent. A parent
+/// that is not live has no lease to renew and nothing above it is reached: a closed parent takes
+/// its children with it (`close_due`'s first arm), so the chain is over there.
+fn renew_up(store: &Store, id: &str, parent: Option<String>, now: i64) {
+    let _ = store.touch_owner(id, now);
+    let mut parent = parent;
+    let mut seen = 0usize;
+    while let Some(at) = parent {
+        seen += 1;
+        if seen > MAX_ANCESTORS {
+            return;
+        }
+        let Ok(Some(row)) = store.owner(&at) else {
+            return;
+        };
+        if row.state != letibot_tokencore::store::OwnerState::Live {
+            return;
+        }
+        let _ = store.touch_owner(&at, now);
+        parent = row.parent_id;
     }
 }
 

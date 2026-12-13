@@ -186,8 +186,11 @@ pub fn close_due(o: &OwnerRow, a: &Activity, now_ms: i64) -> Option<String> {
     {
         let idle = now_ms - a.lease(o);
         if idle >= ttl {
+            // The tree is named because the lease is what says so, and the lease is renewed over
+            // the whole tree: a parent whose child was turning never reaches this arm.
             return Some(format!(
-                "idle {}: no turn, no job and nothing said to it for {}",
+                "idle {}: no turn, no job of its own or of a session it started, and nothing said \
+                 to it for {}",
                 human_millis(idle as u64),
                 human_millis(ttl as u64)
             ));
