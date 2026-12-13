@@ -3207,13 +3207,15 @@ fn an_enter_queues_no_message_and_no_prompt() {
 /// A stopped child's row, titled. The stop itself says nothing - `publish_stopping` sends an empty
 /// `prompt` and an empty `task` - so the row is titled from whatever else this head holds, and the
 /// two ways it can arrive give two answers. Through the daemon's own fold the row has neither brief
-/// nor wait, and the head's overlay of the daemon's list puts the store's title (the brief's first
-/// line) back under it. A head that was already here for the hold keeps the WAIT the park left in
-/// `prompt`, and the title rule refuses a state sentence as a title: a row reading "waiting on 1
-/// job(s)" says which state the child is in and not WHICH child it is, so its own name goes there.
+/// nor wait of its own, and the list's title (the brief's first line, what the store holds for a
+/// child) is what `fold_subagents` backfills into it. A head that was already here for the hold keeps
+/// the WAIT the park left in `prompt` and has no brief to put over it, and the title rule refuses a
+/// state sentence as a title: a row reading "waiting on 1 job(s)" says WHICH state the child is in
+/// and not WHICH child it is, so the child's own name goes there.
 #[test]
 fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
-    // The head that attached after the stop: the fold left the row with nothing of its own.
+    // The head that attached after the stop: the fold's events left the row with nothing of its own,
+    // and the daemon's list is the only text that can title it.
     let mut a = app();
     a.apply(hello(
         "s",
@@ -3226,7 +3228,14 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
         .find(|s| s.session_id == "s-sub-1")
         .expect("the stopped child's row");
     assert_eq!(row.state, "stopping", "the premise: {row:?}");
-    assert!(row.task.is_empty(), "the fold left a brief to title with: {row:?}");
+    assert!(
+        row.prompt.is_empty(),
+        "a stop that says nothing left the hold's wait on the row: {row:?}"
+    );
+    assert_eq!(
+        row.task, "port the widgets",
+        "the list's title did not backfill a row the fold left with no brief"
+    );
     a.key(Key::CtrlG);
     let rows = a.subagents_lines(120);
     let at = a.subagents_stop_rows.clone();
