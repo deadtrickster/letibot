@@ -373,11 +373,11 @@ impl App {
                     // here that the row has no room for, so the click goes through `p`'s door. Every
                     // other row keeps the mark alone - its Enter LEAVES this session, and a click on
                     // a row is nobody's way to navigate away.
-                    if let Some(SubStop::Agent(i)) = self.subagent_stops().get(k).copied() {
-                        if self.subagents.get(i).is_some_and(|r| r.is_queued()) {
-                            self.read_queued_brief(i);
-                            return ControlFlow::Break(None);
-                        }
+                    if let Some(SubStop::Agent(i)) = self.subagent_stops().get(k).copied()
+                        && self.subagents.get(i).is_some_and(|r| r.is_queued())
+                    {
+                        self.read_queued_brief(i);
+                        return ControlFlow::Break(None);
                     }
                 }
                 Surface::Jobs => self.jobs_sel = k,
