@@ -1179,26 +1179,30 @@ fn a_child_its_parent_job_killed_refuses_and_names_the_parent() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The same door reached through a runner that is NOT the child's parent - an operator's `job_kill`
-/// on a session the daemon holds - is a person's act on the child, and the row says so. A parent
-/// asking for that child back is refused the same way, and the sentence says a person did it.
+/// The word `person` is written by a door, not by a fixture. The door a person reaches is a head's
+/// stop of the session: the court's interrupt arm calls `stop_children`, which is
+/// `stop_all(StopBy::from_tag(&cmd.client_request_id))`, and an id carrying none of the daemon's own
+/// tags - one a head submitted - reads as the person's act. This is that call, over the runner that
+/// owns the queued child, so the row is written the way the daemon writes it. A parent asking for
+/// that child back is refused the same way, and the sentence says a person stopped it.
 #[test]
 fn a_child_a_person_job_killed_refuses_and_says_a_person() {
-    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_tools::builtins::task::{StopBy, TaskRunner as _};
     let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-person-kill");
-    // A second session's runner over the same slots and the same store: this is the door a person
-    // knocks on, and the child is not its own.
-    let mut base = Config::for_this_box(&dir);
-    at_always_ask(&mut base);
-    base.session_id = "s-operator".into();
-    base.store = Some(dir.join("sessions.db"));
-    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
-    let mut stranger =
-        HarnessTaskRunner::for_enqueue(&parts, base, runner.registry.clone(), Vec::new());
-    stranger.slots = runner.slots.clone();
-    stranger
-        .kill(&handle)
-        .expect("the child can be stopped from outside its parent's line");
+    // The cause the court's arm makes from a head's id, read back the way it reads it there.
+    let by = StopBy::from_tag("");
+    assert_eq!(
+        by,
+        StopBy::Person,
+        "an id with no tag of ours is a person's"
+    );
+    let stopped = runner.stop_all(by);
+    assert_eq!(stopped.len(), 1, "the runner stops the child it owns");
+    assert!(
+        stopped[0].1.is_ok(),
+        "the stop went through: {:?}",
+        stopped[0].1
+    );
     assert!(
         slot.wait_until_exited(std::time::Duration::from_secs(20)),
         "the child's thread ended"
@@ -1206,7 +1210,7 @@ fn a_child_a_person_job_killed_refuses_and_says_a_person() {
     assert_eq!(
         the_rows_cause(&store, &handle),
         ("killed".to_string(), Some("person".to_string())),
-        "a stop from outside the parent's line is a person's, and the row keeps the word"
+        "a head's stop of the session is a person's act on its child, and the row keeps the word"
     );
     let why = runner
         .resume(&handle)
