@@ -78,6 +78,12 @@ impl App {
             self.hist_width = cfg.width;
             self.invalidate_history();
         }
+        // A child's page takes the body: the rows this head holds are the parent's, and the screen is
+        // showing a child that has none of its own. Before the switch arm because a page is not a trip,
+        // and the wait the switch draws has nothing to wait for here. See [`App::child_page_window`].
+        if self.the_page_child().is_some() {
+            return self.child_page_window(room, &cfg);
+        }
         // A switch is a wait, and the rows this head holds belong to the session it is leaving: the walk below
         // renders those rows, so while a switch is in flight none of it is the frame. See [`App::switch_wait`].
         if self.leaving() {

@@ -326,6 +326,15 @@ impl App {
         if let ControlFlow::Break(r) = self.key_surface(&k) {
             return r;
         }
+        // Esc on a child's page comes back to the session this head is seated in. It sits ABOVE the
+        // scrollback arm below, whose meaning is a transcript this page is not, and above the climb-out
+        // arm further down, which asks the session list who this head's parent is: a page does not
+        // change the seated session, so a head inside a subagent opening its own queued child would
+        // otherwise climb two levels out of a page it never went down.
+        if matches!(k, Key::Esc) && self.child_page.is_some() {
+            self.leave_child_page();
+            return None;
+        }
         // Esc while parked in the scrollback means follow the stream again, which is what the banner says. Only
         // then does Esc start arming an interrupt, and not while a payload window is open, since that window's own
         // seam prints `esc closes`.

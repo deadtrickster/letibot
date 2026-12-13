@@ -365,8 +365,9 @@ impl SubagentState {
 
     /// What stops a READ of this child, or `None` when there is something to read: `opening` is the
     /// daemon still building the session, `queued` sits on the `[subagents]` cap before it opens one.
-    /// The doors that look without moving ask it (`p`, `M`, a todo row's `waits on` link). Enter is
-    /// not a read door and does not ask (`subagents_enter`).
+    /// The doors that look without moving ask it (`p`, `M`, a todo row's `waits on` link), and so does
+    /// Enter now: a child with no session gets the page rather than a trip that cannot land
+    /// ([`App::open_child_page`]).
     pub(crate) fn no_session_yet(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "opening" => Some("still opening"),

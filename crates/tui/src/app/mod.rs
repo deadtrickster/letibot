@@ -1261,6 +1261,12 @@ pub struct App {
     /// it is recorded where it is known, at the ask, and read on arrival to decide whether the head
     /// may say that THIS daemon opened the session. Every door that sets [`Self::fetching`] sets it.
     pub(crate) trip: Trip,
+    /// The child this head is showing a PAGE for: `queued` or `opening`, so a child with no
+    /// conversation anywhere to go. Not a trip - the daemon is asked nothing while this is set,
+    /// which is why it is not a second use of [`Self::fetching`]: the `Rejected` arm takes that
+    /// field, so a refusal about anything else would end the page with a sentence about a session
+    /// nobody asked for. See [`App::open_child_page`].
+    pub(crate) child_page: Option<String>,
     /// The resume whose `Switch` is in flight: the daemon answered `Sessions { created }` for a
     /// session this head asked to resume, and the `Hello` that seats it says who opens the session,
     /// because a session of another folder, held by nobody, is opened by THIS daemon. Taken by that
@@ -1913,6 +1919,7 @@ impl App {
             restart: None,
             fetching: None,
             trip: Trip::List,
+            child_page: None,
             resuming: None,
             open_refused: None,
             restoring: None,

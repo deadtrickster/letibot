@@ -503,6 +503,11 @@ impl App {
         if let Some(step) = &self.booting {
             out.push((format!("daemon {step}"), Role::Pending, false));
         }
+        // A child's page: the body is a child with no session, so the row says whose page the reader is
+        // looking at. A page is not a move, which is why `switching_to` is silent for it.
+        if let Some(line) = self.child_page_line() {
+            out.push((line, Role::Pending, false));
+        }
         // A switch in flight: the rows on screen are the session being LEFT, so without this the
         // head says nothing about the only thing happening. Above the notice, being a state
         // rather than an acknowledgement; it goes when that session's `Hello` lands.

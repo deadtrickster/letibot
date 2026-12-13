@@ -849,10 +849,10 @@ fn switching_into_a_subagent_drops_the_parents_tree_and_coming_back_rebuilds_it(
 }
 
 /// A child still copying its workspace or booting its VM is listed as `opening`. The read doors wait
-/// on it - nothing to read, no session to pick a model for. Enter is not a read door: it asks for
-/// that session exactly as it asks for a running child's.
+/// on it - nothing to read, no session to pick a model for. Enter is not a read door either: it opens
+/// the child's page, since the daemon has no session of its own to ask the store for.
 #[test]
-fn an_opening_subagent_is_listed_and_enter_asks_for_it_anyway() {
+fn an_opening_subagent_is_listed_and_enter_opens_its_page() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -900,18 +900,28 @@ fn an_opening_subagent_is_listed_and_enter_asks_for_it_anyway() {
     );
     assert!(a.sub_out_pending.is_none(), "nothing was asked for");
 
-    // Enter is the ask, the same one a running child gets, and it closes the pane the way every
-    // switch does. What the head shows while the daemon has no session to answer with is
-    // `agent/a-closed-child-opens-or-says-where-it-is`'s decision, not this key's.
+    // Enter is the page: a trip the store door refuses by name leaves a half-empty pane, so the head
+    // shows what it holds of the child instead, and closes the pane the way a switch closes it.
     assert_eq!(
         a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into())),
-        "Enter refused a child by its state word: {:?}",
+        None,
+        "Enter asked the daemon for a session an opening child does not have: {:?}",
+        a.queued
+    );
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "no page for the child: {:?}",
         a.notice.clone().unwrap_or_default()
     );
     assert!(
         !a.is_open(Surface::Subagents),
-        "entering an opening child left the pane open behind the switch"
+        "entering an opening child left the pane open behind the page"
+    );
+    let screen = a.screen(120, 24).join("\n");
+    assert!(
+        screen.contains("still opening"),
+        "the page does not say where the child is:\n{screen}"
     );
 }
 
@@ -2282,8 +2292,8 @@ fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
 }
 
 /// A queued child has a handle and no session, so `p` reads the brief the spawn carried - the row has
-/// no room for it - and `esc` comes back to the pane, not to the conversation. Enter is not that door:
-/// it is the switch, which is what Enter is on every row.
+/// no room for it - and `esc` comes back to the pane, not to the conversation. Enter is the child's
+/// page, which holds the same brief whole and stays out of the pane.
 #[test]
 fn p_on_a_queued_child_opens_its_brief_and_esc_comes_back_to_the_pane() {
     let mut a = app();
@@ -2335,17 +2345,34 @@ fn p_on_a_queued_child_opens_its_brief_and_esc_comes_back_to_the_pane() {
         "esc took the pane with the popup"
     );
 
-    // And Enter on that same row is the switch, the act every other row gets: the head asks for the
-    // child and the pane closes behind it.
+    // And Enter on that same row is the page: the brief whole, the daemon's reason, and no trip the
+    // store refuses. The pane closes behind it, and esc brings the pane back.
     assert_eq!(
         a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into())),
-        "Enter did not go into the queued child: {:?}",
+        None,
+        "Enter asked the daemon for a session a queued child does not have: {:?}",
+        a.queued
+    );
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "Enter on a queued child landed nowhere: {:?}",
         a.notice.clone().unwrap_or_default()
     );
     assert!(
         !a.is_open(Surface::Subagents),
-        "entering a queued child left the pane open behind the switch"
+        "entering a queued child left the pane open behind the page"
+    );
+    let page = a.screen(120, 24).join("\n");
+    assert!(
+        page.contains("port the widgets"),
+        "the page does not hold the brief:\n{page}"
+    );
+    a.key(Key::Esc);
+    assert_eq!(a.child_page, None, "esc left the page up");
+    assert!(
+        a.is_open(Surface::Subagents),
+        "esc did not bring the pane back"
     );
 }
 
@@ -3262,13 +3289,15 @@ fn enter_on_a_child_the_daemon_closed_asks_the_resume_door() {
 }
 
 /// What Enter does NOT do on the way out of the pane: wake the child it lands on. An attach is a
-/// seat, so the head asks for the switch and nothing else - for EVERY state, including the two with
-/// no session on the daemon yet, where the temptation to send something is strongest. Asserted
-/// through the door the driver drains, with the `Hello`'s own bootstrap reads as the control that
-/// the door is a live one.
+/// seat, so the head asks for the switch and nothing else - and for the two states with no session on
+/// the daemon yet it asks for nothing at all, since the page is a view. Asserted through the door the
+/// driver drains, with the `Hello`'s own bootstrap reads as the control that the door is a live one.
 #[test]
 fn an_enter_queues_no_message_and_no_prompt() {
     for state in ["running", "held", "stopping", "queued", "opening"] {
+        // The two rows with no session behind them land on the page instead of a trip; which of the
+        // two it was is not the point here - that neither sends anything is.
+        let no_session = matches!(state, "queued" | "opening");
         let mut a = app();
         a.apply(hello(
             "s",
@@ -3303,11 +3332,18 @@ fn an_enter_queues_no_message_and_no_prompt() {
         a.key(Key::CtrlG);
         let went = a.key(Key::Enter);
         let sent = a.take_actions();
-        assert_eq!(
-            went,
-            Some(Action::ResumeSession("s-sub-1".into())),
-            "Enter did not switch a {state} child, so there is nothing to say about what else it sent"
-        );
+        if no_session {
+            assert_eq!(
+                went, None,
+                "Enter sent the daemon a request for a {state} child's session, which it does not have"
+            );
+        } else {
+            assert_eq!(
+                went,
+                Some(Action::Switch("s-sub-1".into())),
+                "Enter did not switch a {state} child, so there is nothing to say about what else it sent"
+            );
+        }
         assert!(
             sent.is_empty(),
             "Enter sent {sent:?} beside the switch of a {state} child: an attach is a seat, and a \
@@ -3409,14 +3445,14 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
     );
 }
 
-/// The line Enter is made of, as ONE table: every state a row can be in goes through, and the proof is
-/// the FRAME the switch leaves - the child's own conversation, and not the screen being left. `queued`
-/// and `opening` have no hub on the daemon yet, and what the head draws when none answers is
-/// `agent/a-closed-child-opens-or-says-where-it-is`'s decision; what this key owes the row is the ask,
-/// and the head's half of the answer is the same door whatever the state was.
+/// The line Enter is made of, as ONE table: every state whose row has a session behind it goes
+/// through, and the proof is the FRAME the switch leaves - the child's own conversation, and not the
+/// screen being left. `queued` and `opening` have no session for the store to answer with and open
+/// the child's page instead, which the tests below and `enter_on_a_queued_child_lands_on_its_page`
+/// pin.
 #[test]
 fn enter_goes_into_every_state_that_has_a_session() {
-    for state in ["running", "held", "stopping", "queued", "opening"] {
+    for state in ["running", "held", "stopping"] {
         // The parent speaks a line of its own, so the frame the head lands on can be told from the
         // one it was on its way out of.
         let parent = Hub::new("s");
@@ -3432,18 +3468,11 @@ fn enter_goes_into_every_state_that_has_a_session() {
             parent.snapshot(),
         ));
         // The row as a later publish leaves it: the state and the daemon's words about it, and no
-        // brief - except on the queued child, whose spawn is what carries the text `p` reads.
-        let (prompt, task) = if state == "queued" {
-            (
-                "queued: the `[subagents]` running cap is full".to_string(),
-                "port the widgets".to_string(),
-            )
-        } else {
-            (
-                "waiting on 1 job(s) it started: `j71070`".to_string(),
-                String::new(),
-            )
-        };
+        // brief - a row that has a session is read from the session, not from its spawn.
+        let (prompt, task) = (
+            "waiting on 1 job(s) it started: `j71070`".to_string(),
+            String::new(),
+        );
         a.apply(ServerFrame::Event(env(
             1,
             SessionEvent::Subagent {
@@ -3501,4 +3530,303 @@ fn enter_goes_into_every_state_that_has_a_session() {
             "the frame still holds the session the head left:\n{screen}"
         );
     }
+}
+
+/// A parent speaking a line of its own, with one child the daemon has not opened, and the pane up
+/// with the cursor on that child's row. The line is what a frame is told by: a page must not draw it,
+/// and the conversation that gives way to it must.
+fn a_parent_with_an_unopened_child(state: &str, prompt: &str, task: &str) -> App {
+    let parent = Hub::new("s");
+    parent.publish(testing::appended("s.1", "user"));
+    parent.publish(testing::content(
+        "s.1",
+        "the parent's own row, of the screen being left",
+    ));
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", true)],
+        parent.snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: state.into(),
+            prompt: prompt.into(),
+            role: "coder".into(),
+            task: task.into(),
+            model: String::new(),
+            answer: None,
+            slug: "port-widgets".into(),
+        },
+    )));
+    a.key(Key::CtrlG);
+    a
+}
+
+/// Enter on a child the store has no session for lands on the child's PAGE instead of a trip the
+/// daemon refuses by name (`no such session in the store`): what the head holds of it - the brief the
+/// spawn carried and the daemon's sentence about the cap - drawn where the conversation is drawn, with
+/// the head seated where it was. A page is a view, so no trip is asked and no action goes out.
+#[test]
+fn enter_on_a_queued_child_lands_on_its_page() {
+    let mut a = a_parent_with_an_unopened_child(
+        "queued",
+        "queued: the `[subagents]` running cap is full",
+        "port the widgets, and keep the old names",
+    );
+    assert_eq!(
+        a.key(Key::Enter),
+        None,
+        "Enter asked the daemon for a session a queued child does not have: {:?}",
+        a.queued
+    );
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "no page for the child: {:?}",
+        a.notice.clone().unwrap_or_default()
+    );
+    assert_eq!(
+        a.session_id, "s",
+        "a page moved the head out of its session"
+    );
+    assert!(a.fetching.is_none(), "a page is not a trip in flight");
+    assert!(
+        !a.queued.contains(&Action::Switch("s-sub-1".into())),
+        "the page queued a trip: {:?}",
+        a.queued
+    );
+    assert!(
+        !a.is_open(Surface::Subagents),
+        "the page left the pane open behind it"
+    );
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("port-widgets") && said.contains("no session"),
+        "the notice names no child, or claims a session it did not open: {said:?}"
+    );
+    let screen = a.screen(120, 24).join("\n");
+    for want in [
+        "port the widgets",
+        "the `[subagents]` running cap is full",
+        "has no session yet",
+        "esc gives the parent back",
+    ] {
+        assert!(
+            screen.contains(want),
+            "the page does not hold {want:?}:\n{screen}"
+        );
+    }
+    assert!(
+        !screen.contains("the parent's own row"),
+        "the page still draws the conversation it replaced:\n{screen}"
+    );
+    // The status row names whose page this is, since the body no longer says which session it is, and
+    // it carries the daemon's own sentence over the head's one-word reading of the state.
+    let line = a.child_page_line().unwrap_or_default();
+    assert!(
+        line.contains("port-widgets")
+            && line.contains("queued")
+            && line.contains("running cap is full"),
+        "the status row does not name the child or say it waits behind the cap: {line:?}"
+    );
+
+    // esc gives the parent back, with the cursor where Enter took it: the page goes, the pane comes
+    // back over the parent's conversation, and the row is still the one Enter was pressed on.
+    a.key(Key::Esc);
+    assert_eq!(a.child_page, None, "esc left the page up");
+    assert!(
+        a.is_open(Surface::Subagents),
+        "esc did not bring the pane back"
+    );
+    assert_eq!(
+        a.up_from.as_deref(),
+        Some("s-sub-1"),
+        "esc lost the row the page came from"
+    );
+    assert_eq!(a.session_id, "s", "esc moved the head out of its session");
+    // The parent's own conversation is what the page stood in front of: the same key closes the pane,
+    // and the row the head never left is on the screen again.
+    a.key(Key::Esc);
+    assert!(
+        !a.is_open(Surface::Subagents),
+        "the second esc did not close the pane"
+    );
+    let back = a.screen(120, 24).join("\n");
+    assert!(
+        back.contains("the parent's own row"),
+        "esc did not give the parent's conversation back:\n{back}"
+    );
+}
+
+/// A page is not a session to type into. This head is seated in the parent, so a prompt, a `!`
+/// command and a slash verb each acted on the wrong session from a screen that named a child: all
+/// three are held, with the page's way out said, and the line survives the refusal.
+#[test]
+fn a_page_for_a_child_with_no_session_holds_every_line() {
+    let mut a = a_parent_with_an_unopened_child(
+        "queued",
+        "queued: waiting for a place",
+        "port the widgets",
+    );
+    a.key(Key::Enter);
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "the page did not open"
+    );
+
+    typed(&mut a, "do it now");
+    assert_eq!(
+        a.key(Key::Enter),
+        None,
+        "a prompt left the composer while a child's page was the body"
+    );
+    assert_eq!(
+        a.editor.text(),
+        "do it now",
+        "the line was taken and not held"
+    );
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("nothing typed here reaches it"),
+        "the refusal does not say what it refuses: {said:?}"
+    );
+
+    // An operator command and a slash verb are held by the same rule, which is about the screen and
+    // not about the line's first character.
+    a.set_composer("! ls");
+    assert_eq!(
+        a.key(Key::Enter),
+        None,
+        "an operator command ran from a child's page"
+    );
+    assert_eq!(a.editor.text(), "! ls", "the command line was not held");
+    a.set_composer("/close");
+    assert_eq!(
+        a.key(Key::Enter),
+        None,
+        "a slash verb ran from a child's page"
+    );
+    assert_eq!(a.editor.text(), "/close", "the verb was not held");
+    assert_eq!(
+        a.session_id, "s",
+        "a refusal moved the head or asked the daemon for anything"
+    );
+}
+
+/// The page is a wait and not a place to live: the frame that gives the child a session takes the
+/// page and makes the trip Enter wanted, with no second key, and the line the page held is still
+/// there to send.
+#[test]
+fn the_child_page_gives_way_to_the_conversation_the_moment_the_child_opens() {
+    let mut a = a_parent_with_an_unopened_child(
+        "queued",
+        "queued: waiting for a place",
+        "port the widgets",
+    );
+    a.key(Key::Enter);
+    typed(&mut a, "start with the parser");
+
+    // The daemon's own word that the harness is open now.
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "running".into(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: "port-widgets".into(),
+        },
+    )));
+    assert_eq!(a.child_page, None, "the page outlived the child's session");
+    assert_eq!(
+        a.fetching.as_deref(),
+        Some("s-sub-1"),
+        "the Enter the page stood in for was not asked for"
+    );
+    assert!(
+        a.queued.contains(&Action::Switch("s-sub-1".into())),
+        "the page left no trip queued: {:?}",
+        a.queued
+    );
+    assert_eq!(
+        a.editor.text(),
+        "start with the parser",
+        "giving way lost the line the page held"
+    );
+
+    let mine = "the child's own row: the reader is at line forty";
+    a.apply(hello(
+        "s-sub-1",
+        vec![brief("s", "parent", true)],
+        a_session_speaking("s-sub-1", mine),
+    ));
+    assert_eq!(
+        a.session_id, "s-sub-1",
+        "the trip the page queued did not seat the head"
+    );
+    let screen = a.screen(120, 24).join("\n");
+    assert!(
+        screen.contains(mine),
+        "the frame is not the child's own conversation:\n{screen}"
+    );
+    assert!(
+        !screen.contains("has no session yet"),
+        "the page's head row is still drawn:\n{screen}"
+    );
+    assert_eq!(
+        a.child_page_line(),
+        None,
+        "the status row still says a page is up"
+    );
+}
+
+/// A child that ends without ever opening has nothing to switch to, so its page stays and says the
+/// daemon's last sentence about it rather than the waiting one: the failure is read where the brief
+/// is, and the head does not fall back to the parent's screen as though the page had been answered.
+#[test]
+fn a_page_stays_for_a_child_that_ends_without_opening() {
+    let mut a = a_parent_with_an_unopened_child(
+        "queued",
+        "queued: waiting for a place",
+        "port the widgets",
+    );
+    a.key(Key::Enter);
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "failed".into(),
+            prompt: "the worktree was pruned before its turn started".into(),
+            role: String::new(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: "port-widgets".into(),
+        },
+    )));
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "the page left and there is no session anywhere to go to"
+    );
+    assert!(
+        a.fetching.is_none(),
+        "a trip was asked for a child that will not open"
+    );
+    let screen = a.screen(120, 24).join("\n");
+    assert!(
+        screen.contains("the worktree was pruned before its turn started"),
+        "the daemon's ending sentence is not on the page:\n{screen}"
+    );
+    assert!(
+        screen.contains("port the widgets"),
+        "the brief went with the state word:\n{screen}"
+    );
 }

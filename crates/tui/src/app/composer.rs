@@ -9,6 +9,15 @@ impl App {
     /// What a submitted line means: a command, an answer to an open decision, or
     /// a prompt.
     pub(crate) fn submit(&mut self, text: String) -> Option<Action> {
+        // A child's page holds every line, before anything parses it, for a reason that is not about
+        // the line: this head is seated in the parent, so a prompt, a `!` command or a slash verb sent
+        // from a screen that names a child would act on the wrong session. The line is held, and the
+        // page's own way out is named.
+        if let Some(why) = self.page_refusal() {
+            self.set_composer(&text);
+            self.say(&why);
+            return None;
+        }
         // A read-only attach refuses to send, says the informed sentence and holds the line, before anything parses
         // it: the gate is not about what the line is but about what sending anything costs.
         if self.skew_locked() {

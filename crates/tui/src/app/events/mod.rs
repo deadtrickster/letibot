@@ -77,6 +77,9 @@ impl App {
         // The front card is settled after every frame - see
         // [`App::sync_front`].
         self.sync_front();
+        // And a child's page gives way to the conversation the frame the child gets one, so the Enter
+        // the person pressed is honoured without a second key (`settle_the_child_page`).
+        self.settle_the_child_page();
         d
     }
 

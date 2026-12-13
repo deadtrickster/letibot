@@ -480,10 +480,11 @@ impl App {
         ControlFlow::Break(None)
     }
 
-    /// Enter on the subagent tree IS the switch into that subagent's session, in EVERY state: Enter
-    /// means one thing everywhere in this head, and a row is a child, not a status. The group row is
-    /// the other thing Enter means here - Enter on it unfolds the finished children, the rule the
-    /// todos pane keeps.
+    /// Enter on the subagent tree IS the switch into that subagent's session: Enter means one thing
+    /// everywhere in this head, and a row is a child, not a status. A child with no session yet gets
+    /// the page instead of a trip that cannot land ([`App::open_child_page`]). The group row is the
+    /// other thing Enter means here - Enter on it unfolds the finished children, the rule the todos
+    /// pane keeps.
     fn subagents_enter(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();
         let Some(stop) = stops.get(self.subagents_sel.min(stops.len().saturating_sub(1))) else {
@@ -495,14 +496,21 @@ impl App {
                 ControlFlow::Break(None)
             }
             SubStop::Agent(i) => {
-                // One ask for every state and nothing beside it: no message, no prompt, no wake. It
-                // goes to the store door rather than the live one, because the row is the head's
-                // memory of a child and nothing tells it when the daemon closed one
-                // (`App::enter_child`); a child still open is answered by the same frame either way.
-                // Reading without leaving is `p`, where the queued brief lives.
-                let id = self.subagents[i].session_id.clone();
+                let row = self.subagents[i].clone();
                 self.close_surface(Surface::Subagents);
-                ControlFlow::Break(self.enter_child(id))
+                // `queued` sits on the `[subagents]` cap and `opening` is inside its own open: neither
+                // has a hub, so the store door would refuse them by name and leave the person where
+                // they were, with a row that says a child exists and nothing of what it is. The page
+                // is the honest landing, and `p` still reads without leaving.
+                if row.no_session_yet().is_some() {
+                    self.open_child_page(&row.session_id);
+                    return ControlFlow::Break(None);
+                }
+                // Every other state asks the CHILD's door and nothing beside it: no message, no
+                // prompt, no wake. It goes to the store rather than the live door, because the row is
+                // the head's memory of a child and nothing tells it when the daemon closed one
+                // (`App::enter_child`); a child still open is answered by the same frame either way.
+                ControlFlow::Break(self.enter_child(row.session_id))
             }
         }
     }
