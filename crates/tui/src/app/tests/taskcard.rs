@@ -80,8 +80,8 @@ fn a_click_on_the_line_switches_to_the_child() {
     assert_eq!(child, "s-sub-1");
     assert_eq!(
         a.key(Key::Click { x: 10, y: y as u16 }),
-        Some(Action::Switch("s-sub-1".into())),
-        "the click is the session list's own gesture"
+        Some(Action::ResumeSession("s-sub-1".into())),
+        "the click asks the child's own door, as Enter on its row does"
     );
     assert!(
         a.diff_popup.is_none(),
@@ -97,7 +97,7 @@ fn esc_comes_back_to_the_session_the_card_was_in() {
     let (y, _) = drawn(&mut a);
     assert_eq!(
         a.key(Key::Click { x: 10, y: y as u16 }),
-        Some(Action::Switch("s-sub-1".into()))
+        Some(Action::ResumeSession("s-sub-1".into()))
     );
     // The switch answered: this head is now seated in the child, with the same list in hand.
     a.apply(hello("s-sub-1", a_family(), Hub::new("s-sub-1").snapshot()));
@@ -129,7 +129,7 @@ fn each_childs_line_switches_to_that_child() {
             x: 10,
             y: first as u16
         }),
-        Some(Action::Switch("s-sub-1".into()))
+        Some(Action::ResumeSession("s-sub-1".into()))
     );
     let (second, _) = rows[1];
     assert_eq!(
@@ -137,7 +137,7 @@ fn each_childs_line_switches_to_that_child() {
             x: 10,
             y: second as u16
         }),
-        Some(Action::Switch("s-sub-2".into())),
+        Some(Action::ResumeSession("s-sub-2".into())),
         "the second line is the second child's"
     );
 }
@@ -155,7 +155,7 @@ fn a_failed_childs_line_switches_to_it() {
     assert_eq!(child, "s-sub-1");
     assert_eq!(
         a.key(Key::Click { x: 10, y: y as u16 }),
-        Some(Action::Switch("s-sub-1".into()))
+        Some(Action::ResumeSession("s-sub-1".into()))
     );
     assert!(a.diff_popup.is_none());
 }

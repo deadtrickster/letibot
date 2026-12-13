@@ -242,13 +242,15 @@ impl App {
                 return ControlFlow::Break(call.and_then(|id| self.open_call(&id)));
             }
             // A finished child's line goes to the child: the popup only restated the notice the
-            // model already had, and its conclusions are in its own conversation. The act is
-            // `ctrl-s`'s one switching door, so `esc` gives the parent back as the list does.
+            // model already had, and its conclusions are in its own conversation. It takes the
+            // CHILD's door, not the list's: a click on this line and Enter on the child's row are
+            // the same act, and a child the daemon closed must not answer `no such session` to one
+            // of them and reopen to the other. `esc` still gives the parent back as the list does.
             (Target::TaskAgent, Some(k)) => {
                 let Some(session) = self.task_switches.get(k).cloned() else {
                     return ControlFlow::Break(None);
                 };
-                return ControlFlow::Break(self.switch_to(session));
+                return ControlFlow::Break(self.enter_child(session));
             }
             // A red target's warning opens whole in a popup, like a job's notice.
             (Target::NoteCard, Some(i)) => {
