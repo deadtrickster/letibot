@@ -3893,4 +3893,14 @@ fn a_page_stays_for_a_child_that_ends_without_opening() {
         screen.contains("port the widgets"),
         "the brief went with the state word:\n{screen}"
     );
+    // The head is said in the past for a child that will never open: `has no session yet` promises a
+    // later, and this one has none. The fourth state, said in the right tense.
+    assert!(
+        screen.contains("never opened"),
+        "the page still says `not yet` about a child that will never open:\n{screen}"
+    );
+    assert!(
+        !screen.contains("has no session yet"),
+        "the present-tense head is still drawn over a child that will never open:\n{screen}"
+    );
 }

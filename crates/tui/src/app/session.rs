@@ -1074,11 +1074,21 @@ impl App {
     /// child, which is the half-truth the page exists to close.
     pub(crate) fn child_page_line(&self) -> Option<String> {
         let row = self.the_page_child()?;
-        let why = row
-            .queued_for()
-            .map(|s| s.to_string())
-            .or_else(|| row.no_session_yet().map(|s| s.to_string()))
-            .unwrap_or_else(|| "no session yet".to_string());
+        // The status row is read in the present, so it says `never opened` for a child that will not:
+        // the same word the page's head uses, for the same reason.
+        let why = if row.is_finished() {
+            let note = row.prompt.trim();
+            if note.is_empty() {
+                "never opened".to_string()
+            } else {
+                format!("never opened · {note}")
+            }
+        } else {
+            row.queued_for()
+                .map(|s| s.to_string())
+                .or_else(|| row.no_session_yet().map(|s| s.to_string()))
+                .unwrap_or_else(|| "no session yet".to_string())
+        };
         Some(format!("{} · {why}", row.name()))
     }
 

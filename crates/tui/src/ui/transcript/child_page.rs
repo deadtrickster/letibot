@@ -11,6 +11,11 @@ use rano::style::Role;
 /// two texts and none of its doing.
 const PAGE_HEAD: &str = "has no session yet - nothing typed here reaches it, and nothing here acts";
 
+/// The same head for a child that will never open: the present tense above promises a later, and a
+/// child whose spawn failed has none. Said in the past, so the page does not go on saying `not yet`
+/// about a fact that has become `never` - the reason under it is the daemon's own.
+const PAGE_HEAD_ENDED: &str = "never opened - nothing typed here reaches it, and nothing here acts";
+
 /// The way out, at the foot of it.
 const PAGE_FOOT: &str = "esc gives the parent back";
 
@@ -62,7 +67,18 @@ impl App {
         };
         let brief = row.task.trim().to_string();
         let mut rows = row_strings(
-            &rano::agent::screens::system_row("page", &format!("{name} {PAGE_HEAD}"), w),
+            &rano::agent::screens::system_row(
+                "page",
+                &format!(
+                    "{name} {}",
+                    if row.is_finished() {
+                        PAGE_HEAD_ENDED
+                    } else {
+                        PAGE_HEAD
+                    }
+                ),
+                w,
+            ),
             p,
         );
         rows.extend(row_strings(
