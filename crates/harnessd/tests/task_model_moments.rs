@@ -7,8 +7,10 @@
 //! - `next-round` moves the NEXT round and finishes the one in flight;
 //! - `turn-end` finishes EVERY round of the turn on the model it started on;
 //! - `now` drops the call in flight and re-asks that same round on the new model;
+//! - and a `turn-end` that lands while the round is STALLED is still waited out: the stalled round's
+//!   pickup (R421) cuts for a line with no moment word, so the default moment has to be spelled.
 //!
-//! and that in all three the child answers, with no `turn_failed`.
+//! and that in all of them the child answers, with no `turn_failed`.
 //!
 //! The evidence is which loopback door received which of the child's requests, and the `model`
 //! field of the body it received: the child starts on `deepseek` (door A) and is told `glm`, whose
@@ -59,6 +61,11 @@ const THERE_MODEL: &str = "glm-4.6";
 const TICKS: usize = 40;
 const TICK_MS: u64 = 150;
 
+/// How long a SILENT round holds the connection with no byte at all: past the fixture's
+/// `slow_notice_seconds`, so the silence watch reads the round as stalled, and well inside the
+/// door's own first-byte deadline, so the round still answers.
+const SILENT_MS: u64 = 4_000;
+
 // ---------------------------------------------------------------------------
 // The two doors
 // ---------------------------------------------------------------------------
@@ -73,6 +80,9 @@ enum Act {
     /// [`TICKS`] slow text ticks, then a `task` call: the parent's first round, which starts the
     /// child this file moves and dribbles long enough for the tell to land inside it.
     TicksThenTask,
+    /// No byte for [`SILENT_MS`], then the same `read` tool call: the round a silence watch reads as
+    /// STALLED, which is the one reading the R421 pickup acts on.
+    SilentThenTool,
     /// One text answer, all at once.
     Answer(&'static str),
 }
@@ -121,13 +131,20 @@ impl Door {
                 };
                 let act = at[(n - 1).min(at.len() - 1)];
                 let ticks = matches!(act, Act::TicksThenTool | Act::TicksThenTask);
+                // The stalled round's silence goes BEFORE the first byte - that is the only reading
+                // the watch takes - and the round then answers like any other.
+                if matches!(act, Act::SilentThenTool) {
+                    std::thread::sleep(Duration::from_millis(SILENT_MS));
+                }
                 let payload = match act {
-                    Act::TicksThenTool | Act::TicksThenTask => {
+                    Act::TicksThenTool | Act::TicksThenTask | Act::SilentThenTool => {
                         let mut p = String::new();
-                        for i in 0..TICKS {
-                            p.push_str(&format!(
-                                "data: {{\"choices\":[{{\"delta\":{{\"content\":\" tick {n}-{i}\"}}}}]}}\n\n"
-                            ));
+                        if ticks {
+                            for i in 0..TICKS {
+                                p.push_str(&format!(
+                                    "data: {{\"choices\":[{{\"delta\":{{\"content\":\" tick {n}-{i}\"}}}}]}}\n\n"
+                                ));
+                            }
                         }
                         // The parent's round starts a CHILD; a child's round reads a file, which is
                         // what forces the second round the moment has to land between.
@@ -284,6 +301,13 @@ struct Tree {
 
 impl Tree {
     fn open(tag: &str, child_on_a: &'static [Act]) -> Tree {
+        Tree::open_with(tag, child_on_a, None)
+    }
+
+    /// `open`, with one knob: `slow_notice_seconds` for the door the child starts on. The stalled
+    /// round's pickup rides on that reading, and the built-in fifteen would make the test wait a
+    /// quarter of a minute for what a second gives.
+    fn open_with(tag: &str, child_on_a: &'static [Act], slow_notice: Option<u64>) -> Tree {
         let dir = TempDir::new(tag);
         let a = Door::new(
             &[Act::TicksThenTask, Act::Answer("the parent carried on")],
@@ -336,6 +360,20 @@ impl Tree {
             api_key: None,
             thinking: false,
         });
+        if let Some(secs) = slow_notice {
+            // The deadline is read off `cfg.leticode` by `Config::deadlines_for`, and `for_this_box`
+            // hands the default with no file - so this file adds the one number and nothing else.
+            let deadlines = dir.path().join("letibot/leticode.toml");
+            std::fs::create_dir_all(deadlines.parent().expect("the letibot dir"))
+                .expect("the letibot dir");
+            std::fs::write(
+                &deadlines,
+                format!("[provider.{HERE}]\nslow_notice_seconds = {secs}\n"),
+            )
+            .expect("the deadline file");
+            cfg.leticode = letibot_harnessd::leticode_config::LeticodeConfig::load(&deadlines)
+                .expect("the deadline file parses");
+        }
         let parts = Parts::load(&cfg).expect("the vocabulary must load");
         // The operator's per-project mode is not this test's business.
         *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
@@ -538,6 +576,21 @@ fn the_child_is_in_flight(tree: &Tree) {
     std::thread::sleep(Duration::from_millis(TICK_MS * 3));
 }
 
+/// The STALLED window: the child's round has reached door A, said nothing at all, and the silence
+/// watch has published the reading the R421 pickup acts on. A tell that lands here is one the round
+/// can cut for - the one moment a parent named can be lost on the wire.
+fn the_child_is_stalled(tree: &Tree) {
+    use letibot_sessionlog::event::SessionEvent;
+    tree.until("the child's round to reach door A", |t| {
+        t.a.child_count() >= 1
+    });
+    tree.until("the stall reading on the child's round", |t| {
+        t.child_hub().retained().iter().any(
+            |e| matches!(&e.event, SessionEvent::ProviderTrouble { kind, .. } if kind == "stall"),
+        )
+    });
+}
+
 /// `next-round`: the round in flight and its tool call finish on the model the child started on,
 /// and the NEXT round is the new model's first request. The child's turn is not ended - it answers.
 #[test]
@@ -646,6 +699,77 @@ fn a_child_told_turn_end_finishes_every_round_on_the_model_it_started() {
         tree.child_texts().iter().any(|t| t.contains(ON_B)),
         "the second turn's answer did not come from the new door: {:?}",
         tree.child_texts()
+    );
+}
+
+/// The DEFAULT moment on the one door that can cut a moment: a round STALLED on a server that says
+/// nothing takes a `/models` line that names no moment as `now` would, because a round that never
+/// answers waits for an attempt boundary that never comes (R421). A `task_model NAME` with `when`
+/// left off MEANS the turn's end, so the line has to carry the word: the stalled round answers on
+/// the model it started on, and the new model's first request is a later turn.
+///
+/// THE DEFECT at the base: the turn's end spelled nothing on the line, so the parent was answered
+/// "at the END of the turn it is in" while the line the child read was the bare one that door cuts
+/// for - the call in flight cancelled and the round re-asked on the new model, which is `now`.
+///
+/// Box note: the pickup asks `mid_turn_switch_ok_in(line, foreign, None)`, which reads the BOX
+/// default fleet for the name. On a box that declares a `[model."glm"]` entry it declines the line
+/// for its own reason, and this scenario is not reproducible there.
+#[test]
+fn a_parents_default_moment_is_not_cut_for_by_a_stalled_round() {
+    let tree = Tree::open_with(
+        "stalled-turn-end",
+        &[Act::SilentThenTool, Act::Answer(ON_A)],
+        Some(1),
+    );
+    the_child_is_stalled(&tree);
+
+    let said = tree.tell(None);
+    assert!(
+        said.contains(THERE) && said.contains("END of the turn it is in"),
+        "the default moment is the turn's end, and the answer says so: {said}"
+    );
+
+    // At the base this is where it goes red: the stalled round cut the bare line for, so the child
+    // answers on door B and never commits these words on door A.
+    tree.the_child_has_answered(ON_A);
+
+    assert_eq!(
+        tree.a.child_rounds(),
+        vec![HERE_MODEL.to_string(), HERE_MODEL.to_string()],
+        "THE LANDING: the stalled round answered on the model it started on, and so did the round \
+         its tool call forced - the tell was not cut for"
+    );
+    assert_eq!(
+        tree.b.child_rounds(),
+        Vec::<String>::new(),
+        "THE DEFECT: a stalled round read the parent's default moment as `now` and re-asked the \
+         round on the new model"
+    );
+    assert_eq!(
+        tree.child_failures(),
+        0,
+        "waiting the stalled round out ended the child's turn"
+    );
+    let row = tree.row_says(
+        "the child's row after a default-moment tell on a stalled round",
+        &[&format!("on {THERE}"), "(turn-end)"],
+    );
+    assert!(
+        !row.contains("switching to"),
+        "the row still calls a landed switch pending: {row}"
+    );
+
+    // And the door the parent moved the child to is the NEXT turn's, which is what it was told.
+    tree.message("one more thing before you go");
+    tree.until("the child's next turn to reach door B", |t| {
+        t.b.child_count() >= 1
+    });
+    tree.the_child_has_answered(ON_B);
+    assert_eq!(
+        tree.b.child_rounds(),
+        vec![THERE_MODEL.to_string()],
+        "the child's next turn did not answer on the model the parent moved it to"
     );
 }
 

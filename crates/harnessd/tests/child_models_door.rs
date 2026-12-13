@@ -319,6 +319,47 @@ fn a_parents_forwarded_models_line_switches_the_child_without_asking() {
     kid.release();
 }
 
+/// The same line with the DEFAULT moment spelled out (R421: a parent's `task_model NAME` now sends
+/// `models NAME turn-end`) at a child that is PARKED. The word is read at this door and the switch
+/// is still made where it is read, because a parked child has no call in flight to wait out. THE
+/// RISK this pins is a door that starts KEEPING `turn-end` as a moment to wait for here: a parked
+/// child's turn never ends, so a switch waiting for one would never come, and the child would sit
+/// on a wait nobody can see it out of.
+#[test]
+fn a_turn_end_line_at_a_parked_child_is_made_where_it_is_read() {
+    let dir = TempDir::new("harnessd-child-models-turn-end-parked");
+    let child = "s-child-told-the-turn-end-while-parked";
+    let kid = park_a_child(child, dir.path());
+
+    assert!(
+        kid.hub.submit_daemon(
+            format!("agent:{PARENT}"),
+            "task_model".to_string(),
+            CommandKind::Slash {
+                line: "models glm/glm-4.6 turn-end".into(),
+            },
+        ),
+        "the line is taken at the child's hub"
+    );
+    let made = wait_for(&kid.hub, |h| {
+        warnings_on(h, "slash")
+            .into_iter()
+            .find(|d| d.contains("turns go to glm/glm-4.6"))
+    });
+    assert!(made.contains("glm/glm-4.6"), "the switch was made: {made}");
+    assert!(
+        card_on(&kid.hub).is_none(),
+        "the spelled moment asked a card at the child: {:?}",
+        card_on(&kid.hub)
+    );
+    assert!(
+        pending_row(&kid.registry, child).is_none(),
+        "a parked child was left waiting for a turn that is not running: {:?}",
+        pending_row(&kid.registry, child)
+    );
+    kid.release();
+}
+
 /// The whole edge at a child, through the doors a head uses: the line poses the card, the answer is
 /// the `after the next compaction` row, the child WAITS without switching, and the status row's
 /// `models cancel` calls that wait off. The row is drawn for any session the head is looking at and
