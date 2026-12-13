@@ -480,9 +480,10 @@ impl App {
         ControlFlow::Break(None)
     }
 
-    /// Enter on the subagent tree IS the switch into that subagent's session: entering a row means
-    /// the same thing everywhere in this head. The group row is the other thing Enter means here -
-    /// Enter on it unfolds the finished children, the rule the todos pane keeps.
+    /// Enter on the subagent tree IS the switch into that subagent's session, in EVERY state: Enter
+    /// means one thing everywhere in this head, and a row is a child, not a status. The group row is
+    /// the other thing Enter means here - Enter on it unfolds the finished children, the rule the
+    /// todos pane keeps.
     fn subagents_enter(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();
         let Some(stop) = stops.get(self.subagents_sel.min(stops.len().saturating_sub(1))) else {
@@ -494,36 +495,21 @@ impl App {
                 ControlFlow::Break(None)
             }
             SubStop::Agent(i) => {
-                let row = &self.subagents[i];
-                // A QUEUED child has no session to attach to, but the brief it was spawned with is
-                // already here: the `Subagent` event carried it whole and the row cannot show it.
-                // Enter reads the brief instead of the refusal - a row with text behind it is a
-                // thing you open, the rule the todos pane keeps.
-                if row.is_queued() {
-                    self.read_queued_brief(i);
-                    return ControlFlow::Break(None);
-                }
-                // Enter refuses only a child with no session to land in, and that is `opening`
-                // alone here: a queued child read its brief above. A STOPPING child has one - the
-                // stop reaches a session that is still here and closes nothing - and a child
-                // winding down is the transcript you want. The read doors (`p`, `M`) keep the
-                // wider `no_session_yet`, which is about having something to show.
-                if row.state == "opening" {
-                    self.say("that subagent is still opening - nothing to attach to yet");
-                    return ControlFlow::Break(None);
-                }
-                let id = row.session_id.clone();
+                // One ask for every state and nothing beside it: no message, no prompt, no wake. A
+                // `queued` or `opening` child has no hub on the daemon yet - what the head shows for a
+                // session that is not there is `agent/a-closed-child-opens-or-says-where-it-is`'s call
+                // for the same shape. Reading without leaving is `p`, where the queued brief lives.
+                let id = self.subagents[i].session_id.clone();
                 self.close_surface(Surface::Subagents);
                 ControlFlow::Break(self.switch_to(id))
             }
         }
     }
 
-    /// The brief a queued child was spawned with, opened whole: the text the `Subagent` event
-    /// carried and the pane's row has no room for, with the daemon's own sentence about the cap it
-    /// is waiting behind under it. This reads the BRIEF, not the session - there is no session yet,
-    /// which is why `p` and `M` keep their refusals.
-    fn read_queued_brief(&mut self, i: usize) {
+    /// The brief a queued child was spawned with, opened whole: the text the `Subagent` event carried
+    /// and the row has no room for, with the daemon's own sentence about the cap under it. `p`'s door
+    /// for a queued child - the only text behind that row - and a click reads through it too.
+    pub(super) fn read_queued_brief(&mut self, i: usize) {
         // `task` is the brief the spawn carried and the only text behind the row. `prompt` is not a
         // stand-in for it: on a queued row that is the daemon's one-line reason for waiting, which the
         // row already shows - a popup of it would pass a reason off as the instruction.
@@ -543,8 +529,9 @@ impl App {
     }
 
     /// `p`: reading, not moving. The output opens on the `Peeked` reply and this head never leaves
-    /// the session it is in - the whole argument for the `Peek` frame. Nothing to read under the
-    /// fold header, so `p` on it falls through.
+    /// the session it is in - the whole argument for the `Peek` frame. Nothing to read under the fold
+    /// header, so `p` on it falls through. A queued child has a brief and no session, so `p` reads
+    /// the text the spawn carried rather than asking the daemon for output.
     fn subagents_peek(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();
         let Some(SubStop::Agent(i)) = stops
@@ -554,6 +541,10 @@ impl App {
             return ControlFlow::Continue(());
         };
         let row = &self.subagents[i];
+        if row.is_queued() {
+            self.read_queued_brief(i);
+            return ControlFlow::Break(None);
+        }
         if let Some(why) = row.no_session_yet() {
             self.say(&format!("that subagent is {why} - nothing to read yet"));
             return ControlFlow::Break(None);

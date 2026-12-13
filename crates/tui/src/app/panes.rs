@@ -363,21 +363,14 @@ impl SubagentState {
         self.state == QUEUED_STATE
     }
 
-    /// Why this child has no session to READ yet, or `None` when it has one - the rule of the doors
-    /// that only look: `p` and `M` here, and a todo row's `waits on` link. Enter is not one of them
-    /// (`subagents_enter` asks `state == "opening"` alone): a STOPPING child's session is still open
-    /// - a stop closes nothing, it only ends the thread - so its transcript is there to sit in.
-    /// `queued` is parked on the cap before its session opens, so the daemon refuses it by id, and
-    /// `opening` is the daemon still building it. Such a child had opened and run before the stop.
+    /// What stops a READ of this child, or `None` when there is something to read: `opening` is the
+    /// daemon still building the session, `queued` sits on the `[subagents]` cap before it opens one.
+    /// The doors that look without moving ask it (`p`, `M`, a todo row's `waits on` link). Enter is
+    /// not a read door and does not ask (`subagents_enter`).
     pub(crate) fn no_session_yet(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "opening" => Some("still opening"),
-            STOPPING_STATE => {
-                Some("stopping - it was told to stop, and the daemon is closing its session")
-            }
-            QUEUED_STATE => Some(
-                "queued for a `[subagents]` place and has no session until a running child finishes",
-            ),
+            QUEUED_STATE => Some("queued for a `[subagents]` place"),
             _ => None,
         }
     }

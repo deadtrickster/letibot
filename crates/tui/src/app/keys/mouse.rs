@@ -369,16 +369,15 @@ impl App {
                 }
                 Surface::Subagents => {
                     self.subagents_sel = k;
-                    // A QUEUED child's row is a door and not a mark: its Enter opens the brief the
-                    // spawn carried, and a click that only moved the cursor left that text behind a
-                    // key. Every other row keeps the mark alone, because its Enter LEAVES this
-                    // session - a click on a row is nobody's way to navigate away.
-                    if matches!(
-                        self.subagent_stops().get(k),
-                        Some(SubStop::Agent(i))
-                            if self.subagents.get(*i).is_some_and(|r| r.is_queued())
-                    ) {
-                        return self.open_act(Surface::Subagents);
+                    // A QUEUED child's row is the one row a click READS: its brief is text already
+                    // here that the row has no room for, so the click goes through `p`'s door. Every
+                    // other row keeps the mark alone - its Enter LEAVES this session, and a click on
+                    // a row is nobody's way to navigate away.
+                    if let Some(SubStop::Agent(i)) = self.subagent_stops().get(k).copied() {
+                        if self.subagents.get(i).is_some_and(|r| r.is_queued()) {
+                            self.read_queued_brief(i);
+                            return ControlFlow::Break(None);
+                        }
                     }
                 }
                 Surface::Jobs => self.jobs_sel = k,
