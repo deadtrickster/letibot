@@ -1430,3 +1430,91 @@ fn a_taken_batch_is_told_before_the_row_that_stores_it() {
         third.text()
     );
 }
+
+/// The parked child: its turn ENDED over the job it started, so that ending is the wake it is
+/// waiting for. The ring is the base's; what the parked word adds is that the result is said at
+/// once instead of held for a break that is not coming.
+#[test]
+fn a_child_that_ended_its_turn_over_a_job_is_woken_when_it_ends() {
+    let dir = Scratch::new("held-child-wake");
+    let (_hub, w, registry) = rung_watchers();
+    let d = deliveries(&w, Vec::new(), &dir, Duration::from_secs(600));
+    // The turn ends with `j1` still running: the word `run_to_completion` gives at the answer.
+    w.turn_ended(TurnEnd::Done);
+    w.ended_turn_over(&["j1".to_string()]);
+    // The job ends on this session's own side: queued AND rung, as a watcher's settlement is.
+    w.settle_here(settled("j1", "exited 0", SystemTime::now()));
+    assert!(
+        woken(&registry),
+        "a parked child's job ended and nothing was rung for it"
+    );
+    // The wake's door says it at once, and the record says the reason was the parked turn.
+    let now = d.between_turns(|_| false, crate::delivery::Rule::TurnEnd);
+    assert!(now.text().contains("`j1` exited 0"), "{}", now.text());
+    let rec = dir.records();
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert_eq!(rec[0]["rule"], "immediate:held_child", "{rec:?}");
+}
+
+/// The same settlement for a session that is WORKING: nothing was ended over it, so it is held for
+/// the next break and recorded as the batch. The guard that the parked word cannot leak into a
+/// running turn, which is the whole reason holding exists, and that a turn over nothing clears it.
+#[test]
+fn a_session_that_did_not_end_its_turn_over_the_job_still_batches_it() {
+    let dir = Scratch::new("held-child-mid");
+    let (hub, w, _registry) = rung_watchers();
+    let d = deliveries(&w, Vec::new(), &dir, Duration::from_secs(600));
+    let mut s = steering(&hub, d.clone());
+    w.ended_turn_over(&["j1".to_string()]);
+    w.ended_turn_over(&[]);
+    assert!(
+        !w.ended_over("j1"),
+        "a turn ending over nothing clears the set"
+    );
+    w.queue_for_test(settled("j1", "exited 0", SystemTime::now()));
+    assert!(
+        boundary(&mut s).is_none(),
+        "a routine result interrupted a working turn"
+    );
+    assert_eq!(w.held_count(), 1, "it is held, not dropped");
+    w.turn_ended(TurnEnd::Done);
+    let now = d.between_turns(|_| false, crate::delivery::Rule::TurnEnd);
+    let batch = now.batch().expect("the held result is delivered");
+    assert!(batch.contains("`j1` exited 0"), "{batch}");
+    let rec = dir.records();
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert_eq!(rec[0]["rule"], "turn_end", "{rec:?}");
+}
+
+/// An ATTACH is not a delivery: a head attaching to a parked child rings nothing, drains nothing,
+/// and changes nothing about WHEN its job's ending is said - one wake, one notice, the same rule
+/// as with no head attached at all.
+#[test]
+fn an_attach_delivers_nothing_and_changes_nothing_for_a_parked_child() {
+    let dir = Scratch::new("held-child-attach");
+    let (hub, w, registry) = rung_watchers();
+    let d = deliveries(&w, Vec::new(), &dir, Duration::from_secs(600));
+    w.turn_ended(TurnEnd::Done);
+    w.ended_turn_over(&["j1".to_string()]);
+    // A head attaches while the child is parked: an event on the record, not a wake or a delivery.
+    let _head = hub.attach(
+        "tui",
+        "test",
+        letibot_sessionlog::protocol::Caps::default(),
+        0,
+    );
+    assert!(!woken(&registry), "the ATTACH door rang no wake");
+    assert!(
+        dir.records().is_empty(),
+        "the ATTACH door delivered nothing"
+    );
+    assert_eq!(w.held_count(), 0, "and it took nothing from the queue");
+    // The job ends: still one wake, still the parked child's own rule, head or no head.
+    w.settle_here(settled("j1", "exited 0", SystemTime::now()));
+    assert!(woken(&registry), "the job's ending rang the parked child");
+    let now = d.between_turns(|_| false, crate::delivery::Rule::TurnEnd);
+    assert!(now.text().contains("`j1` exited 0"), "{}", now.text());
+    let rec = dir.records();
+    assert_eq!(rec.len(), 1, "{rec:?}");
+    assert_eq!(rec[0]["rule"], "immediate:held_child", "{rec:?}");
+}
