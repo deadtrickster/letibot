@@ -84,6 +84,14 @@ impl App {
                     if k.slug.is_empty() {
                         k.slug = b.slug.clone();
                     }
+                    // The same for the brief. A child's later turn names its state and not what it
+                    // was asked (`say_a_childs_turn` sends an empty `task`), and a snapshot's fold
+                    // replaces a row rather than merging it, so a head that took the tree from a
+                    // `Hello` had no brief left to title the row with. The store titles a child
+                    // session by the first line of the brief it was spawned with - the same text.
+                    if k.task.is_empty() {
+                        k.task = b.title.clone();
+                    }
                     rows.push(k);
                 }
                 None => rows.push(SubagentState {
@@ -374,6 +382,15 @@ impl SubagentState {
         self.is_queued()
             .then(|| self.prompt.trim())
             .filter(|s| !s.is_empty())
+    }
+
+    /// Whether this row's `prompt` is the daemon's sentence about a STATE rather than what the child
+    /// was asked. A HELD child's is the wait its turn ended over, a QUEUED one's the note about the
+    /// cap, and a STOPPING one's whatever the row said last, because a stop carries no words of its
+    /// own and the wait the hold put there stays. The pane draws the first two under the row; as a
+    /// title they say which state the child is in and not WHICH child it is.
+    pub(crate) fn prompt_is_state(&self) -> bool {
+        self.held_for().is_some() || self.queued_for().is_some() || self.state == STOPPING_STATE
     }
 }
 
