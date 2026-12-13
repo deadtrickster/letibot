@@ -3338,10 +3338,13 @@ fn an_enter_queues_no_message_and_no_prompt() {
                 "Enter sent the daemon a request for a {state} child's session, which it does not have"
             );
         } else {
+            // The CHILD's store door, which is what Enter on a child asks on `main` and what the
+            // salvaged half of this test predates. The page arm above is the change this branch
+            // carries; which door the states that DO have a session ask is `main`'s rule.
             assert_eq!(
                 went,
-                Some(Action::Switch("s-sub-1".into())),
-                "Enter did not switch a {state} child, so there is nothing to say about what else it sent"
+                Some(Action::ResumeSession("s-sub-1".into())),
+                "Enter did not ask the store door for a {state} child, so there is nothing to say about what else it sent"
             );
         }
         assert!(
@@ -3594,7 +3597,10 @@ fn enter_on_a_queued_child_lands_on_its_page() {
     );
     assert!(a.fetching.is_none(), "a page is not a trip in flight");
     assert!(
-        !a.queued.contains(&Action::Switch("s-sub-1".into())),
+        !a.queued.iter().any(|a| matches!(
+            a,
+            Action::Switch(id) | Action::ResumeSession(id) if id == "s-sub-1"
+        )),
         "the page queued a trip: {:?}",
         a.queued
     );
@@ -3751,8 +3757,11 @@ fn the_child_page_gives_way_to_the_conversation_the_moment_the_child_opens() {
         "the Enter the page stood in for was not asked for"
     );
     assert!(
-        a.queued.contains(&Action::Switch("s-sub-1".into())),
-        "the page left no trip queued: {:?}",
+        a.queued.iter().any(|a| matches!(
+            a,
+            Action::ResumeSession(id) if id == "s-sub-1"
+        )),
+        "the page left no trip queued, or not the child's own store door: {:?}",
         a.queued
     );
     assert_eq!(
