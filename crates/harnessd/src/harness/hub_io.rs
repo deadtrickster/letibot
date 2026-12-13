@@ -448,12 +448,16 @@ impl SteeringSource for HubSteering {
                 CommandKind::Interrupt { reason } => {
                     // The children first, then this session: the one door an interrupt reaches a turn in
                     // flight through. Nothing here waits for the children, because a stop that blocked on
-                    // its subtree would hold the turn it is stopping open. The cause is the parent's: this
-                    // session was stopped, and its children go with it.
+                    // its subtree would hold the turn it is stopping open.
+                    //
+                    // The cause is the interrupt's own, not this session's. A daemon closing a session
+                    // interrupts it with `daemon_close`, and the children it takes down with it are
+                    // stopped by the DAEMON - final words here (`parent`) left a two-level subtree with
+                    // nothing resumable after the idle close, which is the incident this change is for.
                     stop_children_first(
                         self.subagents.as_ref(),
                         &self.hub,
-                        letibot_tools::builtins::task::StopBy::Parent,
+                        letibot_tools::builtins::task::StopBy::from_tag(&crid),
                     );
                     // And the turn's ending is told: a session the operator stopped must not ring a wake
                     // for the results it held, which is a turn nobody asked for.

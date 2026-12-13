@@ -4809,9 +4809,10 @@ impl<'a> Sessions<'a> {
                 // whether or not a turn is running: the children are stopped before it, so nothing
                 // is left computing for nobody. Parents own their children's lifecycle.
                 if let Some(h) = self.open.get_mut(session_id) {
-                    // The session that was interrupted stops its own children: the act is the
-                    // parent's, since these children go with the session the stop reached.
-                    h.stop_children(StopBy::Parent);
+                    // The cause rides the stop that reached this session: a daemon closing it interrupts
+                    // with `daemon_close` and its children are stopped by the daemon, while a stop that
+                    // came in over a head is this session's own act and its children go with it.
+                    h.stop_children(StopBy::from_tag(&cmd.client_request_id));
                     // A parked turn is still owed, so a stop between turns is the one way to
                     // end it before the reset.
                     if let Some(said) = h.interrupt_a_park(reason) {

@@ -3980,13 +3980,15 @@ impl Harness {
                             }
                             Waited::Closed => break Err(TurnFailure::Http(e)),
                             Waited::Interrupted => {
-                                let reason = self.hub.take_queued_interrupt().unwrap_or_default();
-                                // The same stop the steering door makes, cause and all: this session was
-                                // stopped, so its children go with it.
+                                let (reason, asked_by) =
+                                    self.hub.take_queued_interrupt().unwrap_or_default();
+                                // The same stop the steering door makes, cause and all: this session
+                                // was stopped, so its children go with it - and by whoever stopped
+                                // THIS one, which the interrupt's own id says.
                                 stop_children_first(
                                     Some(&self.subagents),
                                     &self.hub,
-                                    letibot_tools::builtins::task::StopBy::Parent,
+                                    letibot_tools::builtins::task::StopBy::from_tag(&asked_by),
                                 );
                                 self.stopped.store(true, Ordering::SeqCst);
                                 self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
@@ -4052,12 +4054,12 @@ impl Harness {
                                 }
                                 Waited::Closed => break Err(TurnFailure::Http(e)),
                                 Waited::Interrupted => {
-                                    let reason =
+                                    let (reason, asked_by) =
                                         self.hub.take_queued_interrupt().unwrap_or_default();
                                     stop_children_first(
                                         Some(&self.subagents),
                                         &self.hub,
-                                        letibot_tools::builtins::task::StopBy::Parent,
+                                        letibot_tools::builtins::task::StopBy::from_tag(&asked_by),
                                     );
                                     self.stopped.store(true, Ordering::SeqCst);
                                     self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
@@ -4181,14 +4183,15 @@ impl Harness {
                 // since taking the round again spends another wait on an answer the person
                 // has already given up on.
                 Waited::Interrupted => {
-                    let reason = self.hub.take_queued_interrupt().unwrap_or_default();
+                    let (reason, asked_by) = self.hub.take_queued_interrupt().unwrap_or_default();
                     // The whole stop, not only this wait's end: the steering door that takes an
                     // interrupt stops the subtree and tells the turn's ending, and a stop taken
-                    // here is the same act arriving at a different door - the same cause too.
+                    // here is the same act arriving at a different door - the same cause too, which
+                    // the interrupt's own id carries.
                     stop_children_first(
                         Some(&self.subagents),
                         &self.hub,
-                        letibot_tools::builtins::task::StopBy::Parent,
+                        letibot_tools::builtins::task::StopBy::from_tag(&asked_by),
                     );
                     self.stopped.store(true, Ordering::SeqCst);
                     // This turn's own id, before the early return: the failure it becomes is
@@ -5866,7 +5869,7 @@ impl Harness {
                         // rows stay in the ledger from `persisted` for the next persist, and nothing
                         // that acks on a stored row may run. The stop is spent here.
                         BusyWait::Leave => {
-                            let reason = self.hub.take_queued_interrupt().unwrap_or_default();
+                            let (reason, _) = self.hub.take_queued_interrupt().unwrap_or_default();
                             self.stopped.store(true, Ordering::SeqCst);
                             return Err(HarnessError::Store(format!(
                                 "row {at}: {e} — stopped while waiting for the store ({reason}); \

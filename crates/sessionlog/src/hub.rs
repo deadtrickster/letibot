@@ -2924,12 +2924,17 @@ impl Hub {
 
     /// Take a queued stop, leaving every other command where it is - a wait a person ended must
     /// not eat the prompt they typed beside it. `None` when nobody asked for a stop.
-    pub fn take_queued_interrupt(&self) -> Option<String> {
+    ///
+    /// The reason and the client-request id come back together, because the id carries WHO asked:
+    /// its prefix is the tag the stopper wrote (`StopBy::tag`), and a session that is stopped has to
+    /// stop its own children with that cause rather than its own.
+    pub fn take_queued_interrupt(&self) -> Option<(String, String)> {
         let mut g = self.lock();
         let i = (0..g.commands.len())
             .find(|&i| matches!(g.commands[i].kind, CommandKind::Interrupt { .. }))?;
-        match g.commands.remove(i)?.kind {
-            CommandKind::Interrupt { reason } => Some(reason),
+        let cmd = g.commands.remove(i)?;
+        match cmd.kind {
+            CommandKind::Interrupt { reason } => Some((reason, cmd.client_request_id)),
             _ => None,
         }
     }

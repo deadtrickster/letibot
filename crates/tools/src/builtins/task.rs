@@ -1333,6 +1333,26 @@ impl StopBy {
         }
     }
 
+    /// The cause an interrupt carries back: the tag [`StopBy::tag`] put on the front of its
+    /// client-request id. This is what lets a stopped session stop ITS children with the cause that
+    /// stopped it, instead of claiming a parent's act when a daemon closed the session under it - a
+    /// two-level subtree the idle reaper took mid-turn used to end with every grandchild's row
+    /// saying `parent`, which is final and resumes nothing.
+    ///
+    /// `job_kill` is the tag a stop of a child carries, and seen from that child's own seat its
+    /// children are stopped by their parent. An id with no tag of ours came in over a head, which is
+    /// a person's act. Both are final, so nothing is made resumable by the reading.
+    pub fn from_tag(id: &str) -> StopBy {
+        match id.split('-').next().unwrap_or("") {
+            "daemon_close" => StopBy::DaemonClose,
+            "daemon_stop" => StopBy::DaemonStop,
+            "daemon_vm_reap" => StopBy::DaemonVmReap,
+            "jobs_killed" => StopBy::JobsKilled,
+            "job_kill" => StopBy::Parent,
+            _ => StopBy::Person,
+        }
+    }
+
     /// What the interrupted child is told stopped it. Its own transcript reads these words, so an
     /// actor said here that was not there is a wrong record a second time over.
     pub fn stop_words(&self) -> &'static str {
