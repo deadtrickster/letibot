@@ -1221,6 +1221,154 @@ pub enum Finished {
     NoBranch { why: String },
 }
 
+/// WHO stopped a child, kept in `subagent_run.stopped_by` beside the `killed` state, and read at
+/// the resume door. The distinction is the whole reason it exists: a stop by a PERSON or by the
+/// PARENT is final - the child is not brought back - while a stop the DAEMON made for its own
+/// reasons (it closed the session the child ran under, it was reaping a VM, it was going away) is
+/// not something anybody asked for, and the child stays resumable.
+///
+/// The words are the store's: `as_word` is what the column holds and `from_word` reads it back.
+/// A `killed` row with no cause was written before the column existed, and the only doors that
+/// could have written it then were a person's and a parent's, so [`StopBy::from_word`] answers
+/// `Person` for `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopBy {
+    /// A person stopped this child - an act on the child itself, from outside its parent.
+    Person,
+    /// Its parent session stopped it: the parent's own `job_kill`, or the parent's turn being
+    /// interrupted and its children going with it.
+    Parent,
+    /// The daemon closed the session the child was running under. This is the idle reaper's act,
+    /// and the one that took a planner's whole subtree mid-turn with nobody asking for it.
+    DaemonClose,
+    /// The daemon is going away - a stop or a restart. An orderly one leaves the row `running`
+    /// rather than writing this; the word is here for the door that does write a stop.
+    DaemonStop,
+    /// The daemon reaped the VM this child was working in.
+    DaemonVmReap,
+    /// Nobody stopped it: its own turn ended with a job of its own still killed under it, which is
+    /// what `TaskStatus::Killed` means. Final like a stop, because its turn is over and it answered
+    /// - but not said as one, because naming a person here would be a lie about an act nobody took.
+    JobsKilled,
+}
+
+impl StopBy {
+    /// The word the column holds.
+    pub fn as_word(&self) -> &'static str {
+        match self {
+            StopBy::Person => "person",
+            StopBy::Parent => "parent",
+            StopBy::DaemonClose => "daemon:close",
+            StopBy::DaemonStop => "daemon:stop",
+            StopBy::DaemonVmReap => "daemon:vm-reap",
+            StopBy::JobsKilled => "jobs-killed",
+        }
+    }
+
+    /// The cause a row records. `None` - a `killed` row written before schema 69 - is a person's,
+    /// which is the only thing it could have been: no other door wrote `killed` then.
+    pub fn from_word(word: Option<&str>) -> StopBy {
+        match word {
+            Some("parent") => StopBy::Parent,
+            Some("jobs-killed") => StopBy::JobsKilled,
+            Some(w) if w.starts_with("daemon:") => match w {
+                "daemon:stop" => StopBy::DaemonStop,
+                "daemon:vm-reap" => StopBy::DaemonVmReap,
+                _ => StopBy::DaemonClose,
+            },
+            // Including `None`, and any word this build does not know: an unknown word is read as
+            // the final stop it looks like, because refusing a resume is the safe way wrong.
+            _ => StopBy::Person,
+        }
+    }
+
+    /// The slot's one byte, for a stop already marked on it. `BYTE_NONE` is *no stop marked*: the
+    /// kill flag alone cannot say WHO, and a settlement that arrives after the interrupt has to
+    /// carry the same word the interrupt wrote into the row.
+    pub const BYTE_NONE: u8 = 0;
+
+    /// The byte a slot holds for this cause. Total, and `from_byte` its inverse - a round trip over
+    /// asserted in `task/tests.rs`.
+    pub fn as_byte(&self) -> u8 {
+        match self {
+            StopBy::Person => 1,
+            StopBy::Parent => 2,
+            StopBy::DaemonClose => 3,
+            StopBy::DaemonStop => 4,
+            StopBy::DaemonVmReap => 5,
+            StopBy::JobsKilled => 6,
+        }
+    }
+
+    /// The cause a slot's byte says. Anything this build does not know - and `BYTE_NONE` - reads as
+    /// the child's own ending over a killed job, which is the one case with nobody's act behind it.
+    pub fn from_byte(byte: u8) -> StopBy {
+        match byte {
+            1 => StopBy::Person,
+            2 => StopBy::Parent,
+            3 => StopBy::DaemonClose,
+            4 => StopBy::DaemonStop,
+            5 => StopBy::DaemonVmReap,
+            _ => StopBy::JobsKilled,
+        }
+    }
+
+    /// Whether this stop ends the child: only an act against the child itself is final, and the
+    /// child's own ending over a killed job, which no resume would improve. A stop the daemon made
+    /// for its own reasons leaves it resumable, which is what `task_resume` asks.
+    pub fn is_final(&self) -> bool {
+        matches!(self, StopBy::Person | StopBy::Parent | StopBy::JobsKilled)
+    }
+
+    /// The prefix of the interrupt's client-request id, so a reader of the child's queue can see
+    /// whose act the interrupt was. `job_kill` keeps its own spelling: that id is what a fixture and
+    /// a parent's watcher match on for the stop a person or a parent asked for.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            StopBy::Person | StopBy::Parent => "job_kill",
+            StopBy::DaemonClose => "daemon_close",
+            StopBy::DaemonStop => "daemon_stop",
+            StopBy::DaemonVmReap => "daemon_vm_reap",
+            StopBy::JobsKilled => "jobs_killed",
+        }
+    }
+
+    /// What the interrupted child is told stopped it. Its own transcript reads these words, so an
+    /// actor said here that was not there is a wrong record a second time over.
+    pub fn stop_words(&self) -> &'static str {
+        match self {
+            StopBy::Person => {
+                "`job_kill` stopped this subagent; whatever it had written is incomplete"
+            }
+            StopBy::Parent => {
+                "its parent stopped it with `job_kill`; whatever it had written is incomplete"
+            }
+            StopBy::DaemonClose => {
+                "the daemon closed the session it was running under; whatever it had written is \
+                 incomplete"
+            }
+            StopBy::DaemonStop => "the daemon is going away; whatever it had written is incomplete",
+            StopBy::DaemonVmReap => {
+                "the daemon reaped the VM it was working in; whatever it had written is incomplete"
+            }
+            StopBy::JobsKilled => "its turn ended with a job of its own still killed under it",
+        }
+    }
+
+    /// Who is named in the sentence saying the stop did NOT happen. Only the door that asked can be
+    /// named, and a daemon close is not a `job_kill`.
+    pub fn refuser(&self) -> &'static str {
+        match self {
+            StopBy::Person => "`job_kill`",
+            StopBy::Parent => "the parent's `job_kill`",
+            StopBy::DaemonClose => "the daemon's close",
+            StopBy::DaemonStop => "the daemon's stop",
+            StopBy::DaemonVmReap => "the VM reap",
+            StopBy::JobsKilled => "the killed jobs",
+        }
+    }
+}
+
 /// Starts subagents and collects them. Starting is not running: a round's calls run in order on one
 /// thread, so a blocking start would hold every call behind it for as long as the child lived,
 /// which reads as a hang. A subagent is minutes of work, so starting one returns a handle.
@@ -1384,6 +1532,15 @@ pub trait TaskRunner: Send + Sync {
              can do. Nothing was stopped."
         ))
     }
+
+    /// Stop one child and record WHO stopped it - the fact that decides whether the child may be
+    /// brought back later, so a runner that keeps a row about the child overrides THIS one and not
+    /// `kill`. The default has no row to write, so the cause is nothing to record and it forwards.
+    fn kill_by(&self, handle: &str, by: StopBy) -> Result<String, String> {
+        let _ = by;
+        self.kill(handle)
+    }
+
     /// Say something to a session that is still working, or to a peer: the handle may name any live
     /// session. A message is not a second prompt, being an agent's utterance, so it authorises
     /// nothing. A running turn hears it at its next boundary.
@@ -1416,8 +1573,11 @@ pub trait TaskRunner: Send + Sync {
 
     /// Stop every child this session still owns: a parent being stopped stops its children first,
     /// so the tree never leaves work computing for nobody. The children, not the subtree, so the
-    /// walk down is one level per session, one result each.
-    fn stop_all(&self) -> Vec<(String, Result<String, String>)> {
+    /// walk down is one level per session, one result each. Not a restart policy.
+    ///
+    /// `by` is WHO is stopping them, and each child's row keeps the word: a daemon closing the
+    /// session is not a person stopping a child, and only the second is final at the resume door.
+    fn stop_all(&self, _by: StopBy) -> Vec<(String, Result<String, String>)> {
         Vec::new()
     }
 

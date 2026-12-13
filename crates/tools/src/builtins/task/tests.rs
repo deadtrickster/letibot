@@ -3895,3 +3895,57 @@ fn the_brief_scan_reads_paths_and_ignores_everything_else() {
         "a brief whose paths are the child's own adds nothing"
     );
 }
+
+/// The cause's two encodings are total and inverse, and the two defaults are the way wrong that is
+/// safe: a row written before the column existed has no cause and reads as a person's stop, and a
+/// slot whose kill flag was set with no cause written on it is the jobs door.
+#[test]
+fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
+    let all = [
+        StopBy::Person,
+        StopBy::Parent,
+        StopBy::DaemonClose,
+        StopBy::DaemonStop,
+        StopBy::DaemonVmReap,
+        StopBy::JobsKilled,
+    ];
+    let mut words: Vec<&str> = Vec::new();
+    let mut bytes: Vec<u8> = Vec::new();
+    for by in all {
+        words.push(by.as_word());
+        bytes.push(by.as_byte());
+        assert_eq!(StopBy::from_word(Some(by.as_word())), by, "the word {by:?}");
+        assert_eq!(StopBy::from_byte(by.as_byte()), by, "the byte {by:?}");
+    }
+    words.sort();
+    words.dedup();
+    bytes.sort();
+    bytes.dedup();
+    assert_eq!(words.len(), all.len(), "every cause has a word of its own");
+    assert_eq!(bytes.len(), all.len(), "every cause has a byte of its own");
+    assert_eq!(
+        bytes.first().copied(),
+        Some(1),
+        "0 is `BYTE_NONE`, so no cause's byte is it"
+    );
+    assert_eq!(
+        StopBy::from_word(None),
+        StopBy::Person,
+        "a row from before the column"
+    );
+    assert_eq!(StopBy::from_word(Some("nonsense")), StopBy::Person);
+    assert_eq!(StopBy::from_byte(StopBy::BYTE_NONE), StopBy::JobsKilled);
+    assert_eq!(StopBy::from_byte(99), StopBy::JobsKilled);
+    // Only a person, a parent or the jobs door ends the child for good; a daemon's word never does.
+    for by in all {
+        assert_eq!(
+            by.is_final(),
+            matches!(by, StopBy::Person | StopBy::Parent | StopBy::JobsKilled),
+            "{by:?}"
+        );
+    }
+    // The tag is the interrupt's prefix on the wire, and a person's door keeps the old word.
+    assert_eq!(StopBy::Person.tag(), "job_kill");
+    assert_eq!(StopBy::Parent.tag(), "job_kill");
+    assert_eq!(StopBy::DaemonClose.tag(), "daemon_close");
+}
