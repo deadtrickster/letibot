@@ -1391,6 +1391,11 @@ impl Harness {
 
     /// [`Harness::apply_models_line`] for a line as it was typed or queued, which is what a subagent's
     /// own thread holds: the parse and the act in one.
+    ///
+    /// The MOMENT the caller named rides through here, the same one the daemon's slash door keeps
+    /// (`Sessions::slash`): a fold has not come, so `on-compaction` still means later. Throwing it
+    /// away made a parent's `task_model NAME on-compaction` reach a parked child as an immediate
+    /// switch, and the model that was supposed to write the next summary had already gone.
     pub(crate) fn apply_a_models_line(&mut self, line: &str) -> crate::slash::SlashReply {
         match crate::slash::Slash::parse(line) {
             crate::slash::Slash::Models => self.models_listing_reply(),
@@ -1398,16 +1403,27 @@ impl Harness {
                 provider,
                 model,
                 key,
+                when,
                 subagents,
-                ..
-            } => self.apply_models_line(
-                &provider,
-                model.as_deref(),
-                key.as_deref(),
-                subagents,
-                None,
-                Vec::new(),
-            ),
+            } => {
+                // Of the moments, only the fold's survives a door with no call in flight, and for
+                // the same reason the daemon's door gives: every other one is the next call, which
+                // is what this door does. Narrowed here rather than passed whole so a `--subagents`
+                // line forwarded to this child's own children spells its moments exactly as a root's
+                // would.
+                let moment = match SwitchWhen::of_line(when) {
+                    Some(SwitchWhen::OnCompaction) => Some(SwitchWhen::OnCompaction),
+                    _ => None,
+                };
+                self.apply_models_line(
+                    &provider,
+                    model.as_deref(),
+                    key.as_deref(),
+                    subagents,
+                    moment,
+                    Vec::new(),
+                )
+            }
             other => crate::slash::SlashReply {
                 lines: vec![format!(
                     "/{line}: {other:?} is not a model verb this session answers"
