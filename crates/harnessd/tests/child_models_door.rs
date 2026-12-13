@@ -232,7 +232,7 @@ fn a_models_line_at_a_parked_child_asks_when_and_moves_nothing() {
         "the door answered with the question, not the switch: {said}"
     );
     // The card is real: a decision on the child's hub, with the cold row on it.
-    let (summary, options) = wait_for(&kid.hub, |h| card_on(h));
+    let (summary, options) = wait_for(&kid.hub, card_on);
     assert!(
         summary.contains("glm/glm-4.6"),
         "the card names the model it asks about: {summary}"
@@ -266,7 +266,7 @@ fn a_parents_forwarded_models_line_switches_the_child_without_asking() {
     // Exactly what `Harness::tell_the_children` submits for a plain `--subagents` switch.
     assert!(
         kid.hub.submit_daemon(
-            &format!("agent:{PARENT}"),
+            format!("agent:{PARENT}"),
             "subagents-model".to_string(),
             CommandKind::Slash {
                 line: "models glm/glm-4.6".into(),
