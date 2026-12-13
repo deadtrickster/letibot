@@ -2291,6 +2291,37 @@ pub(crate) fn a_later_turns_ending(
     }
 }
 
+/// The ending of a turn a child has just run, said on its PARENT's hub. Both doors that run a
+/// child's later turn go through here: [`later_turn`] on the child's own thread, and
+/// [`a_child_turn_ended`] on the worker, where a parked child's turn lands.
+///
+/// A turn that RAN says its ending, whatever the door announced going in. `a_later_turns_ending`
+/// answers `None` for a door that ran nothing, so this cannot leave a row on a word nothing takes
+/// back - and a row left on the word of the turn BEFORE this one is read as work still running.
+///
+/// `slot` is the parent's slot for this child where the door holds one. A terminal word is claimed
+/// before it is said, so a thread exiting at the same moment holds its own ending back instead of
+/// racing a second one onto the hub (`TaskSlot::ending_flags`).
+pub(crate) fn say_a_later_turns_ending(
+    registry: &letibot_sessionlog::registry::Registry,
+    parent: &str,
+    child: &str,
+    slot: Option<&TaskSlot>,
+    out: &Option<Result<Reply, HarnessError>>,
+    open: &[String],
+) {
+    let killed = slot.is_some_and(|s| s.was_killed());
+    let Some((state, said, answer)) = a_later_turns_ending(out, open, killed) else {
+        return;
+    };
+    if matches!(state, "done" | "failed")
+        && let Some(slot) = slot
+    {
+        slot.an_ending_has_been_said();
+    }
+    say_a_childs_turn(registry, parent, child, state, &said, answer);
+}
+
 /// A turn of a child after its first: `run_turn`, with the child's record moved to `running` for its
 /// length and put back when it ends, or left running when it ended because the daemon is stopping.
 /// Its answer settles the parent's slot again too - see [`ChildTurns::slot`].
@@ -2347,25 +2378,17 @@ pub fn later_turn(
     if let Some(w) = sub.job_watchers() {
         w.ended_turn_over(&open);
     }
-    let killed = turns.slot.as_ref().is_some_and(|s| s.was_killed());
-    if announces
-        && let Some(parent) = parent.as_deref()
-        && let Some((state, said, answer)) = a_later_turns_ending(&out, &open, killed)
-    {
-        // A terminal word answers a `stopping` row this child's `job_kill` left open, or the
-        // thread's exit would say a second ending for one child (`TaskSlot::ending_flags`).
-        if matches!(state, "done" | "failed")
-            && let Some(slot) = &turns.slot
-        {
-            slot.an_ending_has_been_said();
-        }
-        say_a_childs_turn(
+    // The ending of the turn this door ran, said whatever the door was. Gating it on `announces`
+    // is what left a child that answered its own wake reading `held` to its parent for good: the
+    // announce is the `running` row the turn may earn going in, the ending is owed by the turn.
+    if let Some(parent) = parent.as_deref() {
+        say_a_later_turns_ending(
             &sub.session_registry,
             parent,
             &turns.id,
-            state,
-            &said,
-            answer,
+            turns.slot.as_deref(),
+            &out,
+            &open,
         );
     }
     if let Some(slot) = &turns.slot
@@ -2458,19 +2481,9 @@ pub(crate) fn a_child_turn_ended(
     if let Some(own) = trees.of(child) {
         own.watch.ended_turn_over(open);
     }
-    // The turn's own word: the row this turn announced going in comes back out of `running` here,
-    // and a stop is not an answer (`TaskSlot::was_killed`). Said only where the announce could be
-    // made - this turn is a child of a slot in the parent's tree - so a row is never left hanging.
-    let killed = slot.was_killed();
-    let ending = a_later_turns_ending(out, open, killed);
-    if let Some((state, said, answer)) = &ending {
-        say_a_childs_turn(registry, parent, child, state, said, answer.clone());
-        // A terminal word answers a `stopping` row this child's `job_kill` left open, or the
-        // thread's exit would say a second ending for one child (`TaskSlot::ending_flags`).
-        if matches!(state, &"done" | &"failed") {
-            slot.an_ending_has_been_said();
-        }
-    }
+    // The turn's own word, through the same door the child's thread uses. Its guard is the slot
+    // above: this turn belongs to a slot in the parent's tree, so a row is never left hanging.
+    say_a_later_turns_ending(registry, parent, child, Some(&slot), out, open);
     // Read BEFORE the settlement and after the turn: `Some` is the fact that this turn's answer is
     // the child's FIRST, because the wait it was on was not an answer at all.
     let was_waiting = slot.waiting_on_a_job();

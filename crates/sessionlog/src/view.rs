@@ -332,6 +332,49 @@ pub struct SubagentView {
     pub ts: u64,
 }
 
+impl SubagentView {
+    /// Fold one event into this row: a field the event leaves empty is a field it does NOT say, so
+    /// the row keeps the word it holds. `harnessd`'s `tell_its_parent_the_model` carries only the
+    /// model, and replacing the row blanked the state to `""` - a word the parent reads as a child
+    /// whose work is not over (`harnessd::facts::still_there`). The head's fold has always merged.
+    fn said(&mut self, event: Self) {
+        let Self {
+            state,
+            prompt,
+            role,
+            task,
+            model,
+            answer,
+            slug,
+            ts,
+            ..
+        } = event;
+        if !state.is_empty() {
+            self.state = state;
+        }
+        if !prompt.is_empty() {
+            self.prompt = prompt;
+        }
+        if !role.is_empty() {
+            self.role = role;
+        }
+        if !task.is_empty() {
+            self.task = task;
+        }
+        if !model.is_empty() {
+            self.model = model;
+        }
+        if !slug.is_empty() {
+            self.slug = slug;
+        }
+        if answer.is_some() {
+            self.answer = answer;
+        }
+        // The row's place in the fold is the newest event, whatever that event said.
+        self.ts = ts;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Warned {
     pub code: String,
@@ -855,7 +898,9 @@ impl SessionView {
             // durable on the log, so a late head reads it from the replay.
             SessionEvent::DenialRaised { .. } => {}
             // A subagent spawn or finish, FOLDED: rebuilding the tree from replayed events alone is
-            // false for a session whose children predate the log.
+            // false for a session whose children predate the log. The fold is a MERGE, not a replace
+            // (`SubagentView::said`): an event says only the fields it carries, so the note that
+            // names only the model cannot blank the state a finished child's row already holds.
             SessionEvent::Subagent {
                 subagent_id,
                 state,
@@ -884,7 +929,7 @@ impl SessionView {
                     .iter_mut()
                     .find(|s| s.session_id == *subagent_id)
                 {
-                    Some(known) => *known = row,
+                    Some(known) => known.said(row),
                     None => self.subagents.push(row),
                 }
             }
