@@ -191,6 +191,17 @@ fn a_finished_child_is_resumed_from_the_store() {
         Some(Action::ResumeSession("s-sub-1".into())),
         "a child the store holds is resumed, not refused"
     );
+    // The control for the subagents pane's Enter, which says nothing: this door reads the list, finds
+    // the row not held, and may say so - only the child's own row cannot, because that ask is sent for
+    // a child that may be open.
+    assert!(
+        a.notice
+            .clone()
+            .unwrap_or_default()
+            .contains("resuming find the bug in the reader from the store"),
+        "the store door went quiet about its own act: {:?}",
+        a.notice
+    );
 }
 
 /// A child this head can no longer name keeps the popup - a card whose subagent is gone is
