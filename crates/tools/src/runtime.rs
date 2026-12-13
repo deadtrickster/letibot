@@ -525,6 +525,20 @@ impl WritesWith {
     }
 }
 
+/// WHO the door that started this call knows acted, carried by that door. `tty` says what console
+/// the command meets, not whose hand typed it, and the daemon runs its own work ungated too. A door
+/// that cannot say who acted says [`Actor::Unsaid`], and a tool refuses rather than guessing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Actor {
+    /// A person at their own console, through one of the operator's doors.
+    Person,
+    /// This session's own turn: the model's call. A tool that needs more than that asks the
+    /// runner, which owns the fact - a child of this session is a parent's stop.
+    Session,
+    /// The door did not say. An ungated call the daemon made for itself.
+    Unsaid,
+}
+
 pub struct InvokeCtx<'a> {
     pub backend: &'a dyn ExecBackend,
     pub spiller: &'a Spiller,
@@ -550,6 +564,9 @@ pub struct InvokeCtx<'a> {
     /// meets the world their console gives it. Derived from `!gated` rather than passed in,
     /// so a caller cannot disagree: a pty, their shell's rc and no paging follow from it.
     pub tty: bool,
+    /// Who this call's door knows acted. See [`Actor`]: the person's doors carry `Person`, a turn
+    /// carries `Session`, and the daemon's own ungated doors carry `Unsaid`.
+    pub actor: Actor,
     /// The gate, for a question the tool must put before it starts, today only
     /// [`InvokeCtx::grant_memory`]. `None` on the operator's own run, which has nobody left
     /// to ask, and in a runtime with no gate.
@@ -2644,7 +2661,7 @@ impl ToolRuntime {
         call: &ToolCall,
         sink: &mut dyn ToolEventSink,
     ) -> ToolResult {
-        self.run(turn_id, call, sink, true)
+        self.run(turn_id, call, sink, true, Actor::Session)
     }
 
     /// Run one call the operator made, which the admission has already answered. The gate is not
@@ -2656,7 +2673,19 @@ impl ToolRuntime {
         call: &ToolCall,
         sink: &mut dyn ToolEventSink,
     ) -> ToolResult {
-        self.run(turn_id, call, sink, false)
+        self.run(turn_id, call, sink, false, Actor::Unsaid)
+    }
+
+    /// Run one call a person made at their own console: ungated like [`Self::invoke_operator`], and
+    /// carrying that a person acted. That door is the daemon's own entry too, so a call that needs
+    /// this fact must not go through it.
+    pub fn invoke_as_person(
+        &self,
+        turn_id: &str,
+        call: &ToolCall,
+        sink: &mut dyn ToolEventSink,
+    ) -> ToolResult {
+        self.run(turn_id, call, sink, false, Actor::Person)
     }
 
     /// Bind a directory a `grant read` answer gave into this session's view, and the line the
@@ -2838,9 +2867,10 @@ impl ToolRuntime {
         call: &ToolCall,
         sink: &mut dyn ToolEventSink,
         gated: bool,
+        actor: Actor,
     ) -> ToolResult {
         let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.run_inner(turn_id, call, sink, gated)
+            self.run_inner(turn_id, call, sink, gated, actor)
         }));
         match answered {
             Ok(r) => r,
@@ -2889,6 +2919,7 @@ impl ToolRuntime {
         call: &ToolCall,
         sink: &mut dyn ToolEventSink,
         gated: bool,
+        actor: Actor,
     ) -> ToolResult {
         let Some(schema) = self.registry.get(&call.name).map(|t| t.schema()) else {
             // An unknown tool name is a miss, and clause 1 applies to it: the model
@@ -3127,6 +3158,7 @@ impl ToolRuntime {
                 // The operator's own run, and only it. `run`'s flag is the whole distinction
                 // between the two entries; see `InvokeCtx::tty`.
                 tty: !gated,
+                actor,
                 gate: gated.then_some(&self.gate),
                 plan_open: self
                     .registry
