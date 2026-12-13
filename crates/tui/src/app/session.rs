@@ -940,6 +940,9 @@ impl App {
     /// with it because what the arrival is allowed to SAY is decided here, at the ask, and cannot be
     /// read back off an answer that is the same frame for two different acts.
     pub(crate) fn wait_for_session(&mut self, id: &str, trip: Trip) {
+        // The head is going somewhere, which is the end of any page: a page is the view of a child
+        // that has nowhere to go, and it must not outlive the trip that replaces it.
+        self.child_page = None;
         self.fetching = Some(id.to_string());
         self.trip = trip;
         self.begin_attach();
@@ -958,21 +961,125 @@ impl App {
         }
     }
 
+    /// Enter on a child with no conversation: the PAGE. A `queued` child sits on the `[subagents]`
+    /// cap and an `opening` one is inside its own open, and both are refused by name at the daemon's
+    /// store door (`no such session in the store`), so the trip landed nowhere and left the person at
+    /// the row they pressed. The head holds all there is of such a child - the brief it was sent with
+    /// and the daemon's sentence about it - so it shows them, and says in words that this is a page
+    /// and not a conversation. It is not a trip: nothing is asked of the daemon, which is why the
+    /// state is not [`App::fetching`] (a `Rejected` about anything else would end it).
+    pub(crate) fn open_child_page(&mut self, id: &str) {
+        let name = self
+            .subagents
+            .iter()
+            .find(|s| s.session_id == id)
+            .map(|s| s.name())
+            .unwrap_or_else(|| self.session_label(id));
+        self.child_page = Some(id.to_string());
+        // The pane the Enter came from closes, as a switch closes it: the page takes the body.
+        self.close_surface(Surface::Subagents);
+        self.say(&format!(
+            "{name} has no session yet - showing what the head holds of it. esc gives the parent back"
+        ));
+    }
+
+    /// The row the page is drawn from, or `None` when this head is not showing a page. A child whose
+    /// row leaves the fold while its page is up leaves nothing to draw, and the page is drawn from
+    /// the row each frame rather than from a copy taken at the key press.
+    pub(crate) fn the_page_child(&self) -> Option<&SubagentState> {
+        let id = self.child_page.as_deref()?;
+        self.subagents.iter().find(|s| s.session_id == id)
+    }
+
+    /// The page's way out. The cursor goes back onto the child's own row, which is where Enter found
+    /// it, so the round trip is one key each way.
+    pub(crate) fn leave_child_page(&mut self) {
+        self.up_from = self.child_page.take();
+        self.push_surface(Surface::Subagents);
+    }
+
+    /// What a line typed while the page is up is answered with, and why: this head is seated in the
+    /// parent, and the page names a child. A prompt sent from here would run in the parent under a
+    /// screen that says something else, so the page holds the line instead of passing it through.
+    pub(crate) fn page_refusal(&self) -> Option<String> {
+        let row = self.the_page_child()?;
+        Some(format!(
+            "{} has no session yet - nothing typed here reaches it, and nothing here acts. esc gives the parent back",
+            row.name()
+        ))
+    }
+
+    /// Whether this child has a conversation this head can be seated in: the daemon's list carries a
+    /// row for it at all - a session row is only written once the harness opens, so a child parked on
+    /// the cap is not in the list whatever else the head holds - or its row has reached `running`,
+    /// which the daemon publishes only once the hub is in the registry.
+    fn child_has_a_session(&self, id: &str) -> bool {
+        self.sessions.iter().any(|b| b.session_id == id)
+            || self
+                .subagents
+                .iter()
+                .any(|s| s.session_id == id && s.state == "running")
+    }
+
+    /// The page gives way to the conversation the moment the child has one: the Enter the person
+    /// pressed is honoured then, with no second key, at the CHILD's door - the same one Enter uses, so
+    /// a child the daemon closed in the meantime is reopened rather than refused by name. A child
+    /// that ends without ever opening keeps the page: there is nothing to switch to, and its last word
+    /// is what the page draws.
+    pub(crate) fn settle_the_child_page(&mut self) {
+        let Some(id) = self.child_page.clone() else {
+            return;
+        };
+        // The row is gone from the fold, so there is no child to show: the parent's own conversation
+        // comes back rather than an empty page.
+        if !self.subagents.iter().any(|s| s.session_id == id) {
+            self.child_page = None;
+            return;
+        }
+        if !self.child_has_a_session(&id) {
+            return;
+        }
+        self.child_page = None;
+        if let Some(a) = self.enter_child(id) {
+            self.queued.push(a);
+        }
+    }
+
     /// Whether the conversation this head holds is one it is on its way out of: a switch is a round trip, so until
     /// the second `Hello` lands every row in `items` is the session being left. Not `attaching`, which is the state
-    /// where the head holds no rows at all.
+    /// where the head holds no rows at all. A child's page is the same rule for a different reason: the rows are the
+    /// parent's, and the screen is showing a child that has none of its own.
     pub(crate) fn leaving(&self) -> bool {
-        self.fetching
-            .as_deref()
-            .is_some_and(|to| to != self.session_id)
+        self.the_page_child().is_some()
+            || self
+                .fetching
+                .as_deref()
+                .is_some_and(|to| to != self.session_id)
     }
 
     /// The session this head is on its way to, as a person reads it, or `None`. Read by the status row, and the
     /// reason a switch is a state rather than a blank screen: the conversation drawn while it happens is the one
-    /// being left, and nothing in it says a move is in flight.
+    /// being left, and nothing in it says a move is in flight. A page is not a move, so it says nothing here - the
+    /// page has a line of its own ([`App::child_page_line`]).
     pub(crate) fn switching_to(&self) -> Option<String> {
+        if self.the_page_child().is_some() {
+            return None;
+        }
         let id = self.fetching.as_deref()?;
         self.leaving().then(|| self.session_label(id))
+    }
+
+    /// The status row's line for a child's page: the child's name and why it has no session, in the
+    /// daemon's own words. The row would otherwise say the parent's state while the body shows a
+    /// child, which is the half-truth the page exists to close.
+    pub(crate) fn child_page_line(&self) -> Option<String> {
+        let row = self.the_page_child()?;
+        let why = row
+            .queued_for()
+            .map(|s| s.to_string())
+            .or_else(|| row.no_session_yet().map(|s| s.to_string()))
+            .unwrap_or_else(|| "no session yet".to_string());
+        Some(format!("{} · {why}", row.name()))
     }
 
     /// Everything a seated head must ask for, in one place: attach, re-attach and the return from a switch all land
