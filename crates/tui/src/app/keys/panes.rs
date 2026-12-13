@@ -503,12 +503,13 @@ impl App {
                     self.read_queued_brief(i);
                     return ControlFlow::Break(None);
                 }
-                if let Some(why) = row.no_session_yet() {
-                    // Nothing to attach to yet, and the daemon would refuse the switch by name
-                    // anyway; saying it here keeps the operator in the pane they were using.
-                    self.say(&format!(
-                        "that subagent is {why} - nothing to attach to yet"
-                    ));
+                // Enter refuses only a child with no session to land in, and that is `opening`
+                // alone here: a queued child read its brief above. A STOPPING child has one - the
+                // stop reaches a session that is still here and closes nothing - and a child
+                // winding down is the transcript you want. The read doors (`p`, `M`) keep the
+                // wider `no_session_yet`, which is about having something to show.
+                if row.state == "opening" {
+                    self.say("that subagent is still opening - nothing to attach to yet");
                     return ControlFlow::Break(None);
                 }
                 let id = row.session_id.clone();
