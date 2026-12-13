@@ -448,8 +448,13 @@ impl SteeringSource for HubSteering {
                 CommandKind::Interrupt { reason } => {
                     // The children first, then this session: the one door an interrupt reaches a turn in
                     // flight through. Nothing here waits for the children, because a stop that blocked on
-                    // its subtree would hold the turn it is stopping open.
-                    stop_children_first(self.subagents.as_ref(), &self.hub);
+                    // its subtree would hold the turn it is stopping open. The cause is the parent's: this
+                    // session was stopped, and its children go with it.
+                    stop_children_first(
+                        self.subagents.as_ref(),
+                        &self.hub,
+                        letibot_tools::builtins::task::StopBy::Parent,
+                    );
                     // And the turn's ending is told: a session the operator stopped must not ring a wake
                     // for the results it held, which is a turn nobody asked for.
                     self.stopped.store(true, Ordering::SeqCst);

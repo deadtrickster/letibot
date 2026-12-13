@@ -24,6 +24,9 @@ use letibot_tokencore::store::{Store, TodoBy, TodoItem, TodoStatus};
 // The plan's own text, and the queue it is served from - one renderer, so the idle check
 // and the tool's reply cannot describe two different plans.
 use letibot_tools::builtins::todo::{ChildSessions, RunningChild, RunningJobs};
+// WHO stands at a stop door, kept in every child's row so a resume can tell an idle close from a
+// person's stop: see `StopBy`.
+use letibot_tools::builtins::task::StopBy;
 use std::sync::{Arc, Mutex};
 
 use crate::config::Config;
@@ -329,7 +332,7 @@ impl Court {
         let job: Job = Box::new(move |s: &mut Sessions<'static>| {
             let held = s.open.remove(&id);
             let answer = match &held {
-                Some(h) => stop_children_of(h, patience),
+                Some(h) => stop_children_of(h, patience, StopBy::DaemonStop),
                 None => (false, false),
             };
             if let Some(h) = held {
@@ -579,9 +582,10 @@ impl SubagentExit {
 
 /// One session's children, told to stop and waited for - [`Sessions::drain_subagents`]' body for
 /// one harness, so the daemon's loop and a session's own thread run the same two lines. The answer is
-/// `(told, left)`.
-fn stop_children_of(harness: &Harness, patience: std::time::Duration) -> (bool, bool) {
-    let told = harness.stop_children().is_some();
+/// `(told, left)`. `by` is the door's cause, kept in every child's row: a daemon going away is not a
+/// person stopping a child, and only the second makes the child final.
+fn stop_children_of(harness: &Harness, patience: std::time::Duration, by: StopBy) -> (bool, bool) {
+    let told = harness.stop_children(by).is_some();
     let left = !harness.wait_for_children(patience);
     (told, left)
 }
@@ -686,7 +690,7 @@ fn court_main(
         // only the second has children still running, so only the second waits.
         if s.registry.get(&id).is_none() {
             if let Some(h) = s.open.get(&id) {
-                h.stop_children();
+                h.stop_children(StopBy::DaemonClose);
                 h.close_backend();
             }
             return;
@@ -2702,8 +2706,11 @@ impl<'a> Sessions<'a> {
             let Some(harness) = self.open.get(&id) else {
                 continue;
             };
-            let (was_told, was_left) =
-                stop_children_of(harness, timeout.saturating_sub(began.elapsed()));
+            let (was_told, was_left) = stop_children_of(
+                harness,
+                timeout.saturating_sub(began.elapsed()),
+                StopBy::DaemonStop,
+            );
             if was_told {
                 told += 1;
             }
@@ -3659,7 +3666,9 @@ impl<'a> Sessions<'a> {
         }
         let said = match &held {
             Some(h) => {
-                h.stop_children();
+                // The daemon closing THIS session is not a person stopping these children: each row
+                // keeps the word, and a child closed this way stays resumable.
+                h.stop_children(StopBy::DaemonClose);
                 h.close_backend()
             }
             None => None,
@@ -4791,7 +4800,9 @@ impl<'a> Sessions<'a> {
                 // whether or not a turn is running: the children are stopped before it, so nothing
                 // is left computing for nobody. Parents own their children's lifecycle.
                 if let Some(h) = self.open.get_mut(session_id) {
-                    h.stop_children();
+                    // The session that was interrupted stops its own children: the act is the
+                    // parent's, since these children go with the session the stop reached.
+                    h.stop_children(StopBy::Parent);
                     // A parked turn is still owed, so a stop between turns is the one way to
                     // end it before the reset.
                     if let Some(said) = h.interrupt_a_park(reason) {

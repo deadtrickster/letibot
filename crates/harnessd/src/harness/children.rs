@@ -4,16 +4,19 @@
 use super::*;
 use letibot_tokencore::store::{IntentKind, Join, NewIntent};
 // `Placement` names where a child's tools run, and both the spawn and the config it builds read it.
-use letibot_tools::builtins::task::Placement;
+// `StopBy` is WHO stands at a stop door, kept in the child's row so a resume can tell the doors apart.
+use letibot_tools::builtins::task::{Placement, StopBy};
 // What a `brief_worktree` layer may drop from a child's seat: a union of denials, and nothing else.
 use letibot_tools::schema::Downgrade;
 
 impl Harness {
     /// Stop this session's children, and say so on its own log: the downward edge, for a caller that
-    /// holds a `Harness` rather than a `HubSteering`. All three stop doors go through
-    /// `stop_children_first`, which is the one implementation.
-    pub fn stop_children(&self) -> Option<String> {
-        stop_children_first(Some(&self.subagents), &self.hub)
+    /// holds a `Harness` rather than a `HubSteering`. All the stop doors go through
+    /// `stop_children_first`, which is the one implementation. `by` is WHO is stopping them, and each
+    /// child's row keeps the word: the daemon closing the session a child runs under is not a person
+    /// stopping that child, and only the second is final when a resume is asked for.
+    pub fn stop_children(&self, by: StopBy) -> Option<String> {
+        stop_children_first(Some(&self.subagents), &self.hub, by)
     }
 
     /// Why this session may NOT be parked right now, or `None` when it may: a child of this session
@@ -157,6 +160,13 @@ pub(crate) struct TaskSlot {
     /// say: an interrupted turn still returns text, so a `Done` read as an answer would hand the parent a
     /// truncated reply under the child's name. Set by `kill` before the interrupt is sent.
     killed: std::sync::atomic::AtomicBool,
+    /// WHO stopped this child, once a stop has been marked on it: the word its row keeps in
+    /// `subagent_run.stopped_by`. The kill flag alone cannot say it, and a settlement that arrives
+    /// AFTER the interrupt (a `Done` off an aborted stream, a `Killed` the turn ends on) has to
+    /// write the same word the interrupt wrote, which is why it rides the slot and not only the row.
+    /// One byte for the reason `ending_flags` is one byte; `StopBy::BYTE_NONE` until a stop names a
+    /// cause, which reads as the child's own turn ending over a killed job - nobody's act.
+    stop_by: std::sync::atomic::AtomicU8,
     /// Which session started this child: the one field supervision needs, because the tree's handle list
     /// is shared and only the owning runner may stop a child. `task_result` reads the whole list on
     /// purpose, so any ancestor can collect; stopping is the other direction and goes to the parent.
@@ -291,6 +301,7 @@ impl TaskSlot {
             }),
             settled: std::sync::Condvar::new(),
             killed: std::sync::atomic::AtomicBool::new(false),
+            stop_by: std::sync::atomic::AtomicU8::new(StopBy::BYTE_NONE),
             answer_failed: std::sync::atomic::AtomicBool::new(false),
             owner: owner.to_string(),
             exited: std::sync::atomic::AtomicBool::new(false),
@@ -514,14 +525,24 @@ impl TaskSlot {
     }
 
     /// Marked before the interrupt goes out, so a settlement that arrives a microsecond
-    /// later cannot be recorded as the child having answered.
-    pub(crate) fn kill(&self) {
+    /// later cannot be recorded as the child having answered. `by` is WHO stopped it - a person, its
+    /// parent, or the daemon closing the session it runs under - and the row keeps the word, which
+    /// is what lets a resume tell an idle close from a person's stop.
+    pub(crate) fn kill(&self, by: StopBy) {
+        self.stop_by
+            .store(by.as_byte(), std::sync::atomic::Ordering::SeqCst);
         self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
         // And the store hears it now, not when the turn winds down: a daemon that dies in
         // between must not bring back a child somebody stopped.
         if let Some(record) = &self.record {
-            record.killed();
+            record.killed(by);
         }
+    }
+
+    /// WHO stopped this child, as its slot has it. A slot no stop marked has nobody behind it, and
+    /// what settles it is the child's own turn ending.
+    pub(crate) fn stop_cause(&self) -> StopBy {
+        StopBy::from_byte(self.stop_by.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     pub(crate) fn was_killed(&self) -> bool {
@@ -642,6 +663,7 @@ impl TaskSlot {
             record.settled(
                 &status,
                 self.killed.load(std::sync::atomic::Ordering::SeqCst),
+                self.stop_cause(),
             );
         }
         let mut g = self.state.lock().expect("task slot");
@@ -1096,14 +1118,18 @@ pub(crate) fn children_stopped_notice(
 }
 
 /// Stop every child this session owns, and say so on its own log: the downward edge of a supervision
-/// tree, one function for the three doors a stop arrives through, so a stop cannot mean different things
+/// tree, one function for the doors a stop arrives through, so a stop cannot mean different things
 /// at different doors. It publishes on this session's hub, where the reader looking at it will see.
+/// `by` is the door's own cause, passed down to every child's row: a person's `job_kill` on a child
+/// and the daemon's closing of the session it ran under are not the same act, and the row is the
+/// only place that can say which one it was.
 pub(crate) fn stop_children_first(
     runner: Option<&Arc<dyn letibot_tools::builtins::task::TaskRunner>>,
     hub: &Hub,
+    by: StopBy,
 ) -> Option<String> {
     let runner = runner?;
-    let said = children_stopped_notice(&runner.stop_all())?;
+    let said = children_stopped_notice(&runner.stop_all(by))?;
     hub.warn("subagents_stopped", said.clone());
     Some(said)
 }
@@ -1122,7 +1148,8 @@ pub(crate) fn say_a_childs_estate(hub: Option<Arc<Hub>>, sub_id: &str, said: &st
 
 /// A child that ends while its own children are still on their task stops them; `None`, and nothing is
 /// stopped, when none is. A child that answers holds for its children, but one whose turn FAILS has no
-/// answer to hold, and its children would run on with nobody left to report to.
+/// answer to hold, and its children would run on with nobody left to report to. The grandchildren's
+/// cause is `Parent`: the session that owns them ended, and they end with it.
 pub(crate) fn a_child_that_ends_stops_its_own(
     runner: Option<&Arc<dyn letibot_tools::builtins::task::TaskRunner>>,
     hub: &Hub,
@@ -1130,7 +1157,7 @@ pub(crate) fn a_child_that_ends_stops_its_own(
     if runner?.unsettled_children() == 0 {
         return None;
     }
-    stop_children_first(runner, hub)
+    stop_children_first(runner, hub, StopBy::Parent)
 }
 
 /// A child's own turns after the task it was spawned for, and the door its parent's stop comes through.
@@ -1666,7 +1693,13 @@ pub(crate) fn serve_child_with(
         // A stop that landed during the task turn was spent as that turn's interrupt, so no
         // `Stop` will reach this queue: the slot's mark is the stop, and a hold must not outlive it.
         if hold.is_some() && turns.slot.as_ref().is_some_and(|s| s.was_killed()) {
-            sub.stop_children();
+            // Whatever stopped THIS child stopped its children too: the same cause, not a second act.
+            let by = turns
+                .slot
+                .as_ref()
+                .map(|s| s.stop_cause())
+                .unwrap_or(StopBy::Parent);
+            sub.stop_children(by);
             return ChildExit::Stopped;
         }
         let deadline = [
@@ -1857,7 +1890,17 @@ pub(crate) fn serve_child_with(
             // child between turns receives it. It then leaves, because an interrupt that reaches a session
             // stops it, and a stopped session that stayed would be the shape this change is against.
             ChildCommand::Stop => {
-                sub.stop_children();
+                // The interrupt reached THIS child, so its own children go with it - and on the cause
+                // the interrupt carried, which its slot holds once a stop has marked it. A child whose
+                // slot carries no stop mark (or no slot at all, a reopened one) is leaving because its
+                // parent's line ended, which is the parent's act.
+                let by = turns
+                    .slot
+                    .as_ref()
+                    .filter(|s| s.was_killed())
+                    .map(|s| s.stop_cause())
+                    .unwrap_or(StopBy::Parent);
+                sub.stop_children(by);
                 return ChildExit::Stopped;
             }
             // A clear is not a turn, so nothing runs after it: the fork lands, the row says so, and the child
@@ -3800,6 +3843,9 @@ impl HarnessTaskRunner {
             outcome: None,
             later_answer: None,
             delivered: false,
+            // Not stopped: this row is a child starting, and a `killed` row's cause belongs to no
+            // other state.
+            stopped_by: None,
             started_ms: now,
             updated_ms: now,
         };
@@ -4079,6 +4125,9 @@ impl HarnessTaskRunner {
         row.instance = self.registry.instance().to_string();
         row.resumes = run.resumes + 1;
         row.outcome = None;
+        // And no cause: the stop this row carried is over, and a `running` row naming who stopped
+        // it would be read as that stop still standing by anything looking at the row now.
+        row.stopped_by = None;
         store.with(|s| s.put_subagent_run(&row).map_err(|e| e.to_string()))?;
         // A slot left by an earlier life of this handle in this daemon (an exited thread) is
         // replaced, so `task_result` reads the child that is running now.
@@ -4674,10 +4723,28 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         Ok(WorktreeHandle { handle, placement })
     }
 
+    /// The `job_kill` tool's door, where nobody named a cause. Whoever holds this runner is the one
+    /// asking, so the child's own parent records a parent's stop; a stop that reaches a child through
+    /// a runner that is NOT its parent is an act on the child from outside that line, and the row
+    /// reads it as a person's - the final reading, which is the safe way wrong.
+    fn kill(&self, handle: &str) -> Result<String, String> {
+        let mine = self
+            .slots
+            .lock()
+            .expect("task slots")
+            .iter()
+            .any(|(h, s)| h == handle && s.owner == self.base.session_id);
+        self.kill_by(handle, if mine { StopBy::Parent } else { StopBy::Person })
+    }
+
     /// Stop a subagent by interrupting the turn it is running: the child spends its life inside `submit`, and
     /// the door that reaches a running turn is its own steering, addressed at the child's hub. The answer
     /// decides the return, because a tool may not report a state change the daemon refused.
-    fn kill(&self, handle: &str) -> Result<String, String> {
+    ///
+    /// `by` is WHO stands at the door, and the child's row keeps the word - which is the whole reason
+    /// this is not simply `kill`: a `killed` row with no cause reads as a person's stop, and the
+    /// daemon closing the session a child ran under is not one.
+    fn kill_by(&self, handle: &str, by: StopBy) -> Result<String, String> {
         let slot = self
             .slots
             .lock()
@@ -4702,7 +4769,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             });
         };
         if slot.is_queued() {
-            slot.kill();
+            slot.kill(by);
             // And what was said to it goes with it: a child that never started never reads its
             // messages, and a row left open would be delivered to nothing for ever.
             let dropped = self.drop_the_messages_of_a_child_that_never_started(handle);
@@ -4719,7 +4786,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             None => {
                 let opening = self.registry.opening(handle);
                 if opening {
-                    slot.kill();
+                    slot.kill(by);
                 }
                 match self.registry.get(handle) {
                     Some(hub) => Some(hub),
@@ -4748,14 +4815,13 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         let f = hub.submit(
             letibot_sessionlog::hub::DAEMON_SUBMITTER,
             format!(
-                "job_kill-{}",
+                "{}-{}",
+                by.tag(),
                 letibot_sessionlog::registry::short_id(handle)
             ),
             0,
             letibot_sessionlog::CommandKind::Interrupt {
-                reason: "`job_kill` stopped this subagent; whatever it had written is \
-                         incomplete"
-                    .into(),
+                reason: by.stop_words().into(),
             },
         );
         match &f {
@@ -4763,7 +4829,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 // Marked only once the daemon said yes: the flag is what makes `task_result` say *stopped* rather
                 // than *answered*, so setting it for a refused interrupt would make a running child look settled.
                 // The child may still settle before this line, which with the acceptance reads as the stop it is.
-                slot.kill();
+                slot.kill(by);
                 // A child already blocked in its hold reads the mark only when it looks again.
                 hub.wake_its_own_reader();
                 // And every reader of its row: the turn is stopping, not running, from this line.
@@ -4776,9 +4842,10 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 ))
             }
             other => Err(format!(
-                "`job_kill` did NOT stop `{handle}`: the daemon refused the interrupt and \
+                "{} did NOT stop `{handle}`: the daemon refused the interrupt and \
                  answered {other:?}. Nothing was stopped — do not read this as a stop, and the \
-                 same spelling will reach the same answer."
+                 same spelling will reach the same answer.",
+                by.refuser()
             )),
         }
     }
@@ -5492,14 +5559,17 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
     /// Stop every child this session still owns: the downward edge. A session being stopped stops its
     /// children first, so nothing computes for nobody. Which children is `stoppable_children`'s, pure; here it
     /// is the delivery, one `kill` per handle, and each child stops its own. Not a restart policy.
-    fn stop_all(&self) -> Vec<(String, Result<String, String>)> {
+    ///
+    /// `by` is the door's own cause and it OVERRIDES the owner test `kill` would make: these are
+    /// children of this session, but the daemon closing the session is not this session stopping them.
+    fn stop_all(&self, by: StopBy) -> Vec<(String, Result<String, String>)> {
         let mine = stoppable_children(
             &self.slots.lock().expect("task slots"),
             &self.base.session_id,
         );
         mine.into_iter()
             .map(|handle| {
-                let said = self.kill(&handle);
+                let said = self.kill_by(&handle, by);
                 (handle, said)
             })
             .collect()

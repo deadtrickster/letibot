@@ -3981,7 +3981,13 @@ impl Harness {
                             Waited::Closed => break Err(TurnFailure::Http(e)),
                             Waited::Interrupted => {
                                 let reason = self.hub.take_queued_interrupt().unwrap_or_default();
-                                stop_children_first(Some(&self.subagents), &self.hub);
+                                // The same stop the steering door makes, cause and all: this session was
+                                // stopped, so its children go with it.
+                                stop_children_first(
+                                    Some(&self.subagents),
+                                    &self.hub,
+                                    letibot_tools::builtins::task::StopBy::Parent,
+                                );
                                 self.stopped.store(true, Ordering::SeqCst);
                                 self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
                                 self.settle_outage(false);
@@ -4048,7 +4054,11 @@ impl Harness {
                                 Waited::Interrupted => {
                                     let reason =
                                         self.hub.take_queued_interrupt().unwrap_or_default();
-                                    stop_children_first(Some(&self.subagents), &self.hub);
+                                    stop_children_first(
+                                        Some(&self.subagents),
+                                        &self.hub,
+                                        letibot_tools::builtins::task::StopBy::Parent,
+                                    );
                                     self.stopped.store(true, Ordering::SeqCst);
                                     self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
                                     self.settle_outage(false);
@@ -4174,8 +4184,12 @@ impl Harness {
                     let reason = self.hub.take_queued_interrupt().unwrap_or_default();
                     // The whole stop, not only this wait's end: the steering door that takes an
                     // interrupt stops the subtree and tells the turn's ending, and a stop taken
-                    // here is the same act arriving at a different door.
-                    stop_children_first(Some(&self.subagents), &self.hub);
+                    // here is the same act arriving at a different door - the same cause too.
+                    stop_children_first(
+                        Some(&self.subagents),
+                        &self.hub,
+                        letibot_tools::builtins::task::StopBy::Parent,
+                    );
                     self.stopped.store(true, Ordering::SeqCst);
                     // This turn's own id, before the early return: the failure it becomes is
                     // published from this field, and a stale one is a failure no head can place.

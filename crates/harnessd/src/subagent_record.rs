@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use letibot_sessionlog::registry::Registry;
 use letibot_tokencore::store::{Store, SubagentRun};
 use letibot_tools::builtins::task::{
-    Downgrade, Placement, RestoreMode, TaskSpec, TaskStatus, WorktreePlacement,
+    Downgrade, Placement, RestoreMode, StopBy, TaskSpec, TaskStatus, WorktreePlacement,
 };
 use letibot_transcript::TranscriptItem;
 use serde::{Deserialize, Serialize};
@@ -273,10 +273,12 @@ impl SubagentRecord {
         }
     }
 
-    /// The child's first turn settled - or was stopped. `killed` is the slot's own flag. The
-    /// one judgement here is the shutdown: once the daemon has begun to stop, whatever ends the
-    /// child's turn is the daemon's ending and not the child's.
-    pub fn settled(&self, status: &TaskStatus, killed: bool) {
+    /// The child's first turn settled - or was stopped. `killed` is the slot's own flag and `by` is
+    /// WHO its slot says made the stop: a settlement that is not a stop carries the child's own
+    /// ending, and a stop writes the cause beside the state. The one judgement here is the shutdown:
+    /// once the daemon has begun to stop, whatever ends the child's turn is the daemon's ending and
+    /// not the child's.
+    pub fn settled(&self, status: &TaskStatus, killed: bool, by: StopBy) {
         self.ensure_written();
         let wrote = if self.registry.is_stopping() {
             // The daemon's ending, not the child's. `Registry::close` interrupts every turn in
@@ -289,7 +291,7 @@ impl SubagentRecord {
         } else {
             match status {
                 TaskStatus::Done { .. } | TaskStatus::Failed { .. } if killed => {
-                    return self.killed();
+                    return self.killed(by);
                 }
                 TaskStatus::Done { answer, .. } => self.store.with(|s| {
                     s.settle_subagent_run(&self.child, "done", Some(answer))
@@ -300,11 +302,13 @@ impl SubagentRecord {
                         .map_err(|e| e.to_string())
                 }),
                 // A row of its own: a restart must not bring this back as a child that
-                // answered, and the row keeps the answer and what died under it.
+                // answered, and the row keeps the answer and what died under it. The cause is the
+                // slot's, which nobody stopped this child marks as its own ending over a killed job
+                // rather than leaving a `killed` row with no cause to be read as a person's stop.
                 TaskStatus::Killed { answer, why } => self.store.with(|s| {
-                    s.settle_subagent_run(
+                    s.stop_subagent_run(
                         &self.child,
-                        "killed",
+                        by.as_word(),
                         Some(&format!("{why}\n\n{answer}")),
                     )
                     .map_err(|e| e.to_string())
@@ -389,16 +393,19 @@ impl SubagentRecord {
         }
     }
 
-    /// A person or a parent stopped this child - written at the moment the stop is accepted
-    /// so a daemon that dies before the child's turn winds down does not bring back a child
-    /// somebody stopped. During an orderly shutdown the stop is the daemon's: nothing is written.
-    pub fn killed(&self) {
+    /// This child was stopped, and by WHOM - written at the moment the stop is accepted so a daemon
+    /// that dies before the child's turn winds down does not bring back a child somebody stopped.
+    /// The cause is the point of the write: only a person's or a parent's stop is final at the resume
+    /// door, and the daemon closing the session a child ran under is neither. During an orderly
+    /// shutdown the stop is the daemon's own going and nothing is written, which leaves the row
+    /// `running` for the next daemon to take back.
+    pub fn killed(&self, by: StopBy) {
         if self.registry.is_stopping() {
             return;
         }
         self.ensure_written();
         if let Err(why) = self.store.with(|s| {
-            s.settle_subagent_run(&self.child, "killed", Some("stopped"))
+            s.stop_subagent_run(&self.child, by.as_word(), Some("stopped"))
                 .map_err(|e| e.to_string())
         }) {
             eprintln!("  {} · its stop was not recorded ({why})", self.child);
@@ -477,7 +484,9 @@ pub fn decide(
             };
             return Decision::Deliver(status);
         }
-        // Delivered, stopped by somebody, or already given up on.
+        // Delivered, stopped, or already given up on. A `killed` row is left here whatever cause
+        // it carries: a daemon's close makes the child RESUMABLE, but resuming is the parent's act
+        // through `task_resume`, not something the subtree is respawned for on its own.
         _ => return Decision::Leave,
     }
     let spec = match RecordedSpec::from_json(&run.spec_json).and_then(|r| r.spec()) {
@@ -589,9 +598,35 @@ pub fn recorded_status(run: &SubagentRun, instance: &str) -> TaskStatus {
             child: None,
         },
         "failed" => TaskStatus::Failed { why: outcome },
-        "killed" => TaskStatus::Failed {
-            why: "it was stopped by a person or by its parent, and is not brought back".into(),
-        },
+        "killed" => {
+            // The cause, not only the state. A row with no cause was written before the column
+            // existed and reads as the person's stop it was; a stop the daemon made for its own
+            // reasons says who and says the child can be brought back.
+            match StopBy::from_word(run.stopped_by.as_deref()) {
+                StopBy::Person => TaskStatus::Failed {
+                    why: "it was stopped by a person, and is not brought back".into(),
+                },
+                StopBy::Parent => TaskStatus::Failed {
+                    why: format!(
+                        "it was stopped by its parent `{}`, and is not brought back",
+                        run.parent_id
+                    ),
+                },
+                StopBy::JobsKilled => TaskStatus::Failed {
+                    why: format!(
+                        "its turn ended with a job of its own still killed under it, and it is not \
+                         brought back: {outcome}"
+                    ),
+                },
+                by => TaskStatus::Failed {
+                    why: format!(
+                        "the daemon stopped it while it was working ({}), and nothing is running \
+                         it now; {resume}",
+                        by.as_word()
+                    ),
+                },
+            }
+        }
         "running" if run.instance != instance => TaskStatus::Failed {
             why: format!(
                 "it was running when the daemon that ran it stopped, and nothing is running it \
@@ -812,11 +847,38 @@ pub fn resumable(
             ));
         }
         "killed" => {
-            return Err(format!(
-                "`{h}` was stopped by a person or by its parent, so it is not brought back; \
-                 start the work again with `task_start` if it is still wanted. Nothing was \
-                 spawned."
-            ));
+            // A stop is final by WHO made it, not by the word in `state`. A person's `job_kill` or
+            // its parent's ends the child; a stop the DAEMON made for its own reasons (it closed the
+            // session the child ran under, it was going away, it reaped the VM) is nothing anybody
+            // asked for, and falls through to the ordinary checks below so the child can be brought
+            // back. The check is on the row, not on `is_stopping()`: a stop that has already settled
+            // the row must still answer the same after the daemon that made it has gone.
+            match StopBy::from_word(run.stopped_by.as_deref()) {
+                StopBy::Parent => {
+                    return Err(format!(
+                        "`{h}` was stopped by its parent `{}`, so it is not brought back; start \
+                         the work again with `task_start` if it is still wanted. Nothing was \
+                         spawned.",
+                        run.parent_id
+                    ));
+                }
+                StopBy::JobsKilled => {
+                    return Err(format!(
+                        "`{h}` ended its own turn with a job of its own still killed under it, so \
+                         it is not brought back; start the work again with `task_start` if it is \
+                         still wanted. Nothing was spawned."
+                    ));
+                }
+                StopBy::Person => {
+                    return Err(format!(
+                        "`{h}` was stopped by a person, so it is not brought back; start the work \
+                         again with `task_start` if it is still wanted. Nothing was spawned."
+                    ));
+                }
+                // `daemon:close`, `daemon:stop`, `daemon:vm-reap`, and any cause this build does not
+                // name: the daemon's act, and the child is still there to bring back.
+                _ => {}
+            }
         }
         _ => {}
     }

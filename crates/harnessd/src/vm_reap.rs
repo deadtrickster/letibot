@@ -447,7 +447,14 @@ pub fn pass(
                         },
                     );
                 }
-                let _ = store.settle_subagent_run(&run.child_id, "killed", Some(&why));
+                // A stop, and the cause is the daemon's own reap of the VM it was working in - which
+                // is why this is `stop_subagent_run` and not a `killed` settlement: nobody asked for
+                // this child to end, so it stays resumable.
+                let _ = store.stop_subagent_run(
+                    &run.child_id,
+                    letibot_tools::builtins::task::StopBy::DaemonVmReap.as_word(),
+                    Some(&why),
+                );
                 said.push(format!("{} · {why}", run.child_id));
             }
             continue;
