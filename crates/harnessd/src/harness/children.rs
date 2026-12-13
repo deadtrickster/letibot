@@ -2341,9 +2341,9 @@ pub(crate) fn a_later_turns_ending(
 /// answers `None` for a door that ran nothing, so this cannot leave a row on a word nothing takes
 /// back - and a row left on the word of the turn BEFORE this one is read as work still running.
 ///
-/// `slot` is the parent's slot for this child where the door holds one. A terminal word is claimed
-/// before it is said, so a thread exiting at the same moment holds its own ending back instead of
-/// racing a second one onto the hub (`TaskSlot::ending_flags`).
+/// `slot` is the parent's slot for this child where the door holds one: a terminal word CLOSES an
+/// open `stopping` row (`TaskSlot::an_ending_has_been_said`), the row the child's thread asks about
+/// at its exit. `TaskSlot::claim_ending` answers a different question, a child that never opened.
 pub(crate) fn say_a_later_turns_ending(
     registry: &letibot_sessionlog::registry::Registry,
     parent: &str,
