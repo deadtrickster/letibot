@@ -191,16 +191,31 @@ fn a_finished_child_is_resumed_from_the_store() {
         Some(Action::ResumeSession("s-sub-1".into())),
         "a child the store holds is resumed, not refused"
     );
-    // The control for the subagents pane's Enter, which says nothing: this door reads the list, finds
-    // the row not held, and may say so - only the child's own row cannot, because that ask is sent for
-    // a child that may be open.
+    // A settlement line is a CHILD's row, so its door is quiet - see
+    // `enter_on_a_child_the_list_says_is_not_live_says_nothing_on_the_way`. The control belongs to a
+    // door that reads the list and finds nothing holding the row: that one may say so, and does.
+    let mut b = app();
+    let mut fresh = brief("s-sub-1", "find the bug in the reader", false);
+    fresh.parent_session_id = Some("s".into());
+    fresh.live = false;
+    fresh.stored_items = 40;
+    b.apply(hello(
+        "s",
+        vec![brief("s", "parent", false), fresh],
+        Hub::new("s").snapshot(),
+    ));
+    assert_eq!(
+        b.switch_to("s-sub-1".into()),
+        Some(Action::ResumeSession("s-sub-1".into())),
+        "the list's door is the store door for a row it does not hold"
+    );
     assert!(
-        a.notice
+        b.notice
             .clone()
             .unwrap_or_default()
             .contains("resuming find the bug in the reader from the store"),
-        "the store door went quiet about its own act: {:?}",
-        a.notice
+        "the list's door went quiet about its own act: {:?}",
+        b.notice
     );
 }
 
