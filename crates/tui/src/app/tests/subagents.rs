@@ -3796,6 +3796,61 @@ fn the_child_page_gives_way_to_the_conversation_the_moment_the_child_opens() {
     );
 }
 
+/// The deferred Enter belongs to the PAGE and dies with it. A person who pressed Enter on a queued
+/// child, read what the page said, and pressed Esc has not asked to be switched anywhere - so when
+/// that child opens two minutes later the head must not move them. The page IS the deferral: there is
+/// no second flag to clear, and that is exactly why this is pinned, since a flag would be the easy
+/// wrong way to build it.
+#[test]
+fn a_deferred_enter_is_abandoned_when_the_person_leaves_the_page() {
+    let mut a = a_parent_with_an_unopened_child(
+        "queued",
+        "queued: waiting for a place",
+        "port the widgets",
+    );
+    a.key(Key::Enter);
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "the premise: a page is up"
+    );
+    // The person reads it and walks away.
+    a.key(Key::Esc);
+    assert_eq!(a.child_page, None, "Esc did not take the page with it");
+    assert_eq!(a.fetching, None, "leaving the page asked for a session");
+
+    // The child opens anyway.
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "running".into(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: "port-widgets".into(),
+        },
+    )));
+    assert_eq!(
+        a.fetching, None,
+        "the page's deferred Enter fired for a person who had left it"
+    );
+    assert!(
+        !a.queued.iter().any(|x| matches!(
+            x,
+            Action::ResumeSession(id) | Action::Switch(id) if id == "s-sub-1"
+        )),
+        "a trip was queued to a child the person stopped asking for: {:?}",
+        a.queued
+    );
+    assert_ne!(
+        a.session_id, "s-sub-1",
+        "the head moved to a child nobody entered"
+    );
+}
+
 /// A child that ends without ever opening has nothing to switch to, so its page stays and says the
 /// daemon's last sentence about it rather than the waiting one: the failure is read where the brief
 /// is, and the head does not fall back to the parent's screen as though the page had been answered.
