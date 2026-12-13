@@ -3984,11 +3984,21 @@ fn the_cause_rides_the_interrupt_it_came_on() {
     // `job_kill` is one tag for a person and a parent: from the stopped child's seat, its own
     // children are stopped by their parent.
     assert_eq!(StopBy::from_tag("job_kill-shortid"), StopBy::Parent);
-    // An id of no tag of ours is a head's request, and a head's act is a person's.
-    assert_eq!(StopBy::from_tag(""), StopBy::Person);
-    assert_eq!(StopBy::from_tag("a-heads-id"), StopBy::Person);
+    // No tag of ours: a head's own id is `"<head kind>-<n>"`, and only the four kinds an operator
+    // attaches as are a PERSON's hand. Any other name is a door that did not say who acted.
+    assert_eq!(StopBy::from_tag("tui-42"), StopBy::Person);
+    assert_eq!(StopBy::from_tag("remote-7"), StopBy::Person);
+    assert_eq!(StopBy::from_tag("acp-1"), StopBy::Person);
+    assert_eq!(StopBy::from_tag("editor-900"), StopBy::Person);
+    assert_eq!(StopBy::from_tag("subagents-model"), StopBy::Unsaid);
+    assert_eq!(StopBy::from_tag(""), StopBy::Unsaid);
+    assert_eq!(StopBy::from_tag("a-heads-id"), StopBy::Unsaid);
+    assert_eq!(StopBy::from_tag("nothing-of-ours").as_word(), "unsaid");
     assert!(StopBy::from_tag("job_kill-x").is_final());
-    assert!(StopBy::from_tag("nothing-of-ours").is_final());
+    assert!(
+        StopBy::from_tag("nothing-of-ours").is_final(),
+        "an unsaid stop refuses a resume, which is the safe way to be wrong"
+    );
     // An ancestor's id carries the actor after a `:` at its end (`interrupt_id`), because a session
     // id is full of the `-` this reader cuts on. The round trip is the proof of the encoding, so it
     // is run over the shapes a real handle comes in: a bare id, a subhandle, a bridge's uuid.

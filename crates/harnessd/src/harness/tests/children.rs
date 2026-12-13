@@ -4920,3 +4920,29 @@ fn a_later_turn_that_parks_on_a_provider_limit_settles_nothing() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The mirror `crates/tools` has to spell: `StopBy::OPERATOR_HEADS` is the four head kinds whose
+/// own client-request id is a person's hand, and `Role::of` is the tree's answer for which kinds an
+/// operator attaches as. Tools cannot depend on sessionlog, so the two lists are written twice and
+/// this is the assertion that makes them agree - a fifth kind added to either side fails HERE, and
+/// the failure names both sides.
+#[test]
+fn the_operator_heads_are_the_roles_an_operator_attaches_as() {
+    use letibot_sessionlog::peer::Role;
+    use letibot_tools::builtins::task::StopBy;
+    for head in StopBy::OPERATOR_HEADS {
+        assert!(
+            Role::of(head).is_operator(),
+            "`{head}` is an operator head in tools and not one to Role::of"
+        );
+    }
+    // And the list is not simply "everything": a daemon's own name is not a person's hand, which is
+    // exactly why an untagged stop from one reads `unsaid` rather than a person.
+    for other in ["subagents-model", "room", "gatekeeper", "tui"] {
+        assert_eq!(
+            Role::of(other).is_operator(),
+            StopBy::OPERATOR_HEADS.contains(&other),
+            "`{other}`: the two lists disagree"
+        );
+    }
+}

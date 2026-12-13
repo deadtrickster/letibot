@@ -1257,6 +1257,12 @@ pub enum StopBy {
     /// what `TaskStatus::Killed` means. Final like a stop, because its turn is over and it answered
     /// - but not said as one, because naming a person here would be a lie about an act nobody took.
     JobsKilled,
+    /// A LIVE stop whose door did not say who acted: an interrupt whose id is neither a tag of ours
+    /// nor a head's own. Filing it as a person's was the last place the tree invented an actor - a
+    /// daemon's own act, read as somebody's. Final like a person's, because refusing a resume is
+    /// the safe way to be wrong; said as nobody, because no person stood there. A ROW whose column
+    /// is `NULL` is still [`StopBy::Person`]: a row written before the column has no other meaning.
+    Unsaid,
 }
 
 impl StopBy {
@@ -1264,6 +1270,12 @@ impl StopBy {
     const ANCESTOR: &'static str = "ancestor";
     /// [`Self::ANCESTOR`] with the separator that introduces the handle.
     const ANCESTOR_PREFIX: &'static str = "ancestor:";
+
+    /// The head kinds whose own client-request id is a PERSON's hand: exactly the four names
+    /// `letibot_sessionlog::peer::Role::of` answers [`Role::Operator`] for. Spelled here because
+    /// this crate cannot depend on that one, and pinned by
+    /// `the_operator_heads_are_the_roles_an_operator_attaches_as` in the harness, which can see both.
+    pub const OPERATOR_HEADS: [&'static str; 4] = ["tui", "remote", "acp", "editor"];
 
     /// The word the column holds. An ancestor's carries its handle after a `:`, because a session
     /// id never holds one (they are minted as `s-<digits>`, `sub-<digits>`, `cc-<uuid>` and
@@ -1278,6 +1290,7 @@ impl StopBy {
             StopBy::DaemonStop => "daemon:stop".to_string(),
             StopBy::DaemonVmReap => "daemon:vm-reap".to_string(),
             StopBy::JobsKilled => "jobs-killed".to_string(),
+            StopBy::Unsaid => "unsaid".to_string(),
         }
     }
 
@@ -1314,7 +1327,11 @@ impl StopBy {
     pub fn is_final(&self) -> bool {
         matches!(
             self,
-            StopBy::Person | StopBy::Parent | StopBy::Ancestor(_) | StopBy::JobsKilled
+            StopBy::Person
+                | StopBy::Parent
+                | StopBy::Ancestor(_)
+                | StopBy::JobsKilled
+                | StopBy::Unsaid
         )
     }
 
@@ -1331,6 +1348,7 @@ impl StopBy {
             StopBy::DaemonStop => "daemon_stop".to_string(),
             StopBy::DaemonVmReap => "daemon_vm_reap".to_string(),
             StopBy::JobsKilled => "jobs_killed".to_string(),
+            StopBy::Unsaid => "unsaid".to_string(),
         }
     }
 
@@ -1378,7 +1396,11 @@ impl StopBy {
             "daemon_vm_reap" => StopBy::DaemonVmReap,
             "jobs_killed" => StopBy::JobsKilled,
             "job_kill" => StopBy::Parent,
-            _ => StopBy::Person,
+            // No tag of ours: a head's own client-request id is `"<head kind>-<n>"`, so the head
+            // names whose hand it was. A head kind that is an operator's IS a person's act; any
+            // other name here is a door that did not say who stopped the child.
+            head if Self::OPERATOR_HEADS.contains(&head) => StopBy::Person,
+            _ => StopBy::Unsaid,
         }
     }
 
@@ -1416,6 +1438,10 @@ impl StopBy {
                 "the daemon reaped the VM it was working in; whatever it had written is incomplete"
                     .to_string()
             }
+            StopBy::Unsaid => {
+                "the door that stopped it did not say who; whatever it had written is incomplete"
+                    .to_string()
+            }
             StopBy::JobsKilled => {
                 "its turn ended with a job of its own still killed under it".to_string()
             }
@@ -1436,6 +1462,7 @@ impl StopBy {
             StopBy::DaemonStop => "the daemon's stop".to_string(),
             StopBy::DaemonVmReap => "the VM reap".to_string(),
             StopBy::JobsKilled => "the killed jobs".to_string(),
+            StopBy::Unsaid => "the door that did not say who".to_string(),
         }
     }
 }
