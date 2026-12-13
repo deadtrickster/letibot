@@ -3949,3 +3949,35 @@ fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
     assert_eq!(StopBy::Parent.tag(), "job_kill");
     assert_eq!(StopBy::DaemonClose.tag(), "daemon_close");
 }
+
+/// The cause rides the interrupt it came on: `from_tag` reads back what `tag` wrote, and the two
+/// readings that are NOT a round trip are the ones that matter - a stop of a child seen from that
+/// child's own seat stops ITS children as their parent, and an id with no tag of ours came in over
+/// a head, which is a person's act. Both are final, so no reading makes a child resumable that a
+/// person ended.
+#[test]
+fn the_cause_rides_the_interrupt_it_came_on() {
+    for by in [
+        StopBy::DaemonClose,
+        StopBy::DaemonStop,
+        StopBy::DaemonVmReap,
+        StopBy::JobsKilled,
+    ] {
+        let id = format!("{}-shortid", by.tag());
+        assert_eq!(StopBy::from_tag(&id), by, "the tag of {by:?}");
+    }
+    // The three closes are the daemon's own acts, and a child they stopped stays the parent's to
+    // bring back. A job the daemon killed is final, because somebody asked for that job to go.
+    assert!(!StopBy::from_tag("daemon_close-x").is_final());
+    assert!(!StopBy::from_tag("daemon_stop-x").is_final());
+    assert!(!StopBy::from_tag("daemon_vm_reap-x").is_final());
+    assert!(StopBy::from_tag("jobs_killed-x").is_final());
+    // `job_kill` is one tag for a person and a parent: from the stopped child's seat, its own
+    // children are stopped by their parent.
+    assert_eq!(StopBy::from_tag("job_kill-shortid"), StopBy::Parent);
+    // An id of no tag of ours is a head's request, and a head's act is a person's.
+    assert_eq!(StopBy::from_tag(""), StopBy::Person);
+    assert_eq!(StopBy::from_tag("a-heads-id"), StopBy::Person);
+    assert!(StopBy::from_tag("job_kill-x").is_final());
+    assert!(StopBy::from_tag("nothing-of-ours").is_final());
+}

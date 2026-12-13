@@ -1098,6 +1098,152 @@ fn a_child_stopped_while_queued_publishes_its_ending_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A parent with a store under it and one place per tree, so the next spawn queues: a queued child
+/// is stopped with no turn, no hub and no model in flight, which is the one shape in which a stop's
+/// CAUSE can be read with nothing else deciding the row. Returns the parent's runner, the child's
+/// handle and slot, and a second reader of the same store.
+fn a_parent_with_a_queued_child(
+    tag: &str,
+) -> (HarnessTaskRunner, String, Arc<TaskSlot>, Store, PathBuf) {
+    use crate::leticode_config::WhenFull;
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let dir =
+        letibot_sessionlog::testing::scratch_root().join(format!("{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-parent".into();
+    // The record lives in a store before the runner is built: the child's own record is made from
+    // this config, and a stop has to land in the same file the parent's door reads.
+    base.store = Some(dir.join("sessions.db"));
+    base.leticode.subagents.max_running = Some(1);
+    base.leticode.subagents.when_full = Some(WhenFull::Queue);
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    registry
+        .create_under("s-parent", "the parent", Default::default(), None)
+        .expect("the parent's hub");
+    let runner = HarnessTaskRunner::for_enqueue(&parts, base, registry, Vec::new());
+    *runner
+        .local_window
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Some(32_768));
+    let limits = runner.base.leticode.child_limits();
+    let tree = crate::harness::admission::tree_key(&runner.slots);
+    let _place = runner
+        .trees
+        .admission
+        .try_admit(tree, limits)
+        .expect("the one place");
+    let handle = runner
+        .start("count the files", &a_host_spec())
+        .expect("the spawn queues rather than refusing");
+    let slot = the_slot(&runner, &handle);
+    let store = Store::open(&dir.join("sessions.db")).expect("the store");
+    (runner, handle, slot, store, dir)
+}
+
+/// The row as the store holds it, ready to assert on: the state word and the cause beside it.
+fn the_rows_cause(store: &Store, handle: &str) -> (String, Option<String>) {
+    let run = store
+        .subagent_run(handle)
+        .expect("the row reads")
+        .expect("a spawn writes its row");
+    (run.state, run.stopped_by)
+}
+
+/// `job_kill` from the parent is the one stop that ends the child for good, and the row says whose
+/// it was: the state word alone could not tell this apart from the daemon closing the session.
+#[test]
+fn a_child_its_parent_job_killed_refuses_and_names_the_parent() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-parent-kill");
+    runner.kill(&handle).expect("a queued child can be stopped");
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        ("killed".to_string(), Some("parent".to_string())),
+        "the row says whose stop this was"
+    );
+    let why = runner
+        .resume(&handle)
+        .expect_err("a parent's own kill is final");
+    assert!(why.contains("stopped by its parent"), "{why}");
+    assert!(
+        why.contains("s-parent"),
+        "the refusal names the parent: {why}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same door reached through a runner that is NOT the child's parent - an operator's `job_kill`
+/// on a session the daemon holds - is a person's act on the child, and the row says so. A parent
+/// asking for that child back is refused the same way, and the sentence says a person did it.
+#[test]
+fn a_child_a_person_job_killed_refuses_and_says_a_person() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-person-kill");
+    // A second session's runner over the same slots and the same store: this is the door a person
+    // knocks on, and the child is not its own.
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-operator".into();
+    base.store = Some(dir.join("sessions.db"));
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let mut stranger =
+        HarnessTaskRunner::for_enqueue(&parts, base, runner.registry.clone(), Vec::new());
+    stranger.slots = runner.slots.clone();
+    stranger
+        .kill(&handle)
+        .expect("the child can be stopped from outside its parent's line");
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        ("killed".to_string(), Some("person".to_string())),
+        "a stop from outside the parent's line is a person's, and the row keeps the word"
+    );
+    let why = runner
+        .resume(&handle)
+        .expect_err("a person's kill is final");
+    assert!(why.contains("stopped by a person"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A row written before the cause existed has no word beside `killed`, and the reading is the
+/// final one: a stop nobody can show the daemon made is treated as somebody's, which is the way
+/// wrong that costs a resume rather than one that resurrects a child a person ended.
+#[test]
+fn a_row_written_before_the_cause_existed_still_reads_as_a_persons_stop() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-no-column");
+    runner.kill(&handle).expect("a queued child can be stopped");
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    // The write the OLD door made over that stop: the state word and the outcome, and no cause
+    // beside them - which is every row a store written before this column carries.
+    store
+        .settle_subagent_run(&handle, "killed", Some("stopped"))
+        .expect("the stop is written the way it was written before the column");
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        ("killed".to_string(), None),
+        "the old write leaves no cause"
+    );
+    let why = runner
+        .resume(&handle)
+        .expect_err("an unknown cause reads as the final one");
+    assert!(why.contains("stopped by a person"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A child whose turn published its own ending gets no second one from the thread's exit. A child
 /// refused AFTER it began opening - here by a perimeter table nobody declared - is `failed` on the
 /// hub exactly once, from `run_to_completion`, as before.

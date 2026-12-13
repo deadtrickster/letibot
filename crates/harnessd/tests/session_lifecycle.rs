@@ -12,6 +12,7 @@ use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::{CommandKind, Hub};
 use letibot_sessionlog::protocol::Caps;
 use letibot_sessionlog::registry::{Registry, SessionWiring, Work, WorkOrIdle};
+use letibot_tokencore::store::Store;
 use letibot_tools::NullToolSink;
 use letibot_transcript::{Speaker, ToolCall, TranscriptItem, UserPart};
 use letibot_turn::Endpoint;
@@ -214,6 +215,249 @@ fn rss_kib() -> u64 {
                 .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
         })
         .unwrap_or(0)
+}
+
+/// The window a session asks the door for before its first turn, answered wide. `support::stub`
+/// answers 32 768, and the byte vocabulary counts a token a byte, so a child measured against that
+/// tries to fold its own prompt before it can be stopped.
+fn write_wide_props(mut stream: std::net::TcpStream) -> std::io::Result<()> {
+    use std::io::Write;
+    const BODY: &str = "{\"default_generation_settings\":{\"n_ctx\":1048576}}";
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{BODY}",
+        BODY.len()
+    )?;
+    stream.flush()
+}
+
+/// A model endpoint that answers the door's own `GET` and takes every round: the request is read and
+/// nothing is written back, so a turn against it is in flight for as long as the test holds it. That
+/// is the state the daemon's idle close found the planner-loop's children in. [`Self::release`] lets
+/// the held rounds end, which is how the test gets the child's own thread out of the way afterwards.
+struct HangingStub {
+    endpoint: Endpoint,
+    /// How many rounds have been taken and are now held open.
+    held: Arc<std::sync::atomic::AtomicUsize>,
+    /// Every connection taken, so a wait that fails says what reached the stub at all.
+    seen: Arc<std::sync::atomic::AtomicUsize>,
+    /// The sockets of the rounds still held, so `release` can answer them.
+    waiting: Arc<std::sync::Mutex<Vec<std::net::TcpStream>>>,
+}
+
+impl HangingStub {
+    fn new() -> HangingStub {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+        let addr = listener.local_addr().expect("the stub's address");
+        let held = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = held.clone();
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let looked = seen.clone();
+        let waiting = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = waiting.clone();
+        std::thread::spawn(move || {
+            while let Ok((stream, _)) = listener.accept() {
+                looked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (line, _) = read_request(stream.try_clone().expect("clone the socket"));
+                eprintln!("[stub] {line}");
+                if line.starts_with("GET ") {
+                    let _ = write_wide_props(stream);
+                    continue;
+                }
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Held: nothing written, the socket kept so the round can be answered later.
+                kept.lock().unwrap_or_else(|e| e.into_inner()).push(stream);
+            }
+        });
+        HangingStub {
+            endpoint: Endpoint::new(addr.ip().to_string(), addr.port()),
+            held,
+            seen,
+            waiting,
+        }
+    }
+
+    /// Let every held round end the way a round ends when the door answers it: the child's turn
+    /// winds down and its thread leaves. This changes nothing about the stop - the row was written
+    /// by the close - it only stops the child from being a session the daemon still runs.
+    fn release(&self) {
+        let held: Vec<std::net::TcpStream> = self
+            .waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        for stream in held {
+            let _ = write_frames(
+                stream,
+                &[Frame::Final {
+                    stop_type: "eos",
+                    n_decoded: 0,
+                    n_prompt: 0,
+                    cache_n: 0,
+                }],
+            );
+        }
+    }
+}
+
+/// The row's state word, or `""` when there is no row yet.
+fn the_rows_state(store: &Store, handle: &str) -> String {
+    store
+        .subagent_run(handle)
+        .ok()
+        .flatten()
+        .map(|r| r.state)
+        .unwrap_or_default()
+}
+
+/// The row's state and its outcome words - what a wait that fails has to say to be readable.
+fn the_rows_state_and_outcome(store: &Store, handle: &str) -> String {
+    store
+        .subagent_run(handle)
+        .ok()
+        .flatten()
+        .map(|r| format!("{} | {:?}", r.state, r.outcome))
+        .unwrap_or_else(|| "no row".to_string())
+}
+
+/// The incident, at the daemon's own door: a session closed as idle while its child was mid-round.
+/// `Sessions::close` is what the idle reaper's `ReapAct::Close` reaches through the registry, so
+/// this is the whole route - close, `stop_children`, the runner, the slot, the record, the row - and
+/// the row then says the DAEMON closed it, which is what leaves it the parent's to bring back.
+#[test]
+fn a_child_a_daemons_idle_close_stopped_is_resumable() {
+    // The child has to run a turn for the close to catch it mid-round, and a child with no
+    // vocabulary has no model to run one on - the same gate this file's other child tests carry.
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let _one = serial();
+    let stub = HangingStub::new();
+    let dir = TempDir::new("harnessd-close-cause");
+    let path = dir.path.join("sessions.db");
+    let mut cfg = config(ROOT, stub.endpoint.clone(), &path);
+    // Wide, because the door's own `/props` answer decides the child's window and a child that fits
+    // no window folds before it can be stopped - see [`write_wide_props`].
+    cfg.context_window = Some(1_000_000);
+    let parts = parts_for(&cfg);
+    let registry = Registry::new();
+    registry.set_source(
+        letibot_harnessd::sessions::StoreSessions::open(&cfg).expect("the store opens"),
+    );
+    registry
+        .create(ROOT, "the root", wiring(&cfg))
+        .expect("the root is created");
+    let mut sessions =
+        Sessions::open_first(&parts, cfg.clone(), registry.clone()).expect("the daemon opens");
+    let store = Store::open(&path).expect("a second reader of the same store");
+
+    let handle = spawn(&sessions, ROOT, "hold the round open");
+    let begun = Instant::now();
+    while stub.held.load(std::sync::atomic::Ordering::SeqCst) < 1 {
+        let row = the_rows_state_and_outcome(&store, &handle);
+        // A child that ended before its round reached the door is not the state this test is about,
+        // and saying so at once is worth more than waiting out the patience on a dead child.
+        if row.starts_with("failed") || row.starts_with("done") || row.starts_with("killed") {
+            panic!("the child ended before its round reached the stub: {row}");
+        }
+        if begun.elapsed() > PATIENCE {
+            panic!(
+                "the child's round never reached the stub: {} connection(s) seen, {} round(s) held, row {row}",
+                stub.seen.load(std::sync::atomic::Ordering::SeqCst),
+                stub.held.load(std::sync::atomic::Ordering::SeqCst)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        the_rows_state(&store, &handle),
+        "running",
+        "the child is mid-round when the close comes"
+    );
+    wait_until("the child's turn is in flight on its own hub", || {
+        registry
+            .get(&handle)
+            .is_some_and(|hub| hub.status().running)
+    });
+
+    sessions.close(ROOT);
+
+    let run = store
+        .subagent_run(&handle)
+        .expect("the row reads")
+        .expect("a spawn writes its row at the start");
+    assert_eq!(run.state, "killed", "the child is stopped with its session");
+    assert_eq!(
+        run.stopped_by.as_deref(),
+        Some("daemon:close"),
+        "the row says the DAEMON closed its session, not that somebody killed it"
+    );
+
+    // Let the held round end: an interrupt is only heard where a delta arrives, so the stub answers
+    // the round it was holding. What lands is the settlement the slot's own cause decides - the same
+    // two words the close wrote, because the cause rode the slot and not the door that wrote it.
+    stub.release();
+    wait_until("the child's round ended when the stub answered it", || {
+        registry
+            .get(&handle)
+            .map(|hub| !hub.status().running)
+            .unwrap_or(true)
+    });
+    // The child's own session goes the way a daemon's tree close takes it: the registry entry is
+    // what makes a session "running in this daemon", and a running session is not resumable.
+    sessions.close(&handle);
+    assert_eq!(
+        store
+            .subagent_run(&handle)
+            .expect("the row reads")
+            .expect("the row")
+            .stopped_by
+            .as_deref(),
+        Some("daemon:close"),
+        "the settlement after the close left the cause alone"
+    );
+    // The parent comes back the way a session comes back after a close: its hub is made again and
+    // the worker opens it, which is the state a `task_resume` is asked from.
+    registry
+        .create(ROOT, "the root", wiring(&cfg))
+        .expect("the parent's hub again");
+    sessions.open(ROOT).expect("the parent reopens");
+    let answer = call(
+        &sessions,
+        ROOT,
+        "task_resume",
+        serde_json::json!({"task": handle}),
+    );
+    // A resume is a spawn-shaped act: the door answers with the handle it put back to work, not a
+    // plain ok. A refusal would be `Failed`, which is what the incident left the parent with.
+    assert!(
+        matches!(
+            &answer.outcome,
+            letibot_transcript::ToolOutcome::Backgrounded { handle: h, .. } if h == &handle
+        ),
+        "a child the daemon's own close stopped is the parent's to bring back: {:?} {}",
+        answer.outcome,
+        answer.payload
+    );
+
+    let run = store
+        .subagent_run(&handle)
+        .expect("the row reads")
+        .expect("the row");
+    assert_eq!(
+        run.state, "running",
+        "the resumed child's row is its own again"
+    );
+    assert_eq!(
+        run.stopped_by, None,
+        "the cause goes with the stop it explained"
+    );
+    assert_eq!(
+        run.outcome, None,
+        "no dead daemon's outcome rides into the new turn"
+    );
+    assert_eq!(run.resumes, 1, "the row says it was brought back once");
 }
 
 /// One test at a time in this binary: the thread census is the PROCESS's, and a sibling test
