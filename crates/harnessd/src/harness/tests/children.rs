@@ -4762,3 +4762,65 @@ fn a_child_stopped_while_opening_says_stopping_and_never_runs_a_turn() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A later turn that ends by PARKING on a provider limit settles nothing. The worker's door says the
+/// turn's ending and then settles the slot from it, so a re-park reached the parent as a failure over
+/// the answer it already held - while the harness's own clock is still going to run that turn again
+/// at the reset. The park is the harness's `HarnessError::LimitParked`, the same ending the spawn's
+/// first turn reads as "parked on a provider limit, resumes on its own".
+#[test]
+fn a_later_turn_that_parks_on_a_provider_limit_settles_nothing() {
+    use crate::harness::children::a_child_turn_ended;
+    use letibot_tools::builtins::task::TaskStatus;
+
+    let (runner, hub, dir) = a_parent_with_a_hub("limit-park-not-a-failure");
+    let handle = "s-parent-sub-limit-park";
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("limit-park"));
+    // The child answered once, so the door believes this turn is news.
+    slot.settle(TaskStatus::Done {
+        answer: "the work is committed".into(),
+        child: None,
+    });
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), slot.clone()));
+    runner.trees.register(
+        "s-parent",
+        crate::harness::trees::Tree {
+            watch: crate::jobwatch::JobWatchers::watching_tasks(&hub, None),
+            slots: runner.slots.clone(),
+            point: runner.point.clone(),
+        },
+    );
+    let said = "http 429: usage limit reached, resets at 2026-11-07 21:02:27".to_string();
+    a_child_turn_ended(
+        &runner.registry,
+        &runner.trees,
+        "s-parent",
+        handle,
+        true,
+        true,
+        &[],
+        &Some(Err(HarnessError::LimitParked { said: said.clone() })),
+    );
+    assert_eq!(
+        slot.settled_status(),
+        Some(TaskStatus::Done {
+            answer: "the work is committed".into(),
+            child: None,
+        }),
+        "a park is not a failure, and it is not news: the slot keeps the child's answer"
+    );
+    let rows = the_childs_rows(&hub, handle);
+    assert_eq!(
+        rows.last(),
+        Some(&(
+            "running".to_string(),
+            format!("parked on a provider limit, resumes on its own: {said}")
+        )),
+        "the parent's row says the park, in the spawn's own words: {rows:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -28,6 +28,25 @@ mod support;
 /// What every round answers: a later turn has to SPEAK for its ending to be a `done` with words.
 const ANSWER: &str = "The tests passed, and nothing of mine is left open.";
 
+/// The word a prompt carries to make THIS round meet the door's limit. One stub serves every test in
+/// this binary, so the refusal is keyed on what the request carries rather than on a counter.
+const LIMIT_MARKER: &str = "MEET-THE-PROVIDER-LIMIT";
+
+/// The refusal a metered door answers when its window is spent: a 429 carrying the reset, which is
+/// what makes the harness park on the clock instead of working through the retry ladder.
+fn write_429(mut stream: TcpStream, secs: u32) -> std::io::Result<()> {
+    let body = "{\"error\":{\"message\":\"Usage limit reached for 5 hour. Your limit will reset \
+                at 2026-11-07 21:02:27\"}}";
+    write!(
+        stream,
+        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {secs}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.flush()
+}
+
 /// The door every child here runs on, installed once for the process: the provider is reached
 /// through `XDG_CONFIG_HOME`, which is process-global, so one stub and one config dir serve every
 /// test in this binary - the reason `child_jobs_wake.rs` holds exactly one test.
@@ -49,6 +68,10 @@ fn the_stub() -> &'static str {
                 // The daemon's probe of the door is not a round; a 404 ends the watch after one.
                 if support::stub::is_probe(&line, &body) {
                     let _ = support::stub::answer_probe(conn);
+                    continue;
+                }
+                if body.contains(LIMIT_MARKER) {
+                    let _ = write_429(conn, 3600);
                     continue;
                 }
                 if !line.starts_with("POST") {
@@ -447,5 +470,36 @@ fn a_child_whose_parent_hub_is_gone_runs_its_turn_and_says_nothing() {
     assert!(
         matches!(ran, Some(Ok(reply)) if reply.text == ANSWER),
         "the turn ran and answered, with no parent hub to say it on"
+    );
+}
+
+/// A later turn that ends by PARKING on a provider limit is not a failure. The ending now reaches the
+/// parent on every door, so the re-park said `failed` where the spawn's own first turn says it is
+/// parked and resumes on its own - and a park is not final: the same turn runs again at the reset.
+#[test]
+fn a_child_parked_on_a_provider_limit_is_not_reported_as_failed() {
+    let mut a = a_child("limit-park", true);
+    hold_the_row(&a);
+    let ran = later_turn(&mut a.sub, &mut a.turns, Door::Limit, |h| {
+        h.submit_as_a_normal_session(Speaker::Agent, &format!("carry on: {LIMIT_MARKER}"))
+            .map(Some)
+    });
+    assert!(
+        matches!(ran, Some(Err(_))),
+        "the round was refused and the turn parked; the test proves nothing otherwise"
+    );
+    let row = the_row(&a);
+    assert_ne!(row.state, "failed", "a park is not a failure: {row:?}");
+    assert_eq!(
+        row.state, "running",
+        "the word the spawn's park says: {row:?}"
+    );
+    assert!(
+        row.prompt.contains("parked on a provider limit"),
+        "and in the spawn's words: {row:?}"
+    );
+    assert!(
+        still_there(&row.state),
+        "a parked child is still on the wall: it resumes on its own"
     );
 }

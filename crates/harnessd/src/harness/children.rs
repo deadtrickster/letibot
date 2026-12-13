@@ -2277,12 +2277,28 @@ pub(crate) fn say_a_childs_turn(
     });
 }
 
+/// The state word a child whose turn parked on a provider limit holds on its parent's wall: the
+/// same word as the spawn's own park, so one door cannot say `running` and the other `failed`.
+pub(crate) const LIMIT_PARK_STATE: &str = "running";
+
+/// The clause a park is told under, on the parent's row. The spawn's own publish and a later
+/// turn's ending share it, so what a parent reads about a parked child does not depend on which
+/// turn parked.
+pub(crate) const LIMIT_PARK_CLAUSE: &str = "parked on a provider limit, resumes on its own";
+
+/// Whether a later turn ended by parking rather than answering or refusing. The door asks, because
+/// the turn is not news either: no settlement is made and no slot is filled from it.
+fn a_turn_parked_on_a_limit(out: &Option<Result<Reply, HarnessError>>) -> bool {
+    matches!(out, Some(Err(HarnessError::LimitParked { .. })))
+}
+
 /// What a later turn of a child ended with, off the three facts that decide it - what the turn
 /// returned, what the child still holds, and whether a stop reached it. `None` is a door that ran
 /// no turn, which has no ending either. `held` is the word the spawn's own path uses for a child
 /// that has not answered because work it started is still running; `failed` is the turn's own
 /// refusal, and what a stopped turn is (a stop is not an answer, whatever text the interrupt
-/// handed back); and `done` is a turn that spoke, with its words kept beside the row's state.
+/// handed back); `LIMIT_PARK_STATE` is a turn the provider's clock took, which is not a refusal
+/// either; and `done` is a turn that spoke, with its words kept beside the row's state.
 pub(crate) fn a_later_turns_ending(
     out: &Option<Result<Reply, HarnessError>>,
     open: &[String],
@@ -2295,6 +2311,13 @@ pub(crate) fn a_later_turns_ending(
     }
     match out {
         None => None,
+        // A park is not a refusal: the same turn runs again at the reset, and its answer is the
+        // news then. `failed` would take the child off the wall while its clock is still running.
+        Some(Err(HarnessError::LimitParked { said })) => Some((
+            LIMIT_PARK_STATE,
+            format!("{LIMIT_PARK_CLAUSE}: {said}"),
+            None,
+        )),
         Some(Err(e)) => Some(("failed", said_failure(e), None)),
         Some(Ok(_)) if !open.is_empty() => Some(("held", waiting_where(open), None)),
         Some(Ok(reply)) => match reply.text.trim() {
@@ -2410,7 +2433,12 @@ pub fn later_turn(
             &open,
         );
     }
-    if let Some(slot) = &turns.slot
+    // A park is not this turn's news. The same turn runs again when the provider's limit lifts and
+    // its answer is the settlement THEN, so nothing is told to the parent and the slot keeps what
+    // it holds: `failed` over a child that had already answered would be a verdict on a turn that
+    // has not been taken yet.
+    if !a_turn_parked_on_a_limit(&out)
+        && let Some(slot) = &turns.slot
         && let Some(status) = turn_end_news(
             later_news(somebody_spoke, settled_before, &out),
             somebody_spoke,
@@ -2503,6 +2531,11 @@ pub(crate) fn a_child_turn_ended(
     // The turn's own word, through the same door the child's thread uses. Its guard is the slot
     // above: this turn belongs to a slot in the parent's tree, so a row is never left hanging.
     say_a_later_turns_ending(registry, parent, child, Some(&slot), out, open);
+    // The same rule as the child's thread's door: a park leaves the turn owed, so it settles
+    // nothing and tells the parent nothing beyond the row the door above just said.
+    if a_turn_parked_on_a_limit(out) {
+        return;
+    }
     // Read BEFORE the settlement and after the turn: `Some` is the fact that this turn's answer is
     // the child's FIRST, because the wait it was on was not an answer at all.
     let was_waiting = slot.waiting_on_a_job();
@@ -6913,7 +6946,7 @@ impl HarnessTaskRunner {
             Err(HarnessError::LimitParked { said }) => {
                 publish(
                     "running",
-                    &format!("{title} - parked on a provider limit, resumes on its own: {said}"),
+                    &format!("{title} - {LIMIT_PARK_CLAUSE}: {said}"),
                     None,
                 );
                 let exit = serve_child_with(
