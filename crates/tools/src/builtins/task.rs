@@ -1231,13 +1231,20 @@ pub enum Finished {
 /// A `killed` row with no cause was written before the column existed, and the only doors that
 /// could have written it then were a person's and a parent's, so [`StopBy::from_word`] answers
 /// `Person` for `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopBy {
     /// A person stopped this child - an act on the child itself, from outside its parent.
     Person,
     /// Its parent session stopped it: the parent's own `job_kill`, or the parent's turn being
     /// interrupted and its children going with it.
     Parent,
+    /// A session ABOVE its parent stopped it - a grandparent's `job_kill` reaching a grandchild,
+    /// or a session's stop running down a subtree it does not own directly. `String` is that
+    /// session's handle, empty when the door did not carry one: the actor is named in the row
+    /// whenever the act arrived with one, and the reading is the same either way. Final like a
+    /// parent's, because an ancestor's `job_kill` is as much an act against the child as its own
+    /// parent's is, and a resume would undo a thing somebody asked for.
+    Ancestor(String),
     /// The daemon closed the session the child was running under. This is the idle reaper's act,
     /// and the one that took a planner's whole subtree mid-turn with nobody asking for it.
     DaemonClose,
@@ -1253,21 +1260,48 @@ pub enum StopBy {
 }
 
 impl StopBy {
-    /// The word the column holds.
-    pub fn as_word(&self) -> &'static str {
+    /// The cause's prefix in the row and on the interrupt: everything but the ancestor's handle.
+    const ANCESTOR: &'static str = "ancestor";
+    /// [`Self::ANCESTOR`] with the separator that introduces the handle.
+    const ANCESTOR_PREFIX: &'static str = "ancestor:";
+
+    /// The word the column holds. An ancestor's carries its handle after a `:`, because a session
+    /// id never holds one (they are minted as `s-<digits>`, `sub-<digits>`, `cc-<uuid>` and
+    /// `s-room-<key>-<escaped tag>`, and the tag's escape is `[a-z0-9_-]`), so the split is exact.
+    pub fn as_word(&self) -> String {
         match self {
-            StopBy::Person => "person",
-            StopBy::Parent => "parent",
-            StopBy::DaemonClose => "daemon:close",
-            StopBy::DaemonStop => "daemon:stop",
-            StopBy::DaemonVmReap => "daemon:vm-reap",
-            StopBy::JobsKilled => "jobs-killed",
+            StopBy::Person => "person".to_string(),
+            StopBy::Parent => "parent".to_string(),
+            StopBy::Ancestor(actor) if actor.is_empty() => Self::ANCESTOR.to_string(),
+            StopBy::Ancestor(actor) => format!("{}:{actor}", Self::ANCESTOR),
+            StopBy::DaemonClose => "daemon:close".to_string(),
+            StopBy::DaemonStop => "daemon:stop".to_string(),
+            StopBy::DaemonVmReap => "daemon:vm-reap".to_string(),
+            StopBy::JobsKilled => "jobs-killed".to_string(),
+        }
+    }
+
+    /// The handle this cause names, when it names one.
+    pub fn actor(&self) -> Option<&str> {
+        match self {
+            StopBy::Ancestor(actor) if !actor.is_empty() => Some(actor),
+            _ => None,
         }
     }
 
     /// The cause a row records. `None` - a `killed` row written before schema 69 - is a person's,
     /// which is the only thing it could have been: no other door wrote `killed` then.
     pub fn from_word(word: Option<&str>) -> StopBy {
+        // Read before the arms below, which would call an ancestor's stop a person's.
+        if let Some(w) = word {
+            if let Some(actor) = w.strip_prefix(Self::ANCESTOR_PREFIX) {
+                return StopBy::Ancestor(actor.to_string());
+            }
+            if w == Self::ANCESTOR {
+                // A cause whose door carried no handle: still an ancestor's, still final.
+                return StopBy::Ancestor(String::new());
+            }
+        }
         match word {
             Some("parent") => StopBy::Parent,
             Some("jobs-killed") => StopBy::JobsKilled,
@@ -1282,54 +1316,42 @@ impl StopBy {
         }
     }
 
-    /// The slot's one byte, for a stop already marked on it. `BYTE_NONE` is *no stop marked*: the
-    /// kill flag alone cannot say WHO, and a settlement that arrives after the interrupt has to
-    /// carry the same word the interrupt wrote into the row.
-    pub const BYTE_NONE: u8 = 0;
-
-    /// The byte a slot holds for this cause. Total, and `from_byte` its inverse - a round trip over
-    /// asserted in `task/tests.rs`.
-    pub fn as_byte(&self) -> u8 {
-        match self {
-            StopBy::Person => 1,
-            StopBy::Parent => 2,
-            StopBy::DaemonClose => 3,
-            StopBy::DaemonStop => 4,
-            StopBy::DaemonVmReap => 5,
-            StopBy::JobsKilled => 6,
-        }
-    }
-
-    /// The cause a slot's byte says. Anything this build does not know - and `BYTE_NONE` - reads as
-    /// the child's own ending over a killed job, which is the one case with nobody's act behind it.
-    pub fn from_byte(byte: u8) -> StopBy {
-        match byte {
-            1 => StopBy::Person,
-            2 => StopBy::Parent,
-            3 => StopBy::DaemonClose,
-            4 => StopBy::DaemonStop,
-            5 => StopBy::DaemonVmReap,
-            _ => StopBy::JobsKilled,
-        }
-    }
-
     /// Whether this stop ends the child: only an act against the child itself is final, and the
     /// child's own ending over a killed job, which no resume would improve. A stop the daemon made
     /// for its own reasons leaves it resumable, which is what `task_resume` asks.
     pub fn is_final(&self) -> bool {
-        matches!(self, StopBy::Person | StopBy::Parent | StopBy::JobsKilled)
+        matches!(
+            self,
+            StopBy::Person | StopBy::Parent | StopBy::Ancestor(_) | StopBy::JobsKilled
+        )
     }
 
     /// The prefix of the interrupt's client-request id, so a reader of the child's queue can see
     /// whose act the interrupt was. `job_kill` keeps its own spelling: that id is what a fixture and
     /// a parent's watcher match on for the stop a person or a parent asked for.
-    pub fn tag(&self) -> &'static str {
+    pub fn tag(&self) -> String {
         match self {
-            StopBy::Person | StopBy::Parent => "job_kill",
-            StopBy::DaemonClose => "daemon_close",
-            StopBy::DaemonStop => "daemon_stop",
-            StopBy::DaemonVmReap => "daemon_vm_reap",
-            StopBy::JobsKilled => "jobs_killed",
+            StopBy::Person | StopBy::Parent => "job_kill".to_string(),
+            // The bare word: the actor rides the id this cause goes out under, not the tag - see
+            // [`Self::interrupt_id`] for why a handle cannot sit here.
+            StopBy::Ancestor(_) => Self::ANCESTOR.to_string(),
+            StopBy::DaemonClose => "daemon_close".to_string(),
+            StopBy::DaemonStop => "daemon_stop".to_string(),
+            StopBy::DaemonVmReap => "daemon_vm_reap".to_string(),
+            StopBy::JobsKilled => "jobs_killed".to_string(),
+        }
+    }
+
+    /// The id the interrupt goes out under, so the cause arrives at the far end with the act: the
+    /// tag and the child's short id, and for an ancestor's the ACTOR after a `:` at the end. A
+    /// session id is full of the `-` every reader of this id cuts on and holds no `:`, so the actor
+    /// is the part after the colon and nothing else can be. Read back by [`Self::from_tag`].
+    pub fn interrupt_id(&self, child_short: &str) -> String {
+        match self {
+            StopBy::Ancestor(actor) if !actor.is_empty() => {
+                format!("{}-{child_short}:{actor}", Self::ANCESTOR)
+            }
+            by => format!("{}-{child_short}", by.tag()),
         }
     }
 
@@ -1342,8 +1364,23 @@ impl StopBy {
     /// `job_kill` is the tag a stop of a child carries, and seen from that child's own seat its
     /// children are stopped by their parent. An id with no tag of ours came in over a head, which is
     /// a person's act. Both are final, so nothing is made resumable by the reading.
+    /// An id carrying `ancestor:<handle>` is that session's act on a child below its own, and the
+    /// handle travels with it: a stop run down a subtree says who ran it at every level, rather
+    /// than each level claiming an act it did not take.
     pub fn from_tag(id: &str) -> StopBy {
-        match id.split('-').next().unwrap_or("") {
+        let head = id.split('-').next().unwrap_or("");
+        // An ancestor's id carries the actor AFTER a `:` at its end (see [`Self::interrupt_id`]), so
+        // the handle is read from the whole id rather than from the head, which a handle full of `-`
+        // would cut in half. An id with no colon is a door that carried no handle: still an
+        // ancestor's stop, still final.
+        if head == Self::ANCESTOR {
+            return StopBy::Ancestor(
+                id.split_once(':')
+                    .map(|(_, actor)| actor.to_string())
+                    .unwrap_or_default(),
+            );
+        }
+        match head {
             "daemon_close" => StopBy::DaemonClose,
             "daemon_stop" => StopBy::DaemonStop,
             "daemon_vm_reap" => StopBy::DaemonVmReap,
@@ -1355,36 +1392,56 @@ impl StopBy {
 
     /// What the interrupted child is told stopped it. Its own transcript reads these words, so an
     /// actor said here that was not there is a wrong record a second time over.
-    pub fn stop_words(&self) -> &'static str {
+    pub fn stop_words(&self) -> String {
         match self {
             StopBy::Person => {
-                "`job_kill` stopped this subagent; whatever it had written is incomplete"
+                "`job_kill` stopped this subagent; whatever it had written is incomplete".to_string()
             }
             StopBy::Parent => {
                 "its parent stopped it with `job_kill`; whatever it had written is incomplete"
+                    .to_string()
             }
+            // Named, because the child is told who reached it, and a session below the actor can
+            // only read its own transcript to find out.
+            StopBy::Ancestor(actor) if actor.is_empty() => {
+                "a session above its parent stopped it with `job_kill`; whatever it had written is \
+                 incomplete"
+                    .to_string()
+            }
+            StopBy::Ancestor(actor) => format!(
+                "`{actor}` stopped it with `job_kill`; whatever it had written is incomplete"
+            ),
             StopBy::DaemonClose => {
                 "the daemon closed the session it was running under; whatever it had written is \
                  incomplete"
+                    .to_string()
             }
-            StopBy::DaemonStop => "the daemon is going away; whatever it had written is incomplete",
+            StopBy::DaemonStop => {
+                "the daemon is going away; whatever it had written is incomplete".to_string()
+            }
             StopBy::DaemonVmReap => {
                 "the daemon reaped the VM it was working in; whatever it had written is incomplete"
+                    .to_string()
             }
-            StopBy::JobsKilled => "its turn ended with a job of its own still killed under it",
+            StopBy::JobsKilled => "its turn ended with a job of its own still killed under it"
+                .to_string(),
         }
     }
 
     /// Who is named in the sentence saying the stop did NOT happen. Only the door that asked can be
     /// named, and a daemon close is not a `job_kill`.
-    pub fn refuser(&self) -> &'static str {
+    pub fn refuser(&self) -> String {
         match self {
-            StopBy::Person => "`job_kill`",
-            StopBy::Parent => "the parent's `job_kill`",
-            StopBy::DaemonClose => "the daemon's close",
-            StopBy::DaemonStop => "the daemon's stop",
-            StopBy::DaemonVmReap => "the VM reap",
-            StopBy::JobsKilled => "the killed jobs",
+            StopBy::Person => "`job_kill`".to_string(),
+            StopBy::Parent => "the parent's `job_kill`".to_string(),
+            StopBy::Ancestor(actor) if actor.is_empty() => {
+                "a session above the parent's `job_kill`".to_string()
+            }
+            StopBy::Ancestor(actor) => format!("`{actor}`'s `job_kill`"),
+            StopBy::DaemonClose => "the daemon's close".to_string(),
+            StopBy::DaemonStop => "the daemon's stop".to_string(),
+            StopBy::DaemonVmReap => "the VM reap".to_string(),
+            StopBy::JobsKilled => "the killed jobs".to_string(),
         }
     }
 }

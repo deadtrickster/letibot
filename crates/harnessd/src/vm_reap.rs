@@ -452,7 +452,7 @@ pub fn pass(
                 // this child to end, so it stays resumable.
                 let _ = store.stop_subagent_run(
                     &run.child_id,
-                    letibot_tools::builtins::task::StopBy::DaemonVmReap.as_word(),
+                    &letibot_tools::builtins::task::StopBy::DaemonVmReap.as_word(),
                     Some(&why),
                 );
                 said.push(format!("{} · {why}", run.child_id));

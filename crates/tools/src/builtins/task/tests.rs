@@ -3896,37 +3896,44 @@ fn the_brief_scan_reads_paths_and_ignores_everything_else() {
     );
 }
 
-/// The cause's two encodings are total and inverse, and the two defaults are the way wrong that is
-/// safe: a row written before the column existed has no cause and reads as a person's stop, and a
-/// slot whose kill flag was set with no cause written on it is the jobs door.
+/// The cause's word is total and inverse, an ancestor's names the session that acted, and the
+/// default is the way wrong that is safe: a row written before the column existed has no cause and
+/// reads as a person's stop, because that is what every stop was until the column.
 #[test]
 fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
-    let all = [
+    let all = vec![
         StopBy::Person,
         StopBy::Parent,
+        StopBy::Ancestor("s-1793291906601242000".to_string()),
+        StopBy::Ancestor(String::new()),
         StopBy::DaemonClose,
         StopBy::DaemonStop,
         StopBy::DaemonVmReap,
         StopBy::JobsKilled,
     ];
-    let mut words: Vec<&str> = Vec::new();
-    let mut bytes: Vec<u8> = Vec::new();
-    for by in all {
-        words.push(by.as_word());
-        bytes.push(by.as_byte());
-        assert_eq!(StopBy::from_word(Some(by.as_word())), by, "the word {by:?}");
-        assert_eq!(StopBy::from_byte(by.as_byte()), by, "the byte {by:?}");
+    let mut words: Vec<String> = Vec::new();
+    for by in &all {
+        let word = by.as_word();
+        assert_eq!(StopBy::from_word(Some(&word)), *by, "the word {word}");
+        words.push(word);
     }
     words.sort();
     words.dedup();
-    bytes.sort();
-    bytes.dedup();
     assert_eq!(words.len(), all.len(), "every cause has a word of its own");
-    assert_eq!(bytes.len(), all.len(), "every cause has a byte of its own");
+    // An ancestor's word carries the handle after a `:`, a character no session id holds; a door
+    // that carried no handle still says a session above the parent acted.
     assert_eq!(
-        bytes.first().copied(),
-        Some(1),
-        "0 is `BYTE_NONE`, so no cause's byte is it"
+        StopBy::Ancestor("s-parent".to_string()).as_word(),
+        "ancestor:s-parent"
+    );
+    assert_eq!(StopBy::Ancestor(String::new()).as_word(), "ancestor");
+    assert_eq!(
+        StopBy::from_word(Some("ancestor:s-parent")),
+        StopBy::Ancestor("s-parent".to_string())
+    );
+    assert_eq!(
+        StopBy::from_word(Some("ancestor")),
+        StopBy::Ancestor(String::new())
     );
     assert_eq!(
         StopBy::from_word(None),
@@ -3934,14 +3941,16 @@ fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
         "a row from before the column"
     );
     assert_eq!(StopBy::from_word(Some("nonsense")), StopBy::Person);
-    assert_eq!(StopBy::from_byte(StopBy::BYTE_NONE), StopBy::JobsKilled);
-    assert_eq!(StopBy::from_byte(99), StopBy::JobsKilled);
-    // Only a person, a parent or the jobs door ends the child for good; a daemon's word never does.
-    for by in all {
+    // Only a person, its parent, a session above its parent or the jobs door ends the child for
+    // good; a daemon's word never does.
+    for by in &all {
         assert_eq!(
             by.is_final(),
-            matches!(by, StopBy::Person | StopBy::Parent | StopBy::JobsKilled),
-            "{by:?}"
+            matches!(
+                by,
+                StopBy::Person | StopBy::Parent | StopBy::Ancestor(_) | StopBy::JobsKilled
+            ),
+            "finality is decided by who acted, not by the word: {by:?}"
         );
     }
     // The tag is the interrupt's prefix on the wire, and a person's door keeps the old word.
@@ -3980,4 +3989,27 @@ fn the_cause_rides_the_interrupt_it_came_on() {
     assert_eq!(StopBy::from_tag("a-heads-id"), StopBy::Person);
     assert!(StopBy::from_tag("job_kill-x").is_final());
     assert!(StopBy::from_tag("nothing-of-ours").is_final());
+    // An ancestor's id carries the actor after a `:` at its end (`interrupt_id`), because a session
+    // id is full of the `-` this reader cuts on. The round trip is the proof of the encoding, so it
+    // is run over the shapes a real handle comes in: a bare id, a subhandle, a bridge's uuid.
+    for actor in [
+        "s-parent",
+        "s-1793291906601242000",
+        "s-1793291906601242000-sub-1797179848929355000",
+        "cc-1f2e3d4c-5b6a-7890-abcd-ef1234567890",
+    ] {
+        let by = StopBy::Ancestor(actor.to_string());
+        let id = by.interrupt_id("a1b2c3d4");
+        assert_eq!(StopBy::from_tag(&id), by, "the actor {actor} through the id {id}");
+        assert!(StopBy::from_tag(&id).is_final(), "an ancestor's stop is final");
+    }
+    // A door that carried no handle still says a session above the parent acted, and it is still
+    // final: the word is not the handle.
+    let bare = StopBy::Ancestor(String::new()).interrupt_id("a1b2c3d4");
+    assert_eq!(
+        StopBy::from_tag(&bare),
+        StopBy::Ancestor(String::new()),
+        "{bare} is an ancestor's stop with no actor named"
+    );
+    assert!(StopBy::from_tag(&bare).is_final());
 }

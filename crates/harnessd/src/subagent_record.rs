@@ -308,7 +308,7 @@ impl SubagentRecord {
                 TaskStatus::Killed { answer, why } => self.store.with(|s| {
                     s.stop_subagent_run(
                         &self.child,
-                        by.as_word(),
+                        &by.as_word(),
                         Some(&format!("{why}\n\n{answer}")),
                     )
                     .map_err(|e| e.to_string())
@@ -405,7 +405,7 @@ impl SubagentRecord {
         }
         self.ensure_written();
         if let Err(why) = self.store.with(|s| {
-            s.stop_subagent_run(&self.child, by.as_word(), Some("stopped"))
+            s.stop_subagent_run(&self.child, &by.as_word(), Some("stopped"))
                 .map_err(|e| e.to_string())
         }) {
             eprintln!("  {} · its stop was not recorded ({why})", self.child);
@@ -446,7 +446,7 @@ pub fn closed_by_daemon(store: Option<&Store>, registry: &Registry, child: &str)
     match store.subagent_run(child).map_err(|e| e.to_string()) {
         Ok(Some(run)) if run.state == "running" => {
             match store
-                .stop_subagent_run(child, StopBy::DaemonClose.as_word(), Some("stopped"))
+                .stop_subagent_run(child, &StopBy::DaemonClose.as_word(), Some("stopped"))
                 .map_err(|e| e.to_string())
             {
                 Ok(()) => Some(format!(
@@ -663,6 +663,19 @@ pub fn recorded_status(run: &SubagentRun, instance: &str) -> TaskStatus {
                         "it was stopped by its parent `{}`, and is not brought back",
                         run.parent_id
                     ),
+                },
+                // Named, not folded into the person's sentence: the actor is a session, and the
+                // handle is the thing a reader can go and look at.
+                StopBy::Ancestor(actor) => TaskStatus::Failed {
+                    why: match actor.as_str() {
+                        "" => "it was stopped by a session above its parent, and is not brought \
+                              back"
+                            .into(),
+                        a => format!(
+                            "it was stopped by `{a}`, a session above its parent, and is not \
+                             brought back"
+                        ),
+                    },
                 },
                 StopBy::JobsKilled => TaskStatus::Failed {
                     why: format!(
@@ -899,12 +912,13 @@ pub fn resumable(
             ));
         }
         "killed" => {
-            // A stop is final by WHO made it, not by the word in `state`. A person's `job_kill` or
-            // its parent's ends the child; a stop the DAEMON made for its own reasons (it closed the
-            // session the child ran under, it was going away, it reaped the VM) is nothing anybody
-            // asked for, and falls through to the ordinary checks below so the child can be brought
-            // back. The check is on the row, not on `is_stopping()`: a stop that has already settled
-            // the row must still answer the same after the daemon that made it has gone.
+            // A stop is final by WHO made it, not by the word in `state`. A person's `job_kill`, its
+            // parent's, or a session above its parent's ends the child; a stop the DAEMON made for
+            // its own reasons (it closed the session the child ran under, it was going away, it
+            // reaped the VM) is nothing anybody asked for, and falls through to the ordinary checks
+            // below so the child can be brought back. The check is on the row, not on
+            // `is_stopping()`: a stop that has already settled the row must still answer the same
+            // after the daemon that made it has gone.
             match StopBy::from_word(run.stopped_by.as_deref()) {
                 StopBy::Parent => {
                     return Err(format!(
@@ -926,6 +940,22 @@ pub fn resumable(
                         "`{h}` was stopped by a person, so it is not brought back; start the work \
                          again with `task_start` if it is still wanted. Nothing was spawned."
                     ));
+                }
+                // The session that acted is named, because "a session above its parent" is a
+                // sentence the reader cannot check and a handle is one they can.
+                StopBy::Ancestor(actor) => {
+                    return Err(match actor.as_str() {
+                        "" => format!(
+                            "`{h}` was stopped by a session above its parent, so it is not brought \
+                             back; start the work again with `task_start` if it is still wanted. \
+                             Nothing was spawned."
+                        ),
+                        a => format!(
+                            "`{h}` was stopped by `{a}`, a session above its parent, so it is not \
+                             brought back; start the work again with `task_start` if it is still \
+                             wanted. Nothing was spawned."
+                        ),
+                    });
                 }
                 // `daemon:close`, `daemon:stop`, `daemon:vm-reap`, and any cause this build does not
                 // name: the daemon's act, and the child is still there to bring back.

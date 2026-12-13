@@ -355,7 +355,7 @@ mod tests {
 
         // Killed: the answer it had is not an answer, and the line survives the replacement.
         let slot = TaskSlot::new("s-parent");
-        slot.kill(letibot_tools::builtins::task::StopBy::Person);
+        slot.kill(&letibot_tools::builtins::task::StopBy::Person);
         AnswerOnce::new(&slot)
             .with_deliverable(Some(r.wt.clone()))
             .say(TaskStatus::Done {

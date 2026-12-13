@@ -160,13 +160,15 @@ pub(crate) struct TaskSlot {
     /// say: an interrupted turn still returns text, so a `Done` read as an answer would hand the parent a
     /// truncated reply under the child's name. Set by `kill` before the interrupt is sent.
     killed: std::sync::atomic::AtomicBool,
-    /// WHO stopped this child, once a stop has been marked on it: the word its row keeps in
-    /// `subagent_run.stopped_by`. The kill flag alone cannot say it, and a settlement that arrives
-    /// AFTER the interrupt (a `Done` off an aborted stream, a `Killed` the turn ends on) has to
-    /// write the same word the interrupt wrote, which is why it rides the slot and not only the row.
-    /// One byte for the reason `ending_flags` is one byte; `StopBy::BYTE_NONE` until a stop names a
-    /// cause, which reads as the child's own turn ending over a killed job - nobody's act.
-    stop_by: std::sync::atomic::AtomicU8,
+    /// WHO stopped this child, once a stop has been marked on it: the WORD its row keeps in
+    /// `subagent_run.stopped_by`, not a code of our own. The kill flag alone cannot say it, and a
+    /// settlement that arrives AFTER the interrupt (a `Done` off an aborted stream, a `Killed` the
+    /// turn ends on) has to write the same word the interrupt wrote, which is why it rides the slot
+    /// and not only the row. It is a word and not a byte because an ancestor's cause carries that
+    /// session's handle (`ancestor:<handle>`), and a reader of the row and a reader of the slot must
+    /// not need two tables to say the same thing. No cause marked reads as the child's own turn
+    /// ending over a killed job - nobody's act.
+    stop_cause: std::sync::Mutex<Option<Box<str>>>,
     /// Which session started this child: the one field supervision needs, because the tree's handle list
     /// is shared and only the owning runner may stop a child. `task_result` reads the whole list on
     /// purpose, so any ancestor can collect; stopping is the other direction and goes to the parent.
@@ -301,7 +303,7 @@ impl TaskSlot {
             }),
             settled: std::sync::Condvar::new(),
             killed: std::sync::atomic::AtomicBool::new(false),
-            stop_by: std::sync::atomic::AtomicU8::new(StopBy::BYTE_NONE),
+            stop_cause: std::sync::Mutex::new(None),
             answer_failed: std::sync::atomic::AtomicBool::new(false),
             owner: owner.to_string(),
             exited: std::sync::atomic::AtomicBool::new(false),
@@ -526,23 +528,40 @@ impl TaskSlot {
 
     /// Marked before the interrupt goes out, so a settlement that arrives a microsecond
     /// later cannot be recorded as the child having answered. `by` is WHO stopped it - a person, its
-    /// parent, or the daemon closing the session it runs under - and the row keeps the word, which
-    /// is what lets a resume tell an idle close from a person's stop.
-    pub(crate) fn kill(&self, by: StopBy) {
-        self.stop_by
-            .store(by.as_byte(), std::sync::atomic::Ordering::SeqCst);
+    /// parent, a session above its parent, or the daemon closing the session it runs under - and the
+    /// row keeps the word, which is what lets a resume tell an idle close from a person's stop.
+    ///
+    /// A cause already recorded as FINAL is never replaced. The order that needs it is a person's
+    /// `job_kill` followed by the daemon's own sweep over the parent's children: the last writer
+    /// would otherwise turn `person` into `daemon:close`, which is not final, and a child somebody
+    /// stopped would come back on a resume.
+    pub(crate) fn kill(&self, by: &StopBy) {
+        // Decided under the lock, said outside it: the record's write must not be reached with a
+        // slot lock held.
+        let cause = {
+            let mut held = self.stop_cause.lock().expect("stop cause");
+            if held
+                .as_deref()
+                .is_none_or(|was| !StopBy::from_word(Some(was)).is_final())
+            {
+                *held = Some(by.as_word().into());
+            }
+            StopBy::from_word(held.as_deref())
+        };
         self.killed.store(true, std::sync::atomic::Ordering::SeqCst);
         // And the store hears it now, not when the turn winds down: a daemon that dies in
-        // between must not bring back a child somebody stopped.
+        // between must not bring back a child somebody stopped. The row gets the cause the SLOT
+        // holds, which is not always the one this call brought.
         if let Some(record) = &self.record {
-            record.killed(by);
+            record.killed(cause);
         }
     }
 
     /// WHO stopped this child, as its slot has it. A slot no stop marked has nobody behind it, and
     /// what settles it is the child's own turn ending.
     pub(crate) fn stop_cause(&self) -> StopBy {
-        StopBy::from_byte(self.stop_by.load(std::sync::atomic::Ordering::SeqCst))
+        let held = self.stop_cause.lock().expect("stop cause");
+        StopBy::from_word(held.as_deref())
     }
 
     pub(crate) fn was_killed(&self) -> bool {
@@ -4833,8 +4852,11 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
 
     /// The `job_kill` tool's door, where nobody named a cause. Whoever holds this runner is the one
     /// asking, so the child's own parent records a parent's stop; a stop that reaches a child through
-    /// a runner that is NOT its parent is an act on the child from outside that line, and the row
-    /// reads it as a person's - the final reading, which is the safe way wrong.
+    /// a runner that is NOT its parent is an act by THIS session on a child below its line, and the
+    /// row names this session - `ancestor:<handle>`. It is not a person's act, and saying so was the
+    /// defect: a grandparent's `job_kill` on a grandchild recorded `person`, a sentence nobody in the
+    /// tree can check and a cause that cannot be traced back to the session that ran it. A door that
+    /// knows a PERSON acted says so with [`Self::kill_by`] instead of leaving it to be inferred here.
     fn kill(&self, handle: &str) -> Result<String, String> {
         let mine = self
             .slots
@@ -4842,7 +4864,14 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             .expect("task slots")
             .iter()
             .any(|(h, s)| h == handle && s.owner == self.base.session_id);
-        self.kill_by(handle, if mine { StopBy::Parent } else { StopBy::Person })
+        self.kill_by(
+            handle,
+            if mine {
+                StopBy::Parent
+            } else {
+                StopBy::Ancestor(self.base.session_id.clone())
+            },
+        )
     }
 
     /// Stop a subagent by interrupting the turn it is running: the child spends its life inside `submit`, and
@@ -4877,7 +4906,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             });
         };
         if slot.is_queued() {
-            slot.kill(by);
+            slot.kill(&by);
             // And what was said to it goes with it: a child that never started never reads its
             // messages, and a row left open would be delivered to nothing for ever.
             let dropped = self.drop_the_messages_of_a_child_that_never_started(handle);
@@ -4894,7 +4923,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             None => {
                 let opening = self.registry.opening(handle);
                 if opening {
-                    slot.kill(by);
+                    slot.kill(&by);
                 }
                 match self.registry.get(handle) {
                     Some(hub) => Some(hub),
@@ -4922,14 +4951,10 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         };
         let f = hub.submit(
             letibot_sessionlog::hub::DAEMON_SUBMITTER,
-            format!(
-                "{}-{}",
-                by.tag(),
-                letibot_sessionlog::registry::short_id(handle)
-            ),
+            by.interrupt_id(&letibot_sessionlog::registry::short_id(handle)),
             0,
             letibot_sessionlog::CommandKind::Interrupt {
-                reason: by.stop_words().into(),
+                reason: by.stop_words(),
             },
         );
         match &f {
@@ -4937,7 +4962,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 // Marked only once the daemon said yes: the flag is what makes `task_result` say *stopped* rather
                 // than *answered*, so setting it for a refused interrupt would make a running child look settled.
                 // The child may still settle before this line, which with the acceptance reads as the stop it is.
-                slot.kill(by);
+                slot.kill(&by);
                 // A child already blocked in its hold reads the mark only when it looks again.
                 hub.wake_its_own_reader();
                 // And every reader of its row: the turn is stopping, not running, from this line.
@@ -5677,7 +5702,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         );
         mine.into_iter()
             .map(|handle| {
-                let said = self.kill_by(&handle, by);
+                let said = self.kill_by(&handle, by.clone());
                 (handle, said)
             })
             .collect()

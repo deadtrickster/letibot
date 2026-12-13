@@ -383,7 +383,7 @@ fn a_killed_subagent_settles_as_stopped_rather_than_as_an_answer() {
     ));
 
     let killed = TaskSlot::new("s-parent");
-    killed.kill(letibot_tools::builtins::task::StopBy::Person);
+    killed.kill(&letibot_tools::builtins::task::StopBy::Person);
     killed.settle(TaskStatus::Done {
         answer: "half a sentence".into(),
         child: None,
@@ -399,7 +399,7 @@ fn a_killed_subagent_settles_as_stopped_rather_than_as_an_answer() {
     // A real failure is not relabelled. The flag must not overwrite the child's
     // own reason for dying, which is the more useful sentence of the two.
     let failed = TaskSlot::new("s-parent");
-    failed.kill(letibot_tools::builtins::task::StopBy::Person);
+    failed.kill(&letibot_tools::builtins::task::StopBy::Person);
     failed.settle(TaskStatus::Failed {
         why: "the model went away".into(),
     });
