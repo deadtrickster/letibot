@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::backend::ExecBackend;
 use crate::exec::{Firing, JobId, JobView, Monitor, ProcessHost, ScopeId, ScopeKind, Waited};
-use crate::runtime::{Invocation, InvokeCtx, Tool};
+use crate::runtime::{Actor, Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
 
 /// Bytes `job_output` returns by default. It is the recovery path for a capped
@@ -1666,25 +1666,24 @@ impl JobKill {
         JobKill { tasks: Some(tasks) }
     }
 
-    /// Stop a subagent, or say why not. `by` is WHO this door knows acted: a person's own run names
-    /// a person, and nothing else does - a model's call through a turn leaves the runner to say
-    /// whether the child is its own (a parent's stop) or below its line (this session acting as an
-    /// ancestor, named by its handle).
-    /// The process host is not consulted and must not be: `task` needs no host, so gating
-    /// this on one would leave a session unable to stop its own child.
-    fn kill_subagent(
-        &self,
-        handle: &str,
-        by: Option<super::task::StopBy>,
-    ) -> Result<String, String> {
-        match &self.tasks {
-            Some(r) => match by {
-                Some(by) => r.kill_by(handle, by),
-                None => r.kill(handle),
-            },
-            None => Err(format!(
+    /// Stop a subagent, or say why not. `actor` is WHO this door knows acted, carried by the door
+    /// rather than read off anything else: a person's run names a person, a turn leaves the runner to
+    /// decide, and a door that did not say is refused rather than guessed at.
+    fn kill_subagent(&self, handle: &str, actor: Actor) -> Result<String, String> {
+        let Some(r) = self.tasks.as_ref() else {
+            return Err(format!(
                 "no subagent `{handle}` can be stopped here: this session has no runner \
                  that starts them. Nothing was stopped."
+            ));
+        };
+        match actor {
+            Actor::Person => r.kill_by(handle, super::task::StopBy::Person),
+            Actor::Session => r.kill(handle),
+            // The one word this door must not invent is `person`: it is FINAL, so a wrong guess
+            // would refuse a resume of a stop nobody asked for. Refusing is the cheap direction.
+            Actor::Unsaid => Err(format!(
+                "no subagent `{handle}` was stopped: the door this call came through did not say \
+                 who asked, and whose stop it was is not a thing to guess. Nothing was stopped."
             )),
         }
     }
@@ -1692,18 +1691,28 @@ impl JobKill {
     /// The subagent half of `job_kill`: `Some` when the call was a child's, `None` to go on
     /// to the host's jobs. A name a child and a job share is refused naming both rather than
     /// guessed, the rule a name two jobs share already follows.
-    fn route_subagent(
-        &self,
-        id: &str,
-        jobs: &[JobView],
-        by: Option<super::task::StopBy>,
-    ) -> Option<Invocation> {
+    fn route_subagent(&self, id: &str, jobs: &[JobView], actor: Actor) -> Option<Invocation> {
         use crate::builtins::task::{PickedChild, ambiguous_child, pick_child};
         let children = self
             .tasks
             .as_ref()
             .map(|r| r.children())
             .unwrap_or_default();
+        // A door that did not say who acted stops no CHILD, and is told so rather than guessed for.
+        // An id that resolves to nothing of a child's goes on to the host: this refusal must not
+        // close that door, which is about processes and not about anyone's children.
+        if actor == Actor::Unsaid {
+            return match pick_child(&children, id) {
+                PickedChild::Unknown => None,
+                PickedChild::Ambiguous(many) => Some(ambiguous_child(id, &many)),
+                PickedChild::One(handle) => Some(match self.kill_subagent(&handle, actor) {
+                    Ok(said) => Invocation::ok(format!("{said}\n")),
+                    Err(why) => {
+                        Invocation::failed(format!("`{id}` was not stopped"), format!("{why}\n"))
+                    }
+                }),
+            };
+        }
         match pick_child(&children, id) {
             PickedChild::Ambiguous(many) => Some(ambiguous_child(id, &many)),
             PickedChild::One(handle) if handle != id.trim() => {
@@ -1722,20 +1731,20 @@ impl JobKill {
                         ),
                     ));
                 }
-                self.kill_subagent(&handle, by)
+                self.kill_subagent(&handle, actor)
                     .ok()
                     .map(|said| Invocation::ok(format!("{said}\n")))
             }
             // An exact child's handle: the runner's answer is the answer, refusal included.
             // Falling through to the host would answer about a table nobody asked about.
-            PickedChild::One(handle) => Some(match self.kill_subagent(&handle, by) {
+            PickedChild::One(handle) => Some(match self.kill_subagent(&handle, actor) {
                 Ok(said) => Invocation::ok(format!("{said}\n")),
                 Err(why) => {
                     Invocation::failed(format!("`{id}` was not stopped"), format!("{why}\n"))
                 }
             }),
             _ => self
-                .kill_subagent(id, by)
+                .kill_subagent(id, actor)
                 .ok()
                 .map(|said| Invocation::ok(format!("{said}\n"))),
         }
@@ -1818,13 +1827,11 @@ impl Tool for JobKill {
                 .processes()
                 .map(|h| h.jobs())
                 .unwrap_or_default();
-            // `ctx.tty` is the runtime's word for the operator's own run (it is `!gated`, and only
-            // the operator's door is ungated), which is the one fact that makes this stop a person's
-            // rather than the session's. Inferred from slot ownership it was wrong both ways: the
-            // operator's call through a parent's head reached that session's runner, which owns the
-            // child, and recorded `parent`.
-            let by = ctx.tty.then_some(super::task::StopBy::Person);
-            if let Some(done) = self.route_subagent(id, &jobs, by) {
+            // Who this door knows acted, carried by the door itself. `ctx.tty` is not that fact: it
+            // says what console the command meets, and the daemon's own ungated doors are not a
+            // person's act. See [`Actor`].
+            let actor = ctx.actor;
+            if let Some(done) = self.route_subagent(id, &jobs, actor) {
                 return done;
             }
         }
@@ -2595,7 +2602,7 @@ mod tests {
         // about a job id - a model that read the other sentence would go looking for a
         // typo in a handle that is correct.
         let said = super::JobKill::new()
-            .kill_subagent("s-1-sub-9", None)
+            .kill_subagent("s-1-sub-9", Actor::Session)
             .expect_err("a session with no runner cannot stop a subagent");
         assert!(said.contains("no runner"), "{said}");
         assert!(
@@ -2605,7 +2612,7 @@ mod tests {
 
         let runner = std::sync::Arc::new(Recorded(Default::default()));
         let said = super::JobKill::with_tasks(runner.clone())
-            .kill_subagent("s-1-sub-9", None)
+            .kill_subagent("s-1-sub-9", Actor::Session)
             .expect("the runner stopped it");
         assert!(said.contains("stopped"), "{said}");
         assert_eq!(
@@ -2631,7 +2638,7 @@ mod tests {
         }
 
         let refused = super::JobKill::with_tasks(std::sync::Arc::new(Refuser))
-            .kill_subagent("s-1-sub-9", None)
+            .kill_subagent("s-1-sub-9", Actor::Session)
             .expect_err("a refused stop must not read as a stop");
         assert!(
             refused.contains("not attached"),
@@ -2692,7 +2699,7 @@ mod tests {
         let kill = super::JobKill::with_tasks(runner.clone());
 
         let stopped = kill
-            .route_subagent("fix-login", &[], None)
+            .route_subagent("fix-login", &[], Actor::Session)
             .expect("a child's name is the child's");
         assert!(
             stopped.payload.contains("stopped `s-1-sub-1`"),
@@ -2700,7 +2707,7 @@ mod tests {
             stopped.payload
         );
         let refused = kill
-            .route_subagent("bench", &[], None)
+            .route_subagent("bench", &[], Actor::Session)
             .expect("a shared name is refused here");
         assert!(
             matches!(refused.outcome, ToolOutcome::Failed { .. }),
@@ -2714,12 +2721,15 @@ mod tests {
             refused.payload
         );
         // A name no child carries goes on to the host's jobs.
-        assert!(kill.route_subagent("release-build", &[], None).is_none());
+        assert!(
+            kill.route_subagent("release-build", &[], Actor::Session)
+                .is_none()
+        );
         // A handle this runner knows, refused, is the refusal - not the host's job table.
         // `job_kill` on a child whose record was never written answered
         // *"this session has started 0 jobs"*, about a child `task_result` was listing.
         let refused_handle = kill
-            .route_subagent("s-1-sub-4", &[], None)
+            .route_subagent("s-1-sub-4", &[], Actor::Session)
             .expect("a child's own handle is answered here, whatever the answer is");
         assert!(
             matches!(refused_handle.outcome, ToolOutcome::Failed { .. }),
@@ -2735,7 +2745,11 @@ mod tests {
         );
         // A name a child and a job of this session share names neither.
         let both = kill
-            .route_subagent("fix-login", &[view("j7", Some("fix-login"))], None)
+            .route_subagent(
+                "fix-login",
+                &[view("j7", Some("fix-login"))],
+                Actor::Session,
+            )
             .expect("a name a job shares is refused here");
         assert!(
             both.payload.contains("fix-login · j7")

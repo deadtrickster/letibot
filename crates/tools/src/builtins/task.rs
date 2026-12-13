@@ -1281,14 +1281,6 @@ impl StopBy {
         }
     }
 
-    /// The handle this cause names, when it names one.
-    pub fn actor(&self) -> Option<&str> {
-        match self {
-            StopBy::Ancestor(actor) if !actor.is_empty() => Some(actor),
-            _ => None,
-        }
-    }
-
     /// The cause a row records. `None` - a `killed` row written before schema 69 - is a person's,
     /// which is the only thing it could have been: no other door wrote `killed` then.
     pub fn from_word(word: Option<&str>) -> StopBy {
