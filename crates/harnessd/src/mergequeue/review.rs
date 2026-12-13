@@ -1374,6 +1374,10 @@ fn verdict(
                     expect: ReviewState::Reviewing,
                     expect_owner: Some(p.me.to_string()),
                     reviewed_sha: r.head_sha.clone(),
+                    // The rule that fills this in is the next commit's: this is
+                    // the store half, where the field exists and nothing yet
+                    // knows the base a verdict read.
+                    reviewed_base: String::new(),
                     by: by.clone(),
                     reasons: said.reasons.clone(),
                     files: said.looked_at.files.clone(),

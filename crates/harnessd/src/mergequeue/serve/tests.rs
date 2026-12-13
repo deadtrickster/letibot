@@ -464,6 +464,7 @@ impl World {
                     expect: ReviewState::Reviewing,
                     expect_owner: Some(owner.into()),
                     reviewed_sha: r.head_sha.clone(),
+                    reviewed_base: String::new(),
                     by: "reviewer:sub-1".into(),
                     reasons: vec!["fine".into()],
                     files: vec![],

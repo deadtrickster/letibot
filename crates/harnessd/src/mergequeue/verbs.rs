@@ -297,6 +297,9 @@ pub fn approve_by(
                 expect: r.state,
                 expect_owner: None,
                 reviewed_sha: head.clone(),
+                // The operator approved the diff the ROW named; the queue never handed them a
+                // merge base of their own, so there is no base to record beside this verdict.
+                reviewed_base: String::new(),
                 by: who.to_string(),
                 reasons: vec![format!("approved by the {actor} (decision 5)")],
                 files: vec![],
@@ -1377,6 +1380,7 @@ mod tests {
                         expect: ReviewState::Reviewing,
                         expect_owner: None,
                         reviewed_sha: "abc".into(),
+                        reviewed_base: String::new(),
                         by: "reviewer:r1".into(),
                         reasons: vec![],
                         files: vec![],
@@ -1694,6 +1698,7 @@ mod tests {
                         expect: ReviewState::Waiting,
                         expect_owner: None,
                         reviewed_sha: head.clone(),
+                        reviewed_base: String::new(),
                         by: "reviewer:sub-1".into(),
                         reasons: vec!["fine".into()],
                         files: vec![],

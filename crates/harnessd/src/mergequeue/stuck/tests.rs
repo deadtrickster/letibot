@@ -48,6 +48,7 @@ fn a_landing(store: &Store, repo: &str, id: &str, to: MergeState, at: u64) {
                 expect: ReviewState::Reviewing,
                 expect_owner: None,
                 reviewed_sha: "head".into(),
+                reviewed_base: String::new(),
                 by: "reviewer:one".into(),
                 reasons: vec!["fine".into()],
                 files: vec![],

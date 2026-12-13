@@ -14,8 +14,11 @@ pub const QUEUES_SQL: &str = r#"
 -- `kind` is `branch` (a branch somebody wants landed) or `target` (the target branch's own RED
 -- tip, reviewed first — the operator's *"when main becomes red - main itself goes to review"*).
 -- `head_sha` is the head put in front of the reviewer; `reviewed_sha` the head the verdict
--- judged. `owner` is the lease holder that claimed the row while it is `reviewing`, and `''`
--- otherwise. `fixes` is the red target sha a fix branch was opened for, so the merge queue may
+-- judged. `base_sha` is the merge base the row was ENQUEUED at and is never rewritten; a verdict
+-- stamps `reviewed_base` with the merge base it was asked to diff from, which is the branch's real
+-- base at the moment its reviewer started, and is not the same thing once the target has moved
+-- under the branch. `owner` is the lease holder that claimed the row while it is `reviewing`, and
+-- `''` otherwise. `fixes` is the red target sha a fix branch was opened for, so the merge queue may
 -- land that one branch while the target is red.
 CREATE TABLE IF NOT EXISTS review_queue (
     id            TEXT PRIMARY KEY,
@@ -39,6 +42,7 @@ CREATE TABLE IF NOT EXISTS review_queue (
     verdict       TEXT,
     verdict_by    TEXT,
     reviewed_sha  TEXT,
+    reviewed_base TEXT,
     reasons_json  TEXT NOT NULL DEFAULT '[]',
     files_json    TEXT NOT NULL DEFAULT '[]',
     commands_json TEXT NOT NULL DEFAULT '[]',
@@ -399,6 +403,11 @@ pub struct ReviewRow {
     pub verdict_by: Option<String>,
     /// The head the verdict judged (decision 6).
     pub reviewed_sha: Option<String>,
+    /// The merge base the verdict was asked to diff from: `merge-base <branch> <target>` at the
+    /// moment its reviewer started, not the row's `base_sha`, which is the base the branch was cut
+    /// from and is never refreshed. `None` on a verdict written before this was kept, which reads
+    /// as "judged the diff the row named then", and on a row nobody has judged.
+    pub reviewed_base: Option<String>,
     pub reasons: Vec<String>,
     pub files: Vec<String>,
     pub commands: Vec<String>,
@@ -665,6 +674,10 @@ pub struct Approval {
     pub expect_owner: Option<String>,
     /// The head the verdict judged - becomes `approved_sha` on the merge row.
     pub reviewed_sha: String,
+    /// The merge base that verdict was asked to diff from, when the queue knew one: the branch's
+    /// real base at the moment its reviewer started. `""` writes NULL - a verdict nobody handed a
+    /// base (a person's approve-over), which reads as "judged the diff the row named then".
+    pub reviewed_base: String,
     /// `reviewer:<handle>` or `operator:<session>`.
     pub by: String,
     pub reasons: Vec<String>,
@@ -678,7 +691,7 @@ pub struct Approval {
 const REVIEW_COLUMNS: &str = "id, repository, target, kind, session_id, branch, worktree, \
      base_sha, head_sha, brief, priority, fixes, state, owner, reviewer, deadline_ms, attempts, \
      failure, verdict, verdict_by, reviewed_sha, reasons_json, files_json, commands_json, \
-     evidence, created_ms, state_ms, updated_ms";
+     evidence, created_ms, state_ms, updated_ms, reviewed_base";
 
 const MERGE_COLUMNS: &str = "id, review_id, repository, target, branch, worktree, approved_sha, \
      approved_by, priority, fixes, state, owner, onto_sha, rebased_sha, landed_sha, pushed, \
@@ -698,6 +711,7 @@ const REVIEW_SETTABLE: &[&str] = &[
     "verdict",
     "verdict_by",
     "reviewed_sha",
+    "reviewed_base",
     "reasons_json",
     "files_json",
     "commands_json",
@@ -767,6 +781,9 @@ fn review_from_row(r: &rusqlite::Row) -> rusqlite::Result<Result<ReviewRow>> {
             created_ms: ms(r.get(25)?),
             state_ms: ms(r.get(26)?),
             updated_ms: ms(r.get(27)?),
+            // Appended last in `REVIEW_COLUMNS`, so a store migrated from an older schema reads it
+            // NULL and every index above it keeps its meaning.
+            reviewed_base: r.get(28)?,
         })
     })();
     Ok(row)
@@ -1102,6 +1119,7 @@ impl Store {
                 "UPDATE review_queue SET state = 'approved', verdict = 'accept', verdict_by = ?3,
                  reviewed_sha = ?4, reasons_json = ?5, files_json = ?6, commands_json = ?7,
                  owner = '', deadline_ms = NULL, failure = '', evidence = ?8,
+                 reviewed_base = NULLIF(?10, ''),
                  state_ms = ?9, updated_ms = ?9
               WHERE id = ?1 AND state = ?2",
                 params![
@@ -1114,6 +1132,7 @@ impl Store {
                     serde_json::to_string(&a.commands)?,
                     a.why,
                     now_ms as i64,
+                    a.reviewed_base,
                 ],
             )?;
             if n != 1 {
@@ -1278,7 +1297,8 @@ impl Store {
             )?;
             let r = tx.execute(
                 "UPDATE review_queue SET state = 'waiting', head_sha = ?2, verdict = NULL,
-                 verdict_by = NULL, reviewed_sha = NULL, reviewer = NULL, attempts = 0,
+                 verdict_by = NULL, reviewed_sha = NULL, reviewed_base = NULL, reviewer = NULL,
+                 attempts = 0,
                  failure = '', evidence = ?3, state_ms = ?4, updated_ms = ?4
               WHERE id = ?1 AND state = 'approved'",
                 params![m.review_id, new_head, why, now_ms as i64],
@@ -1361,6 +1381,9 @@ impl Store {
             )?;
             let merge_id = format!("m-{review_id}-{now_ms}-{born_before}");
             let n = tx.execute(
+                // `reviewed_base` stays what the verdict was GIVEN, not the merge base after the
+                // rebase: this row's judgement is the one the reviewer handed, and the honest thing
+                // to report beside it is the diff they were shown.
                 "UPDATE review_queue SET head_sha = ?2, reviewed_sha = ?2, evidence = ?3,
                  state_ms = ?4, updated_ms = ?4
               WHERE id = ?1 AND state = 'approved'",
@@ -1445,7 +1468,8 @@ impl Store {
             }
             let n = tx.execute(
                 "UPDATE review_queue SET state = 'waiting', head_sha = ?2, verdict = NULL,
-                 verdict_by = NULL, reviewed_sha = NULL, reviewer = NULL, owner = '',
+                 verdict_by = NULL, reviewed_sha = NULL, reviewed_base = NULL, reviewer = NULL,
+                 owner = '',
                  deadline_ms = NULL, attempts = 0, failure = '', evidence = ?3,
                  state_ms = ?4, updated_ms = ?4
               WHERE id = ?1 AND state = 'approved'",

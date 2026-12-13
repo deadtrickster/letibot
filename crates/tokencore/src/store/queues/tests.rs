@@ -176,6 +176,7 @@ fn only_the_rows_touched_inside_the_bound_are_read() {
                     expect: ReviewState::Waiting,
                     expect_owner: None,
                     reviewed_sha: "head1".into(),
+                    reviewed_base: "base1".into(),
                     by: "reviewer:g#1".into(),
                     reasons: vec![],
                     files: vec![],
@@ -374,6 +375,7 @@ fn an_approval_binds_the_reviewed_head_and_creates_the_merge_row_once() {
         expect: ReviewState::Reviewing,
         expect_owner: Some("d".into()),
         reviewed_sha: "head1".into(),
+        reviewed_base: "base1".into(),
         by: "reviewer:s-gk#t1".into(),
         reasons: vec!["fine".into()],
         files: vec!["a.rs".into()],
@@ -420,6 +422,161 @@ fn an_approval_binds_the_reviewed_head_and_creates_the_merge_row_once() {
     assert!(r.reviewed_sha.is_none() && r.verdict.is_none());
 }
 
+/// A store that never had the column: the v70 arm adds it, and every verdict already written reads as
+/// "judged the diff the row named then" - NULL, which is what those verdicts were, since no writer of
+/// that build ever named a base. The rewind is done the way the v23 archive test does it, by taking
+/// the column out and putting the version behind it; `reviewed_base` is not this table's newest column,
+/// so sqlite can drop it.
+#[test]
+fn a_v69_store_gains_the_column_and_a_verdict_written_before_it_reads_as_no_base() {
+    let d = TempDir::new("v70");
+    {
+        let s = Store::open(&d.db()).unwrap();
+        s.enqueue_review(&review("r1", "/repo"), "test", 10)
+            .unwrap();
+        s.move_review(
+            "r1",
+            ReviewState::Waiting,
+            ReviewState::Reviewing,
+            &Move::new("d", "on it").set("owner", "d"),
+            11,
+        )
+        .unwrap();
+        // A verdict as a v69 build wrote it: the head bound, no base anywhere.
+        assert!(
+            s.approve_review(
+                "r1",
+                &Approval {
+                    expect: ReviewState::Reviewing,
+                    expect_owner: Some("d".into()),
+                    reviewed_sha: "head1".into(),
+                    reviewed_base: String::new(),
+                    by: "reviewer:s-gk#t1".into(),
+                    reasons: vec![],
+                    files: vec![],
+                    commands: vec![],
+                    why: "accepted".into(),
+                    merge_id: "m-r1".into(),
+                },
+                12,
+            )
+            .unwrap()
+        );
+        s.conn()
+            .execute("ALTER TABLE review_queue DROP COLUMN reviewed_base", [])
+            .unwrap();
+        s.conn()
+            .execute("UPDATE schema_version SET version = 69", [])
+            .unwrap();
+    }
+    let s = Store::open(&d.db()).unwrap();
+    assert_eq!(s.stored_schema_version().unwrap(), SCHEMA_VERSION);
+    let r = s.review_row("r1").unwrap().unwrap();
+    assert_eq!(
+        r.reviewed_sha.as_deref(),
+        Some("head1"),
+        "its head survived"
+    );
+    assert_eq!(
+        r.reviewed_base, None,
+        "a verdict from before the column names no base, and is not read as naming the empty one"
+    );
+
+    // The arm made a column a write lands in.
+    assert!(
+        s.move_review(
+            "r1",
+            ReviewState::Approved,
+            ReviewState::Approved,
+            &Move::new("op", "re-stamped").set("reviewed_base", "the-merge-base"),
+            13,
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        s.review_row("r1")
+            .unwrap()
+            .unwrap()
+            .reviewed_base
+            .as_deref(),
+        Some("the-merge-base")
+    );
+}
+
+/// A verdict is about a diff, and a diff has two ends: the base the reviewer was GIVEN lands beside
+/// the head it judged, so a second opinion taken on another head reads as one rather than as the
+/// same verdict said twice. An empty base is stored as NULL - "nobody handed this verdict a base" is
+/// the absence of the fact, not the empty string - and every door that takes the verdict off the row
+/// takes its base with it.
+#[test]
+fn a_verdict_records_the_base_it_was_given_beside_the_head_it_judged() {
+    let d = TempDir::new("judged-base");
+    let s = Store::open(&d.db()).unwrap();
+    s.enqueue_review(&review("r1", "/repo"), "test", 10)
+        .unwrap();
+    let a = Approval {
+        expect: ReviewState::Waiting,
+        expect_owner: None,
+        reviewed_sha: "head1".into(),
+        // What `merge-base agent/r1 main` answered when the reviewer started, which is not the row's
+        // `base_sha`: the branch was cut at `base` and the target has moved since.
+        reviewed_base: "the-merge-base".into(),
+        by: "reviewer:s-gk#t1".into(),
+        reasons: vec!["fine".into()],
+        files: vec![],
+        commands: vec![],
+        why: "accepted".into(),
+        merge_id: "m-r1".into(),
+    };
+    assert!(s.approve_review("r1", &a, 11).unwrap());
+    let r = s.review_row("r1").unwrap().unwrap();
+    assert_eq!(r.reviewed_sha.as_deref(), Some("head1"));
+    assert_eq!(r.reviewed_base.as_deref(), Some("the-merge-base"));
+    assert_eq!(r.base_sha, "base", "the row's base is its birth fact");
+
+    // Sent back for a head nobody judged: the verdict is off the row, so its base goes with it. A
+    // waiting row that still named a base would be claiming a diff it is not holding.
+    s.move_merge(
+        "m-r1",
+        MergeState::Queued,
+        MergeState::Gating,
+        &Move::new("d", "taking it").set("owner", "d"),
+        14,
+    )
+    .unwrap();
+    assert!(
+        s.send_back_to_review("m-r1", "d", "head2", "d", "moved after approval", 15)
+            .unwrap()
+    );
+    let r = s.review_row("r1").unwrap().unwrap();
+    assert!(r.reviewed_sha.is_none());
+    assert!(r.reviewed_base.is_none(), "a waiting row names no base");
+
+    // A verdict with no base behind it (a person approving over one) is the ABSENCE of the fact, so
+    // it reads back as none rather than as the empty string.
+    assert!(
+        s.approve_review(
+            "r1",
+            &Approval {
+                reviewed_sha: "head2".into(),
+                reviewed_base: String::new(),
+                merge_id: "m-r1-2".into(),
+                ..a.clone()
+            },
+            16,
+        )
+        .unwrap()
+    );
+    assert_eq!(s.review_row("r1").unwrap().unwrap().reviewed_base, None);
+
+    // And the other door that returns a row to review clears it too.
+    assert!(
+        s.review_again("r1", "head3", "d", "the branch moved again", 17)
+            .unwrap()
+    );
+    assert_eq!(s.review_row("r1").unwrap().unwrap().reviewed_base, None);
+}
+
 /// The two moves a door makes when a branch is not the one that was judged, each in one
 /// transaction: an approval CARRIED to a new head of the same change (a rebase, so the verdict
 /// stands and a fresh landing is born), and a row sent back to review at the head nobody approved
@@ -434,6 +591,9 @@ fn an_approval_carries_to_a_rebased_head_and_a_move_back_ends_the_landing() {
         expect: ReviewState::Waiting,
         expect_owner: None,
         reviewed_sha: "head1".into(),
+        // The base the verdict was given, which is not the row's `base_sha`: the branch was cut
+        // from `base1` and the target has moved since.
+        reviewed_base: "base-merge".into(),
         by: "reviewer:s-gk#t1".into(),
         reasons: vec!["fine".into()],
         files: vec![],

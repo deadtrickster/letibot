@@ -304,6 +304,7 @@ fn the_queue_sessions_are_named_by_role_and_work() {
         verdict: None,
         verdict_by: None,
         reviewed_sha: None,
+        reviewed_base: None,
         reasons: vec![],
         files: vec![],
         commands: vec![],

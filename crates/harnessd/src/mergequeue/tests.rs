@@ -60,6 +60,7 @@ fn gating_row(tag: &str) -> (Store, std::path::PathBuf, String) {
                     expect: ReviewState::Reviewing,
                     expect_owner: None,
                     reviewed_sha: "b".repeat(40),
+                    reviewed_base: String::new(),
                     by: "reviewer:sub-1".into(),
                     reasons: vec!["fine".into()],
                     files: vec![],

@@ -339,6 +339,7 @@ mod tests {
                         expect: ReviewState::Waiting,
                         expect_owner: None,
                         reviewed_sha: head.into(),
+                        reviewed_base: String::new(),
                         by: "reviewer:sub-1".into(),
                         reasons: vec!["fine".into()],
                         files: vec![],

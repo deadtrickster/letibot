@@ -559,6 +559,7 @@ mod tests {
                     expect: ReviewState::Reviewing,
                     expect_owner: None,
                     reviewed_sha: "head".into(),
+                    reviewed_base: String::new(),
                     by: "reviewer:one".into(),
                     reasons: vec![],
                     files: vec![],

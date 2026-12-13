@@ -1183,6 +1183,7 @@ mod tests {
             verdict: Some("needs_human".into()),
             verdict_by: Some("reviewer:s-gatekeeper-sub-17917".into()),
             reviewed_sha: Some("9d3e5a7c1b2f4e6d8c0a9b7e5f3d1c2b4a6e8f0d".into()),
+            reviewed_base: None,
             reasons: vec![
                 "The two root causes are the right ones and both patches are correct in \
                  themselves. `groupingsets`: an empty grouping set made a zero-width key that the \
@@ -1433,6 +1434,7 @@ mod tests {
             verdict: None,
             verdict_by: None,
             reviewed_sha: None,
+            reviewed_base: None,
             reasons: vec![],
             files: vec![],
             commands: vec![],

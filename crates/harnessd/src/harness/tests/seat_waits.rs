@@ -295,6 +295,7 @@ fn a_queue_row(dir: &Scratch, review: &str, merge: &str) {
                     expect: letibot_tokencore::store::ReviewState::Waiting,
                     expect_owner: None,
                     reviewed_sha: "aaaa".into(),
+                    reviewed_base: String::new(),
                     by: "reviewer:r1".into(),
                     reasons: vec!["fine".into()],
                     files: vec![],

@@ -153,6 +153,7 @@ fn approve(store: &Store, id: &str) {
                     expect: r.state,
                     expect_owner: None,
                     reviewed_sha: r.head_sha,
+                    reviewed_base: String::new(),
                     by: "operator:s-x".into(),
                     reasons: vec![],
                     files: vec![],
