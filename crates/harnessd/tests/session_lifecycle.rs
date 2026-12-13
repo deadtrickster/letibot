@@ -1372,3 +1372,221 @@ fn an_idle_package_whose_repo_names_its_own_daemon_still_closes() {
     );
     d.registry.close();
 }
+
+// ---------------------------------------------------------------------------
+// The daemon's own close settles the CLOSED session's own record
+// ---------------------------------------------------------------------------
+
+/// The row a spawn writes for a child session, in `state` with the cause `cause`: this daemon's
+/// instance and a spec a resume can read back. `running` with no cause is the shape a session a
+/// parent started over MCP kept for its whole life, because the settlement is the child thread's and
+/// that thread never exists for a session the worker holds.
+fn a_spawn_row(
+    store: &letibot_tokencore::store::Store,
+    child: &str,
+    parent: &str,
+    instance: &str,
+    state: &str,
+    cause: Option<&str>,
+) {
+    store
+        .put_subagent_run(&letibot_tokencore::store::SubagentRun {
+            child_id: child.into(),
+            parent_id: parent.into(),
+            state: state.into(),
+            prompt: format!("the task of {child}"),
+            spec_json: letibot_harnessd::subagent_record::RecordedSpec::of(
+                &letibot_tools::builtins::task::TaskSpec::default(),
+            )
+            .to_json(),
+            instance: instance.into(),
+            resumes: 0,
+            outcome: None,
+            later_answer: None,
+            delivered: false,
+            stopped_by: cause.map(str::to_string),
+            started_ms: 1,
+            updated_ms: 1,
+        })
+        .expect("the spawn's row");
+}
+
+/// Park every idle child the worker holds, and say so when it never did: the close under test is the
+/// worker's own idle-child policy, with no turn, no head and nobody asking.
+fn park_the_idle_children(sessions: &mut Sessions<'_>, registry: &Registry, ids: &[&str]) {
+    let began = Instant::now();
+    while began.elapsed() < PATIENCE && ids.iter().any(|id| registry.get(id).is_some()) {
+        sessions.park_idle_children();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for id in ids {
+        assert!(
+            registry.get(id).is_none(),
+            "`{id}` was never parked, so this says nothing about its row"
+        );
+    }
+}
+
+/// Ask the resume door what it makes of a row: the daemon asking is not holding the session, and
+/// `writer_up` is whether a daemon is beating on the box. `None` is the door taking the row.
+fn resume_refusal(
+    row: &letibot_tokencore::store::SubagentRun,
+    instance: &str,
+    writer_up: bool,
+) -> Option<String> {
+    letibot_harnessd::subagent_record::resumable(row, instance, false, writer_up, |_| true).err()
+}
+
+/// The worker's own idle close of a child session leaves that session's row settled with
+/// `daemon:close`, which is the one cause a resume accepts from a daemon that is still up. Before
+/// this the row said `running` for the session's whole life: the settlement belongs to the child's
+/// thread, and a session the worker holds has no thread and no slot.
+#[test]
+fn a_child_session_closed_by_the_daemon_leaves_a_row_a_resume_accepts() {
+    let _one = serial();
+    let mut d = a_daemon_with_no_model("harnessd-parked-child-row");
+    d.cfg.child_park_after = Some(Duration::from_millis(5));
+    let mut sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let child = format!("{ROOT}-sub-1");
+    a_child_row(&store, &child, ROOT, letibot_metrics::now_ms() as i64);
+    a_spawn_row(&store, &child, ROOT, d.registry.instance(), "running", None);
+    let _hub = a_child_hub(&d, &child, ROOT);
+    sessions.open(&child).expect("the worker opens its child");
+
+    park_the_idle_children(&mut sessions, &d.registry, &[&child]);
+
+    let row = store
+        .subagent_run(&child)
+        .unwrap()
+        .expect("the row is where the spawn left it");
+    assert_ne!(
+        row.state, "running",
+        "the daemon closed its own child session and left the row saying `running`"
+    );
+    assert_eq!(row.stopped_by.as_deref(), Some("daemon:close"), "{row:?}");
+    // Both refusals a `running` row produces are gone: this daemon's own instance, and another
+    // daemon still beating on the box. `task_resume` answers through this same door.
+    for (instance, writer_up) in [(d.registry.instance(), false), ("another-daemon", true)] {
+        if let Some(why) = resume_refusal(&row, instance, writer_up) {
+            panic!(
+                "a resume refused the row the daemon's own close settled (instance `{instance}`, \
+                 writer up {writer_up}): {why}"
+            );
+        }
+    }
+    d.registry.close();
+}
+
+/// The reaper's half: the same close, decided from the store by a daemon that is up, on a session it
+/// held. A pass that leaves the child's row `running` after closing the session is the report the
+/// operator met - `task_resume` answers "is running under a daemon that is still up" and the child is
+/// unreachable while that daemon lives.
+#[test]
+fn a_child_session_the_reaper_closes_is_not_reported_as_running_by_a_daemon_that_is_up() {
+    let _one = serial();
+    let d = a_daemon_with_no_model("harnessd-reaped-child-row");
+    let _sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let now = letibot_metrics::now_ms() as i64;
+    // The parent is nowhere near its own bound: this close is the child's, not the tree's.
+    an_idle_package(&store, ROOT, 10 * 60 * 1000, now);
+    let child = format!("{ROOT}-sub-1");
+    // Past the 30 minutes `a_child_row` gives a child, with nothing of its own running.
+    a_child_row(&store, &child, ROOT, now - 31 * 60 * 1000);
+    a_spawn_row(&store, &child, ROOT, d.registry.instance(), "running", None);
+    let _hub = a_child_hub(&d, &child, ROOT);
+
+    let acts = letibot_harnessd::reap_pass::pass(&store, Some(&d.registry), "daemon test");
+
+    assert_eq!(
+        store.owner(&child).unwrap().unwrap().state,
+        letibot_tokencore::store::OwnerState::Closed,
+        "the pass never closed the idle child session, so this says nothing about its row: {acts:?}"
+    );
+    let row = store
+        .subagent_run(&child)
+        .unwrap()
+        .expect("the row is where the spawn left it");
+    assert_ne!(
+        row.state, "running",
+        "the reaper closed a child session and left its own row saying `running`: {acts:?}"
+    );
+    assert_eq!(row.stopped_by.as_deref(), Some("daemon:close"), "{row:?}");
+    // Asked of THIS daemon with its heartbeat up: a `running` row is what makes the census and the
+    // resume refuse a session that is closed.
+    if let Some(why) = resume_refusal(&row, d.registry.instance(), true) {
+        panic!("a resume refused the row the reaper settled: {why}");
+    }
+    d.registry.close();
+}
+
+/// A stop that already names who made it is not the daemon's to rewrite: the close of a session a
+/// person stopped leaves `person` in the column, and the refusal with it. The second child is what
+/// makes the assertion bite - the same close settles its `running` row, so a close that reached no
+/// row at all would leave both causes alone.
+#[test]
+fn a_child_session_a_person_stopped_keeps_its_final_cause() {
+    let _one = serial();
+    let mut d = a_daemon_with_no_model("harnessd-person-cause");
+    d.cfg.child_park_after = Some(Duration::from_millis(5));
+    let mut sessions = Sessions::open_first(&d.parts, d.cfg.clone(), d.registry.clone())
+        .expect("the daemon opens");
+    let store_path = d.cfg.store.clone().expect("a store");
+    let store = letibot_tokencore::store::Store::open(&store_path).expect("a second reader");
+    let now = letibot_metrics::now_ms() as i64;
+    let stopped = format!("{ROOT}-sub-1");
+    let running = format!("{ROOT}-sub-2");
+    for id in [&stopped, &running] {
+        a_child_row(&store, id, ROOT, now);
+        let _hub = a_child_hub(&d, id, ROOT);
+        sessions.open(id).expect("the worker opens its child");
+    }
+    a_spawn_row(
+        &store,
+        &stopped,
+        ROOT,
+        d.registry.instance(),
+        "killed",
+        Some("person"),
+    );
+    a_spawn_row(
+        &store,
+        &running,
+        ROOT,
+        d.registry.instance(),
+        "running",
+        None,
+    );
+
+    park_the_idle_children(&mut sessions, &d.registry, &[&stopped, &running]);
+
+    let kept = store
+        .subagent_run(&stopped)
+        .unwrap()
+        .expect("the row is where the person's stop left it");
+    assert_eq!(kept.state, "killed", "{kept:?}");
+    assert_eq!(
+        kept.stopped_by.as_deref(),
+        Some("person"),
+        "the daemon's own close rewrote a person's stop"
+    );
+    let why = resume_refusal(&kept, "another-daemon", true)
+        .expect("a person's stop is final at the resume door");
+    assert!(why.contains("stopped by a person"), "{why}");
+
+    let settled = store
+        .subagent_run(&running)
+        .unwrap()
+        .expect("the row is where the spawn left it");
+    assert_eq!(
+        settled.stopped_by.as_deref(),
+        Some("daemon:close"),
+        "the same close that left a person's cause alone settled nothing at all"
+    );
+    d.registry.close();
+}
