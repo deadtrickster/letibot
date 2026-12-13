@@ -973,10 +973,12 @@ fn request_of(repo: &Path, r: &ReviewRow, cwd: String) -> ReviewRequest {
     ReviewRequest {
         brief: r.brief.clone(),
         branch: r.branch.clone(),
-        // The base the diff runs from: the fresh merge base when git named one, the row's field
-        // otherwise. `cut_from` is the row's field either way, and the prompt only says it when it
-        // is a different commit from the one the diff runs from.
-        base_sha: base_now.clone().unwrap_or_else(|| r.base_sha.clone()),
+        // The base the diff runs from: the fresh merge base when git named one, and EMPTY when it
+        // did not - a red-target row (whose base is the red commit's parent by design) or a
+        // repository that could not answer. Empty is what tells the prompt not to print a
+        // merge-base label over a sha that is only the row's cut point. `cut_from` is the row's field
+        // either way, and the prompt says it only when the two part company.
+        base_sha: base_now.unwrap_or_default(),
         cut_from: r.base_sha.clone(),
         head_sha: r.head_sha.clone(),
         cwd,

@@ -14,7 +14,9 @@ pub const QUEUES_SQL: &str = r#"
 -- `kind` is `branch` (a branch somebody wants landed) or `target` (the target branch's own RED
 -- tip, reviewed first — the operator's *"when main becomes red - main itself goes to review"*).
 -- `head_sha` is the head put in front of the reviewer; `reviewed_sha` the head the verdict
--- judged. `base_sha` is the merge base the row was ENQUEUED at and is never rewritten; a verdict
+-- judged. `base_sha` is the CUT POINT the row was opened at (enqueue's own `merge-base` of the branch
+-- and the target then) and is never rewritten; it stops being a merge base as soon as the target
+-- moves, which is why `ReviewRequest.base_sha` is asked fresh when the reviewer starts. A verdict
 -- stamps `reviewed_base` with the merge base it was asked to diff from, which is the branch's real
 -- base at the moment its reviewer started, and is not the same thing once the target has moved
 -- under the branch. `owner` is the lease holder that claimed the row while it is `reviewing`, and

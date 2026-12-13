@@ -318,6 +318,39 @@ pub fn review_prompt_with(
             cut_from = req.cut_from.trim()
         )
     };
+    // The base line, and its range. Three shapes, and the label says which: a branch row whose
+    // merge base git answered; a red-target row, whose base is the red commit's PARENT by design;
+    // and a row where git could not answer at all. A cut sha printed under a merge-base label is
+    // the confusion this prompt exists to end, so the label is only used when it is true.
+    let (base_line, range_line) = if !req.base_sha.trim().is_empty() {
+        (
+            format!(
+                "- base:   {} — `merge-base <branch> <target>` as of now\n",
+                req.base_sha.trim()
+            ),
+            format!(
+                "- range:  {}..{} — this branch's own work, and the whole of it. A commit outside \
+                 this range is the target's own, and is not what this row is about.\n",
+                req.base_sha.trim(),
+                head
+            ),
+        )
+    } else {
+        (
+            format!(
+                "- base:   not a merge base. This row judges a red target, whose base is the red \
+                 commit's own parent, or this daemon could not answer `merge-base <branch> \
+                 <target>`. The row records {} as the point the branch was cut from.\n",
+                req.cut_from.trim()
+            ),
+            format!(
+                "- range:  {}..{} — the commits after the cut point, as far as this daemon can tell. \
+                 Treat the list as the branch's work only after checking it.\n",
+                req.cut_from.trim(),
+                head
+            ),
+        )
+    };
     let head_block = format!(
         "You are the gatekeeper. A subagent has finished work on a branch, and you \
          judge whether it may land. You were not given the subagent's report, and \
@@ -329,13 +362,11 @@ pub fn review_prompt_with(
          The placement:\n\
          - branch: {branch}\n\
          - head:   {head} — the commit you judge; the queue lands only this one\n\
-         - base:   {base} — `merge-base <branch> <target>` as of now\n\
-         - range:  {base}..{head} — this branch's own work, and the whole of it. A commit \
-         outside this range is the target's own, and is not what this row is about.\n\
+         {base_line}{range_line}\
          {cut}{cwd}\n",
         brief = req.brief,
         branch = req.branch,
-        base = req.base_sha,
+        head = req.head_sha.trim(),
     );
     let body = match shape.and_then(|s| s.brief.as_deref()) {
         // A layer's words stand only where the reviewer can obey them: rules 4 and 5 are the

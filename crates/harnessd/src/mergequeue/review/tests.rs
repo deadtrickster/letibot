@@ -2834,12 +2834,13 @@ fn a_red_target_keeps_the_parents_own_commit_as_its_base() {
     );
     let req = request_of(&repo, &r, String::new());
     assert_eq!(
-        req.base_sha, parent,
-        "the brief keeps the red commit's parent"
+        req.base_sha, "",
+        "a row about the target is handed no merge base, so the prompt cannot label one"
     );
     assert_eq!(
-        req.cut_from, req.base_sha,
-        "and there is no second sha for the prompt to have to explain"
+        req.cut_from, parent,
+        "the red commit's parent rides as the point the row was opened at, and the prompt names it \
+         as that rather than as a merge base"
     );
 }
 
