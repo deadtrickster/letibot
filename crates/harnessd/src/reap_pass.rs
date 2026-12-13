@@ -96,9 +96,19 @@ fn sweep(
                 }
                 if let Some(registry) = registry
                     && registry.close_session(&act.owner)
-                    && let Some(settler) = registry.close_settler()
                 {
-                    settler.closed(&act.owner);
+                    // This daemon held the session, so this close is its own act: the closed
+                    // session's own record must stop saying `running`, and `daemon:close` is the
+                    // cause a resume accepts. A session this daemon does not hold is another
+                    // daemon's to settle, and it is not closing anything here.
+                    if let Some(said) =
+                        crate::subagent_record::closed_by_daemon(Some(store), registry, &act.owner)
+                    {
+                        eprintln!("  {} · closed; {said}", act.owner);
+                    }
+                    if let Some(settler) = registry.close_settler() {
+                        settler.closed(&act.owner);
+                    }
                 }
             }
             _ => {}

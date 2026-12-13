@@ -3739,6 +3739,15 @@ impl<'a> Sessions<'a> {
             };
             if eligible {
                 self.close(&id);
+                // The daemon's own close of a CHILD session settles that session's own record too:
+                // the row is the spawn's and a session held here has no slot to settle from, so
+                // without this it says `running` for ever and `task_resume` refuses a dead child.
+                let store = self.base.store_at().and_then(|at| at.open_existing().ok());
+                if let Some(said) =
+                    crate::subagent_record::closed_by_daemon(store.as_ref(), &self.registry, &id)
+                {
+                    eprintln!("  {id} · closed; {said}");
+                }
                 parked += 1;
                 continue;
             }

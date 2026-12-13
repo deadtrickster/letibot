@@ -413,6 +413,58 @@ impl SubagentRecord {
     }
 }
 
+/// The DAEMON closed this session for its own reasons - the idle park of a child session, or the
+/// reaper's close - and its own row said `running`. Nothing else settles that row: it is the
+/// spawn's, and a session the worker holds has no slot to settle from, so a session a parent
+/// started over MCP kept `running` for its whole life and `task_resume` read it as a child some
+/// daemon was still running. The words are the same [`StopBy::DaemonClose`] a closed parent writes
+/// for the children under it, so one cause means one thing.
+///
+/// Only a `running` row is touched, which is the only one that can carry no cause:
+/// [`Store::stop_subagent_run`] moves the state off `running` with the cause beside it and
+/// [`Store::settle_subagent_run`] clears the cause. So a child that answered keeps its answer, and
+/// a stop that already names who made it stays final - a person's `job_kill` is never rewritten by
+/// a close that came after it. An orderly shutdown writes nothing, as [`SubagentRecord::killed`]
+/// does not: the row stays `running` for the next daemon to take back.
+///
+/// The words for the daemon's log, or `None` when there was nothing to settle. A store that cannot
+/// be reached is one of those words, and the close carries on regardless: this row is not the
+/// close's failure.
+pub fn closed_by_daemon(store: Option<&Store>, registry: &Registry, child: &str) -> Option<String> {
+    if registry.is_stopping() {
+        return None;
+    }
+    let Some(store) = store else {
+        return Some(
+            "its own row was NOT settled (this session has no store); a resume reads it as \
+             running"
+                .into(),
+        );
+    };
+    // The read and the write over one handle: a row that moved between them is another door's
+    // ending, and that is the one reading this may not overwrite.
+    match store.subagent_run(child).map_err(|e| e.to_string()) {
+        Ok(Some(run)) if run.state == "running" => {
+            match store
+                .stop_subagent_run(child, StopBy::DaemonClose.as_word(), Some("stopped"))
+                .map_err(|e| e.to_string())
+            {
+                Ok(()) => Some(format!(
+                    "its own row settled with `{}`; a resume takes it from there",
+                    StopBy::DaemonClose.as_word()
+                )),
+                Err(why) => Some(format!(
+                    "its own row was NOT settled ({why}); a resume reads it as running"
+                )),
+            }
+        }
+        Ok(_) => None,
+        Err(why) => Some(format!(
+            "its own row was NOT settled ({why}); a resume reads it as running"
+        )),
+    }
+}
+
 /// What a parent's open does with one recorded child - the rule, pure, so each edge case is
 /// asserted without a daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
