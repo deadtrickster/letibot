@@ -1105,6 +1105,25 @@ fn a_child_stopped_while_queued_publishes_its_ending_once() {
 fn a_parent_with_a_queued_child(
     tag: &str,
 ) -> (HarnessTaskRunner, String, Arc<TaskSlot>, Store, PathBuf) {
+    let (runner, handle, slot, store, dir, place) = a_queued_child(tag);
+    // The place goes back as the fixture returns, which is what the tests below expect: the child is
+    // queued NOW, and whether it starts later is not their subject.
+    drop(place);
+    (runner, handle, slot, store, dir)
+}
+
+/// The same parent and child, with the ONE place still in the caller's hand: while the permit lives
+/// the child cannot start, which is what a test that opens a session before its kill needs.
+fn a_queued_child(
+    tag: &str,
+) -> (
+    HarnessTaskRunner,
+    String,
+    Arc<TaskSlot>,
+    Store,
+    PathBuf,
+    crate::harness::admission::Permit,
+) {
     use crate::leticode_config::WhenFull;
     use letibot_tools::builtins::task::TaskRunner as _;
     let dir =
@@ -1130,7 +1149,7 @@ fn a_parent_with_a_queued_child(
         .unwrap_or_else(|e| e.into_inner()) = Some(Some(32_768));
     let limits = runner.base.leticode.child_limits();
     let tree = crate::harness::admission::tree_key(&runner.slots);
-    let _place = runner
+    let place = runner
         .trees
         .admission
         .try_admit(tree, limits)
@@ -1140,7 +1159,7 @@ fn a_parent_with_a_queued_child(
         .expect("the spawn queues rather than refusing");
     let slot = the_slot(&runner, &handle);
     let store = Store::open(&dir.join("sessions.db")).expect("the store");
-    (runner, handle, slot, store, dir)
+    (runner, handle, slot, store, dir, place)
 }
 
 /// The row as the store holds it, ready to assert on: the state word and the cause beside it.
@@ -1335,6 +1354,83 @@ fn a_row_written_before_the_cause_existed_still_reads_as_a_persons_stop() {
     let why = runner
         .resume(&handle)
         .expect_err("an unknown cause reads as the final one");
+    assert!(why.contains("stopped by a person"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The two ungated doors over one child: `invoke_operator` (the daemon's own entry) says nobody
+/// stood at it and stops nothing, `run_operator_call` is the person's console and writes the word.
+/// A guessed `person` is FINAL, so the first refusal is the direction that cannot cost a resume.
+#[test]
+fn the_two_ungated_doors_leave_different_rows_on_one_child() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    use letibot_transcript::{ToolCall, ToolOutcome};
+    let (runner, handle, slot, store, dir, place) = a_queued_child("actor-two-ungated-doors");
+    // A session of the same tree, sharing the runner's slots, so `job_kill` reaches the child the
+    // fixture queued. Only the door differs between the two calls below.
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    // The seat that holds `job_kill`: the door is the thing under test, and the default seat
+    // (`orchestrator`) is not given the job verbs at all.
+    base.seat = Seat::Leticode;
+    base.allow_bash = true;
+    base.session_id = "s-parent".into();
+    base.store = Some(dir.join("sessions.db"));
+    let mut parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    parts.tree_slots = Some(runner.slots.clone());
+    let mut h = Harness::open_with_registry(
+        &parts,
+        base,
+        Hub::new("s-parent"),
+        None,
+        None,
+        runner.registry.clone(),
+    )
+    .expect("the session opens");
+    let before = the_rows_cause(&store, &handle);
+    let args = format!(r#"{{"job":"{handle}"}}"#);
+
+    // The daemon's own entry: no actor, so no stop, and the refusal says what is missing.
+    let call = ToolCall {
+        id: "kill-unsaid".into(),
+        name: "job_kill".into(),
+        arguments: args.clone(),
+    };
+    let r = h
+        .runtime
+        .invoke_operator("", &call, &mut letibot_tools::NullToolSink);
+    assert!(
+        matches!(&r.outcome, ToolOutcome::Failed { .. }),
+        "a door that says nobody stops nothing: {r:?}"
+    );
+    assert!(
+        r.payload.contains("did not say"),
+        "the refusal names the missing fact: {}",
+        r.payload
+    );
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        before,
+        "and the child's row is untouched"
+    );
+
+    // The person's own door, on the same child: the row carries the word, and the stop is final.
+    // The place is still held, so the child is still in the queue and nothing of it has run.
+    h.run_operator_call("kill-person", "job_kill", &args, "dead")
+        .expect("the door's call runs");
+    drop(place);
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        ("killed".to_string(), Some("person".to_string())),
+        "the console's stop is a person's"
+    );
+    let why = runner
+        .resume(&handle)
+        .expect_err("a person's stop is final");
     assert!(why.contains("stopped by a person"), "{why}");
     let _ = std::fs::remove_dir_all(&dir);
 }

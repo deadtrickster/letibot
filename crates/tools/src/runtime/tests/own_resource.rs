@@ -884,8 +884,9 @@ fn only_a_persons_door_records_a_person_stopping_a_child() {
         Some(door.clone()),
     );
     let mut sink = RecordingToolSink::default();
-    // The operator's door: the call has been through the admission, so the gate is not asked.
-    let r = rt.invoke_operator("", &call("job_kill", r#"{"job":"s-1-sub-9"}"#), &mut sink);
+    // The person's own door: the call has been through the admission, so the gate is not asked, and
+    // the door carries the one fact the row needs - that a person stood at it.
+    let r = rt.invoke_as_person("", &call("job_kill", r#"{"job":"s-1-sub-9"}"#), &mut sink);
     assert!(matches!(r.outcome, ToolOutcome::Ok), "{:?}", r.outcome);
     assert_eq!(
         door.stops(),
@@ -900,5 +901,62 @@ fn only_a_persons_door_records_a_person_stopping_a_child() {
         door.stops()[1..],
         ["s-1-sub-9=inferred-by-the-runner"],
         "a model's call does not claim a person"
+    );
+}
+
+/// A door that did not say who acted stops no CHILD and files no cause it invented: the ungated
+/// entry is the daemon's own work, and `person` is FINAL, so a wrong one would refuse a resume of a
+/// stop nobody asked for. Refusing is the direction that cannot cost a conversation.
+#[test]
+fn an_ungated_door_that_did_not_say_who_acted_stops_no_child() {
+    let door = Arc::new(Doorman::default());
+    let table = Arc::new(Table::two_jobs());
+    let (rt, asks) = runtime(Mode::ALWAYS_ASK, table.clone(), Some(door.clone()));
+    let mut sink = RecordingToolSink::default();
+    let r = rt.invoke_operator("", &call("job_kill", r#"{"job":"s-1-sub-9"}"#), &mut sink);
+    assert!(
+        matches!(&r.outcome, ToolOutcome::Failed { .. }),
+        "an id that is this tree's child is refused rather than run: {r:?}"
+    );
+    let text = said(&r);
+    assert!(
+        text.contains("did not say"),
+        "the refusal names the missing fact: {text}"
+    );
+    assert!(
+        text.contains("Nothing was stopped"),
+        "and says nothing moved: {text}"
+    );
+    assert!(
+        door.stops().is_empty(),
+        "no stop reached the runner: {:?}",
+        door.stops()
+    );
+    assert_eq!(
+        asks.load(Ordering::SeqCst),
+        0,
+        "the ungated door asks nobody, refusal included"
+    );
+
+    // The refusal is the child's half only. A process job is not a child's fact, so this door keeps
+    // it: the same call about a job the table holds still kills it.
+    let r = rt.invoke_operator("", &call("job_kill", r#"{"job":"j65"}"#), &mut sink);
+    assert!(
+        matches!(r.outcome, ToolOutcome::Ok),
+        "a job is still a job: {r:?}"
+    );
+    assert_eq!(
+        table.killed(),
+        vec!["j65"],
+        "the host took the job as it always did"
+    );
+
+    // And the person's door says the person, which is the fact the unsaid door would not guess.
+    let r = rt.invoke_as_person("", &call("job_kill", r#"{"job":"s-1-sub-9"}"#), &mut sink);
+    assert!(matches!(r.outcome, ToolOutcome::Ok), "{r:?}");
+    assert_eq!(
+        door.stops(),
+        vec!["s-1-sub-9=person"],
+        "the door that knows is the one that says"
     );
 }
