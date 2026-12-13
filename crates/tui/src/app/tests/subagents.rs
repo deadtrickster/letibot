@@ -2980,13 +2980,13 @@ fn a_running_row_with_an_answer_and_a_turn_in_flight_is_not_retired() {
     );
 }
 
-/// The child's life as the DAEMON folds it, which is what a `Hello` carries: the spawn named the
-/// brief, and the turn that ended over a job of its own named only the wait. That later publish
-/// leaves `task` empty - a field an event does not carry is not said - and the snapshot's fold
-/// REPLACES a child's row rather than merging it, so a head that took the tree from a `Hello` had no
-/// brief left.
-fn a_child_held_over_its_job() -> Snapshot {
-    let hub = Hub::new("s");
+/// The child's life as the DAEMON publishes it: the spawn named the brief, and the turn that ended
+/// over a job of its own named only the wait. That later publish leaves `task` empty - a field an
+/// event does not carry is not said - and the snapshot's fold REPLACES a child's row rather than
+/// merging it, so a head that took the tree from a `Hello` had no brief left. `stopped` carries it
+/// one publish further, to the word a `job_kill` leaves: the stop says nothing at all, about the
+/// brief or the wait.
+fn publish_a_child_on_its_job(hub: &Hub, stopped: bool) {
     hub.publish(SessionEvent::Subagent {
         subagent_id: "s-sub-1".into(),
         state: "running".into(),
@@ -3007,6 +3007,42 @@ fn a_child_held_over_its_job() -> Snapshot {
         answer: None,
         slug: "port-widgets".into(),
     });
+    if stopped {
+        hub.publish(SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "stopping".into(),
+            prompt: String::new(),
+            role: String::new(),
+            task: String::new(),
+            model: String::new(),
+            answer: None,
+            slug: "port-widgets".into(),
+        });
+    }
+}
+
+fn a_child_held_over_its_job() -> Snapshot {
+    let hub = Hub::new("s");
+    publish_a_child_on_its_job(&hub, false);
+    hub.snapshot()
+}
+
+/// The same child with the stop reached it. The session is still open - the stop closes nothing -
+/// so this row is one a head can sit in, which is what `enter_opens_a_stopping_childs_session`
+/// goes to the frame to prove.
+fn a_child_stopped_on_its_job() -> Snapshot {
+    let hub = Hub::new("s");
+    publish_a_child_on_its_job(&hub, true);
+    hub.snapshot()
+}
+
+/// A session with one landed row of its own conversation, so a test can tell WHICH screen it is
+/// looking at: the head's rows are replaced by a `Hello`, so a line named here is on the screen
+/// only if the switch landed and the frame is this session's.
+fn a_session_speaking(session: &str, line: &str) -> Snapshot {
+    let hub = Hub::new(session);
+    hub.publish(testing::appended("s.1", "user"));
+    hub.publish(testing::content("s.1", line));
     hub.snapshot()
 }
 
@@ -3060,75 +3096,156 @@ fn a_waiting_childs_row_keeps_its_task_as_the_title() {
     );
 }
 
-/// Enter on a WAITING child's row is the switch into its session, exactly as for a running one. It
-/// has a session, it is up, and looking at it is the whole point; the refusal belongs to the states
-/// that have no session at all. The attach moves the head and nothing else - no output read, no
-/// prompt - which is what keeps a parked child parked.
+/// Enter on a STOPPING child's row goes in, exactly as on a running one. The stop reaches a session
+/// that is still here - a `job_kill` closes nothing, and nothing in that path asks the daemon to -
+/// so the switch seats the head on the child and the frame is its transcript, which is what a
+/// person looking at a winding-down child came to look at. At base this arm refused: the row's
+/// state was one `no_session_yet` answered `Some` for, and the key said the refusal with no switch
+/// queued at all.
 #[test]
-fn enter_opens_a_waiting_childs_session() {
+fn enter_opens_a_stopping_childs_session() {
+    // The parent's own view, with one row of its own conversation under the children: the screen
+    // the head is on its way out of, and the one that must not still be there after the Hello.
+    let parent = Hub::new("s");
+    publish_a_child_on_its_job(&parent, true);
+    parent.publish(testing::appended("s.1", "user"));
+    parent.publish(testing::content("s.1", "the parent's own row, of the screen being left"));
+
     let mut a = app();
-    a.apply(hello("s", a_held_child_list(), a_child_held_over_its_job()));
-    a.key(Key::CtrlG);
-    let screen = a.screen(120, 24).join("\n");
-    assert!(
-        !screen.contains("not attachable yet"),
-        "a child with a session is drawn as one you cannot enter:\n{screen}"
+    a.apply(hello("s", a_held_child_list(), parent.snapshot()));
+    let row = a
+        .subagents
+        .iter()
+        .find(|s| s.session_id == "s-sub-1")
+        .expect("the stopped child's row");
+    assert_eq!(
+        row.state, "stopping",
+        "the premise: the row is one a `job_kill` reached: {row:?}"
     );
+
+    a.key(Key::CtrlG);
     assert_eq!(
         a.key(Key::Enter),
         Some(Action::Switch("s-sub-1".into())),
-        "Enter refused a waiting child that has a session to attach to"
+        "Enter refused a stopping child, which has a session to sit in: {:?}",
+        a.notice.clone().unwrap_or_default()
+    );
+    assert!(
+        !a.notice
+            .clone()
+            .unwrap_or_default()
+            .contains("nothing to attach to yet"),
+        "the key answered a child that has a session with the no-session refusal"
     );
     assert!(!a.is_open(Surface::Subagents), "switching closes the pane");
+
+    // The daemon's answer to the switch. The FRAME is the proof, not the action's word: the head
+    // is seated in the child, and what it draws is the child's conversation and not the one it
+    // was looking at a moment ago.
+    a.apply(hello(
+        "s-sub-1",
+        a_held_child_list(),
+        a_session_speaking("s-sub-1", "the child's own row: the reader is at line forty"),
+    ));
+    assert_eq!(a.session_id, "s-sub-1", "the switch did not seat the head");
+    let screen = a.screen(120, 24).join("\n");
     assert!(
-        a.sub_out_pending.is_none(),
-        "Enter asked for its output; that is `p`'s, and a read is not a wake either"
+        screen.contains("the child's own row"),
+        "the switch landed and the frame is not the child's conversation:\n{screen}"
+    );
+    assert!(
+        !screen.contains("the parent's own row"),
+        "the frame still holds the session the head left:\n{screen}"
     );
 }
 
-/// A child STOPPED while it sat on a job of its own wore the WAIT as its title, and Enter answered as
-/// if it had never run. The stop says nothing about the brief or the wait - `publish_stopping` sends
-/// empty strings, and a field an event does not carry is not said - so the row kept the sentence the
-/// hold had put there, and the refusal claimed a child that had run was still opening. The title is
-/// the brief the spawn named; the refusal says the stop.
+/// What Enter does NOT do on the way out of the pane: wake the child it lands on. An attach is a
+/// seat, so the head asks for the switch and nothing else. Asserted through the door the driver
+/// drains, for the two states a parked child's row is really in - `stopping` after a `job_kill`,
+/// `held` over its own jobs - with the `Hello`'s own bootstrap reads as the control that the door
+/// is a live one.
 #[test]
-fn a_stopped_childs_row_keeps_its_title_and_says_it_was_stopped() {
+fn an_enter_queues_no_message_and_no_prompt() {
+    for (state, snapshot) in [
+        ("stopping", a_child_stopped_on_its_job()),
+        ("held", a_child_held_over_its_job()),
+    ] {
+        let mut a = app();
+        a.apply(hello("s", a_held_child_list(), snapshot));
+        // The control: a frame does queue into this door, so an empty answer after the key means
+        // the key queued nothing and not that the door carries nothing.
+        let boot = a.take_actions();
+        assert!(
+            !boot.is_empty(),
+            "the premise: the door a frame queues into is not always empty ({state}): {boot:?}"
+        );
+
+        a.key(Key::CtrlG);
+        let went = a.key(Key::Enter);
+        let sent = a.take_actions();
+        assert_eq!(
+            went,
+            Some(Action::Switch("s-sub-1".into())),
+            "Enter did not switch a {state} child, so there is nothing to say about what else it sent"
+        );
+        assert!(
+            sent.is_empty(),
+            "Enter sent {sent:?} beside the switch of a {state} child: an attach is a seat, and a \
+             prompt, a read or an interrupt is a wake"
+        );
+        assert!(
+            a.sub_out_pending.is_none(),
+            "Enter armed a subagent output read for a {state} child: that ask is `p`'s"
+        );
+        assert!(
+            a.editor.text().is_empty(),
+            "Enter left words in the composer, which the next submit would send as a prompt"
+        );
+    }
+}
+
+/// A stopped child's row, titled. The stop itself says nothing - `publish_stopping` sends an empty
+/// `prompt` and an empty `task` - so the row is titled from whatever else this head holds, and the
+/// two ways it can arrive give two answers. Through the daemon's own fold the row has neither brief
+/// nor wait, and the head's overlay of the daemon's list puts the store's title (the brief's first
+/// line) back under it. A head that was already here for the hold keeps the WAIT the park left in
+/// `prompt`, and the title rule refuses a state sentence as a title: a row reading "waiting on 1
+/// job(s)" says which state the child is in and not WHICH child it is, so its own name goes there.
+#[test]
+fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
+    // The head that attached after the stop: the fold left the row with nothing of its own.
     let mut a = app();
     a.apply(hello(
         "s",
-        vec![brief("s", "parent", true)],
-        Hub::new("s").snapshot(),
+        a_held_child_list(),
+        a_child_stopped_on_its_job(),
     ));
-    a.apply(ServerFrame::Event(env(
-        1,
-        SessionEvent::Subagent {
-            subagent_id: "s-sub-1".into(),
-            state: "running".into(),
-            prompt: "port the widgets".into(),
-            role: "coder".into(),
-            task: "port the widgets".into(),
-            model: String::new(),
-            answer: None,
-            slug: "port-widgets".into(),
-        },
-    )));
-    a.apply(ServerFrame::Event(env(
+    let row = a
+        .subagents
+        .iter()
+        .find(|s| s.session_id == "s-sub-1")
+        .expect("the stopped child's row");
+    assert_eq!(row.state, "stopping", "the premise: {row:?}");
+    assert!(row.task.is_empty(), "the fold left a brief to title with: {row:?}");
+    a.key(Key::CtrlG);
+    let rows = a.subagents_lines(120);
+    let at = a.subagents_stop_rows.clone();
+    let title = rows.get(at[0]).cloned().unwrap_or_default();
+    assert!(
+        title.contains("port the widgets"),
+        "the row's title is not the store's title for the child: {rows:#?}"
+    );
+
+    // The head that was here for the hold and then saw the stop: the event carries no words, so
+    // the row still wears the wait and has no brief to put over it.
+    let mut b = app();
+    b.apply(hello(
+        "s",
+        vec![brief("s", "parent", true)],
+        a_child_held_over_its_job(),
+    ));
+    b.apply(ServerFrame::Event(env(
         2,
-        SessionEvent::Subagent {
-            subagent_id: "s-sub-1".into(),
-            state: "held".into(),
-            prompt: "waiting on 1 job(s) it started: `j71070`".into(),
-            role: String::new(),
-            task: String::new(),
-            model: String::new(),
-            answer: None,
-            slug: "port-widgets".into(),
-        },
-    )));
-    // The stop itself: the daemon's words about the state are its own, and the brief and the wait
-    // ride along as nothing at all.
-    a.apply(ServerFrame::Event(env(
-        3,
         SessionEvent::Subagent {
             subagent_id: "s-sub-1".into(),
             state: "stopping".into(),
@@ -3140,54 +3257,53 @@ fn a_stopped_childs_row_keeps_its_title_and_says_it_was_stopped() {
             slug: "port-widgets".into(),
         },
     )));
-
-    let row = a
+    let row = b
         .subagents
         .iter()
         .find(|s| s.session_id == "s-sub-1")
         .expect("the stopped child's row");
     assert_eq!(row.state, "stopping");
-
-    a.key(Key::CtrlG);
-    let rows = a.subagents_lines(120);
-    let at = a.subagents_stop_rows.clone();
+    assert!(
+        row.task.is_empty() && row.prompt.contains("waiting on"),
+        "the premise: the stop left the hold's words on a row with no brief: {row:?}"
+    );
+    b.key(Key::CtrlG);
+    let rows = b.subagents_lines(120);
+    let at = b.subagents_stop_rows.clone();
     let title = rows.get(at[0]).cloned().unwrap_or_default();
     assert!(
-        title.contains("port the widgets"),
-        "the row's title is not the brief: {rows:#?}"
-    );
-    assert!(
         !title.contains("waiting on"),
-        "a stop left the child's old wait as its title: {title:?}"
-    );
-
-    // Enter still refuses it - the session is going away - but it says why truly.
-    assert_eq!(
-        a.key(Key::Enter),
-        None,
-        "Enter switched into a stopping child"
-    );
-    let said = a.notice.clone().unwrap_or_default();
-    assert!(
-        said.contains("told to stop"),
-        "the refusal does not say the child was stopped: {said:?}"
+        "a state sentence titles a child's row: {title:?}"
     );
     assert!(
-        !said.contains("before it opened"),
-        "the refusal claims a child that ran and was stopped never opened: {said:?}"
+        title.contains("port-widgets"),
+        "with no brief to put there the title is not the child's own name: {rows:#?}"
     );
 }
 
-/// The guard Enter keeps, and where: a child with NO SESSION it can be entered through. `opening`
-/// is the daemon still building it, `queued` is parked on the `[subagents]` cap (its Enter opens the
-/// brief it was spawned with, which is the text that does exist), and `stopping` is one the daemon is
-/// taking away. None of them is a session the head can attach to, and each refusal says which.
+/// The line Enter is made of, as ONE table: a state that has a session goes through, and the two
+/// that do not are refused in their own way. `queued` has a brief and no session, so Enter reads
+/// the brief; `opening` has neither yet, so the key says so and leaves the operator in the pane;
+/// `stopping` HAS a session, because the stop closes nothing, so it goes like a running child. One
+/// table because it is one rule: an arm moved on its own has to answer here, not in whichever test
+/// happens to name that state.
 #[test]
-fn enter_still_refuses_a_child_with_no_session() {
-    for (state, why) in [
-        ("opening", "still opening"),
-        ("queued", "no brief"),
-        ("stopping", "told to stop"),
+fn enter_goes_into_every_state_that_has_a_session() {
+    /// What the key owes the row under the cursor.
+    #[derive(Debug, PartialEq)]
+    enum Owed {
+        /// The brief a queued child has instead of a session, opened whole.
+        Brief,
+        /// No session and nothing to read instead of one: the refusal, and the word in it.
+        Refused(&'static str),
+        /// A session to sit in: the switch.
+        In,
+    }
+    for (state, owed) in [
+        ("queued", Owed::Brief),
+        ("opening", Owed::Refused("still opening")),
+        // The arm that was refused until this change: told to stop, and the session is open.
+        ("stopping", Owed::In),
     ] {
         let mut a = app();
         a.apply(hello(
@@ -3195,33 +3311,71 @@ fn enter_still_refuses_a_child_with_no_session() {
             vec![brief("s", "parent", true)],
             Hub::new("s").snapshot(),
         ));
+        // The row as a later publish leaves it: the state and the daemon's words about it, and no
+        // brief - except on the queued child, whose spawn is what carries the text Enter reads.
+        let (prompt, task) = if state == "queued" {
+            (
+                "queued: the `[subagents]` running cap is full".to_string(),
+                "port the widgets".to_string(),
+            )
+        } else {
+            (
+                "waiting on 1 job(s) it started: `j71070`".to_string(),
+                String::new(),
+            )
+        };
         a.apply(ServerFrame::Event(env(
             1,
             SessionEvent::Subagent {
                 subagent_id: "s-sub-1".into(),
                 state: state.into(),
-                prompt: "waiting on 1 job(s) it started: `j71070`".into(),
+                prompt,
                 role: "coder".into(),
-                task: String::new(),
+                task,
                 model: String::new(),
                 answer: None,
-                slug: String::new(),
+                slug: "port-widgets".into(),
             },
         )));
         a.key(Key::CtrlG);
-        assert_eq!(
-            a.key(Key::Enter),
-            None,
-            "Enter switched into a {state} child, which has no session"
-        );
-        assert!(
-            a.is_open(Surface::Subagents),
-            "the refusal keeps the operator in the pane they were using"
-        );
+        let went = a.key(Key::Enter);
         let said = a.notice.clone().unwrap_or_default();
-        assert!(
-            said.contains(why),
-            "a {state} child's refusal does not say why: {said:?}"
-        );
+        match owed {
+            Owed::In => {
+                assert_eq!(
+                    went,
+                    Some(Action::Switch("s-sub-1".into())),
+                    "Enter refused a {state} child, which has a session to sit in: {said:?}"
+                );
+                assert!(
+                    !a.is_open(Surface::Subagents),
+                    "entering a {state} child left the pane open behind the switch"
+                );
+            }
+            Owed::Refused(why) => {
+                assert_eq!(went, None, "Enter switched into a {state} child, which has no session");
+                assert!(
+                    a.is_open(Surface::Subagents),
+                    "the refusal left the operator without the pane they were using"
+                );
+                assert!(
+                    said.contains(why),
+                    "a {state} child's refusal does not say why: {said:?}"
+                );
+            }
+            Owed::Brief => {
+                assert_eq!(went, None, "Enter switched into a {state} child, which has no session");
+                let whole = super::redcard::popup_text(&mut a);
+                assert!(
+                    super::redcard::holds(&whole, "port the widgets"),
+                    "the brief the spawn carried is not what opened:\n{whole}"
+                );
+                assert!(
+                    !said.contains("nothing to attach to yet"),
+                    "a queued child's Enter answered with a refusal instead of its brief: {said:?}"
+                );
+            }
+        }
     }
 }
+
