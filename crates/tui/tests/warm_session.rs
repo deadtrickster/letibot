@@ -432,6 +432,215 @@ fn rows_restored_before_the_switch_arrive_in_the_snapshot() {
     link.detach();
 }
 
+/// One key, through the door the head's own loop uses: the pane it opens is opened by the key, and
+/// whatever the key queues goes out on the same pass or the next.
+fn press(link: &mut Link, a: &mut App, key: Key) {
+    let mut sink = |_lines: &[String], _cursor| {};
+    link.tick(a, (100, 30), &[key], &[], &mut sink);
+}
+
+/// The child's park, as the daemon publishes it on the PARENT's hub: the row a head draws in the
+/// subagents pane and the only thing it has to go on when the daemon says nothing else.
+fn publish_a_parked_child(hub: &Arc<Hub>, child: &str) {
+    hub.publish(SessionEvent::Subagent {
+        subagent_id: child.into(),
+        state: "held".into(),
+        prompt: "waiting on 1 job(s) it started: `j71070`".into(),
+        role: "coder".into(),
+        task: "port the widgets".into(),
+        model: String::new(),
+        answer: None,
+        slug: "port-widgets".into(),
+    });
+}
+
+/// The store as the RESUME door reads it: `lookup` answers the child, which is the read the door
+/// makes (`Registry::resumable`, `crates/sessionlog/src/registry.rs:1935`), and `list` names only the
+/// top-level rows, which is what a head's `sessions` is built from. That split is what makes the
+/// base's answer fixed rather than a race: with the child in the list, a `Sessions` answer whose
+/// round trip crossed the close would hand the base the store arm by accident, and the test would
+/// pass while proving nothing. The row the key is pressed against is the parent's `Subagent` event,
+/// and the head's copy of the list is a pull - which is the fact the key is about.
+struct DoorStore(Mutex<Vec<StoredBrief>>);
+
+impl SessionSource for DoorStore {
+    fn list(&self) -> Vec<StoredBrief> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|b| b.parent_session_id.is_none())
+            .cloned()
+            .collect()
+    }
+    fn lookup(&self, session_id: &str) -> Option<StoredBrief> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|b| b.session_id == session_id)
+            .cloned()
+    }
+    fn set_title(&self, session_id: &str, title: &str) -> Result<(), String> {
+        let mut g = self.0.lock().unwrap();
+        match g.iter_mut().find(|s| s.session_id == session_id) {
+            Some(s) => {
+                s.title = title.to_string();
+                Ok(())
+            }
+            None => Err(format!("no such session {session_id}")),
+        }
+    }
+}
+
+/// A CHILD session the daemon closed for its own reasons. Nothing reaches a head when a session is
+/// closed - `Registry::close_session` removes the hub, rings the bell and sends no `Sessions` frame -
+/// so the head goes on holding a row for a session that is gone. Enter read the daemon's list and
+/// sent a `Switch`, which the daemon refuses by name for an id it cannot resolve
+/// (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`): the operator was left in the
+/// parent with `no such session`. A child's row now asks the resume door, which has the store to fall
+/// back on and brings the session back.
+#[test]
+fn enter_on_a_child_the_daemon_closed_reopens_it_rather_than_saying_no_such_session() {
+    const CHILD: &str = "s-child";
+    let mut child = brief(CHILD, "port the widgets", 40);
+    child.parent_session_id = Some(SEATED.into());
+    let (registry, seated, server) = start_with(
+        "child-closed",
+        Arc::new(DoorStore(Mutex::new(vec![
+            brief(SEATED, "the session the daemon is in", 0),
+            child,
+        ]))),
+    );
+    registry
+        .create_under(
+            CHILD,
+            "port the widgets",
+            SessionWiring::default(),
+            Some(SEATED.into()),
+        )
+        .expect("the child's hub");
+    publish_a_parked_child(&seated, CHILD);
+
+    let mut link = Link::open(server.path(), "", 0, "tui", "dead").expect("attach");
+    let mut a = app();
+    until(&mut link, &mut a, "the first Hello", |a| {
+        (a.session_id() == SEATED).then_some(())
+    });
+
+    // The close. The head is told nothing, and nothing it does next asks for a list: the seating's
+    // asks are behind it and the head asks for another a minute after an answer.
+    assert!(
+        registry.close_session(CHILD),
+        "the premise: the child's session was open here"
+    );
+    assert!(
+        registry.get(CHILD).is_none(),
+        "the premise: this daemon no longer holds it"
+    );
+    for _ in 0..5 {
+        step(&mut link, &mut a);
+    }
+    assert_eq!(a.session_id(), SEATED, "the close moved nobody anywhere");
+
+    press(&mut link, &mut a, Key::CtrlG);
+    press(&mut link, &mut a, Key::Enter);
+    // Either the child reopened or the daemon refused the key, and both are a round trip: waiting for
+    // the first of the two to appear is not a race, and the second is exactly the base's answer.
+    let landed = until(&mut link, &mut a, "an answer to the child's Enter", |a| {
+        if a.session_id() == CHILD {
+            Some(true)
+        } else if a.screen(260, 30).join("\n").contains("no such session") {
+            Some(false)
+        } else {
+            None
+        }
+    });
+    assert!(
+        landed,
+        "the key got the refusal a `Switch` naming a closed child must get: the row is the head's \
+         memory of a child, and the store door is the one that can open it"
+    );
+    assert!(
+        registry.get(CHILD).is_some(),
+        "the trip asked for the session and did not bring it back"
+    );
+    let wide = a.screen(260, 30).join("\n");
+    assert!(
+        wide.contains("port the widgets"),
+        "the reopened child is not the conversation on screen:\n{wide}"
+    );
+
+    link.detach();
+}
+
+/// The same key on a child the daemon never closed. The resume door answers a hub it still holds
+/// with the one frame and opens nothing (`crates/sessionlog/src/server.rs:1648`), so the arrival may
+/// not say THIS daemon opened the session: the folder clause is a promise about a resume, and a
+/// child that was never gone is one this daemon is holding. Its wiring is another folder's, so the
+/// clause would print if the door were believed to have opened it.
+#[test]
+fn enter_on_a_child_still_open_lands_without_saying_this_daemon_opened_it() {
+    const CHILD: &str = "s-child";
+    let mut child = brief(CHILD, "port the widgets", 40);
+    child.parent_session_id = Some(SEATED.into());
+    child.wiring.workspace = "/home/dead/Projects/rano".into();
+    let (registry, seated, server) = start_with(
+        "child-live",
+        Arc::new(Disk(Mutex::new(vec![
+            brief(SEATED, "the session the daemon is in", 0),
+            child,
+        ]))),
+    );
+    registry
+        .create_under(
+            CHILD,
+            "port the widgets",
+            SessionWiring {
+                workspace: "/home/dead/Projects/rano".into(),
+                ..SessionWiring::default()
+            },
+            Some(SEATED.into()),
+        )
+        .expect("the child's hub");
+    publish_a_parked_child(&seated, CHILD);
+
+    let mut link = Link::open(server.path(), "", 0, "tui", "dead").expect("attach");
+    let mut a = app();
+    a.set_daemon_pid(Some(4242));
+    until(&mut link, &mut a, "the first Hello", |a| {
+        (a.session_id() == SEATED).then_some(())
+    });
+    // The child is open the whole time, so any list this head takes says so: no settle is needed.
+    let before = registry
+        .get(CHILD)
+        .expect("the premise: the child is open here");
+
+    press(&mut link, &mut a, Key::CtrlG);
+    press(&mut link, &mut a, Key::Enter);
+    until(&mut link, &mut a, "the live child's session", |a| {
+        (a.session_id() == CHILD).then_some(())
+    });
+    assert!(
+        registry
+            .get(CHILD)
+            .is_some_and(|after| Arc::ptr_eq(&before, &after)),
+        "the ask disturbed a child that was never gone: the door's first arm answers a hub it holds \
+         and opens nothing"
+    );
+    let wide = a.screen(260, 30).join("\n");
+    assert!(
+        wide.contains("switched to port the widgets"),
+        "the trip did not land with the ordinary sentence:\n{wide}"
+    );
+    assert!(
+        !wide.contains("held by nobody"),
+        "the arrival promised this daemon opened a session it is holding:\n{wide}"
+    );
+
+    link.detach();
+}
+
 /// One operator row and one assistant row, published exactly as `Harness::republish_after`
 /// publishes a restored conversation.
 fn publish_rows(hub: &Arc<Hub>, text: &str) {
