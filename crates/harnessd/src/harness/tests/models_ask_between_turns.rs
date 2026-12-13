@@ -260,3 +260,44 @@ fn models_cancel_calls_off_the_waiting_switch_once() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The number on the card's first row is THIS conversation's count, read through the door the wall
+/// judges with (`note_switch_facts` → `Harness::wall_count`) and not a hand-built fact: the ledger
+/// is the only thing that says how big the next turn's cold request is, and a row priced from
+/// anything else prices the wrong choice. Waiting for the card on the hub is also the proof the
+/// door POSED it - the ack alone only says the question thread started.
+#[test]
+fn the_cold_row_prices_this_sessions_own_ledger() {
+    let (dir, cfg) = scratch("cold-count");
+    let mut h = on_deepseek(&cfg, true);
+    h.session.ledger =
+        letibot_tokencore::ledger::TokenLedger::new("s-ask-between-turns", &[7u32; 40_000])
+            .expect("a ledger of a known size");
+    let want = crate::context_claim::grouped(h.wall_count(h.session.ledger.len() as u64));
+    match h.ask_when_between_turns("models glm/glm-4.6") {
+        BetweenTurns::Asked(_) => {}
+        other => panic!("a plain line with a head at the seat asked nothing: {other:?}"),
+    }
+    let mut rows: Option<Vec<String>> = None;
+    for _ in 0..400 {
+        // The card THIS door posed, picked by the door it names: a hub carries other cards' rows
+        // too, and the assertion is about this one.
+        if let Some(r) = h.hub.retained().iter().find_map(|e| match &e.event {
+            // A QUESTION rides the event's `choices`, not its `options` (`answers::pose_question`).
+            SessionEvent::DecisionRequested {
+                summary, choices, ..
+            } if summary.contains("glm/glm-4.6") => Some(choices.clone()),
+            _ => None,
+        }) {
+            rows = Some(r);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let rows = rows.expect("the switch card reached the hub the head reads");
+    assert!(
+        rows.first().is_some_and(|r| r.contains(&want)),
+        "the cold row's number is not the session's own count ({want}): {rows:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

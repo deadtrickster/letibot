@@ -8029,3 +8029,217 @@ mod sweep_cadence {
         assert_eq!(entered, LIVE);
     }
 }
+
+#[cfg(test)]
+mod models_at_the_slash_door {
+    //! `/models` at a session that is NOT in a turn, at the daemon's own slash door:
+    //! `Sessions::slash`. The card a plain line poses and the two words that call off a switch
+    //! waiting on a fold both live below this door, and a head or a seat sends its line HERE -
+    //! never to the harness method the door reaches later.
+    use super::*;
+    use letibot_sessionlog::hub::Hub;
+
+    /// Two doors of this test's own on a port nothing serves: a switch is BUILT and recorded here,
+    /// never called, and no turn is asked for in this file.
+    fn providers(dir: &std::path::Path) -> std::path::PathBuf {
+        let file = dir.join("providers.toml");
+        std::fs::write(
+            &file,
+            "[deepseek]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\n\
+             [glm]\nkey = \"k\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n",
+        )
+        .expect("the providers file");
+        file
+    }
+
+    /// The config of a session sitting between turns with a door to be switched FROM: its own
+    /// store, its own providers file, and an endpoint nothing serves.
+    fn an_idle_session_cfg(tag: &str) -> (std::path::PathBuf, Config) {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-{tag}-{}-{}",
+            std::process::id(),
+            letibot_sessionlog::registry::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("the temp dir");
+        let mut cfg = Config::for_this_box(&dir);
+        cfg.vocab_gguf = crate::vocab_gguf();
+        cfg.store = Some(dir.join("sessions.db"));
+        cfg.session_id = "s-at-the-slash-door".into();
+        cfg.endpoint = letibot_turn::Endpoint::new("127.0.0.1", 9);
+        cfg.http_retries = 0;
+        cfg.endpoint_waits = Vec::new();
+        cfg.web_search = None;
+        cfg.providers_file = Some(providers(&dir));
+        cfg.provider = Some(crate::config::ProviderConfig {
+            name: "deepseek".into(),
+            model: Some("deepseek-flash".into()),
+            api_key: None,
+            thinking: false,
+        });
+        (dir, cfg)
+    }
+
+    /// That config opened, with a head at its seat that may decide: the card is posed only where an
+    /// answer can reach it, and this is the head that would answer it. `parts` must outlive the
+    /// `Sessions` it hands back, so the caller holds it.
+    fn an_idle_session<'a>(
+        parts: &'a Parts,
+        cfg: Config,
+        registry: &Arc<Registry>,
+    ) -> (Sessions<'a>, Arc<Hub>) {
+        registry
+            .create(&cfg.session_id, "", Sessions::wiring(&cfg))
+            .expect("the session registers");
+        let hub = registry.get(&cfg.session_id).expect("the session's hub");
+        let _head = hub.attach(
+            "tui",
+            "operator",
+            letibot_sessionlog::protocol::Caps::default(),
+            0,
+        );
+        let sessions = Sessions::open_first(parts, cfg, registry.clone()).expect("it opens");
+        (sessions, hub)
+    }
+
+    fn warned(hub: &Hub, code: &str) -> Vec<String> {
+        hub.retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                letibot_sessionlog::SessionEvent::Warning {
+                    code: c, detail, ..
+                } if c == code => Some(detail.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The switch card a plain line poses, off the hub the head reads. A QUESTION rides the event's
+    /// `choices` and not its `options` (`answers::pose_question`), and the card is picked by the
+    /// door it names so the assertion is about this one.
+    fn card(hub: &Hub, target: &str) -> Option<(String, Vec<String>)> {
+        hub.retained().iter().find_map(|e| match &e.event {
+            letibot_sessionlog::SessionEvent::DecisionRequested {
+                summary, choices, ..
+            } if summary.contains(target) => Some((summary.clone(), choices.clone())),
+            _ => None,
+        })
+    }
+
+    /// The card, once the thread that poses it has reached the hub. The door POSES and returns: the
+    /// card is a moment later, which is the whole point of the door.
+    fn card_within(hub: &Hub, target: &str) -> (String, Vec<String>) {
+        for _ in 0..400 {
+            if let Some(c) = card(hub, target) {
+                return c;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!(
+            "no switch card naming {target} reached the hub within 4s: {:?}",
+            hub.retained().iter().map(|e| &e.event).collect::<Vec<_>>()
+        );
+    }
+
+    /// `/models NAME` typed while nothing runs asks WHEN and moves nothing - the switch the
+    /// operator was never asked about, priced at the turn that pays for it.
+    #[test]
+    fn a_plain_models_line_between_turns_asks_at_the_slash_door() {
+        let (dir, cfg) = an_idle_session_cfg("slash-models-ask");
+        let parts = Parts::load(&cfg).expect("the vocabulary loads");
+        let registry = Registry::new();
+        let (mut sessions, hub) = an_idle_session(&parts, cfg, &registry);
+
+        let reply = sessions.slash("s-at-the-slash-door", "models glm/glm-4.6");
+        let said = reply.lines.join("\n");
+        assert!(
+            reply.ok,
+            "the door answered the line, it did not refuse it: {said}"
+        );
+        assert!(
+            said.contains("asking you when it should take"),
+            "the door answered with the question, not the switch: {said}"
+        );
+        let (summary, rows) = card_within(&hub, "glm/glm-4.6");
+        assert!(
+            summary.contains("glm/glm-4.6"),
+            "the card names the model it asks about: {summary}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("tokens go cold")),
+            "the card prices the turn that pays: {rows:?}"
+        );
+        assert!(
+            warned(&hub, "model_switch_pending").is_empty(),
+            "the line was neither made nor pended behind the question: {:?}",
+            warned(&hub, "model_switch_pending")
+        );
+        assert_eq!(
+            sessions
+                .harness("s-at-the-slash-door")
+                .expect("the session")
+                .model_name(),
+            "deepseek/deepseek-flash",
+            "the session is still answering on the door it was on"
+        );
+        drop(sessions);
+        hub.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `models cancel`, the status row's shortcut, through the door the row's click sends it to:
+    /// the pended switch goes away and says so, and the same word with nothing waiting is a
+    /// refusal rather than a second silence.
+    #[test]
+    fn models_cancel_calls_off_the_waiting_switch_at_the_slash_door() {
+        let (dir, cfg) = an_idle_session_cfg("slash-models-cancel");
+        let parts = Parts::load(&cfg).expect("the vocabulary loads");
+        let registry = Registry::new();
+        let (mut sessions, hub) = an_idle_session(&parts, cfg, &registry);
+
+        // A moment word is already an answer, so this pends instead of asking: the fold's wait,
+        // which is the only unbounded one and the reason the row carries the word.
+        let pended = sessions
+            .slash("s-at-the-slash-door", "models glm/glm-4.6 on-compaction")
+            .lines
+            .join("\n");
+        assert!(
+            pended.contains("next compacts"),
+            "the line waits rather than moving the session: {pended}"
+        );
+        assert!(
+            !warned(&hub, "model_switch_pending").is_empty(),
+            "the line's own act happened: the switch waits for the fold"
+        );
+        assert!(
+            warned(&hub, "model_switch_applied").is_empty(),
+            "a fold is not a turn: the model has not moved"
+        );
+
+        let off = sessions.slash("s-at-the-slash-door", "models cancel");
+        let said = off.lines.join("\n");
+        assert!(off.ok, "there was something to call off: {said}");
+        assert!(
+            said.contains("called off") && said.contains("glm/glm-4.6"),
+            "it names what went away: {said}"
+        );
+        assert_eq!(
+            sessions
+                .harness("s-at-the-slash-door")
+                .expect("the session")
+                .model_name(),
+            "deepseek/deepseek-flash",
+            "calling the wait off moves the session"
+        );
+
+        let again = sessions.slash("s-at-the-slash-door", "models cancel");
+        assert!(!again.ok, "nothing is waiting a second time");
+        assert!(
+            again.lines.join("\n").contains("nothing to call off"),
+            "the refusal says what is missing: {:?}",
+            again.lines
+        );
+        drop(sessions);
+        hub.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

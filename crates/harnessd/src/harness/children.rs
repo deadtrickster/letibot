@@ -962,6 +962,11 @@ pub(crate) enum ChildCommand {
     /// conversation and has to be answered here; refused as a door it does not own, it was a verb the
     /// operator could not use where they were standing.
     Models,
+    /// `models cancel` - the status row's word for a switch THIS child has pended for a moment. The
+    /// pending switch is a field of the harness on this thread, and the head draws that row for any
+    /// session it is looking at, a child included: a word drawn at a child whose door refused it
+    /// would be a word that does nothing.
+    ModelsCancel,
     /// A seat's `leticode_mode` asked for THIS child's own approval point. Answered on this thread,
     /// because the point is this session's: leaving it was the R402 report - the command sat in the
     /// child's queue, no `ModeSettled` ever came, and the seat answered "nobody answered within 120
@@ -1026,6 +1031,16 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind, voice: &Voic
         {
             ChildCommand::Models
         }
+        // And its cancel. The row that carries the word is drawn for a child exactly as for a root,
+        // and the switch it calls off is this child's own.
+        K::Slash { line }
+            if matches!(
+                crate::slash::Slash::parse(line),
+                crate::slash::Slash::ModelsCancel
+            ) =>
+        {
+            ChildCommand::ModelsCancel
+        }
         // A child owns its OWN approval point, so the two halves of that door are answered here:
         // the ask a seat makes (`leticode_mode`) and the answer a head gives it. A `Mode` with
         // `consented: true` is NOT here and falls to the arm below: the invariant on
@@ -1044,6 +1059,16 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind, voice: &Voic
         // operator's door - and a child inherits all of it from its parent rather than owning a copy.
         _ => ChildCommand::Leave("a door a child does not own"),
     }
+}
+
+/// Whether this `/models NAME` line at a child is the one a parent's own switch forwarded here -
+/// `tell_the_children` for `--subagents`, `task_model` for one child - which is the case the child
+/// must NOT ask about. A forwarding names its author in the identity the daemon submits it under
+/// (`agent:<the parent's session id>`), and the parent asked once and chose; the operator's own line,
+/// typed at the child or sent by a seat's program, arrives under nobody's session id and is a
+/// question at the child just as it is at a root.
+pub(crate) fn a_parents_models_line(identity: &str, parent: Option<&str>) -> bool {
+    parent.is_some_and(|p| identity == format!("agent:{p}"))
 }
 
 /// What a subagent's head is told about a command the child does not run - pure, for the
@@ -1954,10 +1979,66 @@ pub(crate) fn serve_child_with(
                     letibot_sessionlog::CommandKind::Slash { line } => line.clone(),
                     _ => unreachable!("`child_command` answers `/models` and nothing else"),
                 };
-                let reply = sub.apply_a_models_line(&line);
+                // A plain line here between turns is the SAME question the daemon's slash door asks a
+                // root: the next turn of THIS conversation pays for a cold cache at the new door, and
+                // the next fold asks a smaller one. The one line at a child that is not a question is
+                // the one a parent's own switch forwards (`tell_the_children`, `task_model`): that
+                // parent asked once and chose, and here the line is its instruction.
+                let reply = if a_parents_models_line(
+                    &identity,
+                    sub.config().parent_session_id.as_deref(),
+                ) {
+                    sub.apply_a_models_line(&line)
+                } else {
+                    match sub.ask_when_between_turns(&line) {
+                        crate::harness::switch_ask::BetweenTurns::Plain => {
+                            sub.apply_a_models_line(&line)
+                        }
+                        crate::harness::switch_ask::BetweenTurns::Asked(said) => {
+                            crate::slash::SlashReply {
+                                lines: vec![said],
+                                ok: true,
+                            }
+                        }
+                        crate::harness::switch_ask::BetweenTurns::Refused(why) => {
+                            crate::slash::SlashReply {
+                                lines: vec![why],
+                                ok: false,
+                            }
+                        }
+                    }
+                };
                 let (code, detail) = reply.warning(&line);
                 hub.warn(code, detail);
                 // A model switch is not a turn: the child's clock keeps its own anchor.
+                turns.rearm(sub, true);
+            }
+            // `models cancel` at this child: the pending switch is this harness's field, so the word
+            // is answered here. The same door the card's own cancel goes through, and the same
+            // sentence the daemon's slash door says for a root.
+            ChildCommand::ModelsCancel => {
+                let line = match &kind {
+                    letibot_sessionlog::CommandKind::Slash { line } => line.clone(),
+                    _ => unreachable!("`child_command` answers `models cancel` and nothing else"),
+                };
+                let reply = match sub
+                    .call_off_the_pending_switch("the status row's `cancel` was clicked")
+                {
+                    Some(said) => crate::slash::SlashReply {
+                        lines: vec![said],
+                        ok: true,
+                    },
+                    None => crate::slash::SlashReply {
+                        lines: vec![
+                            "no switch is waiting for its moment, so there is nothing to call off. \
+                             `/models` lists the doors."
+                                .into(),
+                        ],
+                        ok: false,
+                    },
+                };
+                let (code, detail) = reply.warning(&line);
+                hub.warn(code, detail);
                 turns.rearm(sub, true);
             }
             // A seat's `leticode_mode` asked for THIS child's point. The two publications are the
