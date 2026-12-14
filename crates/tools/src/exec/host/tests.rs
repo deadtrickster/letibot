@@ -1635,6 +1635,75 @@ fn a_bash_env_planted_in_the_parent_never_reaches_the_child() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// R547: an unconfined session's command is handed the user-bus pair the way every
+/// standing pair is — and the live proof the arangodb1 report (#4611) asked for: from
+/// inside such a command, `systemd-run --user --scope true` opens its scope and runs.
+#[test]
+fn an_unconfined_command_carries_the_user_bus_and_can_open_a_scope() {
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().is_ok(),
+    ) else {
+        return;
+    };
+    let bus = crate::exec::confine::user_bus_env();
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a running user systemd manager (/run/user/<uid>/bus)",
+        std::path::Path::new(&bus[0].1).join("bus").exists(),
+    ) else {
+        return;
+    };
+    // Whether THIS process may ask the manager for a scope is the box's answer: under a
+    // cgroup the manager never delegated, the request is refused whatever the environment
+    // carries, and that is a fact about the machine, not about the pair.
+    let dial = std::process::Command::new("systemd-run")
+        .args(["--user", "--scope", "true"])
+        .env("XDG_RUNTIME_DIR", &bus[0].1)
+        .env("DBUS_SESSION_BUS_ADDRESS", &bus[1].1)
+        .output();
+    if !dial.is_ok_and(|o| o.status.success()) {
+        letibot_tokencore::apparatus::absent("the user manager delegates a scope to this process");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("letibot-userbus-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let h = HostProcesses::new(&root).expect("this box has a cgroup v2 tree");
+    let rd = bus[0].1.clone();
+    h.set_standing_env(
+        bus.into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect::<Vec<_>>(),
+    );
+    let id = h
+        .spawn(&SpawnRequest {
+            command: format!(
+                "test \"$XDG_RUNTIME_DIR\" = {rd} && systemd-run --user --scope true \
+                 && echo SCOPE_OPENED"
+            ),
+            slug: None,
+            cwd: "/".into(),
+            scope: ScopeKind::Turn,
+            scope_name: None,
+            background: false,
+            env: Vec::new(),
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .unwrap();
+    let waited = h.wait_job(&id, std::time::Duration::from_secs(60)).unwrap();
+    let Waited::Happened { state, .. } = waited else {
+        panic!("the job did not finish inside 60s: {waited:?}");
+    };
+    let out = String::from_utf8_lossy(&h.output(&id, 0, 8192).unwrap().bytes).to_string();
+    assert_eq!(state, Some(JobState::Exited { code: 0 }), "{out}");
+    assert!(
+        out.contains("SCOPE_OPENED"),
+        "the pair reached the command: {out}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// The operator's own run can be ANSWERED: the command reads its stdin, the handle comes out
 /// of the job the spawn returned, and a line goes in. The assertion is the exact capture, so
 /// the typed `Y` must not be echoed, and with `tty: false` the send must be refused instead.

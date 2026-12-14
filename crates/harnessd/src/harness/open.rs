@@ -1707,6 +1707,21 @@ impl Harness {
                 if let Ok(home) = std::env::var("HOME") {
                     env.push(("HOME".to_string(), home));
                 }
+                // R547: the user's systemd bus. A top-level session is the operator's own,
+                // on this machine, where the bus socket is theirs and nothing masks it —
+                // and a project rule that runs its servers under `systemd-run --user` needs
+                // the address to dial. Standing pairs cross `--clearenv` into a wide bwrap
+                // seat (`carried` in the host) and reach an unconfined session directly; a
+                // child keeps neither, because a tight view's `/run` is fresh and holds no
+                // socket to point at. `user_bus_env` computes the path from the uid, so a
+                // scratch `XDG_RUNTIME_DIR` on the daemon (the gate's) is not what ships.
+                if cfg.parent_session_id.is_none() {
+                    env.extend(
+                        letibot_tools::exec::confine::user_bus_env()
+                            .into_iter()
+                            .map(|(k, v)| (k.to_string(), v)),
+                    );
+                }
                 match crate::sudo::install() {
                     Ok(plumbing) => {
                         // One helper, four names: `sudo`, `ssh` and `git` all run a program the
@@ -6290,6 +6305,19 @@ pub fn surroundings_for(cfg: &Config) -> letibot_tools::Surroundings {
             if let Ok(value) = std::env::var(name) {
                 pairs.push(((*name).to_string(), value));
             }
+        }
+        // R547: the user-bus pair, for the same session the spawn hands it to (the open
+        // path gates it on the same test), so the seed stays true by construction — and
+        // says nothing of a child, which is given neither. `seeded` drops the bus ADDRESS
+        // itself: `unix:path=…` carries an `=` and the one-plain-word grammar holds no such
+        // value, so the reading names the runtime dir and the address travels only in the
+        // spawn's own pairs.
+        if cfg.parent_session_id.is_none() {
+            pairs.extend(
+                letibot_tools::exec::confine::user_bus_env()
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v)),
+            );
         }
         env.session = letibot_tools::intent::env::SessionEnv::seeded(pairs);
         env.shell_path = Some(path);

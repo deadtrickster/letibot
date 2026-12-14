@@ -1036,6 +1036,29 @@ pub const NETWORK_ROOTS: &[&str] = &[
 /// would be wrong in both directions, a keep list only in the visible one.
 pub const KEEP_ENV: &[&str] = &["PATH", "TERM", "LANG", "LC_ALL", "TZ"];
 
+/// R547: the pair that dials the user's own systemd manager. `systemctl --user`,
+/// `systemd-run --user` and `busctl --user` read `$DBUS_SESSION_BUS_ADDRESS`, fall back to
+/// `$XDG_RUNTIME_DIR/bus`, and with neither set say only `$XDG_RUNTIME_DIR ... not defined`
+/// — which is what a session's bash said on arangodb1, where the project's rule is to run
+/// every database server under `systemd-run --user` (#4611). The address is COMPUTED from
+/// the uid and not inherited from this process, because a daemon's own `XDG_RUNTIME_DIR`
+/// is a scratch directory in tests and under the gate (gate-env.sh), while the manager
+/// lives at `/run/user/<uid>` wherever systemd answers.
+///
+/// Whether the SOCKET is there is the mount view's answer, not this pair's: a wide seat
+/// holds the machine and does not mask `/run/user/<uid>/bus` (only the `letibot` directory
+/// beside it is covered), and a tight view gets a fresh `/run`, where no socket is — so it
+/// is handed no pointer either, and `systemd-run --user` there reads as the absent manager
+/// it is rather than as a broken one.
+pub fn user_bus_env() -> [(&'static str, String); 2] {
+    // SAFETY: `getuid` cannot fail and takes no arguments.
+    let rd = format!("/run/user/{}", unsafe { libc::getuid() });
+    [
+        ("XDG_RUNTIME_DIR", rd.clone()),
+        ("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={rd}/bus")),
+    ]
+}
+
 impl ViewSpec {
     /// The default view: one project, the system roots, a tmpfs home, no grants.
     pub fn project_only(project: impl Into<PathBuf>) -> ViewSpec {
@@ -1689,6 +1712,25 @@ impl Boundary {
                 Egress::Host { why } => format!("the host's network, by decision — {why}"),
             }
         ));
+        // R547: the user bus is part of what the environment carries, and it belongs to
+        // the VIEW and not to the namespace table: the wide seat holds the socket unmasked
+        // and is handed the address; the tight view's fresh `/run` holds no socket, and no
+        // pointer is offered either. A model decides `systemd-run --user` from this line.
+        if self.platform == Mechanism::Namespaces {
+            let bus = user_bus_env();
+            s.push_str(&format!(
+                "\n  user systemd bus: {}",
+                if self.view.wide {
+                    format!(
+                        "reachable — {} is set to `{}`, which this view does not mask (the letibot runtime directory beside it is covered)",
+                        bus[1].0, bus[1].1
+                    )
+                } else {
+                    "not offered — this view's `/run` is fresh and holds no user-manager socket"
+                        .to_string()
+                }
+            ));
+        }
         s
     }
 
@@ -1831,6 +1873,16 @@ impl Boundary {
                 format!(" The network is this machine's, by a decision — {why}.")
             }
         });
+        let bus = user_bus_env();
+        s.push_str(&format!(
+            " The user's systemd bus is reachable: `${}` is `{}` and `${}` is `{}`, and this \
+             view does not mask that socket (the `letibot` runtime directory beside it is \
+             covered). Bus clients that read `$DBUS_SESSION_BUS_ADDRESS` — `busctl --user` — \
+             dial it; `systemd-run --user` and `systemctl --user` ask the manager over a \
+             private socket whose auth wants the manager's pid visible in this PID namespace, \
+             and systemd 257 and later refuse them from inside a boundary like this one.",
+            bus[0].0, bus[0].1, bus[1].0, bus[1].1
+        ));
         s.push_str(
             " Nothing is outside this boundary: a path that fails here failed on its own \
              permissions or because it is not there, so a missing file really is missing. What \
@@ -3726,6 +3778,38 @@ fn pieces_of(
         arg(&mut a, "--setenv");
         arg(&mut a, "TMPDIR");
         arg(&mut a, d.display().to_string());
+    }
+    // R547: the user's systemd bus. A wide seat is this machine as this user, and the view
+    // does not mask `/run/user/<uid>/bus` — the `--clearenv` above was the only thing
+    // keeping a command from dialing it, and a project rule that runs its servers under
+    // `systemd-run --user` needs the address to dial at all. A tight view gets no pair:
+    // its `/run` is a fresh tmpfs with no socket in the view, and a pointer to a bus the
+    // view does not hold reads as a broken manager rather than an absent one. The caller's
+    // own pairs come after, so a declared `XDG_RUNTIME_DIR` still wins, in either arm.
+    if view.wide {
+        match env {
+            EnvSource::Process => {
+                for (k, v) in user_bus_env() {
+                    arg(&mut a, "--setenv");
+                    arg(&mut a, k);
+                    arg(&mut a, v);
+                }
+            }
+            // Expanded by the far shell, which answers with the far machine's uid; an
+            // exported pair there still wins, as it does in the keep-list above.
+            EnvSource::Remote => {
+                arg(&mut a, "--setenv");
+                arg(&mut a, "XDG_RUNTIME_DIR");
+                a.push(Piece::Shell(
+                    "\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"".to_string(),
+                ));
+                arg(&mut a, "--setenv");
+                arg(&mut a, "DBUS_SESSION_BUS_ADDRESS");
+                a.push(Piece::Shell(
+                    "\"${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}\"".to_string(),
+                ));
+            }
+        }
     }
     if view
         .grants

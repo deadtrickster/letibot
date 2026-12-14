@@ -178,6 +178,112 @@ fn the_default_disclosure_states_the_tmpfs_home_cost() {
     assert!(d.contains("DENIED"), "{d}");
 }
 
+/// R547, red first: a wide seat hands the command the address of the user's own systemd
+/// manager. The view already reaches `/run/user/<uid>/bus` unmasked; `--clearenv` was the
+/// only thing hiding it, and `systemd-run --user` says "not defined" without the pair.
+#[test]
+fn a_wide_view_hands_the_command_the_user_bus_address() {
+    let view = ViewSpec::project_only("/proj").wide();
+    let a = build_argv(
+        Path::new("/usr/bin/bwrap"),
+        &view,
+        &Egress::Host {
+            why: "fixture".into(),
+        },
+        &ConfinePlan {
+            cwd: Path::new("/proj"),
+            env: &[],
+        },
+    );
+    let joined = a.join(" ");
+    // Computed from the uid, not inherited: whatever this process's `XDG_RUNTIME_DIR` is
+    // (the gate's is a scratch directory), the manager lives at `/run/user/<uid>`.
+    let uid = unsafe { libc::getuid() };
+    let rd = format!("/run/user/{uid}");
+    assert_eq!(
+        super::user_bus_env()[0].1,
+        rd,
+        "the pair names the standard path"
+    );
+    assert!(joined.contains("--setenv XDG_RUNTIME_DIR "), "{joined}");
+    assert!(
+        joined.contains(&format!("--setenv XDG_RUNTIME_DIR {rd} "))
+            || joined.ends_with(&format!("--setenv XDG_RUNTIME_DIR {rd}")),
+        "the runtime dir is set to the standard path: {joined}"
+    );
+    assert!(
+        joined.contains(&format!(
+            "--setenv DBUS_SESSION_BUS_ADDRESS unix:path={rd}/bus"
+        )),
+        "the bus address is set beside it: {joined}"
+    );
+}
+
+/// The tight view gets neither name: its `/run` is a fresh tmpfs with no socket in it, and
+/// a pointer to a bus the view does not hold reads as a broken manager, not an absent one.
+#[test]
+fn a_tight_view_hands_out_no_user_bus_pointer() {
+    let view = ViewSpec::project_only("/proj");
+    let a = build_argv(
+        Path::new("/usr/bin/bwrap"),
+        &view,
+        &Egress::Denied,
+        &ConfinePlan {
+            cwd: Path::new("/proj"),
+            env: &[],
+        },
+    );
+    let joined = a.join(" ");
+    assert!(!joined.contains("XDG_RUNTIME_DIR"), "{joined}");
+    assert!(!joined.contains("DBUS_SESSION_BUS_ADDRESS"), "{joined}");
+}
+
+/// The caller's own pair still wins: the wide pair rides BEFORE the caller's list, and
+/// bwrap's last `--setenv` is the one the command starts with.
+#[test]
+fn the_calls_own_runtime_dir_beats_the_wide_views_pair() {
+    let view = ViewSpec::project_only("/proj").wide();
+    let a = build_argv(
+        Path::new("/usr/bin/bwrap"),
+        &view,
+        &Egress::Host {
+            why: "fixture".into(),
+        },
+        &ConfinePlan {
+            cwd: Path::new("/proj"),
+            env: &[("XDG_RUNTIME_DIR".to_string(), "/somewhere/else".to_string())],
+        },
+    );
+    let at: Vec<usize> = a
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| *x == "XDG_RUNTIME_DIR")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        at.len(),
+        2,
+        "the wide pair and the caller's: {}",
+        a.join(" ")
+    );
+    assert_eq!(a[at[0] + 1], super::user_bus_env()[0].1);
+    assert_eq!(a[at[1] + 1], "/somewhere/else", "the caller's comes last");
+}
+
+/// The disclosure says it, because a model decides `systemd-run --user` from the boundary
+/// report and not from trying and failing.
+#[test]
+fn the_disclosure_says_whether_the_user_bus_is_reachable() {
+    let bus = super::user_bus_env();
+    let mut wide = boundary_with(vec![]);
+    wide.view = ViewSpec::project_only("/proj").wide();
+    let d = wide.describe();
+    assert!(d.contains("user systemd bus: reachable"), "{d}");
+    assert!(d.contains(&bus[1].1), "the address is named: {d}");
+    let d = boundary_with(vec![]).describe();
+    assert!(d.contains("user systemd bus: not offered"), "{d}");
+}
+
 #[test]
 fn no_confinement_refuses_and_names_what_is_missing() {
     let c = NoConfinement::new("`bwrap` is not on `PATH`");

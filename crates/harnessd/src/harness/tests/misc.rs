@@ -244,6 +244,36 @@ fn a_placement_that_is_not_this_box_seeds_no_environment() {
     }
 }
 
+/// R547: the seed names the user-bus runtime dir for a top-level session, because its spawn
+/// really does give every command the pair (the standing env, and `carried` across a wide
+/// boundary), and makes no claim for a child, which is given neither — a tight view's
+/// `/run` is fresh and holds no socket to point at. The bus ADDRESS value carries `=`, which
+/// the one-plain-word grammar of `intent::env` cannot hold, so it is the runtime dir that
+/// the reading names; the pair itself reaching the command is pinned by the host test
+/// (`an_unconfined_command_carries_the_user_bus_and_can_open_a_scope`).
+#[test]
+fn the_seed_names_the_user_bus_only_for_a_top_level_session() {
+    let mut cfg = Config::for_this_box(std::env::temp_dir());
+    cfg.seat = Seat::Runner;
+    let here = surroundings_for(&cfg);
+    let rd = here
+        .session
+        .get("XDG_RUNTIME_DIR")
+        .expect("a top-level session's commands are handed the runtime dir")
+        .value
+        .clone();
+    assert!(
+        rd.starts_with("/run/user/"),
+        "the standard path, not the caller's: {rd}"
+    );
+    cfg.parent_session_id = Some("s-parent".to_string());
+    let child = surroundings_for(&cfg);
+    assert!(
+        child.session.get("XDG_RUNTIME_DIR").is_none(),
+        "a child is handed no pointer to a bus its view cannot hold"
+    );
+}
+
 /// The stop must not blame the model for working: the sentence this replaced said the model called tools twelve times
 /// without answering, which taught an operator to distrust the model when the harness was at fault.
 #[test]

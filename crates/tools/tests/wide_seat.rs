@@ -339,3 +339,60 @@ fn a_wide_seat_reads_rclones_config_and_a_tight_seat_does_not() {
         "a tight seat read gh's config: {out} {rc}"
     );
 }
+
+/// R547: a wide seat hands the command its own user's systemd bus address, and the bus
+/// socket is in the view — the pair `--clearenv` used to take away, on a box where the
+/// project's rule is to run its servers under `systemd-run --user` (arangodb1, #4611).
+///
+/// `systemd-run --user --scope` is deliberately NOT tried inside the seat: on systemd 257
+/// and later it dials the manager's private socket, whose auth asks for a pid a fresh PID
+/// namespace cannot show, and refuses with "No data available" — measured on lab2x1
+/// (systemd 259.9, bwrap 0.11.1) by bisecting the namespace flags: the same command works
+/// with `--unshare-user` alone and fails the moment `--unshare-pid` joins. That refusal is
+/// systemd's, not the boundary's; the dbus transport the pair names (`busctl --user`,
+/// `$DBUS_SESSION_BUS_ADDRESS`) works inside the same sandbox, which is what this measures.
+#[test]
+fn a_wide_seat_sees_the_user_bus_and_reaches_the_socket() {
+    let Some(f) = Fixture::new("bus") else {
+        return;
+    };
+    let Some(b) = probe(&f) else {
+        return;
+    };
+    // The pair is set whatever this box runs — computed from the uid, not inherited, so a
+    // scratch `XDG_RUNTIME_DIR` on the test process (the gate's) must not reach the seat.
+    let (out, rc) = run(
+        &b,
+        &f,
+        "echo rd=$XDG_RUNTIME_DIR bus=$DBUS_SESSION_BUS_ADDRESS",
+    );
+    assert_eq!(rc, 0, "{out}");
+    let rd = out
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("rd="))
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        rd.starts_with("/run/user/"),
+        "the standard runtime dir, not the caller's: {out}"
+    );
+    assert!(
+        out.contains(&format!("bus=unix:path={rd}/bus")),
+        "the bus address names the socket beside it: {out}"
+    );
+    // The socket itself is box apparatus: a machine with no user manager cannot measure
+    // this half, and says so loudly rather than passing silently.
+    if !std::path::Path::new(&format!("{rd}/bus")).exists() {
+        letibot_tokencore::apparatus::absent(
+            "a running user systemd manager (/run/user/<uid>/bus)",
+        );
+        return;
+    }
+    let (out, rc) = run(
+        &b,
+        &f,
+        "test -S \"$XDG_RUNTIME_DIR/bus\" && echo BUS_IN_THE_VIEW",
+    );
+    assert_eq!(rc, 0, "the bus socket is in the view, unmasked: {out}");
+    assert!(out.contains("BUS_IN_THE_VIEW"), "{out}");
+}
