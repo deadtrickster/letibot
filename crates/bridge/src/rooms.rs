@@ -3000,17 +3000,16 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
             let ack = matches!(args.get("ack"), Some(Value::Bool(true)));
             let mut reply = link.inbox(attention, limit)?;
             if ack {
-                let rows = reply["rows"].as_array().map_or(0, Vec::len);
-                // A short page is everything the filter let through, so the cursor may go to the
-                // head. A full page may be cut, so it stops at the last row returned.
-                let to = if rows < limit as usize {
-                    reply["head"].as_u64()
-                } else {
-                    reply["rows"]
-                        .as_array()
-                        .and_then(|r| r.last())
-                        .and_then(|m| m["seq"].as_u64())
-                };
+                // An ack says the seat HAS what it was shown, so it moves to the highest seq this
+                // read returned - and no further. The head is not that number: every row the filter
+                // left out between the last one and the head was never shown, and a cursor past them
+                // is those rows read for the seat by a call that never said them (R551).
+                let to = reply["rows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m["seq"].as_u64())
+                    .max();
                 if let Some(seq) = to.filter(|s| *s > reply["cursor"].as_u64().unwrap_or(0)) {
                     let acked = link.ack(seq)?;
                     reply["acked"] = acked["cursor"].clone();
@@ -3035,10 +3034,9 @@ pub const TIMEOUT: i32 = 30;
 /// session's life.
 pub const CHANNEL_DELIVERS: i32 = 40;
 
-/// `room-wait`: block until a message passes `attention` and print it. Keeps its own mark and never
-/// acks, since the cursor is the bridge's and an ack would hide the message from its session. Exit
-/// 0 a message on stdout, 20 coordinator unreachable, 30 deadline passed, 40 the channel delivers
-/// this attention and no waiter was needed.
+/// `room-wait`: block until a message passes `attention`, print it and move the seat's cursor past
+/// it. Exit 0 a message on stdout, 20 coordinator unreachable, 30 deadline passed, 40 the channel
+/// delivers this attention and no waiter was needed.
 pub fn wait(link: &RoomLink, attention: Attention, deadline: Instant) -> (i32, String) {
     wait_marked(link, attention, deadline, None)
 }
@@ -3112,6 +3110,7 @@ pub fn wait_marked(
                         continue;
                     }
                     write_mark(mark, link.instance(), seq);
+                    ack_printed(link, seq);
                     return (MESSAGE, line(&m));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if link.connected() => {}
@@ -3132,21 +3131,38 @@ fn replay(link: &RoomLink, attention: Attention, mark: &Path) -> Result<Option<S
         .filter(|m| m["seq"].as_u64().is_some_and(|s| s > had))
         .cloned()
         .collect();
-    let Some(last) = rows.last().and_then(|m| m["seq"].as_u64()) else {
+    let Some(last) = rows.iter().filter_map(|m| m["seq"].as_u64()).max() else {
         return Ok(None);
     };
     write_mark(mark, link.instance(), last);
+    ack_printed(link, last);
     Ok(Some(rows.iter().map(line).collect::<Vec<_>>().join("\n")))
+}
+
+/// Move the seat's cursor past what the waiter printed. The print is the only thing the seat is
+/// told, so it is the seat's reading of the row, and the cursor is the one place that outlives this
+/// process: the mark beside it is keyed by the HANDLE and thrown away when the coordinator's start
+/// changes, so a `while :` loop that restarted this binary on that mark alone printed rows the seat
+/// had handled long ago (R551). Best effort: the mark is already written, so a coordinator that
+/// cannot be reached leaves the seat where it stands and the next pass reads the rows again rather
+/// than losing them.
+fn ack_printed(link: &RoomLink, seq: u64) {
+    if seq > 0 {
+        let _ = link.ack(seq);
+    }
 }
 
 /// One mark per SEAT and ATTENTION: the waiter loop restarts this binary for every message, so a
 /// mark filed under the process that wrote it is a new mark every time and the same message is
 /// printed again on every pass. The handle is the seat's own name, which every restart of one
-/// session shares - and it is the name the room keys the cursor by, so the mark and the ack agree.
-/// The attention is part of the key because the marks are cursors, not furniture: a `to_me` waiter
-/// that delivered #3013 has not delivered the unaddressed row below it, and an `all` waiter sharing
-/// its mark would skip every row under the seq the other one happened to read. Public because a
-/// test proves WHICH name the mark is under, and that is a fact about this path and no other.
+/// session shares. It is NOT what the room keys the cursor by - that is the seat's id, which a
+/// waiter neither mints nor keeps - so the mark is a backstop beside the cursor rather than a copy
+/// of it: the rows it has printed are the rows THIS attention has delivered, and the cursor has
+/// moved past them anyway. The attention is part of the key because the marks are cursors, not
+/// furniture: a `to_me` waiter that delivered #3013 has not delivered the unaddressed row below it,
+/// and an `all` waiter sharing its mark would skip every row under the seq the other one happened
+/// to read. Public because a test proves WHICH name the mark is under, and that is a fact about
+/// this path and no other.
 pub fn wait_mark_path(attention: Attention) -> PathBuf {
     let key = format!("{} {}", handle(), attention.word());
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

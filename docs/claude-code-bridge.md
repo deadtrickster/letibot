@@ -173,7 +173,9 @@ in `crates/bridge/src/holds.rs` measures a 20 000-row plan).
 The bridge declares the `claude/channel` experimental capability and pushes each room message for
 `claude-code` as `notifications/claude/channel`. `letibot-mcp room-wait [--attention to_me] [--timeout
 2h]` is the same wake as a background command (exit 0 with the message, 20 coordinator unreachable, 30
-timeout, 40 that the channel already delivers `to_me` so no waiter was needed). Both are in
+timeout, 40 that the channel already delivers `to_me` so no waiter was needed). Both move the seat's
+inbox cursor past what they delivered - the delivery is the reading, and the waiter's mark in the
+folder is a backstop beside the cursor, not a substitute for it (R551). Both are in
 `docs/room.md` § *Claude Code*.
 
 ### `letibot-mcp wait`: the wake-up

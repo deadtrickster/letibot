@@ -1200,10 +1200,11 @@ fn room_wait_exits_on_a_matching_message_and_not_on_others() {
     });
     assert_eq!(lonely, (30, String::new()));
 
-    // A message for it ends the wait, and the waiter's own mark moves past it so the next wait
-    // blocks. The coordinator's cursor is the bridge's, and no waiter acks it.
+    // A message for it ends the wait, and the print MOVES THE CURSOR: the seat's place in the log is
+    // the coordinator's, because the next pass of the plugin's loop is a new process whose mark is
+    // its own (R551).
     let link2 = RoomLink::at(&fake.path);
-    let (code, said) = std::thread::scope(|scope| {
+    let (code, said, printed) = std::thread::scope(|scope| {
         let h = scope.spawn(|| {
             rooms::wait_marked(
                 &link2,
@@ -1214,14 +1215,19 @@ fn room_wait_exits_on_a_matching_message_and_not_on_others() {
         });
         wait_until(|| fake.conns.lock().unwrap().len() >= 2);
         std::thread::sleep(Duration::from_millis(200));
-        fake.push(
+        let m = fake.push(
             "s-a",
             "session",
             "host",
             Some("claude-code"),
             "disk is free",
         );
-        h.join().unwrap()
+        let (code, said) = h.join().unwrap();
+        (
+            code,
+            said,
+            m["seq"].as_u64().expect("the pushed row has a seq"),
+        )
     });
     assert_eq!(code, 0);
     assert!(
@@ -1237,13 +1243,13 @@ fn room_wait_exits_on_a_matching_message_and_not_on_others() {
     );
     assert_eq!(code, 30, "the marked message is not delivered again");
     assert!(
-        !fake
-            .frames
+        fake.frames
             .lock()
             .unwrap()
             .iter()
-            .any(|f| f["type"] == "ack"),
-        "a waiter never acks the cursor"
+            .any(|f| f["type"] == "ack" && f["seq"] == printed),
+        "a waiter printed row {printed} and left the seat's cursor where it was: {:?}",
+        fake.frames.lock().unwrap()
     );
 
     // A coordinator that is not there is exit 20 with the reason.

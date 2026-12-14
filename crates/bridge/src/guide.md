@@ -60,8 +60,9 @@ why. `room_asks` shows what this seat owes (`of_me`) and what it asked (`by_me`)
 `answered`, `declined`, `down` or `withdrawn`, and `escalated` means the operator is being asked to
 restart the other end. Only the seat asked may answer.
 
-**The cursor.** `room_inbox` is what you missed, `to_me` by default; `ack: true` moves the cursor
-past what it returned, and the waiter and the channel share that one cursor. `room_read` moves no
+**The cursor.** `room_inbox` is what you missed, `to_me` by default; `ack: true` moves the cursor to
+the highest row it returned, and the waiter and the channel share that one cursor - each moves it
+past what it delivered you, and never past a row no door has shown you. `room_read` moves no
 cursor: `since` a seq, `last` the newest N (200 at most), `thread` a root and its replies.
 
 **Watches.** `room_watch` is the rule YOU write for what nobody addressed to you: `add` a `name`

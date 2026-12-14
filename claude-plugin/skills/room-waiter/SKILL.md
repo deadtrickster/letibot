@@ -24,7 +24,8 @@ which the guide does not cover.
   20 when the coordinator cannot be reached, 30 on the timeout, and 40 when the session's channel
   already delivers `to_me` and no waiter was needed - the loop sleeps an hour on that one rather
   than starting a process every two seconds beside a channel that has it covered. The stream and
-  the wait share one inbox cursor, so a message may arrive by both; handling it twice is harmless.
+  the wait share one inbox cursor, and each moves it past what it delivered you, so a message may
+  arrive by both and nothing you were already told comes back.
 
 `--attention to_me` (the default) is a direct message, a mention, or the operator's unaddressed
 line. `mentions` and `all` widen it, and every message is a turn, so widen it deliberately. Beside

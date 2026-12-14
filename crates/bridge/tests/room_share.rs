@@ -98,7 +98,8 @@ fn the_waiter_joins_its_bridge_and_a_second_seat_is_suffixed() {
         letibot_room::Response::Said { message, .. } => message.seq,
         other => panic!("{other:?}"),
     };
-    // The waiter's message may come first: nothing acked it, so the family's inbox still holds it.
+    // The waiter's message may come first: its print moved the FIRST seat's cursor and not this
+    // one's, so the family's mail is still this bridge's to be handed.
     let until = Instant::now() + Duration::from_secs(10);
     while rx.recv_timeout(Duration::from_millis(200)).ok() != Some(seq) {
         assert!(

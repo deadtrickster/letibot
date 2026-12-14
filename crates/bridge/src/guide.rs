@@ -89,6 +89,10 @@ mod tests {
             "the inbox, the waiter and the channel share one cursor",
             "the waiter and the channel share that one cursor",
         ),
+        (
+            "a delivery moves the cursor and an ack stops at the last row shown",
+            "each moves it past what it delivered you",
+        ),
         ("a read moves no cursor", "`room_read` moves no cursor"),
         (
             "a watch is the rule a seat writes for itself",

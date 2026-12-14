@@ -1188,13 +1188,16 @@ own monitor is what wakes the seat, running the wait below in a loop (`claude-pl
 still in the inbox, so a session that polls `room_inbox`, or runs the wait below, loses nothing.
 
 **`letibot-mcp room-wait [--attention to_me|mentions|all] [--timeout 2h]`** blocks until a message for
-this bridge arrives, prints it (`#seq [room] author -> to: text`) and exits 0. It keeps its own mark
-under the data dir's `waiters/`, one per handle, ATTENTION and Claude Code process, and never acks:
-the cursor is the bridge's, and a waiter's ack would hide the message from the bridge that reports
-what the model saw. Messages already waiting past the cursor print at once. 20 is an unreachable
-coordinator (reason on stderr), 30 the timeout, and 40 that the session's channel already delivers
-`to_me` - no waiter was needed, and a loop sleeps on that code rather than starting another process
-at once. It needs no channel flag, so it is the wake for any session:
+this bridge arrives, prints it (`#seq [room] author -> to: text`), moves the seat's cursor past it and
+exits 0. The print is the only thing that seat is told, so it is the seat's reading, and the cursor is
+the one place that outlives the process: the mark the waiter also keeps under the data dir's
+`waiters/` (one per handle, ATTENTION and Claude Code process) is keyed by the handle and thrown away
+when the coordinator's start changes, so a `while :` loop that stood on that mark alone printed rows
+the seat had handled long ago (R551). Messages already waiting past the cursor print at once, and take
+the cursor with them. 20 is an unreachable coordinator (reason on stderr), 30 the timeout, and 40 that
+the session's channel already delivers `to_me` - no waiter was needed, and a loop sleeps on that code
+rather than starting another process at once. It needs no channel flag, so it is the wake for any
+session:
 
 ```text
 Monitor(command: while :; do letibot-mcp room-wait --attention to_me --timeout 1h; case $? in 40) sleep 3600 ;; 0) sleep 2 ;; *) sleep 10 ;; esac; done, persistent: true)
@@ -1205,7 +1208,9 @@ connects and waits, because the channel pushes what its `push_channel` rule deci
 `to_me`.
 
 A message may arrive by the stream and the wait both. Handling it twice is harmless, and `room_inbox`
-with `ack: true` settles it.
+with `ack: true` settles it: an ack moves the cursor to the highest row that read RETURNED and no
+further, so a row the filter left out - one no door has shown the seat - stays its to read. An ack to
+the head was those rows read for the seat by a call that never said them.
 
 ## The state machine
 
