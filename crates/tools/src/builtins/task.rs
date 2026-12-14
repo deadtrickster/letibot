@@ -1736,6 +1736,16 @@ pub trait TaskRunner: Send + Sync {
         Vec::new()
     }
 
+    /// Announce the children this session ALREADY has on its own hub, as the spawn announces one -
+    /// the other half of a session's open, and the one that covers the child nothing spawns:
+    /// a child this daemon holds is `subagent_record::decide`'s `Leave`, so no thread runs to say
+    /// it is there, and a session reopened inside one daemon drew no row for a child that had been
+    /// working all along. The answer is how many were announced; a runner that keeps no records
+    /// announces none.
+    fn announce_children(&self) -> usize {
+        0
+    }
+
     /// Bring back ONE child a daemon that is gone left unfinished - the `task_resume` door,
     /// and the same door the automatic restore goes through. `Ok` is the sentence for the model;
     /// `Err` is why it was not brought back, with nothing spawned.

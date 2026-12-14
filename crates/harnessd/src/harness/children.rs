@@ -4607,6 +4607,57 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         self.bring_back_recorded(mode)
     }
 
+    /// Every child this session has that is still working, announced on its own hub as the spawn
+    /// announces one - see [`letibot_tools::builtins::task::TaskRunner::announce_children`].
+    ///
+    /// Read from the RECORD and not from this daemon's slots, because the child that needs this is
+    /// the one nothing here spawned: a row this daemon wrote is `subagent_record::decide`'s
+    /// `Leave`, so no thread runs to say the child is there, and `Leave` says nothing to anybody.
+    /// A child the open RESUMES is announced twice - here, and by its own spawn thread a moment
+    /// later - which the hub folds into one row (`SubagentView::said` merges a row by its id).
+    fn announce_children(&self) -> usize {
+        let Some(store) = self.run_store() else {
+            return 0;
+        };
+        let runs = store
+            .with(|s| {
+                s.subagent_runs_of(&self.base.session_id)
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap_or_default();
+        let Some(hub) = self.registry.get(&self.base.session_id) else {
+            return 0;
+        };
+        let slugs = crate::subagent_record::recorded_slugs(&runs);
+        let roles = crate::subagent_record::recorded_roles(&runs);
+        let mut said = 0;
+        for ((run, slug), role) in runs.iter().zip(slugs).zip(roles) {
+            // A tool's helper is not the model's child, and a child whose row has ended is not
+            // working again: its ending was said when it happened, and an open is not news of it.
+            if run.state != "running" || crate::subagent_record::is_helper(run) {
+                continue;
+            }
+            hub.publish(SessionEvent::Subagent {
+                subagent_id: run.child_id.clone(),
+                state: "running".to_string(),
+                // The subtask it was given and the words that name it. The said line is NOT one of
+                // them - a field an event leaves empty is a field it does not say
+                // (`say_a_childs_turn`'s rule) - so a row that already holds one keeps it.
+                prompt: String::new(),
+                role,
+                task: run.prompt.clone(),
+                model: crate::subagent_record::RecordedSpec::from_json(&run.spec_json)
+                    .ok()
+                    .and_then(|s| s.model)
+                    .unwrap_or_default(),
+                answer: None,
+                slug,
+            });
+            said += 1;
+        }
+        said
+    }
+
     /// `task_resume`: bring back ONE child a daemon that is gone left unfinished - and the
     /// door the automatic restore goes through too ([`HarnessTaskRunner::resume_run`]). The
     /// rule for what may come back is `crate::subagent_record::resumable`.

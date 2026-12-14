@@ -101,6 +101,7 @@ mod child_model_switch;
 mod child_shadow;
 mod childcap;
 mod children;
+mod children_announced;
 mod citations;
 mod clear;
 mod cloud_sampling;

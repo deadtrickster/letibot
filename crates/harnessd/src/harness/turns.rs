@@ -1218,6 +1218,12 @@ impl Harness {
         if notice.is_some() {
             self.read_the_cache_for_the_restart();
         }
+        // And the children this session already has, said on its own hub. A child the pass above
+        // RESUMED announces itself when its thread opens, but a child this daemon HOLDS is
+        // `subagent_record::decide`'s `Leave` - nothing is spawned for it, so nothing here has ever
+        // said it is there, and a session reopened inside one daemon (a parked session, a
+        // `/resume`) drew no row for a child that was working the whole time (R531).
+        self.subagents.announce_children();
         notice
     }
 
