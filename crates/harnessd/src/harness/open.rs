@@ -478,7 +478,7 @@ type PlacedBackend = (
 
 /// A session's point from its rows, for a parent that is not open here: its own row, held under its
 /// own parent's, else its project's row, else `base`. The chain stops at a depth no spawn reaches.
-fn stored_point(
+pub(super) fn stored_point(
     store: &crate::modes::ModeStore,
     registry: &letibot_sessionlog::registry::Registry,
     session: &str,
@@ -486,7 +486,17 @@ fn stored_point(
     workspace: &std::path::Path,
 ) -> letibot_tools::mode::Mode {
     use letibot_tools::mode::Mode;
+    // A row marked INHERITED is the record of the point a parent handed this session, not a word of
+    // its own — so it is read as nothing HERE too, down the whole chain and not only for the session
+    // asking. Read as a ceiling, a child's stale copy narrows its own descendants after the parent it
+    // copied from has widened, which is the same symptom the open's own row guard exists to end.
     let own = |id: &str| {
+        if store
+            .point_from(id)
+            .is_some_and(|w| crate::modes::was_inherited(&w))
+        {
+            return None;
+        }
         store.session(id).map(|(m, when)| match when {
             Some(_) if m.name == Mode::ALLOW_ALL.name => Mode::ALLOW_ALL_HERE,
             _ => m,
@@ -3621,19 +3631,25 @@ impl Harness {
             };
             // The consent's own instant, passed down rather than stamped now: a row dated to this
             // open would quote a moment nobody answered at. A parent whose point came from a flag
-            // has no row to quote, and `stored_row` dates it to this record.
+            // has no row to quote, and `stored_row` dates it to this record. A point that is the
+            // child's OWN is dated from the child's own row: quoting the parent's instant there
+            // would rewrite a word the person gave about this session.
             let when = if cfg.mode.name == letibot_tools::mode::Mode::ALLOW_ALL_HERE.name {
-                cfg.point_of
-                    .clone()
-                    .or_else(|| cfg.parent_session_id.clone())
-                    .and_then(|whose| {
-                        parts
-                            .mode_store
-                            .read()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .session(&whose)
-                            .and_then(|(_, when)| when)
-                    })
+                let whose = if from == crate::modes::POINT_OWN {
+                    Some(cfg.session_id.clone())
+                } else {
+                    cfg.point_of
+                        .clone()
+                        .or_else(|| cfg.parent_session_id.clone())
+                };
+                whose.and_then(|whose| {
+                    parts
+                        .mode_store
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .session(&whose)
+                        .and_then(|(_, when)| when)
+                })
             } else {
                 None
             };

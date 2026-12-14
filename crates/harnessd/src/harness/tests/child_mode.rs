@@ -153,6 +153,63 @@ fn a_child_cannot_widen_past_its_parent_by_mode_or_by_the_bridge() {
         .expect("and come back up to its parent's point");
 }
 
+/// A grandchild's ceiling is its parents' POINTS, and a row marked `inherited` is a COPY of one - not
+/// a word of its own. Read as a ceiling it freezes a widened ancestor out of its own descendants:
+/// after a root moved to `allow-all` and the daemon restarted, a grandchild came back at the child's
+/// stale copy - one level down from the symptom the open's own row guard already fixed.
+#[test]
+fn a_grandchild_comes_back_at_the_point_its_root_widened_to() {
+    let dir = Scratch::new("child-mode-grandchild");
+    let store = crate::modes::ModeStore::load(&dir.0.join("sessions.db"));
+    // The rows a restart reads: the root's own consented word, and the child's copy of where it
+    // stood when it opened.
+    store
+        .set_session("s-root", Mode::ALLOW_ALL_HERE, Some("2026-12-12T00:00:00Z"))
+        .expect("the root's row");
+    // The tree, from the registry: the parent edge is what makes a ceiling findable at all.
+    let registry = letibot_sessionlog::Registry::new();
+    for (id, parent) in [("s-root", None), ("s-c", Some("s-root"))] {
+        registry
+            .adopt(
+                Hub::new(id),
+                "",
+                letibot_sessionlog::SessionWiring {
+                    workspace: dir.0.to_string_lossy().into_owned(),
+                    ..Default::default()
+                },
+                parent.map(str::to_string),
+            )
+            .expect("the tree is a fact of the registry");
+    }
+    let ceiling = |from: &str| {
+        store
+            .record_inherited("s-c", Mode::WRITES_ALLOWED, None, from)
+            .expect("the child's row");
+        super::super::open::stored_point(&store, &registry, "s-c", Mode::ALWAYS_ASK, &dir.0).name
+    };
+    assert_eq!(
+        ceiling(crate::modes::POINT_INHERITED),
+        Mode::ALLOW_ALL_HERE.name,
+        "the child's copy is not a ceiling: the root widened after it, and the grandchild comes \
+         back where the root stands"
+    );
+    assert_eq!(
+        ceiling(crate::modes::POINT_INHERITED_CLAMPED),
+        Mode::ALLOW_ALL_HERE.name,
+        "nor is a copy the child's own SEAT could not carry: a clamp is not a person's word"
+    );
+    // And a word that IS the child's own still narrows its descendants: what the fix skips is a
+    // copy, not a decision.
+    store
+        .set_session("s-c", Mode::WRITES_ALLOWED, None)
+        .expect("the child's own word");
+    assert_eq!(
+        super::super::open::stored_point(&store, &registry, "s-c", Mode::ALWAYS_ASK, &dir.0).name,
+        Mode::WRITES_ALLOWED.name,
+        "a parent that narrowed ITSELF still narrows its children"
+    );
+}
+
 #[test]
 fn a_parent_that_narrows_narrows_its_child() {
     let dir = Scratch::new("child-mode-narrow");
