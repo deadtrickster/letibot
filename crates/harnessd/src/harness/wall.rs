@@ -1068,8 +1068,9 @@ impl Harness {
 
     /// What arrived while the fold ran, said as the FIRST row the new base carries: the room's pen
     /// and the watcher's queue hold a delivery for a turn that is running, and a fold is not a turn,
-    /// so left there it waits for a wake that may be another fold away.
-    fn say_what_the_fold_held(&mut self) {
+    /// so left there it waits for a wake that may be another fold away. `pub(crate)` so the fold's
+    /// own tests can drive the door without a provider.
+    pub(crate) fn say_what_the_fold_held(&mut self) {
         let Some(d) = self.deliveries() else {
             return;
         };
@@ -2599,7 +2600,7 @@ impl Harness {
                         None => {
                             let answerer = Self::answerer(&self.provider, &self.prefix);
                             let runtime = self.runtime.clone();
-                            let rolling = rolling_plan(&per_item, prefix_tokens, window)?;
+                            let rolling = rolling_plan(&items, &per_item, prefix_tokens, window)?;
                             let h = summarise_rolling(
                                 &mut self.engine,
                                 &prefix,
@@ -2622,7 +2623,7 @@ impl Harness {
                 } else {
                     // The rolling plan, asked for before the sentence that names it: the count on the
                     // progress line and the count in the announcement are this one number.
-                    let rolling = rolling_plan(&per_item, prefix_tokens, window)?;
+                    let rolling = rolling_plan(&items, &per_item, prefix_tokens, window)?;
                     self.hub.warn(
                         "compacting",
                         format!(
@@ -3387,11 +3388,12 @@ pub(crate) fn counted(vocab: &letibot_tokencore::Vocab, text: &str) -> u64 {
 /// `None` is a prompt that leaves no room for a slice at all, which no plan can mend: the words are
 /// the same ones the `Hopeless` arm gives, because the reader's next move is the same.
 fn rolling_plan(
+    items: &[TranscriptItem],
     per_item: &[u64],
     prefix_tokens: u64,
     window: u64,
 ) -> Result<letibot_turn::RollingPlan, HarnessError> {
-    letibot_turn::plan_rolling(per_item, prefix_tokens, window).ok_or_else(|| {
+    letibot_turn::plan_rolling(items, per_item, prefix_tokens, window).ok_or_else(|| {
         HarnessError::Setup(format!(
             "this session's PROMPT is {prefix_tokens} token(s) of a {window} token window, and \
              what is left of it cannot hold a record and the slice a fold would read. Nothing was \

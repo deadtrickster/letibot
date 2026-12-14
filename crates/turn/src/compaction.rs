@@ -1813,34 +1813,62 @@ pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
         .filter(|room| *room > 0)
 }
 
+/// Where a fold may cut the history: `0`, `items.len()`, and every position [`whole_calls_from`]
+/// leaves alone. A call, the results it asked for and the reasoning that led to it are one message
+/// to a model; a provider repairs a seam through them by dropping the orphan result, so a body that
+/// opens a pass is a body neither pass reads. A pass therefore begins and ends at a seam.
+pub fn fold_seams(items: &[TranscriptItem]) -> Vec<usize> {
+    let mut seams = vec![0usize];
+    for at in 1..items.len() {
+        if whole_calls_from(items, at) == at {
+            seams.push(at);
+        }
+    }
+    if !items.is_empty() {
+        seams.push(items.len());
+    }
+    seams
+}
+
 /// The plan for a history that must be read in passes: every item, oldest first, each pass sized by
-/// [`rolling_room`]. A pass always takes at least one item, so the walk advances and the count is at
-/// most the item count: that is why it terminates, and it is `ceil` of the room, not a guess.
-pub fn plan_rolling(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> Option<RollingPlan> {
+/// [`rolling_room`] and cut only at a [`fold_seams`] seam. A pass always takes at least one group of
+/// items, so the walk advances and the count is at most the item count: that is why it terminates.
+pub fn plan_rolling(
+    items: &[TranscriptItem],
+    item_tokens: &[u64],
+    prefix_tokens: u64,
+    window: u64,
+) -> Option<RollingPlan> {
     let room = rolling_room(window, prefix_tokens)?;
-    if item_tokens.is_empty() {
+    // One cost per item: a shorter list would be a plan over a history nobody measured.
+    if items.len() != item_tokens.len() || item_tokens.is_empty() {
         return None;
     }
+    let seams = fold_seams(items);
     let mut passes: Vec<FoldPass> = Vec::new();
-    let mut from = 0usize;
-    while from < item_tokens.len() {
+    let mut start = 0usize;
+    while start + 1 < seams.len() {
         let mut acc = 0u64;
-        let mut to = from;
-        while to < item_tokens.len() {
-            let next = acc.saturating_add(item_tokens[to]);
-            // `to > from` is what guarantees progress: the first item of a pass is taken
-            // whatever it costs, so a single body larger than the room cannot stall the fold.
-            if next > room && to > from {
+        let mut end = start;
+        while end + 1 < seams.len() {
+            let group: u64 = item_tokens[seams[end]..seams[end + 1]].iter().sum();
+            let next = acc.saturating_add(group);
+            // `end > start` is what guarantees progress: the first group of a pass is taken
+            // whatever it costs, so a call with more results than the room cannot stall the fold.
+            if next > room && end > start {
                 break;
             }
             acc = next;
-            to += 1;
+            end += 1;
             if acc >= room {
                 break;
             }
         }
-        passes.push(FoldPass { from, to });
-        from = to;
+        passes.push(FoldPass {
+            from: seams[start],
+            to: seams[end],
+        });
+        start = end;
     }
     let plan = RollingPlan { passes };
     plan.reads_every_item(item_tokens.len()).then_some(plan)
@@ -2282,6 +2310,39 @@ mod overrun_planning {
     const W: u64 = 262_144;
     const P: u64 = 6_880;
 
+    /// A history that may be cut anywhere: an operator's line and the answer to it, alternating.
+    fn exchanges(n: usize) -> Vec<TranscriptItem> {
+        (0..n)
+            .map(|i| {
+                if i % 2 == 0 {
+                    line(&format!("line {i}"))
+                } else {
+                    replied(&format!("answer {i}"))
+                }
+            })
+            .collect()
+    }
+
+    fn line(text: &str) -> TranscriptItem {
+        TranscriptItem::User {
+            speaker: Speaker::Operator,
+            parts: vec![UserPart::Text { text: text.into() }],
+        }
+    }
+
+    fn replied(text: &str) -> TranscriptItem {
+        TranscriptItem::Assistant {
+            text: text.into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        }
+    }
+
+    /// The item costs a plan is made of, for a history whose rows cost `each` apiece.
+    fn each(n: usize, each: u64) -> Vec<u64> {
+        std::iter::repeat_n(each, n).collect()
+    }
+
     #[test]
     fn a_conversation_with_room_uses_the_ordinary_path() {
         let items: Vec<u64> = std::iter::repeat_n(1_000, 100).collect();
@@ -2397,8 +2458,9 @@ mod overrun_planning {
     /// window leaves after the prompt, the record carried in, the ask and the record's own cap.
     #[test]
     fn a_rolling_plan_reads_every_item_once_and_sizes_each_pass_to_the_room() {
-        let items: Vec<u64> = std::iter::repeat_n(1_000, 1_000).collect();
-        let plan = plan_rolling(&items, P, W).expect("a window this size plans");
+        let history = exchanges(1_000);
+        let items = each(1_000, 1_000);
+        let plan = plan_rolling(&history, &items, P, W).expect("a window this size plans");
         assert!(plan.reads_every_item(items.len()));
         let room = rolling_room(W, P).expect("the room is positive");
         assert_eq!(
@@ -2433,8 +2495,9 @@ mod overrun_planning {
     /// short at `n_ctx` - so the arithmetic a plan is made of has to spend all four terms.
     #[test]
     fn a_pass_leaves_the_room_its_own_record_is_written_in() {
-        let items: Vec<u64> = std::iter::repeat_n(1_000, 1_000).collect();
-        let plan = plan_rolling(&items, P, W).expect("a window this size plans");
+        let history = exchanges(1_000);
+        let items = each(1_000, 1_000);
+        let plan = plan_rolling(&history, &items, P, W).expect("a window this size plans");
         let room = rolling_room(W, P).expect("the room is positive");
         let cap = u64::from(rolling_output_tokens());
         for pass in plan.passes() {
@@ -2461,16 +2524,17 @@ mod overrun_planning {
         );
     }
 
-    /// The plan terminates on any history: a pass always takes at least one item, so a single item
-    /// larger than the whole room goes alone and is read rather than left out.
+    /// The plan terminates on any history: a pass always takes at least one group of items, so a
+    /// single body larger than the whole room goes alone and is read rather than left out.
     #[test]
     fn an_item_larger_than_the_room_goes_alone_and_the_walk_still_ends() {
+        let history = exchanges(3);
         let items = vec![W * 4, 1_000, 1_000];
-        let plan = plan_rolling(&items, P, W).expect("a plan");
+        let plan = plan_rolling(&history, &items, P, W).expect("a plan");
         assert_eq!(plan.passes()[0], FoldPass { from: 0, to: 1 });
         assert!(plan.reads_every_item(3), "{:?}", plan.passes());
         // And a window that leaves the prompt no room at all has no plan, rather than a wrong one.
-        assert_eq!(plan_rolling(&items, W - 1, W), None);
+        assert_eq!(plan_rolling(&history, &items, W - 1, W), None);
     }
 
     /// A prefix that fills the window cannot be helped by cutting history.
@@ -3600,5 +3664,70 @@ mod keeping_calls_whole {
 
     fn think_again() -> TranscriptItem {
         row(r#"{"type":"reasoning","text":"next","field":{"signed":{"signature":"s"}}}"#)
+    }
+
+    /// A tool call and the results it asked for are one message to a model, and a provider repairs a
+    /// seam through them by dropping the orphan result: a result body that opens a pass is a body
+    /// NEITHER pass reads. The plan cuts at the seams `whole_calls_from` leaves alone, so every pass
+    /// begins and ends at one.
+    #[test]
+    fn no_pass_opens_on_a_result_whose_call_is_behind_it() {
+        const W: u64 = 262_144;
+        const P: u64 = 6_880;
+        // Two items to a pass, and every third item is the result of the call before it.
+        let each = rolling_room(W, P).expect("a room") / 2;
+        let mut items = vec![row(
+            r#"{"type":"user","parts":[{"kind":"text","text":"go"}]}"#,
+        )];
+        for n in 0..6 {
+            items.push(a_call(&format!("c{n}")));
+            items.push(a_result(&format!("c{n}")));
+            items.push(row(&format!(
+                r#"{{"type":"user","parts":[{{"kind":"text","text":"again {n}"}}]}}"#
+            )));
+        }
+        let tokens = vec![each; items.len()];
+        let plan = plan_rolling(&items, &tokens, P, W).expect("a plan");
+        assert!(plan.reads_every_item(items.len()));
+        assert!(plan.n() > 1, "this history is read in more than one pass");
+        for pass in plan.passes() {
+            assert!(
+                !matches!(items[pass.from], TranscriptItem::ToolResult { .. }),
+                "pass {pass:?} opens on a result whose call is in the pass before it: {:?}",
+                plan.passes()
+            );
+            assert_eq!(
+                whole_calls_from(&items, pass.from),
+                pass.from,
+                "pass {pass:?} does not begin at a seam: {:?}",
+                plan.passes()
+            );
+        }
+    }
+
+    fn a_call(id: &str) -> TranscriptItem {
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: id.into(),
+                name: "bash".into(),
+                arguments: "{}".into(),
+            }],
+            truncated: false,
+        }
+    }
+
+    fn a_result(id: &str) -> TranscriptItem {
+        TranscriptItem::ToolResult {
+            call_id: id.into(),
+            name: "bash".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "x".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        }
     }
 }

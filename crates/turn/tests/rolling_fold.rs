@@ -282,6 +282,34 @@ fn answered(text: &str) -> TranscriptItem {
     }
 }
 
+/// An assistant row that ASKED for a call, the way a model's round leaves one.
+fn calling(text: &str, id: &str) -> TranscriptItem {
+    TranscriptItem::Assistant {
+        text: text.into(),
+        tool_calls: vec![letibot_transcript::ToolCall {
+            id: id.into(),
+            name: "bash".into(),
+            arguments: "{}".into(),
+        }],
+        truncated: false,
+    }
+}
+
+/// What that call answered.
+fn a_result(id: &str, payload: &str) -> TranscriptItem {
+    TranscriptItem::ToolResult {
+        call_id: id.into(),
+        name: "bash".into(),
+        outcome: letibot_transcript::ToolOutcome::Ok,
+        payload: payload.into(),
+        edits: Vec::new(),
+        origin: None,
+        media: None,
+        ran_ms: None,
+        decision: None,
+    }
+}
+
 /// One item's cost in the ledger's own count, which is what the plan is made in.
 fn tokens(item: &TranscriptItem) -> u64 {
     let text = match item {
@@ -292,7 +320,17 @@ fn tokens(item: &TranscriptItem) -> u64 {
                 _ => String::new(),
             })
             .collect::<String>(),
-        TranscriptItem::Assistant { text, .. } => text.clone(),
+        TranscriptItem::Assistant {
+            text, tool_calls, ..
+        } => {
+            let mut s = text.clone();
+            for call in tool_calls {
+                s.push_str(&call.arguments);
+            }
+            s
+        }
+        TranscriptItem::ToolResult { payload, .. } => payload.clone(),
+        TranscriptItem::Reasoning { text, .. } => text.clone(),
         _ => String::new(),
     };
     vocab()
@@ -378,7 +416,7 @@ fn fold_with<B: MessagesBackend>(
 ) -> (RecordingSink, letibot_turn::Harvest) {
     let mut engine = engine();
     let prefix = prefix();
-    let plan = letibot_turn::plan_rolling(&per_item(items), 6_880, window)
+    let plan = letibot_turn::plan_rolling(items, &per_item(items), 6_880, window)
         .expect("a four-window history has a plan");
     let answerer = Answerer::Provider {
         backend,
@@ -416,7 +454,8 @@ fn every_pass_of_a_fold_over_three_windows_fits_the_window_it_is_sent_in() {
     }
     let items = four_quarters(60_000);
     let window = four_windows(&items);
-    let plan = letibot_turn::plan_rolling(&per_item(&items), 6_880, window).expect("a plan");
+    let plan =
+        letibot_turn::plan_rolling(&items, &per_item(&items), 6_880, window).expect("a plan");
     assert!(
         plan.n() > 3,
         "a history of four windows is read in more than three passes: {}",
@@ -485,7 +524,8 @@ fn the_two_half_plan_reads_two_windows_of_a_four_window_history() {
          and is {tail_tokens}"
     );
     // And the rolling plan reads all of it.
-    let plan = letibot_turn::plan_rolling(&per_item, prefix_tokens, window).expect("a plan");
+    let plan =
+        letibot_turn::plan_rolling(&items, &per_item, prefix_tokens, window).expect("a plan");
     assert!(
         plan.reads_every_item(items.len()),
         "the plan must cover every item once: {:?} of {}",
@@ -530,7 +570,7 @@ fn a_four_window_history_reaches_a_summary_in_every_quarter() {
             _ => None,
         })
         .collect();
-    let n = letibot_turn::plan_rolling(&per_item(&items), 6_880, window)
+    let n = letibot_turn::plan_rolling(&items, &per_item(&items), 6_880, window)
         .expect("a plan")
         .n();
     assert_eq!(
@@ -552,7 +592,7 @@ fn every_pass_is_said_with_its_real_count() {
     }
     let items = four_quarters(60_000);
     let window = four_windows(&items);
-    let n = letibot_turn::plan_rolling(&per_item(&items), 6_880, window)
+    let n = letibot_turn::plan_rolling(&items, &per_item(&items), 6_880, window)
         .expect("a plan")
         .n();
     assert!(n > 1, "a four-window history is more than one pass: {n}");
@@ -586,7 +626,8 @@ fn a_rolling_fold_carries_the_summary_so_far_into_the_next_pass() {
     }
     let items = four_quarters(60_000);
     let window = four_windows(&items);
-    let plan = letibot_turn::plan_rolling(&per_item(&items), 6_880, window).expect("a plan");
+    let plan =
+        letibot_turn::plan_rolling(&items, &per_item(&items), 6_880, window).expect("a plan");
     let (_, harvest, requests) = fold(&items, window);
     assert_eq!(
         requests.len(),
@@ -658,4 +699,88 @@ fn a_rolling_fold_carries_the_summary_so_far_into_the_next_pass() {
         harvest.summary.contains("QUARTER-4"),
         "the last pass's record stands for all of them"
     );
+}
+
+/// A history of `four` quarters of TOOL work: an operator's line, then rounds of an assistant that
+/// asked for a call and the result it was given, each round tagged with its quarter - so a seam
+/// between a call and its result drops a body from both passes rather than from one.
+fn tool_quarters(window: u64) -> Vec<TranscriptItem> {
+    let mut items = Vec::new();
+    for q in 1..=4 {
+        let filler: String =
+            std::iter::repeat_n("the quick brown fox jumps over the lazy dog ", 200).collect();
+        let mut spent = 0u64;
+        let mut n = 0usize;
+        while spent < window {
+            let line = user(&format!("QUARTER-{q} operator line {n}"));
+            let call = calling(&format!("QUARTER-{q} call {n}"), &format!("c{q}-{n}"));
+            let result = a_result(&format!("c{q}-{n}"), &format!("QUARTER-{q} {filler}"));
+            spent += tokens(&line) + tokens(&call) + tokens(&result);
+            items.push(line);
+            items.push(call);
+            items.push(result);
+            n += 1;
+        }
+    }
+    items
+}
+
+/// A tool call and the results it asked for are one message to a model: a provider repairs a seam
+/// through them by dropping the orphan result and filling the unanswered call, so a result body
+/// left at the front of a pass is read by NEITHER pass. The plan cuts at seams, and the request each
+/// pass is sent is where that is checked - the plan's own arithmetic cannot be wrong alone.
+#[test]
+fn no_pass_is_sent_a_result_whose_call_is_behind_it() {
+    let _lock = serial();
+    if letibot_llama::apparatus::present_gguf().is_none() {
+        return;
+    }
+    let items = tool_quarters(60_000);
+    let window = four_windows(&items);
+    let plan = letibot_turn::plan_rolling(&items, &per_item(&items), 6_880, window)
+        .expect("a three-and-a-bit window history has a plan");
+    assert!(
+        plan.n() > 3,
+        "this history is read in more than three passes: {}",
+        plan.n()
+    );
+    let seams = letibot_turn::fold_seams(&items);
+    for pass in plan.passes() {
+        assert!(
+            seams.contains(&pass.from),
+            "pass {pass:?} begins away from a seam: {:?}",
+            plan.passes()
+        );
+    }
+
+    let (_, harvest, requests) = fold(&items, window);
+    for (i, request) in requests.iter().enumerate() {
+        // The pass's slice is what the request holds besides the record carried in and the ask.
+        let first = request
+            .iter()
+            .find(|item| match item {
+                TranscriptItem::System { .. } => false,
+                TranscriptItem::User { parts, .. } => !parts.iter().any(|p| match p {
+                    UserPart::Text { text } => text.starts_with(letibot_turn::CARRIED_RECORD_LEAD),
+                    _ => false,
+                }),
+                _ => true,
+            })
+            .unwrap_or_else(|| panic!("pass {} was sent nothing to read: {request:#?}", i + 1));
+        assert!(
+            !matches!(first, TranscriptItem::ToolResult { .. }),
+            "pass {} opens on a result whose call is in the pass before it: {first:#?}",
+            i + 1
+        );
+    }
+    // And the whole history still reaches the record: a seam that keeps a result with its call must
+    // not cost a quarter its place in the summary.
+    for q in 1..=4 {
+        let tag = format!("QUARTER-{q}");
+        assert!(
+            harvest.summary.contains(&tag),
+            "`{tag}` never reached the record, which is\n{}",
+            harvest.summary
+        );
+    }
 }
