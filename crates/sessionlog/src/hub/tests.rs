@@ -1290,6 +1290,67 @@ fn a_taken_wake_is_not_left_published_as_delivery() {
     );
 }
 
+/// Two refreshes do not overtake each other: the one that READ the queue non-empty cannot publish
+/// its `Busy(Delivery)` after the thread that took the command published `Quiet`. `court_activity`'s
+/// `a_command_that_starts_no_turn_leaves_the_session_quiet` is this race lost one run in thirty -
+/// the last ActivityChanged of the run was `Busy { waiting_on: [Delivery] }` over an empty queue,
+/// and the hub said the session owed a turn nobody owed (R537).
+#[test]
+fn a_stale_activity_read_cannot_land_after_the_newer_one() {
+    let hub = Hub::new("s-activity-race");
+    let (computed, first_read) = std::sync::mpsc::channel::<()>();
+    let (published, first_published) = std::sync::mpsc::channel::<()>();
+    let published = std::sync::Mutex::new(published);
+    let first_published = std::sync::Mutex::new(first_published);
+    let first = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let first = std::sync::Arc::clone(&first);
+    hub.set_activity_source(Arc::new(move |_h: &Hub| {
+        // The reader that runs first reads a queue with a command in it, and is held there until
+        // the other refresh has done its work. Under the guard that wait times out - the other one
+        // cannot start until this one has published - and the value it publishes is then the older
+        // one, which the other one corrects.
+        if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let _ = computed.send(());
+            let _ = first_published
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .recv_timeout(std::time::Duration::from_millis(200));
+            crate::activity::Activity::of(vec![crate::activity::Waiting::Delivery])
+        } else {
+            let _ = published.lock().unwrap_or_else(|e| e.into_inner()).send(());
+            crate::activity::Activity::Quiet
+        }
+    }));
+
+    let other = Arc::clone(&hub);
+    let racer = std::thread::spawn(move || other.refresh_activity());
+    first_read
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the first reader is in its source");
+    let _ = hub.refresh_activity();
+    let _ = racer.join();
+
+    assert_eq!(
+        hub.activity(),
+        crate::activity::Activity::Quiet,
+        "the newer reading is the one published, whatever order the two threads ran in"
+    );
+    // And one ActivityChanged of each kind went out, the Quiet last: a head never ends on Delivery.
+    let said: Vec<crate::activity::Activity> = hub
+        .retained()
+        .into_iter()
+        .filter_map(|e| match e.event {
+            SessionEvent::ActivityChanged { activity } => Some(activity),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said.last(),
+        Some(&crate::activity::Activity::Quiet),
+        "the last word a head heard about activity: {said:?}"
+    );
+}
+
 #[test]
 fn an_open_card_is_pending_typed_and_a_childs_names_the_child() {
     use letibot_transcript::pending::{Pending, PendingKind};

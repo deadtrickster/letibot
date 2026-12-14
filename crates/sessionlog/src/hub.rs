@@ -951,6 +951,9 @@ pub struct Hub {
     /// Registered once, and given the hub it is about so the two cannot disagree about which
     /// session they mean.
     activity_source: Mutex<Option<ActivitySource>>,
+    /// One refresh of the value at a time, held across the READ as well as the publish - see
+    /// [`Hub::refresh_activity`].
+    activity_refresh: Mutex<()>,
     /// How the daemon above this hub says what the HARNESS holds - see [`FootprintSource`].
     /// Registered once, by the session's own harness at open.
     footprint_source: Mutex<Option<FootprintSource>>,
@@ -1011,6 +1014,7 @@ impl Hub {
             run_interrupt: Arc::new(Mutex::new(None)),
             activity: Mutex::new(crate::activity::Activity::Quiet),
             activity_source: Mutex::new(None),
+            activity_refresh: Mutex::new(()),
             footprint_source: Mutex::new(None),
         })
     }
@@ -1619,7 +1623,19 @@ impl Hub {
 
     /// Re-derive the value and publish it if it moved: the daemon's own state is what the source
     /// reads, so this is how a change nothing announced still reaches a head.
+    ///
+    /// ONE refresh at a time, and the READ inside the guard. The facts are read, then the value is
+    /// published; a reader that saw the queue non-empty can be overtaken by the thread that took
+    /// the command and published `Quiet`, and without the guard its stale `Busy(Delivery)` lands
+    /// last - a session shown as owing a turn nobody owes, for good. `court_activity`'s
+    /// `a_command_that_starts_no_turn_leaves_the_session_quiet` is that race one run in thirty
+    /// (R537). Serialised, the last publish is always derived from the newest state: every change
+    /// is followed by a refresh that reads after it.
     pub fn refresh_activity(&self) -> bool {
+        let _one_at_a_time = self
+            .activity_refresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let source = self
             .activity_source
             .lock()
