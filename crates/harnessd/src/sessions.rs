@@ -885,6 +885,22 @@ impl<'a> Sessions<'a> {
             ),
         );
         sessions.fabric_opened(&id, &harness);
+        // And the SEAT this session was started by, on its own row: `--parent-seat` is a command-line
+        // word that dies with this daemon, and a launcher reopening the package in its worktree is
+        // the next thing that needs it (`--show-session`'s `parent_seat`). The bridge records the
+        // same fact from its side; written here too so the row owes nothing to a second process
+        // having got there first, and refused rather than silent when the row cannot take it.
+        if let Some(seat) = sessions.base.parent_seat.clone()
+            && let Some(store) = harness.store()
+        {
+            match store.set_session_starter(&id, &seat) {
+                Ok(()) => {}
+                Err(e) => eprintln!(
+                    "  {id}: its parent seat `{seat}` was not recorded ({e}), so a launcher \
+                     reopening this session cannot pass `--parent-seat` again"
+                ),
+            }
+        }
         // The role the daemon's own first session is seated as - read off the harness it just
         // opened, since a profile is resolved there.
         sessions

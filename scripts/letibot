@@ -2223,6 +2223,25 @@ project_of() { # project_of ID
   "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
     awk '$1 == "project" && $2 != "-" { print $2; exit }' || true
 }
+# parent_seat_of ID -- the SEAT that started this session, from its own row (`--show-session`'s
+# `parent_seat`). Empty for a conversation a person started, and on a binary that predates the fact.
+# A package a seat started records its seat when the daemon opens it, and `--parent-seat` lives in
+# that daemon's command line and nowhere else - so without this a package reopened by a later start
+# comes back as the operator's own top-level session and leaves its seat's subtree for good.
+parent_seat_of() { # parent_seat_of ID
+  [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
+  "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
+    awk '$1 == "parent_seat" && $2 != "-" { print $2; exit }' || true
+}
+# reopen_refusal_of ID -- why this session must NOT be brought back, or empty when it may. The
+# operator's rules for a package a seat started (not closed, not landed, an owner that is live) are
+# the DAEMON's to judge - it is the one that can read the owner row - and they arrive as one line.
+reopen_refusal_of() { # reopen_refusal_of ID
+  [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
+  "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
+    awk '$1 == "reopen" && $2 == "no" { sub(/^reopen[[:space:]]+no[[:space:]]+/, ""); print; exit }' ||
+    true
+}
 # Is this pid gone, waited for, bounded. The one place the launcher decides whether a daemon
 # stopped. "stopped" is said after the process is gone, never after the signal: a daemon can
 # swallow SIGTERM.
@@ -3422,11 +3441,24 @@ esac
 # transcript`. `--project` says which one to open, and it is passed only when the two differ: a
 # box with one project per folder spawns exactly the daemon it spawned before.
 PROJECT_ARGS=()
+PARENT_SEAT_ARGS=()
 if [ -n "$SESSION" ] && [ -n "$KEY" ] && { [ $# -gt 0 ] || ! live; }; then
   _session_project="$(project_of "$SESSION")"
   if [ -n "$_session_project" ] && [ "$_session_project" != "$KEY" ]; then
     PROJECT_ARGS=(--project "$_session_project")
   fi
+  # AND A PACKAGE COMES BACK AS ITS SEAT'S. `--parent-seat` is the daemon's command-line word: a
+  # session a bridge started with one has it in its ROW and nowhere else, so a start that does not
+  # pass it again reopens the package as a top-level session - out of its seat's subtree, with the
+  # tree table, the room and `is_a_package` all reading the wrong answer. Read here because this is
+  # the one place a daemon is about to be started; a live daemon already knows its own seat.
+  _refusal="$(reopen_refusal_of "$SESSION")"
+  if [ -n "$_refusal" ]; then
+    die "$SESSION is not reopened: $_refusal.
+         Nothing was started and nothing was signalled. Its conversation stays on disk: \`$ME --sessions\` lists what else this folder has."
+  fi
+  _parent_seat="$(parent_seat_of "$SESSION")"
+  [ -z "$_parent_seat" ] || PARENT_SEAT_ARGS=(--parent-seat "$_parent_seat")
 fi
 
 # A session on a host is attached through its forward (`docs/remote-hosts.md` RH4). A dropped
@@ -3740,7 +3772,7 @@ if ! live; then
     --role "$ROLE" ${ADJ:+--adjudicator "$ADJ"} ${MODE:+--mode "$MODE"} \
     ${SUPERVISE:+--supervise} ${ORACLE:+--oracle "$ORACLE"} ${ORACLE_BUDGET:+--oracle-budget-ms "$ORACLE_BUDGET"} \
     ${EXEC_ARGS[@]+"${EXEC_ARGS[@]}"} ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
-    ${PROJECT_ARGS[@]+"${PROJECT_ARGS[@]}"} ${SESSION:+--session "$SESSION"} ${NEW_TITLE:+--title "$NEW_TITLE"} \
+    ${PROJECT_ARGS[@]+"${PROJECT_ARGS[@]}"} ${PARENT_SEAT_ARGS[@]+"${PARENT_SEAT_ARGS[@]}"} ${SESSION:+--session "$SESSION"} ${NEW_TITLE:+--title "$NEW_TITLE"} \
     >>"$LOG" 2>&1 </dev/null &
   DPID=$!
   [ "$LOG" = "$SHARED_LOG" ] ||

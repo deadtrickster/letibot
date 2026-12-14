@@ -2339,6 +2339,62 @@ fn show_session_prints_one_fact_per_line_and_the_archive_reason() {
     assert!(show_session(&s, now, None).ends_with("archived  2m ago: landed\n"));
 }
 
+/// The operator's rules for reopening a package a seat started - not closed, not landed, an owner
+/// that is live - read off the owner row and nothing else, because that row is the only place the
+/// two facts live. Nothing to obey is `None`: a session older than the lifecycle rows, or one whose
+/// owner was never recorded, is reopened exactly as it always was.
+#[test]
+fn reopen_refusal_reads_the_owners_row_and_nothing_else() {
+    use letibot_tokencore::store::{OwnerKind, OwnerRow, OwnerState, SessionRecord};
+    let (dir, file) = a_store("reopen-rules");
+    let store = letibot_tokencore::store::Store::open(&file).expect("a store");
+    store
+        .put_session(&SessionRecord {
+            id: "s-package".into(),
+            title: None,
+            model_id: "m".into(),
+            dialect_sha: "d".into(),
+            workspace_root: "/w".into(),
+            owner: "op".into(),
+            role: None,
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .expect("the session row");
+    let s = store
+        .session("s-package")
+        .unwrap()
+        .expect("the row reads back");
+
+    // No owner row at all: nothing to obey.
+    assert_eq!(super::reopen_refusal(&store, &s).unwrap(), None);
+
+    let mut owner = OwnerRow::live("s-package", OwnerKind::Package, None, s.created_ms);
+    store.put_owner(&owner).expect("the owner row");
+    assert_eq!(super::reopen_refusal(&store, &s).unwrap(), None, "live");
+
+    // Landed work: there is nothing left to carry on, and the sha is named - the seven characters a
+    // sentence about a head carries (`mergequeue::capacity::short`) - so a reader can look.
+    owner.landed_sha = Some("0f2d95500f2d95500f2d9550".into());
+    store.put_owner(&owner).expect("the owner row");
+    let why = super::reopen_refusal(&store, &s)
+        .unwrap()
+        .expect("a refusal");
+    assert!(why.contains("its branch landed (0f2d955)"), "{why}");
+
+    // Closed, and the close's own reason travels with it.
+    owner.landed_sha = None;
+    store.put_owner(&owner).expect("the owner row");
+    store
+        .set_owner_state("s-package", OwnerState::Closed, "idle TTL", s.created_ms)
+        .expect("the close");
+    let why = super::reopen_refusal(&store, &s)
+        .unwrap()
+        .expect("a refusal");
+    assert!(why.contains("it was closed (idle TTL)"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The daemon takes the launcher's five words and refuses anything else by naming them.
 #[test]
 fn effort_takes_the_five_words_of_the_one_scale() {

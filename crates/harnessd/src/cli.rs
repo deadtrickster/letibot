@@ -3385,6 +3385,17 @@ fn run_query(
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| no_such_session(format!("no such session: {id}")))?;
             print!("{}", show_session(&s, now_ms(), project.as_deref()));
+            // The two facts a START needs to reopen a package as the package it was: which seat
+            // started it (`--parent-seat` again), and whether it may come back at all. Both are
+            // the row's, and neither is guessable from the folder: `--parent-seat` lives in the
+            // daemon's command line and dies with that daemon.
+            let seat = store.session_starter(&id).map_err(|e| e.to_string())?;
+            if let Some(seat) = &seat {
+                println!("{:<10}{seat}", "parent_seat");
+                if let Some(why) = reopen_refusal(&store, &s).map_err(|e| e.to_string())? {
+                    println!("{:<10}no {why}", "reopen");
+                }
+            }
             Ok(0)
         }
         Query::Resolve(name) => {
@@ -4013,6 +4024,10 @@ fn now_ms() -> i64 {
 /// `project` is the key the SHARED index records, which is the one fact the row's own file cannot
 /// hold: it is the file the row is in. The launcher passes it as `--project` when it differs from
 /// the folder's own hash, and `-` means this store does not say.
+///
+/// Two lines about a REOPEN are printed by the caller and not here, because each needs the store:
+/// `parent_seat SEAT` (the seat that started this session, `-` for one no seat started) and
+/// `reopen no WHY` when the rules below forbid bringing it back.
 pub(crate) fn show_session(
     s: &letibot_tokencore::store::StoredSession,
     now: i64,
@@ -4044,6 +4059,43 @@ pub(crate) fn show_session(
         ("archived", archived),
     ];
     rows.iter().map(|(k, v)| format!("{k:<10}{v}\n")).collect()
+}
+
+/// Why a START must not reopen this session, or `None` when it may: the operator's rules for a
+/// package a seat started - not closed, not landed, an owner that is live.
+///
+/// Asked only for a session a SEAT started (`session.starter`). A person's own session has no such
+/// rules to obey, and refusing one would take `--continue` away from the conversation it exists
+/// for; a row with no owner at all (a session older than the lifecycle rows) obeys nothing either.
+pub(crate) fn reopen_refusal(
+    store: &letibot_tokencore::store::Store,
+    s: &letibot_tokencore::store::StoredSession,
+) -> Result<Option<String>, letibot_tokencore::store::StoreError> {
+    use letibot_tokencore::store::OwnerState;
+    let Some(owner) = store.owner(&s.id)? else {
+        return Ok(None);
+    };
+    if let Some(sha) = owner.landed_sha.as_deref().filter(|s| !s.trim().is_empty()) {
+        // The work went in: there is nothing left to carry on, and `task_resume`-style reopening
+        // would spend a conversation on a branch that is already the target's.
+        return Ok(Some(format!(
+            "its branch landed ({})",
+            crate::mergequeue::capacity::short(sha)
+        )));
+    }
+    match owner.state {
+        OwnerState::Live => Ok(None),
+        OwnerState::Closed => Ok(Some(format!(
+            "it was closed{}",
+            owner
+                .closed_why
+                .as_deref()
+                .filter(|w| !w.trim().is_empty())
+                .map(|w| format!(" ({})", w.trim()))
+                .unwrap_or_default()
+        ))),
+        other => Ok(Some(format!("its owner is {}", other.word()))),
+    }
 }
 
 /// A duration, in the largest unit that is still a small number.

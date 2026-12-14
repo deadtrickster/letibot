@@ -990,6 +990,15 @@ def here_rows():
         return [l.rstrip("\n").split("\t") for l in open(here) if l.strip()]
     except FileNotFoundError:
         return None
+# A PACKAGE'S OWN TWO FACTS, for the cases about a session a seat started: `$T/package-seat` is one
+# `id<TAB>seat[<TAB>why it may not come back]` row, the same shape the real daemon's `--show-session`
+# prints as its last lines.
+seat_file = os.path.join(os.path.dirname(os.environ["STUB_ARGV"]), "package-seat")
+def seat_rows():
+    try:
+        return [l.rstrip("\n").split("\t") for l in open(seat_file) if l.strip()]
+    except FileNotFoundError:
+        return None
 # `--show-session` is the launcher's one question about a row's project file, which is a fact of
 # the SHARED index: `project` is `-` when the store cannot say, and the launcher then passes none.
 if "--show-session" in sys.argv:
@@ -1000,6 +1009,13 @@ if "--show-session" in sys.argv:
             key = row[1]
     print("id        %s" % sid)
     print("project   %s" % key)
+    # The two reopen facts a START reads, printed only for a session a SEAT started - which is what
+    # the real daemon does, and why a conversation of the operator's own passes no `--parent-seat`.
+    for row in seat_rows() or []:
+        if row[0] == sid:
+            print("parent_seat %s" % row[1])
+            if len(row) > 2 and row[2]:
+                print("reopen    no %s" % row[2])
     sys.exit(0)
 if "--latest-session" in sys.argv:
     rows = here_rows()
@@ -1416,6 +1432,63 @@ PYTTY
     "--project 0790e23e4a60( |\$)"
   expect "  ...and on that session" "$(daemon_argv)" "--session s-elsewhere-id( |\$)"
   stop_case "$T/elsewhere-id"
+
+  # A PACKAGE COMES BACK AS ITS SEAT'S. A session a seat started over MCP (`--parent-seat`, which a
+  # bridge passes when it opens the worktree's daemon) records the seat on its own row, and
+  # `--parent-seat` is nowhere else once that daemon is gone. A start that reopened the session
+  # without it brought the package back as the operator's own top-level session: out of its seat's
+  # subtree, and every fact that reads the seat - the tree table, the room, `is_a_package` - wrong.
+  mkdir -p "$T/package"
+  printf 's-package-1\t0790e23e4a60\n' > "$T/here-sessions"
+  printf 's-package-1\tcc@stroppy-io:factory\n' > "$T/package-seat"
+  fresh
+  out="$(RUN_WS="$T/package" run "$DEFAULT_ONLY" --continue)"
+  expect "a package a seat started is reopened on its session" "$(daemon_argv)" \
+    "--session s-package-1( |\$)"
+  expect "  ...with the parent seat its row records" "$(daemon_argv)" \
+    "--parent-seat cc@stroppy-io:factory( |\$)"
+  expect "  ...on the project file its rows are in, as any session is" "$(daemon_argv)" \
+    "--project 0790e23e4a60( |\$)"
+  expect "  ...and the head runs" "$out" "THE HEAD RAN"
+  stop_case "$T/package"
+
+  # A CONVERSATION OF THE OPERATOR'S OWN PASSES NO SEAT: the daemon prints `parent_seat` only for a
+  # session a seat started, so a row without one - a person's, or one older than the fact - adds
+  # nothing to the argv.
+  mkdir -p "$T/noseat"
+  printf 's-noseat\t0790e23e4a60\n' > "$T/here-sessions"
+  rm -f "$T/package-seat"
+  fresh
+  out="$(RUN_WS="$T/noseat" run "$DEFAULT_ONLY" --continue)"
+  refuse "the operator's own session passes no --parent-seat" "$(daemon_argv)" "--parent-seat"
+  expect "  ...and is opened as it always was" "$(daemon_argv)" "--session s-noseat( |\$)"
+  stop_case "$T/noseat"
+
+  # AND THE RULES HOLD A PACKAGE BACK: an owner that landed its branch is not reopened, whatever the
+  # start was asked for. The daemon is the one that can read the owner row, so the refusal arrives
+  # with the row's facts and the launcher passes it on in the daemon's own words.
+  mkdir -p "$T/landed"
+  printf 's-landed\t0790e23e4a60\n' > "$T/here-sessions"
+  printf 's-landed\tcc@stroppy-io\tits branch landed (0f2d9550)\n' > "$T/package-seat"
+  fresh
+  out="$(RUN_WS="$T/landed" run "$DEFAULT_ONLY" --continue)"
+  rc=$?
+  expect "a package whose branch landed is not reopened" "$out" \
+    "s-landed is not reopened: its branch landed \\(0f2d9550\\)."
+  expect "  ...and the refusal says nothing was started" "$out" \
+    "Nothing was started and nothing was signalled"
+  if [ "$rc" -ne 0 ]; then echo "ok   ...and exits non-zero"; else
+    echo "FAIL ...and exits non-zero: exit $rc"
+    fails=$((fails + 1))
+  fi
+  if [ -z "$(daemon_argv)" ] && [ -z "$(head_argv)" ]; then
+    echo "ok   ...and starts no daemon and no head"
+  else
+    echo "FAIL ...and starts no daemon and no head:"
+    { daemon_argv; head_argv; } | sed 's/^/     /'
+    fails=$((fails + 1))
+  fi
+  rm -f "$T/package-seat"
 
   # `--restart` is `--continue` after a stop, so it reads the same listing: with the record naming a
   # pid no process can have, nothing is signalled and the case is the start alone.
