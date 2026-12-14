@@ -127,6 +127,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // items as user turns for the rest of the daemon's life. Handled - the refusal is the door
     // teaching the daemon its shape - and the operator can say it in `providers.toml` instead.
     ("model_refused_mid_system", Class::Routine, Action::Nothing),
+    // A door that requires `reasoning_content` on the history it is sent, refusing a conversation
+    // built on another door. Handled - the round went again once in this door's shape, and every
+    // later request sends that shape - so the operator is told what changed and why.
+    ("model_refused_reasoning", Class::Routine, Action::Nothing),
     // A lifecycle layer's `say` (`lifecycle_<event>`, read by its family): the sentence is also
     // sent to the model as a note, so it is that note restated.
     ("lifecycle", Class::Routine, Action::Nothing),
@@ -2038,19 +2042,21 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_125_routine_17_refused_and_132_failures() {
+    fn the_table_is_126_routine_17_refused_and_132_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 274, "the table's size");
-        // 125: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // are R485's `prefix_stale_idle` (the stale prompt of a child nothing is running, which
-        // raises no card) and `reseat_idle` (that child's reseat carried and ran no turn), before
-        // them R451's `first_byte_retry` (the door never answered and the prompt is going out again
-        // with a longer deadline), `reseat_prompts_kept` (R442: the prompt came back),
-        // `endpoint_wait`, `mode_restored` and `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 125, "the limits are routine");
+        assert_eq!(TABLE.len(), 275, "the table's size");
+        // 126: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // is R528's `model_refused_reasoning` (a history built on another door, re-rendered into
+        // the shape this one takes); before it R485's `prefix_stale_idle` (the stale prompt of a
+        // child nothing is running, which raises no card) and `reseat_idle` (that child's reseat
+        // carried and ran no turn), and before them R451's `first_byte_retry` (the door never
+        // answered and the prompt is going out again with a longer deadline),
+        // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
+        // `breaker_reopened`.
+        assert_eq!(count(Class::Routine), 126, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 132, and 125 + 17 + 132 is the 274 above: every row sits in exactly one register.
+        // 132, and 126 + 17 + 132 is the 275 above: every row sits in exactly one register.
         // The newest failure is R504's `child_door_unrecorded` - a child's own row refused the
         // door it runs on, so a restart comes back on its parent's; before it R442's
         // `reseat_prompts_nowhere` - a prompt typed during a re-seat that failed, on a session

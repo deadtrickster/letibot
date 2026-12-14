@@ -95,6 +95,18 @@ pub enum Heard {
     /// A system message after the conversation's start, which this door's own template refuses -
     /// filed as `model_refused_mid_system`, said once, when the door is flipped to `as_user`.
     MidSystem,
+    /// A history whose assistant messages carried no `reasoning_content`, which this door requires -
+    /// filed as `model_refused_reasoning`: the re-rendered shape is sent from then on.
+    Reasoning,
+}
+
+/// How much of the history is sent the empty `reasoning_content` field it has no thought for, for
+/// one attempt. `Door` is the door's own rule (`Compat::fills_absent_thoughts`); `All` is the
+/// re-render a refusal of the shape earned, which carries the field on every assistant turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Thoughts {
+    Door,
+    All,
 }
 
 /// Where a provider says something a person has to read. `Arc<dyn Fn>` because the
@@ -400,6 +412,7 @@ impl OpenAiProvider {
             self.senses(req),
             crate::messages::Withheld::nothing(),
             self.budget,
+            Thoughts::Door,
         )
     }
 
@@ -413,20 +426,25 @@ impl OpenAiProvider {
         senses: crate::messages::Senses<'_>,
         withheld: crate::messages::Withheld<'_>,
         budget: crate::budget::Budget,
+        thoughts: Thoughts,
     ) -> Result<Value, BackendError> {
-        // `tools` is built first because it is part of the request, NOT because it decides whether
-        // the reasoning echo is required: `carries_tools` is our switch for how much to send, not a
-        // rule being obeyed. A no-tools request is refused the echo for another reason entirely.
+        // `tools` is built first because it is part of the request, and whether it is empty is one
+        // of the two facts the reasoning rules below are read with - the other is whether this
+        // round thinks, which a door that requires the field on its whole history cares about and
+        // the tools do not tell.
         let mut tools = crate::messages::tools(req.tools_json).map_err(BackendError::Malformed)?;
         if self.preset.compat.tool_schema == crate::presets::ToolSchema::TypedEnum {
             tools.iter_mut().for_each(crate::messages::type_enums);
         }
         let carries_tools = !tools.is_empty();
-        let echo = match self.preset.compat.reasoning_echo {
-            crate::presets::ReasoningEcho::Tools => carries_tools,
-            crate::presets::ReasoningEcho::Always => true,
-            crate::presets::ReasoningEcho::Never => false,
-        };
+        // An effort level is a request to think, and `off` one not to; the request's own word
+        // wins over both. Read here because the echo and the fill below are the door's answer to
+        // the SAME question - whether THIS round thinks - and not to whether it carries tools.
+        let level = self.effort;
+        let off = crate::effort::Effort::Off;
+        let asked = req.thinking.or(level.map(|l| l != off));
+        let thinking = asked.unwrap_or(self.thinking);
+        let echo = self.preset.compat.echoes_reasoning(carries_tools, thinking);
         let mut body = json!({
             "model": self.model,
             "messages": crate::messages::convert_with_tail(
@@ -457,12 +475,6 @@ impl OpenAiProvider {
         if let Some(key) = self.prompt_cache_key_value() {
             body["prompt_cache_key"] = json!(key);
         }
-        // An effort level is a request to think, and `off` one not to; the request's own word
-        // wins over both.
-        let level = self.effort;
-        let off = crate::effort::Effort::Off;
-        let asked = req.thinking.or(level.map(|l| l != off));
-        let thinking = asked.unwrap_or(self.thinking);
         // A `thinking_locked` model (Kimi's K3.1 Pro) answers `disabled` with a 400, so there the
         // field is left out and the model's own default stands.
         if let Some(field) = self.preset.thinking_field
@@ -527,10 +539,22 @@ impl OpenAiProvider {
         {
             body[cap_field] = cap;
         }
-        // Last, because it repairs the messages the conversion above produced: Kimi refuses an
-        // assistant tool-call message with no `reasoning_content` field at all.
-        if self.preset.compat.reasoning_required {
-            crate::kimi::fill_absent_thoughts(&mut body);
+        // Last, because it repairs the messages the conversion above produced: a door that requires
+        // the field refuses a history in which an assistant message carries none - Kimi on every
+        // call it must parse, DeepSeek on every turn while it thinks. Its own client's answer, and
+        // this one's, is the empty string. A door that has TAUGHT us the rule with a 400 - a history
+        // that arrived from another door - gets the field on every assistant turn from then on.
+        let learned = thoughts == Thoughts::All
+            || crate::messages::known_absent_thoughts(self.preset.name, &self.model);
+        match self.preset.compat.fills_absent_thoughts(thinking) {
+            _ if learned => crate::kimi::fill_every_absent_thought(&mut body),
+            crate::presets::AbsentThoughts::EveryAssistant => {
+                crate::kimi::fill_every_absent_thought(&mut body)
+            }
+            crate::presets::AbsentThoughts::ToolCalls => {
+                crate::kimi::fill_absent_thoughts(&mut body)
+            }
+            crate::presets::AbsentThoughts::Nothing => {}
         }
         Ok(body)
     }
@@ -728,6 +752,7 @@ impl MessagesBackend for OpenAiProvider {
             self.senses(req),
             crate::messages::Withheld::because(&withheld),
             self.budget,
+            Thoughts::Door,
         )
         .ok()
         .map(|v| v.to_string())
@@ -763,6 +788,7 @@ impl MessagesBackend for OpenAiProvider {
             senses,
             crate::messages::Withheld::nothing(),
             budget,
+            Thoughts::Door,
         );
         // A refusal is read off the wire, never assumed: the status is 400 and the request ACTUALLY
         // carried a picture. Two different refusals answer that shape and they are two different
@@ -775,7 +801,38 @@ impl MessagesBackend for OpenAiProvider {
         else {
             return first;
         };
-        // A refused DOCUMENT is its own fact and comes first: the model may see perfectly well and
+        // A refusal that names `reasoning_content` is the door refusing the CONVERSATION's shape, and
+        // it is the one refusal a switch between doors earns: the history was built where that field
+        // was not this door's business, so on every later turn the assistant messages carry it - the
+        // thought where this session has it, the empty string where it does not. The re-render is the
+        // point: the same call through `body_for` with the rule learned, once, and said.
+        if crate::messages::reasoning_refusal(why)
+            && !crate::messages::known_absent_thoughts(self.preset.name, &self.model)
+        {
+            // Kept, so this door renders that shape from the next request on; a thread with no
+            // session's marks remembers nothing, and the retry happens from the flag either way.
+            crate::messages::mark_absent_thoughts(self.preset.name, &self.model);
+            let said = format!(
+                "{} refused this conversation's shape (the provider said: {why}). The history was \
+                 built on another door, so every assistant message now carries \
+                 `reasoning_content` - empty where this session recorded no thought - and the \
+                 round went again once. This daemon sends this model that shape from now on.",
+                self.model
+            );
+            eprintln!("  {said}");
+            if let Some(notes) = &self.notes {
+                notes(Heard::Reasoning, said);
+            }
+            return self.round(
+                req,
+                on_delta,
+                senses,
+                crate::messages::Withheld::nothing(),
+                budget,
+                Thoughts::All,
+            );
+        }
+        // A refused DOCUMENT is its own fact and comes next: the model may see perfectly well and
         // simply take no PDF, and the retry that answers it sends the same file's text instead.
         if senses.takes_pdfs()
             && crate::messages::carries_documents(req.items.iter().chain(req.tail.iter()))
@@ -805,6 +862,7 @@ impl MessagesBackend for OpenAiProvider {
                 text_only,
                 crate::messages::Withheld::nothing(),
                 budget,
+                Thoughts::Door,
             );
         }
         let carried = crate::messages::carries_pictures(req.items.iter().chain(req.tail.iter()));
@@ -835,6 +893,7 @@ impl MessagesBackend for OpenAiProvider {
                 crate::messages::Senses::of(crate::messages::Eyes::TextOnly(&self.model)),
                 crate::messages::Withheld::nothing(),
                 budget,
+                Thoughts::Door,
             );
         }
         // A code that names no field, on a request carrying pictures: the one guess left is that the
@@ -863,6 +922,7 @@ impl MessagesBackend for OpenAiProvider {
                 senses,
                 crate::messages::Withheld::nothing(),
                 tighter,
+                Thoughts::Door,
             );
             // Answered at the smaller number: that is the ceiling this session keeps, so the NEXT
             // turn starts there instead of sending the refused count again and halving once more.
@@ -906,6 +966,7 @@ impl MessagesBackend for OpenAiProvider {
             senses,
             crate::messages::Withheld::trying(&trying),
             budget,
+            Thoughts::Door,
         );
         let said = match &second {
             Ok(_) => {
@@ -965,8 +1026,9 @@ impl OpenAiProvider {
         senses: crate::messages::Senses<'_>,
         withheld: crate::messages::Withheld<'_>,
         budget: crate::budget::Budget,
+        thoughts: Thoughts,
     ) -> Result<Completion, BackendError> {
-        let body = self.body_for(req, senses, withheld, budget)?;
+        let body = self.body_for(req, senses, withheld, budget, thoughts)?;
         // Serialised once and kept, so a refusal can say how large the request was
         // without paying for a second pass over a body that may be megabytes.
         let payload = body.to_string();
@@ -1861,6 +1923,31 @@ mod tests {
         assert!(
             a2.get("reasoning_content").is_none(),
             "without tools the field is not sent: {a2:#?}"
+        );
+
+        // R528: a door that requires the field while it thinks does not want the thought dropped
+        // either - and on a round that thinks the tools are not what decides. The history this
+        // request carries has the reasoning, so it goes back even though nothing is being called.
+        let thinking = p
+            .body(&TurnRequest {
+                system: "be terse",
+                tools_json: &[],
+                items: &items,
+                tail: &[],
+                max_output_tokens: None,
+                thinking: Some(true),
+                json: false,
+            })
+            .expect("the body builds");
+        let a3 = thinking["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["role"] == "assistant")
+            .unwrap();
+        assert_eq!(
+            a3["reasoning_content"], "I should call get_date.",
+            "a thinking round passes back the reasoning it has, tools or none: {a3:#?}"
         );
     }
 

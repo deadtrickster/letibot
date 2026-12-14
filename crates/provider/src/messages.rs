@@ -308,6 +308,29 @@ pub fn known_no_pdf(provider: &str, model: &str) -> bool {
     crate::marks::read(|m| m.has_document(&key)).unwrap_or(false)
 }
 
+/// Record that this model refused a history whose assistant messages carried no
+/// `reasoning_content`, and `true` when it is new - which is what makes the notice once and what
+/// keeps a second identical request from being spent on the same refusal.
+pub fn mark_absent_thoughts(provider: &str, model: &str) -> bool {
+    let key = text_only_key(provider, model);
+    crate::marks::update(|m| m.mark_thought(&key)).unwrap_or(false)
+}
+
+/// Whether this session has been refused a missing `reasoning_content` by this model, so every
+/// assistant message it sends carries the field.
+pub fn known_absent_thoughts(provider: &str, model: &str) -> bool {
+    let key = text_only_key(provider, model);
+    crate::marks::read(|m| m.has_thought(&key)).unwrap_or(false)
+}
+
+/// Whether this refusal is a door asking for `reasoning_content` on a history it was sent without
+/// one. DeepSeek's thinking mode words it exactly so, and the field's name is the whole of what it
+/// says: a 400 that names it is about the conversation's shape and nothing else in the request.
+pub fn reasoning_refusal(body: &str) -> bool {
+    let b = body.to_ascii_lowercase();
+    b.contains("reasoning_content") || b.contains("reasoning content")
+}
+
 /// Whether this refusal means "not this kind of content". Vendors word it differently, so it
 /// matches `image_url` anywhere or a content type complaint naming text, and is consulted only for
 /// a 400 on a request that carried a picture.

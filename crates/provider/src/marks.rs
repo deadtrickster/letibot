@@ -35,6 +35,12 @@ pub struct Marks {
     /// Absent in every row written before this existed, and `serde(default)` reads those as none.
     #[serde(default)]
     caps: Vec<(String, u32)>,
+    /// `provider/model` for the models that refused a conversation whose assistant messages carried
+    /// no `reasoning_content` - a history built on another door. Every later request sends the field
+    /// (empty where no thought was recorded), which is the shape the door accepts. Absent in every
+    /// row written before this existed, and `serde(default)` reads those as none.
+    #[serde(default)]
+    thoughts: Vec<String>,
 }
 
 impl Marks {
@@ -59,6 +65,7 @@ impl Marks {
             && self.models.is_empty()
             && self.documents.is_empty()
             && self.caps.is_empty()
+            && self.thoughts.is_empty()
     }
 
     /// The most pictures this session has learned `key` will take, `None` until one has been answered.
@@ -109,6 +116,30 @@ impl Marks {
     /// Every model that refused a PDF, oldest first.
     pub fn documents(&self) -> &[String] {
         &self.documents
+    }
+
+    /// Record that this model refused a history whose assistant messages carried no
+    /// `reasoning_content`, and `true` when it is new.
+    pub fn mark_thought(&mut self, key: &str) -> bool {
+        if self.thoughts.iter().any(|m| m == key) {
+            return false;
+        }
+        if self.thoughts.len() >= MARKS_MAX {
+            self.thoughts.remove(0);
+        }
+        self.thoughts.push(key.to_string());
+        true
+    }
+
+    /// Whether this session has been refused a history with a missing `reasoning_content` by this
+    /// model, so every request sends the field.
+    pub fn has_thought(&self, key: &str) -> bool {
+        self.thoughts.iter().any(|m| m == key)
+    }
+
+    /// Every model that refused a missing thought, oldest first.
+    pub fn thoughts(&self) -> &[String] {
+        &self.thoughts
     }
 
     /// Record that a provider refused these bytes, in the words it refused them in, and `true`

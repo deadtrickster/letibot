@@ -96,6 +96,32 @@ pub struct EffortField {
     pub levels: &'static [Effort],
 }
 
+/// When a door needs an assistant message to CARRY `reasoning_content`, and how much of the
+/// conversation that covers. A door that refuses the field's absence says so here; what it takes in
+/// the field's place is the empty string, which is the shape its own client sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReasoningRequired {
+    /// The field is not required: this door takes a message without it.
+    No,
+    /// Kimi: an assistant message that PROPOSES A TOOL CALL carries it, empty when no thought was
+    /// recorded. A plain answer does not - the endpoint's rule is about the call it must parse.
+    ToolCalls,
+    /// DeepSeek: while the round thinks, EVERY assistant message carries it. Its contract is that
+    /// the reasoning of all previous turns is passed back, and a history built on another door has
+    /// turns whose thought this session never recorded.
+    Thinking,
+}
+
+/// How much of a conversation is sent the empty `reasoning_content` field it has no thought for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbsentThoughts {
+    Nothing,
+    /// Only an assistant message that proposes a tool call: Kimi's own client's shape.
+    ToolCalls,
+    /// Every assistant message: a door whose contract is the whole history.
+    EveryAssistant,
+}
+
 /// Whether past `reasoning_content` goes back on assistant messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReasoningEcho {
@@ -179,8 +205,8 @@ pub struct Compat {
     /// The body field the reply cap goes in.
     pub max_tokens_field: &'static str,
     pub reasoning_echo: ReasoningEcho,
-    /// An assistant tool-call message must carry `reasoning_content`, empty if none was recorded.
-    pub reasoning_required: bool,
+    /// Which assistant messages must carry `reasoning_content`, empty if none was recorded.
+    pub reasoning_required: ReasoningRequired,
     pub tool_schema: ToolSchema,
     /// The door takes `response_format: {"type": "json_object"}`.
     pub json_object: bool,
@@ -208,7 +234,7 @@ impl Compat {
     pub const PLAIN: Compat = Compat {
         max_tokens_field: "max_tokens",
         reasoning_echo: ReasoningEcho::Tools,
-        reasoning_required: false,
+        reasoning_required: ReasoningRequired::No,
         tool_schema: ToolSchema::Plain,
         json_object: false,
         cache_key: None,
@@ -218,6 +244,32 @@ impl Compat {
         effort_budget: None,
         pdf_beside_images: true,
     };
+
+    /// Whether this round's request echoes past reasoning. The echo is the door's rule, read with
+    /// the two facts the request already has: whether it carries tools, and whether it thinks. A
+    /// door that requires the field while it thinks is not willing to drop the thought it HAS, so
+    /// its echo follows the round and not only the tools.
+    pub fn echoes_reasoning(&self, carries_tools: bool, thinking: bool) -> bool {
+        match self.reasoning_echo {
+            ReasoningEcho::Tools => {
+                carries_tools
+                    || (thinking && self.reasoning_required == ReasoningRequired::Thinking)
+            }
+            ReasoningEcho::Always => true,
+            ReasoningEcho::Never => false,
+        }
+    }
+
+    /// How much of the conversation is sent the empty field it has no thought for: the door's own
+    /// rule, read with the one fact that decides it - whether this round thinks.
+    pub fn fills_absent_thoughts(&self, thinking: bool) -> AbsentThoughts {
+        match self.reasoning_required {
+            ReasoningRequired::No => AbsentThoughts::Nothing,
+            ReasoningRequired::ToolCalls => AbsentThoughts::ToolCalls,
+            ReasoningRequired::Thinking if thinking => AbsentThoughts::EveryAssistant,
+            ReasoningRequired::Thinking => AbsentThoughts::Nothing,
+        }
+    }
 
     /// Whether `model` may be sent `thinking: disabled` on this door.
     pub fn may_switch_thinking_off(&self, model: &str) -> bool {
@@ -242,6 +294,14 @@ const JSON_COMPAT: Compat = Compat {
     ..Compat::PLAIN
 };
 
+/// DeepSeek's chat door, whose thinking mode refuses a history whose assistant messages carry no
+/// `reasoning_content` - the contract that makes a switch from another door a 400 unless the
+/// conversation is re-rendered in THIS door's shape.
+const DEEPSEEK_COMPAT: Compat = Compat {
+    reasoning_required: ReasoningRequired::Thinking,
+    ..JSON_COMPAT
+};
+
 /// A vendor that takes a JSON object and has no thinking switch at all: `grok` reads neither
 /// `thinking` nor a template kwarg.
 const JSON_ONLY_COMPAT: Compat = Compat {
@@ -261,7 +321,7 @@ const GLM_COMPAT: Compat = Compat {
 
 const KIMI_COMPAT: Compat = Compat {
     reasoning_echo: ReasoningEcho::Always,
-    reasoning_required: true,
+    reasoning_required: ReasoningRequired::ToolCalls,
     tool_schema: ToolSchema::TypedEnum,
     // Kimi's implicit cache, on its own terms: a metered door whose key is the instance's.
     cache_key: Some(true),
@@ -328,7 +388,7 @@ pub const DEEPSEEK: Preset = Preset {
     origin: Origin::BuiltIn,
     window: None,
     usage_url: None,
-    compat: JSON_COMPAT,
+    compat: DEEPSEEK_COMPAT,
     budget: crate::budget::Budget::NONE,
 };
 

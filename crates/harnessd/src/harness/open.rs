@@ -5556,6 +5556,11 @@ pub(crate) fn provider_notes(
                 letibot_provider::openai::Heard::MidSystem => {
                     hub.warn("model_refused_mid_system", said)
                 }
+                // A history built on another door, refused for a missing `reasoning_content`: the
+                // round went again once in the shape this door takes, and keeps sending it.
+                letibot_provider::openai::Heard::Reasoning => {
+                    hub.warn("model_refused_reasoning", said)
+                }
             };
         },
     )

@@ -95,7 +95,7 @@ A new door, or a change to a built-in or env door (env-anthropic, env-openai). U
 | `effort_pinned` | low \| medium \| high \| max | none | on a `budget` door, the one level word sent on `effort_field` with every request, for a server that must always see a level. Constant, so it never re-prefills; `off` is refused - the budget of 0 is that switch |
 | `max_tokens_field` | string | "max_tokens" | body field the reply cap goes in |
 | `reasoning_echo` | tools \| always \| never | "tools" | when past reasoning_content goes back on assistant messages |
-| `reasoning_required` | bool | false | tool-call messages carry reasoning_content, empty if none was recorded |
+| `reasoning_required` | false \| true \| tool-calls \| thinking | false | which assistant messages must carry reasoning_content, empty where none was recorded: `true` (or `tool-calls`) is the tool-call message a door must parse, and `thinking` is every assistant message while the round thinks - the contract of a door whose history must pass its reasoning back |
 | `tool_schema` | plain \| typed-enum | "plain" | typed-enum gives every untyped enum a type |
 | `json_object` | bool | the preset's (false) | the door takes response_format json_object |
 | `cache_key` | bool | on for hosting = "self", else the preset's | send prompt_cache_key: the SESSION's id on a door the operator hosts, so a router keeps a conversation on the instance holding its prefix; the per-instance `letibot-<pid>-<n>` on a metered door whose preset asks for one (Kimi's implicit cache is the only one that does) |

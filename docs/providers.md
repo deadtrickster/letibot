@@ -367,7 +367,11 @@ Keys pick like `[fallback]`: the exact model, then `provider/*`, then `*`. Value
 
 `MessagesBackend` (in `letibot-backend`): the transcript goes over as the API's messages - system,
 user text, assistant `content` + `tool_calls`, `tool` results keyed by `tool_call_id` - and tool
-schemas as `tools`. Reasoning items are not sent back, which DeepSeek documents as a requirement.
+schemas as `tools`. Past reasoning goes back as `reasoning_content`, which DeepSeek requires on the
+history of a thinking turn and Kimi on every tool call it must parse;
+`Compat::reasoning_required` is what makes an assistant turn whose thought this session never
+recorded carry the empty string in the field's place, and a door that refuses the shape anyway gets
+one re-rendered request rather than a dead turn.
 The answer streams as deltas (text, `reasoning_content`, tool-call fragments by index) and ends with
 the provider's `usage`.
 

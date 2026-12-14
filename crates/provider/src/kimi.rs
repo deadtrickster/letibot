@@ -14,6 +14,18 @@ pub const USER_AGENT: &str = concat!("letibot/", env!("CARGO_PKG_VERSION"));
 /// the empty string, so every such message that lacks one gets it here; imported transcripts and
 /// silent turns are the shape that earns the 400.
 pub fn fill_absent_thoughts(body: &mut Value) {
+    fill_absent(body, false);
+}
+
+/// The same repair over the WHOLE history, for a door whose contract is the reasoning of all
+/// previous turns rather than of the calls it must parse (DeepSeek's thinking mode). A turn whose
+/// thought this session never recorded - it arrived from another door - carries the empty string,
+/// which is the shape both doors' own clients send.
+pub fn fill_every_absent_thought(body: &mut Value) {
+    fill_absent(body, true);
+}
+
+fn fill_absent(body: &mut Value, every_assistant: bool) {
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
         return;
     };
@@ -26,7 +38,7 @@ pub fn fill_absent_thoughts(body: &mut Value) {
             .and_then(Value::as_array)
             .is_some_and(|calls| !calls.is_empty());
         if object.get("role").and_then(Value::as_str) == Some("assistant")
-            && calls
+            && (every_assistant || calls)
             && !object.contains_key("reasoning_content")
         {
             object.insert(

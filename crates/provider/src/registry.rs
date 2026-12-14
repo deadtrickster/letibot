@@ -16,7 +16,8 @@
 //! effort_pinned = "high"          # the one level word always sent, with a budget
 //! max_tokens_field = "max_completion_tokens"
 //! reasoning_echo = "always"       # tools | always | never
-//! reasoning_required = true       # tool-call messages carry reasoning_content, empty if none
+//! reasoning_required = "thinking" # true (tool-call messages) | false | tool-calls | thinking
+//!                                 # (every assistant message while the round thinks)
 //! tool_schema = "typed-enum"      # plain | typed-enum
 //! json_object = true
 //! cache_key = true
@@ -35,7 +36,7 @@ use std::sync::Mutex;
 use crate::effort::Effort;
 use crate::presets::{
     ALL, Compat, DEFAULT_THINKING_OFF_KWARG, EffortBudget, EffortField, Origin, Preset, Protocol,
-    ReasoningEcho, ThinkingOff, ToolSchema,
+    ReasoningEcho, ReasoningRequired, ThinkingOff, ToolSchema,
 };
 
 /// Every key a `[provider.<name>]` entry may set.
@@ -781,8 +782,21 @@ fn quirks(
             }
         };
     }
-    if let Some(b) = flag("reasoning_required")? {
-        s.compat.reasoning_required = b;
+    // `true`/`false` are what every entry written before the scope was a word says: a tool-call
+    // message carries the field, or none does. `thinking` is a door whose contract is the whole
+    // history while it thinks, and `tool-calls` spells out the boolean's meaning.
+    if let Some(w) = kv.get("reasoning_required") {
+        s.compat.reasoning_required = match w.trim().trim_matches('"') {
+            "true" | "tool-calls" => ReasoningRequired::ToolCalls,
+            "false" | "none" => ReasoningRequired::No,
+            "thinking" => ReasoningRequired::Thinking,
+            v => {
+                return Err(at(
+                    "reasoning_required",
+                    format!("`{v}` is not true, false, tool-calls or thinking"),
+                ));
+            }
+        };
     }
     if let Some(b) = flag("json_object")? {
         s.compat.json_object = b;
