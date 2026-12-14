@@ -8772,6 +8772,81 @@ into measurements on a box that has the file; this row does not touch that scrip
 
 **Left stated.** A SECOND shape refusal in the same turn is still the answer, and a turn that meets one has no fallback of its own: the harness's ladder treats a 400 as final (`letibot_http::retry::Policy::standard`), so a door that keeps refusing the conversation kills the turn whatever the provider did. Falling back on a repeated shape refusal is a change in `turns.rs`, not here. `Harness::echoes_reasoning` (`harness/wall.rs:567`) still answers from the tools alone, so a deepseek thinking round with no tools under-counts the reasoning it now sends - the same estimate the TODO has carried since item 11, and it wants a door accessor `MessagesBackend` does not have.
 
+## R529 - The shown-lines gate forgot every line a session had read whenever the session came back: a resume, a restart, a restored child. A fold never did. And the `wait_on` that refused `monitor` was an older build
+
+**Status:** built on `pk/17265348/read-gate-across-folds`, 2026-12-12, three commits. Filed 2026-12-12 (operator, from mac1's Mac log sweep #4561, items b and c).
+
+**What was reported.** Over one weekend in the arangodb store: (c) `edit` refused "replace lines this session has not been shown" **695 times**, and (b) `todo_write wait_on` refused "unknown field `monitor`" **115 times**.
+
+**Item (b): main is fine, and the Mac was running a build from before R518.**
+
+`6c6250960` (R518, Dec 11) made `NEED_KINDS` the ONE list every wait door reads, and this change found no door on main that refuses `monitor`:
+
+| door | on main |
+|---|---|
+| the top-level `wait_on` argument | `wait_on_arguments()` states it and `parse_waits_list` admits it through `is_wait_on_key` over `NEED_KINDS` - one list, so the schema and the parser cannot drift |
+| the `wait_on` a `todos` entry carries (R498) | the SAME schema object (cloned, no `required`) and the same parser, through `normalize_inner_wait` |
+| a child's board (`target`) | not a `wait_on` door at all: a wait cannot ride with `target` ("one call, one board"), and the row's own `needs` does - where `monitor` has been a kind since the board existed. Its refusal names no FIELD, so nothing there can read as an unknown wait |
+| the bridge's `todo_write` (a Claude Code seat) | `todo_list()` takes the parameters from `TodoWriteTool::schema()` and `Seat::write` runs the session's own tool: the seat is told exactly what a session is told, by construction |
+
+And the sentence the Mac counted is the PRE-R518 code, verbatim: `6c6250960^` compared a `wait_on` entry's keys against a literal list of ten - row, job, child, detach, operator, ask, external, pid, todo and the entry's own content - with `monitor` in none of them, and answered **wait_on entry N has an unknown field `monitor`**.
+
+**Pinned, not argued.** `crates/tools/src/builtins/todo/tests/need_kinds.rs::a_monitor_need_reaches_a_childs_board_and_the_wait_on_door_names_no_field` (the child board: the monitor rides the row's `needs`; the `wait_on` spelling there is refused by the board rule and its sentence names no field) and two new tests in `crates/bridge/tests/seat_todo.rs`: `a_seats_todo_write_schema_offers_every_wait_the_door_takes` (both `wait_on` spellings in the advertised `inputSchema` carry `monitor`, `queue`, `job`, `child`, `pid`, `todo`, `operator`) and `a_seat_may_wait_on_a_monitor` (the door takes it and the row carries `TodoNeed::Monitor`). Green on main by design: this half is an older build, and the tests are what says so next time.
+
+**Item (c): what reset the ledger, measured.**
+
+The ledger is `letibot_tools::files::FileLedger`, a field of `ToolRuntime`, and `ToolRuntime::new` has exactly ONE production call site: `Harness::open_with_registry` (`crates/harnessd/src/harness/open.rs`, `place_the_tools`). That single fact answers the question:
+
+| event | what it rebuilds | ledger |
+|---|---|---|
+| a compaction or a `/reseat` (`compact_with`, `reingest`) | the prompt and the engine's base; the transcript is forked | **kept**: the runtime is not the conversation |
+| a daemon restart, `/resume`, a picker switch (`Sessions::harness`/`harness_as`, `sessions.rs:2485`) | the whole Harness, so the whole runtime | **lost**: a new runtime is an empty ledger |
+| a child restored by `task_resume` (`resume_run` -> `spawn_child` -> a new Harness) | the same | **lost** |
+| the daemon's first session (`Sessions::open_first*`, `sessions.rs:869`) | the same | **lost** (nothing to lose) |
+
+So the weekend's shape is the second row: every restart and every resume emptied the ledger, and from then on EVERY line of a file the session had read (and could still see in its transcript) refused as `never` until it re-read it. Measured, not read off the code: with the journal disarmed the fold test passes and the three reopen tests fail with the operator's own sentence (`this session has not been shown lines 2-2 of note.txt`).
+
+**The fix: the fact is the session's, so it is journaled beside the session's own records.** `FileLedger::with_journal(path)` reads the file once at the open and `flush()` rewrites it (temp+rename, whole) at the END OF EVERY TOOL CALL - the one door `invoke`/`invoke_operator`/`invoke_as_person` all go through, and the same place a panic is caught, so it is once per call and never once per mark. The path is `Harness::open`'s to choose: `cfg.daemon_logs().join(letibot_tools::files::JOURNAL_FILE)` = `<logs root>/<session id>/shown-lines.json`, beside `done-offers.jsonl` and `limit-hook.json` - the place this tree already keeps a session fact that must outlive the process.
+
+Two things a persisted ledger owes that an in-memory one does not:
+- **a fingerprint stable across builds.** `fp_line` was `DefaultHasher`'s, documented as "keyed the same way for the life of the process" - and a toolchain upgrade would have turned every recorded line into "changed since this session was shown them". It is FNV-1a now, written out in `files.rs`.
+- **failure in the safe direction.** The journal carries a version; a file this build cannot read, or one another version wrote, leaves the ledger EMPTY, which refuses an edit rather than licensing one. The rename is what keeps a reader from ever seeing half a write.
+
+**Why the 695 are not a key-spelling case.**
+
+R512 already files every spelling of a path under one resolved key (`FileLedger::key`: `~` expanded as the backend expands it, a relative path resolved against `workspace_path()`, then lexically normalised), and `mark_*` and `check*` both go through it - so a read and an edit of one file meet whatever each spells, and `crates/tools/src/files.rs`'s own tests hold that. `shown_lines.rs::the_spellings_of_one_file_are_one_entry_across_a_reopen` pins the WIRING rather than the function: read under the workspace-relative spelling, reopen, edit under the absolute one and under a `./`-walked one.
+
+What a "not been shown" refusal can still be, and neither is this:
+- a **symlinked** spelling of a file reached two ways - deliberate, and R512's doc says why (lexical only: the bytes a tool showed are the bytes a tool may edit);
+- a session resumed onto a **moved workspace**, which makes every key stop matching.
+
+The arithmetic of the report is the reset's, not a spelling's: an empty ledger refuses EVERY line of a file as `never`, so one restart costs one refusal per file until the model re-reads it; a spelling case costs the lines of one file reached the other way, and the re-read that fixes it is the same one. (mac1 declares no host here, so this is from the code and from the tests below; the store could not be read.)
+
+**Tests.**
+
+`crates/harnessd/src/harness/tests/shown_lines.rs`, six tests on a byte-vocabulary session with a store, a logs root and a rule standing at "this tool, unasked" - so a fixture with no head can make the model's own `edit`:
+
+| test | claim | before the fix |
+|---|---|---|
+| `a_read_in_this_process_licenses_the_edit` | the baseline: read then edit is allowed, and the file really changed | passes (nothing to prove yet) |
+| `a_fold_does_not_take_back_the_lines_a_read_was_shown` | a compaction forks the transcript (the id moves) and the session may still edit what it read | **passes** - a fold was never the reset |
+| `a_reopened_session_still_may_edit_the_lines_it_read_before` | a session opened again on its own id, store and logs holds what it was shown | **fails**, "not been shown lines 2-2 of `note.txt`" |
+| `the_spellings_of_one_file_are_one_entry_across_a_reopen` | the 695 are not a spelling case | **fails**, same sentence |
+| `a_line_that_moved_on_disk_is_still_refused` | restoring is not licensing: a line inserted above makes the target `Stale` | passes (it is the guard) |
+| `a_reopened_session_refuses_a_line_that_moved_while_it_was_closed` | the restored ledger is held to the bytes | **fails** - and with the wrong sentence, `never` where the truth is `Stale` |
+
+`crates/tools/src/files.rs`: five journal tests - the round trip into a second ledger, a restored line that moved is `Stale`, an unknown version or not-JSON leaves it empty, a ledger with no journal writes nothing, and a second flush replaces the first. Plus the two item-(b) pins above.
+
+**Measured, on lab2x1.** Red before, green after: with the journal disarmed in `open.rs` - which is `origin/main`'s wiring - **3 passed / 3 failed**, the three failures the reopen-dependent ones and the fold one passing; then **6 passed / 0 failed** (3.44 s). `cargo test -p letibot-tools --no-fail-fast`: **3080 passed / 0 failed / 12 ignored** over 75 targets (the lib alone 2639 in 90.3 s; the standing `exec::term::closing_kills_the_program_and_says_the_operator_closed_it` red this box has carried is green here). `cargo test -p letibot-harnessd --lib --no-fail-fast -- --test-threads=4`: **2485 passed / 2 failed / 3 ignored** (104.6 s), and the two are the BOX's, proved the standing way - `git checkout HEAD~2 -- crates/tools/src crates/harnessd/src` (the branch point) and the same two run there: **0 passed / 2 failed**, with the same assertions (`an id with no tag of ours is a person's`, left `Unsaid` right `Person`; and "the move did not say what it cannot change ... with nothing confining it", which is this box having no boundary to name). `cargo test -p letibot-bridge --test seat_todo`: **18 passed / 0 failed** (12.2 s). `sh scripts/check-fmt.sh origin/main`: all formatted (7 Rust files). `cargo clippy -p letibot-tools -p letibot-harnessd -p letibot-bridge --all-targets -- -D warnings`: clean, exit 0, and it printed `Checking letibot-tools`, `Checking letibot-harnessd` and `Checking letibot-bridge` - all three, so no build-script fingerprint hid a crate.
+
+**What could not be run here, and why it is stated rather than skipped.** `cargo test -p letibot-harnessd --no-fail-fast` (every target of the crate) was tried twice and did not produce a verdict: the first run spent **2h** linking at the operator's `CARGO_BUILD_JOBS=4` and was killed at its own 7200 s bound having executed no test (peak memory 8 GiB of an 8 GiB cap, one `Compiling letibot-harnessd` line for the whole two hours - this crate has ~150 integration binaries that each link the harness); the second was ended by the seat's `pids.max = 512` at 1m32s, the standing rake for a parallel run here (`--test-threads=4` fits, which is what the lib ran at). One integration target, `--test message_between_turns`, was also bounded out while LINKING. So the honest scope of this change's verification is the lib suite (where a session's open, its runtime and a fold are all driven) plus the crates' own targets that could run; the integration package is what the landing gate's `rdeps` step is for.
+
+**Left stated.**
+
+- `/clear` forks a new conversation and does NOT reset the ledger - before this change it kept it in memory and now it keeps it on disk. The model's memory of the file really is gone at a `/clear`, so resetting would be defensible; it is not what the operator asked for and it is not changed here. The seam is `FileLedger`'s, one call in `clear_conversation`, if it is wanted.
+- A session archived long enough for its logs to be pruned resumes with an empty ledger, which refuses and asks for a read: the safe direction, and the same one every unreadable journal takes.
+- The journal costs one write per tool call that touched it (a `read`, a `grep`, an `edit`, a `write`) and nothing at all for a call that did not - a `bash` in a session with a large ledger writes nothing. It is written whole, so a session that has read hundreds of files rewrites them; that is the price of a fact that must survive, and the alternative (append-only) buys space with a replay that can drift from the ledger it claims to describe.
+
 # Review records
 
 Kept verbatim and not repeated here: the 2026-11-16 review is in `docs/review/2026-11-16/` and filed as R320-R351. The five read-only reviews of 2026-10-12 (R89 to R93) are in `docs/reviews/2026-10-12-edge-cases.md`. The four stabilization reviews of 2026-10-11 (R61, R67 to R70) are in `docs/reviews/2026-10-11-stabilization.md`.
