@@ -436,6 +436,7 @@ fn a_bang_run_on_its_own_thread_watches_what_it_promotes() {
         call: call_for_run,
         line: line_for_run,
         who: "dead".to_string(),
+        by: letibot_tools::Actor::Person,
         runtime: runtime_for_run,
         hub: hub_for_run,
         watch: watch_for_run,

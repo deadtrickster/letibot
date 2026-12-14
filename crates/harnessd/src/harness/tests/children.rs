@@ -1689,6 +1689,22 @@ fn the_two_ungated_doors_leave_different_rows_on_one_child() {
         "and the child's row is untouched"
     );
 
+    // And the head door CARRYING that same word - what a program's head's line gives it (R535): the
+    // actor is the door's fact, so nothing of this child's is filed as a person's either.
+    h.run_operator_call_by(
+        "kill-unsaid-head",
+        "job_kill",
+        &args,
+        letibot_sessionlog::BROWSER_IDENTITY,
+        letibot_tools::Actor::Unsaid,
+    )
+    .expect("the door's call runs");
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        before,
+        "a head that says nobody stops nothing either"
+    );
+
     // The person's own door, on the same child: the row carries the word, and the stop is final.
     // The place is still held, so the child is still in the queue and nothing of it has run.
     h.run_operator_call("kill-person", "job_kill", &args, "dead")

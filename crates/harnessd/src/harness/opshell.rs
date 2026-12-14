@@ -104,12 +104,30 @@ impl Harness {
     /// Run an operator's admitted call, in this session, and put it in the transcript: the daemon runs it because the
     /// payload must be the one this program would have produced, and the gate is not consulted because the call was
     /// already admitted against the door's allowlist. The size is noted between the run and the append.
+    ///
+    /// This is the PERSON's console (R535): a head that is a program's reaches
+    /// [`Self::run_operator_call_by`] with [`letibot_tools::Actor::Unsaid`], and nothing about a call
+    /// it made is recorded as a person's act.
     pub fn run_operator_call(
         &mut self,
         call_id: &str,
         name: &str,
         arguments: &str,
         who: &str,
+    ) -> Result<(), String> {
+        self.run_operator_call_by(call_id, name, arguments, who, letibot_tools::Actor::Person)
+    }
+
+    /// [`Self::run_operator_call`], with WHO the door knows acted. A `job_kill` run here names its
+    /// actor in the row it writes, and a person's stop is FINAL - so a head whose kind is a program's
+    /// says `Unsaid` and the tool refuses rather than guessing one.
+    pub fn run_operator_call_by(
+        &mut self,
+        call_id: &str,
+        name: &str,
+        arguments: &str,
+        who: &str,
+        by: letibot_tools::Actor,
     ) -> Result<(), String> {
         let call = ToolCall {
             id: call_id.to_string(),
@@ -121,9 +139,9 @@ impl Harness {
         // `Backgrounded`, and an unwatched sink would leave that handle in nobody's table.
         let mut quiet = self.unprompted_sink();
         // `turn_id` is empty on purpose: this call belongs to no turn, and a head that saw a
-        // turn id here would draw the row inside a turn that did not propose it. The person's own
-        // door, so the call carries that fact: a `job_kill` run here names a person as its actor.
-        let result = self.runtime.invoke_as_person("", &call, &mut quiet);
+        // turn id here would draw the row inside a turn that did not propose it. Ungated, and
+        // carrying who the door knows acted: a `job_kill` run here names that actor, never a guess.
+        let result = self.run_ungated(&call, by, &mut quiet);
         // What the model will read, which is what the operator is buying: the payload is already
         // what the spill policy left, and the full size is reported off its `SpillRef` rather than
         // recomputed, because a second implementation of the cap is a second answer.
@@ -157,7 +175,22 @@ impl Harness {
     /// Run the operator's own shell line (`!`), and append both halves as rows: the daemon runs it because a head has
     /// no exec host, no confinement and no standing environment, and that environment carries the socket `sudo` needs.
     /// Nothing gates it, and both rows go in one append, the result as a `ToolResult` that gets no `Speaker`.
+    ///
+    /// This is the PERSON's console (R535): a `!` line from a head whose kind is a program's reaches
+    /// [`Self::run_operator_shell_by`] with [`letibot_tools::Actor::Unsaid`].
     pub fn run_operator_shell(&mut self, line: &str, who: &str) -> Result<(), String> {
+        self.run_operator_shell_by(line, who, letibot_tools::Actor::Person)
+    }
+
+    /// [`Self::run_operator_shell`], with WHO the door knows acted: the same fact
+    /// [`Self::run_operator_call_by`] carries, and for the same reason - a program's head is not a
+    /// person's hand, however the socket spells the line.
+    pub fn run_operator_shell_by(
+        &mut self,
+        line: &str,
+        who: &str,
+        by: letibot_tools::Actor,
+    ) -> Result<(), String> {
         let (call_id, call) = self.prepare_operator_shell(line)?;
         // A null sink, as the door's runs have, and watched for the reason
         // [`Self::unprompted_sink`] gives: a run moved to the background mid-flight settles as
@@ -165,8 +198,8 @@ impl Harness {
         let mut quiet = self.unprompted_sink();
         // `turn_id` empty on purpose, as the door's runs are: this call belongs to no
         // turn, and a head that saw a turn id would draw the row inside a turn that
-        // did not propose it. A person typed this line, and the call says so.
-        let result = self.runtime.invoke_as_person("", &call, &mut quiet);
+        // did not propose it. Who typed it comes from the door, and the call says so.
+        let result = self.run_ungated(&call, by, &mut quiet);
         // The pieces, not the type: [`Self::settle_operator_shell`] takes what the split path
         // carries over the hub, and this path hands it the same shape.
         let spill = result
@@ -175,6 +208,20 @@ impl Harness {
             .map(|s| (s.full_bytes, s.hash.clone()));
         let outcome = result.outcome.clone();
         self.settle_operator_shell(line, who, &call_id, outcome, result.render(), spill)
+    }
+
+    /// The call both operator doors make: ungated, because the admission door already answered it,
+    /// and carrying WHO the door knows acted - the one fact a tool may not guess at.
+    fn run_ungated(
+        &self,
+        call: &ToolCall,
+        by: letibot_tools::Actor,
+        sink: &mut impl letibot_tools::events::ToolEventSink,
+    ) -> letibot_tools::ToolResult {
+        match by {
+            letibot_tools::Actor::Person => self.runtime.invoke_as_person("", call, sink),
+            _ => self.runtime.invoke_operator("", call, sink),
+        }
     }
 
     /// Mint the operator's own call: the `bang-<n>` id and the `bash` call it names. The counter is this session's, so
@@ -319,9 +366,9 @@ impl Harness {
     /// Park a `!` line typed mid-turn while a run is in flight: it starts when that
     /// run settles, on the worker, between turns. Only called when [`Self::bang_in_flight`]
     /// answered true, so the state is there to park into.
-    pub(crate) fn park_bang_line(&self, line: String, who: String) {
+    pub(crate) fn park_bang_line(&self, line: String, who: String, by: letibot_tools::Actor) {
         if let Some(s) = &self.bang {
-            s.queue(line, who);
+            s.queue(line, who, by);
         }
     }
 

@@ -24,6 +24,8 @@ use letibot_tokencore::store::{Store, TodoBy, TodoItem, TodoStatus};
 // The plan's own text, and the queue it is served from - one renderer, so the idle check
 // and the tool's reply cannot describe two different plans.
 use letibot_tools::builtins::todo::{ChildSessions, RunningChild, RunningJobs};
+// WHO the door that took an operator's line knows acted, carried from the dispatch arm to the run.
+use letibot_tools::Actor;
 // WHO stands at a stop door, kept in every child's row so a resume can tell an idle close from a
 // person's stop: see `StopBy`.
 use letibot_tools::builtins::task::StopBy;
@@ -4459,9 +4461,9 @@ impl<'a> Sessions<'a> {
 
     /// Park a line typed while a run was in flight; it starts when that run settles. Only called
     /// after [`Self::bang_run_in_flight`] answered true, and both run on the worker's thread.
-    fn queue_bang_line(&self, session_id: &str, line: String, who: String) {
+    fn queue_bang_line(&self, session_id: &str, line: String, who: String, by: Actor) {
         if let Some(s) = self.bang_state(session_id) {
-            s.queue(line, who);
+            s.queue(line, who, by);
         }
     }
 
@@ -4473,8 +4475,9 @@ impl<'a> Sessions<'a> {
         }
     }
 
-    /// The next line that waited for the run in flight, in submission order.
-    fn pop_queued_bang_line(&self, session_id: &str) -> Option<(String, String)> {
+    /// The next line that waited for the run in flight, in submission order, with who its door knew
+    /// acted.
+    fn pop_queued_bang_line(&self, session_id: &str) -> Option<(String, String, Actor)> {
         self.bang_state(session_id).and_then(|s| s.pop_pending())
     }
 
@@ -4484,6 +4487,7 @@ impl<'a> Sessions<'a> {
         session_id: &str,
         line: &str,
         who: &str,
+        by: Actor,
     ) -> Result<(), String> {
         let state = self
             .bang_state(session_id)
@@ -4510,6 +4514,7 @@ impl<'a> Sessions<'a> {
             call,
             line: line.to_string(),
             who: who.to_string(),
+            by,
             runtime,
             hub,
             watch,
@@ -4523,9 +4528,15 @@ impl<'a> Sessions<'a> {
     /// The old arm, kept for the case that cannot hand off: the thread could not be started, so
     /// the run happens here, on the worker, exactly as it always did - the rows, then the turn
     /// its rows are for. This is the behaviour whose cost the whole change exists to end
-    fn run_operator_shell_here(&mut self, session_id: &str, line: &str, who: &str) -> Outcome {
+    fn run_operator_shell_here(
+        &mut self,
+        session_id: &str,
+        line: &str,
+        who: &str,
+        by: Actor,
+    ) -> Outcome {
         let ran = match self.open.get_mut(session_id) {
-            Some(h) => h.run_operator_shell(line, who),
+            Some(h) => h.run_operator_shell_by(line, who, by),
             None => Err(self.not_open(session_id, &format!("`{line}`"))),
         };
         if let Err(e) = ran {
@@ -5148,6 +5159,9 @@ impl<'a> Sessions<'a> {
                 let name = name.clone();
                 let arguments = arguments.clone();
                 let who = who.clone();
+                // WHO the door knows acted (R535): a person's own head runs their call as their
+                // act, and a head that is a program's says nobody rather than pretending a person.
+                let by = crate::harness::Voice::of_command(cmd, hub.as_deref()).operator_actor();
                 let admitted = match self.open.get_mut(session_id) {
                     Some(h) => h.admit_operator_call(&call_id, &name, &arguments, &who),
                     None => Err(self.not_open(session_id, &format!("`{name}`"))),
@@ -5165,7 +5179,9 @@ impl<'a> Sessions<'a> {
                         // comes from *this* program, bounded by this session's caps and spill policy.
                         if *execute {
                             let said = match self.open.get_mut(session_id) {
-                                Some(h) => h.run_operator_call(&call_id, &name, &arguments, &who),
+                                Some(h) => {
+                                    h.run_operator_call_by(&call_id, &name, &arguments, &who, by)
+                                }
                                 None => Err(self.not_open(session_id, &format!("`{name}`"))),
                             };
                             if let Some(hub) = &hub {
@@ -5221,21 +5237,25 @@ impl<'a> Sessions<'a> {
                 if !self.open.contains_key(session_id) {
                     return Outcome::Failed(self.not_open(session_id, &format!("`{line}`")));
                 }
+                // WHO this door knows acted (R535), read once, where the head and its kind are still
+                // both in hand: a line from a head that is a program's is not a person's act, and the
+                // queued and the immediate paths below must agree about it.
+                let by = crate::harness::Voice::of_command(cmd, hub.as_deref()).operator_actor();
                 // One operator run per session at a time - `Prompts` holds ONE input handle, so a second
                 // concurrent run would steal the first's card and `!send`. A line typed while one is in
                 // flight waits HERE and starts when it settles
                 if self.bang_run_in_flight(session_id) {
-                    self.queue_bang_line(session_id, line, who);
+                    self.queue_bang_line(session_id, line, who, by);
                     return Outcome::HandedOn;
                 }
-                match self.start_operator_run(session_id, &line, &who) {
+                match self.start_operator_run(session_id, &line, &who, by) {
                     Ok(()) => Outcome::HandedOn,
                     // The thread could not be started. The command is not refused for that: it runs HERE
                     // synchronously, exactly as this arm always did - the old behaviour, with the reason on
                     // the log rather than a silent loss of the operator's line.
                     Err(why) => {
                         self.said_on_the_worker(session_id, &line, &why);
-                        self.run_operator_shell_here(session_id, &line, &who)
+                        self.run_operator_shell_here(session_id, &line, &who, by)
                     }
                 }
             }
@@ -5281,14 +5301,16 @@ impl<'a> Sessions<'a> {
                 // come through, and not never because this one's rows failed. One per settle
                 // the one started here settles in its own turn, and drains the next.
                 let next = self.pop_queued_bang_line(session_id);
-                if let Some((next_line, next_who)) = next
-                    && let Err(why) = self.start_operator_run(session_id, &next_line, &next_who)
+                if let Some((next_line, next_who, next_by)) = next
+                    && let Err(why) =
+                        self.start_operator_run(session_id, &next_line, &next_who, next_by)
                 {
                     self.said_on_the_worker(session_id, &next_line, &why);
                     // Same fallback as the dispatch arm above, and for the same reason: a queued line is not
                     // lost because a thread could not be started. It runs here, between turns, where it would
                     // have waited anyway.
-                    let ran = self.run_operator_shell_here(session_id, &next_line, &next_who);
+                    let ran =
+                        self.run_operator_shell_here(session_id, &next_line, &next_who, next_by);
                     if let Outcome::Failed(e) = ran {
                         return Outcome::Failed(e);
                     }

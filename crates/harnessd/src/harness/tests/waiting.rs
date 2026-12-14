@@ -162,6 +162,54 @@ fn a_line_typed_in_a_persons_head_is_interactive_without_it() {
     );
 }
 
+/// A `!` line's act is the DOOR's, not the socket's. Every head is handed the operator's signature,
+/// so who typed the line has to come from the head's kind: a `job_kill` run from a person's own head
+/// records a person (and a person's stop is FINAL), and every other kind says nobody rather than
+/// recording a person who never typed. The browser bridge is the one that looks a person's and is
+/// not - it carries a person's question and decides nothing.
+#[test]
+fn the_operator_doors_actor_follows_the_head_that_typed_it() {
+    use letibot_tools::Actor;
+    let dir = Scratch::new("waiting-actor");
+    let h = open(&dir, "s-waiting-actor");
+    let cases = [
+        ("tui", "dead@lab2x1", Actor::Person),
+        ("acp", "zed", Actor::Person),
+        ("remote", "a-seat", Actor::Unsaid),
+        ("editor", "an-editor", Actor::Unsaid),
+        (
+            "remote",
+            letibot_sessionlog::BROWSER_IDENTITY,
+            Actor::Unsaid,
+        ),
+        ("remote", letibot_sessionlog::MCP_IDENTITY, Actor::Unsaid),
+    ];
+    let mut read = Vec::new();
+    for (kind, identity, _) in cases {
+        let head = h.hub.attach(kind, identity, Caps::default(), 0).head_id;
+        h.hub.submit(
+            &head,
+            "req-1",
+            0,
+            CommandKind::OperatorShell {
+                line: "! ls".into(),
+                who: identity.into(),
+            },
+        );
+        let cmd = h.hub.try_command().expect("the line waits on the queue");
+        read.push((
+            kind,
+            identity,
+            Voice::of_command(&cmd, Some(&h.hub)).operator_actor(),
+        ));
+    }
+    // One comparison, so a failure names every row rather than the first that differs.
+    assert_eq!(
+        read, cases,
+        "a person's own heads are their hands, and every program's head says nobody"
+    );
+}
+
 /// Nobody waits on a seat's turn until somebody arrives: a person attaching a head mid-turn makes
 /// the very next request interactive.
 #[test]

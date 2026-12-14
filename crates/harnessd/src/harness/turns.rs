@@ -336,12 +336,26 @@ impl Voice {
     }
 
     /// Whether a PERSON typed these words: at a terminal of theirs, or on their own command line.
-    /// A seat's program types as the operator on the socket, and its line is nobody's wait.
+    /// A seat's program types as the operator on the socket, and its line is nobody's wait. THE one
+    /// test of *a person at a keyboard* - a child's mode consent, and who a `!` line's act is
+    /// recorded as, both read it rather than spelling it again.
     pub fn a_person_typed(&self) -> bool {
         match self {
             Voice::Operator(None) => true,
             Voice::Operator(Some(kind)) => crate::waiting::a_persons_head(kind),
             Voice::Peer(_) | Voice::Agent => false,
+        }
+    }
+
+    /// WHO acted, for a door that records a person's act as one: a `!` line the daemon runs names a
+    /// person in what it stops, and every other door says [`letibot_tools::Actor::Unsaid`] rather
+    /// than guess - a stop recorded as a person's is FINAL, so a wrong guess would refuse a resume
+    /// of a stop nobody asked for.
+    pub fn operator_actor(&self) -> letibot_tools::Actor {
+        if self.a_person_typed() {
+            letibot_tools::Actor::Person
+        } else {
+            letibot_tools::Actor::Unsaid
         }
     }
 }
@@ -4235,16 +4249,20 @@ impl Harness {
     /// firing is not delivered twice. The boundary is also where a `/mode` and a door call are taken.
     fn apply_queued_head_run(&mut self) {
         while let Some(cmd) = self.hub.try_head_run_command() {
+            // WHO this door knows acted (R535), read off the queue's own command and this session's
+            // hub: a line a program's head typed is not a person's act, and the parked and the
+            // immediate paths below must agree about it.
+            let by = Voice::of_command(&cmd, Some(&self.hub)).operator_actor();
             // The operator's shell line is taken by the same picker and runs the same way, but it is not a door
             // call and has no admission to note, so the two kinds are separated before the bookkeeping starts.
             // Unless a run is already in flight, since one operator run per session is the rule: it parks instead.
             if let CommandKind::OperatorShell { line, who } = &cmd.kind {
                 let (line, who) = (line.clone(), who.clone());
                 if self.bang_in_flight() {
-                    self.park_bang_line(line, who);
+                    self.park_bang_line(line, who, by);
                     continue;
                 }
-                if let Err(e) = self.run_operator_shell(&line, &who) {
+                if let Err(e) = self.run_operator_shell_by(&line, &who, by) {
                     // Said, not swallowed: the run had no caller to answer, so the
                     // log is the only place the failure can land (the door's arm
                     // below does the same for its own runs).
@@ -4281,7 +4299,7 @@ impl Harness {
             // but keeping the pair means a head that detaches during the run still gets the sentence.
             self.hub
                 .note_operator_call(&call_id, &cmd.head_id, &name, &who);
-            let said = self.run_operator_call(&call_id, &name, &arguments, &who);
+            let said = self.run_operator_call_by(&call_id, &name, &arguments, &who, by);
             self.hub.take_operator_call(&call_id);
             if let Err(e) = said {
                 // Said, because there is nothing to return it to: this path has no caller to answer, so the failure
