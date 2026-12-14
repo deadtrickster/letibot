@@ -270,11 +270,7 @@ impl SwitchAsk {
 
     /// A line `models NAME when` taken up while a turn is in flight: pose the question, on its
     /// own thread. `Err` is why nothing was asked, in the words the operator reads.
-    pub(crate) fn ask_when(
-        self: &Arc<Self>,
-        hub: &Arc<Hub>,
-        line: String,
-    ) -> Result<(), String> {
+    pub(crate) fn ask_when(self: &Arc<Self>, hub: &Arc<Hub>, line: String) -> Result<(), String> {
         let target = crate::slash::echo(&line)
             .split_whitespace()
             .nth(1)

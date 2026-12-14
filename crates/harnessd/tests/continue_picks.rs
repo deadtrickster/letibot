@@ -432,13 +432,22 @@ fn a_persons_continue_is_their_own_conversation_not_a_seats() {
     let seat_only = Scratch::new("any-origin-seat-only");
     let path = seat_only.store();
     let store = Store::open(&path).expect("opening");
-    session_row(&store, "s-seat-only", Some("a brief for a package"), None, None);
+    session_row(
+        &store,
+        "s-seat-only",
+        Some("a brief for a package"),
+        None,
+        None,
+    );
     store
         .set_session_origin("s-seat-only", "package")
         .expect("the origin a bridge's seat records");
     rows_for(&store, "s-seat-only", 4, 0);
     let (code, stdout, stderr) = latest_any_origin(&path);
-    assert_eq!(code, 0, "the seat's root is still the folder's own: {stderr}");
+    assert_eq!(
+        code, 0,
+        "the seat's root is still the folder's own: {stderr}"
+    );
     assert_eq!(stdout, "s-seat-only\n", "{stderr}");
 }
 
