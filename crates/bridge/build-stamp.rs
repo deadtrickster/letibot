@@ -10,6 +10,7 @@
 #[allow(dead_code)] // each includer uses a subset of this file
 fn commit() -> Option<String> {
     let here = std::env::var("CARGO_MANIFEST_DIR").ok()?;
+    watch_head(&here);
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(here)
@@ -22,6 +23,36 @@ fn commit() -> Option<String> {
     let sha = String::from_utf8(out.stdout).ok()?.trim().to_string();
     let hex = sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit());
     hex.then_some(sha)
+}
+
+/// Rerun this script when the checkout's commit moves. A build script that prints any
+/// `rerun-if-*` line is rerun on those alone, so without these the stamp kept the commit of the
+/// build that last touched the env, and an incremental build named an old commit.
+#[allow(dead_code)]
+fn watch_head(here: &str) {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(here)
+            .args(args)
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let mut paths = vec!["HEAD".to_string(), "packed-refs".to_string()];
+    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        paths.push(r);
+    }
+    for p in paths {
+        if let Some(abs) = git(&["rev-parse", "--path-format=absolute", "--git-path", &p]) {
+            // A path that does not exist would rerun this script on every build.
+            if std::path::Path::new(&abs).exists() {
+                println!("cargo:rerun-if-changed={abs}");
+            }
+        }
+    }
 }
 
 /// `v<version>+<commit>`, the shape `exe_stamp` embeds as its record and refuses to guess at.

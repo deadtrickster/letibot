@@ -1211,7 +1211,8 @@ for a in "$@"; do
     continue
   fi
   case "$a" in
-    --) break ;; # the prompt starts here, and a word of it is never an unknown flag
+    --) break ;;                     # the prompt starts here, and a word of it is never an unknown flag
+    --migrate | --reattach) break ;; # a verb: the flags after it are letibot-multi's, not ours
     --*) ;;
     *) break ;; # the prompt starts here; nothing after it is a flag
   esac
