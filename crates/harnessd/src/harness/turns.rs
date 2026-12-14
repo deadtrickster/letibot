@@ -4382,7 +4382,7 @@ impl Harness {
                     // The children's moment: the card is the whole of it, and this session's own
                     // turns do not move, so nothing is pended for them.
                     Ok((_, _, true)) => {
-                        if let Err(why) = self.switch_ask.ask_when(&self.hub, line.clone(), false) {
+                        if let Err(why) = self.switch_ask.ask_when(&self.hub, line.clone()) {
                             self.hub.warn("model_switch_not_asked", why);
                         }
                     }
@@ -4391,7 +4391,7 @@ impl Harness {
                     // different moment, which promotes what already waits.
                     Ok((choice, target, false)) => {
                         self.pend_switch_at(choice, target, SwitchWhen::TurnEnd);
-                        if let Err(why) = self.switch_ask.ask_when(&self.hub, line.clone(), false) {
+                        if let Err(why) = self.switch_ask.ask_when(&self.hub, line.clone()) {
                             self.hub.warn("model_switch_not_asked", why);
                         }
                     }

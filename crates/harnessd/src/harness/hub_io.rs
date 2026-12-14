@@ -261,7 +261,7 @@ impl HubSteering {
             };
             match SwitchWhen::of_line(when) {
                 None => {
-                    if let Err(why) = ask.ask_when(&self.hub, line, false) {
+                    if let Err(why) = ask.ask_when(&self.hub, line) {
                         self.hub.warn("model_switch_not_asked", why);
                     }
                 }
