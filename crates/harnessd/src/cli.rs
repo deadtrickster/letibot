@@ -4117,6 +4117,11 @@ fn now_ms() -> i64 {
 /// hold: it is the file the row is in. The launcher passes it as `--project` when it differs from
 /// the folder's own hash, and `-` means this store does not say.
 ///
+/// `provider` is the door the session answers from (`name` or `name/model`), `-` for one that
+/// answers on the local server. The launcher reads it before refusing an attach over a model
+/// mismatch: a session on a door submits no token ids to that server, so what it serves says
+/// nothing about the session.
+///
 /// Two lines about a REOPEN are printed by the caller and not here, because each needs the store:
 /// `parent_seat SEAT` (the seat that started this session, `-` for one no seat started) and
 /// `reopen no WHY` when the rules below forbid bringing it back.
@@ -4142,6 +4147,7 @@ pub(crate) fn show_session(
         ("workspace", s.workspace_root.clone()),
         ("project", or_dash(project)),
         ("model", or_dash(Some(&s.model_id))),
+        ("provider", or_dash(s.provider_choice.as_deref())),
         ("role", or_dash(s.role.as_deref())),
         ("origin", or_dash(s.origin.as_deref())),
         ("parent", or_dash(s.parent_session_id.as_deref())),

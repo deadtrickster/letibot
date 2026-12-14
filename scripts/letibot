@@ -573,6 +573,43 @@ restart_advice() {
   fi
 }
 
+# How many sessions are LIVE in this folder's daemon - loaded in it now, not rows on disk. Prints
+# a number, or nothing when the daemon will not say (no socket file to reach it by, a binary that
+# has no such query). `--ls` reads the same list, one line per session.
+live_session_count() {
+  [ -S "$SOCKET" ] || return 0
+  [ -x "$BIN/letibot-tui" ] || return 0
+  local all n=0 id title live running heads rows model
+  all="$("$BIN/letibot-tui" --socket "$SOCKET" --list-sessions 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r id title live running heads rows model; do
+    [ -n "$id" ] || continue
+    [ "$live" = true ] || continue
+    n=$((n + 1))
+  done <<<"$all"
+  printf '%s' "$n"
+}
+
+# What to say about a daemon that has sessions in it. A restart is the only way to change what
+# was fixed when harnessd STARTED, and a restart ends every session living in that daemon - so
+# while any is live the stop is NOT offered here. (arangodb1, 2026-12-15: a `Fix: leticode --stop`
+# line was printed over a working session, and following it ended it.) 0 when something is live or
+# the daemon would not say; 1 when it answered "none", which is where a restart line is honest.
+live_daemon_warning() {
+  local n
+  n="$(live_session_count)"
+  if [ -z "$n" ]; then
+    echo "         What is running in it cannot be read from here, so nothing here stops it: a" >&2
+    echo "         stop ends every session in a running daemon.  What is in it:  $ME --ls" >&2
+    return 0
+  fi
+  if [ "$n" = 0 ]; then
+    return 1
+  fi
+  echo "         It has $n live session(s), so nothing here stops it: a stop ends every one of" >&2
+  echo "         them.  What is running:  $ME --ls" >&2
+  return 0
+}
+
 # `need WHAT VERB`: the argument a verb was left without, and where the rest of the sentence is.
 # One shape for every missing argument, so the next step is never the thing that is missing.
 need() { # need WHAT VERB
@@ -2245,6 +2282,15 @@ parent_seat_of() { # parent_seat_of ID
   "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
     awk '$1 == "parent_seat" && $2 != "-" { print $2; exit }' || true
 }
+# provider_of ID -- the provider DOOR this session's row records it answering from (`name` or
+# `name/model`), or empty for one that answers on the local server. A session on a door sends no
+# token ids to that server, so what the server serves is not a fact about it - which is what the
+# bound-vs-serving check below has to know before it refuses an attach.
+provider_of() { # provider_of ID
+  [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
+  "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
+    awk '$1 == "provider" && $2 != "-" { print $2; exit }' || true
+}
 # reopen_refusal_of ID -- why this session must NOT be brought back, or empty when it may. The
 # operator's rules for a package a seat started (not closed, not landed, an owner that is live) are
 # the DAEMON's to judge - it is the one that can read the owner row - and they arrive as one line.
@@ -2599,15 +2645,19 @@ warn_swallowed_flags() {
     # printed too.
     if [ "$mism" = 1 ]; then
       echo "         The seat and the model are fixed when harnessd STARTS; attaching to a running one cannot change either."
-      echo "         For what you asked for:  $(restart_advice)"
-      echo "         Sessions are on disk, so nothing is lost -- '--continue' reopens this one."
+      if ! live_daemon_warning; then
+        echo "         For what you asked for:  $(restart_advice)"
+        echo "         Sessions are on disk, so nothing is lost -- '--continue' reopens this one."
+      fi
     fi
     if [ ${#EXTRA_ARGS[@]} -gt 0 ]; then
       echo "letibot: this folder's daemon is ALREADY RUNNING (pid $(daemon_pid 2>/dev/null || echo "?")) and these flags did NOT take effect:"
       printf '         %s\n' "${EXTRA_ARGS[*]}"
       echo "         They are read when harnessd STARTS and are fixed for the life of the daemon."
-      echo "         To apply them:  $(restart_advice) ${EXTRA_ARGS[*]}"
-      echo "         Sessions are on disk, so nothing is lost -- 'letibot --continue' reopens this one."
+      if ! live_daemon_warning; then
+        echo "         To apply them:  $(restart_advice) ${EXTRA_ARGS[*]}"
+        echo "         Sessions are on disk, so nothing is lost -- 'letibot --continue' reopens this one."
+      fi
     fi
   } >&2
 }
@@ -3561,7 +3611,12 @@ if [ -z "${LETIBOT_VOCAB:-}" ]; then
 fi
 
 # The running daemon's model must be the one on the port: --dialect/--model/--vocab are fixed at
-# its start, and a mismatch gets `Prompt contains invalid tokens` from llama.cpp. Refuse with the fix.
+# its start, and a mismatch gets `Prompt contains invalid tokens` from llama.cpp. That is a fact
+# only about a daemon whose token ids GO to that port: one handed a provider door answers over
+# HTTPS with the door's own tokenizer, and the local endpoint is a binding its turns never reach
+# (harnessd's own banner says so in those words). Measured on arangodb1, 2026-12-15: a session on
+# `kimi-code-global/k3.1-pro` was refused for a llama.cpp server it never talks to. Refuse with
+# the fix.
 daemon_models() {
   # Only the pids actually LISTENING on OUR socket. A stale daemon whose path was
   # rebound out from under it still shows in `ps`, and killing or trusting the
@@ -3574,7 +3629,41 @@ daemon_models() {
   done
 }
 
-if live && [ -n "$ENDPOINT" ]; then
+# Does the daemon on this socket answer from a PROVIDER DOOR? Read off the argv of the pids
+# actually LISTENING - the same set `daemon_models` binds by, and the live process rather than a
+# record a later start may have rewritten. `--provider NAME` names the door (the launcher's own
+# `--provider`, and what the bridge puts on a package's daemon); a `--model` value carrying a `/`
+# is `door/MODEL`, which harnessd splits into that same thing.
+daemon_answers_from_door() {
+  local pids pid prev w
+  pids="$(socket_pids "$SOCKET")"
+  [ -n "$pids" ] || return 1
+  for pid in $pids; do
+    prev=""
+    while IFS= read -r w; do
+      if [ "$w" = --provider ]; then
+        return 0
+      fi
+      if [ "$prev" = --model ] && [[ "$w" == */* ]]; then
+        return 0
+      fi
+      prev="$w"
+    done <<ARGV_EOF
+$(pid_argv "$pid")
+ARGV_EOF
+  done
+  return 1
+}
+
+# Whether this run's turns have anything to do with the local port: the daemon answers from a door,
+# or the session being reopened was switched to one. Either way no token id reaches that server,
+# and its `model_alias` is not a fact about them.
+door_answers_this_run() {
+  daemon_answers_from_door && return 0
+  [ -n "$SESSION" ] && [ -n "$(provider_of "$SESSION")" ]
+}
+
+if live && [ -n "$ENDPOINT" ] && ! door_answers_this_run; then
   # The probe's failure is not the launcher's: it exists to catch a vocab mismatch, which needs
   # an answer. A server that does not answer is the daemon's story on the next turn. `|| :`
   # keeps curl's exit code from aborting under `set -e -o pipefail`.
@@ -3588,8 +3677,12 @@ if live && [ -n "$ENDPOINT" ]; then
     echo "         --glm/--dense choose a model only when the daemon STARTS. They" >&2
     echo "         cannot rebind one that is already running, and neither can autodetection." >&2
     echo "" >&2
-    echo "         Fix:  $(restart_advice)" >&2
-    echo "         Sessions are on disk, so nothing is lost -- 'letibot --continue' reopens this one." >&2
+    if live_daemon_warning; then
+      echo "         To work in this daemon as it is, which starts nothing:  $ME --attach" >&2
+    else
+      echo "         Fix:  $(restart_advice)" >&2
+      echo "         Sessions are on disk, so nothing is lost -- '$ME --continue' reopens this one." >&2
+    fi
     exit 1
   fi
 fi
@@ -3910,7 +4003,9 @@ if [ -n "$BASH_ON" ] && ! daemon_has_bash; then
   echo "         daemon opens, and a running one cannot be re-seated." >&2
   echo "" >&2
   echo "         Its own sessions may be mid-turn, so this does not restart it." >&2
-  echo "         To get a shell:  letibot --stop  &&  letibot --bash" >&2
+  if ! live_daemon_warning; then
+    echo "         To get a shell:  letibot --stop  &&  letibot --bash" >&2
+  fi
   echo "" >&2
   echo "         Attaching to the existing daemon in 5s; ctrl-c to stop." >&2
   sleep 5

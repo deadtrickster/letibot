@@ -999,6 +999,14 @@ def seat_rows():
         return [l.rstrip("\n").split("\t") for l in open(seat_file) if l.strip()]
     except FileNotFoundError:
         return None
+# Which sessions answer from a PROVIDER DOOR, for the cases about a daemon on one: one
+# `id<TAB>provider` row each, printed by `--show-session` as its `provider` line.
+prov_file = os.path.join(os.path.dirname(os.environ["STUB_ARGV"]), "session-provider")
+def prov_rows():
+    try:
+        return [l.rstrip("\n").split("\t") for l in open(prov_file) if l.strip()]
+    except FileNotFoundError:
+        return None
 # `--show-session` is the launcher's one question about a row's project file, which is a fact of
 # the SHARED index: `project` is `-` when the store cannot say, and the launcher then passes none.
 if "--show-session" in sys.argv:
@@ -1009,6 +1017,14 @@ if "--show-session" in sys.argv:
             key = row[1]
     print("id        %s" % sid)
     print("project   %s" % key)
+    # The door this session answers from, `-` for one answering on the local server - the row the
+    # real `--show-session` prints, and the one the launcher reads before refusing an attach over
+    # a local model this session's token ids never reach.
+    prov = "-"
+    for row in prov_rows() or []:
+        if row[0] == sid:
+            prov = row[1]
+    print("provider  %s" % prov)
     # The two reopen facts a START reads, printed only for a session a SEAT started - which is what
     # the real daemon does, and why a conversation of the operator's own passes no `--parent-seat`.
     for row in seat_rows() or []:
@@ -1533,6 +1549,188 @@ PYTTY
   rm -f "$T/here-sessions"
 
   for d in "$T/plain" "$T/cont" "$T/new"; do stop_case "$d"; done
+
+  # -------------------------------------------------------------------------
+  # THE LOCAL PORT'S MODEL vs A DAEMON ON A REMOTE DOOR. arangodb1, 2026-12-15: a session
+  # started on the `kimi-code-global` door was refused by `letibot --continue s-...`: the launcher
+  # compared the daemon's bound model with what the LOCAL llama.cpp server serves, and that is a
+  # server a door's token ids never reach. The same refusal's "Fix:" line said `letibot --stop`,
+  # which ends every session living in that daemon - one of them the session being attached to.
+  # One local block is the endpoint the launcher resolves, and the stub `curl` answers its /props.
+  LOCAL_DARWIN_FILE='[model."local.darwin"]
+url = "http://127.0.0.1:8083"
+model = "darwin-180b"
+'
+  # A daemon that LISTENS and carries a real start's argv: `socket_pids` finds it, and the
+  # launcher reads the bound model and the provider off the running process rather than off a
+  # record. `--bash` is on its line so the attach path does not pause on the "started without
+  # --bash" warning and its five seconds.
+  cat > "$T/bin/fake-daemon.py" <<'STUB'
+#!/usr/bin/env python3
+import os, socket, sys, time
+a = sys.argv[1:]
+p = a[a.index("--socket") + 1]
+try:
+    os.unlink(p)
+except FileNotFoundError:
+    pass
+s = socket.socket(socket.AF_UNIX)
+s.bind(p)
+s.listen(4)
+def owner_alive():
+    o = os.environ.get("LBT_OWNER")
+    if not o:
+        return True
+    try:
+        os.kill(int(o), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+while owner_alive():
+    time.sleep(0.2)
+STUB
+  chmod +x "$T/bin/fake-daemon.py"
+  # The head, with `--list-sessions` answered from a file the case writes - `id<TAB>title<TAB>
+  # live<TAB>...` a line, the shape `--ls` reads - so the live-session half of the advice is
+  # measured and not guessed. `--probe` still answers "this build's protocol".
+  cat > "$T/bin/letibot-tui" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in *" --probe "*) exit 0 ;; esac
+case " $* " in
+  *" --list-sessions "*)
+    if [ -n "${TUI_SESSIONS:-}" ] && [ -f "${TUI_SESSIONS}" ]; then cat "${TUI_SESSIONS}"; fi
+    exit 0
+    ;;
+esac
+printf 'tui %s\n' "$*" >> "$STUB_ARGV"
+echo "letibot-tui: THE HEAD RAN"
+STUB
+  chmod +x "$T/bin/letibot-tui"
+  # live_daemon DIR [ARGV...] -- a folder whose daemon is UP on its own socket, and its record;
+  # DC_PID is that daemon, for kill_daemon.
+  DC_PID=""
+  live_daemon() {
+    local d="$1" sock
+    shift
+    mkdir -p "$d" "$T/run/letibot"
+    sock="$T/run/letibot/$(key_of "$d").sock"
+    python3 "$T/bin/fake-daemon.py" --socket "$sock" "$@" > /dev/null 2>&1 &
+    DC_PID=$!
+    printf '{"pid": %s, "workspace": "%s", "socket": "%s"}' \
+      "$DC_PID" "$(cd "$d" && pwd -P)" "$sock" >"$T/run/letibot/$(key_of "$d").json"
+    # The launcher's `live` is `ss`, so the case waits for the LISTEN rather than for a sleep.
+    for _ in $(seq 1 200); do
+      listens "$sock" && break
+      sleep 0.05
+    done
+  }
+  kill_daemon() {
+    if [ -n "$DC_PID" ]; then
+      kill "$DC_PID" 2> /dev/null || true
+    fi
+    DC_PID=""
+  }
+  # The two answers a running daemon gives about itself: one conversation loaded in it, and none.
+  printf 's-live\tthe working one\ttrue\ttrue\t1\t42\tk3.1-pro\n' > "$T/tui-live"
+  printf 's-rest\ton disk only\tfalse\tfalse\t0\t42\tdarwin-180b\n' > "$T/tui-none"
+
+  # 1. A daemon answering from a DOOR (`--provider` on its argv) has no business with the port.
+  fresh
+  rm -f "$T/session-provider"
+  live_daemon "$T/doorws" --dialect qwen --model k3.1-pro --provider kimi-code-global --bash
+  out="$(RUN_WS="$T/doorws" RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" \
+    run "$LOCAL_DARWIN_FILE" --continue s-1797262686873321547)"
+  rc=$?
+  refuse "a daemon on a provider door is not refused for what the local port serves" "$out" \
+    "is serving"
+  refuse "  ...and nothing is said about token ids" "$out" "invalid tokens"
+  expect "  ...and the head attaches, resuming that session" "$(head_argv)" \
+    "--resume s-1797262686873321547"
+  if [ "$rc" = 0 ]; then
+    echo "ok   ...and exits 0"
+  else
+    echo "FAIL ...and exits 0: exit $rc"
+    printf '%s\n' "$out" | sed 's/^/     /'
+    fails=$((fails + 1))
+  fi
+  kill_daemon
+
+  # 2. The same fact spelled as a `door/MODEL` and no `--provider`: harnessd splits that name into
+  # a provider too, so the launcher must read both spellings off the argv.
+  fresh
+  live_daemon "$T/doorws2" --dialect qwen --model kimi-code-global/k3.1-pro --bash
+  out="$(RUN_WS="$T/doorws2" RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" \
+    run "$LOCAL_DARWIN_FILE" --continue s-1797262686873321547)"
+  refuse "a daemon bound to a door/MODEL pair is not refused for the port either" "$out" \
+    "is serving"
+  expect "  ...and the head attaches" "$out" "THE HEAD RAN"
+  kill_daemon
+
+  # 3. A LOCAL daemon really is bound to one model while the port serves another: that is the
+  # mismatch the check exists for, so it is still refused - but with a daemon holding a live
+  # session, no stop is offered, and the way forward is the attach that starts nothing.
+  fresh
+  live_daemon "$T/localws" --dialect qwen --model qwen-3.8-flash-next --bash
+  out="$(RUN_WS="$T/localws" RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" \
+    RUN_ENV="TUI_SESSIONS=$T/tui-live" \
+    run "$LOCAL_DARWIN_FILE" --continue s-1797262686873321547)"
+  rc=$?
+  expect "a local daemon bound to another model than the port serves is refused" "$out" \
+    "is bound to 'qwen-3\.8-flash-next' but 127\.0\.0\.1:8083 is serving 'darwin-180b'"
+  if [ "$rc" -ne 0 ]; then
+    echo "ok   ...and exits non-zero"
+  else
+    echo "FAIL ...and exits non-zero: exit $rc"
+    fails=$((fails + 1))
+  fi
+  expect "  ...and it counts what is live in the daemon" "$out" "1 live session"
+  refuse "  ...and it does NOT tell anyone to stop a daemon with a live session" "$out" "\-\-stop"
+  expect "  ...and it names the attach instead" "$out" "\-\-attach"
+  refuse "  ...and no head is handed to the mismatched daemon" "$(head_argv)" "--resume"
+  kill_daemon
+
+  # 4. With nothing live in it, the restart is the honest fix and is still said.
+  fresh
+  live_daemon "$T/localws2" --dialect qwen --model qwen-3.8-flash-next --bash
+  out="$(RUN_WS="$T/localws2" RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" \
+    RUN_ENV="TUI_SESSIONS=$T/tui-none" \
+    run "$LOCAL_DARWIN_FILE" --continue s-1797262686873321547)"
+  expect "with nothing live in the daemon the restart is offered" "$out" \
+    "Fix:  letibot --stop && letibot"
+  expect "  ...and it says the sessions are on disk" "$out" "nothing is lost"
+  kill_daemon
+
+  # 5. The SESSION is on a door even though the daemon was started locally (it was switched
+  # there): its token ids go to the door, so the port's model is not its fact either.
+  fresh
+  printf 's-1797262686873321547\tkimi-code-global/k3.1-pro\n' > "$T/session-provider"
+  live_daemon "$T/switchedws" --dialect qwen --model qwen-3.8-flash-next --bash
+  out="$(RUN_WS="$T/switchedws" RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" \
+    run "$LOCAL_DARWIN_FILE" --continue s-1797262686873321547)"
+  refuse "a session the store says answers from a door is not refused for the port" "$out" \
+    "is serving"
+  expect "  ...and the head attaches to it" "$out" "THE HEAD RAN"
+  kill_daemon
+  rm -f "$T/session-provider"
+
+  # 6. The attach the refusal names is the one that starts nothing and asks no model question.
+  fresh
+  live_daemon "$T/localws3" --dialect qwen --model qwen-3.8-flash-next --bash
+  out="$(RUN_WS="$T/localws3" RUN_PATH_EXTRA="$CURLB" RUN_STUB_PROPS="$PROPS_DARWIN" \
+    RUN_ENV="TUI_SESSIONS=$T/tui-live" \
+    run "$LOCAL_DARWIN_FILE" --attach)"
+  rc=$?
+  expect "--attach reaches a daemon the model check would refuse" "$out" "attached to harnessd"
+  if [ "$rc" = 0 ]; then
+    echo "ok   ...and exits 0"
+  else
+    echo "FAIL ...and exits 0: exit $rc"
+    printf '%s\n' "$out" | sed 's/^/     /'
+    fails=$((fails + 1))
+  fi
+  kill_daemon
 else
   echo "skip the start/--new cases: no python3 to listen on a unix socket"
 fi

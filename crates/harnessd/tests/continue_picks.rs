@@ -497,6 +497,45 @@ fn show_session_says_which_project_file_the_row_is_in() {
     assert!(said.contains("workspace /ws/one-project\n"), "{said}");
 }
 
+/// `harnessd --show-session ID` whole, as the launcher reads it.
+fn show(path: &Path, id: &str) -> String {
+    let out = letibot_testenv::command(env!("CARGO_BIN_EXE_harnessd"))
+        .arg("--store")
+        .arg(path)
+        .arg("--show-session")
+        .arg(id)
+        .env("XDG_RUNTIME_DIR", runtime_beside(path))
+        .env("XDG_DATA_HOME", data_beside(path))
+        .output()
+        .expect("running harnessd");
+    assert_eq!(out.status.code(), Some(0), "the query answers");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// `--show-session` prints the DOOR the session answers from, and `-` for one answering on the
+/// local server. The launcher reads that row before refusing an attach over what the local port
+/// serves: a session on a door submits no token ids to that server, so its model is no fact about
+/// the session (arangodb1, 2026-12-15).
+#[test]
+fn show_session_prints_the_door_the_session_answers_from() {
+    let scratch = Scratch::new("provider");
+    let path = scratch.store();
+    let store = Store::open(&path).expect("opening");
+    session_row(&store, "s-door", Some("on a door"), None, None);
+    session_row(&store, "s-local", Some("answering locally"), None, None);
+    store
+        .set_provider_choice("s-door", Some("kimi-code-global"))
+        .expect("the door row");
+
+    let door = show(&path, "s-door");
+    assert!(
+        door.contains("provider  kimi-code-global\n"),
+        "the door is on its own line: {door}"
+    );
+    let local = show(&path, "s-local");
+    assert!(local.contains("provider  -\n"), "{local}");
+}
+
 /// Every session is ONE line: the name, its rows, how long ago it moved, and - for a row somebody
 /// named - the short id `--session` also takes. An unnamed session leads with its id, which is its
 /// only handle, so its id is not printed a second time.
