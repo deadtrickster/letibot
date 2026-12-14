@@ -289,6 +289,49 @@ fn a_session_with_no_recorded_project_opens_the_folders_own() {
 }
 
 #[test]
+fn a_new_session_opens_the_project_file_its_folders_rows_recorded() {
+    let fake = Fake::serve();
+    let fixture = Fixture::new("resume-project-folder");
+    fixture.point_the_door_at(&fake);
+    assert_ne!(
+        fixture.key, fixture.folder_key,
+        "the fixture is the case: a folder whose rows are under another key"
+    );
+    // The folder's existing session, in the repository's key - what a daemon whose cwd was the
+    // repository wrote before `store_key` followed `--workspace`.
+    let first = fixture.run("s-1797000000000000004", &["--project", &fixture.key]);
+    assert_eq!(first.code, Some(0), "the first run: {}", first.said);
+    // The project's own point, in the file those rows are in.
+    let set = letibot_tokencore::store::Store::open_set_existing(&fixture.data, &fixture.key)
+        .expect("the recorded key's set");
+    set.set_project_mode(&fixture.ws.to_string_lossy(), "allow-all", Some(WHEN))
+        .expect("the project's own row");
+
+    // A NEW session in that folder: no row of its own to follow, and the folder hashes to a key
+    // whose file does not exist. The rows above are the record of where this folder's project is.
+    let fresh = fixture.run("s-1797000000000000005", &[]);
+    assert_eq!(fresh.code, Some(0), "a new session opens: {}", fresh.said);
+    assert_eq!(
+        recorded_project(&fixture, "s-1797000000000000005").as_deref(),
+        Some(fixture.key.as_str()),
+        "the new session's rows are in the file the folder's rows are in: {}",
+        fresh.said
+    );
+    assert!(
+        !fixture.project_file(&fixture.folder_key).is_file(),
+        "the folder's own hash opened an empty file beside them: {}",
+        fresh.said
+    );
+    // The point the project was put at comes back, which is what a fresh file lost: a project's
+    // `allow-all` set before the change silently reverted to the default.
+    assert!(
+        fresh.said.contains("because you said so on") && fresh.said.contains(WHEN),
+        "the project's own point is read from the file the rows are in: {}",
+        fresh.said
+    );
+}
+
+#[test]
 fn a_resumed_session_opens_the_point_it_recorded_and_not_the_one_on_the_command_line() {
     let fake = Fake::serve();
     let fixture = Fixture::new("resume-project-mode");

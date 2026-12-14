@@ -46,6 +46,13 @@ records the key of the daemon that ran there - the repository's, for a folder in
 the folder's own key instead made the resume die `store: not found: transcript …` on a file that
 held no rows.
 
+A NEW session in a folder whose own file is not there yet follows the key that folder's existing
+rows record (`cli::follow_the_folder`). Same cause, other half: the key used to be the hash of the
+daemon's working directory, and a bridge spawns a daemon without a `cd` - so a seat's sessions in a
+folder recorded the bridge's folder, and their project's mode, its consent, its job rows and its
+todo boards are in THAT file. A folder with no rows of its own, or whose recorded file is gone,
+keeps the folder's hash, and `--project` is the operator's word over both.
+
 `scripts/letibot` asks the same question, so the daemon it starts is the one the row needs: it
 reads `--show-session`'s `project` (the index's own column) and passes `--project <key>` when that
 is not the folder's hash. Its list of a folder's sessions is `--latest-session --any-origin`,

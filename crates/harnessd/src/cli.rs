@@ -2956,6 +2956,29 @@ fn session_project(at: &crate::config::StoreAt, session: &str) -> Option<crate::
     })
 }
 
+/// The project key the newest index row of `folder` records (`session.project`), or `None` when no
+/// row of that folder names one. The index is `shared.db`, so this is answerable before any project
+/// file is chosen - and it is the record of where the folder's rows were actually written.
+fn recorded_folder_project(
+    at: &crate::config::StoreAt,
+    folder: &std::path::Path,
+) -> Option<String> {
+    let crate::config::StoreAt::Set { .. } = at else {
+        return None;
+    };
+    let index = at.open_existing().ok()?;
+    index
+        .connection_of("session")
+        .query_row(
+            "SELECT project FROM session WHERE workspace_root = ?1 AND project IS NOT NULL \
+             AND project <> '' ORDER BY created_at DESC LIMIT 1",
+            [folder.to_string_lossy().as_ref()],
+            |r| r.get(0),
+        )
+        .ok()
+        .flatten()
+}
+
 /// The project file a resumed session opens: the key its index row records, not the hash of the
 /// folder it lives in (a seat's daemon records the key of the folder IT served, and a folder inside a
 /// repository hashes to itself). A session with no row opens the folder's hash; `--project` wins.
@@ -2970,6 +2993,7 @@ fn follow_the_session(cfg: &mut Config, project_given: bool) {
     // A store that cannot be read at all answers nothing here: it says so itself when the daemon
     // opens it, and this door must not turn a fresh box into a refusal.
     let Some(key) = recorded_project(&at, &cfg.session_id) else {
+        follow_the_folder(cfg, &at, project_given);
         return;
     };
     let folder = cfg.store_key();
@@ -2990,6 +3014,43 @@ fn follow_the_session(cfg: &mut Config, project_given: bool) {
         cfg.session_id
     );
     cfg.store_key = Some(key);
+}
+
+/// A NEW session's project file: the folder's own, unless the folder already has rows in another
+/// one. The key a daemon opened used to be the hash of its working directory, and a bridge spawns a
+/// daemon without a `cd` - so a seat's sessions in a folder recorded the key of the folder the
+/// BRIDGE stood in. Opening the folder's own hash since then left that project's rows behind: its
+/// mode and its consent, its job rows, its todo boards. The folder's own sessions are the record of
+/// where those rows are, and the newest row that names a key wins; a folder with no rows of its own,
+/// or whose recorded file is gone, keeps the folder's hash, and `--project` is the operator's word
+/// over both.
+fn follow_the_folder(cfg: &mut Config, at: &crate::config::StoreAt, project_given: bool) {
+    if project_given {
+        return;
+    }
+    let crate::config::StoreAt::Set { dir, key } = at else {
+        return;
+    };
+    let file = |k: &str| {
+        dir.join(letibot_tokencore::store::split::PROJECTS_DIR)
+            .join(format!("{k}.db"))
+    };
+    // The folder's own file is the answer while it is there: nothing has been recorded elsewhere
+    // that this start would be re-deciding.
+    if file(key).is_file() {
+        return;
+    }
+    let Some(recorded) = recorded_folder_project(at, &cfg.workspace) else {
+        return;
+    };
+    if recorded == *key || !file(&recorded).is_file() {
+        return;
+    }
+    eprintln!(
+        "  this folder's sessions are recorded in project {recorded} and it hashes to {key}, so \
+         {recorded} is the file opened — `--project {key}` starts a new one"
+    );
+    cfg.store_key = Some(recorded);
 }
 
 /// The answers a query's own flags carry: what shape to print, whose rows count, and how many.
