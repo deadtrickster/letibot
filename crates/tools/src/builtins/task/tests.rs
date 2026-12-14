@@ -2390,6 +2390,7 @@ fn a_running_childs_row_says_its_model_and_the_moment_it_landed() {
         .child_now_saying(Some(&ChildModel {
             model: "glm-coding/glm-5.4".into(),
             taken: Some(LandedModel {
+                model: "glm-coding/glm-5.4".into(),
                 when: "next-round".into(),
                 at: "22:41".into(),
             }),
@@ -2406,6 +2407,26 @@ fn a_running_childs_row_says_its_model_and_the_moment_it_landed() {
     assert!(
         said.contains("· switching to deepseek/deepseek-flash at now"),
         "{said}"
+    );
+
+    // A moment that belongs to another switch is NOT said against this model: a per-turn override
+    // or a fleet move changes what the child answers on without writing `model_taken`, and the row
+    // would then name a time and a moment for a switch about a model it is not on.
+    let stale = status
+        .child_now_saying(Some(&ChildModel {
+            model: "deepseek/deepseek-flash".into(),
+            taken: Some(LandedModel {
+                model: "glm-coding/glm-5.4".into(),
+                when: "turn-end".into(),
+                at: "22:41".into(),
+            }),
+            waiting: None,
+        }))
+        .expect("a working child has a row");
+    assert!(stale.contains("· on deepseek/deepseek-flash"), "{stale}");
+    assert!(
+        !stale.contains("since") && !stale.contains("turn-end"),
+        "the other switch's moment is not this model's: {stale}"
     );
 
     let plain = status
@@ -2481,6 +2502,7 @@ fn a_task_result_look_asks_its_runner_for_the_childs_model() {
     let known = look(Some(ChildModel {
         model: "glm-coding/glm-5.4".into(),
         taken: Some(LandedModel {
+            model: "glm-coding/glm-5.4".into(),
             when: "next-round".into(),
             at: "22:41".into(),
         }),

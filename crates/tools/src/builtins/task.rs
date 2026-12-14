@@ -404,6 +404,11 @@ pub struct ChildModel {
 /// A switch that landed, said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LandedModel {
+    /// The model the switch landed ON. Carried because the record outlives the switch: a per-turn
+    /// override, a fleet move or a `/models` that landed by another door changes what the child
+    /// answers on without writing one, and a moment paired with a model it was not taken on says
+    /// "on X since 22:41" about a switch somebody made about Y (R537).
+    pub model: String,
     pub when: String,
     /// The clock it landed at, as the daemon renders it (`22:41`).
     pub at: String,
@@ -1192,9 +1197,12 @@ fn model_said(m: &ChildModel) -> String {
     if m.model.is_empty() {
         return String::new();
     }
+    // The moment is said only when the switch was taken ON this model. A record left over from
+    // another switch - a per-turn override, a fleet move, a `/models` that landed by another door -
+    // names a time and a moment that belong to a model the child is not on (R537).
     let mut said = match &m.taken {
-        Some(t) => format!(" · on {} since {} ({})", m.model, t.at, t.when),
-        None => format!(" · on {}", m.model),
+        Some(t) if t.model == m.model => format!(" · on {} since {} ({})", m.model, t.at, t.when),
+        _ => format!(" · on {}", m.model),
     };
     if let Some(w) = &m.waiting {
         said.push_str(&format!(" · switching to {} at {}", w.model, w.when));

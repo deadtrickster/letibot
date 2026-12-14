@@ -5538,6 +5538,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             return None;
         }
         let taken = self.registry.model_taken(handle).map(|t| LandedModel {
+            model: t.model,
             when: t.when,
             at: letibot_provider::usage_poll::clock(
                 t.at_ms,
