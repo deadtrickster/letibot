@@ -1372,12 +1372,29 @@ impl StopBy {
     /// saying `parent`, which is final and resumes nothing.
     ///
     /// `job_kill` is the tag a stop of a child carries, and seen from that child's own seat its
-    /// children are stopped by their parent. An id with no tag of ours came in over a head, which is
-    /// a person's act. Both are final, so nothing is made resumable by the reading.
+    /// children are stopped by their parent. Both are final, so nothing is made resumable by the
+    /// reading.
     /// An id carrying `ancestor:<handle>` is that session's act on a child below its own, and the
     /// handle travels with it: a stop run down a subtree says who ran it at every level, rather
     /// than each level claiming an act it did not take.
+    ///
+    /// An id that names none of those came in over a head, and WHOSE hand that was is a fact this
+    /// function cannot read off the id: a head's client-request id is `<head id>-<n>`, and the hub
+    /// mints a head id as `h<n>`, so `h1-7` names no kind at all. [`Self::from_tag_of`] is this door
+    /// with the kind the caller does know; the hub answers it (`Hub::kind_of`), and every door that
+    /// stops a subtree holds the command it came on.
     pub fn from_tag(id: &str) -> StopBy {
+        Self::from_tag_of(None, id)
+    }
+
+    /// [`Self::from_tag`] with the KIND of the head that sent the id, when the caller knows it.
+    ///
+    /// This is the reading `OPERATOR_HEADS` was written for and could never reach: the kind is not
+    /// in the id (`h1-7` is a `tui`'s Esc-Esc as readily as a `remote`'s stop), so keying on the id
+    /// alone made every head's interrupt "a door that did not say who" - the misattribution the
+    /// actor work was meant to remove, one word further on (R538, from the review of main's actor
+    /// commit). A kind that is an operator's IS a person's act.
+    pub fn from_tag_of(kind: Option<&str>, id: &str) -> StopBy {
         let head = id.split('-').next().unwrap_or("");
         // An ancestor's id carries the actor AFTER a `:` at its end (see [`Self::interrupt_id`]), so
         // the handle is read from the whole id rather than from the head, which a handle full of `-`
@@ -1396,11 +1413,14 @@ impl StopBy {
             "daemon_vm_reap" => StopBy::DaemonVmReap,
             "jobs_killed" => StopBy::JobsKilled,
             "job_kill" => StopBy::Parent,
-            // No tag of ours: a head's own client-request id is `"<head kind>-<n>"`, so the head
-            // names whose hand it was. A head kind that is an operator's IS a person's act; any
-            // other name here is a door that did not say who stopped the child.
+            // An id that spells a head kind itself: the shape a door may write and a test does.
             head if Self::OPERATOR_HEADS.contains(&head) => StopBy::Person,
-            _ => StopBy::Unsaid,
+            // No tag of ours and no kind spelled in the id: the caller's reading of the head is the
+            // only one left, and without it nobody said who stopped the child.
+            _ => match kind {
+                Some(kind) if Self::OPERATOR_HEADS.contains(&kind.trim()) => StopBy::Person,
+                _ => StopBy::Unsaid,
+            },
         }
     }
 

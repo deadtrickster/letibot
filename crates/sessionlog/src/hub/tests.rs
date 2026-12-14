@@ -1537,9 +1537,9 @@ fn an_answer_to_an_expired_decision_is_refused_with_what_the_waiter_said() {
     );
 }
 
-/// A queued stop comes back with the id it was submitted under, because that id carries WHO asked:
-/// its prefix is the tag the stopper wrote, and a session being stopped has to stop its own
-/// children with that cause rather than its own.
+/// A queued stop comes back with the id it was submitted under AND the head it came on, because the
+/// id carries who asked only as far as the daemon's own tags do: a head's id is `<head id>-<n>` and
+/// the head's KIND is the hub's own table, not a word in the id.
 #[test]
 fn a_queued_interrupt_comes_back_with_the_id_it_was_submitted_under() {
     let hub = Hub::new("s-stopped");
@@ -1550,11 +1550,15 @@ fn a_queued_interrupt_comes_back_with_the_id_it_was_submitted_under() {
             reason: "the daemon closed your session".into(),
         },
     ));
-    let (reason, id) = hub.take_queued_interrupt().expect("the stop is queued");
+    let (reason, id, head) = hub.take_queued_interrupt().expect("the stop is queued");
     assert_eq!(reason, "the daemon closed your session");
     assert_eq!(
         id, "daemon_close-shortid",
         "the tag the stopper put on the id is what its reader gets back"
+    );
+    assert_eq!(
+        head, "",
+        "a stop submitted by the daemon came on no head, and that is said rather than guessed"
     );
     assert!(hub.take_queued_interrupt().is_none(), "a take is a take");
 }

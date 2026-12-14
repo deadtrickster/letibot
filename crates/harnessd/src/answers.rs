@@ -650,12 +650,21 @@ fn escalation(
     Some((set, format!("the main session {}", main.session_id())))
 }
 
-/// Whether a head is sitting where this session's question card would be answered: the same
-/// reading [`Answers::ask_question`] makes before it posts anything. A door that POSES a card and
-/// carries on without the answer asks this first, because a card nobody is at is not a question, it
-/// is a line that stopped working.
-pub(crate) fn a_head_can_answer(hub: &Arc<Hub>) -> bool {
-    if !hub.deciding_heads().is_empty() {
+/// Whether a PERSON is sitting where this session's question card would be answered: the same
+/// reading [`Answers::ask_question`] makes before it posts anything, narrowed to the heads a person
+/// is at ([`crate::waiting::a_persons_head`]). A door that POSES a card and carries on without the
+/// answer asks this first, because a card nobody is at is not a question, it is a line that stopped
+/// working - and a card in front of a program is worse than that: the program it asks is the one
+/// that just sent the line (R538: the bridge's own `/models` was carded, and the session sat in
+/// `asking` with its first turn unread while the bridge's `set_model` had already been told `ok`).
+pub(crate) fn a_person_can_answer(hub: &Arc<Hub>) -> bool {
+    // `except` is the empty id, which no head has (`h<n>` is the hub's minting): the question is
+    // "would a person who may decide get this card", and `can_decide` is part of it - a head that
+    // said it will not answer a decision is not the person the question waits for.
+    if !hub
+        .deciding_heads_except_where("", crate::waiting::a_persons_head)
+        .is_empty()
+    {
         return true;
     }
     // No head of its own: the card goes to the main session this one escalates to, if it has one.

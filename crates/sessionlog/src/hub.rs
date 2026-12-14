@@ -2938,16 +2938,18 @@ impl Hub {
     /// Take a queued stop, leaving every other command where it is - a wait a person ended must
     /// not eat the prompt they typed beside it. `None` when nobody asked for a stop.
     ///
-    /// The reason and the client-request id come back together, because the id carries WHO asked:
-    /// its prefix is the tag the stopper wrote (`StopBy::tag`), and a session that is stopped has to
-    /// stop its own children with that cause rather than its own.
-    pub fn take_queued_interrupt(&self) -> Option<(String, String)> {
+    /// The reason, the client-request id and the HEAD it came on come back together, because the id
+    /// carries who asked only as far as the daemon's own tags do (`daemon_close`, `job_kill`, an
+    /// ancestor's): a head's id is `<head id>-<n>` over this hub's own `h<n>` counter, so whose hand
+    /// it was is the KIND of that head - a fact this hub keeps and the id does not. A session that is
+    /// stopped has to stop its own children with that cause rather than its own.
+    pub fn take_queued_interrupt(&self) -> Option<(String, String, String)> {
         let mut g = self.lock();
         let i = (0..g.commands.len())
             .find(|&i| matches!(g.commands[i].kind, CommandKind::Interrupt { .. }))?;
         let cmd = g.commands.remove(i)?;
         match cmd.kind {
-            CommandKind::Interrupt { reason } => Some((reason, cmd.client_request_id)),
+            CommandKind::Interrupt { reason } => Some((reason, cmd.client_request_id, cmd.head_id)),
             _ => None,
         }
     }

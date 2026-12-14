@@ -1208,12 +1208,19 @@ fn a_child_its_parent_job_killed_refuses_and_names_the_parent() {
 fn a_child_a_person_job_killed_refuses_and_says_a_person() {
     use letibot_tools::builtins::task::{StopBy, TaskRunner as _};
     let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-person-kill");
-    // The cause the court's arm makes from a head's id, read back the way it reads it there.
-    let by = StopBy::from_tag("");
+    // The cause the court's arm makes from a head's command, read back the way it reads it there:
+    // the request id is the hub's own (`h1-7`) and names no kind, so the head's KIND is the fact
+    // that says whose hand it was (R538; `StopBy::from_tag` alone has no kind to go on).
+    let by = StopBy::from_tag_of(Some("tui"), "h1-7");
     assert_eq!(
         by,
         StopBy::Person,
-        "an id with no tag of ours is a person's"
+        "a person's head is the act, and neither the id nor its tag says so on its own"
+    );
+    assert_eq!(
+        StopBy::from_tag("h1-7"),
+        StopBy::Unsaid,
+        "without the kind, a head's id is a door that did not say who"
     );
     let stopped = runner.stop_all(by);
     assert_eq!(stopped.len(), 1, "the runner stops the child it owns");

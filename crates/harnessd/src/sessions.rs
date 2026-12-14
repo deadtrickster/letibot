@@ -1950,17 +1950,22 @@ impl<'a> Sessions<'a> {
                 // choice worth putting in front of the operator, so the card is posed here too - on
                 // its own thread, so the court is not held - and its answer comes back through
                 // `the_asked_switch_between_turns`, the door a card answered between turns has always
-                // had. A line that carries a MOMENT word asks nothing - the moment is already the
-                // answer - while one that carries the ask word is the question asked for, so it is
-                // posed here too. `Harness::ask_when_between_turns` says `Plain` for every
-                // line the card cannot carry, and those are switched as they were before it existed.
+                // had. `by` says whether there is a person to ask: a line typed in a head is the
+                // operator's own, and a bridge's `leticode_model` is a program's instruction with its
+                // author on it already (`NagBy::Bridge`), so it switches at the door instead of being
+                // carded - see `ask_when_between_turns`. A line that carries a MOMENT word asks
+                // nothing - the moment is already the answer - while one that carries the ask word is
+                // the question asked for, so it is posed here too. `Harness::ask_when_between_turns`
+                // says `Plain` for every line the card cannot carry, and those are switched as they
+                // were before it existed.
                 if !subagents
+                    && by == crate::nag_pause::NagBy::Operator
                     && matches!(
                         when,
                         crate::slash::ModelsWhen::Unasked | crate::slash::ModelsWhen::Ask
                     )
                 {
-                    match h.ask_when_between_turns(line) {
+                    match h.ask_when_between_turns(line, true) {
                         crate::harness::switch_ask::BetweenTurns::Plain => {}
                         crate::harness::switch_ask::BetweenTurns::Asked(said) => {
                             return SlashReply {
@@ -4874,8 +4879,11 @@ impl<'a> Sessions<'a> {
                 if let Some(h) = self.open.get_mut(session_id) {
                     // The cause rides the stop that reached this session: a daemon closing it interrupts
                     // with `daemon_close` and its children are stopped by the daemon, while a stop that
-                    // came in over a head is this session's own act and its children go with it.
-                    h.stop_children(StopBy::from_tag(&cmd.client_request_id));
+                    // came in over a head is this session's own act and its children go with it. WHOSE
+                    // head it was is the hub's to say: a head's request id is `h<n>-<seq>` and names no
+                    // kind, so the kind is read off the head the command came on (R538).
+                    let kind = hub.as_ref().and_then(|hub| hub.kind_of(&cmd.head_id));
+                    h.stop_children(StopBy::from_tag_of(kind.as_deref(), &cmd.client_request_id));
                     // A parked turn is still owed, so a stop between turns is the one way to
                     // end it before the reset.
                     if let Some(said) = h.interrupt_a_park(reason) {
@@ -8180,6 +8188,48 @@ mod models_at_the_slash_door {
                 .model_name(),
             "deepseek/deepseek-flash",
             "the session is still answering on the door it was on"
+        );
+        drop(sessions);
+        hub.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A PROGRAM's `/models` line is an instruction, not a question. `leticode_model` sends the same
+    /// `/models NAME` through this door under `letibot-mcp`, and the card posed for it went to the
+    /// head that had asked - the bridge's own - so `Head::set_model_within` read the ack's `ok` and
+    /// returned, the model never moved, and the session sat in `asking` with its next turn waiting
+    /// (R538: `crates/bridge/tests/end_to_end.rs`'s first turn never read `running`, and every
+    /// bridge test that starts a session on a model ran it on the daemon's default instead).
+    #[test]
+    fn a_bridges_models_line_switches_at_the_slash_door_and_poses_no_card() {
+        let (dir, cfg) = an_idle_session_cfg("slash-models-bridge");
+        let parts = Parts::load(&cfg).expect("the vocabulary loads");
+        let registry = Registry::new();
+        let (mut sessions, hub) = an_idle_session(&parts, cfg, &registry);
+
+        let reply = sessions.slash_as(
+            "s-at-the-slash-door",
+            "models glm/glm-4.6",
+            crate::nag_pause::NagBy::Bridge,
+        );
+        let said = reply.lines.join("\n");
+        assert!(reply.ok, "the line was answered: {said}");
+        assert!(
+            !said.contains("asking you when it should take"),
+            "a program's line was put to a person as a question: {said}"
+        );
+        assert_eq!(
+            sessions
+                .harness("s-at-the-slash-door")
+                .expect("the session")
+                .model_name(),
+            "glm/glm-4.6",
+            "the switch was made at the door: {said}"
+        );
+        assert!(
+            card(&hub, "glm/glm-4.6").is_none(),
+            "a card was posed for a line whose author was the program asking: {:?}",
+            hub.retained().iter().map(|e| &e.event).collect::<Vec<_>>()
         );
         drop(sessions);
         hub.close();

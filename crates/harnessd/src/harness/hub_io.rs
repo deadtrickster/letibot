@@ -454,10 +454,16 @@ impl SteeringSource for HubSteering {
                     // interrupts it with `daemon_close`, and the children it takes down with it are
                     // stopped by the DAEMON - final words here (`parent`) left a two-level subtree with
                     // nothing resumable after the idle close, which is the incident this change is for.
+                    // And whose HEAD stopped it is the hub's to say: the request id is `h<n>-<seq>` and
+                    // carries no kind, so the command's own head does (R538).
+                    let by_kind = self.hub.kind_of(&cmd.head_id);
                     stop_children_first(
                         self.subagents.as_ref(),
                         &self.hub,
-                        letibot_tools::builtins::task::StopBy::from_tag(&crid),
+                        letibot_tools::builtins::task::StopBy::from_tag_of(
+                            by_kind.as_deref(),
+                            &crid,
+                        ),
                     );
                     // And the turn's ending is told: a session the operator stopped must not ring a wake
                     // for the results it held, which is a turn nobody asked for.

@@ -899,6 +899,11 @@ fn a_message_to_a_parked_child_reopens_it_from_the_store() {
 // ---------------------------------------------------------------------------
 
 /// A store source that counts how often the WHOLE store is listed.
+///
+/// Every other read a `SessionSource` offers is FORWARDED to the store, which answers it from its
+/// own index: the trait's defaults are `self.list()` filtered in memory, so a double that let them
+/// stand would count a door's single-session `lookup` as a full scan of the store and fail this test
+/// over a read the product never scans for (R538).
 struct CountingSource {
     inner: Arc<letibot_harnessd::sessions::StoreSessions>,
     lists: std::sync::atomic::AtomicUsize,
@@ -908,6 +913,21 @@ impl letibot_sessionlog::registry::SessionSource for CountingSource {
     fn list(&self) -> Vec<letibot_sessionlog::registry::StoredBrief> {
         self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         letibot_sessionlog::registry::SessionSource::list(&*self.inner)
+    }
+
+    fn lookup(
+        &self,
+        session_id: &str,
+    ) -> Option<letibot_sessionlog::registry::StoredBrief> {
+        letibot_sessionlog::registry::SessionSource::lookup(&*self.inner, session_id)
+    }
+
+    fn children_of(&self, parent_id: &str) -> Vec<letibot_sessionlog::registry::StoredBrief> {
+        letibot_sessionlog::registry::SessionSource::children_of(&*self.inner, parent_id)
+    }
+
+    fn starters(&self) -> Vec<(String, String)> {
+        letibot_sessionlog::registry::SessionSource::starters(&*self.inner)
     }
 }
 

@@ -2000,16 +2000,20 @@ pub(crate) fn serve_child_with(
                 };
                 // A plain line here between turns is the SAME question the daemon's slash door asks a
                 // root: the next turn of THIS conversation pays for a cold cache at the new door, and
-                // the next fold asks a smaller one. The one line at a child that is not a question is
-                // the one a parent's own switch forwards (`tell_the_children`, `task_model`): that
-                // parent asked once and chose, and here the line is its instruction.
-                let reply = if a_parents_models_line(
-                    &identity,
-                    sub.config().parent_session_id.as_deref(),
-                ) {
+                // the next fold asks a smaller one. Two lines are not questions. A parent's own switch
+                // forwarded here (`tell_the_children`, `task_model`) is its instruction: that parent
+                // asked once and chose. And any other program's line is an instruction too - a card is
+                // put to a person, and a bridge's `leticode_model` reads the same `/models` door a
+                // root does and would be asked itself (R538). `NagBy` is the daemon's one reading of
+                // who sent a command, so the two cases are one test.
+                let from_a_person = crate::nag_pause::NagBy::from_identity(&identity, sub_id)
+                    == crate::nag_pause::NagBy::Operator;
+                let reply = if !from_a_person
+                    || a_parents_models_line(&identity, sub.config().parent_session_id.as_deref())
+                {
                     sub.apply_a_models_line(&line)
                 } else {
-                    match sub.ask_when_between_turns(&line) {
+                    match sub.ask_when_between_turns(&line, true) {
                         crate::harness::switch_ask::BetweenTurns::Plain => {
                             sub.apply_a_models_line(&line)
                         }

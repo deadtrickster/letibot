@@ -3999,6 +3999,31 @@ fn the_cause_rides_the_interrupt_it_came_on() {
         StopBy::from_tag("nothing-of-ours").is_final(),
         "an unsaid stop refuses a resume, which is the safe way to be wrong"
     );
+    // A REAL head request id names no kind at all - `Client::next_id` writes `{head_id}-{n}` and the
+    // hub mints the head id as `h<n>` - so the kind is the caller's, and the two readings differ
+    // exactly there: this door alone cannot tell a person's Esc-Esc from the bridge's stop.
+    assert_eq!(
+        StopBy::from_tag("h1-7"),
+        StopBy::Unsaid,
+        "an id with no tag of ours says nothing about whose hand it was"
+    );
+    assert_eq!(StopBy::from_tag_of(Some("tui"), "h1-7"), StopBy::Person);
+    assert_eq!(StopBy::from_tag_of(Some("acp"), "h2-1"), StopBy::Person);
+    assert_eq!(
+        StopBy::from_tag_of(Some("remote"), "h9-3"),
+        StopBy::Person,
+        "a `remote` head is one of the four an operator attaches as"
+    );
+    assert_eq!(
+        StopBy::from_tag_of(Some("probe"), "h4-2"),
+        StopBy::Unsaid,
+        "a head that is nobody's hand says so"
+    );
+    assert_eq!(
+        StopBy::from_tag_of(Some("tui"), "daemon_close-x"),
+        StopBy::DaemonClose,
+        "a tag of the daemon's is the stronger reading: the head cannot override it"
+    );
     // An ancestor's id carries the actor after a `:` at its end (`interrupt_id`), because a session
     // id is full of the `-` this reader cuts on. The round trip is the proof of the encoding, so it
     // is run over the shapes a real handle comes in: a bare id, a subhandle, a bridge's uuid.

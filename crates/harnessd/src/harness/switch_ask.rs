@@ -834,10 +834,19 @@ impl Harness {
     ///
     /// [`BetweenTurns::Plain`] is the answer for every line the card cannot carry - a `--subagents`
     /// scope, a choice the one rule refuses (a fleet model re-seats the conversation), a switch
-    /// already waiting for its own moment, and a session nobody is at a head to answer. Then the
-    /// line is answered exactly as it was before this question existed, which is the whole rule for
-    /// a door that POSES a card rather than waiting on one.
-    pub(crate) fn ask_when_between_turns(&self, line: &str) -> BetweenTurns {
+    /// already waiting for its own moment, a session no PERSON is at a head to answer, and a line a
+    /// program sent (`from_a_person`). Then the line is answered exactly as it was before this
+    /// question existed, which is the whole rule for a door that POSES a card rather than waiting on
+    /// one.
+    ///
+    /// `from_a_person` is the caller's own reading of who sent the line, because only the door knows:
+    /// the daemon's slash door has the author it submitted under, and a parked child has the identity
+    /// on its command. A card is a question — which moment this conversation's next turn pays a cold
+    /// cache at — and a question is put to a person. A program's line (`leticode_model`, a parent's
+    /// forward) is an instruction with an author already, so it switches at once; carding it put the
+    /// question in front of the program itself, told the caller `ok` and `not made yet`, and left the
+    /// session in `asking` with its turn waiting (R538).
+    pub(crate) fn ask_when_between_turns(&self, line: &str, from_a_person: bool) -> BetweenTurns {
         // A line that already carries a MOMENT word is not a question: the moment IS its answer. The
         // slash door only brings this the two spellings that ask, and the rule lives HERE so the door
         // cannot pose a card for an answer it was already given.
@@ -855,9 +864,12 @@ impl Harness {
         else {
             return BetweenTurns::Plain;
         };
+        if !from_a_person {
+            return BetweenTurns::Plain;
+        }
         if subagents
             || self.pending_switch.is_some()
-            || !crate::answers::a_head_can_answer(&self.hub)
+            || !crate::answers::a_person_can_answer(&self.hub)
         {
             return BetweenTurns::Plain;
         }

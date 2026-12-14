@@ -95,7 +95,7 @@ fn answered(h: &mut Harness, when: crate::harness::SwitchWhen) {
 fn a_plain_line_between_turns_poses_the_card() {
     let (dir, cfg) = scratch("poses");
     let h = on_deepseek(&cfg, true);
-    match h.ask_when_between_turns("models glm/glm-4.6") {
+    match h.ask_when_between_turns("models glm/glm-4.6", true) {
         BetweenTurns::Asked(said) => {
             assert!(
                 said.contains("glm/glm-4.6") && said.contains("when it should take"),
@@ -122,7 +122,7 @@ fn the_lines_that_ask_nothing_are_answered_as_they_were() {
         "models glm/glm-4.6 on-compaction",
     ] {
         assert_eq!(
-            h.ask_when_between_turns(line),
+            h.ask_when_between_turns(line, true),
             BetweenTurns::Plain,
             "{line} is not this conversation's card"
         );
@@ -135,7 +135,7 @@ fn the_lines_that_ask_nothing_are_answered_as_they_were() {
     assert!(said.contains("when this turn ends"), "{said}");
     h.prompt_in_flight.store(false, Ordering::SeqCst);
     assert_eq!(
-        h.ask_when_between_turns("models glm/glm-4.6"),
+        h.ask_when_between_turns("models glm/glm-4.6", true),
         BetweenTurns::Plain,
         "a switch is already waiting for its moment"
     );
@@ -148,9 +148,33 @@ fn a_session_with_no_head_is_switched_and_not_asked() {
     let (dir, cfg) = scratch("no-head");
     let h = on_deepseek(&cfg, false);
     assert_eq!(
-        h.ask_when_between_turns("models glm/glm-4.6"),
+        h.ask_when_between_turns("models glm/glm-4.6", true),
         BetweenTurns::Plain,
         "with no head to answer, the line is the plain switch it always was"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A program's line is answered as the switch it is, even with a person at the seat: the card asks
+/// a person WHEN, and a program that sends `/models` has already said when (now). The door's own
+/// reading of who sent it is the caller's ([`super::Harness::ask_when_between_turns`]'s
+/// `from_a_person`), because only the door holds the author.
+#[test]
+fn a_programs_line_is_switched_and_not_asked() {
+    let (dir, cfg) = scratch("a-program");
+    let h = on_deepseek(&cfg, true);
+    assert_eq!(
+        h.ask_when_between_turns("models glm/glm-4.6", false),
+        BetweenTurns::Plain,
+        "a bridge's `leticode_model` was put to a person as a question"
+    );
+    // And the same line from a person IS the question: the gate is the sender and not the line.
+    assert!(
+        matches!(
+            h.ask_when_between_turns("models glm/glm-4.6", true),
+            BetweenTurns::Asked(_)
+        ),
+        "a person's own line is the question this door exists to ask"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -274,7 +298,7 @@ fn the_cold_row_prices_this_sessions_own_ledger() {
         letibot_tokencore::ledger::TokenLedger::new("s-ask-between-turns", &[7u32; 40_000])
             .expect("a ledger of a known size");
     let want = crate::context_claim::grouped(h.wall_count(h.session.ledger.len() as u64));
-    match h.ask_when_between_turns("models glm/glm-4.6") {
+    match h.ask_when_between_turns("models glm/glm-4.6", true) {
         BetweenTurns::Asked(_) => {}
         other => panic!("a plain line with a head at the seat asked nothing: {other:?}"),
     }

@@ -291,12 +291,20 @@ fn an_allow_all_parents_child_writes_outside_the_project_unasked() {
 /// A move to `allow-all` cannot rebuild the substrate the session opened with - the backend, its
 /// view and its fence are built at open - so the move says so. What changes at once is what is
 /// ASKED, which is the half `/mode` can deliver.
+///
+/// Only a session whose commands something BOUNDS has a substrate to keep, and the sentence reads
+/// the measurement (`commands_are_bounded`) rather than the box's name: 54cca7aa0 made the clause
+/// conditional on exactly that, because a session that opened at a point admitting everything builds
+/// no boundary at all. This fixture is the whole host on purpose - it is what a box with no user
+/// namespace can open - so both halves are asserted against the measure: where there is a boundary
+/// the clause names it, and where there is none the move says the other half of the same fact.
 #[test]
 fn a_move_to_allow_all_says_the_substrate_is_the_one_it_opened_with() {
     let dir = Scratch::new("allow-all-move");
     let mut cfg = on_the_whole_host(&dir, "s-move");
     cfg.mode = letibot_tools::mode::Mode::WRITES_ALLOWED;
     let (mut h, _cards) = open(cfg);
+    let bounded = h.commands_are_bounded();
     let said = h
         .move_mode(letibot_tools::mode::Mode::ALLOW_ALL, true)
         .expect("the point is legal for this session");
@@ -304,9 +312,21 @@ fn a_move_to_allow_all_says_the_substrate_is_the_one_it_opened_with() {
         h.config().mode.name,
         letibot_tools::mode::Mode::ALLOW_ALL_HERE.name
     );
-    assert!(
+    assert_eq!(
         said.contains("keep the substrate this session opened with"),
-        "the move did not say what it cannot change: {said}"
+        bounded,
+        "the move says what it cannot change exactly when there is a substrate to keep \
+         (commands_are_bounded: {bounded}): {said}"
+    );
+    assert_eq!(
+        said.contains("nothing confining"),
+        !bounded,
+        "and what this session's commands run inside, measured and not named \
+         (commands_are_bounded: {bounded}): {said}"
+    );
+    assert!(
+        said.contains("confirmation"),
+        "the move stands on the answer that made it: {said}"
     );
 }
 
