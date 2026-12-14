@@ -227,6 +227,7 @@ fn stamp_of(pid: u32) -> String {
 /// file goes on growing, and the restart notice names it on one line.
 #[test]
 fn a_new_daemon_adopts_a_kept_job_and_says_so_once() {
+    let _one = crate::testing::serial_stamps();
     let dir = Scratch::new("kept-adopt");
     let sid = "s-kept-adopt";
     let Some(d) = kept_by_an_earlier_daemon(
@@ -283,6 +284,7 @@ fn a_new_daemon_adopts_a_kept_job_and_says_so_once() {
 /// still `running` at the next one.
 #[test]
 fn a_reattached_jobs_end_is_noticed_by_the_daemon_that_adopted_it() {
+    let _one = crate::testing::serial_stamps();
     let dir = Scratch::new("kept-end-noticed");
     let sid = "s-kept-end-noticed";
     // Still running when the new daemon takes it back, and its end comes only when this test says
@@ -409,6 +411,7 @@ impl letibot_backend::MessagesBackend for Says {
 /// exit code, and its ending is owed to the model, not reminded as lost.
 #[test]
 fn a_kept_job_that_ended_while_detached_is_delivered_with_its_code() {
+    let _one = crate::testing::serial_stamps();
     let dir = Scratch::new("kept-ended");
     let sid = "s-kept-ended";
     let Some(d) = kept_by_an_earlier_daemon(
@@ -455,6 +458,7 @@ fn a_kept_job_that_ended_while_detached_is_delivered_with_its_code() {
 /// A row whose job nothing proves is said lost, and never adopted.
 #[test]
 fn a_kept_job_with_no_proof_is_said_lost() {
+    let _one = crate::testing::serial_stamps();
     let dir = Scratch::new("kept-lost");
     let sid = "s-kept-lost";
     let Some(mut d) = kept_by_an_earlier_daemon(
@@ -523,6 +527,7 @@ fn a_restart_of_a_vm_session_ends_its_jobs_in_one_sentence() {
 /// writes it down `detached`; a plain stop kills it, as before.
 #[test]
 fn a_restart_keeps_the_job_and_a_plain_stop_kills_it() {
+    let _one = crate::testing::serial_stamps();
     let Some(_) = letibot_tokencore::apparatus::present(
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().is_ok(),
@@ -594,6 +599,7 @@ fn a_restart_keeps_the_job_and_a_plain_stop_kills_it() {
 /// that opens the session next takes it back as running.
 #[test]
 fn a_restart_keeps_the_job_through_every_stop_step_and_the_next_daemon_takes_it_back() {
+    let _one = crate::testing::serial_stamps();
     let Some(_) = letibot_tokencore::apparatus::present(
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().is_ok(),
@@ -672,6 +678,7 @@ fn a_restart_keeps_the_job_through_every_stop_step_and_the_next_daemon_takes_it_
 /// child's own ending settled its estate and ended every scope it held.
 #[test]
 fn a_childs_host_job_is_kept_by_a_restart_and_its_end_reaches_the_child_that_comes_back() {
+    let _one = crate::testing::serial_stamps();
     let Some(_) = letibot_tokencore::apparatus::present(
         "a process-lifetime tree (cgroup v2; process groups on macOS)",
         letibot_tools::host_tree().is_ok(),

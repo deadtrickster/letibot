@@ -33,6 +33,19 @@ serial = { max-threads = 1 }
 filter = "binary(loop_closes) + binary(live_qwen) + binary(term_pane_live)"
 test-group = "serial"
 
+# `kept_jobs` spawns a real process and reads its `/proc/<pid>/stat` stamp: two of them at once on
+# a loaded box leave a spawned job whose pid is not readable yet, and the reader in the other test
+# says `pid <n> never had a stamp` (R538). Inside one binary the tests also hold
+# `crate::testing::serial_stamps` - the group is what a mutex cannot do, the gate's
+# process-per-test.
+[[profile.default.overrides]]
+filter = "test(kept_jobs)"
+test-group = "serial"
+
 [[profile.gate.overrides]]
 filter = "binary(loop_closes) + binary(live_qwen) + binary(term_pane_live)"
+test-group = "serial"
+
+[[profile.gate.overrides]]
+filter = "test(kept_jobs)"
 test-group = "serial"

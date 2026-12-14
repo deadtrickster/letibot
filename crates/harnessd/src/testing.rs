@@ -28,6 +28,21 @@ pub(crate) fn wait_until(deadline: Duration, mut cond: impl FnMut() -> bool) -> 
     }
 }
 
+/// One at a time in the whole lib binary: a test that SPAWNS a real process and reads its
+/// `/proc/<pid>/stat` stamp cannot share the run with another doing the same. Two of them at once
+/// on a loaded box leave a spawned job whose pid is not readable yet, and the reader in the other
+/// test says `pid <n> never had a stamp` (R538: `kept_jobs` at eight threads).
+///
+/// A mutex rather than a `serial` test group because the operator's run is `cargo test`, where
+/// nextest's groups do not apply; `.config/nextest.toml` puts the same tests in the group as well,
+/// so the gate holds them apart ACROSS processes, which a mutex inside one binary cannot.
+pub(crate) fn serial_stamps() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    ONE.get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
 /// A job as the daemon's listings see it: running, under the child's own scope, with nothing behind
 /// it. The rows are what a listing is about; no test needs this job to be a process.
 pub(crate) fn a_running_job(id: &str) -> JobView {

@@ -254,20 +254,17 @@ impl Harness {
             |need| match need {
                 TodoNeed::Job { handle } => {
                     // Only a word that says the job ENDED frees the wait. A row still reading
-                    // `running` has no ending to report. A handle the table does not hold at all is
-                    // an ABSENCE, and it frees the wait too: no process will ever report it, so a
-                    // row left waiting on one waits for ever - and the sentence for it already
-                    // exists (`job_ended_words`'s `None`: "not in this session's job table").
-                    // 977157427 made this arm hold the wait and left that sentence with no caller
-                    // (R538, from `job_waits::a_restore_resolves_stale_waits_on_ended_and_missing_jobs`).
+                    // `running` has no ending to report, and a handle with no row at all is an
+                    // ABSENCE: freeing on it would end a wait nothing can speak for (977157427,
+                    // pinned by `lost_job_waits::a_handle_the_store_never_heard_of_keeps_its_wait`).
                     let state = match self.job_fate(handle) {
                         JobFate::Running => return None,
                         _ if graced(handle) => return None,
                         JobFate::Ended { state } if state == "running" => return None,
-                        JobFate::Ended { state } => Some(state),
+                        JobFate::Ended { state } => state,
                         // A restart cut it off: nothing will ever report, so the wait is over.
-                        JobFate::Lost => Some(letibot_tokencore::store::LOST_AT_RESTART.to_string()),
-                        JobFate::Unknown => None,
+                        JobFate::Lost => letibot_tokencore::store::LOST_AT_RESTART.to_string(),
+                        JobFate::Unknown => return None,
                     };
                     // The instant is DECORATION and the `?`s are not this closure's: a plain block
                     // is not a try scope, so `?` here returned from the whole `|need| match need`
@@ -283,7 +280,7 @@ impl Harness {
                     })();
                     Some(letibot_tools::builtins::todo::job_ended_words(
                         handle,
-                        state.as_deref(),
+                        Some(&state),
                         at.as_deref(),
                     ))
                 }
