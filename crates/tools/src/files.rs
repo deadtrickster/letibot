@@ -562,6 +562,7 @@ impl FileLedger {
     /// The one key every spelling of a file is filed under: `~` expanded as the backend expands it
     /// (so `~/x` and `/home/<who>/x` agree), a relative path resolved against the workspace root,
     /// and an ABSOLUTE path put through [`real_path`] - a link in a spelling is not a second file.
+    /// A relative path with no root to join is kept as written: the cwd is not its root.
     /// Then lexically normalised, so `.`, `..` and empty segments agree.
     pub fn key(&self, path: &str) -> String {
         let home = self.home.as_deref().unwrap_or("");
@@ -570,7 +571,11 @@ impl FileLedger {
             // The root is resolved once, at [`FileLedger::under`], so what joins it needs no
             // syscall - and a file that does not exist yet (`write`) is still one key both ways.
             Some(root) if !expanded.starts_with('/') => normalise(&format!("{root}/{expanded}")),
-            _ => normalise(&real_path(&expanded)),
+            // `real_path` only for ABSOLUTE spellings: a relative one would resolve against the
+            // PROCESS cwd, and a key that moves with the working directory is not a fact about
+            // the file - a ledger with no root keys it as written, which is all it can know.
+            _ if expanded.starts_with('/') => normalise(&real_path(&expanded)),
+            _ => normalise(&expanded),
         }
     }
 
