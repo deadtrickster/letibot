@@ -374,7 +374,7 @@ fn a_provider_trouble_wakes_the_bridge_and_the_model_verb_moves_the_session() {
         "the first turn went to the model the session started on"
     );
     let moved = bridge
-        .set_model(&world.session, MOVED)
+        .set_model(&world.session, MOVED, None)
         .expect("the switch is accepted");
     assert_eq!(moved["model"], MOVED, "{moved}");
     assert!(
@@ -412,7 +412,7 @@ fn a_provider_trouble_wakes_the_bridge_and_the_model_verb_moves_the_session() {
         .attach(&world.worktree.display().to_string(), &world.session, true)
         .expect("a watching attach");
     let refused = watcher
-        .set_model(&world.session, "deepseek/deepseek-chat")
+        .set_model(&world.session, "deepseek/deepseek-chat", None)
         .expect_err("a watched session is not this bridge's to move");
     assert!(
         refused.contains("watch_only") && refused.contains("watched, not held"),

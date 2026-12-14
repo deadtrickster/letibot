@@ -32,7 +32,7 @@ use letibot_sessionlog::protocol::{
 use letibot_sessionlog::view::{
     CallState, OpenDecision, Snapshot, SnapshotItem, TurnState as ViewTurnState,
 };
-use letibot_tools::builtins::task::Placement;
+use letibot_tools::builtins::task::{ModelWhen, Placement};
 use letibot_transcript::{ToolOutcome, TranscriptItem};
 use serde_json::{Value, json};
 
@@ -410,10 +410,36 @@ impl Ring {
     }
 }
 
+/// The model a `/models` line asks for, and nothing for a line that is not one. A pending-switch
+/// sentence names this word, which is how such a sentence is tied to the call that caused it.
+fn switch_target(line: &str) -> Option<String> {
+    line.strip_prefix("models ")?
+        .split_whitespace()
+        .next()
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+}
+
+/// Whether a warning code is the daemon's answer to a model switch and which way it answers, the
+/// way `slash_verdict` says it for a verb's reply. A switch whose moment the round in flight reads
+/// is answered by these two codes and by NO slash reply (`harness/hub_io::switch_asked`).
+fn switch_verdict(code: &str) -> Option<bool> {
+    match code {
+        "model_switch_pending" => Some(true),
+        "model_switch_not_applied" => Some(false),
+        _ => None,
+    }
+}
+
 /// The `/models` line, spelled once: the send that waits and the one that does not must reach the
 /// daemon as the same command, or a queued switch and a waited-for one would be two different verbs.
-fn model_line(want: &str) -> String {
-    format!("models {}", want.trim())
+///
+/// The moment is spelled ALWAYS, `turn-end` included: a word the caller named has to be sayable, or
+/// the moment is only as good as the door that happens to read it. A bare line is a different
+/// question - the one a stalled round cuts for as `now` would (R421) - so spelling it is also what
+/// keeps `turn-end` meaning the turn's end rather than whatever the round felt like.
+fn model_line(want: &str, when: ModelWhen) -> String {
+    format!("models {} {}", want.trim(), when.word())
 }
 
 /// The first line of a message, cut to `max` characters. Characters rather than
@@ -631,6 +657,17 @@ pub struct State {
     /// How many such answers have landed, so a caller can tell the one it is waiting for from
     /// the one it was already holding when it asked.
     pub slashes: u64,
+    /// The daemon's sentence about a model switch asked for while a turn ran, with whether it was
+    /// taken. `model_switch_pending` (recorded for its moment) and `model_switch_not_applied`
+    /// (refused) are the ONLY answer a `/models <name> <when>` line gets when its moment is read by
+    /// the round in flight: that round applies the line itself and answers with the warning, and no
+    /// `slash` reply is sent for it (`harness/hub_io::switch_asked`,
+    /// `harness/turns::apply_queued_model`). A caller that waited only for the reply would sit out
+    /// its patience on a switch that did happen. The sentence names the target verbatim, which is
+    /// what makes it matchable to the line that asked for it.
+    pub switch_said: Option<(bool, String)>,
+    /// How many such sentences have landed - the same baseline trick as [`State::slashes`].
+    pub switch_says: u64,
     /// What answers this session's turns, as `/models` spells it: the model the last round was
     /// sent to. Empty until a turn has run under this head, which is *not known*, not *local*.
     pub model: String,
@@ -1501,6 +1538,12 @@ impl State {
                     self.slash = Some(SlashSaid::of(&detail, ok));
                     self.slashes += 1;
                 }
+                // A switch the round in flight read for a later moment is answered HERE, in the
+                // pending line's own words, and by no `slash` reply at all. See [`State::switch_said`].
+                if let Some(ok) = switch_verdict(&code) {
+                    self.switch_said = Some((ok, detail.clone()));
+                    self.switch_says += 1;
+                }
                 // The daemon's own answer to a limit is news of its own: the channel push reports
                 // `resumed`. A park is not counted here: its `ProviderTrouble` carries the instant
                 // and is the one report of it.
@@ -2022,6 +2065,10 @@ impl Head {
             // whole `said`; a status copy carries none of it, on the same argument as `peek`.
             slash: None,
             slashes: g.slashes,
+            // The same argument as `slash` above: only the verb that asked for a switch reads its
+            // sentence, and it reads the live state. A status copy carries the count, not the prose.
+            switch_said: None,
+            switch_says: g.switch_says,
             // Carried, unlike the peek: `leticode_status` answers both, and neither is a payload.
             model: g.model.clone(),
             last_trouble: g.last_trouble.clone(),
@@ -2442,17 +2489,22 @@ impl Head {
     /// Put this session on the model the caller named: the daemon's `/models` verb, which
     /// is per SESSION. It writes the session's own row, so a restart restores it; a refusal
     /// is the answer, not a silence, because a brief must not run on a model nobody asked for.
-    pub fn set_model(&self, want: &str) -> Result<String, String> {
-        self.set_model_within(want, MODEL_PATIENCE)
+    ///
+    /// `when` is the MOMENT the switch stands - the same four words a head's `/models <name> <when>`
+    /// takes, read by the same door. Of a running turn, `turn-end` means that turn finishes on the
+    /// model it started on; asked between turns, the moment is the next request whatever word was
+    /// sent, and the daemon's own sentence says which of the two happened.
+    pub fn set_model(&self, want: &str, when: ModelWhen) -> Result<String, String> {
+        self.set_model_within(want, when, MODEL_PATIENCE)
     }
 
     /// Send the same `/models` line and do not wait for its answer: a session whose worker is still
     /// opening queues it and applies it, in the order the commands arrived, when it does. A refusal
     /// is not lost - the daemon says it as a warning on the session, which `leticode_status` shows.
-    pub fn queue_model(&self, want: &str) -> Result<(), String> {
+    pub fn queue_model(&self, want: &str, when: ModelWhen) -> Result<(), String> {
         self.may_write()?;
         let mut c = self.said_client()?;
-        c.slash(0, &model_line(want))
+        c.slash(0, &model_line(want, when))
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
@@ -2469,18 +2521,53 @@ impl Head {
     }
 
     /// [`Head::set_model`] with the wait named, so the silence it reports is testable.
-    pub fn set_model_within(&self, want: &str, patience: Duration) -> Result<String, String> {
+    pub fn set_model_within(
+        &self,
+        want: &str,
+        when: ModelWhen,
+        patience: Duration,
+    ) -> Result<String, String> {
         self.may_write()?;
-        self.slash_said(&model_line(want), patience)
+        self.slash_said(&model_line(want, when), patience)
+    }
+
+    /// Send a slash line the caller wrote and wait for its answer. This is the daemon's own verb
+    /// door - the same frame a head's typed line rides, and the same refusal for a verb that is a
+    /// person's. WHICH lines a seat may run is the tool's decision, not this one's.
+    pub fn run_slash(&self, line: &str) -> Result<String, String> {
+        self.run_slash_within(line, MODEL_PATIENCE)
+    }
+
+    /// [`Head::run_slash`] with the wait named, so a test reports the silence it caused.
+    pub fn run_slash_within(&self, line: &str, patience: Duration) -> Result<String, String> {
+        self.may_write()?;
+        self.slash_said(line.trim(), patience)
+    }
+
+    /// [`Head::run_slash`] without waiting for the answer: a session whose worker is still opening
+    /// queues the line and runs it in the order the commands arrived.
+    pub fn queue_slash(&self, line: &str) -> Result<(), String> {
+        self.may_write()?;
+        let mut c = self.said_client()?;
+        c.slash(0, line.trim())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     /// Send a slash verb and wait for the answer to THIS line. A slash reply comes back as a
     /// `slash` / `slash_refused` warning, so the wait is for the reply that carries this line and
     /// not for any reply: an answer to a verb typed earlier is still in the state.
+    ///
+    /// A `/models <name> <when>` line asked of a running turn has a SECOND answer, and it is not a
+    /// slash reply: the round in flight reads the moment itself and says the pending line, or
+    /// refuses it ([`State::switch_said`]) - `slash_verdict` counts neither code, so a wait for the
+    /// reply alone would time out on a switch that happened. The sentence names the model the line
+    /// asked for, which is what ties it back to this call.
     fn slash_said(&self, line: &str, patience: Duration) -> Result<String, String> {
-        let before = {
+        let target = switch_target(line);
+        let (before, said_before) = {
             let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            g.slashes
+            (g.slashes, g.switch_says)
         };
         {
             let mut c = self.said_client()?;
@@ -2498,6 +2585,12 @@ impl Head {
                 } else {
                     Err(said.said)
                 };
+            }
+            if g.switch_says > said_before
+                && let Some((ok, said)) = g.switch_said.clone()
+                && target.as_ref().is_some_and(|t| said.contains(t.as_str()))
+            {
+                return if ok { Ok(said) } else { Err(said) };
             }
             if let Some(why) = &g.closed {
                 return Err(format!("the daemon closed this connection: {why}"));

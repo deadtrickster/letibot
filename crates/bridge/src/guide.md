@@ -113,6 +113,11 @@ a turn for it when the current one ends. Correcting a child is this, not stoppin
 names the other lane: the line waits for the running turn to end and opens a turn of its own, which
 is what "do that after this" means. A session of another project is prompted through its own daemon
 with a dm's consent: it needs `because`, the seq of the operator's message you are acting on.
+**A slash line is a command, not a prompt.** A `text` that begins with `/` and a word the daemon
+knows as a verb is never delivered to the model as its next row: `/models …` RUNS there and its
+answer comes back, and any other verb is refused with the pointer. The rest are a person's own
+commands at a head (`/gate`, `/queue`, `/note`, `/login`), and only a keystroke runs one; a line that
+merely starts with a path (`/home/dead/x is broken`) is an ordinary prompt and is not refused.
 `leticode_todo` writes rows on the board of a session this bridge drives, under this seat's handle
 and never as the operator's or the model's; a row named again takes the new status and the rows
 take the order given, and the model is told at its next turn.
@@ -155,9 +160,13 @@ the instant the word was given. A first `allow-all`, another seat's ask, and a s
 confirmed still end at a person - and a session with no head attached is refused AT ONCE, in the
 daemon's own words, naming the command that attaches one: nothing is queued, and asking again
 before somebody attaches gets the same refusal. `leticode_model` moves
-a running session to another model without restarting it: a switch that arrives mid-turn takes
-effect when the turn ends, never inside one, because the rest of a half-finished turn belongs to
-the model that started it.
+a running session to another model without restarting it: by default a switch that arrives mid-turn
+takes effect when the turn ends, never inside one, because the rest of a half-finished turn belongs
+to the model that started it. `when` names the moment instead, and it is the same four words a head's
+`/models <name> <when>` takes through the same door: `turn-end` (that default), `next-round` at the
+running turn's next round, `now` cancels the call in flight and asks it again on the new model, and
+`on-compaction` waits for the next fold. Asked while no turn is running, every word is the next
+request; the reply carries the word and the daemon's own sentence saying which moment it read.
 
 ## This seat's own board
 

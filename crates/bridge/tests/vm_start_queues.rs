@@ -141,7 +141,9 @@ fn a_start_on_a_placed_session_queues_the_model_the_mode_and_the_brief() {
     assert_eq!(
         order,
         vec![
-            format!("slash:models {MODEL}"),
+            // R543: the line spells its moment, `turn-end` included — a queued switch that means
+            // the turn's end has to say so, or a stalled round cuts it for as `now` would.
+            format!("slash:models {MODEL} turn-end"),
             "mode:allow-all".to_string(),
             "prompt".to_string()
         ],

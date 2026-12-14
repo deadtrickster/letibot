@@ -216,6 +216,14 @@ mod tests {
             "takes effect when the turn ends",
         ),
         (
+            "a model switch may name another moment",
+            "`when` names the moment instead",
+        ),
+        (
+            "a slash line into a session is a command, not a prompt",
+            "A slash line is a command, not a prompt",
+        ),
+        (
             "a seat's job runs without a shell",
             "verbatim under no shell",
         ),

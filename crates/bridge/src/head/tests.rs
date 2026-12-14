@@ -197,7 +197,7 @@ fn a_silent_session_is_reported_with_the_wait_and_the_cause() {
     };
     let h = Head::attach(&d, "s").expect("attach");
     let why = h
-        .set_model_within("glm", Duration::from_millis(300))
+        .set_model_within("glm", ModelWhen::TurnEnd, Duration::from_millis(300))
         .expect_err("nobody answers");
     assert!(
         why.contains("300ms") && why.contains("still opening") && why.contains("once"),
@@ -208,6 +208,86 @@ fn a_silent_session_is_reported_with_the_wait_and_the_cause() {
         "a host's first open fits"
     );
     server.shutdown();
+}
+
+/// A daemon that records every line it is sent and answers nothing: what the `when` word costs on
+/// the wire. BOTH moments must be spelled, `turn-end` included - a bare `models <name>` asked of a
+/// running turn is read as `now`, which cancels the call in flight and asks again on the new model,
+/// and that is exactly what the tool's default promises not to do. (Measured on the base build: the
+/// reply to a bare mid-turn line was "the call in flight on … is cancelled and asked again on …".)
+#[test]
+fn a_model_switch_spells_its_moment_on_the_line() {
+    use std::io::{BufRead, BufReader, Write};
+    let socket = letibot_sessionlog::testing::scratch_root()
+        .join(format!("bridge-when-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded = seen.clone();
+    let stub = std::thread::spawn(move || {
+        // One connection, as `a_daemon_at`: a listener that kept accepting holds the join for ever.
+        if let Some(Ok(stream)) = listener.incoming().next() {
+            let mut writer = stream.try_clone().expect("a writer");
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                return;
+            }
+            let hello = ServerFrame::Hello {
+                protocol_version: letibot_sessionlog::PROTOCOL_VERSION,
+                session_id: "s".into(),
+                head_id: "h".into(),
+                dropped: 0,
+                snapshot: None,
+                resumed_from: Some(0),
+                scrubbed: Default::default(),
+                wiring: Default::default(),
+                sessions: Vec::new(),
+            };
+            let _ = writeln!(writer, "{}", serde_json::to_string(&hello).expect("json"));
+            line.clear();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                recorded.lock().unwrap().push(line.trim().to_string());
+                line.clear();
+            }
+        }
+    });
+    let d = crate::daemon::Daemon {
+        workspace: socket.clone(),
+        key: "k".into(),
+        socket,
+        log: Default::default(),
+        store: Default::default(),
+        placement: None,
+        started: false,
+    };
+    let h = Head::attach(&d, "s").expect("attach");
+    // Neither is answered and that is the point: the LINE is the measurement, not the answer.
+    assert!(
+        h.set_model_within("glm", ModelWhen::TurnEnd, Duration::from_millis(250))
+            .is_err(),
+        "nobody answers this daemon"
+    );
+    assert!(
+        h.set_model_within("glm", ModelWhen::OnCompaction, Duration::from_millis(250))
+            .is_err(),
+        "nobody answers this daemon"
+    );
+    let lines = seen.lock().unwrap().clone();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(r#""line":"models glm turn-end""#)),
+        "the default spells the moment it means: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains(r#""line":"models glm on-compaction""#)),
+        "the asked-for moment rides the same way: {lines:?}"
+    );
+    drop(h);
+    stub.join().ok();
 }
 
 /// A daemon at an older protocol: it greets with the version asked for, records every frame it is

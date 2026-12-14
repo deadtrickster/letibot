@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use letibot_sessionlog::PromptDelivery;
-use letibot_tools::builtins::task::Placement;
+use letibot_tools::builtins::task::{ModelWhen, Placement};
 use letibot_tools::remote::Hosts;
 
 use crate::daemon;
@@ -678,10 +678,12 @@ impl Bridge {
         let placed = placement.is_vm() || placement.host().is_some();
         let mut queued: Vec<&str> = Vec::new();
         if let Some(m) = model {
+            // A session that has answered nothing yet has no turn to end, so the moment is the next
+            // request whatever word is spelled; `turn-end` is the word the tool itself defaults to.
             let set = if placed {
-                h.queue_model(m)
+                h.queue_model(m, ModelWhen::TurnEnd)
             } else {
-                h.set_model(m).map(|said| {
+                h.set_model(m, ModelWhen::TurnEnd).map(|said| {
                     answer["model_said"] = json!(said);
                 })
             };
@@ -1063,6 +1065,10 @@ impl Bridge {
     /// [`Bridge::send`] that also reaches a session this bridge does not hold, citing `because`,
     /// the seq of the operator's message it acts on, when the session is another project's, and on
     /// the lane asked for: `Queue` waits for the running turn to end and opens one of its own.
+    ///
+    /// A line that begins with a verb is a COMMAND, not a prompt: its words are meant for the
+    /// daemon, and delivering them as a turn's next row asks a model to read an instruction nobody
+    /// sent it. See [`slash_line`] for which verbs run and which are refused.
     pub fn send_because(
         &self,
         session: &str,
@@ -1072,6 +1078,13 @@ impl Bridge {
     ) -> Result<Value, String> {
         if text.trim().is_empty() {
             return Err("`text` is empty: an empty prompt starts no turn".into());
+        }
+        // Decided before the session is reached, so a refusal costs no round trip and needs no head:
+        // the line is what is wrong with it, not the session.
+        match slash_line(text) {
+            SendLine::Prompt => {}
+            SendLine::Refuse => return Err(SLASH_NOT_HERE.into()),
+            SendLine::Run(line) => return self.run_command(session, line),
         }
         let h = match self.head(session) {
             Ok(h) => h,
@@ -1088,6 +1101,24 @@ impl Bridge {
             "session": session,
             "lane": lane_word(delivery),
         }))
+    }
+
+    /// Run one of the daemon's verbs for a seat and say what it answered - the same door a head's
+    /// typed line rides. A session whose worker is still opening queues it, as a model switch does.
+    fn run_command(&self, session: &str, line: &str) -> Result<Value, String> {
+        let verb = line.split_whitespace().next().unwrap_or("").to_string();
+        let h = self.head_or_child(session)?;
+        if in_a_vm(&h) {
+            h.queue_slash(line)?;
+            return Ok(json!({
+                "session": session,
+                "command": verb,
+                "queued": true,
+                "said": "queued until the daemon takes the line; `leticode_status` says what it did",
+            }));
+        }
+        let said = h.run_slash(line)?;
+        Ok(json!({ "session": session, "command": verb, "said": said }))
     }
 
     /// A prompt into a session another head drives, through its own daemon, stored as this
@@ -1466,7 +1497,12 @@ impl Bridge {
     /// A CHILD is a session with a model of its own, so a `…-sub-…` id answers this too, through the
     /// same door `leticode_mode` uses. Before it the verb was unreachable for the one session an
     /// operator was looking at: `/models` is a line, and a line has one addressee.
-    pub fn set_model(&self, session: &str, model: &str) -> Result<Value, String> {
+    pub fn set_model(
+        &self,
+        session: &str,
+        model: &str,
+        when: Option<&str>,
+    ) -> Result<Value, String> {
         let model = model.trim();
         if model.is_empty() {
             return Err(
@@ -1475,25 +1511,40 @@ impl Bridge {
                     .into(),
             );
         }
+        // The moment BEFORE the session is looked up: a word that names no moment is the caller's
+        // mistake and is answered as one, not after a round trip. The four words are the same four a
+        // head's `/models <name> <when>` takes, and the door behind is the same one.
+        let when = match when {
+            None => ModelWhen::TurnEnd,
+            Some(w) => ModelWhen::of_word(w).ok_or_else(|| {
+                format!(
+                    "`when` is `{w}`: name one of {}, or leave it out for `{}`",
+                    ModelWhen::WORDS.join(", "),
+                    ModelWhen::TurnEnd.word()
+                )
+            })?,
+        };
         let h = self.head_or_child(session)?;
         // The same rule as the mode: a session whose worker is opening cannot answer `/models`, and
         // giving up on it is how a package's brief came to run on the daemon's own model.
         if in_a_vm(&h) {
-            h.queue_model(model)?;
+            h.queue_model(model, when)?;
             return Ok(json!({
                 "session": session,
                 "model": model,
+                "when": when.word(),
                 "queued": true,
                 "said": "queued until the VM is up: the switch is applied, in order, when the \
                          session's worker opens. `leticode_status` names the model it is on",
             }));
         }
-        let said = h.set_model(model)?;
+        let said = h.set_model(model, when)?;
         Ok(json!({
             "session": session,
             "model": model,
-            // The daemon's own sentence, which says when it takes: `turns go to … from the next one
-            // on`, or `… when this turn ends`.
+            // The moment the caller asked for, beside the daemon's own sentence saying which moment
+            // it read: `turns go to … when this turn ends`, or the next request, between turns.
+            "when": when.word(),
             "said": said,
         }))
     }
@@ -2274,13 +2325,14 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_send",
-            "Send a line into a session as this seat's: steer the running turn, or `queue` it \
-             for a turn of its own after that one.",
+            "Send a line into a session as this seat's: steer the running turn, or `queue` it for \
+             a turn of its own after that one. A line starting with a slash runs as a command, \
+             never as a prompt.",
             json!({
                 "type": "object",
                 "properties": {
                     "session": { "type": "string", "description": "The id `leticode_start` answered, or the session's name (the `/rename` title or its slug) in this folder. Another folder's session by id." },
-                    "text": { "type": "string", "description": "What to say to the session." },
+                    "text": { "type": "string", "description": "What to say to the session. A line starting with `/models` is RUN as the daemon's verb and its answer comes back; another verb the daemon knows (`/gate`, `/queue`, `/note`) is refused, being a person's own command at a head. A line that only starts with a path (`/home/dead/x is broken`) is an ordinary prompt." },
                     "queue": { "type": "boolean", "description": "Omitted, the line steers: a running turn takes it at its next step boundary. True, it waits for that turn to end and opens a turn of its own. Nothing changes when no turn is running." },
                     "because": { "type": "integer", "description": "The seq of the operator's message this acts on: needed for a session of another project that this bridge does not hold." }
                 },
@@ -2406,13 +2458,14 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_model",
-            "Move a running session to another model without restarting it, from the end of the \
-             turn it is in.",
+            "Move a running session to another model without restarting it, at the end of its \
+             current turn unless `when` names another moment.",
             json!({
                 "type": "object",
                 "properties": {
                     "session": { "type": "string", "description": "The session id, or its name (the `/rename` title or its slug) in this folder." },
-                    "model": { "type": "string", "description": "What should answer from now on: a provider name (`deepseek`, `glm`, `grok`), `provider/model`, or `local` for this box's own server. A name this box cannot serve is refused by name and nothing changes." }
+                    "model": { "type": "string", "description": "What should answer from now on: a provider name (`deepseek`, `glm`, `grok`), `provider/model`, or `local` for this box's own server. A name this box cannot serve is refused by name and nothing changes." },
+                    "when": { "type": "string", "enum": ["turn-end", "next-round", "now", "on-compaction"], "description": "The MOMENT the switch stands - the same four words a head's `/models <name> <when>` takes, through the same door. Default `turn-end`: the turn in flight finishes on the model it started on. `next-round` takes it at that turn's next round, `now` cancels the call in flight and asks again on the new model, `on-compaction` waits for the next fold. Asked while no turn runs, every word means the next request. The reply says which moment the session took." }
                 },
                 "required": ["session", "model"]
             }),
@@ -2668,6 +2721,51 @@ struct Prepared {
     path: std::path::PathBuf,
 }
 
+/// What a line that reaches `leticode_send` is: a command to run, a command not to run, or the
+/// words to say to the model.
+enum SendLine<'a> {
+    /// The daemon's verb line WITHOUT its slash - the shape `ClientFrame::Slash` carries, which is
+    /// what a head's typed line arrives as and what the answer's echo is compared against.
+    Run(&'a str),
+    /// A verb the daemon knows that this door does not run. Refused, with nothing sent.
+    Refuse,
+    /// Not a command at all: the ordinary case, which includes a line opening with a path.
+    Prompt,
+}
+
+/// What a refused verb says. The rest of the daemon's verbs are a person's own commands - a grant,
+/// a landing, a login, a `clear` - and the tree lets only a keystroke run one (`answers.rs` refuses
+/// a card for them the same way). Running them from a model-driven seat would hand the seat what the
+/// operator holds; delivering them as a prompt is worse, because it shows a model an instruction it
+/// cannot act on and answers nothing.
+const SLASH_NOT_HERE: &str = "a line that begins with a slash is a command, not a prompt, and this \
+     door runs only `/models`. The rest (`/gate`, `/queue`, `/note`, `/login`, `/clear`, ...) are the \
+     operator's own commands, typed at a head. Move the model with `leticode_model`, which takes the \
+     same `when`; a line that only starts with a path (`/home/dead/x is broken`) is an ordinary \
+     prompt and is not what this refuses.";
+
+/// The rule, in one place. `/models` runs because moving the model is exactly what a seat is asked
+/// to do and the daemon's door for it is per-session; every OTHER word the daemon lists as a verb
+/// (`slash::VERBS`) is refused. A word it does not list is left alone: a path (`/home/dead/x`), a
+/// URL, a line that opens with a slash by accident - none is a command, and swallowing a prompt is a
+/// worse failure than letting one through.
+fn slash_line(text: &str) -> SendLine<'_> {
+    let Some(rest) = text.trim().strip_prefix('/') else {
+        return SendLine::Prompt;
+    };
+    let rest = rest.trim();
+    let Some(first) = rest.split_whitespace().next() else {
+        return SendLine::Prompt;
+    };
+    if first == "models" {
+        return SendLine::Run(rest);
+    }
+    if letibot_harnessd::slash::VERBS.contains(&first) {
+        return SendLine::Refuse;
+    }
+    SendLine::Prompt
+}
+
 /// The lane a send took, as the answer spells it back to the caller.
 fn lane_word(delivery: PromptDelivery) -> &'static str {
     match delivery {
@@ -2823,7 +2921,8 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
         "leticode_model" => {
             let session = session_arg(bridge, args)?;
             let model = arg_str(args, "model")?;
-            bridge.set_model(&session, &model)
+            let when = arg_opt_str(args, "when")?;
+            bridge.set_model(&session, &model, when.as_deref())
         }
         "leticode_asks" => bridge.asks(&session_arg(bridge, args)?),
         "leticode_answer" => {
@@ -3655,5 +3754,57 @@ mod tests {
             e.contains("no session `s-rootless` is held by this bridge"),
             "{e}"
         );
+    }
+
+    /// R543: `when` is the same four words a head's `/models <name> <when>` takes. A fifth word is
+    /// the caller's mistake and is answered with the list - before the session is looked up, so a
+    /// bridge holding nothing still says what is wrong with the CALL.
+    #[test]
+    fn a_when_word_that_names_no_moment_is_refused_with_the_list() {
+        let e = Bridge::new()
+            .set_model("s-1", "glm/glm-4.6", Some("sometime"))
+            .expect_err("no such moment");
+        assert!(e.contains("`when` is `sometime`"), "{e}");
+        for w in ModelWhen::WORDS {
+            assert!(e.contains(w), "the refusal names `{w}`: {e}");
+        }
+        assert!(e.contains("leave it out"), "it says the default too: {e}");
+    }
+
+    /// The slash decision is about the LINE, so it is made before the session is reached: a refusal
+    /// costs no round trip, needs no head, and never names the session it was aimed at.
+    #[test]
+    fn a_verb_line_is_refused_as_a_verb_and_never_reaches_a_session() {
+        let e = Bridge::new()
+            .send_because("s-1", "/gate grant adj-1", None, PromptDelivery::Steer)
+            .expect_err("a grant is a person's own command");
+        assert!(e.contains("runs only `/models`"), "{e}");
+        assert!(e.contains("leticode_model"), "it points at the door: {e}");
+        assert!(!e.contains("s-1"), "the session was never looked up: {e}");
+    }
+
+    /// Which lines are commands. `/models` runs - alone it is the listing, which asks nothing; every
+    /// other verb the daemon lists is refused; and a word the daemon does not list is left alone.
+    /// Swallowing a prompt is the worse failure, which is why the weight of this test is on the last
+    /// four cases and not the first three.
+    #[test]
+    fn a_line_is_a_command_only_when_the_daemon_lists_the_verb() {
+        assert!(
+            matches!(
+                slash_line("/models glm turn-end"),
+                SendLine::Run("models glm turn-end")
+            ),
+            "the verb line arrives without its slash, as a head's typed line does"
+        );
+        assert!(matches!(slash_line("/models"), SendLine::Run("models")));
+        assert!(matches!(slash_line("/queue approve m-1"), SendLine::Refuse));
+        assert!(matches!(slash_line("/gate grant adj-1"), SendLine::Refuse));
+        assert!(matches!(
+            slash_line("/home/dead/x is broken"),
+            SendLine::Prompt
+        ));
+        assert!(matches!(slash_line("//notes"), SendLine::Prompt));
+        assert!(matches!(slash_line("/"), SendLine::Prompt));
+        assert!(matches!(slash_line("glm please"), SendLine::Prompt));
     }
 }

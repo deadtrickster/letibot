@@ -473,7 +473,7 @@ fn the_mode_and_model_tools_move_a_child_the_bridge_can_see() {
     // asked for a session this bridge had started; now it goes through the child's own door, and
     // the head's wait is answered by the sentence the child's serve loop publishes.
     let switched = bridge
-        .set_model(&child, "glm/glm-4.6")
+        .set_model(&child, "glm/glm-4.6", None)
         .expect("the model tool reaches a child the bridge can see");
     assert!(
         switched.to_string().contains("glm-4.6"),
