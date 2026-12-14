@@ -108,6 +108,16 @@ pub(crate) struct SwitchAsk {
     /// the steering poll, which has no way back to the harness, so the row is written here - and a
     /// parent reading its child's row sees the wait rather than the model the wait will replace.
     pub(crate) registry: Arc<letibot_sessionlog::registry::Registry>,
+    /// The row THIS door last published: the line it merged, with its model and moment. One key is
+    /// shared with the switch a turn pends at its boundary, so "take my row out" has to mean *if it
+    /// is still mine* - a blind drop would take the pended switch's line with it and leave the head
+    /// with nothing to draw until the next full publish (R537).
+    wrote: Mutex<Option<letibot_sessionlog::protocol::SettingRow>>,
+    /// The row a switch PENDED at a boundary stands for, as the harness last published it: written by
+    /// `publish_settings`, which is where the harness reads its own `pending_switch`. This door
+    /// cannot see that field, and a line coming off must put the pended row back rather than leave
+    /// the key empty - the two facts are one key (R537).
+    pended: Mutex<Option<letibot_sessionlog::protocol::SettingRow>>,
 }
 
 impl SwitchAsk {
@@ -128,7 +138,16 @@ impl SwitchAsk {
             session_id,
             providers_file,
             registry,
+            wrote: Mutex::new(None),
+            pended: Mutex::new(None),
         }
+    }
+
+    /// The row a switch pended at a boundary stands for, as the harness just published it (`None`
+    /// when nothing is pended). Called from the one place that reads the harness's own
+    /// `pending_switch` for the row, so the two cannot drift into two opinions about the key.
+    pub(crate) fn note_pended(&self, row: Option<letibot_sessionlog::protocol::SettingRow>) {
+        *self.pended.lock().unwrap_or_else(|e| e.into_inner()) = row;
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Asked>> {
@@ -157,18 +176,39 @@ impl SwitchAsk {
 
     /// Say the stash to the registry: the row goes in while a line stands, and comes out when one
     /// that stood is gone. Every mutation of the cell ends here, so the row cannot outlive the cell
-    /// or arrive before it - and a switch that has become a `PendingSwitch` keeps its own row, which
-    /// this never touches, because it drops only what it wrote.
+    /// or arrive before it.
+    ///
+    /// A line and a switch pended at a boundary are two facts under ONE key, so the row that goes in
+    /// when a line comes off is not always nothing: when a switch is still pended its own row is put
+    /// back, and a row that is neither that one's nor this door's is left alone (R537).
     fn sync_pending_row(&self, was_line: bool) {
         match self.pending_row() {
             Some(row) => {
-                self.registry.merge_setting(&self.session_id, row);
+                self.registry.merge_setting(&self.session_id, row.clone());
+                *self.wrote.lock().unwrap_or_else(|e| e.into_inner()) = Some(row);
             }
             None if was_line => {
-                self.registry.drop_setting(
-                    &self.session_id,
-                    letibot_sessionlog::protocol::MODELS_PENDING_KEY,
-                );
+                let mine = self.wrote.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(row) = self
+                    .pended
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                {
+                    self.registry.merge_setting(&self.session_id, row);
+                    return;
+                }
+                let now = self
+                    .registry
+                    .settings(&self.session_id)
+                    .into_iter()
+                    .find(|r| r.key == letibot_sessionlog::protocol::MODELS_PENDING_KEY);
+                if now.is_some() && now == mine {
+                    self.registry.drop_setting(
+                        &self.session_id,
+                        letibot_sessionlog::protocol::MODELS_PENDING_KEY,
+                    );
+                }
             }
             None => {}
         }

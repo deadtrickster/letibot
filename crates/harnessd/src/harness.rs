@@ -1842,6 +1842,10 @@ impl Harness {
         // The switch waiting for its moment, for the head that draws its shortcuts: absent with
         // nothing pending, which is what clears the line on a head that attached mid-turn.
         rows.extend(SwitchWhen::row(self.pending_switch.as_ref()));
+        // And the same row, kept by the door that stashes a shortcut line: one key, two doors, and a
+        // line coming off has to put a pended switch's row back rather than leave the key empty.
+        self.switch_ask
+            .note_pended(SwitchWhen::row(self.pending_switch.as_ref()));
         // A `next-round` or `now` line the turn has taken up but not yet read at its boundary is a
         // switch waiting as much as a pended one, and the ask says it the moment it is taken. Only
         // while nothing is pended: one key, and a pended switch is the further-along fact.

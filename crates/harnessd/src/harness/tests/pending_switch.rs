@@ -439,3 +439,95 @@ fn a_fold_bound_switch_waits_across_a_restart_for_a_fold() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The pending line of a session, as the head reads it: the model and the moment word.
+fn pending_row(
+    registry: &letibot_sessionlog::registry::Registry,
+    id: &str,
+) -> Option<(String, String)> {
+    registry.settings(id).into_iter().find_map(|r| {
+        (r.key == letibot_sessionlog::protocol::MODELS_PENDING_KEY)
+            .then(|| (r.value, r.choices.join(",")))
+    })
+}
+
+/// ONE key, two doors. A switch pended at a turn end and a `next-round` line the steering poll has
+/// taken up both publish `models.pending`, so a line coming off the stash must put the pended
+/// switch's row BACK: dropping the key blinds the head's pending line, its cancel shortcut and a
+/// parent's `task_result` until the next full publish, which on an idle session is never (R537).
+#[test]
+fn a_line_coming_off_the_stash_puts_a_pended_switchs_row_back() {
+    let (dir, _store, cfg) = scratch("row-back");
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    registry
+        .create(cfg.session_id.clone(), "", crate::Sessions::wiring(&cfg))
+        .expect("a fresh registry has no session by that name");
+    let hub = registry.new_hub(cfg.session_id.clone());
+    let mut h = Harness::open_with_registry(&parts, cfg.clone(), hub, None, None, registry.clone())
+        .expect("the session opens");
+    h.set_provider(Some(on("deepseek", "deepseek-flash")))
+        .expect("the first model");
+
+    // A switch pended for the end of the turn, published the way the harness publishes it.
+    h.pending_switch = Some(models::PendingSwitch::at(
+        Some(on("glm", "glm-4.6")),
+        "glm/glm-4.6".into(),
+        models::SwitchWhen::TurnEnd,
+    ));
+    h.publish_settings();
+    assert_eq!(
+        pending_row(&registry, &cfg.session_id),
+        Some(("glm/glm-4.6".to_string(), "turn-end".to_string())),
+        "the premise: the pended switch is the row a head draws"
+    );
+
+    // The steering poll takes a shortcut line up: the same key, and the later fact.
+    h.switch_ask.stash_line(
+        "models deepseek/deepseek-flash next-round".into(),
+        models::SwitchWhen::NextRound,
+    );
+    assert_eq!(
+        pending_row(&registry, &cfg.session_id),
+        Some((
+            "deepseek/deepseek-flash".to_string(),
+            "next-round".to_string()
+        )),
+        "the line is the row while it stands"
+    );
+
+    // The turn reads it at its boundary: the line is resolved, and the switch that is still pended
+    // is the row again.
+    let taken = h.switch_ask.resolve().expect("a line resolves");
+    assert_eq!(
+        taken.map(|a| a.target).unwrap_or_default(),
+        "deepseek/deepseek-flash",
+        "the line resolved to its own target"
+    );
+    assert!(
+        h.pending_switch.is_some(),
+        "the pended switch still waits for its moment"
+    );
+    assert_eq!(
+        pending_row(&registry, &cfg.session_id),
+        Some(("glm/glm-4.6".to_string(), "turn-end".to_string())),
+        "THE DEFECT: the line coming off took the pended switch's row with it"
+    );
+
+    // And with nothing pended the key really goes: a line's own row is dropped when it is over.
+    h.pending_switch = None;
+    h.publish_settings();
+    assert_eq!(pending_row(&registry, &cfg.session_id), None);
+    h.switch_ask.stash_line(
+        "models deepseek/deepseek-flash next-round".into(),
+        models::SwitchWhen::NextRound,
+    );
+    assert!(pending_row(&registry, &cfg.session_id).is_some());
+    assert!(h.switch_ask.resolve().is_some());
+    assert_eq!(
+        pending_row(&registry, &cfg.session_id),
+        None,
+        "the line's own row is taken out when the line is gone"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
