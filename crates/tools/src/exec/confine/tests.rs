@@ -1845,6 +1845,61 @@ fn a_views_own_paths_are_made_real_so_a_mask_never_hangs_off_a_link() {
 }
 
 #[test]
+fn a_name_a_view_keeps_inside_a_covered_dir_is_kept_as_the_program_spells_it() {
+    // The other half of the R520 fix: a `kept` entry and a grant exist so a program can spell them,
+    // and the last component is often a symlink itself - an agent socket linked in from
+    // `/run/user/<uid>/…`, `~/.cargo` -> `/data/cargo`. Canonicalising the WHOLE path moves the bind
+    // to the target, and the covered dir (or the view) no longer has the name: `connect($SSH_AUTH_SOCK)`
+    // answers ENOENT, and a toolchain bound at its real name is absent at the one the tools use (R537).
+    let dir = std::env::temp_dir().join(format!("letibot-keepname-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    let real = dir.join("real");
+    std::fs::create_dir_all(real.join("run")).expect("a runtime dir");
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("a link to it");
+    // A file the link's target holds, and a socket that is itself a link into it.
+    let socket_target = real.join("run/agent.1000");
+    std::fs::write(&socket_target, "").expect("a socket's stand-in");
+    let socket = real.join("run/agent.sock");
+    std::os::unix::fs::symlink(&socket_target, &socket).expect("the socket's own link");
+    // The cargo directory is a link too, and it is the grant.
+    let cargo_real = dir.join("data/cargo");
+    std::fs::create_dir_all(&cargo_real).expect("a cargo home");
+    let cargo = real.join("home/.cargo");
+    std::fs::create_dir_all(real.join("home")).expect("a home");
+    std::os::unix::fs::symlink(&cargo_real, &cargo).expect("a link to the cargo home");
+
+    let view = ViewSpec::project_only(project.clone())
+        // The covered dir is spelled through the OUTER link: it must still be made real.
+        .covering(link.join("run"), [link.join("run/agent.sock")])
+        .granting(Grant::ReadOnly {
+            path: link.join("home/.cargo"),
+            why: "the toolchain".into(),
+        });
+    let view = prepared(view).expect("the view is built");
+    let run_dir = real.canonicalize().expect("the real tree").join("run");
+    assert_eq!(
+        view.covered[0].dir, run_dir,
+        "the covered dir itself is made real, so the tmpfs is not hung off a link"
+    );
+    assert_eq!(
+        view.covered[0].kept,
+        vec![run_dir.join("agent.sock")],
+        "the kept name survives inside the covered dir: {:?}",
+        view.covered[0].kept
+    );
+    assert_eq!(
+        view.grants[0].path(),
+        run_dir.parent().unwrap().join("home/.cargo"),
+        "and the grant keeps the name the toolchain is found under: {:?}",
+        view.grants[0].path()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn every_bind_in_a_wide_view_has_a_source_that_is_there() {
     // bwrap refuses the whole argv when a bind's SOURCE is missing, so one dotfile the operator
     // does not have would stop the session from opening: nothing may be bound from itself.

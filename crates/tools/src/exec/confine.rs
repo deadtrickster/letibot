@@ -2969,8 +2969,14 @@ pub(crate) fn prepared(mut view: ViewSpec) -> Result<ViewSpec, ExecError> {
     // a daemon whose home was such a link refused the wide seat over `$HOME/.gitconfig` and exited
     // 1 before it ran a word. A mask names a store that may be gone, so a path that does not
     // resolve is made real down to its deepest existing parent and the rest re-joined.
+    //
+    // A grant and a `covered` dir's kept NAME are the exception, and it is the reason
+    // `made_real_name` exists: both are there so a program can spell them, so their last component
+    // stays as written. A kept entry is often a symlink itself (an agent socket linked in from
+    // `/run/user/<uid>/…`, `~/.cargo` → `/data/cargo`), and canonicalising the whole path would
+    // move the bind to the target and leave the covered dir without the name the program uses.
     for g in view.grants.iter_mut() {
-        *g.path_mut() = made_real(g.path());
+        *g.path_mut() = made_real_name(g.path());
     }
     for p in view.masked.iter_mut() {
         *p = made_real(p);
@@ -2984,10 +2990,22 @@ pub(crate) fn prepared(mut view: ViewSpec) -> Result<ViewSpec, ExecError> {
     for c in view.covered.iter_mut() {
         c.dir = made_real(&c.dir);
         for k in c.kept.iter_mut() {
-            *k = made_real(k);
+            *k = made_real_name(k);
         }
     }
     Ok(view)
+}
+
+/// [`made_real`] for a path whose LAST name must survive as the program spells it: the parent is made
+/// real and the final component re-joined untouched, which still fixes the `Can't mkdir parents`
+/// failure (a destination under a link) where it is decided - in the ancestors.
+fn made_real_name(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+            made_real(parent).join(name)
+        }
+        _ => made_real(path),
+    }
 }
 
 /// [`Path::canonicalize`] for a path that may not be there: the deepest ancestor that resolves,
