@@ -251,6 +251,21 @@ fn round_said_something(ok: &TurnOk) -> bool {
     })
 }
 
+/// What the harness says when it asks a round again because the answer said nothing: one line, in
+/// the harness's own voice (`Speaker::Agent`, the shape every harness notice has), naming what came
+/// back and the two moves that answer it. A row rather than a `tail` item because it is an event the
+/// model is sent, and the conversation keeps one row per event.
+fn continuation_nudge() -> TranscriptItem {
+    TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Agent,
+        parts: vec![letibot_transcript::UserPart::Text {
+            text: "Your reply said nothing and called no tool. Continue where you stopped: make \
+                   the next tool call, or give the answer."
+                .into(),
+        }],
+    }
+}
+
 /// Everything about the model that does not change between turns.
 ///
 /// It owns its model facts by `Arc`, so a session can switch vocabulary and renderer.
@@ -1249,9 +1264,13 @@ impl TurnEngine {
     ///   sent again, so the model picks up where it stopped instead of the turn ending mid-sentence.
     ///   Bounded at [`TurnEngine::MAX_LENGTH_CONTINUATIONS`]; past that the turn keeps what it has
     ///   and says it is incomplete, which is the part that must never happen silently.
-    /// * `finish_reason=stop` with empty `content` and no call is retried ONCE, with nothing
-    ///   appended - the request is literally the one just sent. Retried and empty again, the turn
-    ///   ends on it and says so, naming the reply.
+    /// * `finish_reason=stop` with empty `content` and no call is retried ONCE, with one line
+    ///   appended first: the harness's own "your reply said nothing; continue". R432 re-sent the
+    ///   request BYTE-IDENTICAL, and that is why it did not work - the same prompt answered the same
+    ///   way, three times measured on `darwin/darwin-180b` (R543's round 4, R549's round 73, R552's
+    ///   round 7, each one `reasoning_content` with `content` empty right after a tool result; R552's
+    ///   retry was 3 tokens whose whole reasoning read `CONTINUE`). Retried and empty again, the turn
+    ///   ends on it and says so, naming the reply and the door that gave it.
     ///
     /// Each asking is a round of its own: its `TurnStarted`, its stream, its `TurnFinished`. That
     /// is what a head already sees for the second round of a tool loop, and a delta stream left
@@ -1270,6 +1289,7 @@ impl TurnEngine {
     ) -> Result<TurnOk, TurnFailure> {
         let mut cuts = 0u32;
         let mut empty_asked_again = false;
+        let door = format!("{}/{}", backend.name(), backend.model());
         loop {
             let outcome = self.provider_round(
                 session,
@@ -1284,7 +1304,25 @@ impl TurnEngine {
             )?;
             let ok = match outcome {
                 RoundOutcome::SaidNothing => {
+                    // Reached at most once per turn: this flag is what tells the next round not to
+                    // report `SaidNothing` at all, so one empty answer buys one nudge and one more
+                    // ask, never a loop.
                     empty_asked_again = true;
+                    sink.emit(TurnEvent::Warning {
+                        code: "empty_reply_reasked",
+                        detail: format!(
+                            "{door} answered with nothing in it (no content, no tool call); the \
+                             round is asked again with a line saying so",
+                        ),
+                    });
+                    // The line is a ROW, not a tail: it is an event the model is sent, and the
+                    // record keeps one row per event. Appended after the empty round's
+                    // `TurnFinished`, so a head sees the deltas settle, then the notice, then the
+                    // round that answers - the order a harness notice and `RoundEnd::Again` already
+                    // make for a salvaged batch.
+                    if let Err(e) = session.append_items(self, &[continuation_nudge()], sink) {
+                        return Err(e.into());
+                    }
                     continue;
                 }
                 RoundOutcome::Answer(ok) => *ok,
@@ -1313,9 +1351,10 @@ impl TurnEngine {
             if empty_asked_again && !round_said_something(&ok) {
                 sink.emit(TurnEvent::Warning {
                     code: "empty_reply_kept",
-                    detail: "the door answered a second time with nothing in it (no content, no \
-                             tool call); the turn ends on that empty reply"
-                        .into(),
+                    detail: format!(
+                        "{door} answered a second time with nothing in it (no content, no tool \
+                         call), even after the nudge; the turn ends on that empty reply"
+                    ),
                 });
             }
             return Ok(ok);

@@ -2657,9 +2657,13 @@ fn a_door_that_cuts_every_time_ends_the_turn_saying_it_is_incomplete() {
 }
 
 /// R432, measured on the same door: a `finish_reason=stop` carrying `reasoning_content` and an
-/// empty `content`, arriving right after a tool result, ended the turn with an empty message. It
-/// is asked for again ONCE, and the retry is the SAME request — nothing was written down by the
-/// round that said nothing, not even its thinking.
+/// empty `content`, arriving right after a tool result, ended the turn with an empty message. It is
+/// asked for again ONCE.
+///
+/// R553 changed what that one ask carries. R432 sent the request BYTE-IDENTICAL — nothing was
+/// written down by the round that said nothing, not even its thinking — and the same prompt answered
+/// the same empty thing every time it was measured (R543, R549, R552). The retry now says why it is
+/// coming again: one more row than the request that got nothing, and that row is the nudge.
 #[test]
 fn a_reply_that_says_nothing_is_asked_for_again() {
     let _lock = serial();
@@ -2684,8 +2688,9 @@ fn a_reply_that_says_nothing_is_asked_for_again() {
     );
     let asked = door.asking();
     assert_eq!(
-        asked[0], asked[1],
-        "the round that said nothing wrote something down, so the retry was not the same request"
+        asked[1].items,
+        asked[0].items + 1,
+        "the retry was not the empty request plus the one nudge line: {asked:?}"
     );
     assert_eq!(
         rows,
@@ -2700,10 +2705,18 @@ fn a_reply_that_says_nothing_is_asked_for_again() {
         "the retry answered; nothing to warn about: {:?}",
         sink.warnings()
     );
+    assert!(
+        sink.warnings().iter().any(|(code, detail)| {
+            *code == "empty_reply_reasked" && detail.contains("darwin/darwin-180b")
+        }),
+        "a door that answered nothing was asked again with no record of WHICH door: {:?}",
+        sink.warnings()
+    );
 }
 
 /// R432's other half: asked twice and empty twice, the turn ENDS on the empty reply — as it did
-/// before — and says so, naming it. The ending is not the fix; the silence about it was.
+/// before — and says so, naming it AND the door that gave it. The ending is not the fix; the
+/// silence about it was.
 #[test]
 fn a_reply_that_says_nothing_twice_ends_the_turn_and_names_it() {
     let _lock = serial();
@@ -2725,6 +2738,13 @@ fn a_reply_that_says_nothing_twice_ends_the_turn_and_names_it() {
             .iter()
             .any(|(code, _)| *code == "empty_reply_kept"),
         "the turn ended on an empty reply and never said so: {:?}",
+        sink.warnings()
+    );
+    assert!(
+        sink.warnings().iter().all(|(code, detail)| {
+            !code.starts_with("empty_reply_") || detail.contains("darwin/darwin-180b")
+        }),
+        "an empty reply was reported without naming the door that answered it: {:?}",
         sink.warnings()
     );
 }
@@ -2781,6 +2801,274 @@ fn a_turn_not_told_it_owes_an_answer_is_asked_exactly_once() {
             if quiet { Vec::new() } else { vec![""] },
             "a quiet end must leave no row, and a plain one must keep it"
         );
+        assert_eq!(
+            nudge_rows(&session).len(),
+            0,
+            "a turn that was never told it owes an answer was nudged anyway"
+        );
         assert!(!ok.truncated);
+    }
+}
+
+// --------------------------------------------------------------------------
+// R553: the retry has to SAY something. Measured after a tool result, three sessions, one door.
+// --------------------------------------------------------------------------
+
+/// The assistant's own call, so a case can be about the round that FOLLOWS a tool result — the
+/// position all three of the measured sessions were in when the door answered nothing.
+fn called(id: &str, name: &str) -> letibot_backend::Completion {
+    letibot_backend::Completion {
+        text: String::new(),
+        reasoning: "Let me look.".into(),
+        tool_calls: vec![letibot_transcript::ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: "{}".into(),
+        }],
+        finish: letibot_backend::Finish::ToolCalls,
+        cost: letibot_backend::TurnCost {
+            meter: letibot_backend::Meter::WallClock,
+            prompt_tokens: 40,
+            cached_tokens: 0,
+            generated_tokens: 30,
+            wall_ms: 5,
+            micros_usd: None,
+        },
+        raw_usage: None,
+        thoughts: Vec::new(),
+    }
+}
+
+/// The row the caller writes for that call — the engine records a call and hands the turn back,
+/// and it is the harness's tool loop that puts the result in the record. Without this row the next
+/// request is not the one the measured sessions sent.
+fn result_of(id: &str, name: &str) -> TranscriptItem {
+    TranscriptItem::ToolResult {
+        call_id: id.into(),
+        name: name.into(),
+        outcome: letibot_transcript::ToolOutcome::Ok,
+        payload: "  3364|   migrate)\n".into(),
+        edits: Vec::new(),
+        origin: None,
+        media: None,
+        ran_ms: Some(4),
+        decision: None,
+    }
+}
+
+/// The harness's own continuation lines in the record. It is `Speaker::Agent`, as every harness
+/// notice is, so a later reader cannot mistake it for the operator's word.
+fn nudge_rows(session: &Session) -> Vec<String> {
+    session
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Agent,
+                parts,
+            } => parts.iter().find_map(|part| match part {
+                UserPart::Text { text } if text.starts_with("Your reply said nothing") => {
+                    Some(text.clone())
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The report, as it was measured three times on `darwin/darwin-180b` (R543's round 4, R549's
+/// round 73, R552's round 7): right after a tool result the door returned `finish_reason=stop`
+/// carrying `reasoning_content` with an empty `content` and no call, R432's byte-identical retry
+/// returned the same nothing, and the session went idle mid-task. R552's retry was 3 completion
+/// tokens whose whole reasoning read `CONTINUE` — the model asked to be continued and the harness
+/// sent it the same prompt instead. The retry now says what came back.
+#[test]
+fn an_empty_reply_after_a_tool_result_is_asked_again_with_a_nudge() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    engine.expect_an_answer = true;
+    let mut session = session(&engine, "empty-after-a-tool-result");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("write the new pane module")], &mut sink)
+        .unwrap();
+    let door = Door::new(vec![
+        called("call-read", "read"),
+        // The measured answer, in shape and in its one word of thinking.
+        answered("", "CONTINUE", letibot_backend::Finish::Stop),
+        answered(
+            "The pane renders.",
+            "Now the answer.",
+            letibot_backend::Finish::Stop,
+        ),
+    ]);
+    engine
+        .run_turn_messages(
+            &mut session,
+            &mut sink,
+            &mut NoSteering,
+            &door,
+            "be terse",
+            &[],
+            None,
+        )
+        .expect("the round that made the call");
+    session
+        .append_items(&engine, &[result_of("call-read", "read")], &mut sink)
+        .unwrap();
+    let _ok = engine
+        .run_turn_messages(
+            &mut session,
+            &mut sink,
+            &mut NoSteering,
+            &door,
+            "be terse",
+            &[],
+            None,
+        )
+        .expect("the answer came in on the asked-again round");
+    assert_eq!(
+        door.calls(),
+        3,
+        "the empty round after the tool result ended the turn: {} call(s)",
+        door.calls()
+    );
+    let asked = door.asking();
+    assert!(
+        asked[1].items > asked[0].items,
+        "the round that got nothing had not been sent the call and its result: {asked:?}"
+    );
+    // The one number that is the fix: the retry carried the request that got nothing plus exactly
+    // one row - the nudge - and nothing else.
+    assert_eq!(
+        asked[2].items,
+        asked[1].items + 1,
+        "the retry did not carry the empty request plus exactly the nudge: {asked:?}"
+    );
+    let tool_result_at = session
+        .items
+        .iter()
+        .position(
+            |i| matches!(i, TranscriptItem::ToolResult { call_id, .. } if call_id == "call-read"),
+        )
+        .expect("the tool result is a row");
+    assert_eq!(
+        nudge_rows(&session).len(),
+        1,
+        "the nudge is one row of the record, where the model is sent it"
+    );
+    assert_eq!(
+        session
+            .items
+            .iter()
+            .position(|i| matches!(
+                i,
+                TranscriptItem::User {
+                    speaker: letibot_transcript::Speaker::Agent,
+                    parts
+                } if parts.iter().any(|p| matches!(
+                    p,
+                    UserPart::Text { text } if text.starts_with("Your reply said nothing")
+                ))
+            ))
+            .expect("the nudge is a row"),
+        tool_result_at + 1,
+        "the nudge did not land where the empty round left off"
+    );
+    assert_eq!(
+        assistant_rows(&session),
+        vec!["", "The pane renders."],
+        "the empty reply was kept as a row where the nudge should have been the only new one"
+    );
+    assert!(
+        sink.warnings().iter().any(|(code, detail)| {
+            *code == "empty_reply_reasked" && detail.contains("darwin/darwin-180b")
+        }),
+        "the door that answered nothing was not named where it was asked again: {:?}",
+        sink.warnings()
+    );
+    assert!(
+        sink.warnings()
+            .iter()
+            .all(|(code, _)| *code != "empty_reply_kept"),
+        "a turn that got its answer on the retry was ended as an empty one: {:?}",
+        sink.warnings()
+    );
+}
+
+/// The bound, in the position it was measured in: the nudge buys ONE more ask. Two empty answers
+/// end the turn on the second, both warnings naming the door, and the record holds one nudge — not
+/// one per empty round. A fourth call panics the fixture, which is the loop bound being tested.
+#[test]
+fn one_nudge_and_one_more_ask_after_a_tool_result() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let empty = || answered("", "CONTINUE", letibot_backend::Finish::Stop);
+    let idle = Canned::serve(Vec::new(), 0);
+    let mut engine = engine(idle.endpoint.clone());
+    engine.expect_an_answer = true;
+    let mut session = session(&engine, "empty-twice-after-a-tool-result");
+    let mut sink = RecordingSink::new();
+    session
+        .append_items(&engine, &[user("write the new pane module")], &mut sink)
+        .unwrap();
+    let door = Door::new(vec![called("call-read", "read"), empty(), empty()]);
+    engine
+        .run_turn_messages(
+            &mut session,
+            &mut sink,
+            &mut NoSteering,
+            &door,
+            "be terse",
+            &[],
+            None,
+        )
+        .expect("the round that made the call");
+    session
+        .append_items(&engine, &[result_of("call-read", "read")], &mut sink)
+        .unwrap();
+    let _ok = engine
+        .run_turn_messages(
+            &mut session,
+            &mut sink,
+            &mut NoSteering,
+            &door,
+            "be terse",
+            &[],
+            None,
+        )
+        .expect("two empty answers are still a turn that ended");
+    assert_eq!(
+        door.calls(),
+        3,
+        "asked once with a nudge and empty again, the turn ends: {} call(s)",
+        door.calls()
+    );
+    assert_eq!(
+        nudge_rows(&session).len(),
+        1,
+        "every empty round wrote its own nudge: {:?}",
+        nudge_rows(&session)
+    );
+    assert_eq!(
+        assistant_rows(&session),
+        vec!["", ""],
+        "the second empty reply is what the turn ends on, as it always was"
+    );
+    for code in ["empty_reply_reasked", "empty_reply_kept"] {
+        assert!(
+            sink.warnings()
+                .iter()
+                .any(|(c, detail)| { *c == code && detail.contains("darwin/darwin-180b") }),
+            "`{code}` was not said, or did not name the door: {:?}",
+            sink.warnings()
+        );
     }
 }
