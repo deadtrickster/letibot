@@ -1,13 +1,14 @@
-//! The `/models` door on a CHILD. A child's harness is held by its own thread, so the daemon's slash
-//! door never runs for it: the line arrives as a command on the child's hub and `child_command`
-//! answers it. A plain `models NAME` there is the switch it is at a root - made where it is read,
-//! with the reply saying when it takes and nobody asked - and a line naming a MOMENT is the one that
-//! waits.
+//! The `/models` door on a CHILD sitting between turns. A child's harness is held by its own thread,
+//! so the daemon's slash door never runs for it: the line arrives as a command on the child's hub and
+//! `child_command` answers it. Left at `apply_a_models_line`, a plain `models NAME` typed while
+//! looking at an idle subagent moved the model with no question, which is the switch the operator
+//! named that nobody was asked about - the next turn of THAT conversation pays for a cold cache.
 //!
-//! The line a parent's own switch forwards arrives the same way: `tell_the_children` for
-//! `--subagents` and `task_model` for one child, both submitted under the parent's identity
-//! (`agent:<parent>`). These drive a real parked child through its thread, both ways round, and the
-//! status row's `models cancel` through the same door.
+//! The one line at a child that is NOT a question is the one a parent's own switch forwards:
+//! `tell_the_children` for `--subagents` and `task_model` for one child, both submitted under the
+//! parent's identity (`agent:<parent>`). That parent asked once and chose. These drive a real parked
+//! child through its thread, both ways round, and the status row's `models cancel` through the same
+//! door.
 
 use std::time::Duration;
 
@@ -140,6 +141,33 @@ fn wait_for_pending_row(registry: &Registry, child: &str) -> (String, String) {
     })
 }
 
+/// The model this child is on, as the daemon published it - the row a head's header and its model
+/// card draw. A switch that only said a word in a warning and moved no row has not moved the session.
+fn model_row(registry: &Registry, child: &str) -> Option<String> {
+    registry
+        .settings(child)
+        .into_iter()
+        .find(|r| r.key == letibot_sessionlog::protocol::MODEL_KEY)
+        .map(|r| r.value)
+}
+
+/// The row saying this child is on `model`, when it ever does: the answer's act is a publish, and a
+/// wait that names the row it wanted is the difference between a switch and a warning.
+fn wait_for_model(registry: &Registry, child: &str, model: &str) -> String {
+    let mut found = None;
+    support::wait::wait_until(support::wait::PATIENCE, || {
+        found = model_row(registry, child).filter(|m| m.contains(model));
+        found.is_some()
+    });
+    found.unwrap_or_else(|| {
+        panic!(
+            "`{child}` was not on {model} within {:?}; its row says {:?}",
+            support::wait::PATIENCE,
+            model_row(registry, child)
+        )
+    })
+}
+
 /// Wait for what a correct build produces in milliseconds, and name the whole log when it does not.
 fn wait_for<T>(hub: &Hub, mut what: impl FnMut(&Hub) -> Option<T>) -> T {
     let mut found = None;
@@ -164,6 +192,9 @@ struct ParkedChild {
     /// The child's harness publishes its rows here, which is where a pending switch is read from:
     /// the same place a head's `Settings` request is answered from.
     registry: std::sync::Arc<Registry>,
+    /// The attached head's own id: a card at the child is answered the way a head answers one,
+    /// through the hub's submit door, which only speaks for an attached head.
+    head_id: String,
     joined: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -174,9 +205,9 @@ fn park_a_child(child: &str, dir: &std::path::Path) -> ParkedChild {
     let parts = Parts::load(&cfg).expect("the vocabulary must load");
     let registry = Registry::new();
     let hub = registry.new_hub(child.to_string());
-    // Somebody at the seat: a card would be asked only where a head can answer it, so a head here
-    // is what makes "no card" a claim about the door and not about an empty seat.
-    let _head = hub.attach(
+    // Somebody at the seat: the card is asked only where a head can answer it, and this is the head
+    // that would answer it - the one viewing the child.
+    let head = hub.attach(
         "tui",
         "operator",
         letibot_sessionlog::protocol::Caps::default(),
@@ -214,6 +245,7 @@ fn park_a_child(child: &str, dir: &std::path::Path) -> ParkedChild {
     ParkedChild {
         hub,
         registry,
+        head_id: head.head_id,
         joined: Some(parked),
     }
 }
@@ -228,14 +260,12 @@ impl ParkedChild {
     }
 }
 
-/// `models NAME` at a parked child is the switch it is at a root: made where the child reads it,
-/// with the reply saying when it takes and NO card. Between turns there is no call in flight to
-/// make two moments differ, and a card here put a child's switch behind a person while the next
-/// turn of that conversation ran on the old model.
+/// `models NAME` typed while a head views an IDLE child asks WHEN, and moves nothing. The card is on
+/// the child's own hub, priced from the child's own conversation - it is that next turn that pays.
 #[test]
-fn a_models_line_at_a_parked_child_switches_at_once() {
-    let dir = TempDir::new("harnessd-child-models-plain");
-    let child = "s-child-switched-between-turns";
+fn a_models_line_at_a_parked_child_asks_when_and_moves_nothing() {
+    let dir = TempDir::new("harnessd-child-models-ask");
+    let child = "s-child-asked-when-between-turns";
     let kid = park_a_child(child, dir.path());
 
     // The operator's line, sent to the child's own hub the way a head sends it while viewing it.
@@ -249,24 +279,102 @@ fn a_models_line_at_a_parked_child_switches_at_once() {
         ),
         "the line is taken at the child's hub"
     );
-    // The switch is said as the line's own reply, in the words that carry WHEN it takes.
     let said = wait_for(&kid.hub, |h| {
         warnings_on(h, "slash")
             .into_iter()
             .find(|d| d.contains("models glm/glm-4.6"))
     });
     assert!(
-        said.contains("turns go to glm/glm-4.6 from the next one on"),
-        "the reply says the switch was made and when it takes: {said}"
+        said.contains("when it should take"),
+        "the door answered with the question, not the switch: {said}"
+    );
+    // The card is real: a decision on the child's hub, with the cold row on it.
+    let (summary, options) = wait_for(&kid.hub, card_on);
+    assert!(
+        summary.contains("glm/glm-4.6"),
+        "the card names the model it asks about: {summary}"
     );
     assert!(
-        card_on(&kid.hub).is_none(),
-        "a card was posed between turns: {:?}",
-        card_on(&kid.hub)
+        options.iter().any(|o| o.contains("tokens go cold")),
+        "the card prices the cold turn: {options:?}"
     );
+    // And nothing has moved: the switch is the card's answer, and nobody answered it. The word that
+    // says a switch was made is the reply's `turns go to …` - `model_switch_applied` is the code for
+    // a switch that had been waiting, so it says nothing about this line either way.
+    assert!(
+        !warnings_on(&kid.hub, "slash")
+            .iter()
+            .any(|d| d.contains("turns go to glm/glm-4.6")),
+        "the child switched with no answer given: {:?}",
+        warnings_on(&kid.hub, "slash")
+    );
+    assert!(
+        !model_row(&kid.registry, child).is_some_and(|m| m.contains("glm/glm-4.6")),
+        "the child's own model row moved with no answer given"
+    );
+    kid.release();
+}
+
+/// The card's ANSWER is the child's switch, which is the whole thing the head is for: row 0 (the next
+/// turn) answered at the child's hub, and that child's model row says the new model. A card that poses
+/// and whose answer moves nothing is the same broken door as one that is never posed - the operator
+/// still cannot put a subagent on another model.
+#[test]
+fn answering_the_childs_card_makes_the_switch_on_that_child() {
+    let dir = TempDir::new("harnessd-child-models-answered");
+    let child = "s-child-whose-card-was-answered";
+    let kid = park_a_child(child, dir.path());
+
+    assert!(
+        kid.hub.submit_daemon(
+            "dead",
+            "models-the-child-to-answer".to_string(),
+            CommandKind::Slash {
+                line: "models glm/glm-4.6".into(),
+            },
+        ),
+        "the line is taken at the child's hub"
+    );
+    let req_id = wait_for(&kid.hub, |h| {
+        h.retained().iter().find_map(|e| match &e.event {
+            SessionEvent::DecisionRequested { req_id, .. } => Some(req_id.clone()),
+            _ => None,
+        })
+    });
+
+    // Row 0: the next turn. Through the hub's submit door, which is how a head answers a card - and a
+    // child is not in `Sessions::open`, so this is the only route its answer has.
+    let frame = kid.hub.submit(
+        &kid.head_id,
+        "the-person-chose-the-next-turn",
+        kid.hub.head_seq(),
+        CommandKind::Answer {
+            req_id,
+            reply: letibot_sessionlog::Reply::Question(letibot_sessionlog::QuestionAnswer {
+                option: Some(0),
+                note: None,
+                free: None,
+                abstain: false,
+            }),
+        },
+    );
+    assert!(
+        !matches!(frame, letibot_sessionlog::ServerFrame::Rejected { .. }),
+        "the answer to the child's card was refused: {frame:?}"
+    );
+
+    // The child's own serving thread reads the answer between turns and makes the switch through the
+    // door a typed line takes - said as its own reply, and written to the row the head draws.
+    let made = wait_for(&kid.hub, |h| {
+        warnings_on(h, "slash")
+            .into_iter()
+            .find(|d| d.contains("so it is made now") && d.contains("glm/glm-4.6"))
+    });
+    assert!(made.contains("glm/glm-4.6"), "the switch is said: {made}");
+    wait_for_model(&kid.registry, child, "glm/glm-4.6");
     assert!(
         pending_row(&kid.registry, child).is_none(),
-        "a plain line left a wait behind: {:?}",
+        "the answered switch left a wait behind: {:?}",
         pending_row(&kid.registry, child)
     );
     kid.release();
@@ -348,28 +456,56 @@ fn a_turn_end_line_at_a_parked_child_is_made_where_it_is_read() {
     kid.release();
 }
 
-/// The whole edge at a child, through the doors a head uses: a line that names a MOMENT pends the
-/// child's switch, and the status row's `models cancel` calls that wait off. The row is drawn for
-/// any session the head is looking at and the switch it calls off is this child's own field, so the
-/// two words reach the one door here too; before this change they were refused as a door a child
-/// does not own, which made a drawn word do nothing.
+/// The whole edge at a child, through the doors a head uses: the line poses the card, the answer is
+/// the `after the next compaction` row, the child WAITS without switching, and the status row's
+/// `models cancel` calls that wait off. The row is drawn for any session the head is looking at and
+/// the switch it calls off is this child's own field, so the two words reach the one door here too;
+/// before this change they were refused as a door a child does not own, which made a drawn word do
+/// nothing.
 #[test]
 fn models_cancel_at_a_parked_child_calls_off_its_waiting_switch() {
     let dir = TempDir::new("harnessd-child-models-cancel");
     let child = "s-child-whose-switch-was-called-off";
     let kid = park_a_child(child, dir.path());
 
-    // The moment word is already the answer, so the child WAITS without switching - and a fold is
-    // the one wait a parked child's door can carry, since a parked child's turn never ends.
+    // The person's line, and the card it poses on the child's own hub.
     assert!(
         kid.hub.submit_daemon(
             "dead",
             "models-the-child-waits".to_string(),
             CommandKind::Slash {
-                line: "models glm/glm-4.6 on-compaction".into(),
+                line: "models glm/glm-4.6".into(),
             },
         ),
         "the line is taken at the child's hub"
+    );
+    let req_id = wait_for(&kid.hub, |h| {
+        h.retained().iter().find_map(|e| match &e.event {
+            SessionEvent::DecisionRequested { req_id, .. } => Some(req_id.clone()),
+            _ => None,
+        })
+    });
+
+    // Row 1 of the between-turns card: after the next compaction. Answered through the hub's submit
+    // door, which is how a head answers a card - and a child is not in `Sessions::open`, so this is
+    // the only route its answer has.
+    let frame = kid.hub.submit(
+        &kid.head_id,
+        "the-person-chose-the-fold",
+        kid.hub.head_seq(),
+        CommandKind::Answer {
+            req_id,
+            reply: letibot_sessionlog::Reply::Question(letibot_sessionlog::QuestionAnswer {
+                option: Some(1),
+                note: None,
+                free: None,
+                abstain: false,
+            }),
+        },
+    );
+    assert!(
+        !matches!(frame, letibot_sessionlog::ServerFrame::Rejected { .. }),
+        "the answer to the child's card was refused: {frame:?}"
     );
     let pended = wait_for(&kid.hub, |h| {
         warnings_on(h, "model_switch_pending")
@@ -528,20 +664,19 @@ fn a_parents_now_line_moves_the_child_at_once() {
     kid.release();
 }
 
-/// A line naming NO moment is the switch it is at a root, in either spelling that names nothing -
-/// the bare line and the ask word. There is no card at a child between turns: a call in flight is
-/// what makes two moments differ, and a card here only put the child's switch behind a person.
-///
-/// This is the shape a seat drives with `leticode_model` followed by `leticode_send`: the reply must
-/// say the switch was made, and the very next turn of that child's conversation must run on it.
+/// `18cb5f438`'s rule, untouched by the moment now riding through the same door: a line that names NO
+/// moment asks when it will take effect, in either of the two spellings that name nothing - the bare
+/// line and the ask word. The bare line is what
+/// `a_models_line_at_a_parked_child_asks_when_and_moves_nothing` already drives; the `when` spelling is
+/// what this adds.
 #[test]
-fn a_line_naming_no_moment_switches_the_child_at_once() {
+fn a_line_naming_no_moment_still_asks() {
     for (n, line) in ["models glm/glm-4.6", "models glm/glm-4.6 when"]
         .iter()
         .enumerate()
     {
-        let dir = TempDir::new(&format!("harnessd-child-models-plain-{n}"));
-        let child = format!("s-child-naming-no-moment-{n}");
+        let dir = TempDir::new(&format!("harnessd-child-models-asks-{n}"));
+        let child = format!("s-child-asked-about-{n}");
         let kid = park_a_child(&child, dir.path());
         assert!(
             kid.hub.submit_daemon(
@@ -553,24 +688,23 @@ fn a_line_naming_no_moment_switches_the_child_at_once() {
             ),
             "{line} is taken at the child's hub"
         );
-        let said = wait_for(&kid.hub, |h| {
-            warnings_on(h, "slash")
-                .into_iter()
-                .find(|d| d.contains("models glm/glm-4.6"))
-        });
+        let (summary, choices) = wait_for(&kid.hub, card_on);
         assert!(
-            said.contains("turns go to glm/glm-4.6 from the next one on"),
-            "{line}: the reply says the switch was made and when it takes: {said}"
+            summary.contains("glm/glm-4.6"),
+            "{line}: the card is about the model it names: {summary}"
         );
         assert!(
-            card_on(&kid.hub).is_none(),
-            "{line} named no moment and still asked when: {:?}",
-            card_on(&kid.hub)
+            choices
+                .iter()
+                .any(|c| c.contains("after the next compaction")),
+            "{line}: the card still offers the fold: {choices:?}"
         );
         assert!(
-            pending_row(&kid.registry, &child).is_none(),
-            "{line} left a wait behind: {:?}",
-            pending_row(&kid.registry, &child)
+            !warnings_on(&kid.hub, "slash")
+                .iter()
+                .any(|d| d.contains("turns go to glm/glm-4.6")),
+            "{line} named no moment and still moved the child: {:?}",
+            warnings_on(&kid.hub, "slash")
         );
         kid.release();
     }

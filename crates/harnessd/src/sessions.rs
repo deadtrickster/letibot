@@ -1292,7 +1292,7 @@ impl<'a> Sessions<'a> {
                 return reply;
             }
         }
-        self.slash_parsed(session_id, crate::slash::Slash::parse(line), by)
+        self.slash_parsed(session_id, crate::slash::Slash::parse(line), by, line)
     }
 
     /// The project root and the user config dir command files are read from.
@@ -1407,6 +1407,9 @@ impl<'a> Sessions<'a> {
         session_id: &str,
         parsed: crate::slash::Slash,
         by: crate::nag_pause::NagBy,
+        // The line the verb was parsed from. Most arms do not need it, but a door that POses a card
+        // needs the words the operator sent - rebuilding them from the pieces would drop a `--key`.
+        line: &str,
     ) -> crate::slash::SlashReply {
         use crate::slash::{Slash, SlashReply};
         match parsed {
@@ -1943,12 +1946,10 @@ impl<'a> Sessions<'a> {
                 provider,
                 model,
                 key,
-                // Between turns no moment is owed: a when-word the picker sent for a turn that
-                // has since ended means the switch is made now, which is the plain line's answer.
-                // The same for a scope of children - with no call in flight there is no call to
-                // wait out, and a card nobody was in front of would be a question asked of the
-                // queue. A running turn takes the line FIRST (`mid_turn_switch_ok`), so the moment
-                // the operator chose is not lost to this door.
+                // A when-word the picker sent for a turn that has since ended means the switch is
+                // made now; a card posed for a moment already chosen would ask twice. A running turn
+                // takes the line FIRST (`mid_turn_switch_ok`), so the moment the operator chose is not
+                // lost to this door. `Ask` is the exception: it IS the question, posed between turns.
                 when,
                 subagents,
             } => {
@@ -1958,6 +1959,37 @@ impl<'a> Sessions<'a> {
                         ok: false,
                     };
                 };
+                // A plain line with no turn in flight is the one switch a PERSON at a head should be
+                // asked about: the next turn's request goes to a door with nothing cached, while the
+                // next fold asks a smaller question. The card is posed here too, on its own thread so
+                // the court is not held, and its answer comes back through
+                // `the_asked_switch_between_turns`. `by` says whether there is a person to ask: a line
+                // typed in a head is the operator's own, and a bridge's `leticode_model` is a
+                // program's instruction that names its own moment (a3f47814f), so it switches at the
+                // door. A `--subagents` scope is not this session's switch and asks nothing.
+                if !subagents
+                    && by == crate::nag_pause::NagBy::Operator
+                    && matches!(
+                        when,
+                        crate::slash::ModelsWhen::Unasked | crate::slash::ModelsWhen::Ask
+                    )
+                {
+                    match h.ask_when_between_turns(line, true) {
+                        crate::harness::switch_ask::BetweenTurns::Plain => {}
+                        crate::harness::switch_ask::BetweenTurns::Asked(said) => {
+                            return SlashReply {
+                                lines: vec![said],
+                                ok: true,
+                            };
+                        }
+                        crate::harness::switch_ask::BetweenTurns::Refused(why) => {
+                            return SlashReply {
+                                lines: vec![why],
+                                ok: false,
+                            };
+                        }
+                    }
+                }
                 // The act itself is the harness's - `Harness::apply_models_line`, the ONE
                 // implementation of this verb, scoped or not. The harness's own slash door and a
                 // subagent's are its other callers. One moment survives this door: a fold has not
@@ -8137,14 +8169,38 @@ mod models_at_the_slash_door {
             .collect()
     }
 
-    /// `/models NAME` typed while nothing runs is the switch it has always been: made where it is
-    /// read, with the reply saying when it takes, and NO card. The "when" question is a TURN's - a
-    /// call in flight is what makes two moments differ - and between turns a card only puts the
-    /// switch behind a person: a seat's `leticode_model` was answered `ok: true` for a model the
-    /// very next turn did not run on, and the switch landed up to five minutes later.
+    /// The switch card a plain line poses, off the hub the head reads. A QUESTION rides the event's
+    /// `choices` and not its `options` (`answers::pose_question`), and the card is picked by the
+    /// door it names so the assertion is about this one.
+    fn card(hub: &Hub, target: &str) -> Option<(String, Vec<String>)> {
+        hub.retained().iter().find_map(|e| match &e.event {
+            letibot_sessionlog::SessionEvent::DecisionRequested {
+                summary, choices, ..
+            } if summary.contains(target) => Some((summary.clone(), choices.clone())),
+            _ => None,
+        })
+    }
+
+    /// The card, once the thread that poses it has reached the hub. The door POSES and returns: the
+    /// card is a moment later, which is the whole point of the door.
+    fn card_within(hub: &Hub, target: &str) -> (String, Vec<String>) {
+        for _ in 0..400 {
+            if let Some(c) = card(hub, target) {
+                return c;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!(
+            "no switch card naming {target} reached the hub within 4s: {:?}",
+            hub.retained().iter().map(|e| &e.event).collect::<Vec<_>>()
+        );
+    }
+
+    /// `/models NAME` typed while nothing runs asks WHEN and moves nothing - the switch the
+    /// operator was never asked about, priced at the turn that pays for it.
     #[test]
-    fn a_plain_models_line_between_turns_switches_at_once() {
-        let (dir, cfg) = an_idle_session_cfg("slash-models-plain");
+    fn a_plain_models_line_between_turns_asks_at_the_slash_door() {
+        let (dir, cfg) = an_idle_session_cfg("slash-models-ask");
         let parts = Parts::load(&cfg).expect("the vocabulary loads");
         let registry = Registry::new();
         let (mut sessions, hub) = an_idle_session(&parts, cfg, &registry);
@@ -8156,31 +8212,30 @@ mod models_at_the_slash_door {
             "the door answered the line, it did not refuse it: {said}"
         );
         assert!(
-            said.contains("turns go to glm/glm-4.6 from the next one on"),
-            "the reply says when the switch takes effect: {said}"
+            said.contains("asking you when it should take"),
+            "the door answered with the question, not the switch: {said}"
+        );
+        let (summary, rows) = card_within(&hub, "glm/glm-4.6");
+        assert!(
+            summary.contains("glm/glm-4.6"),
+            "the card names the model it asks about: {summary}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("tokens go cold")),
+            "the card prices the turn that pays: {rows:?}"
+        );
+        assert!(
+            warned(&hub, "model_switch_pending").is_empty(),
+            "the line was neither made nor pended behind the question: {:?}",
+            warned(&hub, "model_switch_pending")
         );
         assert_eq!(
             sessions
                 .harness("s-at-the-slash-door")
                 .expect("the session")
                 .model_name(),
-            "glm/glm-4.6",
-            "the switch was made where it was read"
-        );
-        // The whole point: nobody is asked. A decision on this hub is the question this line must
-        // not ask, and a pended switch is a wait the reply's `ok` would have lied about.
-        assert!(
-            !hub.retained().iter().any(|e| matches!(
-                &e.event,
-                letibot_sessionlog::SessionEvent::DecisionRequested { .. }
-            )),
-            "a card was posed for a line that had nothing to ask: {:?}",
-            hub.retained().iter().map(|e| &e.event).collect::<Vec<_>>()
-        );
-        assert!(
-            warned(&hub, "model_switch_pending").is_empty(),
-            "the line was made, not pended: {:?}",
-            warned(&hub, "model_switch_pending")
+            "deepseek/deepseek-flash",
+            "the session is still answering on the door it was on"
         );
         drop(sessions);
         hub.close();

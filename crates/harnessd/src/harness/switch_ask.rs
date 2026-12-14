@@ -21,16 +21,28 @@ pub(crate) const WHEN_PATIENCE: Duration = Duration::from_secs(300);
 
 /// The moments the card offers while a turn is in flight, in the order its rows draw them: the
 /// turn's end, the next round, this call, the next fold. The children's card offers the same four.
-///
-/// The card is a TURN's question and there is no other list: a call in flight is what makes two
-/// moments differ, and a line read with no call in flight is the switch it names - made where it is
-/// read - so its answer is never a moment. The card's CANCEL is the option after this list.
 pub(crate) const MID_TURN_MOMENTS: [SwitchWhen; 4] = [
     SwitchWhen::TurnEnd,
     SwitchWhen::NextRound,
     SwitchWhen::Now,
     SwitchWhen::OnCompaction,
 ];
+
+/// The same card between turns: a round is nothing to wait for when none runs and this call is
+/// nothing to cancel, so what is left is the next turn and the next fold - and the difference
+/// between them is the whole question a line that names no moment asks.
+pub(crate) const BETWEEN_TURNS_MOMENTS: [SwitchWhen; 2] =
+    [SwitchWhen::TurnEnd, SwitchWhen::OnCompaction];
+
+/// Which list a card is built from. The children's card keeps the four wherever it is posed:
+/// `--subagents` is a scope, not a moment. The card's CANCEL is the option after this list on
+/// either card, so its index is `offered_moments(..).len()` read at the answer's door.
+pub(crate) fn offered_moments(subagents: bool, between_turns: bool) -> &'static [SwitchWhen] {
+    match (subagents, between_turns) {
+        (false, true) => &BETWEEN_TURNS_MOMENTS,
+        _ => &MID_TURN_MOMENTS,
+    }
+}
 
 /// What the card's costs are computed from, read off the harness at every round's start: the
 /// conversation's count in the window's own units, and what the wall reserves for a reply.
@@ -310,7 +322,15 @@ impl SwitchAsk {
 
     /// A line `models NAME when` taken up while a turn is in flight: pose the question, on its
     /// own thread. `Err` is why nothing was asked, in the words the operator reads.
-    pub(crate) fn ask_when(self: &Arc<Self>, hub: &Arc<Hub>, line: String) -> Result<(), String> {
+    ///
+    /// `between_turns` is the other door: no call is in flight, so the card offers two moments
+    /// instead of four, and a timeout means the switch is made at once.
+    pub(crate) fn ask_when(
+        self: &Arc<Self>,
+        hub: &Arc<Hub>,
+        line: String,
+        between_turns: bool,
+    ) -> Result<(), String> {
         let target = crate::slash::echo(&line)
             .split_whitespace()
             .nth(1)
@@ -341,7 +361,7 @@ impl SwitchAsk {
         let (ask, hub) = (self.clone(), hub.clone());
         std::thread::Builder::new()
             .name("switch-when".into())
-            .spawn(move || the_ask(ask, hub, line))
+            .spawn(move || the_ask(ask, hub, line, between_turns))
             .map_err(|e| {
                 self.clear();
                 format!("the question thread could not be started: {e}")
@@ -395,8 +415,9 @@ pub(crate) fn resolve_line(
 }
 
 /// The whole of `/models NAME when` on the asking thread: resolve, pose with each choice's cost,
-/// and leave the answer for the turn to apply where its moment comes.
-fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
+/// and leave the answer for the turn to apply where its moment comes. `between_turns` says which
+/// card this is; the answer it leaves is read by the same two doors either way.
+fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String, between_turns: bool) {
     let echo = crate::slash::echo(&line);
     let (choice, target, subagents) = match resolve_line(&echo, ask.providers_file.as_deref()) {
         Ok(x) => x,
@@ -451,9 +472,10 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
     // `Some` for every ask a running turn makes. Asking by `facts` posed the conversation's card
     // (with this conversation's token count, and rows promising that THIS session finishes on the
     // model) for a switch that moves the children and leaves this session where it is.
-    let offered = &MID_TURN_MOMENTS;
+    let offered = offered_moments(subagents, between_turns);
     let q = match (subagents, &facts) {
         (true, _) => children_question(&target, window),
+        (false, Some(facts)) if between_turns => between_turns_question(&target, window, facts),
         (false, Some(facts)) => the_question(&target, window, facts),
         // Unreachable: the conversation's arm above refused a turn that had measured nothing.
         (false, None) => return,
@@ -509,7 +531,12 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
                         "model_switch_not_asked",
                         format!(
                             "nobody chose when to switch to {target}, so nothing changed: `/models \
-                             {target}` switches at the end of the turn"
+                             {target}` {}",
+                            if between_turns {
+                                "makes the switch at once"
+                            } else {
+                                "switches at the end of the turn"
+                            }
                         ),
                     );
                     return;
@@ -519,10 +546,19 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String) {
         Err(AskError::Expired(_)) => (
             SwitchWhen::TurnEnd,
             "timeout".into(),
-            Some(format!(
-                "nobody chose when to switch to {target} before the deadline, so the switch \
-                 waits for the turn to end, as `/models {target}` always has"
-            )),
+            Some(if between_turns {
+                // Nothing is in flight to keep waiting, so the moment the card opened with is the
+                // one the line meant before the question existed.
+                format!(
+                    "nobody chose when to switch to {target} before the deadline, so it is made \
+                     now, as `/models {target}` always has"
+                )
+            } else {
+                format!(
+                    "nobody chose when to switch to {target} before the deadline, so the switch \
+                     waits for the turn to end, as `/models {target}` always has"
+                )
+            }),
         ),
         Err(e) => {
             ask.clear();
@@ -728,6 +764,78 @@ pub(crate) fn the_question(target: &str, window: Option<u64>, facts: &SwitchFact
     }
 }
 
+/// The card between turns: the two moments that exist when nothing is in flight, and the cancel.
+/// Its first row carries the number the question is really about - the next turn's request goes to a
+/// door with nothing cached for this conversation - because that is what makes the other row worth
+/// waiting for: a fold asks the smaller question instead. Neither row interrupts anything.
+pub(crate) fn between_turns_question(
+    target: &str,
+    window: Option<u64>,
+    facts: &SwitchFacts,
+) -> Question {
+    let wall = |when: SwitchWhen| match window {
+        Some(w) if over_the_window(facts.tokens, facts.headroom, w) => format!(
+            "; the conversation is {} tokens against {target}'s {w}-token window, so {}",
+            facts.tokens,
+            match when {
+                SwitchWhen::TurnEnd => "the next turn compacts first",
+                // The fold this moment waits for and the fold the wall is coming to are one fold.
+                SwitchWhen::OnCompaction => {
+                    "the fold it waits for is that next turn's, and it stands where that lands"
+                }
+                _ => "",
+            }
+        ),
+        _ => String::new(),
+    };
+    let now = &facts.now;
+    let cold = crate::context_claim::grouped(facts.tokens);
+    Question {
+        text: format!("when should this session switch to {target}?"),
+        options: vec![
+            format!(
+                "on the next turn - about {cold} tokens go cold: that turn is {target}'s first \
+                 request here, so the whole conversation is sent to it with nothing cached{}",
+                wall(SwitchWhen::TurnEnd)
+            ),
+            format!(
+                "after the next compaction - {now} writes the summary of this conversation as it \
+                 stands, and the switch stands right after the fold lands, so {target}'s first \
+                 request is the round on the compacted base{}",
+                wall(SwitchWhen::OnCompaction)
+            ),
+            format!(
+                "cancel - stay on {now}: no switch is made, no turn goes to {target}, and nothing \
+                 else changes"
+            ),
+        ],
+        because: format!(
+            "no turn is in flight, so nothing is interrupted either way: the difference is how much \
+             of this conversation reaches {target} before it is cached there. About {cold} tokens \
+             are sent again on the next turn; the fold's row sends the summary instead. If nobody \
+             answers by the deadline, the switch is made now, as `/models {target}` always has",
+        ),
+        // No operator verb on any row: a moment and a cancel are this session's own act, as on the
+        // card a running turn poses.
+        verbs: vec![None; 3],
+        default: None,
+        timeout: Some(WHEN_PATIENCE),
+    }
+}
+
+/// What a plain `/models NAME` taken between turns was answered with. The card is posed on its own
+/// thread, so the door that poses it is already done with the line; the answer comes back through
+/// [`Harness::the_asked_switch_between_turns`], the door the same card's answer always took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BetweenTurns {
+    /// The card is up. These are the words the line is answered with.
+    Asked(String),
+    /// A card was wanted and refused - the line changed nothing, and this says why.
+    Refused(String),
+    /// Not a line to ask about: the plain switch answers it, as it always has.
+    Plain,
+}
+
 /// How the turn came on a switch it reads: the words differ, the act does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReadAs {
@@ -748,6 +856,60 @@ impl Harness {
             now: self.model_name(),
             local: self.provider.is_none(),
         });
+    }
+
+    /// A plain `/models NAME` taken while no turn is in flight: ask WHEN instead of making the
+    /// switch the moment it was asked for. The next turn goes to a door with nothing cached for this
+    /// conversation while the next fold asks a smaller question - a choice worth putting in front of
+    /// the person at the head.
+    ///
+    /// `from_a_person` is the caller's own reading of who sent the line, because only the door knows:
+    /// the daemon's slash door has the author it submitted under, and a parked child has the identity
+    /// on its command. A card is a question, and a question is put to a person: a program's line -
+    /// `leticode_model`, a parent's forward - is an instruction whose moment it names itself
+    /// (a3f47814f), so it switches at once. Carding one put the question in front of the program that
+    /// sent it, told the caller `ok`, and left the session in `asking` (R538).
+    ///
+    /// [`BetweenTurns::Plain`] is the answer for every line the card cannot carry - a `--subagents`
+    /// scope, a choice the one rule refuses, a switch already waiting, a seat nobody is at - and then
+    /// the line is answered exactly as it was before this question existed.
+    pub(crate) fn ask_when_between_turns(&self, line: &str, from_a_person: bool) -> BetweenTurns {
+        // A line that already carries a MOMENT word is not a question: the moment IS its answer.
+        let crate::slash::Slash::ModelsSet { when, .. } = crate::slash::Slash::parse(line) else {
+            return BetweenTurns::Plain;
+        };
+        if !matches!(
+            when,
+            crate::slash::ModelsWhen::Unasked | crate::slash::ModelsWhen::Ask
+        ) {
+            return BetweenTurns::Plain;
+        }
+        let Ok((_choice, target, subagents)) =
+            resolve_line(line, self.cfg.providers_file.as_deref())
+        else {
+            return BetweenTurns::Plain;
+        };
+        if !from_a_person {
+            return BetweenTurns::Plain;
+        }
+        if subagents
+            || self.pending_switch.is_some()
+            || !crate::answers::a_person_can_answer(&self.hub)
+        {
+            return BetweenTurns::Plain;
+        }
+        // The card prices the next turn off this conversation's own count, which a turn notes at its
+        // start; between turns there is no turn to do it, so the door reads the same facts.
+        self.note_switch_facts();
+        match self.switch_ask.ask_when(&self.hub, line.to_string(), true) {
+            Ok(()) => BetweenTurns::Asked(format!(
+                "the switch to {target} is not made yet: a card is asking you when it should take, \
+                 and it waits there for {}s. Nobody answering makes the switch at once, as `/models \
+                 {target}` always has",
+                WHEN_PATIENCE.as_secs()
+            )),
+            Err(why) => BetweenTurns::Refused(why),
+        }
     }
 
     /// The card's CANCEL, taken and acted on, before any door reads the answer as a moment. A
@@ -1137,6 +1299,38 @@ mod tests {
         assert!(!q.options[2].contains("asked again"), "{}", q.options[2]);
     }
 
+    /// The between-turns card's rows: the next turn's price in tokens a reader can count, the fold
+    /// that asks the smaller question instead, and a cancel that says nothing changes. There is no
+    /// `now` row, because with no turn in flight there is nothing to interrupt.
+    #[test]
+    fn the_between_turns_card_prices_the_next_turn_and_offers_the_cancel() {
+        let facts = SwitchFacts {
+            tokens: 160_000,
+            headroom: 0,
+            now: "deepseek/deepseek-chat".into(),
+            local: false,
+        };
+        let q = between_turns_question("glm/glm-4.6", None, &facts);
+        assert_eq!(q.options.len(), BETWEEN_TURNS_MOMENTS.len() + 1);
+        assert!(
+            q.options[0].contains("about 160,000 tokens go cold"),
+            "the next turn's row carries the count the reader can count: {}",
+            q.options[0]
+        );
+        assert!(
+            q.options[1].contains("after the next compaction"),
+            "{}",
+            q.options[1]
+        );
+        assert!(
+            q.options[2].starts_with("cancel - stay on deepseek/deepseek-chat"),
+            "the last row is the cancel, in the model's own name: {}",
+            q.options[2]
+        );
+        assert!(q.because.contains("160,000 tokens"), "{}", q.because);
+        assert!(q.timeout.is_some(), "a card nobody answers must end");
+    }
+
     /// An answer chooses by option, or by a word among the moments; anything else is no choice. The
     /// index is read off the moments THAT card offered, and a word naming one the card did not offer
     /// means the sooner one it did.
@@ -1170,6 +1364,25 @@ mod tests {
             Some(SwitchWhen::OnCompaction)
         );
         assert_eq!(chosen(&a(None, ""), &MID_TURN_MOMENTS), None);
+        // The between-turns card's two rows, and the word that names a moment it has no row for.
+        assert_eq!(
+            chosen(&a(Some(0), ""), &BETWEEN_TURNS_MOMENTS),
+            Some(SwitchWhen::TurnEnd)
+        );
+        assert_eq!(
+            chosen(&a(Some(1), ""), &BETWEEN_TURNS_MOMENTS),
+            Some(SwitchWhen::OnCompaction)
+        );
+        assert_eq!(
+            chosen(&a(Some(2), ""), &BETWEEN_TURNS_MOMENTS),
+            None,
+            "the row after the two is the cancel, not a moment"
+        );
+        assert_eq!(
+            chosen(&a(None, "switch now"), &BETWEEN_TURNS_MOMENTS),
+            Some(SwitchWhen::TurnEnd),
+            "with no round to wait for, `now` is the next turn the card offers"
+        );
     }
 
     /// A questioner that records the card it was handed and answers the middle option. The ask door
@@ -1228,7 +1441,7 @@ mod tests {
             if let Some(facts) = facts {
                 ask.note(facts);
             }
-            the_ask(ask.clone(), Hub::new("s"), line.to_string());
+            the_ask(ask.clone(), Hub::new("s"), line.to_string(), false);
             // What the answer left for the turn: the scope it was about, and the moment chosen.
             match ask.cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 Some(Asked::Answered {

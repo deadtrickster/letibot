@@ -650,6 +650,24 @@ fn escalation(
     Some((set, format!("the main session {}", main.session_id())))
 }
 
+/// Whether a PERSON is sitting where this session's question card would be answered: the same
+/// reading `Answers::ask_question` makes before it posts anything, narrowed to the heads a person is
+/// at ([`crate::waiting::a_persons_head`]). A door that POSES a card and carries on without the
+/// answer asks this first: a card nobody is at is not a question but a line that stopped working -
+/// and a card in front of a program is worse (R538).
+pub(crate) fn a_person_can_answer(hub: &Arc<Hub>) -> bool {
+    // `except` is the empty id, which no head has: the question is "would a person who may decide
+    // get this card", and `can_decide` is part of it.
+    if !hub
+        .deciding_heads_except_where("", crate::waiting::a_persons_head)
+        .is_empty()
+    {
+        return true;
+    }
+    // No head of its own: the card goes to the main session this one escalates to, if it has one.
+    escalation(hub).is_some()
+}
+
 /// Why a relayed card has no always-allow rung, on the card where the rung would be.
 pub const RELAYED_NO_DURABLE: &str = "no always-allow here: a rule from a queue session's ask \
                                       would cover the whole box";

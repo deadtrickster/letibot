@@ -1107,6 +1107,15 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind, voice: &Voic
     }
 }
 
+/// Whether this `/models NAME` line at a child is the one a parent's own switch forwarded here -
+/// `tell_the_children` for `--subagents`, `task_model` for one child - which is the case the child
+/// must NOT ask about. A forwarding names its author in the identity the daemon submits it under
+/// (`agent:<the parent's session id>`), and the parent asked once and chose; the operator's own
+/// line, typed at the child or sent by a seat's program, is a question at the child as it is at a root.
+pub(crate) fn a_parents_models_line(identity: &str, parent: Option<&str>) -> bool {
+    parent.is_some_and(|p| identity == format!("agent:{p}"))
+}
+
 /// What a subagent's head is told about a command the child does not run - pure, for the
 /// reason [`child_command`] is: what it says is asserted without a daemon.
 pub(crate) fn child_leave_said(
@@ -2017,12 +2026,38 @@ pub(crate) fn serve_child_with(
                     letibot_sessionlog::CommandKind::Slash { line } => line.clone(),
                     _ => unreachable!("`child_command` answers `/models` and nothing else"),
                 };
-                // The one door, whichever identity sent it: a plain line here is the switch it is
-                // at a root - made where it is read, with the reply saying when it takes and
-                // nobody asked. A card between turns only put a child's switch behind a person
-                // (or, before R538 narrowed it, in front of the program that sent the line) while
-                // the next turn of that conversation ran on the old model.
-                let reply = sub.apply_a_models_line(&line);
+                // A plain line here between turns is the SAME question the daemon's slash door asks
+                // a root: the next turn of THIS conversation pays for a cold cache at the new door,
+                // and the next fold asks a smaller question. Two lines are not questions: a parent's
+                // own switch forwarded here (`tell_the_children`, `task_model`) is its instruction,
+                // and any other program's line is one too - a card is put to a person, and a bridge's
+                // `leticode_model` reads the same `/models` door a root does and would be asked itself
+                // (R538). `NagBy` is the daemon's one reading of who sent a command.
+                let from_a_person = crate::nag_pause::NagBy::from_identity(&identity, sub_id)
+                    == crate::nag_pause::NagBy::Operator;
+                let reply = if !from_a_person
+                    || a_parents_models_line(&identity, sub.config().parent_session_id.as_deref())
+                {
+                    sub.apply_a_models_line(&line)
+                } else {
+                    match sub.ask_when_between_turns(&line, true) {
+                        crate::harness::switch_ask::BetweenTurns::Plain => {
+                            sub.apply_a_models_line(&line)
+                        }
+                        crate::harness::switch_ask::BetweenTurns::Asked(said) => {
+                            crate::slash::SlashReply {
+                                lines: vec![said],
+                                ok: true,
+                            }
+                        }
+                        crate::harness::switch_ask::BetweenTurns::Refused(why) => {
+                            crate::slash::SlashReply {
+                                lines: vec![why],
+                                ok: false,
+                            }
+                        }
+                    }
+                };
                 let (code, detail) = reply.warning(&line);
                 hub.warn(code, detail);
                 // A model switch is not a turn: the child's clock keeps its own anchor.
