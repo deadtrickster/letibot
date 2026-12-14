@@ -4412,6 +4412,36 @@ impl Store {
             .optional()?)
     }
 
+    /// Which project file this session's history is in, as the INDEX records it: the id's own
+    /// answer, so a caller never has to hash a folder to find one. `None` for an id this store
+    /// does not hold, for a row written before the column, and for a row that names nothing -
+    /// all of which a reader treats as *nothing recorded* rather than as an error.
+    ///
+    /// A hash of `workspace_root` is NOT this key for a session that has moved once
+    /// ([`Store::import_session`] rewrites the workspace and keeps the key) or whose daemon was
+    /// opened in another folder, and the file that hash names answers *no such session* rather
+    /// than *wrong file*.
+    pub fn session_project(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn();
+        let has: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('session') WHERE name = 'project'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has == 0 {
+            return Ok(None);
+        }
+        Ok(conn
+            .query_row(
+                "SELECT project FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|key| !key.is_empty()))
+    }
+
     /// Name a session, or clear its name with an empty string. `session` carries no append-only
     /// trigger and is not part of the chain: a title is metadata about a conversation, and
     /// changing it changes no prompt byte. The name's key is written in the SAME statement, so the

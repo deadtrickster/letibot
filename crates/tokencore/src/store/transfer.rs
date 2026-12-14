@@ -178,6 +178,18 @@ impl Store {
         if self.session(session_id)?.is_none() {
             return Err(StoreError::NotFound(format!("session {session_id}")));
         }
+        // A set opened at a project file that is not there has the session's ROW (the index is
+        // shared) and none of its history. Reading on answers an export with no transcript in it,
+        // or with `no such table` from the index, and calls that the conversation - the failure a
+        // wrong project key produces, so the set says what it is missing instead.
+        if self.is_set() && self.project_file_conn().is_none() {
+            return Err(StoreError::Refused(format!(
+                "this set holds no project file {} to export session {session_id} from: its row is \
+                 in the index and its history is not, and an export of that is a conversation \
+                 with nothing in it",
+                self.key.as_deref().unwrap_or("(no key)")
+            )));
+        }
         let mut tables = Vec::with_capacity(TABLES.len());
         for (table, filter, order) in TABLES {
             let sql = format!("SELECT * FROM {table} WHERE {filter} {order}");
@@ -271,7 +283,8 @@ impl Store {
                 )));
             }
             verify_chains(transfer)?;
-            let mut report = self.marked_import(id, |tx| catch_up(tx, transfer, into))?;
+            let mut report =
+                self.marked_import(id, |tx| catch_up(tx, transfer, into, self.key.as_deref()))?;
             report.caught_up = true;
             return Ok(report);
         }
@@ -322,7 +335,7 @@ impl Store {
                     st.execute(rusqlite::params_from_iter(cells.iter()))?;
                 }
             }
-            settle(tx, transfer, into)
+            settle(tx, transfer, into, self.key.as_deref())
         })?;
         Ok(report)
     }
@@ -452,12 +465,14 @@ fn settle(
     tx: &rusqlite::Transaction<'_>,
     transfer: &SessionTransfer,
     into: &ImportInto,
+    project: Option<&str>,
 ) -> Result<ImportReport> {
     let id = transfer.session_id.as_str();
     tx.execute(
         "UPDATE session SET workspace_root = ?2, lives_on = NULL, moved_ms = NULL WHERE id = ?1",
         rusqlite::params![id, into.workspace],
     )?;
+    record_project(tx, id, project)?;
     let mut transcripts = 0usize;
     let mut items = 0usize;
     for (tid, prefix_id) in transcripts_of(tx, id)? {
@@ -483,21 +498,42 @@ fn settle(
     })
 }
 
+/// The index names the project file each session's history is in. A transfer carries the key the
+/// session had WHERE IT CAME FROM, and these rows are landing in THIS store's file, so the
+/// carried value is replaced by the file they are actually in - a row that names another project
+/// file is a session whose history a reader cannot find. Nothing to say for a single-file store
+/// (which has no key) or an index written before the column.
+fn record_project(tx: &rusqlite::Transaction<'_>, id: &str, project: Option<&str>) -> Result<()> {
+    let Some(key) = project else {
+        return Ok(());
+    };
+    if !table_columns(tx, "session")?.iter().any(|c| c == "project") {
+        return Ok(());
+    }
+    tx.execute(
+        "UPDATE session SET project = ?2 WHERE id = ?1",
+        rusqlite::params![id, key],
+    )?;
+    Ok(())
+}
+
 /// A copy this store already has, brought up to what the file says: the case a round trip lands
 /// in, since the rows left behind here are the prefix of the file's.
 fn catch_up(
     tx: &rusqlite::Transaction<'_>,
     transfer: &SessionTransfer,
     into: &ImportInto,
+    project: Option<&str>,
 ) -> Result<ImportReport> {
     let id = transfer.session_id.as_str();
     let (session, row) = transfer.session_row()?;
     let known = table_columns(tx, "session")?;
-    // Every column the file carries, except the two that name the row itself.
+    // Every column the file carries, except the two that name the row itself: `id`, and
+    // `project`, which the file's value for is the key of the store it came FROM.
     let mut sets: Vec<String> = Vec::new();
     let mut values: Vec<SqlValue> = Vec::new();
     for (i, column) in session.columns.iter().enumerate() {
-        if column == "id" || !known.iter().any(|k| k == column) {
+        if column == "id" || column == "project" || !known.iter().any(|k| k == column) {
             continue;
         }
         let cell = row
@@ -600,7 +636,8 @@ fn catch_up(
     }) {
         insert_rows(tx, table, "INSERT OR REPLACE")?;
     }
-    settle(tx, transfer, into)
+    // `settle` records which project file these rows landed in, as it does for a fresh import.
+    settle(tx, transfer, into, project)
 }
 
 fn insert_rows(tx: &rusqlite::Transaction<'_>, table: &TableExport, verb: &str) -> Result<()> {

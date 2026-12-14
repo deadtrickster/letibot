@@ -526,17 +526,14 @@ STORE="${LETIBOT_STORE:-$DATA_HOME/letibot}"
 if [ "$(basename "$STORE")" = sessions.db ] && [ -f "$(dirname "$STORE")/shared.db" ]; then
   STORE="$(dirname "$STORE")"
 fi
-# The one file a caller that still takes a single store path wants: `letibot migrate` moves a
-# session's project file, and the key is the one this folder's socket already wears.
-STORE_FILE="$STORE/projects/$KEY.db"
+# The directory the store is in: a single file (LETIBOT_STORE=.../sessions.db, a pre-split box)
+# lives in its directory.
 STORE_DIR="$STORE"
-# A single file (LETIBOT_STORE=.../sessions.db, a pre-split box) lives in its directory.
 [ -f "$STORE" ] && STORE_DIR="$(dirname "$STORE")"
 # A data directory not yet split still holds sessions.db: hand that file over, which every
 # daemon opens, until `letibot-migrate-split` has run. The split build refuses the bare dir.
 if [ -z "${LETIBOT_STORE:-}" ] && [ -f "$STORE/sessions.db" ] && [ ! -e "$STORE/shared.db" ]; then
   STORE="$STORE/sessions.db"
-  STORE_FILE="$STORE"
 fi
 
 # Each folder's daemon logs to its own file, keyed like its socket, so a boot failure's tail
@@ -2832,7 +2829,7 @@ case "${1:-}" in
     # nothing invokes it by a program name.
     [ -x "$BIN/letibot-multi" ] || die "no letibot-multi at $BIN (the migration verb lives there)"
     shift
-    exec "$BIN/letibot-multi" migrate "$@" --store "$STORE_FILE"
+    exec "$BIN/letibot-multi" migrate "$@" --store "$STORE"
     ;;
   --reattach)
     # What this script runs when a moved session's forward has dropped, here so an operator can ask
@@ -2841,7 +2838,7 @@ case "${1:-}" in
     [ $# -ge 2 ] || need "ID" --reattach
     [ -x "$BIN/letibot-multi" ] || die "no letibot-multi at $BIN"
     shift
-    exec "$BIN/letibot-multi" migrate --reattach "$1" --store "$STORE_FILE"
+    exec "$BIN/letibot-multi" migrate --reattach "$1" --store "$STORE"
     ;;
   --ls | --list-all)
     # The byobu view: every folder's daemon and what is live inside it, numbered; the number is
@@ -3366,9 +3363,11 @@ SESSIONS_EOF
     ;;
   migrate)
     # `--store` is appended as the `--migrate` arm does, because the move needs the store this
-    # launcher already resolved and `--help` returns before the flag is read.
+    # launcher already resolved and `--help` returns before the flag is read. The STORE, not this
+    # folder's project file: a session's own row names the file its history is in, and the folder
+    # the command was typed in is not where the session lives.
     [ -x "$BIN/letibot-multi" ] || die "no letibot-multi at $BIN (the migration verb lives there)"
-    exec "$BIN/letibot-multi" "$@" --store "$STORE_FILE"
+    exec "$BIN/letibot-multi" "$@" --store "$STORE"
     ;;
   browser)
     # The Chrome extension's bridge (docs/browser.md). Bare, with its flags or one of its verbs

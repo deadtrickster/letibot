@@ -680,3 +680,164 @@ fn a_sets_session_records_its_project_key_and_an_unkeyed_one_is_claimed() {
         "the daemon claimed it"
     );
 }
+
+/// The index answers which project file a session's history is in, by the ID alone - the answer a
+/// caller that has never seen a folder needs, and the one `letibot migrate` was deriving from a
+/// hash instead. An unknown id, a value that names nothing, and an index written before the column
+/// all answer *nothing recorded* rather than an error.
+#[test]
+fn the_index_answers_which_project_file_a_session_is_in() {
+    let dir = temp("session-project");
+    let set = Store::open_set(&dir, KEY).expect("a set");
+    set.put_session(&super::SessionRecord {
+        id: "s-here".into(),
+        title: None,
+        model_id: "m".into(),
+        dialect_sha: "d".into(),
+        workspace_root: "/w/anywhere".into(),
+        owner: "op".into(),
+        approvers: Vec::new(),
+        role: None,
+        parent_session_id: None,
+    })
+    .expect("a session row");
+    assert_eq!(
+        set.session_project("s-here").unwrap().as_deref(),
+        Some(KEY),
+        "the id's own row names its file"
+    );
+    assert_eq!(
+        set.session_project("s-absent").unwrap(),
+        None,
+        "an id this store does not hold is not an error"
+    );
+
+    // A row whose key was never recorded answers the same way. `open_reader`, not the set's own
+    // handle: reopening the set claims an unkeyed row into its project file, which is its job.
+    Connection::open(dir.join(split::SHARED_FILE))
+        .expect("the index")
+        .execute("UPDATE session SET project = '' WHERE id = 's-here'", [])
+        .unwrap();
+    let shared = Store::open_reader(&dir.join(split::SHARED_FILE)).expect("a reader on the index");
+    assert_eq!(
+        shared.session_project("s-here").unwrap(),
+        None,
+        "an empty key is nothing recorded"
+    );
+    drop(shared);
+
+    // An index written before the column: the reader's answer is None, not `no such column`.
+    let old = dir.join("old.db");
+    {
+        let c = Connection::open(&old).expect("a file");
+        c.execute_batch("CREATE TABLE session (id TEXT PRIMARY KEY, workspace_root TEXT); INSERT INTO session VALUES ('s-old', '/w');")
+            .unwrap();
+    }
+    let before = Store::open_reader(&old).expect("a reader on the old file");
+    assert_eq!(
+        before.session_project("s-old").unwrap(),
+        None,
+        "a store written before the column answers nothing recorded"
+    );
+}
+
+/// An import files the session in the project file its rows ACTUALLY landed in. A transfer carries
+/// the key of the store the session came from, and a row left naming that file is a session whose
+/// history a reader of this set cannot find - which is the same failure `letibot migrate` had from
+/// the other direction. Both paths record the destination's key: a fresh import, and the catch-up
+/// over a copy this store already holds.
+#[test]
+fn an_import_files_the_session_where_its_rows_landed() {
+    let from_key = "111111111111";
+    let to_key = "222222222222";
+    let from_dir = temp("filed-from");
+    {
+        let from = Store::open_set(&from_dir, from_key).expect("the store it came from");
+        from.put_session(&super::SessionRecord {
+            id: "s-1".into(),
+            title: None,
+            model_id: "m".into(),
+            dialect_sha: "d".into(),
+            workspace_root: "/here".into(),
+            owner: "op".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a session row");
+        from.put_transcript("t1", "s-1", "p").ok();
+        assert_eq!(
+            from.session_project("s-1").unwrap().as_deref(),
+            Some(from_key)
+        );
+    }
+    let transfer = Store::open_set_existing(&from_dir, from_key)
+        .expect("the store it came from")
+        .export_session("s-1")
+        .expect("a transfer");
+
+    let into = super::ImportInto {
+        workspace: "/there".into(),
+    };
+    let to = Store::open_set(&temp("filed-to"), to_key).expect("the destination set");
+    to.import_session(&transfer, &into).expect("the import");
+    assert_eq!(
+        to.session_project("s-1").unwrap().as_deref(),
+        Some(to_key),
+        "the row names the file the rows are in, not the one they came from"
+    );
+
+    // And the catch-up path: the same file arriving over a copy marked as living elsewhere.
+    to.set_lives_on("s-1", Some("away")).expect("the marker");
+    let again = to.import_session(&transfer, &into).expect("the catch-up");
+    assert!(again.caught_up, "this is the round trip's path");
+    assert_eq!(
+        to.session_project("s-1").unwrap().as_deref(),
+        Some(to_key),
+        "the carried key does not survive a catch-up either"
+    );
+}
+
+/// A set opened at a project file that is not there holds the session's ROW (the index is shared)
+/// and none of its history. An export of that is a conversation with nothing in it, which is the
+/// failure a wrong project key produces, so the set names the file it is missing instead of
+/// answering an empty transfer or a `no such table`.
+#[test]
+fn a_set_without_its_project_file_refuses_to_export_a_session_it_cannot_read() {
+    let dir = temp("export-no-project");
+    let missing = "bbbbbbbbbbbb";
+    {
+        let set = Store::open_set(&dir, KEY).expect("a set");
+        set.put_session(&super::SessionRecord {
+            id: "s-1".into(),
+            title: None,
+            model_id: "m".into(),
+            dialect_sha: "d".into(),
+            workspace_root: "/here".into(),
+            owner: "op".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a session row");
+        set.put_transcript("t1", "s-1", "p").ok();
+    }
+    let wrong = Store::open_set_existing(&dir, missing).expect("a set at a key with no file");
+    assert!(wrong.is_set(), "a set whose file is missing is still a set");
+    assert!(
+        wrong.session("s-1").unwrap().is_some(),
+        "the row is in the shared index, which is why the silence was read as a conversation"
+    );
+    let why = wrong
+        .export_session("s-1")
+        .expect_err("no project file, no export")
+        .to_string();
+    assert!(why.contains(missing), "names the key: {why}");
+    assert!(why.contains("project file"), "{why}");
+    assert!(
+        !dir.join(split::PROJECTS_DIR)
+            .join(format!("{missing}.db"))
+            .exists(),
+        "the refusal creates nothing in the set"
+    );
+}

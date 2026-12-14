@@ -2081,11 +2081,19 @@ done
 out="$(run "$DEFAULT_ONLY" --migrate s-4242 --to lab2x1)"
 expect "--migrate is handed to the migration verb with this box's store" "$out" \
   "^letibot-multi migrate s-4242 --to lab2x1 --store "
+expect "  ...which is the data DIRECTORY, not a file of it" "$out" \
+  "^letibot-multi migrate s-4242 --to lab2x1 --store $T/xdgdata/letibot'?$"
+refuse "  ...and never this folder's project file, which is not where the session's rows are" "$out" \
+  "--store .*/projects/"
+refuse "  ...and never the legacy sessions.db beside the set" "$out" \
+  "--store .*/letibot/sessions.db"
 refuse "  ...and the launcher never starts a daemon for it" "$out" "^harnessd "
 
 out="$(run "$DEFAULT_ONLY" --reattach s-4242)"
 expect "--reattach is the same verb's other spelling" "$out" \
   "^letibot-multi migrate --reattach s-4242 --store "
+expect "  ...with the same store, because the same rule reads it" "$out" \
+  "^letibot-multi migrate --reattach s-4242 --store $T/xdgdata/letibot'?$"
 
 # `attach github S` is a verb too, and the reason is the same: a word the launcher does not
 # know is sent to the model as a prompt, which is a billed turn for a typo.
@@ -2355,6 +2363,8 @@ expect "--config-header is the multicall's" "$out" "^letibot-multi --config-head
 out="$(run "$DEFAULT_ONLY" migrate --help)"
 expect "migrate reaches its own help, with this box's store" "$out" \
   "^letibot-multi migrate --help --store "
+expect "  ...the data DIRECTORY, as the verb's own store resolution reads one" "$out" \
+  "^letibot-multi migrate --help --store $T/xdgdata/letibot'?$"
 
 # `--tsv` IS THE LISTING'S OTHER FORM, NOT A FLAG TO DROP. The arm took no arguments, so
 # `--sessions --tsv` answered the grouped view and said nothing about the flag.

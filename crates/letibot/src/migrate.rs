@@ -64,6 +64,7 @@ use letibot_metrics::now_ms;
 use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::client::HeadClient;
 use letibot_sessionlog::protocol::{Caps, NOTE_SESSION_CLOSED, ServerFrame};
+use letibot_tokencore::store::split::{LEGACY_FILE, PROJECTS_DIR, SHARED_FILE};
 use letibot_tokencore::store::{ImportInto, SessionTransfer, Store};
 // One `hosts.toml` reader and one ssh argv, shared with remote sessions: a migration reads
 // about a host only what `crates/tools` reads about it.
@@ -839,6 +840,11 @@ impl Move {
     }
 
     fn nowhere(&self, endpoint: &Endpoint) -> String {
+        // This box's own store can answer the question the operator is really asking - is the
+        // session here at all, and in which project file - so the refusal says it.
+        if endpoint.is_local() {
+            return no_session(Path::new(&endpoint.store), &self.session);
+        }
         format!(
             "no session {} in {} ({}). Nothing was moved. `letibot session list` here prints where \
              a session lives, if it is somewhere else.",
@@ -1052,8 +1058,12 @@ impl Move {
         to: &Endpoint,
     ) -> Result<(), String> {
         if to.is_local() {
-            let store = open_store(Path::new(&to.store), Some(&self.session))
-                .map_err(|e| format!("opening {}: {e}", to.store))?;
+            let store = open_store_for_import(
+                Path::new(&to.store),
+                &self.session,
+                &letibot_tokencore::migrate_split::project_key(&landed.workspace),
+            )
+            .map_err(|e| format!("opening {}: {e}", to.store))?;
             store
                 .import_session(
                     transfer,
@@ -1995,15 +2005,11 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         }
     }
 
-    let store_path = store.unwrap_or_else(|| {
-        std::env::var_os("LETIBOT_STORE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                Paths::from_env()
-                    .home()
-                    .join(".local/share/letibot/sessions.db")
-            })
-    });
+    let store_path = store_path_of(
+        store,
+        std::env::var_os("LETIBOT_STORE").as_deref(),
+        &letibot_tools::lifecycle::data_dir(),
+    );
 
     // --- the far side's sub-verbs ---------------------------------------------------------
     if let Some(id) = export {
@@ -2031,8 +2037,12 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             "--import-session needs --workspace: the checkout this session works in HERE"
                 .to_string()
         })?;
-        let store = open_store(&store_path, Some(&transfer.session_id))
-            .map_err(|e| format!("opening {}: {e}", store_path.display()))?;
+        let store = open_store_for_import(
+            &store_path,
+            &transfer.session_id,
+            &letibot_tokencore::migrate_split::project_key(&workspace),
+        )
+        .map_err(|e| format!("opening {}: {e}", store_path.display()))?;
         let report = store
             .import_session(&transfer, &ImportInto { workspace })
             .map_err(|e| e.to_string())?;
@@ -2106,13 +2116,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     let here_row = local_store
         .session(&session)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| {
-            format!(
-                "no session {session} in {}. Nothing was moved. (A session that lives on a host \
-                 has a row here saying where.)",
-                store_path.display()
-            )
-        })?;
+        .ok_or_else(|| no_session(&store_path, &session))?;
     let from_name = here_row
         .lives_on
         .clone()
@@ -2218,32 +2222,190 @@ fn remote_endpoint(host: &Host) -> Result<Endpoint, String> {
     })
 }
 
-/// The store a verb opens. A data DIRECTORY, or a path whose parent holds a `shared.db`, is the
-/// split set: `Store::open` on a missing `sessions.db` would CREATE a full-schema file beside the
-/// set that no daemon reads and that hides its sessions from `--sessions`.
-pub(crate) fn open_store(path: &Path, session: Option<&str>) -> Result<Store, String> {
-    let dir = match path.is_dir() {
-        true => Some(path.to_path_buf()),
-        false => path.parent().map(Path::to_path_buf),
-    };
-    if let Some(dir) = dir.filter(|dir| dir.join("shared.db").is_file()) {
-        let key = session
-            .map(|id| project_key_of(&dir, id))
-            .unwrap_or_else(|| NO_PROJECT.to_string());
-        return Store::open_set_existing(&dir, &key).map_err(|e| e.to_string());
-    }
-    Store::open(path).map_err(|e| e.to_string())
+/// Which store a verb acts on: the path it named, else the one the environment names, else this
+/// box's data DIRECTORY. Not the `sessions.db` file beside it: on a split box that file is what
+/// the set was carved out of and holds no session, and a default that points at it makes every
+/// verb that runs without `--store` answer from an empty store. A path INSIDE the data directory
+/// is still that store - [`open_store`] reads it as one.
+fn store_path_of(
+    named: Option<PathBuf>,
+    from_env: Option<&std::ffi::OsStr>,
+    data: &Path,
+) -> PathBuf {
+    named
+        .or_else(|| {
+            from_env
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| data.to_path_buf())
 }
 
-/// The project file a session's rows are in, from the index's own row: the key is the hash of the
-/// folder it was opened in. A session the index does not hold answers the key a reaper's empty one
-/// does, and the set opens without that project file - which is what makes the refusal honest.
-fn project_key_of(dir: &Path, session: &str) -> String {
-    Store::open_reader(&dir.join("shared.db"))
-        .ok()
-        .and_then(|shared| shared.session_workspace(session).ok().flatten())
-        .map(|workspace| letibot_tokencore::migrate_split::project_key(&workspace))
-        .unwrap_or_else(|| NO_PROJECT.to_string())
+/// The store a verb opens, and which file of it the session's rows are in - decided by the
+/// session's ID, never by a hash of the folder the verb was typed in.
+///
+/// Three shapes arrive here: a data directory, one of its files (`shared.db`, the `sessions.db`
+/// a split was carved out of, or `projects/<key>.db` - which is what `letibot --migrate` used to
+/// be handed, hashed from the cwd), and a single-file store (a pre-split box, and a host's).
+///
+/// For a set the project file is the one the session's OWN row names - `session.project` in
+/// `shared.db`, the store of record. `project_key(workspace_root)` is NOT that key for a session
+/// that has moved once (an import rewrites the workspace and keeps the key) or whose daemon was
+/// opened in another folder, and the file that hash names answers *no such session* - or, worse,
+/// exports a conversation with no transcript and says it carried nothing.
+///
+/// A `sessions.db` beside a `shared.db` is never opened as a store: the file is what the split
+/// carved the set out of, and `Store::open` on a missing one would CREATE a full-schema file
+/// beside the set that no daemon reads and that hides its sessions from `--sessions`.
+pub(crate) fn open_store(path: &Path, session: Option<&str>) -> Result<Store, String> {
+    open_store_at(path, session, None, false)
+}
+
+/// `open_store` for the one step that writes a session into a project file that may not exist
+/// yet: an import. The set is created, and a session with no row here is filed under
+/// `new_project` - the destination workspace's key, which is what the daemon started there
+/// hashes to, so the rows and the daemon agree before the first turn.
+pub(crate) fn open_store_for_import(
+    path: &Path,
+    session: &str,
+    new_project: &str,
+) -> Result<Store, String> {
+    open_store_at(path, Some(session), Some(new_project), true)
+}
+
+fn open_store_at(
+    path: &Path,
+    session: Option<&str>,
+    new_project: Option<&str>,
+    create: bool,
+) -> Result<Store, String> {
+    let Some(dir) = data_dir_of(path) else {
+        // One file is one store: a pre-split box named its file, and a host's store is one.
+        return Store::open(path).map_err(|e| e.to_string());
+    };
+    let shared = dir.join(SHARED_FILE);
+    let legacy = dir.join(LEGACY_FILE);
+    // A split set - or a directory mid-carve, where the old file is still there, projects are
+    // carved, and `shared.db` is not written yet. Both are the set's door, which knows which
+    // rows still live in the old file and which have moved out of it.
+    if shared.is_file() || (legacy.is_file() && carved_projects(&dir)) {
+        let key = project_key_of(&dir, session, new_project);
+        return match create {
+            true => Store::open_set(&dir, &key),
+            false => Store::open_set_existing(&dir, &key),
+        }
+        .map_err(|e| e.to_string());
+    }
+    if legacy.is_file() {
+        // Never carved: that file IS the store, and nothing is made beside it.
+        return Store::open(&legacy).map_err(|e| e.to_string());
+    }
+    match create {
+        // A destination with nothing in it yet: the first move to a box makes its store.
+        true => Store::open_set(&dir, &project_key_of(&dir, session, new_project))
+            .map_err(|e| e.to_string()),
+        false => Err(format!(
+            "{} holds no {SHARED_FILE} and no {LEGACY_FILE}, so there is no store there to read. \
+             A move TO a box is the step that makes one.",
+            dir.display()
+        )),
+    }
+}
+
+/// The data DIRECTORY a store path names, or `None` for a path that is a single store file.
+/// A file INSIDE a data directory is read as the store it is inside rather than as a store of
+/// its own: `shared.db` is that directory's index, the `sessions.db` beside it is what the set
+/// was carved out of, and `projects/<key>.db` is one project of it - the shape the launcher used
+/// to hand `letibot --migrate`, hashed from the folder the command was typed in.
+fn data_dir_of(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        return Some(path.to_path_buf());
+    }
+    let dir = path.parent()?;
+    if dir.join(SHARED_FILE).is_file() {
+        return Some(dir.to_path_buf());
+    }
+    // `projects/<key>.db`: the store is the directory ABOVE this one, when that is a data dir.
+    if dir.file_name().is_some_and(|name| name == PROJECTS_DIR)
+        && let Some(data) = dir.parent().filter(|data| data.join(SHARED_FILE).is_file())
+    {
+        return Some(data.to_path_buf());
+    }
+    None
+}
+
+/// Are there project files under `dir`? With the old `sessions.db` still there and no
+/// `shared.db`, that is a carve in progress: a carved project's rows are OUT of the old file,
+/// and reading only that file would answer a session with no history.
+fn carved_projects(dir: &Path) -> bool {
+    std::fs::read_dir(dir.join(PROJECTS_DIR))
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "db"))
+        })
+        .unwrap_or(false)
+}
+
+/// The project file a verb reads for `session`: the key its own row records in the index. When
+/// the row names none - a session written before the column, or one no daemon claimed - the key
+/// its folder hashes to is the best guess there is, because it is what the daemon that wrote the
+/// row used. A session the index does not hold answers `new_project` (an import's destination
+/// workspace) or [`NO_PROJECT`], and the set opens without that project file - which is what
+/// makes the refusal honest.
+fn project_key_of(dir: &Path, session: Option<&str>, new_project: Option<&str>) -> String {
+    let unplaced = || new_project.unwrap_or(NO_PROJECT).to_string();
+    let Some(id) = session else {
+        return unplaced();
+    };
+    let Ok(index) = Store::open_reader(&dir.join(SHARED_FILE)) else {
+        return unplaced();
+    };
+    match index.session_project(id).ok().flatten().or_else(|| {
+        index
+            .session_workspace(id)
+            .ok()
+            .flatten()
+            .map(|workspace| letibot_tokencore::migrate_split::project_key(&workspace))
+    }) {
+        Some(key) => key,
+        None => unplaced(),
+    }
+}
+
+/// What to say when an id is not in the store the verb was pointed at: the file it was looked
+/// for in, and what this box's index says about the id. `no session` alone sent an operator who
+/// knew the session existed hunting for a store that was never the problem.
+fn no_session(path: &Path, session: &str) -> String {
+    let looked_in = match data_dir_of(path) {
+        Some(dir) => dir,
+        None => path.to_path_buf(),
+    };
+    let says = match data_dir_of(path) {
+        Some(dir) => match Store::open_reader(&dir.join(SHARED_FILE)).ok() {
+            Some(index) => match index.session_project(session).ok().flatten() {
+                Some(key) => format!(
+                    "{SHARED_FILE} there HAS its row, in project {key}, and the file it names is \
+                     {file}.",
+                    file = dir.join(PROJECTS_DIR).join(format!("{key}.db")).display()
+                ),
+                None => format!(
+                    "{SHARED_FILE} there has no row for it at all - `letibot session list` prints \
+                     the ids it does have."
+                ),
+            },
+            None => format!("its {SHARED_FILE} is not there to read."),
+        },
+        None => format!(
+            "{single} is a single-file store, so that file is the only one read.",
+            single = path.display()
+        ),
+    };
+    format!(
+        "no session {session} in {here}. {says} Nothing was moved. (A session that lives on a \
+         host has a row here saying where.)",
+        here = looked_in.display()
+    )
 }
 
 /// The key a caller with no session names: the one `letibot gc` uses for an owner that has no
@@ -2283,8 +2445,11 @@ letibot migrate SESSION --to HOST [--copy-keys] [--hosts FILE] [--store PATH]
   --copy-keys             copy this box's providers.toml to the host, mode 600, never printed
   --hosts FILE            the host table (default $LETIBOT_HOSTS, else
                           ~/.config/letibot/hosts.toml)
-  --store PATH            the store (default $LETIBOT_STORE, else
-                          ~/.local/share/letibot/sessions.db)
+  --store PATH            the store: a data directory, or any file inside one (default
+                          $LETIBOT_STORE, else ~/.local/share/letibot - the DIRECTORY, never
+                          the legacy sessions.db beside it). The session's own row in shared.db
+                          says which project file its history is in; the folder this verb was
+                          typed in says nothing.
   --src DIR               the checkout to build on the host (default: the tree this binary
                           was built from, else $LETIBOT_SRC)
   --patience SECS         how long to wait for the session to go quiet (default 60)
@@ -2406,6 +2571,187 @@ mod tests {
             "the session is read through the set's own project file"
         );
         drop((set, store));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A split set holding one session filed under a key its folder does NOT hash to - which is
+    /// what every moved session is, since an import rewrites `workspace_root` and keeps the row's
+    /// `project`. The folder's own hash is a key with a real project file of its own (mac1's
+    /// `77ef789ede8c` was the letibot checkout's), so reading the wrong file answers with a store
+    /// that simply does not hold the session rather than with an error.
+    fn a_set_where_the_row_and_the_folder_disagree(session: &str) -> (PathBuf, String, String) {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-migrate-row-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = letibot_tokencore::migrate_split::project_key;
+        let recorded = key("/w/arangodb");
+        let by_folder = key("/w/arangodb/planner-loop");
+        assert_ne!(recorded, by_folder, "the two keys must disagree");
+        let row = |id: &str, workspace: &str| letibot_tokencore::store::SessionRecord {
+            id: id.into(),
+            title: Some(id.into()),
+            model_id: "qwen".into(),
+            dialect_sha: "aa".repeat(32),
+            workspace_root: workspace.into(),
+            owner: "op".into(),
+            approvers: vec![],
+            role: None,
+            parent_session_id: None,
+        };
+        {
+            let set = Store::open_set(&dir, &recorded).expect("the session's own project");
+            set.put_session(&row(session, "/w/arangodb/planner-loop"))
+                .unwrap();
+            let prefix = letibot_tokencore::store::StablePrefixRecord {
+                dialect_sha: "aa".repeat(32),
+                system: "you are a harness".into(),
+                tools_json: vec![r#"{"name":"read"}"#.into()],
+                h_init: letibot_tokencore::ledger::hash_tokens(&[1, 2, 3, 4]),
+                tokens: vec![1, 2, 3, 4],
+                vocab_source: "/models/x.gguf".into(),
+                effort: None,
+            };
+            let prefix_id = set.put_stable_prefix(&prefix).unwrap();
+            set.put_transcript("tr-1", session, &prefix_id).unwrap();
+        }
+        // The project the folder's hash names, holding a session of its own.
+        let other = Store::open_set(&dir, &by_folder).expect("the folder's own project");
+        other
+            .put_session(&row("s-in-another-project", "/w/arangodb/planner-loop"))
+            .unwrap();
+        drop(other);
+        (dir, recorded, by_folder)
+    }
+
+    /// mac1 #4632, measured at c2909d15c: `letibot migrate s-1796124070089117000 --to arangodb1`
+    /// from `~/Projects/letibot/letibot` said `no session … in projects/77ef789ede8c.db`. The
+    /// launcher handed the verb this folder's project file and the verb took the session's project
+    /// from a hash of its workspace, so it opened a project that never held the session. The id is
+    /// the whole question: its row in `shared.db` names the file.
+    #[test]
+    fn a_session_is_found_by_its_id_and_not_by_a_hash_of_its_folder() {
+        let (dir, recorded, by_folder) = a_set_where_the_row_and_the_folder_disagree("s-1");
+        let named = dir.join(PROJECTS_DIR).join(format!("{by_folder}.db"));
+        assert!(
+            named.is_file(),
+            "the wrong file is a real project of the set"
+        );
+        let store = open_store(&named, Some("s-1")).expect("the store the id lives in");
+        assert!(
+            store.session("s-1").unwrap().is_some(),
+            "the row names project {recorded} and a hash of the folder names {by_folder}: the row \
+             answers"
+        );
+        let transfer = store.export_session("s-1").expect("the session exports");
+        assert_eq!(
+            rows(&transfer, "transcript"),
+            1,
+            "…with the history that is in the file the row names, not an empty conversation"
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Where the store is, as an operator spells it: the data directory, its index, the stale
+    /// `sessions.db` beside it, or one project file of it. All four name the same store, and none
+    /// of them makes the verb read the wrong session or create a file.
+    #[test]
+    fn every_way_of_naming_the_store_is_the_same_store() {
+        let (dir, _recorded, by_folder) = a_set_where_the_row_and_the_folder_disagree("s-1");
+        // A file from before the split, sitting beside the index: the thing mac1's `--store` found.
+        let legacy = dir.join(LEGACY_FILE);
+        std::fs::write(
+            &legacy,
+            "a store from before the split, holding nothing readable",
+        )
+        .unwrap();
+        for path in [
+            dir.clone(),
+            dir.join(SHARED_FILE),
+            legacy.clone(),
+            dir.join(PROJECTS_DIR).join(format!("{by_folder}.db")),
+        ] {
+            let store = open_store(&path, Some("s-1"))
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert!(
+                store.session("s-1").unwrap().is_some(),
+                "{} names the store the session is in",
+                path.display()
+            );
+            assert_eq!(
+                rows(&store.export_session("s-1").unwrap(), "transcript"),
+                1,
+                "{}",
+                path.display()
+            );
+            drop(store);
+        }
+        assert_eq!(
+            std::fs::read_to_string(&legacy).unwrap(),
+            "a store from before the split, holding nothing readable",
+            "the stale file beside the set is never opened, let alone migrated"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A verb run without `--store` reads the data DIRECTORY. Not the `sessions.db` beside it: on
+    /// a split box that file is what the set was carved out of, and a default that points at it
+    /// answers every verb from an empty store - which is what `no such table: session` was.
+    #[test]
+    fn the_default_store_is_the_data_directory_not_a_file_beside_it() {
+        use std::ffi::OsStr;
+        let data = PathBuf::from("/home/op/.local/share/letibot");
+        assert_eq!(store_path_of(None, None, &data), data);
+        assert_ne!(
+            store_path_of(None, None, &data),
+            data.join(LEGACY_FILE),
+            "the legacy file beside the set is not the default"
+        );
+        // An exported LETIBOT_STORE is honoured - it is how a box points its verbs elsewhere -
+        // and an empty one is no answer at all rather than a store named "".
+        assert_eq!(
+            store_path_of(None, Some(OsStr::new("/else/where")), &data),
+            PathBuf::from("/else/where")
+        );
+        assert_eq!(store_path_of(None, Some(OsStr::new("")), &data), data);
+        // A path the operator typed beats both.
+        assert_eq!(
+            store_path_of(
+                Some(PathBuf::from("/given")),
+                Some(OsStr::new("/else/where")),
+                &data
+            ),
+            PathBuf::from("/given")
+        );
+    }
+
+    /// `no session` alone sent an operator who KNEW the session existed hunting for a store that
+    /// was never the problem. The refusal names the store it looked in and what the index there
+    /// says about the id.
+    #[test]
+    fn a_missing_session_is_refused_with_what_the_index_says() {
+        let (dir, recorded, by_folder) = a_set_where_the_row_and_the_folder_disagree("s-1");
+        let why = no_session(
+            &dir.join(PROJECTS_DIR).join(format!("{by_folder}.db")),
+            "s-nope",
+        );
+        assert!(why.contains("s-nope"), "{why}");
+        assert!(
+            why.contains(&dir.display().to_string()),
+            "names the store it looked in: {why}"
+        );
+        assert!(
+            why.contains(SHARED_FILE) && why.contains("no row"),
+            "says what the index says: {why}"
+        );
+        // An id the index DOES hold: the refusal points at the project file its row names.
+        let why = no_session(&dir, "s-1");
+        assert!(why.contains(&recorded), "{why}");
+        assert!(why.contains(PROJECTS_DIR), "{why}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
