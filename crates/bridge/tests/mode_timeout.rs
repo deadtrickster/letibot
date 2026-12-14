@@ -551,12 +551,14 @@ fn a_timed_out_allow_all_ask_is_refused_and_a_retry_asks_again() {
     let answering = std::thread::spawn(move || {
         let seen = person.shown.len();
         let (req_id, asked) = person.answer_the_next_card(true, PATIENCE);
-        (req_id, asked, seen)
+        // Answered, and still attached: the daemon reads whose hand answered off the LIVE
+        // connection (R535), so the head goes back to the test rather than dropping here.
+        (person, req_id, asked, seen)
     });
     let yes = bridge
         .set_mode_within(&session, "allow-all", PATIENCE)
         .expect("a person confirmed it");
-    let (req_id, asked, seen) = answering.join().expect("the person's thread");
+    let (_person, req_id, asked, seen) = answering.join().expect("the person's thread");
     assert_eq!(
         seen, 2,
         "the two unanswered cards were left behind, not answered late"

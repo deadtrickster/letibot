@@ -408,7 +408,10 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
             attached
                 .send(())
                 .expect("the test is still waiting for the person's head");
-            person.answer_the_card(true, PATIENCE)
+            let answered = person.answer_the_card(true, PATIENCE);
+            // Answered, and still attached: the head goes back to the test, which holds it until
+            // the daemon has settled the ask on it.
+            (person, answered)
         })
     };
     is_attached
@@ -416,8 +419,25 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         .expect("the person's head is attached before the ask");
     let yes = bridge
         .set_mode(&watched, "allow-all")
-        .expect("a person confirmed it");
-    let (req_id, asked) = answering.join().expect("the person's thread");
+        .unwrap_or_else(|why| {
+            // A refusal here is the daemon's, and its reasons are warnings on the session: say them.
+            let hub = world.registry.get(&watched).expect("the session's hub");
+            let said: Vec<String> = hub
+                .retained()
+                .iter()
+                .filter_map(|e| match &e.event {
+                    letibot_sessionlog::event::SessionEvent::Warning { code, detail, .. } => {
+                        Some(format!("{code}: {detail}"))
+                    }
+                    _ => None,
+                })
+                .collect();
+            panic!("a person confirmed it: {why}\nthe session's warnings: {said:#?}")
+        });
+    // The head is joined HERE, after the ask settled: the daemon reads whose hand answered off the
+    // LIVE connection (R535), so a thread that dropped its head the instant it wrote the answer
+    // would be answering as a connection the session no longer holds.
+    let (_person, (req_id, asked)) = answering.join().expect("the person's thread");
     assert!(!req_id.is_empty(), "the card carried a request id");
     assert_eq!(asked, "allow-all", "and named the point it was about");
     assert_eq!(yes["applied"], json!(true), "{yes}");
@@ -451,7 +471,8 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
             attached
                 .send(())
                 .expect("the test is still waiting for the person's head");
-            person.answer_the_card(false, PATIENCE)
+            let answered = person.answer_the_card(false, PATIENCE);
+            (person, answered)
         })
     };
     // The same fact as the yes above: a head that has not attached is not a head the daemon
@@ -462,7 +483,7 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
     let no = bridge
         .set_mode(&declined, "allow-all")
         .expect("a no is an answer, not a failure");
-    let (req_id, _) = answering.join().expect("the person's thread");
+    let (_person, (req_id, _)) = answering.join().expect("the person's thread");
     assert!(!req_id.is_empty());
     assert_eq!(no["applied"], json!(false), "{no}");
     assert_eq!(no["answer"], json!("no"), "{no}");
