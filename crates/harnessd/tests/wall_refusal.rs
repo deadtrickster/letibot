@@ -154,6 +154,23 @@ const CUT_MARGIN: u64 = 8_192;
 /// The room a two-half fold needs beyond the prompt itself - `WRITE_ROOM` and `CUT_MARGIN`.
 const CUT_ROOM: u64 = letibot_turn::compaction::WRITE_ROOM + CUT_MARGIN;
 
+/// The room ONE rolling pass needs beyond the prompt (R532): the record a pass carries in, the ask
+/// after it, and the `max_tokens` its own record is written in - all four terms are sent in one
+/// request, and a door refuses one whose prompt and cap together outgrow its window. Below this
+/// `rolling_room` answers `None` and the daemon refuses the fold with its own sentence, so a window
+/// sized from [`CUT_ROOM`] alone can no longer fold a long history at all.
+fn a_pass() -> u64 {
+    letibot_turn::compaction::CARRY_ROOM
+        + letibot_turn::compaction::ASK_ROOM
+        + u64::from(letibot_turn::compaction::rolling_output_tokens())
+}
+
+/// A window these fixtures fold in: the prompt, the room ONE rolling pass needs, and a slice of the
+/// history itself - so the reads still overrun the window and the fold still has work to do.
+fn a_window_over_the_reads(prompt: u64, history: u64) -> u64 {
+    prompt + a_pass() + history / 2
+}
+
 /// The prompt this box composes for this seat, in tokens - measured, through the door the
 /// daemon uses.
 fn the_prompt_this_box_composes(tag: &str, parts: &Parts, cfg: &Config) -> u64 {
@@ -174,13 +191,24 @@ fn the_prompt_this_box_composes(tag: &str, parts: &Parts, cfg: &Config) -> u64 {
         .len() as u64
 }
 
-/// A window the two-half fold fits in, from the prompt that was measured - the prompt
-/// the room `plan_cut` needs beyond it, and the reserve a turn needs
-/// ([`Config::headroom`], which is why the sum is not the answer on its own).
+/// A window the TWO-HALF fold fits in, from the prompt that was measured - the room `plan_cut`
+/// needs beyond it, and the reserve a turn needs ([`Config::headroom`], which is why the sum is not
+/// the answer on its own). A manual `/compact` of a history that fits is what this sizes, and the
+/// reported counts are its own - so it stays the number it always was.
 fn a_window_the_fold_fits_in(cfg: &Config, prompt: u64) -> u64 {
     let mut sizing = cfg.clone();
     sizing.context_window = Some(prompt + CUT_ROOM);
     prompt + CUT_ROOM + sizing.headroom()
+}
+
+/// A window a ROLLING fold fits in: the prompt, the room one pass needs beyond it (R532), and the
+/// reserve a turn needs. A fixture that must fold a long history at a small window takes this one -
+/// below `a_pass` over the prompt, `rolling_room` answers `None` and no fold of a long history can
+/// be planned at all.
+fn a_window_a_pass_fits_in(cfg: &Config, prompt: u64) -> u64 {
+    let mut sizing = cfg.clone();
+    sizing.context_window = Some(prompt + a_pass());
+    prompt + a_pass() + sizing.headroom()
 }
 
 /// What the ten `read`s of [`write_the_big_file`]'s file append, in this vocabulary's tokens -
@@ -257,9 +285,9 @@ fn a_stuck_session_is_released_by_a_measured_count_and_then_compacts_at_the_wall
     let vocab = &parts.vocab;
     let prompt = the_prompt_this_box_composes("harnessd-refused-daemon-prompt", &parts, &cfg);
     let history = ten_reads_of(vocab, &dir, &rel);
-    // The middle of the band: far enough above the fold's floor that the fold is not
-    // `Hopeless`, far enough below the reads that they overrun it.
-    let window = prompt + CUT_ROOM + history.saturating_sub(CUT_ROOM) / 2;
+    // The middle of the band: far enough above the fold's floor for a pass to be planned at all
+    // (`a_pass`, R532), far enough below the reads that they overrun it.
+    let window = a_window_over_the_reads(prompt, history);
     let reserve = {
         let mut sizing = cfg.clone();
         sizing.context_window = Some(window);
@@ -297,7 +325,10 @@ fn a_stuck_session_is_released_by_a_measured_count_and_then_compacts_at_the_wall
         Reply::Frames(spare),
         Reply::Frames(spare2),
     ];
-    let serv = canned::Canned::serve_replies(scripts, 8);
+    // More requests than a fold of this window spends: the script cycles, so a fifth pass costs
+    // nothing to answer - but a request nobody accepts is the client waiting on a socket, which is
+    // a hang rather than a failure.
+    let serv = canned::Canned::serve_replies(scripts, 16);
     cfg.endpoint = serv.endpoint.clone();
 
     let registry = Registry::new();
@@ -450,7 +481,7 @@ fn a_refusal_on_a_stuck_session_still_folds() {
     // The window: this box's prompt, the room a two-half fold needs beyond it, and the
     // reserve a turn needs. Nothing here is a number that fits one home's instruction file.
     let prompt = the_prompt_this_box_composes("harnessd-refused-stuck-prompt", &parts, &cfg);
-    let window = a_window_the_fold_fits_in(&cfg, prompt);
+    let window = a_window_a_pass_fits_in(&cfg, prompt);
     let reserve = {
         let mut sizing = cfg.clone();
         sizing.context_window = Some(window);
@@ -476,7 +507,10 @@ fn a_refusal_on_a_stuck_session_still_folds() {
         Reply::Frames(continued),
         Reply::Frames(spare),
     ];
-    let serv = canned::Canned::serve_replies(scripts, 8);
+    // More requests than a fold of this window spends: the script cycles, so a fifth pass costs
+    // nothing to answer - but a request nobody accepts is the client waiting on a socket, which is
+    // a hang rather than a failure.
+    let serv = canned::Canned::serve_replies(scripts, 16);
     cfg.endpoint = serv.endpoint.clone();
 
     let registry = Registry::new();
@@ -495,9 +529,11 @@ fn a_refusal_on_a_stuck_session_still_folds() {
         // the fold `Hopeless`, and this line is where that is said with the numbers.
         let seated = h.prefix_tokens().len() as u64;
         assert!(
-            seated + CUT_ROOM < window,
-            "a two-half fold needs {CUT_ROOM} tokens of room over the prompt: this session \
-             was seated with {seated}, and {} of a {window}-token window is left",
+            seated + a_pass() < window,
+            "a rolling fold needs {} tokens of room over the prompt (a carried record, the ask and \
+             the cap its own record is written in): this session was seated with {seated}, and {} \
+             of a {window}-token window is left",
+            a_pass(),
             window - seated
         );
         assert!(h.wall().is_stuck(), "restored stuck");
@@ -545,7 +581,7 @@ fn a_refused_prompt_through_a_childs_seam_compacts_and_finishes() {
     let vocab = &parts.vocab;
     let prompt = the_prompt_this_box_composes("harnessd-refused-child-prompt", &parts, &cfg);
     let history = ten_reads_of(vocab, &dir, &rel);
-    cfg.context_window = Some(prompt + CUT_ROOM + history.saturating_sub(CUT_ROOM) / 2);
+    cfg.context_window = Some(a_window_over_the_reads(prompt, history));
     // The wedge's own state: the guard has fired, the flag is off. The child
     // has no store row here because a spawned child is a NEW session - the
     // flag is the fact, and this test sets it the way the guard does.
@@ -578,7 +614,10 @@ fn a_refused_prompt_through_a_childs_seam_compacts_and_finishes() {
         Reply::Frames(spare),
         Reply::Frames(spare2),
     ];
-    let serv = canned::Canned::serve_replies(scripts, 8);
+    // More requests than a fold of this window spends: the script cycles, so a fifth pass costs
+    // nothing to answer - but a request nobody accepts is the client waiting on a socket, which is
+    // a hang rather than a failure.
+    let serv = canned::Canned::serve_replies(scripts, 16);
     cfg.endpoint = serv.endpoint.clone();
 
     // A CHILD's harness: opened bare, held directly, the way the runner drives
@@ -700,7 +739,7 @@ fn a_session_at_the_wall(tag: &str, todos: &[TodoItem]) -> (TempDir, Config, Par
     let parts = Parts::load(&cfg).expect("the vocabulary must load");
     let prompt = the_prompt_this_box_composes(&format!("{tag}-prompt"), &parts, &cfg);
     let history = ten_reads_of(&parts.vocab, &dir, &write_the_big_file(&dir, &mut cfg));
-    cfg.context_window = Some(prompt + CUT_ROOM + history.saturating_sub(CUT_ROOM) / 2);
+    cfg.context_window = Some(a_window_over_the_reads(prompt, history));
     (dir, cfg, parts)
 }
 
@@ -755,7 +794,10 @@ fn the_nag_door_compacts_before_sending_when_the_next_turn_would_not_fit() {
         Reply::Frames(middle("between the two ends")),
         Reply::Frames(nag_answer),
     ];
-    let serv = canned::Canned::serve_replies(scripts, 8);
+    // More requests than a fold of this window spends: the script cycles, so a fifth pass costs
+    // nothing to answer - but a request nobody accepts is the client waiting on a socket, which is
+    // a hang rather than a failure.
+    let serv = canned::Canned::serve_replies(scripts, 16);
     cfg.endpoint = serv.endpoint.clone();
     let hub = Hub::new(&cfg.session_id);
     let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
@@ -849,7 +891,10 @@ fn the_wake_door_compacts_before_sending_when_the_next_turn_would_not_fit() {
         Reply::Frames(middle("between the two ends")),
         Reply::Frames(wake_answer),
     ];
-    let serv = canned::Canned::serve_replies(scripts, 8);
+    // More requests than a fold of this window spends: the script cycles, so a fifth pass costs
+    // nothing to answer - but a request nobody accepts is the client waiting on a socket, which is
+    // a hang rather than a failure.
+    let serv = canned::Canned::serve_replies(scripts, 16);
     cfg.endpoint = serv.endpoint.clone();
     let hub = Hub::new(&cfg.session_id);
     let mut h = Harness::open(&parts, cfg.clone(), hub.clone()).expect("the session opens");
