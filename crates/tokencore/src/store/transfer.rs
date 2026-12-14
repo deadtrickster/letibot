@@ -300,14 +300,7 @@ impl Store {
                 let known = table_columns(tx, &table.table)?;
                 for column in &table.columns {
                     if !known.iter().any(|k| k == column) {
-                        return Err(StoreError::Refused(format!(
-                            "{id}: this store's `{}` table has no `{column}` column, and \
-                             the file carries one. Nothing was imported: the destination \
-                             build is not the build that wrote the file, and a session \
-                             missing a column behaves differently from the one that was \
-                             left behind.",
-                            table.table
-                        )));
+                        return Err(column_missing(tx, Some(id), &table.table, column));
                     }
                 }
                 let insert = format!(
@@ -647,13 +640,7 @@ fn insert_rows(tx: &rusqlite::Transaction<'_>, table: &TableExport, verb: &str) 
     let known = table_columns(tx, &table.table)?;
     for column in &table.columns {
         if !known.iter().any(|k| k == column) {
-            return Err(StoreError::Refused(format!(
-                "this store's `{}` table has no `{column}` column, and the file carries one. \
-                 Nothing was imported: the destination build is not the build that wrote the \
-                 file, and a session missing a column behaves differently from the one that was \
-                 left behind.",
-                table.table
-            )));
+            return Err(column_missing(tx, None, &table.table, column));
         }
     }
     let sql = format!(
@@ -674,6 +661,48 @@ fn insert_rows(tx: &rusqlite::Transaction<'_>, table: &TableExport, verb: &str) 
         st.execute(rusqlite::params_from_iter(cells.iter()))?;
     }
     Ok(())
+}
+
+/// The file this transaction is writing, as a person can act on it. `PRAGMA database_list` is the
+/// connection's own answer, which is the only account of *the file I opened* that is true for a
+/// split handle (which holds two files) and for a single store file alike.
+fn opened_file(tx: &rusqlite::Transaction<'_>) -> String {
+    tx.query_row("PRAGMA database_list", [], |r| r.get::<_, String>(2))
+        .ok()
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| "this store".to_string())
+}
+
+/// The refusal when the file coming in names a column this store's table has not got - and the
+/// truth of it. The FILE is the thing an operator can change, so the file is what is named.
+///
+/// This used to say `the destination build is not the build that wrote the file`, and that is
+/// often false: `session.project` came in with the SPLIT, and the DDL a single `sessions.db` is
+/// created from (`split::all_schema_sql`) has no part of it, so two boxes at ONE commit can refuse
+/// each other over a file's shape. That is what mac1 #4664 reported - 43 transcripts and 22401
+/// items carried to arangodb1 and refused there, with the operator looking for a version mismatch
+/// that did not exist.
+fn column_missing(
+    tx: &rusqlite::Transaction<'_>,
+    who: Option<&str>,
+    table: &str,
+    column: &str,
+) -> StoreError {
+    let who = who.map(|id| format!("{id}: ")).unwrap_or_default();
+    let because = if table == "session" && column == "project" {
+        " - that column came with the SPLIT, and a single `sessions.db` has never had it, so \
+         this store is a file the box's own build does not read. `letibot migrate` writes a \
+         host's rows into that box's data directory (~/.local/share/letibot): check which path \
+         this one came from."
+    } else {
+        " - the two stores are of different shapes, so this one cannot hold the row as it is."
+    };
+    StoreError::Refused(format!(
+        "{who}`{table}` here has no `{column}` column, and the file being read in carries one. \
+         The store is {}.{} Nothing was imported.",
+        opened_file(tx),
+        because
+    ))
 }
 
 /// One cell out of the store, as JSON. A blob is the only thing that is an object, so

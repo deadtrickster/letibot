@@ -859,6 +859,16 @@ built there from a bundle of this tree; `--build-timeout SECS` for a slow machin
 (`ssh -N -L <local>:<remote>`, recorded beside the launcher's own daemon records so a head finds it where it finds
 any daemon).
 
+**The rows land in the destination box's own store**, which is its data directory - `~/.local/share/letibot`, or whatever
+`XDG_DATA_HOME` says there - and not in a file inside the migration root. That is the store its `harnessd --store DIR`
+opens (crates/harnessd/src/config.rs `store_at`), the one its launcher and `letibot --session ID` read; a single
+`sessions.db` beside the root is invisible to all three, so a session moved there arrived unopenable (mac1 #4664).
+The path is asked of the host in one read-only round trip, because `~` and `XDG_DATA_HOME` belong to the shell the ssh
+command lands in and not to the box the verb runs on. A READ looks in `{root}/.letibot/sessions.db` as well, second:
+a session an older build parked there still has to be able to come home. A box whose ONLY store is a legacy
+`sessions.db` is refused rather than migrated into it - the move does not rewrite that file's schema - and the refusal
+names the file and the column it lacks.
+
 **The workspace goes one of three ways**, because not every workspace is a repository. `--tree git` bundles the
 source HEAD and checks it out on the far side onto `remote/<short id>`, carrying nothing uncommitted - the default
 for a repository, and the only way that can say *this is exactly that commit*. `--tree rsync` copies the folder

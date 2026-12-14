@@ -114,8 +114,14 @@ pub struct Endpoint {
     /// `None` for this box.
     pub ssh: Option<Ssh>,
     /// The store's path, as spelled on that box: absolute here, and on a host a path inside
-    /// `root` that this process never opens directly.
+    /// `root` that this process never opens directly. For a host this is its OWN data directory
+    /// - the store that box's daemons, launcher and `letibot --session ID` all read.
     pub store: String,
+    /// Every store a READ on that box may answer from, in order: `store` first, then
+    /// `{root}/.letibot/sessions.db` when that file is there - what this verb wrote until it was
+    /// shown to be a store nothing on the box opens. A candidate to read and never one to write,
+    /// so a session an older build parked there can still come home. Empty for a local endpoint.
+    pub read_stores: Vec<String>,
     /// `root`, resolved to an absolute path on that box. Empty for local, whose checkouts are
     /// wherever the operator made them.
     pub root: String,
@@ -130,6 +136,15 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn is_local(&self) -> bool {
         self.ssh.is_none()
+    }
+
+    /// The stores a read on this endpoint may answer from, in the order to try them. Never empty:
+    /// a endpoint that named no list is asked about its own store alone.
+    pub fn read_list(&self) -> Vec<String> {
+        if self.read_stores.is_empty() {
+            return vec![self.store.clone()];
+        }
+        self.read_stores.clone()
     }
 
     /// The ssh destination, `user@hostname`.
@@ -1565,13 +1580,18 @@ impl Move {
     }
 
     /// Run an endpoint's own `letibot-multi` sub-verb against its own store - from wherever this
-    /// move decided that binary lives ([`Endpoint::harness_dir`]).
+    /// move decided that binary lives ([`Endpoint::harness_dir`]). Every store it may answer from
+    /// is named by its own `--store`, in order: a host holds its sessions in its data directory,
+    /// and a session an older build left is in the file inside the migration root.
     fn far(&self, endpoint: &Endpoint, args: &str) -> Result<String, String> {
+        let mut stores = String::new();
+        for store in endpoint.read_list() {
+            stores.push_str(&format!(" --store {}", sh_quote(&store)?));
+        }
         endpoint.run_ok(&format!(
-            "{} {} --store {}",
+            "{} {}{stores}",
             sh_quote(&format!("{}/letibot-multi", endpoint.harness_dir()))?,
-            args,
-            sh_quote(&endpoint.store)?
+            args
         ))
     }
 
@@ -2425,7 +2445,10 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     let mut reattach = false;
     let mut copy_keys = false;
     let mut hosts: Option<PathBuf> = None;
-    let mut store: Option<PathBuf> = None;
+    // Every `--store` named, in the order named. ONE is the normal case and is the store this verb
+    // acts on; more than one is a host's endpoint asking a read question, and the answer is in the
+    // first of them that holds the row.
+    let mut stores: Vec<PathBuf> = Vec::new();
     let mut src: Option<PathBuf> = None;
     let mut tree: Option<Tree> = None;
     let mut host_path: Option<String> = None;
@@ -2449,7 +2472,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             "--reattach" => reattach = true,
             "--copy-keys" => copy_keys = true,
             "--hosts" => hosts = Some(PathBuf::from(next("--hosts")?)),
-            "--store" => store = Some(PathBuf::from(next("--store")?)),
+            "--store" => stores.push(PathBuf::from(next("--store")?)),
             "--src" => src = Some(PathBuf::from(next("--src")?)),
             "--tree" => tree = Some(Tree::parse(&next("--tree")?)?),
             "--host-path" => host_path = Some(next("--host-path")?),
@@ -2496,15 +2519,24 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     }
 
     let store_path = store_path_of(
-        store,
+        stores.first().cloned(),
         std::env::var_os("LETIBOT_STORE").as_deref(),
         &letibot_tools::lifecycle::data_dir(),
     );
+    // The stores a READ verb may answer from. A caller that named one gets that one; a host's
+    // endpoint names its own data directory and, when the file is there, the
+    // `{root}/.letibot/sessions.db` an older build wrote - and a session parked in that file has to
+    // be able to come home, so the read tries them in the order it was given.
+    let read_stores: Vec<PathBuf> = if stores.len() > 1 {
+        stores
+    } else {
+        vec![store_path.clone()]
+    };
 
     // --- the far side's sub-verbs ---------------------------------------------------------
     if let Some(id) = export {
-        let store = open_store(&store_path, Some(&id))
-            .map_err(|e| format!("opening {}: {e}", store_path.display()))?;
+        let store = open_store_for_read(&read_stores, &id)
+            .map_err(|e| format!("opening the session's store: {e}"))?;
         let transfer = store.export_session(&id).map_err(|e| e.to_string())?;
         println!(
             "{}",
@@ -2551,8 +2583,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     if let Some(id) = mark {
-        let store = open_store(&store_path, Some(&id))
-            .map_err(|e| format!("opening {}: {e}", store_path.display()))?;
+        let store = open_store_for_read(&read_stores, &id)
+            .map_err(|e| format!("opening the session's store: {e}"))?;
         match (here, lives_on) {
             (true, None) => store.set_lives_on(&id, None).map_err(|e| e.to_string())?,
             (false, Some(name)) => store
@@ -2564,8 +2596,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     if let Some(id) = describe {
-        let store = open_store(&store_path, Some(&id))
-            .map_err(|e| format!("opening {}: {e}", store_path.display()))?;
+        let store = open_store_for_read(&read_stores, &id)
+            .map_err(|e| format!("opening the session's store: {e}"))?;
         let row = store.session(&id).map_err(|e| e.to_string())?;
         let body = match row {
             None => serde_json::Value::Null,
@@ -2595,6 +2627,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         name: LOCAL.to_string(),
         ssh: None,
         store: store_path.display().to_string(),
+        read_stores: Vec::new(),
         root: String::new(),
         bin: None,
     };
@@ -2677,6 +2710,7 @@ fn remote_endpoint(host: &Host) -> Result<Endpoint, String> {
         name: host.name.clone(),
         ssh: Some(ssh.clone()),
         store: String::new(),
+        read_stores: Vec::new(),
         root: host.root.clone(),
         bin: None,
     };
@@ -2699,14 +2733,95 @@ fn remote_endpoint(host: &Host) -> Result<Endpoint, String> {
             host.name
         ));
     }
+    // WHERE THAT BOX KEEPS ITS SESSIONS, asked of the box itself. `~` is the shell's and
+    // `XDG_DATA_HOME` is that machine's, so a path computed HERE would be the wrong home or the
+    // wrong data directory. This is one read-only round trip, and it is asked before anything
+    // moves, because a move that writes to the wrong store is a move that has to be undone.
+    let said = probe.read_step(&far_store_probe(&root)?)?;
+    let far = parse_far_store(&said).map_err(|why| {
+        format!(
+            "`{}` did not answer where its sessions are ({why}); nothing was moved.",
+            host.name
+        )
+    })?;
     Ok(Endpoint {
         name: host.name.clone(),
         ssh: Some(ssh),
-        store: format!("{root}/.letibot/sessions.db"),
+        store: far.write,
+        read_stores: far.read,
         root,
         // Resolved by `ensure_build`, which is the only step that asks a host what it has.
         bin: None,
     })
+}
+
+/// Where one box's sessions are: the store a move WRITES, and the stores a move READS, in order.
+struct FarStore {
+    write: String,
+    read: Vec<String>,
+}
+
+/// The shell that asks. The data directory is `letibot_paths`' rule spelled in sh - a relative
+/// `XDG_DATA_HOME` is no value at all, as [`letibot_paths::absolute`] has it, and `~` is the
+/// REMOTE home - because the box may not have a letibot binary on it yet to be asked in Rust.
+///
+/// Four lines: the root echoed back (so a reader of the ssh log sees what was asked about), the
+/// data directory, whether it is already a split set, and whether a host store from an older move
+/// is there. The third is for that reader: the far binary re-derives it from the files, which is
+/// the only reading that can be right, and a move that acted on a stale answer here would be wrong
+/// the moment a carve ran.
+pub fn far_store_probe(root: &str) -> Result<String, String> {
+    Ok(format!(
+        r#"root={root}
+data="${{XDG_DATA_HOME:-$HOME/.local/share}}/letibot"
+case "$data" in
+  /*) ;;
+  *) data="$HOME/.local/share/letibot" ;;
+esac
+echo "$root"
+echo "$data"
+if [ -f "$data/shared.db" ]; then echo split; else echo unsplit; fi
+if [ -f "$root/.letibot/{legacy}" ]; then echo legacy; else echo none; fi
+"#,
+        root = sh_quote(root)?,
+        legacy = LEGACY_FILE
+    ))
+}
+
+/// The four lines, into the two paths. The data directory is the answer that matters; the flags
+/// say what is already in it.
+fn parse_far_store(said: &str) -> Result<FarStore, String> {
+    let mut lines = said.lines();
+    let root = lines.next().unwrap_or_default().trim().to_string();
+    let data = lines.next().unwrap_or_default().trim().to_string();
+    if data.is_empty() {
+        return Err("no data directory in the answer".to_string());
+    }
+    let legacy = lines.nth(1).is_some_and(|flag| flag.trim() == "legacy");
+    Ok(far_stores(&root, &data, legacy))
+}
+
+/// The two paths for one box.
+///
+/// The WRITE is always the box's own data directory - the store that box's build opens for
+/// `--store DIR` (crates/harnessd/src/config.rs `store_at`), which is the store its daemon, its
+/// launcher and `letibot --session ID` read. `{root}/.letibot/sessions.db`, which is what this
+/// verb used to write, is invisible to all three: mac1 #4664, where `--to arangodb1` carried 43
+/// transcripts and 22401 items into a file arangodb1 then refused to open. A box whose ONLY store
+/// is a legacy `sessions.db` is not migrated into it either - the move makes the set that box's
+/// build reads, and the refusal says which file lacks which column.
+///
+/// The READ looks at that legacy file too, second: a session an OLDER build parked there is a
+/// session that still has to be able to come home.
+fn far_stores(root: &str, data: &str, legacy: bool) -> FarStore {
+    let mut read = vec![data.to_string()];
+    if legacy {
+        read.push(format!("{root}/.letibot/{LEGACY_FILE}"));
+    }
+    FarStore {
+        write: data.to_string(),
+        read,
+    }
 }
 
 /// Which store a verb acts on: the path it named, else the one the environment names, else this
@@ -2758,6 +2873,45 @@ pub(crate) fn open_store_for_import(
     new_project: &str,
 ) -> Result<Store, String> {
     open_store_at(path, Some(session), Some(new_project), true)
+}
+
+/// The store a READ acts on, out of the candidates in the order they were given: the first that
+/// opens AND holds the session. Two shapes make this a list rather than one path - a host keeps its
+/// sessions in its data directory, and a session an older `--migrate` left is in the single file
+/// inside its migration root. The order is the caller's, and the real store comes first.
+///
+/// When none of them holds it, the FIRST store that opened is the answer rather than a refusal:
+/// `--describe-session` means *not here* by printing `null`, which is how a move reads a session
+/// that is not on that box, and a mark of a session that is nowhere is the verb's own message to
+/// give. A candidate that would not open at all (a box whose data directory has nothing in it yet)
+/// is passed over, because that is not a reason to refuse a session its legacy file does hold.
+fn open_store_for_read(paths: &[PathBuf], session: &str) -> Result<Store, String> {
+    let mut opened: Option<Store> = None;
+    let mut why = String::new();
+    for path in paths {
+        match open_store(path, Some(session)) {
+            Ok(store) => {
+                let holds = store
+                    .session(session)
+                    .map(|row| row.is_some())
+                    .unwrap_or(false);
+                if holds {
+                    return Ok(store);
+                }
+                if opened.is_none() {
+                    opened = Some(store);
+                }
+            }
+            // The first refusal is the one worth reading: it is about the store the caller put
+            // first, which is the one its own `--store` named.
+            Err(e) if why.is_empty() => why = format!("{}: {e}", path.display()),
+            Err(_) => {}
+        }
+    }
+    match opened {
+        Some(store) => Ok(store),
+        None => Err(why),
+    }
 }
 
 fn open_store_at(
@@ -2817,6 +2971,14 @@ fn data_dir_of(path: &Path) -> Option<PathBuf> {
         && let Some(data) = dir.parent().filter(|data| data.join(SHARED_FILE).is_file())
     {
         return Some(data.to_path_buf());
+    }
+    // A path that is NOT THERE and is not named like a store FILE is a data directory with nothing
+    // in it yet: the first move to a box, whose `~/.local/share/letibot` nobody has made. Read it as
+    // a file and `Store::open` CREATES a store named `letibot` inside `~/.local/share`, which no
+    // daemon reads and every later verb then answers from. The same reading `harnessd` applies to
+    // `--store DIR` versus `--store FILE.db` (crates/harnessd/src/config.rs `store_at`).
+    if !path.is_file() && path.extension().is_none_or(|ext| ext != "db") {
+        return Some(path.to_path_buf());
     }
     None
 }
@@ -2951,7 +3113,10 @@ letibot migrate SESSION --to HOST [--tree git|rsync|there] [--host-path DIR]
                           $LETIBOT_STORE, else ~/.local/share/letibot - the DIRECTORY, never
                           the legacy sessions.db beside it). The session's own row in shared.db
                           says which project file its history is in; the folder this verb was
-                          typed in says nothing.
+                          typed in says nothing. On a HOST the rows go into that box's own data
+                          directory - the store its daemon and its `letibot --session` read - and
+                          a box whose only store is a legacy sessions.db is refused rather than
+                          migrated into a file nothing on it opens.
   --src DIR               the checkout to build on the host (default: the tree this binary
                           was built from, else $LETIBOT_SRC). Only needed when the host has
                           to compile.
@@ -3232,6 +3397,223 @@ mod tests {
             ),
             PathBuf::from("/given")
         );
+    }
+
+    /// A directory of one test's own, with nothing in it.
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-migrate-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The far box's own data directory, answered by the script rather than by Rust: the rule
+    /// lives in `letibot_paths` and has to be spelled in sh, because the box may not have a
+    /// letibot binary on it yet to be asked. Four readings of the XDG rule, run for real.
+    #[test]
+    fn the_far_probe_answers_the_data_dir_rule_in_shell() {
+        let root = scratch("probe-root");
+        let home = scratch("probe-home");
+        let run = |xdg: Option<&str>| -> (String, String, String, String) {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg("-c")
+                .arg(far_store_probe(&root.display().to_string()).unwrap());
+            cmd.env("HOME", &home);
+            cmd.env_remove("XDG_DATA_HOME");
+            if let Some(v) = xdg {
+                cmd.env("XDG_DATA_HOME", v);
+            }
+            let out = cmd.output().expect("the probe script ran in sh");
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let lines: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(|l| l.to_string())
+                .collect();
+            assert_eq!(lines.len(), 4, "four answers, got {lines:?}");
+            (
+                lines[0].clone(),
+                lines[1].clone(),
+                lines[2].clone(),
+                lines[3].clone(),
+            )
+        };
+
+        // No `XDG_DATA_HOME`: `$HOME/.local/share/letibot`, the same path `letibot_paths` gives.
+        let (said_root, data, split, legacy) = run(None);
+        assert_eq!(
+            PathBuf::from(&said_root),
+            root.canonicalize().unwrap_or(root.clone())
+        );
+        assert_eq!(
+            PathBuf::from(&data),
+            letibot_paths::data_dir_in(&letibot_paths::Env {
+                home: Some(home.as_os_str().to_os_string()),
+                ..Default::default()
+            })
+            .expect("the same rule, from the resolver itself"),
+            "the shell and `letibot_paths` answer one data directory"
+        );
+        assert_eq!(split, "unsplit", "nothing is there yet");
+        assert_eq!(legacy, "none");
+
+        // `XDG_DATA_HOME` set: under it, exactly as the resolver puts it.
+        let (_, data, _, _) = run(Some("/srv/xdg"));
+        assert_eq!(data, "/srv/xdg/letibot");
+
+        // A RELATIVE `XDG_DATA_HOME` is unset, which is the XDG reading `absolute()` applies - a
+        // relative one would resolve against whatever directory the ssh command landed in.
+        let (_, data, _, _) = run(Some("relative"));
+        assert_eq!(
+            PathBuf::from(&data),
+            home.join(".local/share/letibot"),
+            "a relative XDG_DATA_HOME is no answer"
+        );
+
+        // The two flags, on a box that has a split store and a legacy host file.
+        std::fs::create_dir_all(home.join(".local/share/letibot")).unwrap();
+        std::fs::write(home.join(".local/share/letibot/shared.db"), "").unwrap();
+        std::fs::create_dir_all(root.join(".letibot")).unwrap();
+        std::fs::write(root.join(".letibot").join(LEGACY_FILE), "").unwrap();
+        let (_, _, split, legacy) = run(None);
+        assert_eq!(split, "split", "its index is there");
+        assert_eq!(
+            legacy, "legacy",
+            "and so is a host store from an older move"
+        );
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// Which store a host's answers make. The WRITE is always the box's own data directory - the
+    /// store that box's daemons read - and never the `{root}/.letibot/sessions.db` an older move
+    /// wrote, because a daemon reading the split set cannot see a single file beside the root. A
+    /// READ looks there too, in order: a session an older build parked there still has to be able
+    /// to come home.
+    #[test]
+    fn a_host_writes_its_own_store_and_reads_the_legacy_file_too() {
+        // No legacy host file: one store, the box's own, and nothing else to try. Whether that
+        // directory already holds its index changes nothing here - the far binary reads the files.
+        let far = far_stores("/srv/letibot-host", "/home/op/.local/share/letibot", false);
+        assert_eq!(far.write, "/home/op/.local/share/letibot");
+        assert_eq!(
+            far.read,
+            vec!["/home/op/.local/share/letibot"],
+            "nothing else to try"
+        );
+
+        // A legacy host file as well: still written only to the real store, read from both.
+        let far = far_stores("/srv/letibot-host", "/home/op/.local/share/letibot", true);
+        assert_eq!(
+            far.write, "/home/op/.local/share/letibot",
+            "never into the legacy file"
+        );
+        assert_eq!(
+            far.read,
+            vec![
+                "/home/op/.local/share/letibot".to_string(),
+                format!("/srv/letibot-host/.letibot/{LEGACY_FILE}")
+            ],
+            "the real store first, the parked one second"
+        );
+    }
+
+    /// A path that is not there and is not named like a store FILE is a data directory with no
+    /// store in it yet - the same reading `harnessd` applies to `--store DIR` vs `--store FILE.db`.
+    /// Opened as a file it would CREATE one: an empty store named `letibot` inside `~/.local/share`,
+    /// which no daemon reads and which then makes every later verb answer from nothing.
+    #[test]
+    fn a_path_that_is_not_there_and_is_not_a_file_is_no_store_to_read() {
+        let home = scratch("missing-store");
+        let data = home.join(".local/share/letibot");
+        assert_eq!(
+            data_dir_of(&data),
+            Some(data.clone()),
+            "a directory, not yet"
+        );
+        let why = match open_store(&data, Some("s-1")) {
+            Ok(_) => panic!("there is no store there to read"),
+            Err(why) => why,
+        };
+        assert!(
+            why.contains(SHARED_FILE),
+            "the refusal says what it looked for: {why}"
+        );
+        assert!(
+            !data.exists(),
+            "and a question created a store where there was none"
+        );
+        // A `.db` name is still a file: a pre-split box, and a host's store, are one file.
+        assert_eq!(data_dir_of(&home.join("elsewhere.db")), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The read finds the row wherever it is parked, and answers the FIRST store it opened when
+    /// none of them holds it - which is what keeps `--describe-session` answering `null` (a move
+    /// reads that as *not here*) instead of refusing over a store that opened fine.
+    #[test]
+    fn a_read_tries_the_stores_in_order_and_answers_the_first_it_opened() {
+        let workspace = "/w/parked";
+        let key = letibot_tokencore::migrate_split::project_key(workspace);
+        let row = letibot_tokencore::store::SessionRecord {
+            id: "s-parked".into(),
+            title: Some("parked on a host".into()),
+            model_id: "qwen".into(),
+            dialect_sha: "aa".repeat(32),
+            workspace_root: workspace.into(),
+            owner: "op".into(),
+            approvers: vec![],
+            role: None,
+            parent_session_id: None,
+        };
+
+        // The row is in the SECOND store - the legacy host file an older move wrote.
+        let box_home = scratch("read-two");
+        let data = box_home.join(".local/share/letibot");
+        std::fs::create_dir_all(&data).unwrap();
+        let empty_set = Store::open_set(&data, &key).expect("the box's own set, empty of it");
+        drop(empty_set);
+        let legacy = box_home.join("host-root/.letibot").join(LEGACY_FILE);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        Store::open(&legacy)
+            .expect("the legacy host store")
+            .put_session(&row)
+            .expect("the row the older move left");
+        let found = open_store_for_read(&[data.clone(), legacy.clone()], "s-parked")
+            .expect("the second store holds it");
+        assert!(
+            found.session("s-parked").unwrap().is_some(),
+            "a session parked in the legacy file is still found"
+        );
+        assert_eq!(
+            found.path(),
+            Some(legacy.as_path()),
+            "and the answer came from that file, not from the empty set"
+        );
+
+        // Neither holds it: the FIRST store is returned, so the verb's own refusal is the answer.
+        let none = open_store_for_read(&[data.clone(), legacy.clone()], "s-nowhere")
+            .expect("a store opens, and the verb says what it means");
+        assert_eq!(
+            none.path(),
+            Some(data.join(SHARED_FILE).as_path()),
+            "the first store is the one that answers"
+        );
+
+        // A first store that opens and does not hold it is passed over too: the row is the
+        // question, and the store that answers it is the one the verb runs on.
+        let second = open_store_for_read(&[box_home.join("empty.db"), legacy.clone()], "s-parked")
+            .expect("the store that holds it answers");
+        assert!(second.session("s-parked").unwrap().is_some());
+        assert_eq!(second.path(), Some(legacy.as_path()));
+        let _ = std::fs::remove_dir_all(&box_home);
     }
 
     /// `no session` alone sent an operator who KNEW the session existed hunting for a store that

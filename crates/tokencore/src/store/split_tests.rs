@@ -798,6 +798,91 @@ fn an_import_files_the_session_where_its_rows_landed() {
     );
 }
 
+/// A transfer out of a split store carries `session.project`, and a single-file store has never
+/// had that column: it is the split that added it, and `all_schema_sql` (the DDL a single file is
+/// created from) has no part of it. The refusal has to name the FILE it opened and the column it
+/// lacks, because the file is what the operator can change. It said `the destination build is not
+/// the build that wrote the file` on 2026-12-16 for two boxes at ONE commit (mac1 #4664, to
+/// arangodb1), and the operator spent the report looking for a version mismatch that did not exist.
+#[test]
+fn an_import_into_a_single_file_store_names_the_file_and_the_column() {
+    let from = temp("single-column-from");
+    {
+        let set = Store::open_set(&from, KEY).expect("the store it came from");
+        set.put_session(&super::SessionRecord {
+            id: "s-1".into(),
+            title: None,
+            model_id: "m".into(),
+            dialect_sha: "d".into(),
+            workspace_root: "/here".into(),
+            owner: "op".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a session row");
+    }
+    let transfer = Store::open_set_existing(&from, KEY)
+        .expect("the store it came from")
+        .export_session("s-1")
+        .expect("a transfer");
+    let session = transfer.table("session").expect("the session table");
+    assert!(
+        session.columns.iter().any(|c| c == "project"),
+        "the premise, measured: a split store's row carries the column, got {:?}",
+        session.columns
+    );
+
+    let dir = temp("single-column-into");
+    let file = dir.join(split::LEGACY_FILE);
+    let single = Store::open(&file).expect("a single-file store");
+    let columns: Vec<String> = {
+        let c = Connection::open(&file).expect("a connection of the test's own");
+        let mut st = c
+            .prepare("SELECT name FROM pragma_table_info('session')")
+            .expect("a statement");
+        st.query_map([], |r| r.get::<_, String>(0))
+            .expect("the columns")
+            .filter_map(std::result::Result::ok)
+            .collect()
+    };
+    assert!(
+        !columns.iter().any(|c| c == "project"),
+        "a single-file store has no `project` column to import into, got {columns:?}"
+    );
+
+    let why = single
+        .import_session(
+            &transfer,
+            &super::ImportInto {
+                workspace: "/there".into(),
+            },
+        )
+        .expect_err("the store cannot hold the row the file describes");
+    let why = why.to_string();
+    assert!(
+        why.contains(&file.display().to_string()),
+        "the refusal names the store file it opened: {why}"
+    );
+    assert!(
+        why.contains("project"),
+        "and the column that is missing: {why}"
+    );
+    assert!(
+        !why.contains("not the build that wrote"),
+        "it does not blame a build for a file's schema: {why}"
+    );
+    assert!(
+        why.contains("Nothing was imported"),
+        "and it says so: {why}"
+    );
+    assert_eq!(
+        single.session("s-1").unwrap(),
+        None,
+        "a refused import writes nothing"
+    );
+}
+
 /// A set opened at a project file that is not there holds the session's ROW (the index is shared)
 /// and none of its history. An export of that is a conversation with nothing in it, which is the
 /// failure a wrong project key produces, so the set names the file it is missing instead of

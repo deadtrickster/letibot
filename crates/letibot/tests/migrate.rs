@@ -29,21 +29,33 @@ struct Fixture {
     remotes: PathBuf,
     run: PathBuf,
     src: PathBuf,
+    /// Whether this box's own store is a SPLIT set (`shared.db` + `projects/<key>.db`) rather than
+    /// one `sessions.db`. Every box an operator runs today is the first, and a transfer out of it
+    /// carries `session.project` - a column a single-file store has never had, which is what made
+    /// arangodb1 refuse a move from mac1 (mac1 #4664).
+    split_store: bool,
 }
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        Fixture::build(name, false)
+        Fixture::build(name, false, false)
     }
 
     /// The same world with a workspace that is a PLAIN FOLDER rather than a checkout: the shape of
     /// the operator's 3.1 GB planner folder, which has no repository in it and so cannot go as a
     /// branch. `--tree rsync` and `--tree there` are about this fixture.
     fn plain(name: &str) -> Fixture {
-        Fixture::build(name, true)
+        Fixture::build(name, true, false)
     }
 
-    fn build(name: &str, plain: bool) -> Fixture {
+    /// The same world with the laptop's store SPLIT, which is what mac1's and lab2x1's stores are:
+    /// the session's row is in `shared.db`, its history in `projects/<key>.db`, and the transfer
+    /// that leaves carries the `project` column with it.
+    fn split(name: &str) -> Fixture {
+        Fixture::build(name, false, true)
+    }
+
+    fn build(name: &str, plain: bool, split_store: bool) -> Fixture {
         let root = std::env::temp_dir().join("letibot-rh4-tests").join(format!(
             "{name}-{}-{:?}",
             std::process::id(),
@@ -58,7 +70,12 @@ impl Fixture {
         std::fs::create_dir_all(&run).expect("the fixture's runtime dir");
         let mut f = Fixture {
             home: root.join("home"),
-            store: root.join("store/sessions.db"),
+            // A split store is named by its DATA DIRECTORY; an unsplit one by its single file.
+            store: if split_store {
+                root.join("store")
+            } else {
+                root.join("store/sessions.db")
+            },
             checkout: root.join("home/checkout"),
             hosts: root.join("hosts.toml"),
             ssh: root.join("bin/ssh"),
@@ -67,6 +84,7 @@ impl Fixture {
             run,
             src: root.join("fake-letibot-src"),
             root,
+            split_store,
         };
         std::fs::create_dir_all(f.store.parent().unwrap()).unwrap();
         f.write_hosts();
@@ -211,7 +229,11 @@ impl Fixture {
     /// A session with three rows, a todo, a job and a mode - enough that a table the transfer
     /// forgot would be missed by the assertions below.
     fn seed_store(&self) {
-        let store = Store::open(&self.store).unwrap();
+        let store = if self.split_store {
+            Store::open_set(&self.store, &self.local_key()).expect("a split set")
+        } else {
+            Store::open(&self.store).unwrap()
+        };
         let tokens = vec![1u32, 2, 3, 4];
         let prefix = StablePrefixRecord {
             dialect_sha: "aa".repeat(32),
@@ -345,6 +367,19 @@ impl Fixture {
             ),
             ("XDG_RUNTIME_DIR".into(), self.run.display().to_string()),
             ("TMPDIR".into(), self.root.join("tmp").display().to_string()),
+            // EMPTY, which is how both readings say unset: `letibot_paths::absolute` drops a
+            // relative value and the far probe's `${XDG_DATA_HOME:-…}` an empty one. An outer one
+            // would send the host's data directory - and so every destination store - outside this
+            // world, because the fake ssh hands the child this process's environment.
+            ("XDG_DATA_HOME".into(), String::new()),
+            // The store door ABORTS a debug binary that opens its own default data directory
+            // (`letibot_paths::refuse_the_default_store`) — a guard against a test writing the
+            // operator's rows. A moved session's store on a host IS that host's default data
+            // directory, which is the whole point of `--migrate`, so the far side of these moves
+            // opens it by design. `0` is that guard's own escape hatch, and it is safe here for one
+            // reason: every path this world can name is inside `root` — `HOME` is the fixture's, and
+            // `XDG_DATA_HOME` above is empty, so no operator store is reachable from a child.
+            ("LETIBOT_REFUSE_DEFAULT_STORE".into(), "0".into()),
             ("LETIBOT_STORE".into(), self.store.display().to_string()),
             ("LETIBOT_HOSTS".into(), self.hosts.display().to_string()),
             ("LETIBOT_SSH".into(), self.ssh.display().to_string()),
@@ -404,13 +439,30 @@ impl Fixture {
             .join(format!("migrated-{SESSION}.json"))
     }
 
-    /// Where a host's copy of the session lives: `<home>/letibot-remote/...`.
-    fn remote_store(&self, host: &str) -> PathBuf {
-        self.remotes
-            .join(host)
-            .join("letibot-remote/.letibot/sessions.db")
+    /// This box's own store, opened the way its shape says: a set for a split box, one file for
+    /// an unsplit one.
+    fn local_store(&self) -> Store {
+        if self.split_store {
+            Store::open_set_existing(&self.store, &self.local_key()).expect("this box's set")
+        } else {
+            Store::open(&self.store).unwrap()
+        }
     }
 
+    /// The project file this box's own session is filed under.
+    fn local_key(&self) -> String {
+        project_key(&self.checkout.display().to_string())
+    }
+
+    /// Where a host's OWN store is: that box's data directory - the store its daemons, its
+    /// launcher and its `letibot --session ID` all read. Not a file inside the migration root:
+    /// a daemon started against the split set cannot see one, which is what made a moved session
+    /// unopenable on the box it had just been moved to (mac1 #4664, arangodb1).
+    fn remote_data(&self, host: &str) -> PathBuf {
+        self.remotes.join(host).join(".local/share/letibot")
+    }
+
+    /// Where a git move checks the workspace out on a host: `<root>/checkout/<short>`.
     fn remote_checkout(&self, host: &str) -> PathBuf {
         self.remotes
             .join(host)
@@ -418,27 +470,70 @@ impl Fixture {
             .join(SHORT)
     }
 
+    /// The host's store as the set it is, for the project a workspace hashes to.
+    fn remote_store_at(&self, host: &str, workspace: &Path) -> Store {
+        let dir = self.remote_data(host);
+        Store::open_set_existing(&dir, &project_key(&workspace.display().to_string()))
+            .unwrap_or_else(|e| panic!("{} on `{host}`: {e}", dir.display()))
+    }
+
+    /// The host's store for the checkout the move put in the migration root.
+    fn remote_store(&self, host: &str) -> Store {
+        let ws = self.remote_checkout(host);
+        self.remote_store_at(host, &ws)
+    }
+
+    /// The single file inside the migration root that an OLDER `letibot --migrate` wrote. Reads
+    /// still look there, so a session parked by that build can come home; nothing is written to it.
+    fn remote_legacy_store(&self, host: &str) -> PathBuf {
+        self.remotes
+            .join(host)
+            .join("letibot-remote/.letibot/sessions.db")
+    }
+
+    /// A session an older build left on a host: its rows are in the single file inside the
+    /// migration root, this box's row names that host, and the host's own data directory holds
+    /// nothing of it. Exactly the shape `--to arangodb1` wrote before the store moved.
+    fn park_on_host(&self, host: &str) {
+        let here = self.local_store();
+        let transfer = here.export_session(SESSION).expect("the session exports");
+        let legacy = self.remote_legacy_store(host);
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let there = Store::open(&legacy).expect("the host's legacy store");
+        there
+            .import_session(
+                &transfer,
+                &letibot_tokencore::store::ImportInto {
+                    workspace: self.remote_checkout(host).display().to_string(),
+                },
+            )
+            .expect("the parked copy");
+        here.set_lives_on(SESSION, Some(host)).expect("the marker");
+    }
+
     fn local_lives_on(&self) -> Option<String> {
-        Store::open(&self.store)
-            .unwrap()
+        self.local_store()
             .lives_on(SESSION)
             .unwrap()
             .map(|(on, _)| on)
     }
 
     fn remote_lives_on(&self, host: &str) -> Option<Option<String>> {
-        let path = self.remote_store(host);
-        if !path.is_file() {
+        if !self.remote_data(host).join("shared.db").is_file() {
             return None;
         }
         Some(
-            Store::open(&path)
-                .unwrap()
+            self.remote_store(host)
                 .lives_on(SESSION)
                 .unwrap()
                 .map(|(on, _)| on),
         )
     }
+}
+
+/// The project key a workspace's rows are filed under: the same hash the store's own split uses.
+fn project_key(workspace: &str) -> String {
+    letibot_tokencore::migrate_split::project_key(workspace)
 }
 
 /// The launcher's key: the first twelve hex of the workspace's SHA-256, with nothing added.
@@ -507,7 +602,7 @@ fn a_move_to_a_host_carries_the_rows_the_tree_and_the_socket() {
         Some(None),
         "the copy on the host is live: {text}"
     );
-    let there = Store::open(&f.remote_store("lab2x1")).unwrap();
+    let there = f.remote_store("lab2x1");
     let row = there.session(SESSION).unwrap().expect("the row moved");
     assert_eq!(
         row.workspace_root,
@@ -537,11 +632,7 @@ fn a_move_to_a_host_carries_the_rows_the_tree_and_the_socket() {
     // The laptop's copy is marked, and is NOT deleted.
     assert_eq!(f.local_lives_on().as_deref(), Some("lab2x1"));
     assert!(
-        Store::open(&f.store)
-            .unwrap()
-            .session(SESSION)
-            .unwrap()
-            .is_some(),
+        f.local_store().session(SESSION).unwrap().is_some(),
         "the rows stay: a move back has something to come back to"
     );
 
@@ -709,7 +800,7 @@ fn a_move_back_fetches_the_branch_and_clears_the_marker() {
         "the branch came home under remote/<host>/<short>"
     );
     // One copy, three rows: the catch-up did not duplicate anything.
-    let store = Store::open(&f.store).unwrap();
+    let store = f.local_store();
     assert_eq!(store.session(SESSION).unwrap().unwrap().items, 3);
 }
 
@@ -744,7 +835,7 @@ fn a_hidden_hop_moves_the_session_on_and_the_row_here_says_where() {
         Some("lubuntu1"),
         "and the laptop's row — the index every surface reads — follows the hop"
     );
-    let there = Store::open(&f.remote_store("lubuntu1")).unwrap();
+    let there = f.remote_store("lubuntu1");
     assert!(
         there.session(SESSION).unwrap().is_some(),
         "the rows arrived at the second host"
@@ -1016,7 +1107,7 @@ fn a_plain_folder_moves_with_rsync_and_lands_where_the_host_path_says() {
 
     // The host's row names the folder the session works in there. A folder move has no placement
     // under the migration root, because that shape is a git one and this is not a git workspace.
-    let there = Store::open(&f.remote_store("lab2x1")).unwrap();
+    let there = f.remote_store_at("lab2x1", &dest);
     let row = there.session(SESSION).unwrap().expect("the row moved");
     assert_eq!(row.workspace_root, dest.display().to_string());
     assert_eq!(f.remote_lives_on("lab2x1"), Some(None), "{text}");
@@ -1117,7 +1208,7 @@ fn a_folder_already_on_the_host_moves_with_there_and_copies_nothing() {
         f.ssh_log()
     );
 
-    let there = Store::open(&f.remote_store("lab2x1")).unwrap();
+    let there = f.remote_store_at("lab2x1", &dest);
     let row = there.session(SESSION).unwrap().expect("the row moved");
     assert_eq!(row.workspace_root, dest.display().to_string());
     assert_eq!(f.remote_lives_on("lab2x1"), Some(None), "{text}");
@@ -1132,7 +1223,7 @@ fn there_without_a_host_path_means_the_same_absolute_path() {
     let out = f.migrate(&[SESSION, "--to", "lab2x1", "--tree", "there"]);
     let text = said(&out);
     assert!(out.status.success(), "the move failed: {text}");
-    let there = Store::open(&f.remote_store("lab2x1")).unwrap();
+    let there = f.remote_store_at("lab2x1", &f.checkout);
     let row = there.session(SESSION).unwrap().expect("the row moved");
     assert_eq!(
         row.workspace_root,
@@ -1177,7 +1268,7 @@ fn there_naming_a_path_that_is_not_on_the_host_is_refused_and_the_path_is_named(
         "the session still lives here: {text}"
     );
     assert!(
-        !f.remote_store("lab2x1").is_file(),
+        !f.remote_data("lab2x1").join("shared.db").is_file(),
         "no rows were written to the host"
     );
     assert!(!f.record().exists(), "and no record was left here");
@@ -1252,4 +1343,189 @@ fn no_src_is_asked_when_the_host_already_runs_this_build() {
     );
     assert!(text.contains("Nothing was moved"), "{text}");
     assert_eq!(g.local_lives_on(), None, "the session is where it was");
+}
+
+// --- which store on the far side the rows go into -------------------------------------------------
+
+/// A session whose rows come out of a SPLIT store - which is every box an operator runs - carries
+/// `session.project`, and a single file inside the migration root has never had that column. The
+/// rows land in the store that box's own `letibot` reads: `~/.local/share/letibot`, its index and
+/// the project file that index names. mac1 #4664: `--to arangodb1` exported 43 transcripts and
+/// 22401 items, and arangodb1 refused to read them.
+#[test]
+fn a_split_store_lands_in_the_hosts_own_data_directory() {
+    let f = Fixture::split("split-destination");
+    let out = f.migrate(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(out.status.success(), "the move failed: {text}");
+
+    let data = f.remote_data("lab2x1");
+    assert!(
+        data.join("shared.db").is_file(),
+        "no index in the host's own data directory {}: {text}",
+        data.display()
+    );
+    let key = project_key(&f.remote_checkout("lab2x1").display().to_string());
+    let project = data.join("projects").join(format!("{key}.db"));
+    assert!(
+        project.is_file(),
+        "the index names project {key} and the file it names is not there: {}",
+        project.display()
+    );
+
+    let there = f.remote_store("lab2x1");
+    assert_eq!(
+        there.session_project(SESSION).unwrap().as_deref(),
+        Some(key.as_str()),
+        "the row names the file its history actually landed in"
+    );
+    assert_eq!(
+        there.load_transcript("tr-1").unwrap().items.len(),
+        3,
+        "the history is readable through the index, the way any verb on that box reads it"
+    );
+    assert_eq!(
+        f.remote_lives_on("lab2x1"),
+        Some(None),
+        "the host's copy is live: {text}"
+    );
+    assert_eq!(f.local_lives_on().as_deref(), Some("lab2x1"));
+
+    // The migration root got NO store: a daemon opened against the split set cannot see a file
+    // beside the root, which is what made a moved session unopenable where it had just landed.
+    assert!(
+        !f.remote_legacy_store("lab2x1").exists(),
+        "a single-file store was written inside the migration root"
+    );
+
+    // The moved daemon runs against the same store, so `letibot --session ID` on that box opens
+    // the conversation its rows describe. The argument is pulled out of the logged script and
+    // unquoted, because the line legitimately names the root twice more - the socket and the log
+    // live in `{root}/.letibot` - so a `contains` over the whole line tests nothing.
+    let log = f.ssh_log();
+    let started = log
+        .lines()
+        .find(|l| l.contains("harnessd --workspace"))
+        .expect("a daemon was started on the host");
+    let daemon_store: String = started
+        .split(" --store ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| *c != '\'' && *c != '\\')
+        .collect();
+    assert_eq!(
+        daemon_store,
+        f.remote_data("lab2x1").display().to_string(),
+        "the daemon's `--store` is the box's own data directory, not a file in the root:\n{started}"
+    );
+}
+
+/// A box whose only store is a legacy `sessions.db`: the move refuses - it does not write into a
+/// store the box's own daemons do not read - and the refusal says what is actually wrong. Not
+/// `the destination build is not the build that wrote the file`, which mac1 #4664 printed for two
+/// boxes at ONE commit, but the schema of the file it opened, named by path.
+#[test]
+fn a_host_with_only_a_legacy_store_is_refused_with_the_file_and_the_column() {
+    let f = Fixture::split("legacy-only-far");
+    let data = f.remote_data("lab2x1");
+    std::fs::create_dir_all(&data).unwrap();
+    let legacy = data.join("sessions.db");
+    drop(Store::open(&legacy).expect("a legacy single-file store on the far box"));
+
+    let out = f.migrate(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(
+        !out.status.success(),
+        "a single-file store cannot hold the row the file describes: {text}"
+    );
+    assert!(
+        text.contains("sessions.db"),
+        "the refusal names the store file it opened: {text}"
+    );
+    assert!(text.contains("project"), "and the column it lacks: {text}");
+    assert!(
+        !text.contains("not the build that wrote"),
+        "it does not blame a build for a file's schema: {text}"
+    );
+    // Nothing moved: the session still lives here, and no store, marker, daemon or record says
+    // otherwise.
+    assert_eq!(
+        f.local_lives_on(),
+        None,
+        "the session still lives here: {text}"
+    );
+    let log = f.ssh_log();
+    assert!(!log.contains("--mark"), "nothing was marked:\n{log}");
+    assert!(
+        !log.contains("harnessd --workspace"),
+        "and no daemon was started:\n{log}"
+    );
+    assert!(!f.record().exists(), "and no record was left here");
+}
+
+/// The same rule read from the other side: a session an OLDER build parked in a host's
+/// `{root}/.letibot/sessions.db` is still found - the read asks that box's own store first and the
+/// parked file second - and its rows go into the destination's own store. Without the second
+/// candidate this change would strand every session an earlier build moved.
+#[test]
+fn a_session_parked_in_a_host_root_store_is_found_and_moved_on() {
+    let f = Fixture::new("parked-on-host");
+    f.park_on_host("lab2x1");
+    let dest = f.remotes.join("lubuntu1").join("planner-loop");
+    std::fs::create_dir_all(&dest).unwrap();
+    let out = f.migrate(&[
+        SESSION,
+        "--to",
+        "lubuntu1",
+        "--tree",
+        "there",
+        "--host-path",
+        &dest.display().to_string(),
+    ]);
+    let text = said(&out);
+    assert!(out.status.success(), "the hop failed: {text}");
+
+    // The export asked both stores, in order.
+    let log = f.ssh_log();
+    let exported = log
+        .lines()
+        .find(|l| l.contains("--export-session"))
+        .expect("the source was exported over ssh");
+    assert!(
+        exported.contains(".local/share/letibot"),
+        "the box's own store is asked first:\n{exported}"
+    );
+    assert!(
+        exported.contains("letibot-remote/.letibot"),
+        "and the parked file is asked too:\n{exported}"
+    );
+
+    // The rows arrived in the second host's own store, filed under the workspace it works in.
+    let there = f.remote_store_at("lubuntu1", &dest);
+    let row = there.session(SESSION).unwrap().expect("the row moved");
+    assert_eq!(row.workspace_root, dest.display().to_string());
+    assert_eq!(f.remote_lives_on("lubuntu1"), Some(None), "{text}");
+    assert!(
+        !f.remote_data("lubuntu1").join("sessions.db").exists(),
+        "no single file was made beside the new host's set"
+    );
+    assert!(
+        !f.remote_legacy_store("lubuntu1").exists(),
+        "and nothing was written in its migration root"
+    );
+
+    // The parked copy says where it went, and this box's row follows the hop.
+    let parked = Store::open(&f.remote_legacy_store("lab2x1")).unwrap();
+    assert_eq!(
+        parked
+            .lives_on(SESSION)
+            .unwrap()
+            .map(|(on, _)| on)
+            .as_deref(),
+        Some("lubuntu1"),
+        "the copy an older build left behind is marked like any other source"
+    );
+    assert_eq!(f.local_lives_on().as_deref(), Some("lubuntu1"));
 }
