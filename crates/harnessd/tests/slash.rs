@@ -112,7 +112,14 @@ fn slash_verbs_answer_on_the_log_and_name_the_next_command() {
         "{refused}"
     );
 
-    let switched = send("models deepseek/deepseek-chat --key sk-test", &mut sessions);
+    // The moment is SAID, not left to the card: a plain `/models NAME` between turns asks WHEN
+    // (c3d024517), and this test's subject is the verb's answer, not the question - a line that
+    // waits for a card is answered with the ack, and the key is not stored (R539; red on `main`
+    // 9c2a570f5 for the same reason).
+    let switched = send(
+        "models deepseek/deepseek-chat --key sk-test now",
+        &mut sessions,
+    );
     assert!(switched.contains("stored the deepseek key"), "{switched}");
     assert!(
         !switched.contains("sk-test"),
@@ -129,7 +136,7 @@ fn slash_verbs_answer_on_the_log_and_name_the_next_command() {
     );
     assert!(scratch.join("letibot/providers.toml").is_file());
 
-    let back = send("models local", &mut sessions);
+    let back = send("models local now", &mut sessions);
     assert!(back.contains("turns go to the local server"), "{back}");
 
     let login = send("flowy login nosuchseat", &mut sessions);
