@@ -129,6 +129,120 @@ impl MessagesBackend for Echo {
     }
 }
 
+/// A provider that answers like a door with a window: a request whose prompt plus the `max_tokens`
+/// it is handed would not fit is REFUSED, which is what a metered provider does and what a local
+/// server approximates by cutting the record short at `n_ctx`. Its own answer is the quarter tags
+/// its prompt carried - a few tokens, well inside any cap - so a pass that fits lands whole and a
+/// pass that does not is a fold that fails.
+struct Budgeted {
+    window: u64,
+    seen: Mutex<Vec<(u64, u32)>>,
+}
+
+impl Budgeted {
+    fn new(window: u64) -> Budgeted {
+        Budgeted {
+            window,
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// What each request was measured at, as `(prompt tokens, cap)`.
+    fn seen(&self) -> Vec<(u64, u32)> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// In the vocabulary's own count, as a door counts it: the prefix's system prompt, the tools it
+/// declares and every message.
+fn text_tokens(text: &str) -> u64 {
+    vocab()
+        .tokenize_text(text)
+        .map(|ids| ids.len() as u64)
+        .unwrap_or(1)
+}
+
+fn prompt_tokens(req: &TurnRequest<'_>) -> u64 {
+    let mut n = text_tokens(req.system);
+    for tool in req.tools_json {
+        n += text_tokens(tool);
+    }
+    for item in req.items.iter().chain(req.tail.iter()) {
+        n += tokens(item);
+    }
+    n
+}
+
+impl MessagesBackend for Budgeted {
+    fn caps(&self) -> BackendCaps {
+        BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "deepseek"
+    }
+    fn model(&self) -> &str {
+        "deepseek-chat"
+    }
+    fn authority(&self) -> String {
+        "api.deepseek.com".into()
+    }
+    fn complete(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    ) -> Result<Completion, BackendError> {
+        let prompt = prompt_tokens(req);
+        let cap = req.max_output_tokens.unwrap_or(u32::MAX);
+        self.seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((prompt, cap));
+        if prompt + u64::from(cap) > self.window {
+            return Err(BackendError::Refused {
+                status: 400,
+                body: format!(
+                    "This model's maximum context length is {} tokens. However, your messages \
+                     resulted in {} tokens ({} in the messages, {} in the completion).",
+                    self.window,
+                    prompt + u64::from(cap),
+                    prompt,
+                    cap
+                ),
+                retry_after: None,
+            });
+        }
+        let mut tags = Vec::new();
+        for item in req.items {
+            for tag in quarters_in(item) {
+                if !tags.contains(&tag) {
+                    tags.push(tag);
+                }
+            }
+        }
+        let mut text = String::from("## Objective\n");
+        for tag in &tags {
+            text.push_str(&format!("- {tag}\n"));
+        }
+        let _ = on_delta(&Delta::Text(text.clone()));
+        Ok(Completion {
+            text,
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: Finish::Stop,
+            cost: TurnCost {
+                meter: Meter::Metered,
+                prompt_tokens: prompt,
+                cached_tokens: 0,
+                generated_tokens: 12,
+                wall_ms: 5,
+                micros_usd: Some(3),
+            },
+            raw_usage: None,
+            thoughts: Vec::new(),
+        })
+    }
+}
+
 /// Every `QUARTER-<n>` marker one item carries.
 fn quarters_in(item: &TranscriptItem) -> Vec<String> {
     let mut text = String::new();
@@ -224,7 +338,11 @@ fn four_windows(items: &[TranscriptItem]) -> u64 {
     let total: u64 = per_item(items).iter().sum();
     let quarter = total / 4;
     let prompt = 6_880;
-    let floor = prompt + letibot_turn::CARRY_ROOM + letibot_turn::compaction::ASK_ROOM + 1_000;
+    let floor = prompt
+        + letibot_turn::CARRY_ROOM
+        + letibot_turn::compaction::ASK_ROOM
+        + u64::from(letibot_turn::rolling_output_tokens())
+        + 1_000;
     quarter.max(floor)
 }
 
@@ -247,13 +365,23 @@ fn fold(
     letibot_turn::Harvest,
     Vec<Vec<TranscriptItem>>,
 ) {
+    let echo = Echo::new();
+    let (sink, harvest) = fold_with(items, window, &echo);
+    (sink, harvest, echo.requests())
+}
+
+/// The same fold, answered by a door the caller names.
+fn fold_with<B: MessagesBackend>(
+    items: &[TranscriptItem],
+    window: u64,
+    backend: &B,
+) -> (RecordingSink, letibot_turn::Harvest) {
     let mut engine = engine();
     let prefix = prefix();
     let plan = letibot_turn::plan_rolling(&per_item(items), 6_880, window)
         .expect("a four-window history has a plan");
-    let echo = Echo::new();
     let answerer = Answerer::Provider {
-        backend: &echo,
+        backend,
         system: "be terse",
         tools_json: &[],
     };
@@ -272,7 +400,54 @@ fn fold(
         None,
     )
     .expect("every pass answers");
-    (sink, harvest, echo.requests())
+    (sink, harvest)
+}
+
+/// The window is the whole room one pass has: the record carried in front of it, the slice it
+/// reads, the ask that closes it, and the `max_tokens` its own record is written in. A pass that is
+/// sent the window and a cap on top of it is refused by a metered door and cut short by a local
+/// one, so a history of more than three windows could not be folded at all - and every history
+/// longer than two windows reaches this path, because that is where the two-half plan runs out.
+#[test]
+fn every_pass_of_a_fold_over_three_windows_fits_the_window_it_is_sent_in() {
+    let _lock = serial();
+    if letibot_llama::apparatus::present_gguf().is_none() {
+        return;
+    }
+    let items = four_quarters(60_000);
+    let window = four_windows(&items);
+    let plan = letibot_turn::plan_rolling(&per_item(&items), 6_880, window).expect("a plan");
+    assert!(
+        plan.n() > 3,
+        "a history of four windows is read in more than three passes: {}",
+        plan.n()
+    );
+
+    let budgeted = Budgeted::new(window);
+    let (_, harvest) = fold_with(&items, window, &budgeted);
+
+    // Every pass fitted the window it was sent in: the door refused none of them.
+    let seen = budgeted.seen();
+    assert_eq!(seen.len(), plan.n() as usize, "one request per pass");
+    for (i, (prompt, cap)) in seen.iter().enumerate() {
+        assert!(
+            prompt + u64::from(*cap) <= window,
+            "pass {} was sent {prompt} token(s) of prompt and a cap of {cap}, which is {} of a \
+             {window}-token window",
+            i + 1,
+            prompt + u64::from(*cap)
+        );
+    }
+
+    // And the fold reads the whole history: every quarter is in the record the last pass wrote.
+    for q in 1..=4 {
+        let tag = format!("QUARTER-{q}");
+        assert!(
+            harvest.summary.contains(&tag),
+            "`{tag}` never reached the record, which is\n{}",
+            harvest.summary
+        );
+    }
 }
 
 /// The reading the operator handed over, reproduced: a history of four windows leaves the old plan

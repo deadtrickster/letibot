@@ -1789,14 +1789,27 @@ impl RollingPlan {
     }
 }
 
+/// The `max_tokens` a rolling pass is sent: the record it may write - no larger than the one the
+/// next pass is given room to carry in ([`CARRY_ROOM`]) - plus the thinking allowance every summary
+/// turn's cap carries. A pass whose record outgrew [`CARRY_ROOM`] would be handed to the next pass
+/// in a room that cannot hold it, and the room below would be a bound on the wrong number.
+pub fn rolling_output_tokens() -> u32 {
+    CARRY_ROOM
+        .saturating_add(SUMMARY_REASONING_TOKENS)
+        .min(u64::from(u32::MAX)) as u32
+}
+
 /// The token room one pass may spend on its slice: the window, less the prompt, less the record
-/// carried in and the ask that goes after it. `None` when the prompt leaves no room for a slice at
-/// all, which is a fold no plan can make.
+/// carried in, the ask that goes after it, and the `max_tokens` the pass's own record is written
+/// in. All four are sent in one request, and a door refuses one whose prompt and cap together
+/// outgrow its window while a local server cuts the record short at `n_ctx`. `None` when the prompt
+/// leaves no room for a slice at all, which is a fold no plan can make.
 pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
     window
         .checked_sub(prefix_tokens)?
         .checked_sub(CARRY_ROOM)?
-        .checked_sub(ASK_ROOM)
+        .checked_sub(ASK_ROOM)?
+        .checked_sub(u64::from(rolling_output_tokens()))
         .filter(|room| *room > 0)
 }
 
@@ -2381,14 +2394,17 @@ mod overrun_planning {
     }
 
     /// The rolling plan: every item once, oldest first, each pass no larger than the room the
-    /// window leaves after the prompt, the record carried in and the ask.
+    /// window leaves after the prompt, the record carried in, the ask and the record's own cap.
     #[test]
     fn a_rolling_plan_reads_every_item_once_and_sizes_each_pass_to_the_room() {
         let items: Vec<u64> = std::iter::repeat_n(1_000, 1_000).collect();
         let plan = plan_rolling(&items, P, W).expect("a window this size plans");
         assert!(plan.reads_every_item(items.len()));
         let room = rolling_room(W, P).expect("the room is positive");
-        assert_eq!(room, W - P - CARRY_ROOM - ASK_ROOM);
+        assert_eq!(
+            room,
+            W - P - CARRY_ROOM - ASK_ROOM - u64::from(rolling_output_tokens())
+        );
         for pass in plan.passes() {
             let spent: u64 = items[pass.from..pass.to].iter().sum();
             assert!(
@@ -2408,6 +2424,40 @@ mod overrun_planning {
             plan.n(),
             1_000_000u64.div_ceil(room),
             "a thousand items of a thousand tokens, in passes of `room`"
+        );
+    }
+
+    /// One pass is ONE request: the prompt, the cap it may write and the record it carries must all
+    /// fit the window the pass is sent in. The room alone is not enough - a door refuses a request
+    /// whose prompt and `max_tokens` together outgrow its window, and a local server cuts the record
+    /// short at `n_ctx` - so the arithmetic a plan is made of has to spend all four terms.
+    #[test]
+    fn a_pass_leaves_the_room_its_own_record_is_written_in() {
+        let items: Vec<u64> = std::iter::repeat_n(1_000, 1_000).collect();
+        let plan = plan_rolling(&items, P, W).expect("a window this size plans");
+        let room = rolling_room(W, P).expect("the room is positive");
+        let cap = u64::from(rolling_output_tokens());
+        for pass in plan.passes() {
+            let slice: u64 = items[pass.from..pass.to].iter().sum();
+            assert!(slice <= room, "pass {pass:?} spends {slice} of {room}");
+            assert!(
+                P + slice + CARRY_ROOM + ASK_ROOM + cap <= W,
+                "pass {pass:?} sends {} token(s) of a {W}-token window: {P} prefix + {slice} \
+                 slice + {CARRY_ROOM} carried + {ASK_ROOM} ask + {cap} cap",
+                P + slice + CARRY_ROOM + ASK_ROOM + cap
+            );
+        }
+    }
+
+    /// The record a pass may write is no larger than the room the next pass is given for the record
+    /// it carries in: a bigger one would be handed forward in a room that cannot hold it.
+    #[test]
+    fn a_pass_writes_no_more_than_the_next_pass_carries() {
+        assert_eq!(CARRY_ROOM, MAX_SUMMARY_TOKENS);
+        assert_eq!(
+            u64::from(rolling_output_tokens()),
+            CARRY_ROOM + SUMMARY_REASONING_TOKENS,
+            "the cap is the record plus the thinking every summary turn is allowed"
         );
     }
 
@@ -2450,6 +2500,8 @@ mod overrun_planning {
 /// Summarise an over-budget conversation in as many passes as its window needs, oldest first: each
 /// pass is sent the record the one before it wrote, in front of its own slice, so every item is read
 /// once and none is skipped. A failing pass leaves the history whole; nothing forks till it answers.
+/// Every pass carries the same cap, [`rolling_output_tokens`], which is the room
+/// [`rolling_room`] holds back on its behalf.
 #[allow(clippy::too_many_arguments)]
 pub fn summarise_rolling(
     engine: &mut TurnEngine,
@@ -2480,6 +2532,7 @@ pub fn summarise_rolling(
             sink,
             answerer,
             measured,
+            rolling_output_tokens(),
         )?;
         // The record this pass wrote is what the next one is handed. Text is the record: the
         // units a pass evicted are the fork's, and they are put under their ids once, by the
@@ -2698,6 +2751,9 @@ fn summarise_one(
     // The session's last measured `(ledger, model)` pair, for the progress line's size; see
     // [`CompactionSink::model_prompt`].
     measured: Option<(u64, u64)>,
+    // The `max_tokens` this summary turn is sent: [`summary_output_tokens`] for the overrun halves,
+    // [`rolling_output_tokens`] for a pass, whose room is held back against exactly this number.
+    cap: u32,
 ) -> Result<Harvest, TurnFailure> {
     // The rows go to a `NullSink` and stay there; see `CompactionSink` for why that is
     // the right answer for the slice and the wrong one for the progress.
@@ -2737,8 +2793,8 @@ fn summarise_one(
         engine.without_reasoning(|engine| -> Result<TurnOk, TurnFailure> {
             loop {
                 // A half is a scratch transcript, not this session's record: it gets the room
-                // `WRITE_ROOM` buys plus the thinking's allowance, and its own salvage loop below.
-                let cap = summary_output_tokens(None);
+                // the caller held back for it plus the thinking's allowance, and its own salvage
+                // loop below.
                 match answerer.run(engine, &mut scratch, progress, Some(cap)) {
                     Ok(ok) => break Ok(ok),
                     Err(TurnFailure::UnfinishedReasoning { .. }) => {
@@ -2865,6 +2921,7 @@ pub fn summarise_first_half(
         sink,
         answerer,
         measured,
+        summary_output_tokens(None),
     )
 }
 
