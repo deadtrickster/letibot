@@ -854,9 +854,20 @@ letibot --migrate SESSION --to lubuntu1   lab2x1  -> lubuntu1   (relayed through
 Four things move: **the session** (the store's rows through `store::transfer`, carried and read in with the
 same hash-chain check a resume makes), **the tree** (a `git bundle` of the source HEAD, cloned on the far side
 onto `remote/<short id>`; nothing uncommitted is carried), **the daemon** (`harnessd --session ID` on the
-destination, built there from a bundle of this tree; `--build-timeout SECS` for a slow machine), and **the
-socket** (`ssh -N -L <local>:<remote>`, recorded beside the launcher's own daemon records so a head finds it
-where it finds any daemon).
+destination, on the build the host already has when it is this one and otherwise built there from a bundle of
+this tree; `--build-timeout SECS` for a slow machine), and **the socket** (`ssh -N -L <local>:<remote>`,
+recorded beside the launcher's own daemon records so a head finds it where it finds any daemon).
+
+**Which build runs the session** is asked of the host before a byte moves, in one round trip: the commit of the
+build a previous move left in the migration root, and the answer of `$HOME/.local/bin/harnessd --version`, which
+names a version and the commit it was built from (R546). Version *and* commit matching is this build: nothing is
+bundled, nothing is compiled, and the session runs on the fleet deploy the box already has — the difference
+between a move that takes seconds and a cold `cargo build --release` on a machine that was ready. Anything else
+builds this tree there, and the reason is printed rather than left to be inferred: another commit, another
+version, nothing installed, or a daemon naming no commit — which is every install from before the stamp, and is
+not a match because two builds answer its `--version` with the same words. A match against the *installed*
+binary is deliberately not written to the root's `build-commit` marker: that file says what a move compiled, and
+a fleet upgrade must not be trusted through a marker written before it.
 
 Exactly one copy is live, and the marker says which: a move marks the source `session.lives_on` rather than
 deleting it, so `--sessions` says *lives on lab2x1 since …*. The local store is the index of record, which is

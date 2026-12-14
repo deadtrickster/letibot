@@ -1,8 +1,13 @@
 //! Bakes the same rpath `letibot-tokencore` bakes, for this crate's own binaries.
 //! `cargo:rustc-link-arg` reaches the emitting package's targets and nothing downstream, so
 //! tokencore's rpath does not help a `harnessd` that links `libllama`
+//!
+//! And the build stamp, on the same rule `crates/bridge/build.rs` bakes: `harnessd --version`
+//! answers it, which is how `letibot --migrate` asks a host's installed daemon whether it is
+//! this build before it decides to compile the tree there (`docs/remote-hosts.md` RH4).
 
 include!("../llama/build-support.rs");
+include!("../bridge/build-stamp.rs");
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LETIBOT_LLAMA_LIB");
@@ -22,4 +27,5 @@ fn main() {
     };
     println!("cargo:rustc-link-arg=-Wl,-rpath,{origin}");
     println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
+    println!("cargo:rustc-env=LETIBOT_BUILD_STAMP={}", build_stamp());
 }

@@ -1292,11 +1292,14 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 println!("{}", usage());
                 return Ok(0);
             }
-            // The version, because an INSTALLER has to be able to prove the binary runs. The
-            // one-line installer copies a binary it downloaded and then says what it got - `rano`'s
-            // own installer
+            // The version AND the commit, because an installer has to prove the binary runs and
+            // `letibot --migrate` has to ask a host's installed daemon WHICH build it is. Two
+            // words, the shape `letibot doctor` reads; no commit says `unknown` rather than
+            // passing for one (docs/remote-hosts.md RH4).
             "-V" | "--version" => {
-                println!("harnessd {}", env!("CARGO_PKG_VERSION"));
+                let stamp = env!("LETIBOT_BUILD_STAMP");
+                let (version, commit) = stamp.split_once('+').unwrap_or((stamp, "unknown"));
+                println!("harnessd {} {}", version.trim_start_matches('v'), commit);
                 return Ok(0);
             }
             other => return Err(format!("unknown argument {other}\n\n{}", usage())),

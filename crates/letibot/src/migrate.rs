@@ -113,6 +113,12 @@ pub struct Endpoint {
     /// `root`, resolved to an absolute path on that box. Empty for local, whose checkouts are
     /// wherever the operator made them.
     pub root: String,
+    /// Where the move runs this endpoint's `harnessd` and `letibot-multi`: `None` for the build
+    /// the move makes in the migration root, `Some(dir)` for the host's own installed one when
+    /// it is this build ([`Move::ensure_build`]). Only a step that RUNS a program reads it, and
+    /// it is resolved before the first one, because a host that already has this build has no
+    /// reason to compile it a second time.
+    pub bin: Option<String>,
 }
 
 impl Endpoint {
@@ -156,6 +162,12 @@ impl Endpoint {
     /// The binary directory a move builds on this endpoint.
     pub fn bin_dir(&self) -> String {
         format!("{}/.letibot/bin", self.root)
+    }
+
+    /// The directory the move runs `harnessd` and `letibot-multi` from: the host's installed one
+    /// when it is this build, else the one this verb builds.
+    pub fn harness_dir(&self) -> String {
+        self.bin.clone().unwrap_or_else(|| self.bin_dir())
     }
 
     /// A command that runs `script` on this endpoint, with stdio as the caller sets it. The
@@ -522,6 +534,122 @@ fn tail(text: &str) -> String {
 }
 
 // -------------------------------------------------------------------------------------------
+// Which build runs the session on a host
+// -------------------------------------------------------------------------------------------
+
+/// Where a host's installed binaries are, spelled for the host's OWN shell: `install.sh`'s
+/// destination (its `BINARIES=` line) is `$HOME/.local/bin`, and so is a fleet deploy's. Spliced
+/// into a script in double quotes, because `~` and `$HOME` are the host's and a single-quoted
+/// `$HOME` is a directory named `$HOME`.
+pub const INSTALLED_BIN: &str = "$HOME/.local/bin";
+
+/// What an endpoint says about the binaries it holds for this session, in the one answer of
+/// [`build_probe`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct HostBinaries {
+    /// The commit of the build a move made in the migration root, when its `harnessd` is there.
+    built: Option<String>,
+    /// The host's own installed daemon: its directory, and the first line `--version` answered.
+    installed: Option<(String, String)>,
+}
+
+/// The one question an endpoint is asked about its binaries. One round trip rather than two,
+/// because both facts are read before anything moves and every step that gets no answer is a
+/// refusal the operator waits out. Running `harnessd --version` is what `install-gate-build.sh`
+/// does for the same reason: it proves the binary runs and says which build it is, and it needs
+/// no socket, store or model. It is asked only of a host ([`Move::ensure_build`]), never here.
+fn build_probe(endpoint: &Endpoint) -> Result<String, String> {
+    let bin = sh_quote(&format!("{}/harnessd", endpoint.bin_dir()))?;
+    let stamp = sh_quote(&format!("{}/.letibot/build-commit", endpoint.root))?;
+    Ok(format!(
+        "if [ -x {bin} ]; then printf 'built\\t%s\\n' \"$(cat {stamp} 2>/dev/null)\"; fi\n\
+         if [ -x \"{there}/harnessd\" ] && [ -x \"{there}/letibot-multi\" ]; then \
+         printf 'installed\\t%s\\t%s\\n' \"{there}\" \
+         \"$(\"{there}/harnessd\" --version 2>/dev/null | head -1)\"; fi\n",
+        there = INSTALLED_BIN,
+    ))
+}
+
+/// The probe's answer. An unrecognised line is ignored rather than a failure: a login banner on
+/// a host's stdout is one line away from failing every step of a move, and the only thing this
+/// answer decides is whether to compile.
+fn parse_build_probe(text: &str) -> HostBinaries {
+    let mut out = HostBinaries::default();
+    for line in text.lines() {
+        let mut field = line.splitn(3, '\t');
+        match (field.next(), field.next(), field.next()) {
+            (Some("built"), Some(commit), _) if !commit.trim().is_empty() => {
+                out.built = Some(commit.trim().to_string());
+            }
+            (Some("installed"), Some(dir), Some(answer)) if !dir.trim().is_empty() => {
+                out.installed = Some((dir.trim().to_string(), answer.trim().to_string()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether the host's installed `harnessd` IS the build this move would otherwise compile there,
+/// so that nothing is built and the session runs on what the box already has.
+///
+/// `want` is `(version, commit)` of the tree the move bundles - the build this verb exists to put
+/// on the host. `installed` is the host's binary directory and the first line its `harnessd
+/// --version` answered; `None` is a host with no such pair to ask. `Ok(dir)` is that directory,
+/// to run the session from; `Err(why)` means build, and `why` is what the operator is told - a
+/// host that has to compile is a normal ending, so it is said rather than left to be inferred
+/// from silence.
+///
+/// A daemon that names NO commit is not a match, and that is the load-bearing rule: `harnessd
+/// --version` printed a bare version until this row, so an install from before it answers the
+/// same words for two different commits. A session run on a daemon that cannot read its rows is
+/// the failure this whole check exists to avoid, so an unprovable build is a build.
+pub fn use_installed_harnessd<'a>(
+    want: (&str, &str),
+    installed: Option<(&'a str, &str)>,
+) -> Result<&'a str, String> {
+    let Some((dir, answer)) = installed else {
+        return Err(format!(
+            "no harnessd installed at {INSTALLED_BIN} to ask what it is"
+        ));
+    };
+    // The same reader `letibot doctor` uses for a `--version` line: one spelling of the answer,
+    // one reader of it, so the two surfaces cannot disagree about what a host said.
+    let Some((version, commit)) = crate::doctor::parse_version(answer) else {
+        return Err(format!(
+            "the harnessd at {dir} answers {answer:?}, which names no build"
+        ));
+    };
+    let Some(commit) = commit else {
+        return Err(format!(
+            "the harnessd at {dir} says {version} and names no commit - a build from before \
+             binaries carried one, so it cannot be proved to be this one"
+        ));
+    };
+    if version != want.0 {
+        return Err(format!(
+            "the installed harnessd is version {version} and this is {}",
+            want.0
+        ));
+    }
+    if !same_commit(&commit, want.1) {
+        return Err(format!(
+            "the installed harnessd is {} and this tree is {}",
+            short_commit(&commit),
+            short_commit(want.1)
+        ));
+    }
+    Ok(dir)
+}
+
+/// Two spellings of one commit: either may be the short form of the other, and anything shorter
+/// than seven characters is not a commit but a coincidence.
+fn same_commit(a: &str, b: &str) -> bool {
+    let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
+    a.len() >= 7 && b.len() >= 7 && (a.starts_with(&b) || b.starts_with(&a))
+}
+
+// -------------------------------------------------------------------------------------------
 // The move
 // -------------------------------------------------------------------------------------------
 
@@ -575,17 +703,25 @@ impl Move {
                 self.session, self.to.name
             ));
         }
+        // The two endpoints AS THE MOVE RUNS THEM: copies with `bin` filled in by the two
+        // `ensure_build` calls below, which is the one question each answers - does this box
+        // already have this build, or does the move have to put it there. A step that runs a
+        // PROGRAM on an endpoint uses these; a step that only reads its store or reaches its
+        // socket does not care where the binaries live and reads `self.from` / `self.to`.
+        let mut from = self.from.clone();
+        let mut to = self.to.clone();
         // The source's own build first, when the source is a host. Everything below reads
         // that box's store through its own binary (this process cannot open a file over ssh), and
-        // a host that was moved TO has one - built by the move that put it there.
-        if !self.from.is_local() {
-            self.ensure_build(&self.from, say)?;
+        // a host that was moved TO has one - built by the move that put it there, or installed by
+        // the fleet and matched here.
+        if !from.is_local() {
+            from.bin = self.ensure_build(&from, say)?;
         }
-        let facts = self.facts(&self.from)?;
+        let facts = self.facts(&from)?;
         say(&format!(
             "{} lives on `{}` — {} rows, workspace {}, model {}{}",
             self.session,
-            self.from.name,
+            from.name,
             facts.items,
             facts.workspace,
             facts.model,
@@ -601,15 +737,15 @@ impl Move {
 
         // The destination's build before its rows: the import on a host is run by that host's
         // own binary, so the binary has to be there before there is anything for it to read.
-        if !self.to.is_local() {
+        if !to.is_local() {
             self.check_providers(say)?;
-            self.ensure_build(&self.to, say)?;
+            to.bin = self.ensure_build(&to, say)?;
         }
 
         // The tree, then the rows: a session whose workspace did not arrive would open onto a
         // folder nobody has, and its rows would describe work in a directory that is not there.
         let landed = self.move_tree(&facts, say)?;
-        let transfer = self.export(&self.from)?;
+        let transfer = self.export(&from)?;
         say(&format!(
             "{}: {} transcript(s), {} item(s), {} todo(s), {} job(s), {} decision(s)",
             self.session,
@@ -619,40 +755,40 @@ impl Move {
             rows(&transfer, "job"),
             rows(&transfer, "adjudication"),
         ));
-        self.import(&transfer, &landed)?;
+        self.import(&transfer, &landed, &to)?;
         say(&format!(
             "read into {} ({})",
-            self.to.name,
-            if self.to.is_local() {
-                self.to.store.clone()
+            to.name,
+            if to.is_local() {
+                to.store.clone()
             } else {
-                format!("{}:{}", self.to.name, self.to.store)
+                format!("{}:{}", to.name, to.store)
             }
         ));
 
         // The daemon, and the socket a head reaches it on. A LOCAL daemon is the launcher's to
         // start - it is the folder's daemon, and starting one from here would be a second answer
         // to *which daemon does this folder have*.
-        if !self.to.is_local() {
-            self.start_daemon(&landed, say)?;
-            self.forward(&self.to, &self.session, say)?;
+        if !to.is_local() {
+            self.start_daemon(&landed, &to, say)?;
+            self.forward(&to, &self.session, say)?;
         }
         self.record(&landed, say)?;
 
         // Exactly one copy is live, and both stores say which. The destination's copy is live
         // (`None`); the source's says where it went.
-        self.mark(&self.to, None)?;
-        self.mark(&self.from, Some(&self.to.name))?;
+        self.mark(&to, None)?;
+        self.mark(&from, Some(&to.name))?;
         // And the laptop's row, when the move did not touch this box: it is the row
         // `--sessions` and `--continue` read here, so leaving it naming the first host would be a
         // signpost to a machine the session has left.
-        if !self.from.is_local() && !self.to.is_local() {
-            self.mark(&self.local, Some(&self.to.name))?;
+        if !from.is_local() && !to.is_local() {
+            self.mark(&self.local, Some(&to.name))?;
         }
         say(&format!(
             "{} now lives on `{}`. The rows on `{}` stay, marked — a move back has something to \
              come back to.",
-            self.session, self.to.name, self.from.name
+            self.session, to.name, from.name
         ));
         say(&format!("attach with `letibot --session {}`", self.session));
         Ok(())
@@ -907,11 +1043,17 @@ impl Move {
             .map_err(|e| format!("reading the transfer file from `{}`: {e}", from.name))
     }
 
-    /// And into the destination's, through the same two doors.
-    fn import(&self, transfer: &SessionTransfer, landed: &Landed) -> Result<(), String> {
-        if self.to.is_local() {
-            let store = open_store(Path::new(&self.to.store), Some(&self.session))
-                .map_err(|e| format!("opening {}: {e}", self.to.store))?;
+    /// And into the destination's, through the same two doors. `to` is the destination with its
+    /// binaries resolved, because on a host the import is run by THAT box's own binary.
+    fn import(
+        &self,
+        transfer: &SessionTransfer,
+        landed: &Landed,
+        to: &Endpoint,
+    ) -> Result<(), String> {
+        if to.is_local() {
+            let store = open_store(Path::new(&to.store), Some(&self.session))
+                .map_err(|e| format!("opening {}: {e}", to.store))?;
             store
                 .import_session(
                     transfer,
@@ -932,12 +1074,11 @@ impl Move {
         // JSON document into a command line, and no size limit a shell argument would have.
         let script = format!(
             "{} --import-session - --store {} --workspace {}",
-            sh_quote(&format!("{}/letibot-multi", self.to.bin_dir()))?,
-            sh_quote(&self.to.store)?,
+            sh_quote(&format!("{}/letibot-multi", to.harness_dir()))?,
+            sh_quote(&to.store)?,
             sh_quote(&landed.workspace)?,
         );
-        let answer = self
-            .to
+        let answer = to
             .command(&script)
             .stdin(Stdio::from(
                 std::fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?,
@@ -945,12 +1086,12 @@ impl Move {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()
-            .map_err(|e| format!("importing on {}: {e}", self.to.name))?;
+            .map_err(|e| format!("importing on {}: {e}", to.name))?;
         let _ = std::fs::remove_file(&file);
         if !answer.status.success() {
             return Err(format!(
                 "`{}` refused the import: {}",
-                self.to.name,
+                to.name,
                 tail(&String::from_utf8_lossy(&answer.stderr))
             ));
         }
@@ -978,11 +1119,12 @@ impl Move {
         self.far(endpoint, &args).map(|_| ())
     }
 
-    /// Run an endpoint's own `letibot-multi` sub-verb against its own store.
+    /// Run an endpoint's own `letibot-multi` sub-verb against its own store - from wherever this
+    /// move decided that binary lives ([`Endpoint::harness_dir`]).
     fn far(&self, endpoint: &Endpoint, args: &str) -> Result<String, String> {
         endpoint.run_ok(&format!(
             "{} {} --store {}",
-            sh_quote(&format!("{}/letibot-multi", endpoint.bin_dir()))?,
+            sh_quote(&format!("{}/letibot-multi", endpoint.harness_dir()))?,
             args,
             sh_quote(&endpoint.store)?
         ))
@@ -1051,25 +1193,68 @@ impl Move {
 
     /// The host must run the SAME build as this one. A migrated session's rows were written by
     /// this build's schema, and a daemon from another commit would refuse them or write something
-    /// this build cannot read back. Built there, offline, never behind the operator's back.
-    fn ensure_build(&self, endpoint: &Endpoint, say: &mut Say<'_>) -> Result<(), String> {
+    /// this build cannot read back.
+    ///
+    /// A host that ALREADY has this build installed - `$HOME/.local/bin`, where `install.sh` and
+    /// the fleet deploy put it - is used as it stands and nothing is compiled there. That is the
+    /// difference between a move that takes seconds and one that waits out a cold `cargo build
+    /// --release` on a box that was ready already; [`use_installed_harnessd`] is the decision, and
+    /// the reason it could not be used is said either way.
+    ///
+    /// Returns the directory to run this endpoint's `harnessd` and `letibot-multi` from: `Some`
+    /// for the host's installed one, `None` for the one this verb builds in the migration root.
+    fn ensure_build(
+        &self,
+        endpoint: &Endpoint,
+        say: &mut Say<'_>,
+    ) -> Result<Option<String>, String> {
         let want = self.local_commit()?;
         let stamp = format!("{}/.letibot/build-commit", endpoint.root);
-        let bin = format!("{}/harnessd", endpoint.bin_dir());
-        let have = endpoint
-            .read_step(&format!(
-                "cat {} 2>/dev/null; [ -x {} ] && echo present",
-                sh_quote(&stamp)?,
-                sh_quote(&bin)?
-            ))
-            .unwrap_or_default();
-        if have.contains(want.as_str()) && have.contains("present") {
+        // The migration root's directory, before anything else and whatever the ending is: the
+        // bundle is dropped into it, the store is written there and the daemon's socket is bound
+        // there, and on a host that has only ever been *deployed to* nothing has made it. The build
+        // path used to make it as a step of building; an installed daemon builds nothing, so the
+        // preparation is the step's own rather than a side effect of compiling.
+        endpoint.run_ok(&format!(
+            "mkdir -p {}",
+            sh_quote(&format!("{}/.letibot", endpoint.root))?
+        ))?;
+        // No answer is the same knowledge as a host with nothing on it: this question exists to
+        // SAVE a compile, so a probe that fails is not a reason to refuse a move - the step that
+        // asked it would have to be made again by the build either way. The read that asked about
+        // the marker tolerated this the same way.
+        let have = parse_build_probe(
+            &endpoint
+                .read_step(&build_probe(endpoint)?)
+                .unwrap_or_default(),
+        );
+        if have.built.as_deref() == Some(want.as_str()) {
             say(&format!(
                 "{} runs this build ({})",
                 endpoint.name,
                 short_commit(&want)
             ));
-            return Ok(());
+            return Ok(None);
+        }
+        match use_installed_harnessd(
+            (env!("CARGO_PKG_VERSION"), &want),
+            have.installed
+                .as_ref()
+                .map(|(dir, answer)| (dir.as_str(), answer.as_str())),
+        ) {
+            Ok(dir) => {
+                say(&format!(
+                    "{}: using the host's installed harnessd {} ({}) at {dir} — nothing was built",
+                    endpoint.name,
+                    env!("CARGO_PKG_VERSION"),
+                    short_commit(&want)
+                ));
+                return Ok(Some(dir.to_string()));
+            }
+            Err(why) => say(&format!(
+                "{}: {why} — building this tree there",
+                endpoint.name
+            )),
         }
 
         let bundle = temp_path("source")?;
@@ -1089,10 +1274,6 @@ impl Move {
                 tail(&String::from_utf8_lossy(&made.stderr))
             ));
         }
-        endpoint.run_ok(&format!(
-            "mkdir -p {}",
-            sh_quote(&format!("{}/.letibot", endpoint.root))?
-        ))?;
         let arriving = format!("{}/.letibot/source.bundle", endpoint.root);
         endpoint.write_from(&bundle, &arriving)?;
         let _ = std::fs::remove_file(&bundle);
@@ -1141,7 +1322,7 @@ impl Move {
             endpoint.bin_dir(),
             endpoint.bin_dir()
         ));
-        Ok(())
+        Ok(None)
     }
 
     /// The far side's build, bounded and watched - [`Move::build_bound`] on the clock, and the
@@ -1274,10 +1455,16 @@ impl Move {
     }
 
     /// The session's daemon on the host - the same session id, so a head that knows the id
-    /// finds it wherever it is.
-    fn start_daemon(&self, landed: &Landed, say: &mut Say<'_>) -> Result<(), String> {
-        let socket = self.to.daemon_socket(&self.session);
-        let log = format!("{}/.letibot/{}.log", self.to.root, self.session);
+    /// finds it wherever it is. `to` carries the resolved binaries: the host's installed
+    /// `harnessd` when it is this build, the one this move built otherwise.
+    fn start_daemon(
+        &self,
+        landed: &Landed,
+        to: &Endpoint,
+        say: &mut Say<'_>,
+    ) -> Result<(), String> {
+        let socket = to.daemon_socket(&self.session);
+        let log = format!("{}/.letibot/{}.log", to.root, self.session);
         let script = format!(
             "set -e\n\
              mkdir -p {dir}\n\
@@ -1288,19 +1475,19 @@ impl Move {
                 --session {session} --idle-exit 0 --no-queue \
                 >>{log} 2>&1 </dev/null &\n\
              echo started\n",
-            dir = sh_quote(&format!("{}/.letibot", self.to.root))?,
+            dir = sh_quote(&format!("{}/.letibot", to.root))?,
             sock = sh_quote(&socket)?,
             ws = sh_quote(&landed.workspace)?,
-            bin = sh_quote(&self.to.bin_dir())?,
-            store = sh_quote(&self.to.store)?,
+            bin = sh_quote(&to.harness_dir())?,
+            store = sh_quote(&to.store)?,
             session = sh_quote(&self.session)?,
             log = sh_quote(&log)?,
         );
-        let out = self.to.run(&script)?;
+        let out = to.run(&script)?;
         if !out.status.success() {
             return Err(format!(
                 "starting the daemon on `{}`: {}",
-                self.to.name,
+                to.name,
                 tail(&String::from_utf8_lossy(&out.stderr))
             ));
         }
@@ -1413,9 +1600,13 @@ impl Move {
             ));
             return Ok(());
         }
-        self.ensure_build(&self.to, say)?;
+        // Asked again, now: a box that has deployed a different build since the move is exactly
+        // the case a stale decision would get wrong, and the question is one round trip on a path
+        // that is already making several.
+        let mut to = self.to.clone();
+        to.bin = self.ensure_build(&to, say)?;
         let json = self.far(
-            &self.to,
+            &to,
             &format!("--describe-session {}", sh_quote(&self.session)?),
         )?;
         let v: serde_json::Value =
@@ -1429,15 +1620,15 @@ impl Move {
             return Err(format!(
                 "{} is not in `{}`'s store any more. Nothing was re-established — run \
                  `letibot session list` here to see where it went.",
-                self.session, self.to.name
+                self.session, to.name
             ));
         }
         let landed = Landed {
             workspace: ws,
             branch: format!("remote/{}", short_id(&self.session)),
         };
-        self.start_daemon(&landed, say)?;
-        self.forward(&self.to, &self.session, say)?;
+        self.start_daemon(&landed, &to, say)?;
+        self.forward(&to, &self.session, say)?;
         self.record(&landed, say)
     }
 }
@@ -1905,6 +2096,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         ssh: None,
         store: store_path.display().to_string(),
         root: String::new(),
+        bin: None,
     };
 
     // Where the session lives NOW - the local row's marker, because the local store is the
@@ -1995,6 +2187,7 @@ fn remote_endpoint(host: &Host) -> Result<Endpoint, String> {
         ssh: Some(ssh.clone()),
         store: String::new(),
         root: host.root.clone(),
+        bin: None,
     };
     // `~` is the shell's, and this is the one place it is allowed: expanded to `$HOME/…`,
     // because a tilde inside double quotes is a literal character and `cd "~/x"` makes a directory
@@ -2020,6 +2213,8 @@ fn remote_endpoint(host: &Host) -> Result<Endpoint, String> {
         ssh: Some(ssh),
         store: format!("{root}/.letibot/sessions.db"),
         root,
+        // Resolved by `ensure_build`, which is the only step that asks a host what it has.
+        bin: None,
     })
 }
 
@@ -2077,6 +2272,10 @@ letibot migrate SESSION --to HOST [--copy-keys] [--hosts FILE] [--store PATH]
                 [--src DIR] [--patience SECS] [--build-timeout SECS]
   Moves a session's whole daemon - its rows, its checkout and a harnessd on the host -
   and leaves a marked copy here. `--to local` brings it back.
+
+  A host whose installed harnessd (~/.local/bin, the fleet deploy) is THIS build runs
+  the session as it stands and nothing is compiled there; why it could not be used is
+  said either way, and the tree is then bundled and built with cargo, offline.
 
   SESSION                 the session to move (`letibot session list` lists them)
   --to local|NAME         where it goes: `local`, or a `[host.NAME]` in the host table;
@@ -2208,5 +2407,116 @@ mod tests {
         );
         drop((set, store));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- which build runs the session on a host ---------------------------------------
+
+    /// A commit, the way `build.rs` reads one: forty hex.
+    const HERE: &str = "5ec7e66f8a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const THERE: &str = "0123456789abcdef0123456789abcdef01234567";
+    const VERSION: &str = "0.7.2";
+    const DIR: &str = "/home/dead/.local/bin";
+
+    /// The whole point of the row: a host that already has this build runs the session on it,
+    /// and the answer is the directory to run it from.
+    #[test]
+    fn the_installed_harnessd_of_this_build_is_used_and_nothing_is_built() {
+        let answer = format!("harnessd {VERSION} {HERE}");
+        assert_eq!(
+            use_installed_harnessd((VERSION, HERE), Some((DIR, &answer))),
+            Ok(DIR),
+            "the same version and the same commit is the same build"
+        );
+    }
+
+    /// A host with nothing installed is the ordinary case, and it is a build - not a refusal.
+    #[test]
+    fn a_host_with_nothing_installed_builds_the_tree_and_says_why() {
+        let why = use_installed_harnessd((VERSION, HERE), None).unwrap_err();
+        assert!(why.contains("no harnessd installed"), "{why}");
+    }
+
+    /// A different commit is a different build, whatever the version says, and the sentence
+    /// names both so the operator can see the gap.
+    #[test]
+    fn an_installed_harnessd_from_another_commit_builds_and_names_both() {
+        let answer = format!("harnessd {VERSION} {THERE}");
+        let why = use_installed_harnessd((VERSION, HERE), Some((DIR, &answer))).unwrap_err();
+        assert!(
+            why.contains(&short_commit(HERE).to_string())
+                && why.contains(short_commit(THERE))
+                && !why.contains(HERE),
+            "both commits, short: {why}"
+        );
+    }
+
+    /// The rule that makes the check worth having: a daemon that names NO commit cannot be
+    /// proved to be this build - `harnessd --version` printed exactly this for every commit
+    /// until R546 - so it is not used.
+    #[test]
+    fn an_installed_harnessd_that_names_no_commit_is_not_a_match() {
+        let why =
+            use_installed_harnessd((VERSION, HERE), Some((DIR, "harnessd 0.7.2"))).unwrap_err();
+        assert!(why.contains("names no commit"), "{why}");
+    }
+
+    /// A `--version` that answers nothing (the flag refused, the binary broken) is the same
+    /// ending, said differently.
+    #[test]
+    fn an_installed_harnessd_that_answers_nothing_is_not_a_match() {
+        let why = use_installed_harnessd((VERSION, HERE), Some((DIR, ""))).unwrap_err();
+        assert!(why.contains("names no build"), "{why}");
+    }
+
+    /// Same commit, another version: the tree moved under the install, and the rows the session
+    /// carries are this version's.
+    #[test]
+    fn an_installed_harnessd_of_another_version_builds() {
+        let answer = format!("harnessd 0.6.9 {HERE}");
+        let why = use_installed_harnessd((VERSION, HERE), Some((DIR, &answer))).unwrap_err();
+        assert!(why.contains("version 0.6.9"), "{why}");
+    }
+
+    /// Either side may spell the commit short - a build that baked twelve characters, a checkout
+    /// that answers forty - and one commit is one commit.
+    #[test]
+    fn one_commit_spelled_two_ways_is_one_build() {
+        let short = &HERE[..12];
+        let answer = format!("harnessd {VERSION} {short}");
+        assert_eq!(
+            use_installed_harnessd((VERSION, HERE), Some((DIR, &answer))),
+            Ok(DIR)
+        );
+        assert_eq!(
+            use_installed_harnessd(
+                (VERSION, short),
+                Some((DIR, &format!("harnessd {VERSION} {HERE}")))
+            ),
+            Ok(DIR),
+            "a forty-character answer matches a checkout naming twelve"
+        );
+    }
+
+    /// The probe's two lines, with a login banner in front of them: what the move acts on is
+    /// the two it asked for, and everything else is a host's own noise.
+    #[test]
+    fn the_probe_answer_is_read_and_its_noise_ignored() {
+        let text = format!(
+            "Last login: Thu Jan 1 00:00:00 2026\nbuilt\t{HERE}\ninstalled\t{DIR}\tharnessd {VERSION} {THERE}\n"
+        );
+        let have = parse_build_probe(&text);
+        assert_eq!(have.built.as_deref(), Some(HERE));
+        match &have.installed {
+            Some((dir, answer)) => {
+                assert_eq!(dir.as_str(), DIR, "the directory the two binaries are in");
+                assert_eq!(answer.as_str(), format!("harnessd {VERSION} {THERE}"));
+            }
+            None => panic!("the installed line was not read: {text:?}"),
+        }
+        // A host with neither: no build, nothing installed, and no failure.
+        let empty = parse_build_probe("");
+        assert_eq!(empty, HostBinaries::default());
+        // A build there whose marker is empty is not a build at this commit.
+        assert_eq!(parse_build_probe("built\t\n").built, None);
     }
 }

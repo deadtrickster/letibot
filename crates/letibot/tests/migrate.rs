@@ -266,6 +266,28 @@ impl Fixture {
         }
     }
 
+    /// A fleet deploy on a fake host: `~/.local/bin/harnessd` answering `--version` with
+    /// `answer`, and the `letibot-multi` beside it that answers the far verbs. This is the
+    /// directory `install.sh` puts binaries in, so it is what a host that has ever been
+    /// deployed to has - and what the move looks for before it reaches for a compiler.
+    fn install_harnessd(&self, host: &str, answer: &str) {
+        let dir = self.remotes.join(host).join(".local/bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        letibot_tools::testing::write_stub(
+            &dir.join("harnessd"),
+            &format!("#!/bin/sh\n[ $# -eq 0 ] && exit 0\nprintf '%s\\n' \"{answer}\"\n"),
+        );
+        // The far verbs are answered by `letibot-multi` and not by `harnessd`, so a deploy has
+        // both, and the real binary stands in for the one `install.sh` copied there.
+        letibot_tools::testing::write_stub(
+            &dir.join("letibot-multi"),
+            &format!(
+                "#!/bin/sh\n[ $# -eq 0 ] && exit 0\nexec \"{}\" \"$@\"\n",
+                env!("CARGO_BIN_EXE_letibot-multi")
+            ),
+        );
+    }
+
     /// The environment a migration subprocess runs in: this world and nothing of the operator's.
     fn env(&self) -> Vec<(String, String)> {
         let real = env!("CARGO_BIN_EXE_letibot-multi");
@@ -487,6 +509,108 @@ fn a_move_to_a_host_carries_the_rows_the_tree_and_the_socket() {
         "a host that asks for a password must be refused by ssh, not prompted:\n{log}"
     );
     assert!(log.contains("ControlMaster=auto"), "{log}");
+}
+
+/// A host that ALREADY runs this build - the fleet deploy in `~/.local/bin` - is not given a
+/// second one: nothing is compiled, and the daemon that starts is the installed binary.
+#[test]
+fn a_host_with_this_build_installed_runs_the_session_on_it_and_nothing_is_built() {
+    let f = Fixture::new("installed-harnessd");
+    let commit = git_out(&f.src, &["rev-parse", "HEAD"]);
+    f.install_harnessd(
+        "lab2x1",
+        &format!("harnessd {} {commit}", env!("CARGO_PKG_VERSION")),
+    );
+
+    let out = f.migrate(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(out.status.success(), "the move failed: {text}");
+    assert!(
+        text.contains("using the host's installed harnessd"),
+        "{text}"
+    );
+
+    let log = f.ssh_log();
+    assert!(
+        !log.contains("cargo build"),
+        "a host with this build was compiled on:\n{log}"
+    );
+    assert!(
+        !log.contains("source.bundle"),
+        "no tree was shipped to a host that has it:\n{log}"
+    );
+    // The daemon's own line, found by what it runs rather than by its spelling: the directory in it
+    // is quoted by `sh_quote`, so a literal path needle would be a test of the quoting layer.
+    let started = log
+        .lines()
+        .find(|line| line.contains("harnessd --workspace"))
+        .expect("a daemon started over ssh");
+    assert!(
+        started.contains("/.local/bin") && !started.contains("/.letibot/bin"),
+        "the daemon that started is the installed one, not a build the move made:\n{started}"
+    );
+    // The far verbs (`--mark` is one of them) are answered by `letibot-multi`, and they run from
+    // the same install - a different code path from the daemon start, and the one the rows go by.
+    let marked = log
+        .lines()
+        .find(|line| line.contains("--mark"))
+        .expect("the marker is written by the host's own binary");
+    assert!(
+        marked.contains("/.local/bin/letibot-multi"),
+        "the far verbs run from the install too:\n{marked}"
+    );
+    // And it is still a move: the rows went, the marker is set, the branch is there.
+    assert_eq!(f.remote_lives_on("lab2x1"), Some(None), "{text}");
+    assert_eq!(f.local_lives_on().as_deref(), Some("lab2x1"));
+    assert!(f.remote_checkout("lab2x1").is_dir(), "{text}");
+}
+
+/// The install from ANOTHER commit - the fleet is a build behind, or the tree moved - is not this
+/// build. The reason is said, naming both commits, and the tree is built there as it always was.
+#[test]
+fn an_installed_harnessd_from_another_commit_is_not_used_and_the_reason_is_said() {
+    let f = Fixture::new("installed-other-commit");
+    let there = "0123456789abcdef0123456789abcdef01234567";
+    f.install_harnessd(
+        "lab2x1",
+        &format!("harnessd {} {there}", env!("CARGO_PKG_VERSION")),
+    );
+
+    let out = f.migrate(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(out.status.success(), "the move failed: {text}");
+    assert!(
+        text.contains("0123456789ab")
+            && text.contains(&git_out(&f.src, &["rev-parse", "HEAD"])[..12]),
+        "both commits are named, short: {text}"
+    );
+    assert!(text.contains("building this tree there"), "{text}");
+    assert!(
+        f.ssh_log()
+            .contains("cargo build --release --offline -p letibot"),
+        "{}",
+        f.ssh_log()
+    );
+}
+
+/// Every install from BEFORE this row printed two words and no commit. It cannot be proved to be
+/// this build, and a daemon of a different build writing the session's rows is the failure this
+/// whole check exists to avoid - so the tree is built there.
+#[test]
+fn an_installed_harnessd_that_names_no_commit_is_not_used() {
+    let f = Fixture::new("installed-no-commit");
+    f.install_harnessd("lab2x1", &format!("harnessd {}", env!("CARGO_PKG_VERSION")));
+
+    let out = f.migrate(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(out.status.success(), "the move failed: {text}");
+    assert!(text.contains("names no commit"), "{text}");
+    assert!(
+        f.ssh_log()
+            .contains("cargo build --release --offline -p letibot"),
+        "{}",
+        f.ssh_log()
+    );
 }
 
 /// Host → laptop. The branch comes back as `remote/<host>/<short>`, the rows are caught up,
