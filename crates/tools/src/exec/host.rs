@@ -421,6 +421,18 @@ pub trait ProcessHost: Send + Sync {
 
     fn job(&self, job: &JobId) -> Option<JobView>;
     fn jobs(&self) -> Vec<JobView>;
+
+    /// What makes a reused pid not this job: the stamp the SPAWN took at its join (`start:<n>`),
+    /// empty for a job whose process was already gone when it joined. It is the value a restart
+    /// writes into the job's row, so a caller that wants to say *the row names the process the
+    /// spawn started* reads it here rather than re-deriving it from `/proc` - a second read of a
+    /// fact already taken, and a second chance to lose the race with a process that ends at once
+    /// (`kept_jobs` failed under load with `pid <n> never had a stamp` for exactly that; R539).
+    /// `None` for a host that records no stamps and for a handle it does not hold.
+    fn identity_of(&self, _job: &JobId) -> Option<String> {
+        None
+    }
+
     fn output(&self, job: &JobId, from: u64, limit: usize) -> Result<OutputSlice, ExecError>;
 
     /// Kill one job by killing its cgroup, and record it.
@@ -3405,6 +3417,10 @@ impl ProcessHost for HostProcesses {
             Some(agg) => Some(self.aggregate_view(id, &*agg)),
             None => self.find(id).map(|j| Self::view(&j)),
         }
+    }
+
+    fn identity_of(&self, id: &JobId) -> Option<String> {
+        self.find(id).map(|j| j.identity())
     }
 
     fn jobs(&self) -> Vec<JobView> {

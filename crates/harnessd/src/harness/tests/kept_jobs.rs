@@ -211,16 +211,25 @@ fn until(f: impl FnMut() -> bool) -> bool {
     crate::testing::wait_until(crate::testing::PATIENCE, f)
 }
 
-/// A job's stamp, `start:<ticks>`, which `/proc/<pid>/stat` answers only once the process is
-/// really there: a spawn that has returned is not yet a pid this box can read.
-fn stamp_of(pid: u32) -> String {
-    let mut stamp = None;
-    let found = crate::testing::wait_until(crate::testing::PATIENCE, || {
-        stamp = letibot_tools::exec::procs::read(pid).map(|p| format!("start:{}", p.start));
-        stamp.is_some()
-    });
-    assert!(found || stamp.is_some(), "pid {pid} never had a stamp");
-    stamp.expect("the pid had a stamp")
+/// The stamp the SPAWN recorded for this job, `start:<ticks>`: the value a restart writes into the
+/// job's row, and the only fact a test needs to say "the row names the process the spawn started".
+///
+/// It is read from the job and not re-derived from `/proc`: the spawn takes that read at its join,
+/// so a second one is a second chance to lose the race with a process that ends at once - which is
+/// exactly the `pid <n> never had a stamp` failure `kept_jobs` gave under load (R539).
+fn stamp_of(host: &dyn letibot_tools::ProcessHost, id: &letibot_tools::exec::JobId) -> String {
+    let stamp = host
+        .identity_of(id)
+        .unwrap_or_else(|| panic!("no job `{}` to take a stamp from", id.0));
+    assert!(
+        !stamp.is_empty(),
+        "the spawn recorded no identity for `{}` (pid {}), so nothing can prove it after a \
+         restart: {:?}",
+        id.0,
+        host.job(id).map(|v| v.pid).unwrap_or(0),
+        host.job(id)
+    );
+    stamp
 }
 
 /// The next daemon adopts a kept job: its rows read `running` and name this daemon, its output
@@ -558,7 +567,7 @@ fn a_restart_keeps_the_job_and_a_plain_stop_kills_it() {
             })
             .expect("the job starts");
         let view = host.job(&id).expect("the job");
-        let stamp = stamp_of(view.pid);
+        let stamp = stamp_of(&*host, &id);
         if restart {
             h.session_registry.close_for_restart();
         } else {
@@ -716,7 +725,7 @@ fn a_childs_host_job_is_kept_by_a_restart_and_its_end_reaches_the_child_that_com
         })
         .expect("the job starts");
     let pid = host.job(&id).expect("the job").pid;
-    let stamp = stamp_of(pid);
+    let stamp = stamp_of(&*host, &id);
     // The child's own ending at a restart: this is the seam `serve_child` calls on its way out.
     let said = child.end_the_estate(None, true);
     assert_eq!(
