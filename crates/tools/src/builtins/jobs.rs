@@ -1196,6 +1196,25 @@ impl Tool for JobWait {
     }
 }
 
+/// What a wait on a handle this session's own record explains is told: an ending, which is what a
+/// wait is for. `LOST_AT_RESTART` is the row a restart leaves - no process ever reported it and
+/// none will - so there is nothing to wait for and nothing is coming, which is exactly what the
+/// model needs in place of a handle its live table no longer holds.
+fn recorded_job_answer(id: &str, state: &str) -> Invocation {
+    if state == letibot_tokencore::store::LOST_AT_RESTART {
+        return Invocation::ok(format!(
+            "`{id}` was LOST AT THE RESTART and will not report — the daemon that held it stopped \
+             with it, so no process is running under this handle and no result is coming.\n\n\
+             Nothing was waited for and nothing was killed. Its output, if any survived, is what \
+             the daemon wrote down; a plan row waiting on `{id}` is freed by the wait check."
+        ));
+    }
+    Invocation::ok(format!(
+        "`{id}` had already {state} — this session's record says so, and it holds no process \
+         under that handle any more, so there was nothing to wait for."
+    ))
+}
+
 fn wait_on_job(
     ctx: &mut InvokeCtx<'_>,
     host: &dyn ProcessHost,
@@ -1211,7 +1230,13 @@ fn wait_on_job(
     }
     let before = match resolve_job(host, id) {
         Ok(v) => v,
-        Err(inv) => return inv,
+        // A handle this table does not hold is not always a stranger: the session's own RECORD
+        // says what became of a job a restart cut off. Answering `no job called j…` left the model
+        // retrying a handle its own row explains, so a lost job is waited on for ever (R531).
+        Err(inv) => match ctx.job_fate(id) {
+            Some(state) => return recorded_job_answer(id, &state),
+            None => return inv,
+        },
     };
     let jid = before.id.clone();
     // The name every sentence about this job uses, once, so no branch can drift. The lines

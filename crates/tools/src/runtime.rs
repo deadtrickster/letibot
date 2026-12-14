@@ -259,6 +259,14 @@ pub type CompletionWanted = std::sync::Arc<dyn Fn(&str, WantedNow) + Send + Sync
 /// daemon owns the store, and `crates/tools` never learns what a delivery is.
 pub type CompletionRead = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
+/// What this session's RECORD says became of a handle its process table no longer holds - the
+/// state word a job row carries (`exited 0`, `lost at restart`), or `None` when the store has no
+/// row for it either. The one question a `job_wait` on a job a restart cut off can still be
+/// answered from: without it the call reads `no job called j…` and leaves a model retrying a
+/// handle its own record explains. Same shape as [`CompletionDelivered`], for the same reason -
+/// the store is the daemon's, and a tool is handed the answer rather than the store.
+pub type JobFates = std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 /// What the daemon is told about the operator's own run, while it runs. The `!` line is
 /// the one run whose stdin the daemon holds, so it is the one run a person can answer:
 /// the tool reports and the daemon decides. No secret travels here, and none may.
@@ -555,6 +563,9 @@ pub struct InvokeCtx<'a> {
     completion_wanted: Option<&'a CompletionWanted>,
     /// See [`CompletionRead`]. `None` in a runtime with no daemon behind it.
     completion_read: Option<&'a CompletionRead>,
+    /// See [`JobFates`]. `None` in a runtime with no daemon behind it, and then a handle the
+    /// process table does not hold is a stranger, as it always was.
+    job_fates: Option<&'a JobFates>,
     /// See [`OperatorRun`]. `None` in a runtime with no daemon behind it.
     operator_runs: Option<&'a OperatorRuns>,
     /// Where a spawned job's change snapshot waits for its settlement: the daemon's watcher sees both
@@ -799,6 +810,13 @@ impl InvokeCtx<'_> {
     /// no watcher blocks as it always did: a wait is never wrong, only slow.
     pub fn completion_delivered(&self, job: &str) -> bool {
         self.completion_delivered.map(|f| f(job)).unwrap_or(false)
+    }
+
+    /// What this session's record says became of a handle its process table does not hold, see
+    /// [`JobFates`]. `None` when nobody wired the question, or when the store has no row either -
+    /// and then the handle is a stranger, which is the refusal the tool already gives.
+    pub fn job_fate(&self, job: &str) -> Option<String> {
+        self.job_fates.and_then(|f| f(job))
     }
 
     /// Say that this handle's result is wanted the moment it exists, see [`WantedNow`]. A no-op
@@ -2101,6 +2119,8 @@ pub struct ToolRuntime {
     pub completion_wanted: Option<CompletionWanted>,
     /// See [`CompletionRead`]. `None` in a runtime with no daemon behind it.
     pub completion_read: Option<CompletionRead>,
+    /// See [`JobFates`]. `None` in a runtime with no store behind it.
+    pub job_fates: Option<JobFates>,
     /// See [`OperatorRun`]. `None` in a runtime with no daemon behind it, and the
     /// operator's own run then raises no card at all; the manual way in is unaffected.
     pub operator_runs: Option<OperatorRuns>,
@@ -2214,6 +2234,7 @@ impl ToolRuntime {
             completion_delivered: None,
             completion_wanted: None,
             completion_read: None,
+            job_fates: None,
             operator_runs: None,
             repairs_told: Default::default(),
             one_shot: false,
@@ -2336,6 +2357,14 @@ impl ToolRuntime {
     /// Wire where a call says the model has READ a job's output, see [`CompletionRead`].
     pub fn with_completion_read(mut self, f: CompletionRead) -> Self {
         self.completion_read = Some(f);
+        self
+    }
+
+    /// Wire what this session's RECORD says became of a handle its process table does not hold,
+    /// see [`JobFates`]. `None` is a runtime with no store, and then a wait on such a handle keeps
+    /// the answer it always gave.
+    pub fn with_job_fates(mut self, f: JobFates) -> Self {
+        self.job_fates = Some(f);
         self
     }
 
@@ -3167,6 +3196,7 @@ impl ToolRuntime {
                 completion_delivered: self.completion_delivered.as_ref(),
                 completion_wanted: self.completion_wanted.as_ref(),
                 completion_read: self.completion_read.as_ref(),
+                job_fates: self.job_fates.as_ref(),
                 operator_runs: self.operator_runs.as_ref(),
                 job_sweeps: self.job_sweeps.as_deref(),
                 // The operator's own run, and only it. `run`'s flag is the whole distinction

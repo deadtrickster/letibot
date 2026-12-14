@@ -2692,6 +2692,11 @@ impl Harness {
                 .and_then(|s| s.subagent_cap(&cfg.session_id).ok())
                 .flatten(),
         );
+        // The one connection onto this session's store that the runner opens lazily, shared here
+        // because TWO doors need it: the children's records, and the answer a `job_wait` on a job
+        // the live table no longer holds is given (`JobFates`).
+        let run_store_cell: Arc<std::sync::Mutex<Option<Store>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let task_runner: Arc<dyn letibot_tools::builtins::task::TaskRunner> =
             Arc::new(HarnessTaskRunner {
                 vocab: parts.vocab.clone(),
@@ -2722,7 +2727,7 @@ impl Harness {
                 point: point_cell.clone(),
                 foreign_vocabs: Default::default(),
                 placed: Arc::new(std::sync::Mutex::new(Vec::new())),
-                merge_store: Arc::new(std::sync::Mutex::new(None)),
+                merge_store: run_store_cell.clone(),
                 plugin_slot: plugin_slot.clone(),
                 live_model: live_model.clone(),
                 subagent_choice: subagent_choice.clone(),
@@ -4237,6 +4242,29 @@ impl Harness {
                     w.read_job(job);
                 }
             }))
+            // What this session's RECORD says became of a job its LIVE table no longer holds (R531):
+            // after a restart a job the daemon never adopted is a `lost at restart` row and nothing
+            // in the process table, so `job_wait` answered `no job called …` and the model kept
+            // retrying the handle. Asked only once the live table has missed, so the one answer to
+            // *does this job run now* is still the process host's.
+            .with_job_fates({
+                let cell = run_store_cell.clone();
+                let at = cfg.store_at();
+                let sid = cfg.session_id.clone();
+                std::sync::Arc::new(move |job: &str| {
+                    let at = at.as_ref()?;
+                    let mut cell = cell.lock().unwrap_or_else(|e| e.into_inner());
+                    if cell.is_none() {
+                        *cell = at.open_existing().ok();
+                    }
+                    cell.as_ref()?
+                        .jobs(&sid)
+                        .ok()?
+                        .into_iter()
+                        .find(|r| r.handle == job)
+                        .map(|r| r.state)
+                })
+            })
             // The snapshot a background job's `bash` call takes at the spawn, handed to the set that
             // settles it: only the watcher sees both ends of a job, so only it can read the change
             // back. `None` when the backend cannot start processes, and then nothing is kept.
