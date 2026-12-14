@@ -592,10 +592,10 @@ fn a_fresh_provider_is_judged_by_the_scale_the_model_before_it_measured() {
     // tokens at four bytes each - under the wall, where the raw count was past it. The refused
     // door - the provider's own answer - is untouched by this and compacts when it is refused.
     assert_eq!(
-        crate::config::estimated_before_a_scale(None, ledger),
+        crate::config::estimated_before_a_scale(None, ledger, true),
         677_067
     );
-    assert!(!cfg.pre_emptive_compact(ledger, true, None));
+    assert!(!cfg.pre_emptive_compact(ledger, true, None, true));
 
     // A measurement on the new model replaces the estimate, which is the whole design.
     cfg.ledger_scale = Some((ledger, shown));

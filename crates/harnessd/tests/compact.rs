@@ -66,6 +66,20 @@ fn opened(cfg: &Config, parts: &Parts) -> Harness {
     Harness::open(parts, cfg.clone(), hub).expect("the session must open")
 }
 
+/// This box's rendered PROMPT in the tokeniser's own count: the system prompt plus the tool schemas
+/// a session here seats, which at open is the whole ledger. Every fold's arithmetic is measured
+/// against it (`prefix + WRITE_ROOM + CUT_MARGIN < window` before a two-half plan exists at all), so
+/// a fixture that hard-codes a window is a fixture written for one box's prompt - R520's rule.
+fn box_prompt_tokens(tag: &str) -> u64 {
+    let dir = TempDir::new(tag);
+    let path = dir.path().join("sessions.db");
+    let cfg = config(&path, tag);
+    let parts = load_parts(&cfg);
+    let hub = Hub::new(&cfg.session_id);
+    let h = Harness::open(&parts, cfg, hub).expect("the session opens");
+    h.ledger_len() as u64
+}
+
 #[test]
 fn a_compaction_fork_is_a_store_row_and_a_resume_lands_on_it() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
@@ -1116,10 +1130,13 @@ fn a_child_session_compacts_on_a_tool_result_overrun_and_finishes() {
     let path = dir.path().join("sessions.db");
     let session_id = "child-wall-test";
     let mut cfg = config(&path, session_id);
-    // The window that makes the tool results an overrun, at the scale the real ones are: the stable
-    // prefix is ~3634 tokens, `read` renders ~15 tokens per line, and the fixture reaches the wall the
-    // way a real child did - by ACCUMULATION across a batch of calls, not one giant result.
-    cfg.context_window = Some(32768);
+    // The window that makes the tool results an overrun, sized from THIS box's prompt: a two-half
+    // fold exists only while `prefix + WRITE_ROOM + CUT_MARGIN < window`, and the prefix is the
+    // system prompt plus the seated tool schemas - 8,291 tokens here, against the ~3,634 the fixed
+    // `32_768` was written for. On that window no plan is possible at all (`plan_cut` answers
+    // `Hopeless`) and the test measures the fixture, which is R520's finding on this file's sibling.
+    // The room above the prefix is `WRITE_ROOM` (16,384) + `CUT_MARGIN` (8,192) plus a tail's worth.
+    cfg.context_window = Some(box_prompt_tokens("harnessd-child-wall-prefix") + 24_576 + 16_000);
 
     // The file the child reads: 260 numbered lines, ~3950 tokens as `read` renders them, under
     // both the 200-line default cap's explicit-limit door and the 32 KiB byte cap.

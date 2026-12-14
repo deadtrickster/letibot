@@ -1541,15 +1541,33 @@ pub struct ReportedUsage {
 /// rendered prompt, so this is the whole conversion available before a round reports.
 const BYTES_A_TOKEN: u64 = 4;
 
+/// What one ledger id is worth in the units a window is counted in: four bytes a token on a
+/// BYTE-vocabulary ledger, and one for one on a real tokeniser, where the id IS a token. The two
+/// kinds of ledger are one `bool` away from each other and nothing else says which one a count is
+/// in, so every conversion takes it rather than assuming the byte half.
+pub fn ledger_ids_a_token(ledger_is_bytes: bool) -> u64 {
+    match ledger_is_bytes {
+        true => BYTES_A_TOKEN,
+        false => 1,
+    }
+}
+
 /// A metered session's size before any round has measured its ledger: the provider's last report
-/// plus four bytes a token for everything appended since it, or four bytes a token for the whole
-/// prompt when nothing has been reported yet. Never the raw ledger, which folded a real session.
-pub fn estimated_before_a_scale(reported: Option<&ReportedUsage>, ledger: u64) -> u64 {
+/// plus [`ledger_ids_a_token`] per token for everything appended since it, or the whole prompt at
+/// that rate when nothing has been reported yet. Never the raw ledger on a byte ledger, which
+/// folded a real session - and never the byte rate on a token ledger, which said a session 64,219
+/// tokens deep on a 32,768 window was 19,689 and left it to be refused.
+pub fn estimated_before_a_scale(
+    reported: Option<&ReportedUsage>,
+    ledger: u64,
+    ledger_is_bytes: bool,
+) -> u64 {
+    let per_token = ledger_ids_a_token(ledger_is_bytes);
     match reported {
         Some(r) => r
             .tokens
-            .saturating_add(ledger.saturating_sub(r.ledger) / BYTES_A_TOKEN),
-        None => ledger / BYTES_A_TOKEN,
+            .saturating_add(ledger.saturating_sub(r.ledger) / per_token),
+        None => ledger / per_token,
     }
 }
 
@@ -1900,23 +1918,27 @@ impl Config {
     /// The pre-emptive door's question, for a session that may be metered. [`Config::should_compact`],
     /// except that a metered session with no measured scale is judged on the ESTIMATE its last report
     /// gives: its ledger count is bytes against a provider's window, which folded a real session.
+    /// `ledger_is_bytes` is whether this session's ledger counts bytes (a byte vocabulary) or tokens
+    /// (a real one) - the one fact the estimate cannot read off the count itself.
     pub fn pre_emptive_compact(
         &self,
         resident: u64,
         metered: bool,
         reported: Option<&ReportedUsage>,
+        ledger_is_bytes: bool,
     ) -> bool {
-        self.pre_emptive_compact_a_round(resident, metered, reported, 0)
+        self.pre_emptive_compact_a_round(resident, metered, reported, ledger_is_bytes, 0)
     }
 
-    /// [`Config::pre_emptive_compact`] for the round about to run: the same three facts plus the
-    /// round's pending tool results, so the reserve is the round's own ([`Config::round_reserve`]).
+    /// [`Config::pre_emptive_compact`] for the round about to run: the same facts plus the round's
+    /// pending tool results, so the reserve is the round's own ([`Config::round_reserve`]).
     /// A caller with no round in hand passes zero and gets the turn's answer.
     pub fn pre_emptive_compact_a_round(
         &self,
         resident: u64,
         metered: bool,
         reported: Option<&ReportedUsage>,
+        ledger_is_bytes: bool,
         pending: u64,
     ) -> bool {
         if metered && self.ledger_scale.is_none() {
@@ -1929,7 +1951,7 @@ impl Config {
             // alone is what this door can reserve in units it counts in.
             return self.auto_compact
                 && crate::harness::over_the_window(
-                    estimated_before_a_scale(reported, resident),
+                    estimated_before_a_scale(reported, resident, ledger_is_bytes),
                     output_room_of(w, self.own_server()),
                     w,
                 );
@@ -4660,7 +4682,7 @@ mod compaction_trigger_tests {
         cfg.context_window = None;
         assert!(!cfg.should_compact(u64::MAX));
         // The estimate has no window to be judged against either, and gets none invented.
-        assert!(!cfg.pre_emptive_compact(u64::MAX, true, None));
+        assert!(!cfg.pre_emptive_compact(u64::MAX, true, None, true));
         // And the switch is honoured when the window IS known.
         cfg.context_window = Some(1000);
         cfg.auto_compact = false;
@@ -4695,14 +4717,14 @@ mod compaction_trigger_tests {
     fn the_first_send_of_a_metered_session_folds_on_four_bytes_a_token() {
         let cfg = a_metered_session();
         // 4.2M bytes of prompt, 1.05M tokens: past the 1M window, so past its 62.5k reserve.
-        assert_eq!(estimated_before_a_scale(None, 4_200_000), 1_050_000);
+        assert_eq!(estimated_before_a_scale(None, 4_200_000, true), 1_050_000);
         assert!(
-            cfg.pre_emptive_compact(4_200_000, true, None),
+            cfg.pre_emptive_compact(4_200_000, true, None, true),
             "a first prompt over the window must fold, not learn from a refusal"
         );
         // 3.5M bytes is 875k: under the reserve line (937.5k), and not folded.
-        assert_eq!(estimated_before_a_scale(None, 3_500_000), 875_000);
-        assert!(!cfg.pre_emptive_compact(3_500_000, true, None));
+        assert_eq!(estimated_before_a_scale(None, 3_500_000, true), 875_000);
+        assert!(!cfg.pre_emptive_compact(3_500_000, true, None, true));
     }
 
     /// What the provider last said, plus only what came after it: a count just under the
@@ -4713,17 +4735,17 @@ mod compaction_trigger_tests {
         let reported = a_report(3_400_000, 880_000);
         // On its own it is 880k of 1M - inside the reserve, so no fold.
         assert_eq!(
-            estimated_before_a_scale(Some(&reported), 3_400_000),
+            estimated_before_a_scale(Some(&reported), 3_400_000, true),
             880_000
         );
-        assert!(!cfg.pre_emptive_compact(3_400_000, true, Some(&reported)));
+        assert!(!cfg.pre_emptive_compact(3_400_000, true, Some(&reported), true));
         // 300k bytes appended since it is 75k tokens: 955k, past the wall.
         assert_eq!(
-            estimated_before_a_scale(Some(&reported), 3_700_000),
+            estimated_before_a_scale(Some(&reported), 3_700_000, true),
             955_000,
             "the report's count plus four bytes a token for the append"
         );
-        assert!(cfg.pre_emptive_compact(3_700_000, true, Some(&reported)));
+        assert!(cfg.pre_emptive_compact(3_700_000, true, Some(&reported), true));
     }
 
     /// Comfortably under is not the wall, with a report or without one: the rule above is a
@@ -4733,13 +4755,13 @@ mod compaction_trigger_tests {
         let cfg = a_metered_session();
         let reported = a_report(1_000_000, 400_000);
         assert_eq!(
-            estimated_before_a_scale(Some(&reported), 2_200_000),
+            estimated_before_a_scale(Some(&reported), 2_200_000, true),
             700_000
         );
-        assert!(!cfg.pre_emptive_compact(2_200_000, true, Some(&reported)));
+        assert!(!cfg.pre_emptive_compact(2_200_000, true, Some(&reported), true));
         // 2.2M bytes and nothing reported is 550k, and it is not folded either.
-        assert_eq!(estimated_before_a_scale(None, 2_200_000), 550_000);
-        assert!(!cfg.pre_emptive_compact(2_200_000, true, None));
+        assert_eq!(estimated_before_a_scale(None, 2_200_000, true), 550_000);
+        assert!(!cfg.pre_emptive_compact(2_200_000, true, None, true));
     }
 
     /// The session this rule was reversed for: 2,431,232 ledger BYTES against a 1M window. The
@@ -4754,16 +4776,45 @@ mod compaction_trigger_tests {
             "the premise: the raw ledger is over the window"
         );
         assert_eq!(
-            estimated_before_a_scale(None, ledger),
+            estimated_before_a_scale(None, ledger, true),
             607_808,
             "2,431,232 bytes at four bytes a token"
         );
         assert!(
-            !cfg.pre_emptive_compact(ledger, true, None),
+            !cfg.pre_emptive_compact(ledger, true, None, true),
             "the raw ledger count was read as tokens again"
         );
         // And the estimate's own edge does fold: 3.75M bytes is 937.5k, the wall of a 1M window.
-        assert!(cfg.pre_emptive_compact(3_750_000, true, None));
+        assert!(cfg.pre_emptive_compact(3_750_000, true, None, true));
+    }
+
+    /// The other half of the same rule, and the one that was missing: a session whose ledger counts
+    /// TOKENS - a real vocabulary, which is what `--features local` gives every session on this box -
+    /// must not be divided by four. Measured on R538's child: a ledger 64,219 tokens deep on a 32,768
+    /// window was judged `3,635 + 64,219/4` = 19,689, i.e. 11k inside the wall, and the turn was
+    /// refused for length instead of folded.
+    #[test]
+    fn a_token_ledger_is_not_divided_by_four() {
+        let mut cfg = a_metered_session();
+        cfg.context_window = Some(32_768);
+        let reported = a_report(8_303, 3_635);
+        assert_eq!(
+            estimated_before_a_scale(None, 64_219, false),
+            64_219,
+            "a token ledger is already the provider's unit"
+        );
+        assert_eq!(
+            estimated_before_a_scale(Some(&reported), 64_219, false),
+            3_635 + (64_219 - 8_303),
+            "the report plus what followed it, one for one"
+        );
+        assert!(
+            cfg.pre_emptive_compact(64_219, true, Some(&reported), false),
+            "over the window by twice, so the gate must fold it"
+        );
+        // The same counts on a byte ledger ARE divided, which is what the four is for.
+        assert_eq!(estimated_before_a_scale(None, 64_219, true), 16_054);
+        assert!(!cfg.pre_emptive_compact(64_219, true, Some(&reported), true));
     }
 
     /// A measured scale decides exactly as it did, and a report does not reach that door: with a
@@ -4774,22 +4825,25 @@ mod compaction_trigger_tests {
         // About four ledger bytes a token: a 4M window in the ledger's units.
         cfg.ledger_scale = Some((2_400_000, 600_000));
         assert!(
-            !cfg.pre_emptive_compact(2_431_232, true, None),
+            !cfg.pre_emptive_compact(2_431_232, true, None, true),
             "~600k of 1M is not the wall"
         );
-        assert!(cfg.pre_emptive_compact(3_990_000, true, None), "~997k is");
+        assert!(
+            cfg.pre_emptive_compact(3_990_000, true, None, true),
+            "~997k is"
+        );
         // A report that says otherwise changes nothing once something measured the ledger.
         let reported = a_report(100, 999_000);
-        assert!(!cfg.pre_emptive_compact(2_431_232, true, Some(&reported)));
+        assert!(!cfg.pre_emptive_compact(2_431_232, true, Some(&reported), true));
         // A local session measures nothing and needs to: its ledger is the prompt.
         let mut local = cfg.clone();
         local.ledger_scale = None;
         local.provider = None;
-        assert!(local.pre_emptive_compact(2_431_232, false, None));
+        assert!(local.pre_emptive_compact(2_431_232, false, None, false));
         // And the boundary is the ROUND's on a local door: nine tenths of the window plus an
         // eighth reserved is over it, where the turn's sixteenth alone would have been inside.
-        assert!(local.pre_emptive_compact(900_000, false, None));
-        assert!(!local.pre_emptive_compact(800_000, false, None));
+        assert!(local.pre_emptive_compact(900_000, false, None, false));
+        assert!(!local.pre_emptive_compact(800_000, false, None, false));
     }
 
     /// The wall-continuation gate measures the window, not the flag. `should_compact` folds in

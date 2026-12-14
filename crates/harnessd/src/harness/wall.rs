@@ -521,7 +521,11 @@ impl Harness {
                 };
             }
             let reported = self.reported_now();
-            let tokens = crate::config::estimated_before_a_scale(reported.as_ref(), len);
+            let tokens = crate::config::estimated_before_a_scale(
+                reported.as_ref(),
+                len,
+                self.engine.vocab().is_bytes(),
+            );
             let measured = reported
                 .as_ref()
                 .filter(|_| self.cfg.carried_note().is_none());
@@ -586,7 +590,11 @@ impl Harness {
             return ledger;
         }
         if self.cfg.ledger_scale.is_none() {
-            return crate::config::estimated_before_a_scale(self.reported_now().as_ref(), ledger);
+            return crate::config::estimated_before_a_scale(
+                self.reported_now().as_ref(),
+                ledger,
+                self.engine.vocab().is_bytes(),
+            );
         }
         self.cfg.shown_tokens(ledger)
     }
@@ -694,6 +702,7 @@ impl Harness {
                 resident,
                 self.provider.is_some(),
                 self.reported_now().as_ref(),
+                self.engine.vocab().is_bytes(),
                 pending,
             )
         {
