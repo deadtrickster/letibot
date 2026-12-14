@@ -306,12 +306,19 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     // The `[fallback]` door, which always answers. Scenario 3 asks whether a bounded first-byte run
     // reaches it; scenarios 1 and 2 never name a fallback, so they never see this one.
     let spare = Fake::serve();
+    // R542: a port nothing listens on. Binding and dropping the listener is the only way to be
+    // sure a port is closed on this box and stays closed for the length of the test.
+    let dead = {
+        let l = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+        l.local_addr().unwrap().port()
+    };
     std::fs::write(
         scratch.join("letibot/providers.toml"),
         format!(
             "# Written by first_byte_retry.rs. Nothing here is the operator's file.\n\
              [deepseek]\nkey = \"sk-test\"\nurl = \"{url}\"\n\n\
              [glm]\nkey = \"sk-test\"\nurl = \"{spare}\"\n\n\
+             [grok]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{dead}/v1/chat/completions\"\n\n\
              [fallback]\nmodels = [\"glm/glm-4.6\"]\n",
             url = fake.url(),
             spare = spare.url()
@@ -550,5 +557,73 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
         1,
         "the refused turn is one failure, and the continuation is not another: {:?}",
         rec.failed
+    );
+
+    // ── Scenario 4 (R542): the door's address has NOTHING behind it. A refused connection is not
+    // a slow first byte: it is said in the door's own words and address, it is not counted against
+    // the first-byte deadline, and the daemon does not sit on `endpoint_waits` for a server nobody
+    // is going to start. mac1 #4565: `waiting for darwin/darwin-180b · attempt 1 of 3 · 27s of
+    // 5m00s` against a closed port.
+    let mut cfg = config(&scratch, "dead");
+    cfg.provider = Some(ProviderConfig {
+        name: "grok".into(),
+        model: Some("grok-4".into()),
+        api_key: None,
+        thinking: false,
+    });
+    // `[fallback]` is in the providers.toml every scenario shares, and this door must be allowed to
+    // fail on its own: the file's live list is not the daemon's until `run` reads it, and a config
+    // built by `for_this_box` has none.
+    cfg.fallback = Vec::new();
+    let started = Instant::now();
+    let rec = drive(&parts, cfg, |client, rx| {
+        client.prompt(0, PROMPT).expect("the prompt is accepted");
+        let mut rec = Rec::default();
+        watch(rx, &mut rec, |rec| !rec.failed.is_empty());
+        rec
+    });
+    let took = started.elapsed();
+
+    let addr = format!("127.0.0.1:{dead}");
+    let refused: Vec<&String> = rec
+        .said
+        .iter()
+        .filter(|s| s.starts_with("endpoint_refused:"))
+        .collect();
+    assert!(
+        !refused.is_empty(),
+        "a refused connection was not said at all: {:?}",
+        rec.said
+    );
+    for r in &refused {
+        assert!(
+            r.contains(&format!(
+                "grok/grok-4 refused the connection at {addr} — nothing listens there"
+            )),
+            "the sentence names the door, the address and the reason: {r}"
+        );
+    }
+    assert!(
+        !rec.said
+            .iter()
+            .any(|s| s.starts_with("first_byte_retry") || s.starts_with("endpoint_wait")),
+        "a refused connect is not a first-byte miss and does not sit on the minute waits: {:?}",
+        rec.said
+    );
+    let said = rec.failed.first().expect("the turn ended in a failure");
+    assert!(
+        said.contains(&format!(
+            "refused the connection at {addr} — nothing listens there"
+        )),
+        "the ending names the address too: {said}"
+    );
+    assert!(
+        !said.contains("first_byte_seconds"),
+        "a refused connection is not the first-byte deadline's ending: {said}"
+    );
+    assert!(
+        took < Duration::from_secs(30),
+        "the turn sat {took:?} on an address with nothing behind it: {:?}",
+        rec.said
     );
 }

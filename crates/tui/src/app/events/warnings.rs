@@ -138,6 +138,13 @@ impl App {
                 if code == "operator_shell_failed" {
                     self.operator_run = None;
                 }
+                // R542: the door is not there at all. R514's wait row claims the prompt is out and
+                // the door is working on it; nothing listens at that address, so the row goes down
+                // now rather than counting silence towards a deadline no answer will meet. Said per
+                // attempt, so a retry's row is taken down by its own refusal.
+                if code == "endpoint_refused" {
+                    self.end_the_wait_row();
+                }
                 // And the run the daemon says is not there when a head asked to stop it: the head
                 // drew it `interrupting…` from the key press, and that word has nothing to stand on
                 // now. Its rows landed, or are landing; the warning row says what the daemon said.

@@ -536,6 +536,11 @@ pub struct Harness {
     /// counted none of those sends. Round state: `take_the_round` clears it on the way in, so a
     /// sentence decided for one round cannot be attached to a later one.
     first_byte_ending: Option<String>,
+    /// R542: the ending for a round whose door was not there at all - refused, no route, or a name
+    /// that does not resolve. Kept apart from `first_byte_ending` because the two say opposite
+    /// things about the same silence (a bound that ran out, and an address with nothing behind it),
+    /// and the fallback's notice reads the difference. Round state, cleared the same way.
+    connect_ending: Option<String>,
     /// What this session's provider has learned about pictures: the bytes it refused, and the
     /// models that take text only. The session's own, so a refusal here never re-renders another
     /// session's history, and on its row so a restart keeps it.

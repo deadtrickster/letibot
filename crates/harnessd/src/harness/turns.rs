@@ -3517,10 +3517,12 @@ impl Harness {
                 // `FAILED` with no count. The typed cause rides along, since `switch_back_notice` asks which 4xx.
                 // A round whose door never sent a first byte is the bound's account and not the ladder's,
                 // because the ladder counted none of those sends (R451); that sentence names the setting.
+                // A door that was not there at all is its own account (R542): it names the address.
                 return Err(HarnessError::Endpoint {
                     said: self
-                        .first_byte_ending
+                        .connect_ending
                         .take()
+                        .or_else(|| self.first_byte_ending.take())
                         .unwrap_or_else(|| ladder.ending(&e)),
                     cause: e,
                 });
@@ -3582,9 +3584,15 @@ impl Harness {
         // R451: how many times this round has been sent because the door never sent a first byte.
         // Its own count, and not the ladder's: see the arm under the failure.
         let mut first_byte_misses = 0u32;
+        // R542: whether `endpoint_refused` has been said this round for an address the box cannot
+        // reach at all. That class waits on the offline ladder, which can ask a hundred times in
+        // an hour, and the sentence is said once.
+        let mut refusal_said = false;
         // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
         // which counted none of these attempts. Cleared here so it cannot outlive this round.
         self.first_byte_ending = None;
+        // And the same for a door that was not there at all (R542).
+        self.connect_ending = None;
         let outcome = loop {
             // The operator's own line, answered before the attempt rather than after
             // it - the window they type in. What comes back says when the switch
@@ -3853,6 +3861,28 @@ impl Harness {
             // failure filed against the door the session moved TO is the wrong endpoint at the wrong instant
             // (R514, mac1 #4531).
             self.outage_failed(&e, &attempt_host);
+            // R542: a door that is not there is not a SLOW one. A refused connection (and a name
+            // that does not resolve, and an address no route reaches) answers in microseconds:
+            // there is nothing on the other end to be working on the prompt, so no first-byte
+            // deadline in the tree can outlast it and waiting one out is waiting for somebody
+            // else to start a server. Said here, in the words the operator reads - and it is also
+            // what takes the head's wait row down, since a row counting silence up to `5m00s`
+            // reads as a door thinking when the truth is an empty port.
+            let nothing_listens = letibot_http::retry::Policy::nothing_listens(&e);
+            // A refused connection is said on every attempt of its short ladder; a name or a
+            // route the box cannot reach at all waits on the offline budget, which can ask a
+            // hundred times in an hour, and that one is said once.
+            let every_attempt = !letibot_http::retry::Policy::is_offline(&e);
+            if nothing_listens && (every_attempt || !refusal_said) {
+                refusal_said = true;
+                self.hub.warn(
+                    "endpoint_refused",
+                    format!(
+                        "{}. Nothing was recorded by the round that failed.",
+                        nothing_listens_sentence(&self.model_name(), &attempt_host, &e)
+                    ),
+                );
+            }
             // R451: the door said NOTHING at all, and this is not the ladder's failure to run. The
             // ladder counts CALLS, and every endpoint wait below starts a fresh one, so one
             // 212k-token prompt went out 48 times over nearly an hour on a session whose cold
@@ -4049,8 +4079,16 @@ impl Harness {
                         // fresh ladder, which is how one prompt reached 48 sends; re-sending a
                         // request the door cannot answer inside its deadline buys nothing but a
                         // prefill the server throws away.
+                        //
+                        // R542: and not for an address nothing answers at. These rungs are the
+                        // daemon waiting out a SERVER that is up and failing - a model reloading,
+                        // a box under load - and the shipped ladder is 1, 2, 5, 10, 30, 30, 30
+                        // MINUTES. Nobody can start a listener by waiting, so the round's ending is
+                        // the whole answer: the operator's own report is a session that sat on
+                        // `attempt 1 of 3 · 27s of 5m00s` against a port with nothing in it.
                         if next.is_none()
                             && self.first_byte_ending.is_none()
+                            && !nothing_listens
                             && letibot_http::retry::Policy::standard()
                                 .class(&e)
                                 .retryable()
@@ -4199,6 +4237,21 @@ impl Harness {
                                     cause: e,
                                 });
                             }
+                        }
+                        // R542: the door was not there, so the ending names the address and the
+                        // ladder's own account of how many times it was asked. `judge_the_round`
+                        // says this in place of the ladder's sentence, which cannot name a door.
+                        // NOT when the no-network budget is what ran out: `Ladder::ending` already
+                        // says `no network for 3s: name resolution failed, ...` for that, and the
+                        // box with no route is its sentence and not the address's.
+                        let offline_ending =
+                            letibot_http::retry::Policy::is_offline(&e) && ladder.out_of_network();
+                        if nothing_listens && !offline_ending {
+                            self.connect_ending = Some(format!(
+                                "{}. {}",
+                                nothing_listens_sentence(&self.model_name(), &attempt_host, &e),
+                                ladder.ending(&e)
+                            ));
                         }
                         break Err(TurnFailure::Http(e));
                     }
@@ -5991,6 +6044,23 @@ pub const FIRST_BYTE_ATTEMPTS: u32 = 3;
 /// being doomed is the deadline, not the gap between sends.
 fn first_byte_backoff(misses: u32) -> std::time::Duration {
     std::time::Duration::from_secs(1u64 << misses.saturating_sub(1).min(5))
+}
+
+/// R542: a door that is not there, in the words that name it and the address it was asked at.
+/// [`letibot_http::retry::Policy::nothing_listens`] decides when this sentence is the right one and
+/// nothing else does, so the sentence and the rule cannot drift apart. Three failures, three
+/// sentences: a name that resolves to nothing is not a port that refused a connection, and saying
+/// so is the difference between "start the server" and "fix the name".
+fn nothing_listens_sentence(model: &str, host: &str, e: &letibot_turn::HttpError) -> String {
+    match letibot_http::retry::Policy::what(e) {
+        "name resolution failed" => {
+            format!("{model} could not resolve {host} — nothing answers to that name")
+        }
+        "the host could not be reached" => {
+            format!("{model} could not reach {host} — no route to it")
+        }
+        _ => format!("{model} refused the connection at {host} — nothing listens there"),
+    }
 }
 
 /// R451: the turn's ending once a door has failed to send a first byte `attempts` times: why it

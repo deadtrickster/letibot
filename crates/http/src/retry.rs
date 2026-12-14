@@ -143,6 +143,20 @@ impl Policy {
         said.contains("network is unreachable") || said.contains("no route to host")
     }
 
+    /// The door was not there at all: the connection was refused, no route reaches it, or its name
+    /// does not resolve. Not one byte was exchanged, so the silence that follows is not a slow
+    /// first byte - an address with nothing behind it answers in microseconds, and every
+    /// first-byte deadline in the tree would be waiting for an answer nobody is going to send
+    /// (R542). A reset, a timeout and a dropped stream are NOT this: something was there.
+    pub fn nothing_listens(e: &HttpError) -> bool {
+        matches!(
+            Self::what(e),
+            "the connection was refused"
+                | "the host could not be reached"
+                | "name resolution failed"
+        )
+    }
+
     /// No retry at all - a caller that already knows the endpoint is not there.
     pub const fn none() -> Self {
         Policy::new(0)
@@ -1498,6 +1512,38 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(again, runs[0], "a seed is a replay");
+    }
+
+    /// R542: the three failures that mean "there is nothing at that address" are one question a
+    /// caller must be able to ask, and everything else - a timeout above all - is not one.
+    #[test]
+    fn an_address_with_nothing_behind_it_is_told_apart_from_a_slow_one() {
+        assert!(Policy::nothing_listens(&refused()));
+        assert!(
+            Policy::nothing_listens(&dns()),
+            "a name that does not resolve is not a slow first byte either"
+        );
+        assert!(Policy::nothing_listens(&HttpError::Io(
+            std::io::Error::new(std::io::ErrorKind::NetworkUnreachable, "no route to host")
+        )));
+        for quiet in [
+            HttpError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the connection timed out",
+            )),
+            HttpError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionReset,
+                "reset by peer",
+            )),
+            HttpError::Malformed("the answer stopped".into()),
+            said(429, "{}"),
+            said(401, "no"),
+        ] {
+            assert!(
+                !Policy::nothing_listens(&quiet),
+                "something answered here: {quiet:?}"
+            );
+        }
     }
 
     /// No network has its own budget: the five retries are not spent on it, each wait is at

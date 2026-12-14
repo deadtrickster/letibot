@@ -885,6 +885,15 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("check the provider, or `/models` to another"),
     ),
+    // R542: the door was not there at all - a refused connection, a name that does not resolve, an
+    // address no route reaches. Said on the attempt that found it, because this is the one failure
+    // a reader can fix in a second and every wait in the tree is a wait for somebody else to start
+    // a server. A failure and not a routine wait: the round cannot answer whatever the deadline.
+    (
+        "endpoint_refused",
+        Class::Failure,
+        Action::Do("start what serves that address, or `/models` to another"),
+    ),
     // The account behind the key cannot pay: no wait lifts it, so the session cannot go on with
     // this model whatever the ladder does.
     (
@@ -2042,10 +2051,10 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_126_routine_17_refused_and_132_failures() {
+    fn the_table_is_126_routine_17_refused_and_133_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 275, "the table's size");
+        assert_eq!(TABLE.len(), 276, "the table's size");
         // 126: housekeeping, a command's own answer, and a hiccup already being handled. The newest
         // is R528's `model_refused_reasoning` (a history built on another door, re-rendered into
         // the shape this one takes); before it R485's `prefix_stale_idle` (the stale prompt of a
@@ -2056,12 +2065,14 @@ mod the_register_census {
         // `breaker_reopened`.
         assert_eq!(count(Class::Routine), 126, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 132, and 126 + 17 + 132 is the 275 above: every row sits in exactly one register.
-        // The newest failure is R504's `child_door_unrecorded` - a child's own row refused the
-        // door it runs on, so a restart comes back on its parent's; before it R442's
-        // `reseat_prompts_nowhere` - a prompt typed during a re-seat that failed, on a session
-        // whose log is closed, with nowhere to go back to.
-        assert_eq!(count(Class::Failure), 132);
+        // 133, and 126 + 17 + 133 is the 276 above: every row sits in exactly one register.
+        // The newest failure is R542's `endpoint_refused` - a refused connection, a name that
+        // does not resolve or an address no route reaches, which no deadline can wait out; before
+        // it R504's `child_door_unrecorded` - a child's own row refused the door it runs on, so a
+        // restart comes back on its parent's; before that R442's `reseat_prompts_nowhere` - a
+        // prompt typed during a re-seat that failed, on a session whose log is closed, with
+        // nowhere to go back to.
+        assert_eq!(count(Class::Failure), 133);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

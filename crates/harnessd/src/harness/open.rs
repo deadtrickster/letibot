@@ -4736,6 +4736,7 @@ impl Harness {
             provider,
             waiting,
             first_byte_ending: None,
+            connect_ending: None,
             picture_marks,
             key_wanted,
             // Filled on the first switch away from local, never at open: a session

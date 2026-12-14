@@ -1418,6 +1418,55 @@ fn a_wait_for_the_first_byte_says_what_it_is_waiting_for() {
     assert!(!row.contains("waiting"), "{row}");
 }
 
+/// R542: an address with nothing behind it is not a slow door. The daemon says so on the attempt
+/// that found it, and the wait row - a claim that the prompt is out and being worked on - goes
+/// down with it, rather than counting silence up to `27s of 5m00s` for a port that is empty.
+#[test]
+fn a_refused_connection_takes_the_wait_row_down() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "darwin/darwin-180b".into(),
+            host: "127.0.0.1:8083".into(),
+            tokens: 114_000,
+            cold: true,
+            attempt: 1,
+            of: 3,
+            deadline_ms: Some(300_000),
+        },
+    )));
+    a.clock(27_000);
+    assert!(
+        a.turn_status(W).contains("waiting for darwin/darwin-180b"),
+        "the premise: the wait row is up: {}",
+        a.turn_status(W)
+    );
+    a.apply(ServerFrame::Event(env_at(
+        seq + 2,
+        27_000,
+        SessionEvent::Warning {
+            code: "endpoint_refused".into(),
+            detail: "darwin/darwin-180b refused the connection at 127.0.0.1:8083 — nothing \
+                     listens there. Nothing was recorded by the round that failed."
+                .into(),
+            compaction: None,
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(
+        !row.contains("waiting"),
+        "the door is not there, so nothing is being waited for: {row}"
+    );
+    assert!(
+        !row.contains("of 5m00s"),
+        "and the first-byte deadline is not counting against an empty port: {row}"
+    );
+}
+
 /// A door this session HAS been sent to is not called cold, and a narrow row keeps the clock: the
 /// one fact on it that moves on its own is the last thing it gives up (R514).
 #[test]

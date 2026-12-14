@@ -150,13 +150,21 @@ struct Rec {
     /// Every `turn_failed` sentence, in order - what the operator read under `FAILED - `.
     failed: Vec<String>,
     answered: usize,
+    /// Every warning as `code: detail`: R542 reads `endpoint_refused` out of this.
+    said: Vec<String>,
 }
 
 fn fold(rec: &mut Rec, inb: Inbound) {
-    if let ServerFrame::Event(env) = Inbound::frame(inb)
-        && let letibot_sessionlog::event::SessionEvent::TurnFailed { error, .. } = &env.event
-    {
-        rec.failed.push(error.clone());
+    if let ServerFrame::Event(env) = Inbound::frame(inb) {
+        match &env.event {
+            letibot_sessionlog::event::SessionEvent::TurnFailed { error, .. } => {
+                rec.failed.push(error.clone());
+            }
+            letibot_sessionlog::event::SessionEvent::Warning { code, detail, .. } => {
+                rec.said.push(format!("{code}: {detail}"));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -384,5 +392,24 @@ fn a_turn_waits_out_a_name_that_will_not_resolve_and_gives_up_when_the_budget_ru
     assert!(
         outage.attempts().len() >= 3,
         "the ladder did not take the round again enough times to have waited: {said}"
+    );
+    // R542: the unreachable address is said to the head ONCE for the whole offline wait - the
+    // ladder can ask a hundred times in an hour - and the ending above stays the ladder's own
+    // `no network for ...` rather than the address's sentence.
+    let refused: Vec<&String> = rec
+        .said
+        .iter()
+        .filter(|s| s.starts_with("endpoint_refused:"))
+        .collect();
+    assert_eq!(
+        refused.len(),
+        1,
+        "the offline wait says the address once, not once per rung: {:?}",
+        rec.said
+    );
+    assert!(
+        refused[0].contains("could not resolve"),
+        "and says which failure it is: {}",
+        refused[0]
     );
 }
