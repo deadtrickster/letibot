@@ -2823,10 +2823,11 @@ impl Harness {
         let mut room_connector: Option<crate::room::link::Connector> = None;
         let room_late = std::sync::Arc::new(crate::room::link::LateRoom::default());
         let seat = crate::room::seat::SeatCell::new(cfg.workspace.clone(), Some(hub.clone()));
-        // The tree, which the room cannot see for itself. One roster per daemon would be one cache
-        // per daemon; this is one per open, which is what the link needs and nothing more -
-        // `Registry::list` is the same call the plugin feed makes per frame. It is built before the
-        // room decision, because the seat a session hangs from is a question about the tree.
+        // The tree, which the room cannot see for itself. One roster per open: the link the session
+        // may get is the only reader, and every answer it asks for is cut once per registry change.
+        // The open itself LISTS NOTHING - `seat_of` and `room_key_of` answer from the store's index,
+        // one `lookup` per hop of this session's chain - so the store's first full listing is the
+        // link's first ask for a room's members, not this line (R538: an open scans nothing).
         let roster = crate::room::roster::Roster::new(session_registry.clone());
         let seat_parent = if cfg.room {
             None

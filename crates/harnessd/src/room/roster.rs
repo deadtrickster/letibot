@@ -119,6 +119,9 @@ impl Roster {
     }
 
     fn answer(&self, project: &str) -> (Vec<Member>, String) {
+        // The snapshot is taken HERE, on the first ask for a room's members - the link's, once this
+        // session is in a room - and never in `Harness::open`, which asks only `seat_of` and
+        // `room_key_of` and answers those from the store's index (`chain_of`).
         self.with_snapshot(|snap| {
             if let Some(found) = snap.answers.get(project) {
                 return found.clone();
@@ -210,6 +213,30 @@ impl Roster {
 }
 
 impl Roster {
+    /// This session's own CHAIN, from the store's index: [`Registry::brief`] is one `lookup` per
+    /// hop, so a session's parent edge costs a row per level and never a listing of the store.
+    ///
+    /// The open asks [`Self::seat_of`] and [`Self::room_key_of`] BEFORE it knows whether a session
+    /// joins a room at all, and those two used to take the whole snapshot for it - a scan of every
+    /// session on the box, on every open, for one session's ancestry (R538: the operator's decision
+    /// is that the snapshot is taken lazily, on first ROOM use). A brief answers from the live row
+    /// even when the store has none yet, which is the session that has just opened.
+    fn chain_of(&self, id: &str) -> Vec<SessionBrief> {
+        // The same bound `project_of_session` walks with: a chain that loops is not a chain.
+        const HOPS: usize = 64;
+        let mut chain = Vec::new();
+        let mut at = Some(id.to_string());
+        for _ in 0..HOPS {
+            let Some(who) = at.take() else { break };
+            let Some(brief) = self.registry.brief(&who) else {
+                break;
+            };
+            at = brief.parent_session_id.clone();
+            chain.push(brief);
+        }
+        chain
+    }
+
     /// The room key a session joins. A queue reviewer's is the key its id carries; a session started
     /// from a Claude/MCP seat - a parent edge that names no session row - is in that seat's SUBTREE
     /// room; any other session's is its chain root's project, so a child or a clone under a temp dir
@@ -230,7 +257,7 @@ impl Roster {
         {
             return key.to_string();
         }
-        let briefs = self.with_snapshot(|s| s.briefs.clone());
+        let briefs = self.chain_of(id);
         let mut rows = Self::rows_of(&briefs);
         if !rows.iter().any(|r| r.session == id) {
             rows.push(Row {
@@ -285,7 +312,7 @@ impl Roster {
         seat.filter(|s| !s.trim().is_empty())
             .map(str::to_string)
             .or_else(|| {
-                let briefs = self.with_snapshot(|s| s.briefs.clone());
+                let briefs = self.chain_of(id);
                 let rows = Self::rows_of(&briefs);
                 let starters: HashMap<String, String> =
                     self.registry.starters().into_iter().collect();

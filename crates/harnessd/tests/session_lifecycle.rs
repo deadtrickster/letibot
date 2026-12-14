@@ -915,10 +915,7 @@ impl letibot_sessionlog::registry::SessionSource for CountingSource {
         letibot_sessionlog::registry::SessionSource::list(&*self.inner)
     }
 
-    fn lookup(
-        &self,
-        session_id: &str,
-    ) -> Option<letibot_sessionlog::registry::StoredBrief> {
+    fn lookup(&self, session_id: &str) -> Option<letibot_sessionlog::registry::StoredBrief> {
         letibot_sessionlog::registry::SessionSource::lookup(&*self.inner, session_id)
     }
 
