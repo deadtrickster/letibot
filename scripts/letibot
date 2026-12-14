@@ -171,6 +171,18 @@ pid_alive() { # pid_alive PID
   fi
   [ -d "/proc/$1" ]
 }
+# Does this pid's own signal mask BLOCK SIGTERM? `/proc/<pid>/status` prints `SigBlk` as a hex
+# bitmask, and a mask survives `exec` - so a daemon a parent handed one to is told apart from a slow
+# one without signalling anything. SIGTERM is bit 14, the 4th hex digit from the right (0x4 of it).
+# No `/proc` (macOS), or no answer: nothing claimed.
+blocked_sigterm() { # blocked_sigterm PID
+  local mask digit
+  mask="$(sed -n 's/^SigBlk:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null | tr -d '[:space:]')"
+  [ -n "$mask" ] || return 1
+  digit="${mask: -4:1}"
+  case "$digit" in 4 | 5 | 6 | 7 | c | d | e | f) return 0 ;; esac
+  return 1
+}
 # A pid's argument vector, one argument per line. macOS has no `cmdline` file; `ps` gives
 # the arguments space-joined, which is enough for the flags this script looks for.
 pid_argv() { # pid_argv PID
@@ -2982,7 +2994,13 @@ SESSIONS_EOF
       : >"$marker" || die "the restart marker could not be written at $marker
          Nothing was signalled and no turn was interrupted."
       if ! LETIBOT_STOP_REASON="letibot --restart" LETIBOT_RESTART_STEPS=1 "$0" --stop; then
-        rm -f "$marker"
+        # The marker STAYS. The signal is already sent and cannot be recalled, so a daemon that
+        # takes it a moment later must still stop as a RESTART - keeping its host jobs for the
+        # next one - and not as a plain stop that ends them. `--stop` has said why nothing was
+        # interrupted; this says what the kept marker is for.
+        echo "letibot: nothing was started over the daemon, and its restart marker is kept:" >&2
+        echo "         a daemon that takes the signal later stops as a restart (keeping its host" >&2
+        echo "         jobs), and a plain \`letibot\` in this folder starts the replacement." >&2
         exit 1
       fi
       if [ -e "$marker" ]; then
@@ -3067,11 +3085,20 @@ SESSIONS_EOF
         sleep 0.5
         i=$((i + 1))
       done
-      rm -f "$marker"
-      echo "letibot: the daemon (pid $pid) did not take SIGTERM in $((HEARD_TENTHS / 2))s, so it was NOT stopped" >&2
-      echo "         Nothing was interrupted: its turn is still running. A daemon started by a parent" >&2
-      echo "         that blocks the stop signals inherits the mask, and only SIGKILL takes it:" >&2
-      echo "         \`letibot --stop --force\` is the next step (it ends the host jobs)." >&2
+      # The marker STAYS. A signal cannot be recalled, so a daemon that takes it a moment later
+      # must still stop as a RESTART - keeping the host jobs for the next one - and removing the
+      # marker here turned that late take into a plain stop that ended them.
+      echo "letibot: the daemon (pid $pid) has not taken SIGTERM in $((HEARD_TENTHS / 2))s, so it is still running" >&2
+      echo "         Nothing was interrupted: its turn is still running. The signal has been sent and" >&2
+      echo "         cannot be recalled, so it is still pending, and the marker beside its socket is" >&2
+      echo "         kept for it." >&2
+      if blocked_sigterm "$pid"; then
+        echo "         Its own mask blocks SIGTERM (\`SigBlk\` in /proc/$pid/status), so it will not be" >&2
+        echo "         taken until that is lifted: \`letibot --stop --force\` ends it and its host jobs." >&2
+      else
+        echo "         A daemon that takes it later stops as a restart would - keeping its host jobs -" >&2
+        echo "         and nothing starts a replacement over it: run \`letibot\` here once it is gone." >&2
+      fi
       return 1
     }
     # not_stopped LINE PID ADVICE LOG FROM SECONDS -- the sentence for a daemon still there after
@@ -3101,13 +3128,21 @@ SESSIONS_EOF
     # RESTART_LOG_FROM, taken before that signal, or the first thing the daemon says about stopping
     # would be before the window and never relayed.
     stop_one() {
-      local line="$1" pid="$2" log="$3" advice="$4" signalled="${5:-}" from waited
+      local line="$1" pid="$2" log="$3" advice="$4" signalled="${5:-}" from waited marker
       if [ "$signalled" = 1 ] && [ -n "$RESTART_LOG_FROM" ]; then
         from="$RESTART_LOG_FROM"
       else
         from="$(log_at "$log")"
       fi
-      [ "$signalled" = 1 ] || kill "$pid" 2>/dev/null || true
+      # A plain stop clears a marker a RESTART left behind: the signal this stop is about to send is
+      # a plain one, and its daemon must end its host jobs rather than keep them for a replacement
+      # nobody is starting. A restart passes SIGNALLED=1 - its signal has gone out already, and the
+      # marker is what makes it a restart.
+      if [ "$signalled" != 1 ]; then
+        marker="$(daemon_socket "$pid" || true)"
+        [ -n "$marker" ] && rm -f "$marker.restart"
+        kill "$pid" 2>/dev/null || true
+      fi
       if [ "$FORCE" = 1 ]; then
         waited=$((FORCE_TENTHS / 2))
         wait_gone "$pid" "$FORCE_TENTHS" || true

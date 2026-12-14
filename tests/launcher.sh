@@ -1587,10 +1587,13 @@ ws = sys.argv[sys.argv.index("--workspace") + 1]
 sock = sys.argv[sys.argv.index("--socket") + 1]
 key = hashlib.sha256(ws.encode()).hexdigest()[:12]
 log = os.path.join(os.environ["HOME"], "logs", "harnessd-" + key + ".log")
-slow = "--stuck" not in sys.argv
+slow = "--stuck" not in sys.argv and "--late" not in sys.argv
 # A daemon that TAKES SIGTERM and does nothing with it: what a signal mask inherited across `exec`
 # looks like from outside, and the case `letibot --restart` must refuse rather than spend a turn on.
 deaf = "--deaf" in sys.argv
+# A daemon that takes SIGTERM LATE: its own mask blocks the signal at first, so the launcher's five
+# seconds run out - and what it does with the signal when it finally arrives is the whole question.
+late = "--late" in sys.argv
 s = socket.socket(socket.AF_UNIX)
 try:
     os.unlink(sock)
@@ -1601,6 +1604,11 @@ s.listen(4)
 def bye(_sig, _frm):
     if deaf:
         return
+    if late:
+        # Whether the restart marker was still beside the socket when the signal arrived: read
+        # BEFORE it is removed, because removing it is the proof the launcher looks for.
+        with open(sock + ".late.said", "w") as f:
+            f.write("marker" if os.path.exists(sock + ".restart") else "gone")
     # A daemon of this build reads the restart marker, which is what keeps its jobs.
     try:
         os.unlink(sock + ".restart")
@@ -1609,6 +1617,12 @@ def bye(_sig, _frm):
     with open(log, "a") as f:
         f.write("  stopping: the merge queues (a gate in flight is killed, its row put back in line)\n")
         f.write("  stopping: waiting up to 5s for subagent threads to leave\n")
+    if late:
+        # A daemon that took the signal LATE takes it like any other and goes: what the launcher
+        # says afterwards is the only question this case is about.
+        with open(log, "a") as f:
+            f.write("  stopping: done\n")
+        sys.exit(0)
     if slow:
         time.sleep(7)
         with open(log, "a") as f:
@@ -1617,6 +1631,12 @@ def bye(_sig, _frm):
     # A daemon that never goes: it is stuck INSIDE a step, which is what `--force` is for.
     time.sleep(600)
 signal.signal(signal.SIGTERM, bye)
+if late:
+    # Blocked for eight seconds: past the launcher's five, so its refusal has already been said
+    # when this signal is finally taken.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    time.sleep(8)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 def owner_alive():
     o = os.environ.get("LBT_OWNER")
     if not o:
@@ -1737,18 +1757,51 @@ STUB
   # nothing with it (what a mask inherited across `exec` looks like from outside) is exactly the
   # case that spent a turn for a daemon that was never replaced: five seconds, a refusal, and the
   # turn still running on a daemon that is still up.
+  #
+  # Its restart MARKER stays. A signal cannot be recalled, so a daemon that takes it a moment later
+  # must still stop as a restart - keeping its host jobs for the next one - and removing the marker
+  # here turned that late take into a plain stop that ended them.
   mkdir -p "$T/deaf"
   deaf_pid="$(slow_daemon "$T/deaf" --deaf)"
   out="$(RUN_WS="$T/deaf" run "$DEFAULT_ONLY" --restart)"
   expect "a restart whose daemon does not take SIGTERM is refused by name" "$out" \
-    "^letibot: the daemon \(pid $deaf_pid\) did not take SIGTERM in 5s, so it was NOT stopped"
+    "^letibot: the daemon \(pid $deaf_pid\) has not taken SIGTERM in 5s, so it is still running"
   expect "  ...and says nothing was interrupted" "$out" "Nothing was interrupted: its turn is still running"
+  expect "  ...and does not call the signal lost: it is pending" "$out" "The signal has been sent and"
+  expect "  ...and says what the kept marker is for" "$out" "marker beside its socket is"
   refuse "  ...and the turn was not interrupted" "$out" "the interrupt ran on a restart"
   refuse "  ...and no daemon was started over the one still up" "$out" "THE HEAD RAN"
   expect "  ...the daemon is still there" "$([ -z "$(ps -o stat= -p "$deaf_pid" 2> /dev/null)" ] && echo gone || echo up)" "^up$"
-  refuse "  ...and the marker is not left behind for a plain stop to read" \
+  expect "  ...and the marker is KEPT, so a late take is still a restart" \
     "$([ -e "$T/run/letibot/$(printf '%s' "$(cd "$T/deaf" && pwd -P)" | key12).sock.restart" ] && echo there || echo no)" "^there$"
   kill "$deaf_pid" 2> /dev/null || true
+  rm -f "$T/run/letibot/"*.json
+
+  # A DAEMON THAT TAKES THE SIGNAL LATE IS STILL A RESTART. The five-second wait is a refusal to
+  # start over a daemon that is still up, not a licence to remove its marker: the signal goes out
+  # once, and the daemon that takes it six seconds later must read it as a restart - keeping the
+  # host jobs - and not as a plain stop that ends them.
+  mkdir -p "$T/late"
+  late_pid="$(slow_daemon "$T/late" --late)"
+  out="$(RUN_WS="$T/late" run "$DEFAULT_ONLY" --restart)"
+  expect "a restart whose daemon takes the signal late is refused the same way" "$out" \
+    "^letibot: the daemon \(pid $late_pid\) has not taken SIGTERM in 5s"
+  _late_key="$(printf '%s' "$(cd "$T/late" && pwd -P)" | key12)"
+  expect "  ...and the marker is there for the late take" \
+    "$([ -e "$T/run/letibot/$_late_key.sock.restart" ] && echo there || echo no)" "^there$"
+  # It takes the signal at eight seconds; the marker is what it read, and its own handler removes
+  # it - which is the only thing that makes the stop a restart's rather than a plain stop's.
+  _late_tenths=0
+  while [ -e "$T/run/letibot/$_late_key.sock.restart" ] && [ "$_late_tenths" -lt 30 ]; do
+    sleep 0.5
+    _late_tenths=$((_late_tenths + 1))
+  done
+  expect "  ...and the daemon read the marker when the signal arrived" \
+    "$(cat "$T/run/letibot/$_late_key.sock.late.said" 2> /dev/null)" "^marker$"
+  expect "  ...so it stopped as a restart and consumed the marker" \
+    "$([ -e "$T/run/letibot/$_late_key.sock.restart" ] && echo there || echo no)" "^no$"
+  refuse "  ...and no replacement was started over it" "$out" "THE HEAD RAN"
+  kill "$late_pid" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
 
   # A RECORD THAT NAMES ANOTHER PROCESS is a restart with nowhere to send its signal: every check

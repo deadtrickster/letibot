@@ -804,11 +804,15 @@ the daemon, and can the marker be written beside the daemon's own socket. Each r
 check failed and that nothing was interrupted. Only then is the
 signal sent, and the daemon taking the marker is the only proof it heard it - a signal mask
 inherited across `exec` leaves SIGTERM pending for ever, and no check before the signal can see
-that. A daemon that has not taken it in five seconds has nothing interrupted: the marker is removed
-and the refusal says `--stop --force` is the next step. The turns are ended by the daemon's own
+that. A daemon that has not taken it in five seconds has nothing interrupted - and its marker
+STAYS, because a signal cannot be recalled: a daemon that takes it a moment later must still stop
+as a restart (keeping its host jobs) rather than as a plain stop that ends them, and nothing starts
+a replacement over it. The refusal says so, and names the blocked mask when `/proc/<pid>/status`
+shows one. The turns are ended by the daemon's own
 stop (`Registry::close_for_restart`), never by an intercept ahead of it, so a restart that cannot
 complete leaves the turn running; and a stop that returns while the socket still answers is a
-restart that starts nothing over it.
+restart that starts nothing over it. A plain `--stop` clears a marker a failed restart left behind
+before it signals, so a plain stop is never turned into a restart by a leftover.
 
 - **Wrapper.** A background job runs as
   `sh -c JOIN letibot-scope <procs> <token> sh -c WRAPPER letibot-job <status> <boundary…> <shell> <command>`.
