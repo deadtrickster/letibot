@@ -377,3 +377,62 @@ fn a_fold_that_fails_gives_what_it_held_back_to_the_conversation() {
     assert_eq!(crate::room::wake::waiting(sid), 0, "taken once");
     assert_eq!(h.transcript_id, was, "still the conversation it was");
 }
+
+/// A row the store REFUSED is not a delivery the session has been told. Marking it said anyway
+/// loses the result for good: the store holds neither the row nor an owed delivery, so nothing is
+/// left to redeliver it. Left owed, a restart says it again.
+#[test]
+fn a_row_the_store_refused_leaves_the_delivery_owed() {
+    let dir = Scratch::new("fold-unstored");
+    let sid = "s-fold-unstored";
+    clear_the_pen(sid);
+    let db = dir.0.join("sessions.db");
+    let (mut h, _during) = folding(&dir, sid, false);
+    let w = h.job_watchers().expect("a watcher set").clone();
+    w.queue_for_test(done_job(sid, "j61", "unstored-end"));
+    ended_in_the_store(&h, &db, sid, "j61", "unstored-end");
+
+    // The store refuses the write for the length of the door: the table is moved away and back,
+    // which is the one way a fixture makes `persist` fail AFTER the row joined the conversation.
+    let other = Store::open_private(&db).expect("a connection of its own");
+    other
+        .connection()
+        .execute_batch("ALTER TABLE transcript_item RENAME TO transcript_item_away")
+        .expect("the table moves away");
+    h.say_what_the_fold_held();
+    other
+        .connection()
+        .execute_batch("ALTER TABLE transcript_item_away RENAME TO transcript_item")
+        .expect("the table comes back");
+
+    // The row is in the conversation, and the session said the store has not got it.
+    assert!(
+        h.session
+            .items
+            .iter()
+            .any(|i| letibot_sessionlog::view::body_of(i).contains("j61")),
+        "the ending reached the conversation: {:#?}",
+        h.session.items
+    );
+    assert!(
+        h.hub.retained().iter().any(|e| matches!(
+            &e.event,
+            SessionEvent::Warning { code, .. } if code == "fork_unstored"
+        )),
+        "the refused store write was not said"
+    );
+
+    // And nothing has told the model: the store still owes the ending, so a restart says it again
+    // rather than losing it.
+    let store = Store::open(&db).expect("the store");
+    let owed: Vec<String> = store
+        .undelivered_jobs(sid)
+        .expect("the session's owed jobs")
+        .into_iter()
+        .map(|j| j.handle)
+        .collect();
+    assert!(
+        owed.contains(&"j61".to_string()),
+        "the store says the ending was delivered, and it never kept the row: {owed:?}"
+    );
+}

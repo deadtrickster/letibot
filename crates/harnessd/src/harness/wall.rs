@@ -1107,9 +1107,14 @@ impl Harness {
                         format!(
                             "what reached this session during the fold is in the conversation \
                              and not yet in the store ({e}); it is written with the next store \
-                             write, and a restart before then would lose it"
+                             write, and until it is, the delivery is still owed - so a restart \
+                             says it again rather than losing it"
                         ),
                     );
+                    // The store did not keep the row, so nothing here may say the model has been
+                    // told: an owed delivery is what lets a restart say it a second time instead
+                    // of losing it. The row lands with the next store write.
+                    return;
                 }
                 // Said, so the same delivery is not owed again: the store's `delivered`, the room's
                 // seen mark, and the one line each in the delivery log.
