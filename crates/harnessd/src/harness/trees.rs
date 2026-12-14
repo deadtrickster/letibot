@@ -122,12 +122,30 @@ impl Trees {
 
     /// A session that closed - or was reopened, which registers over itself. A settlement for a
     /// session that is gone has nowhere to go, so the entry goes with it.
+    ///
+    /// The tree's cap goes with its last session: the cap is keyed by the address of the slot list
+    /// every session of a tree shares, and nothing else would ever remove it - a daemon that ran
+    /// many trees would keep one entry per tree it ever had.
     pub(crate) fn forget(&self, session: &str) {
-        self.inner
+        let gone = self
+            .inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(session);
         self.secrets.forget(session);
+        let Some(gone) = gone else {
+            return;
+        };
+        let shared = self
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|t| std::sync::Arc::ptr_eq(&t.slots, &gone.slots));
+        if !shared {
+            self.admission
+                .forget_tree(super::admission::tree_key(&gone.slots));
+        }
     }
 
     /// The live point of an open session, for a child's ceiling.

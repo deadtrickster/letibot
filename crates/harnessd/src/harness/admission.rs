@@ -174,6 +174,18 @@ impl Admission {
         self.freed.notify_all();
     }
 
+    /// The last session of a tree closed: the cap kept for it goes with it. A tree's key is the
+    /// address of its slot list, so a new tree can land on the same one - `open_tree(fresh)` removes
+    /// the stale entry there - but a daemon that ran many trees would otherwise hold one entry per
+    /// tree it ever had, and a `/subagents` nobody can see any more would still be in the table.
+    pub(crate) fn forget_tree(&self, tree: usize) {
+        self.held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .caps
+            .remove(&tree);
+    }
+
     /// The cap a session set on its tree, or `None` when the config's number is in force.
     pub(crate) fn cap_of(&self, tree: usize) -> Option<usize> {
         self.held

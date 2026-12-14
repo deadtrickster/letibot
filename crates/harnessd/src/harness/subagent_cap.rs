@@ -127,15 +127,28 @@ impl Harness {
             CapWant::Set(n) => (Some(n), true),
             CapWant::Default => (None, false),
         };
+        // The number this verb moves is the whole TREE's (`cap_tree`), so the row is the tree's too:
+        // typed at a child, a child's own row would be read back on the child's reopen and fight the
+        // root's, and the restart the number is kept for reads `open_tree(fresh, root_row)` first.
+        // The root is the session whose cap this is - `grants::tree_root` walks the same chain the
+        // open does.
+        let root = match &self.store {
+            Some(store) => crate::grants::tree_root(
+                store,
+                &self.cfg.session_id,
+                self.cfg.parent_session_id.as_deref(),
+            ),
+            None => self.cfg.session_id.clone(),
+        };
         // The durable half first: a number the row refused is a number a restart would lose, so it
         // is not adopted at all rather than adopted until the process ends.
         if let Some(store) = &self.store
-            && let Err(e) = store.set_subagent_cap(&self.cfg.session_id, cap)
+            && let Err(e) = store.set_subagent_cap(&root, cap)
         {
             return SlashReply {
                 lines: vec![format!(
-                    "this session's subagent cap was not changed: the number could not be written \
-                     to the session row ({e}), and the number in force is still {}.",
+                    "this tree's subagent cap was not changed: the number could not be written to \
+                     the session row ({e}), and the number in force is still {}.",
                     before.per_tree
                 )],
                 ok: false,
@@ -171,8 +184,9 @@ impl Harness {
         }
         lines.push(if self.store.is_some() {
             format!(
-                "The number is this session's row, so a restart brings it back with the session. \
-                 `[subagents] daemon_max_running` ({}) is the daemon's cap and is not moved.",
+                "The number is the tree's row ({root}), so a restart brings it back with the session \
+                 that owns the tree. `[subagents] daemon_max_running` ({}) is the daemon's cap and is \
+                 not moved.",
                 after.daemon_cap
             )
         } else {
