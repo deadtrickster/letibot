@@ -690,7 +690,11 @@ mod tests {
                 && p.contains("git log --oneline -20 ec3cb01e8a6f"),
             "the history, not a diff that answers nothing:\n{p}"
         );
-        assert!(!p.contains("git diff"), "{p}");
+        assert!(
+            !p.lines().any(|l| l.starts_with("git diff")),
+            "no shape handed over is a diff against nothing (the door's own prose may name one \
+             as an example):\n{p}"
+        );
     }
 
     /// The verdict names the branch and base it judged, and what it looked at.
