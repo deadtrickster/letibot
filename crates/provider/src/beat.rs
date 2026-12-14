@@ -6,6 +6,18 @@
 //! asks, and an interrupt - Esc, `/models --abort now`, a line typed mid-round - lands at the next
 //! byte instead of now; minutes of it on a door holding the request for a slot. The beat is 250 ms
 //! with one `Idle` each, over both halves: the POST, and a body that sent headers and is thinking.
+//!
+//! **What a `Stop` does NOT do is cancel the request.** The thread is left to finish and the
+//! connection closes when the door next answers: ureq owns the socket and hands out no way to shut
+//! it down, so an abandoned exchange cannot be recalled from here. Two consequences are worth
+//! knowing before reading an `Aborted` as a cancelled call (R537):
+//!
+//! - a request already queued at a single-slot door is SERVED and thrown away, so the next one
+//!   queues behind it - a wasted prefill, never a lock;
+//! - the thread and its socket live until the agent's own deadlines end them, and they are the
+//!   ones the round was going to spend anyway: `timeout_recv_response` (the first byte) for the
+//!   POST half, `timeout_recv_body` - a total, not per read - for the body. Both are set from the
+//!   session's config where the agent is built, so an abandoned exchange ends there, not at Esc.
 
 use letibot_backend::{BackendError, Delta, StreamFlow};
 
