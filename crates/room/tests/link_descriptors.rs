@@ -36,39 +36,63 @@ fn open_fds() -> usize {
     panic!("no descriptor table this test can read: it measures one");
 }
 
-/// Two boxes dial each other - which is what two coordinators do when each has just heard the
-/// other - so two links stand between them for a moment and the second replaces the first. A
-/// live link costs three descriptors (the socket and a reader's and a writer's clone), so the two
-/// live links are six; the replaced one costs nothing once its reader has ended.
+/// One link between the two boxes is ONE connection, and this process holds both of its ends: three
+/// descriptors an end (the socket, a reader's clone and a writer's), so six.
+const ONE_LINK: usize = 3 * 2;
+
+/// Wait until both boxes name the other as linked and this process holds no more than one link's
+/// descriptors. `what` names the half of the story a failure is in, so the message says which.
+fn until_one_link(a: &Peer, b: &Peer, base: usize, what: &str) -> usize {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let now = open_fds();
+        if a.alive("lab2") && b.alive("lab1") && now <= base + ONE_LINK {
+            return now;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{what}: {base} descriptors before any dial, {now} now, and linked = ({}, {}). \
+             One link is {ONE_LINK} descriptors with both ends in this process, and a replaced \
+             link must give its own back: {:?} {:?}",
+            a.alive("lab2"),
+            b.alive("lab1"),
+            a.refusals(),
+            b.refusals()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// One box dials another, and then the other dials back: the second link replaces the first on both
+/// sides, and the replaced connection gives its descriptors back. A held thread on the replaced
+/// socket is the Mac's `Too many open files` - 53 of them, three descriptors each.
+///
+/// The two dials are SEQUENTIAL on purpose. Two boxes dialling at once really do make two links and
+/// both sides replace, and which connection survives is the wire's race - each side shuts down the
+/// link it replaced, and both can be the same connection, so a simultaneous double dial can end
+/// with no link at all until the next tick. That is a fact about the dialling, not about this one,
+/// and a test that raced it would be asserting which way the race fell.
 #[test]
 fn a_link_a_second_one_replaces_gives_its_descriptors_back() {
     let a = peer("lab1");
     let b = peer("lab2");
     let base = open_fds();
 
+    // The first link, from one box: what a box that has just heard of another makes.
     a.0.connect_at(b.0.addr());
-    b.0.connect_at(a.0.addr());
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let now = loop {
-        let now = open_fds();
-        if a.0.alive("lab2") && b.0.alive("lab1") && now <= base + 6 {
-            break now;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no more than two links: {base} descriptors before the dials, {now} after, and \
-             linked = ({}, {}). A replaced link's reader is still holding its socket: {:?} {:?}",
-            a.0.alive("lab2"),
-            b.0.alive("lab1"),
-            a.0.refusals(),
-            b.0.refusals()
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let first = until_one_link(&a.0, &b.0, base, "the first link came up");
     assert!(
-        now <= base + 6,
-        "six descriptors for two live links, and nothing for the replaced ones: {base} then {now}"
+        first <= base + ONE_LINK,
+        "one live link and nothing else: {base} descriptors before the dial, {first} after"
+    );
+
+    // The second: the other box dials, and each side replaces the connection it was holding.
+    b.0.connect_at(a.0.addr());
+    let second = until_one_link(&a.0, &b.0, base, "the second link replaced the first");
+    assert!(
+        second <= base + ONE_LINK,
+        "the replaced link's reader gave its socket back: {base} descriptors before the first \
+         dial, {second} with the second link up"
     );
     a.0.stop();
     b.0.stop();
