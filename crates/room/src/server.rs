@@ -63,6 +63,12 @@ pub const OUTBOX: usize = 256;
 /// the room's own writer threads pile up behind it.
 pub const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How long a connection may take to say its `Hello`. The connection itself has no read bound - a
+/// head that has greeted the room and then says nothing for an hour is a head - but a client that
+/// connected and never greeted holds a thread and two descriptors until it does, and that is the
+/// budget a coordinator runs out of.
+pub const HELLO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How long one frame may be, in bytes: one line of JSON. A project's tree is a few hundred bytes a
 /// session, so 1 MiB holds several thousand of them; past it the line is a peer holding the room's
 /// memory, not a request, and the connection is closed.
@@ -6795,6 +6801,7 @@ impl Server {
                 // bound applies to it too: a peer that connects and reads nothing must not hold a
                 // thread for ever. Options belong to the socket, so the clone shares it.
                 let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+                let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
                 let mut reader = BufReader::new(stream);
                 // The door. The first frame is the `Hello`, and a connection that does not
                 // open with one has nothing to say that the room could act on.
@@ -6826,6 +6833,9 @@ impl Server {
                         return;
                     }
                 };
+                // The greeting arrived, so the bound comes off: from here the connection is the
+                // session's liveness, and an idle session is not a broken one.
+                let _ = reader.get_ref().set_read_timeout(None);
                 let hello = match &first {
                     Request::Hello { .. } => first.clone(),
                     _ => {

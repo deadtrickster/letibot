@@ -27,6 +27,14 @@ pub const DIAL: Duration = Duration::from_secs(3);
 /// How long one write to a link may block. A peer that stopped reading is a peer whose link ends,
 /// and it must not stop this box's clock.
 pub const WRITE: Duration = Duration::from_secs(5);
+/// How long a handshake may take. A dialler and its answer are four small frames; a connection that
+/// has said nothing in this long is not a box peering, and it must not buy a thread and three
+/// descriptors. The link itself has no read bound - silence between two boxes is normal.
+pub const HANDSHAKE: Duration = Duration::from_secs(30);
+/// How long the accept loop waits after a failed accept before trying again. A failure is not a
+/// queue that drains: the box is out of descriptors or the listener is broken, and either is the
+/// same a tenth of a second later. The sleep is what stops the loop burning a core on it.
+pub const ACCEPT_BACKOFF_MS: u64 = 200;
 /// The most seats one peer may publish. A hostile box that listed thousands is a memory leak, not
 /// a roster.
 pub const MAX_SEATS: usize = 64;
@@ -342,13 +350,23 @@ impl Inner {
     fn linked(&self, host: &str, addr: SocketAddr, stream: TcpStream) -> u64 {
         let now = self.now();
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
-        self.links.lock().expect("the links lock").insert(
+        let previous = self.links.lock().expect("the links lock").insert(
             host.to_string(),
             Live {
                 generation,
                 stream: Arc::new(Mutex::new(stream)),
             },
         );
+        // The link this one REPLACES is shut down here, and that is the whole of this box's
+        // descriptor budget: a box that reconnects while its old socket is still open (both ends
+        // dial at once, and a reconnect is the same race) leaves the old reader blocked on a
+        // socket nobody closes. Its two clones and its thread stayed for the life of the
+        // coordinator - 53 rounds of `EMFILE, left the link unread` in the Mac's log.
+        if let Some(previous) = previous
+            && let Ok(old) = previous.stream.lock()
+        {
+            let _ = old.shutdown(std::net::Shutdown::Both);
+        }
         let event = self.mesh.lock().expect("the mesh lock").up(host, addr, now);
         // The seats go out on every new link, before the `Up` is announced: a box that has just
         // heard of this one should be able to introduce the seats in the same breath.
@@ -414,6 +432,15 @@ impl Peer {
     /// Bind the link listener, start the three threads - accept, tick, announce - and answer with
     /// the peer and the one channel it says anything on.
     pub fn open(cfg: PeerConfig) -> std::io::Result<(Peer, Receiver<PeerEvent>)> {
+        // Before the listener, because everything that follows spends descriptors.
+        if let Some((was, now)) = raise_fd_limit() {
+            eprintln!(
+                "room: file descriptors raised from {} to {}, the hard limit - a link is \
+                 {LINK_FDS} and every session on this box is one more",
+                fd_words(was),
+                fd_words(now)
+            );
+        }
         let listener = TcpListener::bind(SocketAddr::new(cfg.bind, cfg.port))?;
         let port = listener.local_addr()?.port();
         let (tx, rx) = sync_channel(QUEUE.max(1));
@@ -696,11 +723,32 @@ impl Peer {
     fn spawn_accept(&self, listener: TcpListener) {
         let inner = Arc::clone(&self.inner);
         std::thread::spawn(move || {
+            let mut said = false;
             for stream in listener.incoming() {
                 if inner.stop.load(Ordering::SeqCst) {
                     break;
                 }
-                let Ok(stream) = stream else { continue };
+                let stream = match stream {
+                    Ok(stream) => {
+                        said = false;
+                        stream
+                    }
+                    Err(e) => {
+                        // An accept that fails fails AT ONCE - a box out of descriptors will not
+                        // have one a microsecond later - so this loop waits the round out
+                        // instead of spinning on it, and says the fact once per episode: a link
+                        // is three descriptors and the Mac started this process at 256.
+                        if !said {
+                            said = true;
+                            eprintln!(
+                                "room: this box cannot take a link ({e}); trying again every \
+                                 {ACCEPT_BACKOFF_MS} ms"
+                            );
+                        }
+                        std::thread::sleep(Duration::from_millis(ACCEPT_BACKOFF_MS));
+                        continue;
+                    }
+                };
                 let inner = Arc::clone(&inner);
                 std::thread::spawn(move || {
                     if let Err(e) = run_link(&inner, stream, Dialed::In) {
@@ -900,6 +948,62 @@ enum Dialed {
     Out(SocketAddr, Option<String>),
 }
 
+/// What one live link costs its box: the accepted (or dialled) socket, and the reader's and the
+/// writer's clones of it. A session's own connection is one more, and so is every job's.
+pub const LINK_FDS: u64 = 3;
+
+/// Raise this process's soft descriptor limit to its hard one, answering `(was, now)` when that
+/// changed anything. The soft limit is the one that matters and it is not the one a person thinks
+/// about: launchd starts a Mac's coordinator at 256, the hard limit there is thousands, and a box
+/// that ran out answered `EMFILE` on every link it accepted and could not say why.
+pub fn raise_fd_limit() -> Option<(libc::rlim_t, libc::rlim_t)> {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `lim` is a live rlimit this call fills in; RLIMIT_NOFILE is a constant of the
+    // platform and the call writes nothing else.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
+        return None;
+    }
+    let was = lim.rlim_cur;
+    if lim.rlim_cur >= lim.rlim_max {
+        return None;
+    }
+    let ask = libc::rlimit {
+        rlim_cur: lim.rlim_max,
+        rlim_max: lim.rlim_max,
+    };
+    // SAFETY: as above. An unprivileged process may raise its soft limit up to the hard one, and a
+    // refusal leaves the limit where it was - so a `None` here is the truth.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &ask) } != 0 {
+        return None;
+    }
+    // Read it back rather than assume what the kernel accepted.
+    let mut after = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: as above.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut after) } != 0
+        || after.rlim_cur <= lim.rlim_cur
+    {
+        return None;
+    }
+    Some((was, after.rlim_cur))
+}
+
+/// A descriptor limit in the words a person reads: the hard limit of a Mac is `unlimited`, and the
+/// number behind it is not what anybody wants in a log line. `rlim_t` itself, because it is `u64`
+/// here and a cast from it would be one clippy refuses as useless on the platform it is equal on.
+pub fn fd_words(n: libc::rlim_t) -> String {
+    if n == libc::RLIM_INFINITY {
+        "unlimited".to_string()
+    } else {
+        n.to_string()
+    }
+}
+
 /// Dial one box and run the link until it ends. `host` is the name its beacon gave, when a beacon
 /// is what asked for the dial: it is what the refusal names, and the address is what stops the
 /// redial.
@@ -912,12 +1016,19 @@ fn dial(inner: &Arc<Inner>, addr: SocketAddr, host: Option<&str>) -> std::io::Re
 fn run_link(inner: &Arc<Inner>, stream: TcpStream, how: Dialed) -> std::io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_write_timeout(Some(WRITE))?;
+    // The handshake is bounded and the link is not: a box that dials and then says nothing used to
+    // hold a thread and three descriptors for the life of the coordinator, and a port that has
+    // gone quiet is a connection, not a link. Cleared below, because an idle link is a link.
+    stream.set_read_timeout(Some(HANDSHAKE))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream.try_clone()?;
     let up = match how {
         Dialed::In => answer_handshake(inner, &mut reader, &mut writer)?,
         Dialed::Out(addr, host) => dial_handshake(inner, &mut reader, &mut writer, addr, host)?,
     };
+    // A live link has no read bound: two boxes with nothing to say to each other are the normal
+    // state, and the tick's window is what calls one away.
+    stream.set_read_timeout(None)?;
     let Some((far, addr)) = up else {
         return Ok(());
     };
@@ -960,7 +1071,9 @@ fn answer_handshake(
         let frame = match read_handshake_frame(reader) {
             Ok(Some(frame)) => frame,
             Ok(None) => return Ok(None),
-            Err(said) => {
+            // A box that said nothing in the bound is not a box that refused this one.
+            Err(HandshakeErr::Quiet(e)) => return Err(e),
+            Err(HandshakeErr::Unreadable(said)) => {
                 let key = key_of(writer, claimed.as_ref().map(|(h, _)| h.as_str()));
                 let label = claimed
                     .as_ref()
@@ -1026,7 +1139,9 @@ fn dial_handshake(
         let frame = match read_handshake_frame(reader) {
             Ok(Some(frame)) => frame,
             Ok(None) => return Ok(None),
-            Err(said) => {
+            // Silence is not a refusal: this box may dial the address again next round.
+            Err(HandshakeErr::Quiet(e)) => return Err(e),
+            Err(HandshakeErr::Unreadable(said)) => {
                 inner.refused_link(&key, theirs, &unreadable_sentence(&key, &said));
                 return Ok(None);
             }
@@ -1110,21 +1225,36 @@ fn write_frame(writer: &mut TcpStream, frame: &PeerFrame) -> std::io::Result<()>
     writer.flush()
 }
 
+/// Why a handshake did not finish. A box that says nothing inside [`HANDSHAKE`] is not a box that
+/// speaks another protocol: silence ends this connection, while a refusal is remembered and stops
+/// this box dialling that address again for as long as the two sides disagree.
+enum HandshakeErr {
+    /// Nothing arrived inside the bound: an address with no box at it, or one still loading.
+    Quiet(std::io::Error),
+    /// A line this build cannot read, which IS another peering protocol.
+    Unreadable(String),
+}
+
 /// One line as a frame, for a handshake: a line this build cannot read is a REFUSAL and not a skip.
 /// Before a link is up there is nothing but a handshake that could have sent it, so a frame this
 /// build does not know is the far side speaking another peering protocol - which is what an old
 /// coordinator answers a newer box with, and what used to become a dial every two seconds.
-fn read_handshake_frame(reader: &mut BufReader<TcpStream>) -> Result<Option<PeerFrame>, String> {
+fn read_handshake_frame(
+    reader: &mut BufReader<TcpStream>,
+) -> Result<Option<PeerFrame>, HandshakeErr> {
     let mut line = String::new();
-    let n = reader
-        .read_line(&mut line)
-        .map_err(|e| format!("reading the handshake failed ({e})"))?;
+    let n = reader.read_line(&mut line).map_err(|e| match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => HandshakeErr::Quiet(e),
+        _ => HandshakeErr::Unreadable(format!("reading the handshake failed ({e})")),
+    })?;
     if n == 0 {
         return Ok(None);
     }
     match PeerFrame::of(line.trim_end()) {
         Some(frame) => Ok(Some(frame)),
-        None => Err(line.trim_end().chars().take(80).collect()),
+        None => Err(HandshakeErr::Unreadable(
+            line.trim_end().chars().take(80).collect(),
+        )),
     }
 }
 
@@ -1192,5 +1322,78 @@ mod tests {
         assert!(silent.note("mac2", None));
         assert!(silent.still("mac2", None));
         assert!(!silent.still("mac2", Some(PEER_PROTOCOL)));
+    }
+
+    /// A box that peers on loopback, for the tests that need a listener of their own.
+    fn a_peer() -> Peer {
+        Peer::open(
+            PeerConfig::new("lab2x1", Cookie::of("a word for this lan"))
+                .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
+                .with_tick(Tick::new(60_000, 4))
+                .without_announce(),
+        )
+        .expect("a peer")
+        .0
+    }
+
+    /// The link a second one replaces is SHUT DOWN, which is what lets its reader end. Its reader
+    /// holds two clones of that socket and never returns while the socket stays open, so a box
+    /// that reconnects keeps three descriptors and a thread for the life of the coordinator - the
+    /// Mac ran out of descriptors that way (53 rounds of `EMFILE, left the link unread`).
+    #[test]
+    fn a_link_a_second_one_replaces_is_shut_down() {
+        use std::io::Read;
+
+        let peer = a_peer();
+        let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+            .expect("a listener");
+        let at = listener.local_addr().expect("an address");
+        // The far side keeps BOTH sockets open, as a box that reconnects does: it never closed the
+        // connection the replacement stands for.
+        let mut far = TcpStream::connect(at).expect("a dial");
+        let (first, from) = listener.accept().expect("a connection");
+        let _second_far = TcpStream::connect(at).expect("a dial");
+        let (second, _) = listener.accept().expect("a connection");
+        far.set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("a read bound");
+        peer.inner.linked("lab1", from, first);
+        peer.inner.linked("lab1", from, second);
+
+        // What the box sent as it filed the first link is in the socket; past it is the end.
+        let mut buf = [0u8; 256];
+        let mut ended = false;
+        for _ in 0..8 {
+            match far.read(&mut buf) {
+                Ok(0) => {
+                    ended = true;
+                    break;
+                }
+                Ok(_) => continue,
+                Err(e) => panic!("the replaced link's socket is still open after 2 s: {e}"),
+            }
+        }
+        assert!(ended, "the replaced link's socket was shut down");
+        peer.stop();
+    }
+
+    /// The soft descriptor limit is the one that binds and nothing raises it for a process a
+    /// manager starts: this asks once, and asks again to show that the second call does nothing.
+    #[test]
+    fn the_descriptor_limit_is_raised_to_the_hard_one_and_only_once() {
+        let first = raise_fd_limit();
+        assert_eq!(
+            raise_fd_limit(),
+            None,
+            "the soft limit is the hard one now, so there is nothing left to do"
+        );
+        if let Some((was, now)) = first {
+            assert!(now > was, "raised from {was} to {now}");
+        }
+        assert_eq!(fd_words(256), "256");
+        assert_eq!(
+            fd_words(libc::RLIM_INFINITY),
+            "unlimited",
+            "a Mac's hard limit is not a number a person can read"
+        );
     }
 }
