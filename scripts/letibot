@@ -614,6 +614,19 @@ need() { # need WHAT VERB
          run \`$ME $2 --help\` for what it takes"
 }
 
+# A flag typed AFTER a reopen verb. The flag loop is above the verb, so nothing has read this word,
+# and whatever is left of `$@` after one is the ONE-SHOT's prompt: `letibot --session ID --mode
+# allow-all --model x` ran a new one-shot on the box's default model with `--mode allow-all --model
+# x` as its first message, and the session the operator meant was never opened (#4700). Refused by
+# name, with the order that works. `--` before the words still means the words: that is what it is
+# for, and the caller has already taken it off `$@`.
+reopen_flag_refused() { # reopen_flag_refused WORD VERB_AND_ID
+  die "$1 is a flag, and after \`$2\` a word is that session's one-shot prompt, not a flag.
+         put the flags first:  $ME ${*:3} $2
+         (\`$ME $2 \"prompt\"\` runs one turn in that session; a \`--\` before the words makes any
+         word a prompt)"
+}
+
 # The config reference is the multicall's verb and parses its own flags (`--markdown`, `--as`),
 # so it is handed over before the flag guard can refuse them.
 case "${1:-}" in
@@ -3461,9 +3474,17 @@ WANT_NEW=0
 # decides one thing, at the end: a start has already opened the fresh session a `--new` asked
 # for, so the head must not ask for a second one. See the exec at the bottom.
 STARTED=0
+# Whether THIS invocation named a session to reopen, and the words it named it with. A reopen verb
+# takes its argument and nothing else: what follows it is a flag typed in the wrong place or a
+# one-shot prompt, and `reopen_flag_guard` below tells them apart. `reopen_flag_refused` quotes the
+# words back as the order that works.
+REOPEN=0
+REOPEN_CMD=""
 case "${1:-}" in
   --continue | -c)
     shift
+    REOPEN=1
+    REOPEN_CMD="--continue"
     # An id after `--continue` means `--session`, said out loud; anything else is refused. A
     # one-shot prompt is only the first argument, and text after a verb is a mistake about the
     # verb, not a prompt to run in the newest session.
@@ -3472,6 +3493,7 @@ case "${1:-}" in
       # And then exactly as `--session ID` reads it: an id is the same id whichever verb names it,
       # so it is resolved against the store and opens in the folder its daemon is in.
       resolve_named "$1" || exit 1
+      REOPEN_CMD="--session $1"
       shift
     fi
     # A name, when it is the only argument left: resolved here, refused with candidates if not one.
@@ -3480,6 +3502,9 @@ case "${1:-}" in
       shift
     fi
     if [ $# -gt 0 ]; then
+      # A flag is not a name for a session, and the mistake is the one `reopen_flag_refused` is
+      # about: the flags come before the verb.
+      case "$1" in -*) reopen_flag_refused "$1" "$REOPEN_CMD" "$@" ;; esac
       # Two lines, the second carrying both doors. The wall that followed this refusal is the same
       # defect as `--help` printing twenty commands: a person reads none of it.
       echo "letibot: --continue takes no argument, and '$1' is not a session id.
@@ -3510,15 +3535,38 @@ case "${1:-}" in
   --session | -s)
     [ $# -ge 2 ] || need "ID" --session
     resolve_named "$2" || exit 1
+    REOPEN=1
+    REOPEN_CMD="--session $2"
     shift 2
     ;;
   --new | -n)
     shift
+    REOPEN=1
+    REOPEN_CMD="--new"
     WANT_NEW=1
+    # The title is a word, not a flag: `letibot --new --mode allow-all` named a session `--mode`
+    # and left `allow-all` to be run as a prompt. `--` still means the person wants the words.
+    if [ $# -gt 0 ] && [ "$PROMPT_ONLY" != 1 ]; then
+      case "$1" in -*) reopen_flag_refused "$1" "$REOPEN_CMD" "$@" ;; esac
+    fi
     NEW_TITLE="${1:-}"
     [ $# -gt 0 ] && shift || true
     ;;
 esac
+
+# The wall for a flag after a reopen verb. Below this `$@` is the one-shot's prompt, so a word that
+# starts with `-` is a flag nobody read: `letibot --session ID --mode allow-all` ran a NEW one-shot
+# on the box's default model with the flag as its message (#4700). A `--` is the person saying the
+# words are a prompt, and is taken off here so the prompt is the words without it.
+if [ "$REOPEN" = 1 ] && [ $# -gt 0 ] && [ "$PROMPT_ONLY" != 1 ]; then
+  if [ "$1" = -- ]; then
+    shift
+    PROMPT_ONLY=1
+    [ $# -gt 0 ] || die "\`--\` asks for a prompt and none was given: $ME --session ID -- \"what to do\""
+  else
+    case "$1" in -*) reopen_flag_refused "$1" "$REOPEN_CMD" "$@" ;; esac
+  fi
+fi
 
 # THE SESSION'S ROWS ARE IN THE PROJECT FILE ITS OWN ROW RECORDS, which for a folder inside a
 # repository is the REPOSITORY's key and not the hash of the folder the person is standing in. A

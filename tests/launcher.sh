@@ -1084,6 +1084,11 @@ if "--find-session" in sys.argv:
         sys.exit(1)
     sys.stderr.write("no session named %r\n" % name)
     sys.exit(1)
+# A ONE-SHOT answers and LEAVES: the launcher runs it in the foreground and waits for it, so a stub
+# that bound and stayed would hang every case that runs one. `--prompt` is how the launcher says
+# one-shot, and the argv a case reads is already logged above by the time this is reached.
+if "--prompt" in sys.argv:
+    sys.exit(0)
 p = sys.argv[sys.argv.index("--socket") + 1]
 try:
     os.unlink(p)
@@ -1246,6 +1251,74 @@ PYTTY
       "--session s-latest"
     stop_case "$d"
   done
+
+  # 5b. A FLAG AFTER A REOPEN VERB is a flag in the wrong place. The flag loop is ABOVE the verb, so
+  # nothing has read the word, and below the verb `$@` is a one-shot's prompt: `letibot --session ID
+  # --mode allow-all --model x` ran a NEW one-shot on the box's default model with `--mode allow-all
+  # --model x` as its first message, and the session the operator meant was never opened (#4700, on
+  # arangodb1). Refused by name, with the order that works, and nothing started.
+  for spec in "--session s-1791394076177451000" "--continue" "--new"; do
+    d="$T/flagafter"
+    mkdir -p "$d"
+    fresh
+    out="$(RUN_WS="$d" run "$DEFAULT_ONLY" $spec --mode allow-all)"
+    rc=$?
+    expect "a flag after \`$spec\` is refused, naming the flag" "$out" \
+      "^letibot: --mode is a flag"
+    expect "  ...and it names the order that works" "$out" \
+      "put the flags first: +letibot --mode allow-all $spec"
+    if [ "$rc" -ne 0 ]; then
+      echo "ok   ...and exits non-zero"
+    else
+      echo "FAIL ...and exits non-zero: exit $rc"
+      fails=$((fails + 1))
+    fi
+    if [ -z "$(daemon_argv)" ] && [ -z "$(head_argv)" ]; then
+      echo "ok   ...and nothing is started with the flag as a prompt"
+    else
+      echo "FAIL ...and nothing is started with the flag as a prompt:"
+      { daemon_argv; head_argv; } | sed 's/^/     /'
+      fails=$((fails + 1))
+    fi
+  done
+
+  # The same shape on the OTHER side of the verb is the order that works, and the point reaches the
+  # daemon it starts.
+  mkdir -p "$T/flagbefore"
+  fresh
+  out="$(RUN_WS="$T/flagbefore" run "$DEFAULT_ONLY" --mode automode --session s-1791394076177451000)"
+  expect "--mode BEFORE --session reaches the daemon it starts" "$(daemon_argv)" \
+    "--mode automode( |\$)"
+  expect "  ...and the session is the one named" "$(daemon_argv)" \
+    "--session s-1791394076177451000( |\$)"
+  stop_case "$T/flagbefore"
+
+  # A WORD after the verb is still what it was: one turn in that session. And `--` still means any
+  # word at all, flag-shaped or not - the wall is for flags, not for the person's text.
+  mkdir -p "$T/promptafter"
+  fresh
+  out="$(RUN_WS="$T/promptafter" run "$DEFAULT_ONLY" --session s-1791394076177451000 "do the thing")"
+  expect "a word after --session is a one-shot's prompt" "$(daemon_argv)" \
+    "--prompt do the thing( |\$)"
+  expect "  ...in the session named, not a fresh one" "$(daemon_argv)" \
+    "--session s-1791394076177451000( |\$)"
+  fresh
+  out="$(RUN_WS="$T/promptafter" run "$DEFAULT_ONLY" --session s-1791394076177451000 -- --mode x)"
+  expect "a -- after --session means the words, flag-shaped or not" "$(daemon_argv)" \
+    "--prompt --mode x( |\$)"
+  stop_case "$T/promptafter"
+
+  # And a flag is not a session's TITLE: `--new --mode allow-all` named a session `--mode` and left
+  # `allow-all` to be run as a prompt. A WORD after `--new` is its title, as it was.
+  mkdir -p "$T/newflag"
+  fresh
+  out="$(RUN_WS="$T/newflag" run "$DEFAULT_ONLY" --new --mode allow-all)"
+  expect "--new refuses a flag as its title" "$out" "^letibot: --mode is a flag"
+  refuse "  ...and no session is named after the flag" "$(daemon_argv)" "--title"
+  fresh
+  out="$(RUN_WS="$T/newflag" run "$DEFAULT_ONLY" --new "my work")"
+  expect "  ...and a word after --new is still its title" "$(daemon_argv)" "--title my work( |\$)"
+  stop_case "$T/newflag"
 
   # A session NAME is resolved by the daemon binary's store query, for both verbs, and the id it
   # answers is what the daemon is started on. An unresolvable one is refused and starts nothing.
