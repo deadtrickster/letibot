@@ -1091,10 +1091,12 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind, voice: &Voic
         // `HarnessTaskRunner` is that a child may not widen itself, and a consent claimed in one
         // session's name is that session's to apply - not this one's.
         K::ModeConfirm { .. } => ChildCommand::ModeAsk,
-        // Only a person's answer crosses this one: `Voice::is_operator` is false for every program's
-        // identity, and `Harness::answer_mode_confirm` asks which heads were asked and never whose -
-        // so the refusal is made here, where the voice is still known, and not inside that door.
-        K::ModeConsent { .. } if voice.is_operator() => ChildCommand::ModeConsent,
+        // Only a PERSON's answer crosses this one (R486's rule, `waiting::a_persons_head`): a seat's
+        // program types as the operator on the socket, and `letibot-browser` does too while it
+        // decides nothing at all, so `is_operator` is the wrong question here. `answer_mode_confirm`
+        // checks which heads were asked and never whose, so the refusal is made where the voice is
+        // still known, and not inside that door.
+        K::ModeConsent { .. } if voice.a_person_typed() => ChildCommand::ModeConsent,
         K::ModeWithdraw { .. } => ChildCommand::ModeWithdraw,
         K::Mode {
             consented: false, ..

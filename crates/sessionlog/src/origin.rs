@@ -9,8 +9,16 @@ use crate::is_gatekeeper_session;
 /// than in the bridge because two crates must agree on it.
 pub const MCP_IDENTITY: &str = "letibot-mcp";
 
+/// The identity the browser bridge attaches under. A program holding a head, like
+/// [`MCP_IDENTITY`], and one whose words are still the person's - the question a browser page asks
+/// goes to the model in their name - so it is NOT an [`is_agent_identity`]. What a program may never
+/// do is decide for a person: `letibot_harnessd`'s `waiting::a_persons_head` is the one test of that,
+/// and no head attached under this name is a person's.
+pub const BROWSER_IDENTITY: &str = "letibot-browser";
+
 /// An identity that is a program and not a person's head: the bridge, a daemon-submitted agent
-/// line (`agent:<id>`), or none at all. Unknown is never the operator.
+/// line (`agent:<id>`), or none at all. Unknown is never the operator. [`BROWSER_IDENTITY`] is the
+/// program the other way round: it speaks the person's words and decides nothing.
 pub fn is_agent_identity(identity: &str) -> bool {
     let id = identity.trim();
     id.is_empty() || id == MCP_IDENTITY || id.starts_with("agent:")

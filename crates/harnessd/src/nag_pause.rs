@@ -35,7 +35,12 @@ impl NagBy {
                 NagBy::Session(who.to_string())
             };
         }
-        if identity == letibot_sessionlog::MCP_IDENTITY || identity == "letibot-browser" {
+        // The two bridges: programs holding a head. Named from `letibot_sessionlog` because the
+        // question *may this identity decide for a person* is asked in more than one door, and a
+        // literal here is how the browser came to be an operator at one of them.
+        if identity == letibot_sessionlog::MCP_IDENTITY
+            || identity == letibot_sessionlog::BROWSER_IDENTITY
+        {
             return NagBy::Bridge;
         }
         if identity.starts_with("board") {

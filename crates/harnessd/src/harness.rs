@@ -1595,6 +1595,22 @@ impl Harness {
                  can answer a mode confirmation, and this one asked for it"
             ));
         }
+        // And a PERSON answers it (R486's rule, R535). The head's kind is the daemon's own fact
+        // about the connection: the socket hands every operator-role head the operator's signature
+        // and a role that may decide, so neither `asked` nor `can_decide` says whose hand typed, and
+        // a program on a `remote` or `editor` head is on both lists. The card stays OPEN, because
+        // the person it was put in front of may still answer it.
+        let kind = self.hub.kind_of(head);
+        if !kind.as_deref().is_some_and(crate::waiting::a_persons_head) {
+            return Err(format!(
+                "`{req_id}` was not answered: only a person's own head consents to a point, and \
+                 this answer came from a program ({kind}). The card is still open — answering it \
+                 from your own terminal is the way.",
+                kind = kind
+                    .as_deref()
+                    .unwrap_or("a connection this session does not hold")
+            ));
+        }
         let open = self.mode_confirm.take().expect("just checked");
         if !yes {
             let named = open.name.clone();

@@ -2439,6 +2439,93 @@ fn a_program_cannot_answer_a_childs_mode_consent_for_itself() {
     }
 }
 
+/// A program's HEAD is not a person. `Voice::is_operator` was true for every head kind that is not
+/// an agent identity, so a `remote` or `editor` head - a seat's own program, the browser bridge that
+/// decides nothing - could answer a parked child's `allow-all` card and widen it with no person
+/// involved. Only a person's own head consents (R486's rule, `waiting::a_persons_head`).
+#[test]
+fn a_programs_head_cannot_answer_a_childs_mode_consent() {
+    use crate::harness::Voice;
+    use letibot_sessionlog::CommandKind as K;
+    let consent = K::ModeConsent {
+        req_id: "h3-1".into(),
+        yes: true,
+    };
+    for kind in ["remote", "editor", "browser", "flowy", "probe"] {
+        let voice = Voice::Operator(Some(kind.into()));
+        let ChildCommand::Leave(why) = child_command(&consent, &voice) else {
+            panic!("a program's head (`{kind}`) must not reach a child's mode door");
+        };
+        let said = child_leave_said("s-1-sub-2", &consent, why);
+        assert!(said.contains("a person"), "{kind}: {said}");
+    }
+    // A person's own two heads: their terminal, and their editor's agent.
+    for kind in ["tui", "acp"] {
+        assert_eq!(
+            child_command(&consent, &Voice::Operator(Some(kind.into()))),
+            ChildCommand::ModeConsent,
+            "{kind}"
+        );
+    }
+}
+
+/// The identity a head attaches under is a second door onto that same question, so it must give the
+/// same answer. A program's head declares its OWN caps - `can_decide` is a field on the attach frame,
+/// not a fact the daemon checked - so the card can be in front of it; the browser bridge attaches as
+/// an ordinary head, under `letibot-browser`, which `/subagents` already refuses as a program. Read
+/// off a real hub, so this is the route the daemon takes and not a hand-built `Voice`.
+#[test]
+fn the_browser_bridge_is_a_program_at_the_childs_mode_door() {
+    use crate::harness::Voice;
+    use letibot_sessionlog::{CommandKind as K, hub::Hub, protocol::Caps};
+    let hub = Hub::new("s-1");
+    let consent = |req: &str| K::ModeConsent {
+        req_id: req.into(),
+        yes: true,
+    };
+    // Every head a program opens may say it decides: the consent door is the one that must not
+    // believe it.
+    let deciding = Caps {
+        can_decide: true,
+        ..Caps::default()
+    };
+    // A browser page's prompt is the person's question, and the program that carries it decides
+    // nothing - so the voice is the operator's, and not a person's.
+    let browser = hub
+        .attach(
+            "remote",
+            letibot_sessionlog::BROWSER_IDENTITY,
+            deciding.clone(),
+            0,
+        )
+        .head_id;
+    hub.submit(&browser, "req-1", 0, consent("h3-1"));
+    let cmd = hub.try_command().expect("the consent waits on the queue");
+    let voice = Voice::of_command(&cmd, Some(&hub));
+    assert_eq!(
+        voice,
+        Voice::Operator(Some("remote".into())),
+        "the premise: the socket hands a bridge the operator's signature"
+    );
+    assert!(
+        !voice.a_person_typed(),
+        "a program's head is nobody's person"
+    );
+    let ChildCommand::Leave(why) = child_command(&cmd.kind, &voice) else {
+        panic!("the browser bridge must not answer a child's mode consent");
+    };
+    assert!(child_leave_said("s-1-sub-2", &cmd.kind, why).contains("a person"));
+
+    // The control on the same hub: the person's own terminal head walks the door.
+    let tui = hub.attach("tui", "dead@lab2x1", deciding, 0).head_id;
+    hub.submit(&tui, "req-2", 0, consent("h3-2"));
+    let cmd = hub.try_command().expect("the consent waits on the queue");
+    assert_eq!(
+        child_command(&cmd.kind, &Voice::of_command(&cmd, Some(&hub))),
+        ChildCommand::ModeConsent
+    );
+}
+
 /// `/models` is a door a child DOES own: a child is a session with a model of its own, so the line
 /// the operator types while looking at it is about that conversation (or that child's own
 /// subagents) and nobody else's. Left as its parent's machinery, `/models` where the operator was

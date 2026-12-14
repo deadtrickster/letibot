@@ -27,8 +27,10 @@ pub const DEFAULT_PORT: u16 = 8790;
 /// The id the `key` in `extensions/chrome/manifest.json` gives the unpacked extension.
 pub const EXTENSION_ID: &str = "kbaoealgdkldcgaojgdehmdaaekkmffd";
 
-/// The identity the bridge's head attaches under, so the daemon's log says who prompted.
-pub const IDENTITY: &str = "letibot-browser";
+/// The identity the bridge's head attaches under, so the daemon's log says who prompted. The
+/// daemon's own copy names it too: it is the identity a door reads to know this head is a program
+/// that may never decide for a person, so the two must not drift.
+pub const IDENTITY: &str = letibot_sessionlog::BROWSER_IDENTITY;
 
 /// The sizes an ask may carry. Each is a resource the tree already bounds, and a field over its
 /// limit is refused with both numbers, never cut.

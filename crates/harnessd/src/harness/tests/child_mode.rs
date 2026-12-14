@@ -483,6 +483,44 @@ fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
     );
 }
 
+/// A card is answered by a PERSON, and neither list that puts it in front of a head says whose hand
+/// typed: the socket hands every operator-role head the operator's signature, and `can_decide` is
+/// declared on the client's own attach frame. So the confirming door reads the head's KIND (R535) -
+/// and a program's answer leaves the card open for the person it was put in front of.
+#[test]
+fn only_a_persons_head_answers_a_mode_card() {
+    let dir = Scratch::new("mode-card-person");
+    let (mut h, parent, _path) = child_at(&dir, "s-parent-sub-1", Mode::WRITES_ALLOWED);
+    *parent.lock().unwrap_or_else(|e| e.into_inner()) = Mode::ALLOW_ALL;
+    let deciding = || letibot_sessionlog::protocol::Caps {
+        can_decide: true,
+        ..Default::default()
+    };
+    // Two heads that may decide: a program on a `remote` head - the bridge's own kind - and the
+    // person's terminal.
+    let seat = h.hub.attach("remote", "a-seat", deciding(), 0);
+    let tui = h.hub.attach("tui", "dead", deciding(), 0);
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "")
+        .expect("the child may stand where its parent does");
+    assert_eq!(
+        h.config().mode,
+        Mode::WRITES_ALLOWED,
+        "the premise: a widening waits for an answer"
+    );
+    let why = h
+        .answer_mode_confirm("head-bridge:r1", true, &seat.head_id, "a-seat")
+        .expect_err("a program's head does not consent");
+    assert!(
+        why.contains("a person") && why.contains("remote"),
+        "the refusal names the rule and the head it came from: {why}"
+    );
+    assert_eq!(h.config().mode, Mode::WRITES_ALLOWED, "nothing moved");
+    // The card is still open, and the same card takes the person's own yes.
+    h.answer_mode_confirm("head-bridge:r1", true, &tui.head_id, "dead")
+        .expect("the person's yes lands on the confirmation the ask opened");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
+}
+
 /// The bridge's `leticode_mode` goes through the ask door, and a point moved there is what a
 /// restart brings back.
 #[test]
