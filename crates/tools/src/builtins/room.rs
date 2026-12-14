@@ -31,16 +31,21 @@ pub trait RoomLink: Send + Sync {
     }
 }
 
-/// No room behind this tool - a registry built without a daemon, and the sentence it says.
+/// No room behind this tool - a registry built without a daemon above it - and the sentence it says.
+/// It says what is true of every session that meets it, and the coordinator is not one of those
+/// facts: a session whose daemon opened a link joined by itself, so this refusal is not news about a
+/// box's room being down.
 pub struct NoRoom;
 
 impl RoomLink for NoRoom {
     fn call(&self, _verb: &str, _args: &Value) -> Result<String, String> {
         Err(
-            "this session has no room: the box's coordinator is a daemon of its own (`harnessd \
-             --room`, which `letibot --room` starts on this box), and no socket was there when this \
-             session opened, so there is nothing to post to, claim, or hold. A session opened after \
-             the coordinator starts has one"
+            "this session has no room: nothing opened one for it. The daemon that seats a session \
+             is what opens its room, so this sentence means no daemon did - not that the coordinator \
+             is down, which a session whose daemon opened a link never sees. A box with no \
+             coordinator at all gets one from `letibot --room` (`harnessd --room`), and a session \
+             whose daemon is up is in its project's room, or - when it is a subagent - the room of \
+             the session that started it, reaching it through `task_message`"
                 .to_string(),
         )
     }
@@ -977,5 +982,25 @@ mod tests {
         let (ok, text) = invoke(Arc::new(NoRoom), json!({"verb": "queue", "tag": "ram"}));
         assert!(!ok);
         assert!(text.contains("letibot --room"), "{text}");
+    }
+
+    /// The sentence this refusal used to carry said no socket was there when the session opened and
+    /// that a session opened after the coordinator starts has one - false on a box whose coordinator
+    /// was up the whole time, and a model read it as *the room is down, wait*.
+    #[test]
+    fn a_refusal_does_not_blame_a_coordinator_that_is_running() {
+        let (ok, text) = invoke(Arc::new(NoRoom), json!({"verb": "rooms"}));
+        assert!(!ok);
+        for wrong in [
+            "no socket was there when this session opened",
+            "A session opened after the coordinator starts has one",
+            "the box's coordinator is a daemon of its own",
+        ] {
+            assert!(!text.contains(wrong), "`{wrong}` is not true of it: {text}");
+        }
+        // What IS true: nothing opened a room for it, and the doors that reach one.
+        assert!(text.contains("nothing opened one for it"), "{text}");
+        assert!(text.contains("its project's room"), "{text}");
+        assert!(text.contains("`task_message`"), "{text}");
     }
 }
