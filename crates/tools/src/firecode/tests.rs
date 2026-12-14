@@ -216,6 +216,38 @@ fn down_waits_while_the_copy_out_is_pending() {
     );
 }
 
+/// The bound on the tree copy follows the tree: a fixed clock kills a copy for being big or for a
+/// slow disk, and the dry run has already weighed it, so the number is a function of the work (R537).
+#[test]
+fn the_copy_bound_follows_the_tree_it_copies() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    assert_eq!(
+        copy_bound(0),
+        COPY_FLOOR,
+        "an empty tree gets the floor, not nothing"
+    );
+    assert_eq!(
+        copy_bound(GIB),
+        COPY_FLOOR + COPY_PER_GIB,
+        "one GiB: the floor and one rate"
+    );
+    assert_eq!(
+        copy_bound(GIB + 1),
+        COPY_FLOOR + COPY_PER_GIB * 2,
+        "a byte over is a GiB over: the ceiling is generous, never short"
+    );
+    assert_eq!(
+        copy_bound(DEFAULT_COPY_MAX),
+        COPY_FLOOR + COPY_PER_GIB * 8,
+        "the copy ceiling is the most any tree can be given"
+    );
+    assert_eq!(
+        copy_bound(DEFAULT_COPY_MAX).as_secs(),
+        65 * 60,
+        "and at the ceiling it is 65 minutes: a big tree is not a lost stream"
+    );
+}
+
 /// The record names where the work went, so the backend does not have to guess from
 /// the directory names beside the copy.
 #[test]

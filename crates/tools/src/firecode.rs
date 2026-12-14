@@ -2181,11 +2181,24 @@ impl ExecBackend for FirecodeBackend {
 /// How long `down` waits on a copy-out firecode says is still `pending`. Long, because the
 /// work is in it; bounded, because a teardown that never returns holds the daemon's worker.
 const COPY_OUT_CAP: std::time::Duration = std::time::Duration::from_secs(600);
-/// The wall clock on the tree copy a VM is booted on. Not a budget for the work - a 5 GiB tree
-/// takes as long as it takes - but the point past which rsync is a lost stream rather than a copy.
-const COPY_BOUND: std::time::Duration = std::time::Duration::from_secs(1800);
+/// The floor of the wall clock on the tree copy a VM is booted on, and the rate each GiB above it
+/// adds. Not a budget for the work - a big tree takes as long as it takes - but the point past which
+/// rsync is a lost stream rather than a copy, and it follows the tree because a fixed clock kills a
+/// slow disk's copy for being slow: a 1 GiB repository gets 30 minutes and the 8 GiB ceiling gets 65.
+/// See [`copy_bound`].
+const COPY_FLOOR: std::time::Duration = std::time::Duration::from_secs(1500);
+const COPY_PER_GIB: std::time::Duration = std::time::Duration::from_secs(300);
 /// The wait for a firecode that keeps no copy-out record: the sibling, or the run's record.
 const LEGACY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The wall clock a tree of `size` bytes gets to be copied: the floor plus a rate per GiB, rounded up,
+/// so the bound is a function of the work and a reader can say what it is and why. The dry run has
+/// already weighed the tree, which is what makes a number that means something possible.
+fn copy_bound(size: u64) -> std::time::Duration {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let gibs = size.div_ceil(GIB) as u32;
+    COPY_FLOOR + COPY_PER_GIB * gibs
+}
 
 /// How long one control command in the guest gets before `firecode in` is killed: not a budget for
 /// work, which is milliseconds, but the point past which the only explanation is a lost reply,
@@ -2537,32 +2550,34 @@ fn copy_tree(
             human(DEFAULT_COPY_MAX)
         )));
     }
-    let out = match crate::rpc::run_command_until(rsync_cmd(from, to, exclude), COPY_BOUND, &|| {
-        stop.hit()
-    }) {
-        crate::rpc::Ended::Answered(out) => out,
-        crate::rpc::Ended::TimedOut if stop.hit() => {
-            return Err(BackendError::Io(
-                crate::builtins::task::stopped_while_opening(
-                    "copying the tree this VM was to be booted on",
-                ),
-            ));
-        }
-        crate::rpc::Ended::TimedOut => {
-            return Err(BackendError::Io(format!(
-                "copying {} to {} did not finish within {} s and was killed with everything it \
+    // The clock this copy gets: the dry run has weighed the tree, so the bound follows it rather than
+    // killing a big tree and a slow disk for being what they are (see `copy_bound`).
+    let bound = copy_bound(size);
+    let out =
+        match crate::rpc::run_command_until(rsync_cmd(from, to, exclude), bound, &|| stop.hit()) {
+            crate::rpc::Ended::Answered(out) => out,
+            crate::rpc::Ended::TimedOut if stop.hit() => {
+                return Err(BackendError::Io(
+                    crate::builtins::task::stopped_while_opening(
+                        "copying the tree this VM was to be booted on",
+                    ),
+                ));
+            }
+            crate::rpc::Ended::TimedOut => {
+                return Err(BackendError::Io(format!(
+                    "copying {} to {} did not finish within {} s and was killed with everything it \
                  had started; nothing was placed",
-                from.display(),
-                to.display(),
-                COPY_BOUND.as_secs()
-            )));
-        }
-        crate::rpc::Ended::Unstartable(why) => {
-            return Err(BackendError::Io(format!(
-                "{why} (rsync is required to copy the tree a VM is booted on)"
-            )));
-        }
-    };
+                    from.display(),
+                    to.display(),
+                    bound.as_secs()
+                )));
+            }
+            crate::rpc::Ended::Unstartable(why) => {
+                return Err(BackendError::Io(format!(
+                    "{why} (rsync is required to copy the tree a VM is booted on)"
+                )));
+            }
+        };
     if !out.status.success() {
         return Err(BackendError::Io(format!(
             "copying {} to {}: {}",
