@@ -547,7 +547,10 @@ fn every_project_method_runs_on_a_split_set() {
     s.rest_subagent_run("s2", "done").unwrap();
     s.interrupt_subagent_run("s2").unwrap();
     // A stop records WHO stopped the child beside the state, which is the one column a resume
-    // reads: `killed` alone cannot tell a person's `job_kill` from a daemon closing its court.
+    // reads: `killed` alone cannot tell a person's `job_kill` from a daemon closing its court. The
+    // row has to be LIVE for that: `reopen` is what puts it back on `running` after the rest above,
+    // because a stop does not overwrite an ending that is not a stop (see the next assertion).
+    assert!(s.reopen_subagent_run("s2").unwrap().is_some());
     s.stop_subagent_run("s2", "daemon:close", Some("stopped"))
         .unwrap();
     assert_eq!(
@@ -558,6 +561,17 @@ fn every_project_method_runs_on_a_split_set() {
             .as_deref(),
         Some("daemon:close")
     );
+    // A stop does not rewrite an ANSWER. A child that answered and is still alive (it holds for its
+    // own children) is stopped by its parent's close, and the row it leaves must keep the answer a
+    // parent may not have read yet.
+    s.settle_subagent_run("s2", "done", Some("the answer"))
+        .unwrap();
+    s.stop_subagent_run("s2", "person", Some("stopped"))
+        .unwrap();
+    let kept = s.subagent_run("s2").unwrap().expect("the row");
+    assert_eq!(kept.state, "done", "an ending that is not a stop stands");
+    assert_eq!(kept.outcome.as_deref(), Some("the answer"));
+    assert_eq!(kept.stopped_by, None, "and it carries no stop's cause");
     // A settlement after it is not a stop, so the cause goes back to NULL with the state.
     s.settle_subagent_run("s2", "done", Some("later")).unwrap();
     assert!(

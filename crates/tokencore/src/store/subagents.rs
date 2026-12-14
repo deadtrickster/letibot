@@ -220,6 +220,18 @@ impl Store {
     /// words of `letibot_tools::builtins::task::StopBy`. This is the only write that sets the
     /// cause, and it is what tells a stop by the daemon from a person's at the resume door.
     /// `outcome` is the short word the stop carries (`"stopped"`).
+    ///
+    /// Two guards, both in the statement because both are about the row as it stands and a read
+    /// before the write is the race they exist to close:
+    ///
+    /// - A cause already FINAL is not replaced. Only a daemon's own words (`daemon:` …) give way,
+    ///   which is `StopBy::is_final` read from the other side: a person's `job_kill` followed by
+    ///   the daemon's sweep over the parent's children used to leave `daemon:close` behind, a cause
+    ///   that is not final, so a child somebody stopped came back on a resume.
+    /// - A stop does not overwrite an ENDING that is not a stop. A child that answered and is still
+    ///   alive (it holds for its own children) is stopped by its parent closing the session, and its
+    ///   row must keep the answer it gave: `done` was being rewritten to `killed`, which lost the
+    ///   answer for a parent that never read it.
     pub fn stop_subagent_run(
         &self,
         child_id: &str,
@@ -227,9 +239,14 @@ impl Store {
         outcome: Option<&str>,
     ) -> Result<()> {
         self.exec(
-            "UPDATE subagent_run SET state = 'killed', outcome = ?3, later_answer = NULL,
-                    delivered = 0, stopped_by = ?2, updated_ms = ?4
-              WHERE child_id = ?1",
+            "UPDATE subagent_run
+                SET state = 'killed', outcome = ?3, later_answer = NULL, delivered = 0,
+                    stopped_by = CASE
+                        WHEN stopped_by IS NULL OR stopped_by LIKE 'daemon:%' THEN ?2
+                        ELSE stopped_by
+                    END,
+                    updated_ms = ?4
+              WHERE child_id = ?1 AND state IN ('running', 'killed')",
             params![child_id, stopped_by, outcome, now_ms()],
         )?;
         Ok(())
@@ -658,6 +675,44 @@ fn run_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SubagentRun> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cause already FINAL is not replaced, and only a daemon's own word gives way. The rule lives
+    /// in the statement because the row is the only reader of it that cannot race: a person's
+    /// `job_kill` followed by the daemon's sweep over the parent's children used to leave
+    /// `daemon:close` behind - a cause that is not final - so a child somebody stopped came back on a
+    /// resume.
+    #[test]
+    fn a_final_cause_survives_the_daemons_own_sweep() {
+        let store = Store::open_in_memory().unwrap();
+        store.put_subagent_run(&run("s-1-sub", "s-1")).unwrap();
+        store
+            .stop_subagent_run("s-1-sub", "person", Some("stopped"))
+            .unwrap();
+        assert_eq!(
+            store.subagent_run("s-1-sub").unwrap().unwrap().stopped_by,
+            Some("person".into())
+        );
+        store
+            .stop_subagent_run("s-1-sub", "daemon:close", Some("stopped"))
+            .unwrap();
+        assert_eq!(
+            store.subagent_run("s-1-sub").unwrap().unwrap().stopped_by,
+            Some("person".into()),
+            "the person's word stands, whichever door came last"
+        );
+        // And a daemon's own word is no reason to refuse a later act.
+        store.put_subagent_run(&run("s-1-sub-2", "s-1")).unwrap();
+        store
+            .stop_subagent_run("s-1-sub-2", "daemon:close", Some("stopped"))
+            .unwrap();
+        store
+            .stop_subagent_run("s-1-sub-2", "parent", Some("stopped"))
+            .unwrap();
+        assert_eq!(
+            store.subagent_run("s-1-sub-2").unwrap().unwrap().stopped_by,
+            Some("parent".into())
+        );
+    }
 
     fn run(child: &str, parent: &str) -> SubagentRun {
         SubagentRun {
