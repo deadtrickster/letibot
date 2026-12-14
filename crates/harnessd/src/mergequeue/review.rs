@@ -1375,7 +1375,11 @@ fn verdict(
     } else {
         asked.head_sha.clone()
     };
-    let judged_base = asked.base_sha.clone();
+    // The base the reviewer was TOLD to diff from - the merge base git named, or the row's own cut
+    // point when it named none - because that is the tree the verdict is about. Not `base_sha` bare:
+    // a red-target row's is empty by design, and an empty stamp would say the verdict judged no base
+    // (R537).
+    let judged_base = asked.diff_from().to_string();
     // A second opinion on a head that is not the row's current one is said as one, in the words the
     // operator and the session both read.
     let moved = judged_sha != r.head_sha;

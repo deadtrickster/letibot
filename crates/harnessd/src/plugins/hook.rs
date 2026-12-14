@@ -723,7 +723,10 @@ impl PluginHost {
         let input = letibot_plugin::review::BriefIn::of(letibot_plugin::review::Entry::of(
             req.brief.clone(),
             req.branch.clone(),
-            req.base_sha.clone(),
+            // `Entry::base` is "the base the diff is read against", so a layer builds its commands
+            // from what a reviewer with a tree was given - a red-target row's own cut point rather
+            // than the empty field that means "not a merge base" (R537).
+            req.diff_from().to_string(),
             if req.head_sha.trim().is_empty() {
                 req.branch.clone()
             } else {

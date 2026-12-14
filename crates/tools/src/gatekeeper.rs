@@ -31,6 +31,22 @@ pub struct ReviewRequest {
     pub cwd: String,
 }
 
+impl ReviewRequest {
+    /// The sha a DIFF is read from: the merge base when git could name one, and otherwise the point
+    /// the row records - a red target's base is its head's parent by design, and a row whose
+    /// `merge-base` git could not answer still has one. This is what a command is built from;
+    /// [`ReviewRequest::base_sha`] is what the prompt's LABEL rests on, an empty one there meaning
+    /// "not a merge base" (R537).
+    pub fn diff_from(&self) -> &str {
+        let base = self.base_sha.trim();
+        if base.is_empty() {
+            self.cut_from.trim()
+        } else {
+            base
+        }
+    }
+}
+
 /// The decision the gatekeeper reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -103,7 +119,9 @@ impl Verdict {
     ) -> Self {
         Verdict {
             branch: req.branch.clone(),
-            base_sha: req.base_sha.clone(),
+            // The base the reviewer was TOLD to diff from, not the row's field it was not given: a
+            // verdict rendered under a blank `base` names no tree it judged (R537).
+            base_sha: req.diff_from().to_string(),
             decision,
             reasons,
             looked_at,
@@ -404,10 +422,45 @@ pub fn native_policy(req: &ReviewRequest, door: Door) -> String {
     } else {
         req.head_sha.clone()
     };
+    // What a command is built from, and the rule that says so. A base that is empty here would spell
+    // `git diff ...<head>`: in a reviewer's clone, which is at `<head>`, that is `HEAD...<head>` - an
+    // empty diff, and an empty diff read as a small change. So the row's own cut point is used when
+    // git named no merge base (a red target's is its head's parent), and with neither the reviewer is
+    // pointed at the history instead of at a command that answers nothing (R537).
+    let from = req.diff_from();
+    let (first_rule, shapes) = if from.is_empty() {
+        (
+            format!(
+                "Read the code. This row names no base to diff from, so `git log --oneline -20 \
+                 {head}` and `git show SHA` are how the change is read; the files they name are \
+                 the artifact."
+            ),
+            format!(
+                "git log --oneline -20 {head}\n\
+                 git show SHA\n\
+                 rg PATTERN PATH\n\
+                 cargo test -p CRATE TEST_NAME\n\n"
+            ),
+        )
+    } else {
+        (
+            format!(
+                "Read the code. `git diff {from}...{head}` is the change; the files it \
+                 touches are the artifact."
+            ),
+            format!(
+                "git diff {from}...{head}\n\
+                 git diff --stat {from}...{head}\n\
+                 git log --oneline -5 {from}..{head}\n\
+                 git show SHA\n\
+                 rg PATTERN PATH\n\
+                 cargo test -p CRATE TEST_NAME\n\n"
+            ),
+        )
+    };
     format!(
         "The rules:\n\
-         1. Read the code. `git diff {base}...{head}` is the change; the files it \
-         touches are the artifact. Read them, and whatever they call.\n\
+         1. {first_rule} Read them, and whatever they call.\n\
          2. Do not fix it. You have no write tool and you will not ask for one. A \
          reviewer that can edit becomes a second author, and then nobody reviewed.\n\
          3. Judge the artifact against the ask. The question is not \"is this good \
@@ -417,12 +470,7 @@ pub fn native_policy(req: &ReviewRequest, door: Door) -> String {
          {fourth}\n\
          {fifth}\n\n\
          {shapes_head}\n\
-         git diff {base}...{head}\n\
-         git diff --stat {base}...{head}\n\
-         git log --oneline -5 {base}..{head}\n\
-         git show SHA\n\
-         rg PATTERN PATH\n\
-         cargo test -p CRATE TEST_NAME\n\n\
+         {shapes}\
          {after}\n\n\
          6. **Read the references, and say which.** When the change leans on an API, a \
          command's flags, a protocol, a file format or a spec, check the claim against the \
@@ -437,9 +485,9 @@ pub fn native_policy(req: &ReviewRequest, door: Door) -> String {
          seat refuses them, and a full run here dies at the seat's memory and time limits and \
          spends an attempt. Read the diff, the gate's recorded output when the ask carries it, \
          and the failing test's source.",
-        base = req.base_sha,
-        head = head,
+        first_rule = first_rule,
         shapes_head = ONE_COMMAND_SHAPES_HEAD,
+        shapes = shapes,
         fourth = door.fourth(),
         fifth = door.fifth(),
         after = door.after_the_shapes(),
@@ -603,6 +651,46 @@ mod tests {
                 "no line about a cut that is the base itself ({cut:?}):\n{p}"
             );
         }
+    }
+
+    /// A row with no merge base still has a base to diff from, and every command the reviewer is
+    /// handed says it: a red target's own row records the head's parent, and `git diff ...<head>` in
+    /// a clone that IS at `<head>` is an empty diff read as a small change (R537).
+    #[test]
+    fn a_row_with_no_merge_base_still_spells_the_base_it_has_in_its_commands() {
+        let mut req = request();
+        req.base_sha = String::new();
+        req.cut_from = "ec3cb01e8a6f^".into();
+        req.head_sha = "ec3cb01e8a6f".into();
+        let p = review_prompt(&req);
+        assert!(
+            p.contains("git diff ec3cb01e8a6f^...ec3cb01e8a6f")
+                && p.contains("git diff --stat ec3cb01e8a6f^...ec3cb01e8a6f")
+                && p.contains("git log --oneline -5 ec3cb01e8a6f^..ec3cb01e8a6f"),
+            "the commands run from the row's own base:\n{p}"
+        );
+        assert!(
+            !p.contains("git diff ..."),
+            "and none of them is the empty spelling that answers nothing:\n{p}"
+        );
+        // The verdict a reviewer hands in names that same base, not a blank.
+        let v = Verdict::for_request(&req, Decision::Accept, Vec::new(), LookedAt::default());
+        assert_eq!(v.base_sha, "ec3cb01e8a6f^", "the verdict names the base");
+        assert!(
+            v.render().contains("base     ec3cb01e8a6f^"),
+            "{}",
+            v.render()
+        );
+        // With neither a merge base nor a cut point there is no command to spell, and the rule says
+        // where the change is read instead.
+        req.cut_from = String::new();
+        let p = review_prompt(&req);
+        assert!(
+            p.contains("This row names no base to diff from")
+                && p.contains("git log --oneline -20 ec3cb01e8a6f"),
+            "the history, not a diff that answers nothing:\n{p}"
+        );
+        assert!(!p.contains("git diff"), "{p}");
     }
 
     /// The verdict names the branch and base it judged, and what it looked at.
