@@ -394,6 +394,54 @@ fn the_folders_own_conversation_is_continued_whatever_started_it() {
     );
 }
 
+/// A PERSON'S `--continue` IS THEIR OWN CONVERSATION. `--any-origin` keeps a package's root so a
+/// folder a seat opened is not read as empty - and a seat's root is newer than the operator's own by
+/// definition, since it was started later. Picking "the newest qualifying row" therefore handed the
+/// operator's typing to an agent's package, and `--restart` restarted that daemon. The operator's
+/// row wins; a package's is the pick only when the folder holds no conversation of theirs.
+#[test]
+fn a_persons_continue_is_their_own_conversation_not_a_seats() {
+    let scratch = Scratch::new("any-origin-operator");
+    let path = scratch.store();
+    let store = Store::open(&path).expect("opening");
+
+    // The operator's own conversation, then a seat's start in the same folder: the newer row.
+    session_row(
+        &store,
+        "s-mine",
+        Some("the operator's conversation"),
+        None,
+        None,
+    );
+    let after = rows_for(&store, "s-mine", 3, 0);
+    session_row(&store, "s-seat", Some("a brief for a package"), None, None);
+    store
+        .set_session_origin("s-seat", "package")
+        .expect("the origin a bridge's seat records");
+    rows_for(&store, "s-seat", 5, after);
+
+    let (code, stdout, stderr) = latest_any_origin(&path);
+    assert_eq!(code, 0, "the folder has a conversation: {stderr}");
+    assert_eq!(
+        stdout, "s-mine\n",
+        "the pick is the person's own, not the newer seat's: {stderr}"
+    );
+
+    // And a folder holding no conversation of theirs still hands back the seat's - the case
+    // `--any-origin` exists for.
+    let seat_only = Scratch::new("any-origin-seat-only");
+    let path = seat_only.store();
+    let store = Store::open(&path).expect("opening");
+    session_row(&store, "s-seat-only", Some("a brief for a package"), None, None);
+    store
+        .set_session_origin("s-seat-only", "package")
+        .expect("the origin a bridge's seat records");
+    rows_for(&store, "s-seat-only", 4, 0);
+    let (code, stdout, stderr) = latest_any_origin(&path);
+    assert_eq!(code, 0, "the seat's root is still the folder's own: {stderr}");
+    assert_eq!(stdout, "s-seat-only\n", "{stderr}");
+}
+
 /// A folder holding only a one-shot's leftover is not a folder of children, and the sentence has
 /// to say so: the earlier one named task children for every kind of row it walked past.
 #[test]

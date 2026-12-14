@@ -3892,11 +3892,24 @@ pub(crate) fn grouped(
     out
 }
 
+/// Which rule produced a reading. The two differ only in what they walk past, and the sentence for
+/// *nothing to continue* names those kinds - so a pick that never hides a package's row must not
+/// say it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    /// [`newest_conversation`]: the operator's own, strictly.
+    Conversation,
+    /// [`newest_in_folder`]: whatever started it.
+    Folder,
+}
+
 /// What `--latest-session` resolved to, and what it walked past on the way.
 struct Latest {
     /// The conversation to reopen, or `None` - and the three counts below are what tells the
     /// three ways of having none apart.
     pick: Option<letibot_tokencore::store::StoredSession>,
+    /// The rule this reading came from, for the sentence that names what was walked past.
+    rule: Pick,
     /// Rows in scope before anything was skipped. The difference between *nothing is here* and
     /// *nothing but children is here*, which are two different sentences to a person.
     in_scope: usize,
@@ -3909,39 +3922,51 @@ struct Latest {
     empty: usize,
 }
 
-/// The newest session that is a CONVERSATION - the rule `--continue` implements. # The
-/// rule Of the sessions stored under the scope, take the ones that are conversations
-/// ([`is_conversation`]) and have at least one row, and return the newest.
+/// The newest session that is a CONVERSATION - the rule `--continue` implements: of the sessions
+/// stored under the scope, take the ones that are conversations ([`is_conversation`]) and have at
+/// least one row, and return the newest.
 fn newest_conversation(
     all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,
 ) -> Latest {
-    latest_by(all, scope, |s| is_conversation(s) && is_operators(s))
+    latest_by(all, scope, Pick::Conversation, |s| {
+        is_conversation(s) && is_operators(s)
+    })
 }
 
 /// The folder's own conversation, whatever STARTED it - what the launcher's `--continue` reopens.
 /// `is_conversation` also refuses `origin = package`, which a bridge's seat records for every
 /// `--parent-seat` root: a folder was told *nothing is here* over a conversation of 279 rows.
 /// The harness's own work stays out: a child, the queue's session, a reviewer, a one-shot's row.
+///
+/// A PERSON'S OWN CONVERSATION IS STILL THE PICK. A seat's root qualifies here, and it is newer
+/// than the operator's own by definition - it was started later - so "the newest qualifying row"
+/// handed their typing to an agent's package, and `--restart` restarted that daemon. The operator's
+/// row wins; a seat's is the pick only when the folder holds no conversation of theirs.
 fn newest_in_folder(
     all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,
 ) -> Latest {
-    latest_by(all, scope, |s| {
+    latest_by(all, scope, Pick::Folder, |s| {
         s.parent_session_id.is_none()
             && !letibot_sessionlog::is_daemon_helper(&group_row(s))
             && s.origin.as_deref() != Some("one_shot")
     })
 }
 
-/// The pick both rules share: an exact workspace match first, then newest activity, and the counts
-/// that tell the three ways of having nothing apart. `keep` is the rule, so the arithmetic and the
-/// sentences cannot drift between them.
+/// The pick both rules share: an exact workspace match first, a person's own conversation next,
+/// then newest activity, and the counts that tell the three ways of having nothing apart. `keep` is
+/// the rule, so the arithmetic and the sentences cannot drift between them.
 fn latest_by(
     mut all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,
+    rule: Pick,
     keep: impl Fn(&letibot_tokencore::store::StoredSession) -> bool,
 ) -> Latest {
+    // A person's own conversation ahead of anything else that qualifies. A stable sort, so the
+    // store's newest-first order stands inside each class, and the sort below - the stronger key -
+    // is applied last.
+    all.sort_by_key(|s| !is_operators(s));
     // An exact workspace match beats a descendant of it. Standing in `~` and asking to
     // continue should not hand back the conversation you were having in `~/Projects/rano`
     // while a `~` conversation exists
@@ -3967,6 +3992,7 @@ fn latest_by(
     }
     Latest {
         pick: rows.into_iter().next(),
+        rule,
         in_scope,
         hidden,
         children,
@@ -3996,10 +4022,15 @@ fn nothing_to_continue(latest: &Latest, scope: Option<&std::path::Path>) -> Stri
     if latest.hidden == latest.in_scope {
         // Named rather than counted as sub-sessions: a folder holding a package's own conversation,
         // a finished one-shot or the queue's row is not a folder of children, and saying it is
-        // sends the person looking for a subagent that was never there.
+        // sends the person looking for a subagent that was never there. The folder's own rule keeps
+        // a package's row - that is what it is for - so it must not claim to have walked past one.
+        let kinds = match latest.rule {
+            Pick::Folder => "a one-shot's, the queue's or a shadow's own",
+            Pick::Conversation => "a package's, a one-shot's, the queue's or a shadow's own",
+        };
         return format!(
             "the {} session(s){here} hold no conversation to reopen: {} sub-session(s) and {} \
-             other row(s) that are a package's, a one-shot's, the queue's or a shadow's own. \
+             other row(s) that are {kinds}. \
              `letibot` starts a new one here, and `--session ID` opens one by id.",
             latest.in_scope,
             latest.children,

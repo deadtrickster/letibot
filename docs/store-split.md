@@ -49,11 +49,14 @@ held no rows.
 `scripts/letibot` asks the same question, so the daemon it starts is the one the row needs: it
 reads `--show-session`'s `project` (the index's own column) and passes `--project <key>` when that
 is not the folder's hash. Its list of a folder's sessions is `--latest-session --any-origin`,
-which reads `session` in the shared file - every project file's rows - and takes the newest
-top-level conversation whatever `origin` says, bar the harness's own work (a child, the queue's
+which reads `session` in the shared file - every project file's rows - and takes a PERSON'S own
+conversation first, whatever `origin` says, bar the harness's own work (a child, the queue's
 session, a reviewer, a shadow's record, a one-shot's leftover). `origin = package` is what a
 `--parent-seat` daemon records, so the strict pick walked past the operator's own MCP-started
-conversations and reported a folder of 279 rows as "all sub-sessions".
+conversations and reported a folder of 279 rows as "all sub-sessions"; and a seat's root is newer
+than the operator's own by definition, so a pick that only asked for the newest qualifying row
+handed their typing to an agent's package. A seat's root is the pick when the folder holds no
+conversation of theirs.
 
 While the box is being carved (§ Carving one project) the shared file is still called
 `sessions.db`: it holds the shared tables and the project tables of every project not carved yet,
