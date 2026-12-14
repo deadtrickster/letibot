@@ -420,7 +420,10 @@ pub fn restart_by(
                         .clear("deadline_ms")
                         .clear("verdict")
                         .clear("verdict_by")
-                        .clear("reviewed_sha"),
+                        .clear("reviewed_sha")
+                        // A restarted row waits for a reviewer again, so it names no base it did
+                        // not judge - the four clears are one state (R537).
+                        .clear("reviewed_base"),
                     now_ms(),
                 )
                 .map_err(|e| e.to_string())?;

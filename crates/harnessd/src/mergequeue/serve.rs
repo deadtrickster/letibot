@@ -1698,6 +1698,10 @@ impl RepoQueue {
                             .clear("verdict")
                             .clear("verdict_by")
                             .clear("reviewed_sha")
+                            // The base goes with the verdict: a row back in review has judged
+                            // nothing, and a base left behind is one the next reader would take
+                            // for a verdict's (R537).
+                            .clear("reviewed_base")
                             .set("attempts", 0u32)
                             .set("failure", ""),
                         )?;
@@ -3306,6 +3310,9 @@ impl RepoQueue {
                     .clear("verdict")
                     .clear("verdict_by")
                     .clear("reviewed_sha")
+                    // The red tip is a NEW head: whatever was judged before judged another one, and
+                    // its base goes with its verdict (R537).
+                    .clear("reviewed_base")
                     .set("attempts", 0u32)
                     .set("failure", ""),
                 )?;

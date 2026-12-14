@@ -1880,6 +1880,9 @@ pub fn enqueue_finished(
                     .clear("verdict")
                     .clear("verdict_by")
                     .clear("reviewed_sha")
+                    // A verdict that is gone names no base either: the next reader of
+                    // `reviewed_base` must not find one for a head nobody judged (R537).
+                    .clear("reviewed_base")
                     .set("attempts", 0u32),
                 now,
             )

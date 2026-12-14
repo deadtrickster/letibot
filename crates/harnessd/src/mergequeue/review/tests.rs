@@ -2962,3 +2962,45 @@ fn a_verdict_about_the_rows_own_head_says_nothing_about_a_move() {
         "a verdict about the head the row names says nothing about a move: {why}"
     );
 }
+
+/// The verdict's three facts are one state, so the four doors that clear a verdict clear its base
+/// with it: a base left on a row that names no verdict is one nothing judged, and the first reader of
+/// `reviewed_base` would take it for evidence of a tree nobody looked at (R537). The door here is
+/// `/queue restart` on a row a reviewer refused.
+#[test]
+fn a_verdict_that_is_cleared_takes_its_base_with_it() {
+    let (_dir, store) = the_queue("cleared-base");
+    let heard = Arc::new(Heard::default());
+    let state = judged_with(
+        &store,
+        "s-gatekeeper-sub-1",
+        Decision::Reject,
+        ReviewRequest {
+            brief: "do the work".into(),
+            branch: BRANCH.into(),
+            base_sha: "the-merge-base".into(),
+            cut_from: "base".into(),
+            head_sha: HEAD.into(),
+            cwd: String::new(),
+        },
+        vec!["the retry is unbounded".into()],
+        heard,
+    );
+    assert_eq!(state, ReviewState::Rejected);
+    let r = store.review_row(ID).unwrap().unwrap();
+    assert_eq!(
+        r.reviewed_base.as_deref(),
+        Some("the-merge-base"),
+        "the premise: the refusal stamped the base it was given"
+    );
+
+    crate::mergequeue::verbs::restart(&store, ID, "s-operator", &|_: SessionEvent| {})
+        .expect("a refused row is parked, so a person may put it back in line");
+    let r = store.review_row(ID).unwrap().unwrap();
+    assert_eq!(r.state, ReviewState::Waiting);
+    assert_eq!(r.reviewed_sha, None, "the verdict is gone");
+    assert_eq!(
+        r.reviewed_base, None,
+        "and the base it was given went with it"
+    );
+}
