@@ -10,6 +10,7 @@ pub mod asks;
 pub mod claims;
 pub mod coordinator;
 pub mod link;
+pub mod logline;
 pub mod operator;
 pub mod peering;
 pub mod remind;

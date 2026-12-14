@@ -452,32 +452,53 @@ enum Step {
 /// is the process's exit
 const SUBAGENT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The daemon's memory caps, said once, by the daemon. It is
-/// not printed by the `harnessd` binary's `main`, or every short-lived invocation of that
-/// binary would say it.
-fn say_memory_caps() {
+/// Whether this platform has cgroups to say anything about. macOS has none: it has no
+/// `/sys/fs/cgroup`, no controller to delegate and no scope a job could be filed under, so the
+/// three readings below are the platform's own shape rather than a fault of this start.
+const CGROUPS_EXIST: bool = !cfg!(target_os = "macos");
+
+/// The cap lines this box has to say. A platform with no cgroups has none - the fact is the
+/// platform's, and a daemon the manager respawns would say it again at every start: the Mac's
+/// `rooms.log` carried `memory caps OFF` 190 times, one per start, saying nothing new.
+fn cap_lines(cgroups: bool) -> Vec<String> {
+    if !cgroups {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
     match letibot_tools::exec::delegate_memory() {
-        Ok(scope) => eprintln!(
+        Ok(scope) => out.push(format!(
             "harnessd: memory caps on — the tool calls' cgroups live in {}",
             scope.display()
-        ),
-        Err(why) => eprintln!("harnessd: memory caps OFF — {why}"),
+        )),
+        Err(why) => out.push(format!("harnessd: memory caps OFF — {why}")),
     }
     match letibot_tools::exec::diskio::io_delegation() {
-        Ok(()) => eprintln!(
+        Ok(()) => out.push(
             "harnessd: io delegated — jobs' disk IO is read from io.stat and io.max can throttle"
+                .to_string(),
         ),
-        Err(why) => eprintln!("harnessd: io NOT delegated — {why}"),
+        Err(why) => out.push(format!("harnessd: io NOT delegated — {why}")),
     }
     // The process cap is per job and has no delegation of its own to say: `pids.max` refuses a
     // fork, so a scope that cannot hold one is a fork loop that runs until the box stops
     // answering. Said here, once, because a job's own row cannot carry it.
     match letibot_tools::exec::task_delegation() {
-        Ok(()) => eprintln!(
+        Ok(()) => out.push(
             "harnessd: process caps on — a job's scope is limited to \
              `[exec] tasks_max` processes"
+                .to_string(),
         ),
-        Err(why) => eprintln!("harnessd: process caps OFF — {why}"),
+        Err(why) => out.push(format!("harnessd: process caps OFF — {why}")),
+    }
+    out
+}
+
+/// The daemon's caps, said once per start, by the daemon. It is
+/// not printed by the `harnessd` binary's `main`, or every short-lived invocation of that
+/// binary would say it.
+fn say_memory_caps() {
+    for line in cap_lines(CGROUPS_EXIST) {
+        eprintln!("{line}");
     }
 }
 
@@ -1286,6 +1307,13 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // here, unless `--session` began it before anything at all.
     if query.is_none() {
         record.begun(args);
+    }
+
+    // A Mac's `rooms.log` is launchd's `StandardErrorPath`, and a log line with no time on it
+    // cannot be read. Installed here - past the flags, before a daemon line is said - so every
+    // line of the coordinator's log is stamped, the first as the last.
+    if cfg.room {
+        crate::room::logline::install();
     }
 
     // A RUN OF STEPS IS A ONE-SHOT, and the session's tools are told so. `--prompt` and

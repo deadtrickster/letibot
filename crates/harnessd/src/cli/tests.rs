@@ -2590,3 +2590,15 @@ fn a_taken_name_names_the_way_out() {
         "some other refusal"
     );
 }
+
+/// A platform with no cgroups says nothing about them. The Mac's `rooms.log` carried `memory caps
+/// OFF` 190 times - one per start of a daemon the manager respawns - which is a fact of the
+/// platform and not of that start. The Linux answer is three lines, in `cap_lines`' body; a test
+/// does not ask for them, because `delegate_memory`'s probe moves this process into a cgroup leaf.
+#[test]
+fn a_platform_with_no_cgroups_has_no_cap_lines_to_say() {
+    assert!(
+        super::cap_lines(false).is_empty(),
+        "there are no cgroups to report, so there is nothing to report"
+    );
+}

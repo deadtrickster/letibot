@@ -486,7 +486,7 @@ All under `letibot rooms`, the same verbs and wording as `letibot browser`:
 | `restart` | stop and start, running the `harnessd` on disk now: the step after a rebuild |
 | `off`, `on` | disable or enable activation entirely |
 | `status` | installed, activation on, running (pid, binary, STALE when rebuilt since it started), sessions connected, socket |
-| `logs` | follow the log: `~/Library/Logs/letibot/rooms.log` on macOS, the journal on Linux |
+| `logs` | follow the log: `~/Library/Logs/letibot/rooms.log` on macOS, the journal on Linux. Every line the coordinator writes carries a local `YYYY-MM-DDTHH:MM:SS` prefix of its own, because a Mac's log file is launchd's `StandardErrorPath` and nothing else stamps it (`crates/harnessd/src/room/logline.rs`) |
 
 The agent runs the `harnessd` beside the `letibot` that ran `install`, resolved, so a rebuild in place
 plus `restart` is the whole update, and "the host room is on the old version" is one `restart`. Live
