@@ -1177,6 +1177,57 @@ fn a_minted_slot_for_a_message_that_never_arrived_is_taken_out_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// R533 (from b273c8beb): the `stopping` row is answered by the child's thread as it leaves, and the
+/// one interleaving that was left open is the narrow one - the thread said its terminal word (which
+/// clears the bit the row was spoken for with), the exit door asked and found nothing, and `mark_exited`
+/// has not happened yet. A `stopping` published in THAT window was a word nothing answered, and `job_kill`
+/// spent the bit saying it, so the row hung on `stopping` for ever. The door that says the row answers
+/// its own when the exit is behind it.
+#[test]
+fn a_stopping_row_said_after_the_exit_door_is_answered_by_its_own_door() {
+    let (runner, hub, dir) = a_parent_with_a_hub("stopping-after-exit");
+    let handle = "s-parent-sub-stopped";
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("night-lubuntu1"));
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), slot.clone()));
+    runner.registry.announce_spawn(handle);
+    // The child's own terminal word, which is what clears the `stopping` bit, and then its exit
+    // door - the ask that finds nothing to answer and the note that it will never ask again.
+    hub.publish(letibot_sessionlog::SessionEvent::Subagent {
+        subagent_id: handle.to_string(),
+        state: "failed".to_string(),
+        prompt: "the turn failed".to_string(),
+        role: String::new(),
+        task: String::new(),
+        model: String::new(),
+        answer: None,
+        slug: "night-lubuntu1".to_string(),
+    });
+    slot.an_ending_has_been_said();
+    runner.end_the_childs_thread(handle, &slot, Err("the turn failed".to_string()));
+    // The window: the thread's exit door is behind it and `mark_exited` has not landed.
+    assert!(
+        !slot.has_exited(),
+        "the fixture stands in the narrow window this test is about"
+    );
+
+    runner.publish_stopping(handle, &slot);
+
+    let states: Vec<String> = the_childs_rows(&hub, handle)
+        .into_iter()
+        .map(|(state, _)| state)
+        .collect();
+    assert_eq!(
+        states.last().map(String::as_str),
+        Some("failed"),
+        "a killed child's row does not hang on `stopping`: {states:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A child refused in setup never opens a session, so no turn ever published its ending: the pane
 /// had no row for it (or `queued` for ever) while `task_result` already said why. The thread's exit
 /// publishes the ending the slot settles with - once, and carrying the refusal's own words.

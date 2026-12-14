@@ -228,6 +228,12 @@ pub(crate) struct TaskSlot {
     /// and the child's thread takes it at its exit to say the ending. NOT the same question as the
     /// claim: a child that answered and was stopped AFTERWARDS has its ending claimed and its row left
     /// hanging on `stopping`, which is the defect this bit exists for.
+    ///
+    /// `EXIT_DOOR_PAST_BIT`: the child's thread has made its LAST ask about an open `stopping` row
+    /// and will never make another. A thread whose exit ran between the `stopping` row being spoken
+    /// for and that row being published found the bit clear, said only its own terminal word, and
+    /// left nothing to answer the row that landed after it - so the door that published it asks this
+    /// bit and answers its own row.
     ending_flags: std::sync::atomic::AtomicU8,
     /// The spawn's prompt, normalised, so a second spawn of the same objective is refused.
     objective: Option<String>,
@@ -250,6 +256,10 @@ const ENDING_CLAIMED_BIT: u8 = 0b01;
 /// `TaskSlot::ending_flags`: a `stopping` row is on the parent's hub and no terminal word has
 /// answered it yet.
 const STOPPING_ROW_OPEN_BIT: u8 = 0b10;
+
+/// `TaskSlot::ending_flags`: the child's thread has asked about an open `stopping` row for the last
+/// time, so nothing will answer one published after this.
+const EXIT_DOOR_PAST_BIT: u8 = 0b100;
 
 /// What a slot's answer becomes once a reader has it, and what a second reader falls back to when the
 /// store holds no record of the child: the child's own session is where the text still is.
@@ -384,6 +394,21 @@ impl TaskSlot {
     pub(crate) fn an_ending_has_been_said(&self) {
         self.ending_flags
             .fetch_and(!STOPPING_ROW_OPEN_BIT, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the child's thread has made its last ask about an open `stopping` row: a row published
+    /// after this one would be a word nothing answers. Set by
+    /// [`HarnessTaskRunner::end_the_childs_thread`] once its own ask is done. See
+    /// [`TaskSlot::ending_flags`].
+    pub(crate) fn the_exit_door_has_passed(&self) -> bool {
+        self.ending_flags.load(std::sync::atomic::Ordering::SeqCst) & EXIT_DOOR_PAST_BIT != 0
+    }
+
+    /// Said by the exit door once its ask is behind it - from here a `stopping` row spoken for has no
+    /// other reader.
+    pub(crate) fn say_the_exit_door_has_passed(&self) {
+        self.ending_flags
+            .fetch_or(EXIT_DOOR_PAST_BIT, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The thread's exit's question: is a `stopping` row still unanswered? `true` once, and the row
@@ -4239,6 +4264,9 @@ impl HarnessTaskRunner {
     ) {
         finish_child_thread(slot, ran, &self.registry);
         self.say_a_stopped_childs_ending(sub_id, slot);
+        // The ask is behind this thread now, so a `stopping` row spoken for after this line would be
+        // answered by nothing: the door that says it answers it itself. See `EXIT_DOOR_PAST_BIT`.
+        slot.say_the_exit_door_has_passed();
     }
 
     /// The child's thread, for a fresh child and a resumed one alike: the slot, the thread that runs
@@ -6001,7 +6029,7 @@ impl HarnessTaskRunner {
     /// Say on the parent's hub that this child is winding down. Every other field is left empty - the
     /// event's own rule is that a field it does not carry is *not said* - so the row this lands on
     /// keeps the name, the task and the model it already had, and only its state moves (R519).
-    fn publish_stopping(&self, handle: &str, slot: &TaskSlot) {
+    pub(crate) fn publish_stopping(&self, handle: &str, slot: &TaskSlot) {
         let Some(hub) = self.registry.get(&self.base.session_id) else {
             return;
         };
@@ -6015,7 +6043,7 @@ impl HarnessTaskRunner {
         // not: nothing would ever answer a `stopping` row, which is the row that hangs. So the ending
         // is said here instead. `mark_exited` is a thread's LAST act, after its own exit door, so this
         // test and that door cannot both speak for one child.
-        if slot.has_exited() {
+        if slot.has_exited() || slot.the_exit_door_has_passed() {
             self.say_a_stopped_childs_ending(handle, slot);
             return;
         }
@@ -6029,6 +6057,15 @@ impl HarnessTaskRunner {
             answer: None,
             slug: slot.slug.clone().unwrap_or_default(),
         });
+        // And the same test after it: the child's own terminal word clears the bit this door set, and
+        // the thread's exit takes it, so a thread that ended in THAT window read no row to answer and
+        // the row just published is a word nothing takes back. This door answers it - re-armed, so
+        // the take below is its own - which is what keeps a killed child's row off `stopping` for
+        // ever.
+        if slot.has_exited() || slot.the_exit_door_has_passed() {
+            slot.say_stopping_row();
+            self.say_a_stopped_childs_ending(handle, slot);
+        }
     }
 
     /// The answer a slot no longer holds, read from the child's record. A child the store never
