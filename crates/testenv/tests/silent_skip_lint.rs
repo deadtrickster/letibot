@@ -177,6 +177,7 @@ const ELSEWHERE: &[&str] = &[
     "present_gguf(",
     "present_file(",
     "skip_live_test(",
+    "skip_wrong_model(",
 ];
 
 fn reaches(

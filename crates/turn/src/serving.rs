@@ -25,6 +25,32 @@ pub fn served_model(endpoint: &Endpoint) -> Result<String, String> {
     ))
 }
 
+/// The model a server names for itself: `/props` if it has one, else `/v1/models`, read the way
+/// the launcher reads one (`curl -sf -m 2 …/props`, `scripts/letibot`). `/props` first because it
+/// names the GGUF the weights came from, which is what a vocabulary is compared against; the model
+/// list's `id` is the same path or alias, so a server with no llama.cpp endpoint still names itself.
+pub fn served_name(endpoint: &Endpoint) -> Result<String, String> {
+    match served_model(endpoint) {
+        Ok(model) => Ok(model),
+        Err(why) => served_from_model_list(endpoint).ok_or(why),
+    }
+}
+
+/// One name out of `/v1/models`. One value is enough: this asks WHICH model, not how many, and a
+/// server with several answers the first.
+fn served_from_model_list(endpoint: &Endpoint) -> Option<String> {
+    let body = http::get(endpoint, "/v1/models")
+        .ok()?
+        .read_to_string()
+        .ok()?;
+    for key in ["\"id\"", "\"model\"", "\"model_path\""] {
+        if let Some(name) = field(&body, key) {
+            return Some(name);
+        }
+    }
+    None
+}
+
 /// Is a model server answering at this endpoint? - the one question a test asks before it
 /// spends a turn, so a live test SKIPS with a sentence rather than failing with a stack trace
 /// and aborting every target after it. `SKIPPED ... THIS IS NOT A PASS` is the phrasing.
@@ -114,6 +140,85 @@ fn skip_unreachable(
          127.0.0.1:8080 by default, or wherever LETIBOT_COMPLETION_URL points.\n\
          Nothing was run, and THIS IS NOT A PASS.",
         endpoint.authority()
+    );
+    true
+}
+
+/// Does the endpoint ANSWER, and name a model other than `want`? `Some(served)` is that fact.
+/// `None` is two states and both are this probe's not to interpret: the server serves `want`, or
+/// nothing could be read - and an unreadable name is not to be invented here, while an absent
+/// server is [`skip_live_test`]'s sentence rather than this one's.
+pub fn wrong_model(endpoint: &Endpoint, want: &str) -> Option<String> {
+    let served = served_name(endpoint).ok()?;
+    (!matches(&served, want)).then_some(served)
+}
+
+/// The one sentence both the skip and the refusal speak, so the two cannot disagree about what
+/// they saw.
+fn wrong_model_says(endpoint: &Endpoint, served: &str, want: &str) -> String {
+    format!(
+        "the server on {} serves `{served}`, not `{want}`",
+        endpoint.authority()
+    )
+}
+
+/// Should this live test skip because the server that IS answering serves another model? One port,
+/// any `llama-server`, and the model these tests tokenise for is exactly as absent as if nothing
+/// answered - so the same door, and `LETIBOT_REQUIRE_APPARATUS` refuses it. Call it AFTER
+/// [`skip_live_test`], whose sentence is absence's. A run that named its model with
+/// `LETIBOT_MODEL_ALIAS` is not this case: [`expect`] refuses that one, by name.
+pub fn skip_wrong_model(endpoint: &Endpoint, want: &str, what: &str) -> bool {
+    let Some(served) = wrong_model(endpoint, want) else {
+        // Either it serves what was asked, or nothing could be read. Either way no skip, and the
+        // env is never consulted - a matching server must stay runnable under a gate demand.
+        return false;
+    };
+    skip_wrong_model_given(
+        endpoint,
+        &served,
+        want,
+        what,
+        letibot_tokencore::apparatus::model_required_by_its_own_name(),
+        letibot_tokencore::apparatus::required(),
+    )
+}
+
+/// [`skip_wrong_model`]'s decision with the readings handed in rather than read: a `set_var` of
+/// either demand is seen by every test in the binary, and `check-test-attrs.sh` refuses a fixture
+/// that sets or clears one.
+fn skip_wrong_model_given(
+    endpoint: &Endpoint,
+    served: &str,
+    want: &str,
+    what: &str,
+    required_model: bool,
+    required_apparatus: bool,
+) -> bool {
+    let says = wrong_model_says(endpoint, served, want);
+    if required_model {
+        panic!(
+            "LETIBOT_REQUIRE_MODEL is set, and {says}.\n\
+             {what} cannot run, and this run does not accept a skip.",
+        );
+    }
+    if required_apparatus {
+        letibot_tokencore::apparatus::refusal_note(&format!(
+            "{what} needs a model server serving {want} at {}; {says}",
+            endpoint.authority()
+        ));
+        panic!(
+            "LETIBOT_REQUIRE_APPARATUS is set, and {says}.\n\n\
+             {what} cannot run, and this run does not accept a skip. Either start {want} on \
+             that endpoint, or unset LETIBOT_REQUIRE_APPARATUS to let it skip with a reason.",
+        );
+    }
+    eprintln!(
+        "SKIPPED: {says}.\n\n\
+         {what} tokenises for `{want}`: a request built from another model's vocabulary comes \
+         back `400 Prompt contains invalid tokens`, which is true and names nothing. Start \
+         `{want}` on that endpoint, or point this run at it with LETIBOT_COMPLETION_URL, \
+         LETIBOT_VOCAB_GGUF and LETIBOT_MODEL_ALIAS.\n\
+         Nothing was run, and THIS IS NOT A PASS.",
     );
     true
 }
@@ -413,6 +518,186 @@ mod tests {
             json_string(r#"{"chat_template":"a\qb"}"#, "\"chat_template\""),
             None
         );
+    }
+}
+
+/// What the probe decides when a server answers with a model that is not the one asked for. The
+/// fake server is the apparatus: no box can arrange two llama-servers on one port, and a test that
+/// runs only where the right model is up cannot pin the sentence for a box that has the wrong one.
+#[cfg(test)]
+mod wrong_model_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// A loopback server that answers `/props` and `/v1/models` with one model name and 404s the
+    /// rest: the fact a live test's probe reads, arranged without a model. `props` false is a
+    /// server with no llama.cpp endpoint at all, which leaves `/v1/models` as its only name.
+    struct FakeServed {
+        endpoint: Endpoint,
+        /// The paths it was asked for, in order - which door the probe read, and in what order.
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeServed {
+        fn answering(serving: &str, props: bool) -> Self {
+            use std::io::{BufRead, BufReader, Write};
+            use std::net::TcpListener;
+
+            let listener =
+                TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral loopback port");
+            let port = listener.local_addr().expect("the bound address").port();
+            let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+            let log = asked.clone();
+            let props_body = format!(
+                "{{\"default_generation_settings\":{{\"n_ctx\":8192}},\"model_path\":\"{serving}\"}}"
+            );
+            let list_body = format!(
+                "{{\"object\":\"list\",\"data\":[{{\"id\":\"{serving}\",\"object\":\"model\"}}]}}"
+            );
+            std::thread::spawn(move || {
+                for conn in listener.incoming() {
+                    let Ok(mut conn) = conn else { continue };
+                    let mut reader =
+                        BufReader::new(conn.try_clone().expect("a second handle on the socket"));
+                    let mut path = String::new();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        if path.is_empty() {
+                            path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                        }
+                        if line == "\r\n" {
+                            break;
+                        }
+                    }
+                    log.lock().unwrap().push(path.clone());
+                    let (code, body) = match path.as_str() {
+                        "/props" if props => (200, props_body.as_str()),
+                        "/v1/models" => (200, list_body.as_str()),
+                        _ => (404, r#"{"error":"not found"}"#),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {code} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        if code == 200 { "OK" } else { "Not Found" },
+                        body.len()
+                    );
+                    let _ = conn.write_all(head.as_bytes());
+                    let _ = conn.write_all(body.as_bytes());
+                    let _ = conn.flush();
+                }
+            });
+            FakeServed {
+                endpoint: Endpoint::new("127.0.0.1", port),
+                asked,
+            }
+        }
+    }
+
+    /// R548's failure: a box runs someone else's `llama-server` on `:8080`, the probe finds "a
+    /// model server", and the tests spend a turn on the wrong vocabulary. The sentence must name
+    /// BOTH - which one is there, and which one was needed.
+    #[test]
+    fn a_server_answering_another_model_is_read_as_the_wrong_model() {
+        let served = "/models/qwen4/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00006.gguf";
+        let fake = FakeServed::answering(served, true);
+        assert_eq!(served_name(&fake.endpoint).ok().as_deref(), Some(served));
+        assert_eq!(
+            wrong_model(&fake.endpoint, "qwen-3.8-flash-next").as_deref(),
+            Some(served)
+        );
+        assert_eq!(
+            wrong_model_says(&fake.endpoint, served, "qwen-3.8-flash-next"),
+            format!(
+                "the server on {} serves `{served}`, not `qwen-3.8-flash-next`",
+                fake.endpoint.authority()
+            )
+        );
+        // The decision, with the two demands handed in rather than set: a skip by default, a
+        // panic under either of them - a skip that cannot be refused is how a suite stops testing.
+        assert!(skip_wrong_model_given(
+            &fake.endpoint,
+            served,
+            "qwen-3.8-flash-next",
+            "This test",
+            false,
+            false
+        ));
+        let demanded_model = std::panic::catch_unwind(|| {
+            skip_wrong_model_given(
+                &fake.endpoint,
+                served,
+                "qwen-3.8-flash-next",
+                "This test",
+                true,
+                false,
+            )
+        })
+        .is_err();
+        let demanded_apparatus = std::panic::catch_unwind(|| {
+            skip_wrong_model_given(
+                &fake.endpoint,
+                served,
+                "qwen-3.8-flash-next",
+                "This test",
+                false,
+                true,
+            )
+        })
+        .is_err();
+        assert!(
+            demanded_model,
+            "LETIBOT_REQUIRE_MODEL must refuse this skip"
+        );
+        assert!(
+            demanded_apparatus,
+            "LETIBOT_REQUIRE_APPARATUS must refuse a server serving the wrong model"
+        );
+    }
+
+    /// The other half: the box that IS serving the model is not skipped, whatever the gate demands
+    /// - the probe returns before it reads the environment.
+    #[test]
+    fn the_server_answering_the_model_the_test_tokenises_for_is_not_skipped() {
+        let served = "/home/dead/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf";
+        let fake = FakeServed::answering(served, true);
+        assert_eq!(wrong_model(&fake.endpoint, "qwen-3.8-flash-next"), None);
+        assert!(!skip_wrong_model(
+            &fake.endpoint,
+            "qwen-3.8-flash-next",
+            "This test"
+        ));
+    }
+
+    /// A server with no `/props` still names itself: `/v1/models` is the door every OpenAI-shaped
+    /// server answers, and its `id` is the same path. `/props` is asked first, because it is the
+    /// one that names the GGUF a vocabulary is compared against.
+    #[test]
+    fn a_server_with_no_props_names_itself_from_the_model_list() {
+        let served = "glm-5.3-flash";
+        let fake = FakeServed::answering(served, false);
+        assert_eq!(served_name(&fake.endpoint).ok().as_deref(), Some(served));
+        assert_eq!(
+            wrong_model(&fake.endpoint, "qwen-3.8-flash-next").as_deref(),
+            Some(served)
+        );
+        let asked = fake.asked.lock().unwrap().clone();
+        assert_eq!(asked.first().map(String::as_str), Some("/props"));
+        assert!(
+            asked.contains(&"/v1/models".to_string()),
+            "the probe never tried the model list: {asked:?}"
+        );
+    }
+
+    /// Nothing answering is NOT this probe's sentence to say: an absent server is
+    /// [`skip_live_test`]'s, and a probe that named a wrong model where nothing answered would
+    /// print the second skip for one absence.
+    #[test]
+    fn an_endpoint_with_nothing_on_it_names_no_wrong_model() {
+        let dead = Endpoint::new("127.0.0.1", 9);
+        assert_eq!(wrong_model(&dead, "qwen-3.8-flash-next"), None);
+        assert!(!skip_wrong_model(&dead, "qwen-3.8-flash-next", "This test"));
     }
 }
 

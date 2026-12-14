@@ -107,6 +107,16 @@ fn config() -> Option<Config> {
     if letibot_turn::serving::skip_live_test(&cfg.endpoint, "This test") {
         return None;
     }
+    // A server answering ANOTHER model is the same missing apparatus in a costume: one port, and
+    // any `llama-server` takes it (R548: lab1x3 runs a qwen4 server on `:8080`, so `reachable`
+    // was true and the run went on to tokenise for a model that was not there). Same door, so
+    // `LETIBOT_REQUIRE_APPARATUS` refuses this too. A run that named its model with
+    // `LETIBOT_MODEL_ALIAS` is not this case - `expect` below refuses that one, by name.
+    if std::env::var("LETIBOT_MODEL_ALIAS").is_err()
+        && letibot_turn::serving::skip_wrong_model(&cfg.endpoint, &cfg.model, "This test")
+    {
+        return None;
+    }
     // `expect` runs once per process, not once per test. It panics when the server at the
     // endpoint is serving a model other than the one named - the failure the escape hatch exists
     // for - and four tests each re-checking it would fetch `/props` four times for one answer.
