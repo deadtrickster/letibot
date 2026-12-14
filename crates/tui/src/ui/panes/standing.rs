@@ -123,13 +123,15 @@ impl App {
         }
         // The legend only when it has something to say: the form column exists because the
         // budget's effect was invisible, and one line on what `indexed` means turns the word
-        // into a fact a reader can act on with Enter.
+        // into a fact a reader can act on with Enter. Since R542 there are two ways to be indexed
+        // - the prompt's index listed this note, or its budget was spent and the note is counted
+        // - and the prompt carries neither one's text.
         if indexed > 0 {
             out.blank();
             out.push(pane::faint(format!(
-                "    {indexed} of {n} indexed: they did not fit what was left of the notes \
-                 budget, so the prompt carries their headings and line ranges rather than \
-                 their text — enter opens the file, which has all of it"
+                "    {indexed} of {n} indexed: their text is not in the prompt — it carries the \
+                 index of the newest within the notes budget and counts the older ones; enter \
+                 opens the file, which has all of it"
             )));
         }
         (out, corpus)

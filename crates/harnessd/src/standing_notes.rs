@@ -19,6 +19,22 @@ use letibot_tools::builtins::notes::{abstract_of, first_sentence};
 /// references. The compaction tail's 2 000 floor; raise it with a measurement.
 pub const NOTES_BUDGET_TOKENS: usize = 2_000;
 
+/// R542: how many tokens the whole INDEX may spend - every indexed file's entry together. The
+/// verbatim budget bounds one file, and nothing bounded the sum of the indexes: on 2026-12-15 a
+/// fresh session in this repository sent a first request of 147,350 tokens, of which **134,926
+/// (92%) were the index of 314 project notes**; the operator's Mac session sent 114,000 the same
+/// way. The walk is `gather`'s order, newest note first, so a budget over cuts the OLDEST notes
+/// and one sentence at the end counts them - `notes list` names every note, `notes search` finds
+/// one by its text, and the per-round note offer still reaches one by what the session is doing.
+/// Raise it with a measurement; a budget that grows with the notes directory is not a budget.
+pub const NOTES_INDEX_BUDGET_TOKENS: usize = 8_000;
+
+/// How many characters of a section's first sentence a heading row carries after its heading. The
+/// author's heading is the section's own summary; the lead is a glimpse behind it, and at
+/// `ABSTRACT_CHARS` (240) it was twice the length of what it previewed - 57,681 of the 138,659
+/// tokens of this repository's notes block were leads.
+const LEAD_CHARS: usize = 80;
+
 /// How many headings one file may contribute to its index - without it, a file of ten thousand
 /// headings would produce a ten-thousand-row index and the budget would have moved rather than
 /// been enforced.
@@ -305,15 +321,32 @@ pub fn preloaded(registry: &SkillRegistry, names: &[String]) -> Option<String> {
 /// section and the pane's rows cannot disagree about which notes are whole.
 fn body(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> String {
     let mut out = String::new();
+    let mut counted = 0usize;
     for ((path, text), form) in files.iter().zip(plan(files, vocab, reader)) {
         match form {
-            NoteForm::Verbatim => push(&mut out, &whole_entry(path, text)),
+            Form::Verbatim => push(&mut out, &whole_entry(path, text)),
             // Either it does not fit, or the counter refused the text outright - in which case the
-            // index is what this file gets, because the index is bounded by construction.
-            NoteForm::Indexed => push(&mut out, &index_entry(path, text, reader.readable(path))),
+            // index is what this file gets.
+            Form::Indexed => push(&mut out, &index_entry(path, text, reader.readable(path))),
+            // The index's own budget is spent: the file is counted, once, at the end (R542).
+            Form::Counted => counted += 1,
         }
     }
+    if counted > 0 {
+        push(&mut out, &counted_out(counted));
+    }
     out
+}
+
+/// How many files the index's budget counted out, in one sentence: the model is told the list it
+/// has is not the whole corpus and which verb reaches the rest. Without it a spent budget would
+/// read as "the project has these notes", which is the kind of quiet lie the index exists to
+/// prevent.
+fn counted_out(n: usize) -> String {
+    format!(
+        "{n} older note(s) are not indexed here: the notes index's budget is spent. `notes list` \
+         names every note and `notes search` finds one by its text."
+    )
 }
 
 /// One file, whole, as the section carries it: its path as the heading and its own text under it.
@@ -323,25 +356,52 @@ fn whole_entry(path: &Path, text: &str) -> String {
     format!("### {}\n{}", path.display(), text.trim_end())
 }
 
+/// What the section does with one file. [`Form::Counted`] is an index-budget fact and not a wire
+/// one: the pane's two forms are what the head draws (`NoteForm`), and a note counted out is still
+/// indexed in the only sense the pane claims - its text is not in the prompt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Form {
+    Verbatim,
+    Indexed,
+    Counted,
+}
+
+impl Form {
+    fn to_note_form(self) -> NoteForm {
+        match self {
+            Form::Verbatim => NoteForm::Verbatim,
+            Form::Indexed | Form::Counted => NoteForm::Indexed,
+        }
+    }
+}
+
 /// The budget walk: each file's form, in order - the ONE place the per-file rule is applied.
 /// [`body`] renders what this decides and [`rows`] reports it to the pane, because *whether a note
-/// is verbatim or indexed* is the whole of what the pane shows. An index spends the budget too.
-fn plan(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> Vec<NoteForm> {
-    let mut used = 0usize;
+/// is verbatim or indexed* is the whole of what the pane shows. Two budgets, not one: the verbatim
+/// one bounds a file, and the index one bounds the sum of the entries (R542) - an index spends the
+/// index budget, and past it a file is counted instead of listed.
+fn plan(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> Vec<Form> {
+    let mut verbatim = 0usize;
+    let mut indexed = 0usize;
     let mut out = Vec::with_capacity(files.len());
     for (path, text) in files {
         let whole = whole_entry(path, text);
         // The session's own counter, not an estimate: the ledger is counted with this encoder, and
         // a budget in another encoder's tokens is not a budget.
         match tokens(vocab, &whole) {
-            Some(n) if used + n <= NOTES_BUDGET_TOKENS => {
-                used += n;
-                out.push(NoteForm::Verbatim);
+            Some(n) if verbatim + n <= NOTES_BUDGET_TOKENS => {
+                verbatim += n;
+                out.push(Form::Verbatim);
             }
             _ => {
                 let index = index_entry(path, text, reader.readable(path));
-                used += tokens(vocab, &index).unwrap_or(0);
-                out.push(NoteForm::Indexed);
+                let n = tokens(vocab, &index).unwrap_or(usize::MAX);
+                if indexed.saturating_add(n) <= NOTES_INDEX_BUDGET_TOKENS {
+                    indexed += n;
+                    out.push(Form::Indexed);
+                } else {
+                    out.push(Form::Counted);
+                }
             }
         }
     }
@@ -368,7 +428,7 @@ pub fn rows(
                 path: path.display().to_string(),
                 abstract_line: abstract_.as_ref().map(|a| a.text.clone()),
                 abstract_written: abstract_.is_some_and(|a| a.written),
-                form,
+                form: form.to_note_form(),
             }
         })
         .collect()
@@ -391,29 +451,29 @@ fn tokens(vocab: &Vocab, text: &str) -> Option<usize> {
 /// spans and the first sentence under it - or, for a note with no headings at all, every paragraph
 /// the same way. The references a fetch needs, and the DOOR this seat can fetch it by: a note in the
 /// notes checkout is not in any session's file view, so telling a seat to `read` it was a pointer
-/// that refuses the call it invites (R508, mac1 #4491).
+/// that refuses the call it invites (R508, mac1 #4491). The door is ONE word in the heading since
+/// R542 (the intro paragraph explains both doors once): 319 entries saying the full sentence cost
+/// 10,694 tokens of a prompt whose whole base was 643.
 fn index_entry(path: &Path, text: &str, readable: bool) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let door = match readable {
-        true => "`read` this path with a range for the full text.",
-        false => {
-            "`notes` action=\"read\" with this path for the full text: this seat's `read` cannot \
-             open the file."
-        }
+        true => "read",
+        false => "notes",
     };
     let mut out = format!(
-        "### {} — {} line(s), indexed: headings and line ranges only. {door}\n",
+        "### {} — {} line(s), indexed: headings and line ranges only, via {door}\n",
         path.display(),
         lines.len(),
     );
-    // The abstract, first, because it is the one line that says whether the rest is worth fetching -
-    // and named as derived when it is, so a reader never takes the harness's reading for the author's.
-    if let Some(abstract_) = abstract_of(text) {
-        out.push_str(&format!(
-            "  abstract{}: {}\n",
-            if abstract_.written { "" } else { " (derived)" },
-            abstract_.text
-        ));
+    // The author's abstract, first, because it is the one line that says whether the rest is worth
+    // fetching. Only an AUTHORED one: a derived abstract is the first sentence of the first
+    // section, which the first heading row's lead already carries - the same sentence printed
+    // twice was 300-odd notes of R542's measured prompt. The pane still marks a derived one, for
+    // the reader who opens the file.
+    if let Some(abstract_) = abstract_of(text)
+        && abstract_.written
+    {
+        out.push_str(&format!("  abstract: {}\n", abstract_.text));
     }
     let headings: Vec<usize> = lines
         .iter()
@@ -429,7 +489,7 @@ fn index_entry(path: &Path, text: &str, readable: bool) -> String {
             // A block with no prose in it - the abstract marker standing alone, which is how the
             // `notes` tool writes one - is not a paragraph: the abstract above is already its content.
             let Some(lead) = lead else { continue };
-            out.push_str(&format!("  {first}-{last}  para — {lead}\n"));
+            out.push_str(&format!("  {first}-{last}  para — {}\n", clip_lead(&lead)));
         }
         return out;
     }
@@ -449,7 +509,7 @@ fn index_entry(path: &Path, text: &str, readable: bool) -> String {
             .find(|h| *h > i)
             .map(|h| h - 1)
             .unwrap_or(lines.len() - 1);
-        let lead = first_sentence(&lines[i + 1..=end].join("\n"));
+        let lead = first_sentence(&lines[i + 1..=end].join("\n")).map(|s| clip_lead(&s));
         out.push_str(&format!(
             "  {}-{}  {}{}\n",
             i + 1,
@@ -459,6 +519,21 @@ fn index_entry(path: &Path, text: &str, readable: bool) -> String {
         ));
     }
     out
+}
+
+/// A section's first sentence cut to [`LEAD_CHARS`] at a word boundary, with an explicit ellipsis:
+/// the index row is a pointer, not the section. A row whose heading is a sentence already carries
+/// the summary; this is the glimpse behind it and no more.
+fn clip_lead(s: &str) -> String {
+    if s.chars().count() <= LEAD_CHARS {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(LEAD_CHARS - 1).collect();
+    let cut = match head.rfind(char::is_whitespace) {
+        Some(at) if at > LEAD_CHARS / 2 => &head[..at],
+        _ => head.as_str(),
+    };
+    format!("{}…", cut.trim_end())
 }
 
 /// The blank-line-separated blocks of a headingless note: `(first line, last line, first

@@ -109,6 +109,65 @@ fn over_budget() -> String {
     "filler sentence that exists only to spend the budget. ".repeat(80)
 }
 
+/// R542: the index has a budget of its own, and past it a note is COUNTED and said so - newest
+/// first, since `gather` walks in that order. Without it a notes directory of a few hundred notes
+/// was 92% of a fresh session's first request (134,926 of 147,350 tokens on lab2x1).
+#[test]
+fn over_the_index_budget_the_oldest_notes_are_counted_and_said() {
+    let ws = dir("index-budget");
+    // Forty notes, each over the verbatim budget so each is indexed, and each entry big enough
+    // that forty of them cannot fit the index's own budget. `set_mtime` says which is newest: the
+    // last written is the newest.
+    let notes = notes(&ws);
+    let n = 40u32;
+    for i in 0..n {
+        let file = format!(
+            "<!-- abstract: note {i:02} is about item {i:02} -->\n\n\
+             # Note {i:02}\n\n\
+             The paragraph under note {i:02}, written long enough to be a lead and not a heading.\n\n\
+             ## Detail {i:02}\n\n{body}\n",
+            body = over_budget()
+        );
+        let path = notes.join(format!("note-{i:02}.md"));
+        write(&path, &file);
+        set_mtime(&path, 1_000 + i as i64);
+    }
+    let s = section(&ws, &dir("none"), &no_box(), &vocab()).expect("a section");
+    let listed: Vec<&str> = s.lines().filter(|l| l.starts_with("### ")).collect();
+    assert!(
+        listed.len() < n as usize,
+        "forty notes do not all fit the index budget: {} listed",
+        listed.len()
+    );
+    assert!(
+        listed.len() > 2,
+        "and the budget is not so small that it lists nothing: {} listed",
+        listed.len()
+    );
+    assert!(
+        s.contains(&format!(
+            "{} older note(s) are not indexed here",
+            n - listed.len() as u32
+        )),
+        "the notes the budget counted are COUNTED, not silently dropped: {s}"
+    );
+    assert!(
+        s.contains("notes list") && s.contains("notes search"),
+        "and the sentence names the verbs that reach them: {s}"
+    );
+    // Newest first: note-19 is the newest, so it is listed and note-00 is not.
+    assert!(s.contains("note-19.md"), "the newest note is indexed: {s}");
+    assert!(
+        !s.contains("note-00.md"),
+        "the oldest is one of the ones counted out: {s}"
+    );
+    // And the counted sentence is the LAST thing in the block, after every listed entry.
+    let counted_at = s.find("older note(s)").expect("the count");
+    let last_listed = s.rfind("note-19.md").expect("a listed note");
+    assert!(counted_at > last_listed, "the count closes the index: {s}");
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
 /// Under the budget the files are whole, each under its path.
 #[test]
 fn under_the_budget_the_files_are_injected_verbatim() {
@@ -221,10 +280,8 @@ fn a_headingless_note_is_indexed_by_its_paragraphs() {
         "the one-line collapse is gone: {s}"
     );
     assert!(
-        s.contains(
-            "abstract (derived): The rano pin is absent on this box; the build exits 101 in 2.7 s."
-        ),
-        "the abstract is the first proper sentence, not a cut inside `2.`: {s}"
+        s.contains("1-2  para — The rano pin is absent on this box; the build exits 101 in 2.7 s."),
+        "the lead is the first proper sentence, not a cut inside `2.`: {s}"
     );
     // Every paragraph is addressed, with the file's own line numbers.
     let rows: Vec<&str> = s
@@ -268,11 +325,11 @@ fn an_index_names_the_door_a_seat_can_actually_open() {
         .find(|l| l.starts_with(&format!("### {}/stored.md", notes(&ws).display())))
         .unwrap_or_else(|| panic!("the note has its entry: {s}"));
     assert!(
-        !entry.contains("`read` this path"),
+        !entry.contains("via read"),
         "the seat's `read` cannot open it, so the entry cannot say so: {entry}"
     );
     assert!(
-        entry.contains("notes` action=\"read\""),
+        entry.ends_with("via notes"),
         "and it names the door that does open it: {entry}"
     );
     assert!(
@@ -292,7 +349,7 @@ fn an_index_names_the_door_a_seat_can_actually_open() {
         .find(|l| l.starts_with(&format!("### {}/AGENTS.md", ws2.display())))
         .unwrap_or_else(|| panic!("the file has its entry: {s2}"));
     assert!(
-        entry.contains("`read` this path with a range for the full text"),
+        entry.ends_with("via read"),
         "a file the seat's own view holds keeps the plain door: {entry}"
     );
     let _ = std::fs::remove_dir_all(&ws);
@@ -312,8 +369,10 @@ fn the_abstract_never_ends_inside_a_path() {
         ),
     );
     let s = section(&ws, &dir("none"), &no_box(), &vocab()).expect("a section");
+    // R542: the derived abstract is no longer printed beside the heading rows (it was the first
+    // row's own lead twice), so the sentence-end rule is read off the lead itself.
     assert!(
-        s.contains("abstract (derived): See merge_review.attempts, .5 of the rows."),
+        s.contains("para — See merge_review.attempts, .5 of the rows."),
         "the sentence ends at the sentence, not at the path: {s}"
     );
     let _ = std::fs::remove_dir_all(&ws);

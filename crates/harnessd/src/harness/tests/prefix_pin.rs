@@ -92,6 +92,13 @@ impl letibot_backend::MessagesBackend for Recorded {
 /// the harness takes rather than a card.
 const QUEUE: &str = "s-gatekeeper-0123456789ab";
 
+/// R542: the budget a fresh session's first request has, in bytes of the byte vocabulary (one
+/// token per byte, which is what this file runs on). Measured on lab2x1 at 147,350 tokens before
+/// the notes index was bounded - 92% of it one index - and 20,676 after; this fixture with 300
+/// notes composes 39,657 bytes, and the budget leaves room for one tool's prose on top without
+/// leaving room for a second helping of what was cut.
+const FIRST_REQUEST_BYTES: usize = 48_000;
+
 fn config(dir: &Scratch, id: &str) -> Config {
     let mut cfg = Config::for_this_box(&dir.0);
     cfg.dialect = crate::Dialect::Qwen;
@@ -358,4 +365,71 @@ fn the_stored_tool_text_is_what_a_restarted_session_sends() {
         third.1.len()
     );
     assert_ne!(third.1, now[1].1, "and it is not the stored copy");
+}
+
+/// R542: the FIRST request of a fresh session has a budget, and the size of the notes directory
+/// does not set it. Measured on lab2x1, 2026-12-15 (`docs/review/2026-12-15-first-turn-size.md`):
+/// a fresh session sent 147,350 tokens of which 134,926 (92%) were the index of 314 project
+/// notes, and the operator's Mac session sent 114,000 the same way. Three hundred notes here -
+/// more than this repository holds - and every tool seated: the prefix (system + tool schemas) is
+/// in bytes, since this file runs on the byte vocabulary, and the budget is the one number a
+/// change that adds a tool's prose or a second copy of a note has to stay under.
+#[test]
+fn a_fresh_sessions_first_request_is_bounded_whatever_the_notes_directory_holds() {
+    let dir = Scratch::new("first-request-budget");
+    std::fs::write(
+        dir.0.join("AGENTS.md"),
+        "# Rules\n\nBuild with `cargo test -p`, never `--workspace`.\n",
+    )
+    .unwrap();
+    let mut cfg = config(&dir, "s-first-request-budget");
+    cfg.notes_home = Some(dir.0.join("notes"));
+    let notes = cfg.project_notes();
+    assert!(
+        !notes.as_os_str().is_empty(),
+        "the fixture names a notes checkout"
+    );
+    std::fs::create_dir_all(&notes).unwrap();
+    for i in 0..300 {
+        std::fs::write(
+            notes.join(format!("note-{i:03}.md")),
+            format!(
+                "<!-- abstract: note {i} is about item {i} -->\n\n# Note {i}\n\n\
+                 The first sentence about item {i}, long enough that a lead is a lead and not a \
+                 heading. A second sentence.\n\n## Detail {i}\n\nProse that stays out of the \
+                 prompt unless the note is fetched.\n"
+            ),
+        )
+        .unwrap();
+    }
+    let parts = parts(&cfg);
+    let hub = Hub::new("s-first-request-budget");
+    let registry = letibot_sessionlog::registry::Registry::of(hub.clone());
+    let mut h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
+        .expect("the session opens");
+    let sent = Sent::default();
+    turn(&mut h, &sent, "exit");
+    let rounds = sent.rounds();
+    let (system, tools) = rounds.first().expect("the turn sent one request");
+    let prefix = system.len() + tools.iter().map(|t| t.len()).sum::<usize>();
+
+    assert!(
+        system.contains("older note(s) are not indexed here"),
+        "a notes index that ran out of budget says so, or the model reads a partial list as the \
+         whole corpus: {} bytes of system",
+        system.len()
+    );
+    assert!(
+        system.matches("\n### ").count() < 60,
+        "three hundred notes do not all reach the prompt: {} entries",
+        system.matches("\n### ").count()
+    );
+    assert!(
+        prefix <= FIRST_REQUEST_BYTES,
+        "a fresh session's first request is {prefix} bytes ({} system + {} tools), over its \
+         {FIRST_REQUEST_BYTES}-byte budget: a note the prompt cannot hold belongs behind \
+         `notes list`/`notes search`, not in message 0",
+        system.len(),
+        tools.iter().map(|t| t.len()).sum::<usize>(),
+    );
 }

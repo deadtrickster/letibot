@@ -3685,11 +3685,9 @@ impl Tool for TodoWriteTool {
                     "update": {
                         "type": "array",
                         "description": "ONE OR MORE OF YOUR OWN ROWS, by exact quote \
-                                        of `content` — the way to mark a single row \
-                                        without re-sending `todos`. Status only: it \
-                                        never adds a row, changes an edge or removes \
-                                        one — an edge goes on with `wait_on` beside it, \
-                                        in the same call.",
+                                        of `content`. Status only: it never adds or \
+                                        removes a row, and an edge goes on with \
+                                        `wait_on` beside it, in the same call.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -3704,12 +3702,10 @@ impl Tool for TodoWriteTool {
                     },
                     "todos": {
                         "type": "array",
-                        "description": "Your plan, in the order to do them: a matching \
-                                        text moves that row (and its edges), a new text \
-                                        adds one, and a row you leave out stays. An entry \
-                                        may carry its own `wait_on`. With \
-                                        `target`, an upsert of your rows on that \
-                                        child's board, never a replace.",
+                        "description": "Your plan, in the order to do them. An entry \
+                                        may carry its own `wait_on`. With `target`, an \
+                                        upsert of your rows on that child's board, \
+                                        never a replace.",
                         "items": {
                             "type": "object",
                             "properties": {
