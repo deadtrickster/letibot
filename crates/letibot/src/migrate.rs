@@ -822,6 +822,172 @@ pub struct Facts {
     pub items: u32,
     pub model: String,
     pub provider: Option<String>,
+    pub role: Option<String>,
+    /// How the source RAN it, which is what the destination's daemon has to be handed.
+    pub seat: Seat,
+}
+
+/// How the box holding a session records that it was run: the point it stood at, and the seat its
+/// launcher handed the daemon. Both are READ — the store's `session_mode` / `project_mode` rows and
+/// the record `scripts/letibot` writes beside its socket — because a daemon started with neither
+/// opens the session at `harnessd`'s own default and with no shell at all, which is a session that
+/// cannot run a command (arangodb1 #4700: the moved session had no `bash`, no `monitor`, and a
+/// point nobody had chosen for the box it landed on).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seat {
+    /// The point, in a name this build's `Mode::parse` accepts — never the raw row, which a newer
+    /// build may have written in words this one has no point for.
+    pub mode: Option<String>,
+    /// Which record answered: `session` (put on this session), `project` (the folder's row) or
+    /// `record` (how the folder's daemon was started). For the line the operator reads, nothing else.
+    pub mode_from: Option<String>,
+    /// Whether that folder's daemon was started with `--bash`. `None` is a box with no record of
+    /// one, which the line says out loud rather than deciding in silence.
+    pub bash: Option<bool>,
+    /// The read-only grants handed with the shell. The launcher names them (`--grant-ro`) rather
+    /// than compiling them in, and a confined view with no `~/.cargo` cannot build.
+    pub grants_ro: Vec<String>,
+    /// A recorded point this build cannot name, kept to be SAID. Never passed on: `harnessd` refuses
+    /// a `--mode` it cannot parse, and a daemon that will not start is worse than one at the box's
+    /// default with the reason in the output.
+    pub mode_unreadable: Option<String>,
+}
+
+/// What the box holding this session records about how it was run. The local path and the far path
+/// both call this — `--describe-session` runs it on the far box — so the same rows and the same
+/// record file are read wherever the session happens to be.
+fn seat_of(store: &Store, workspace: &str, session: &str) -> Seat {
+    let mut seat = Seat::default();
+    match store.session_mode(session) {
+        Ok(Some((row, _))) => match letibot_tools::mode::Mode::parse(&row) {
+            Ok(m) => {
+                seat.mode = Some(m.name.to_string());
+                seat.mode_from = Some("session".into());
+            }
+            Err(why) => seat.mode_unreadable = Some(format!("its own row says `{row}`: {why}")),
+        },
+        // Nobody ever moved this session: the folder's row is the answer, as it is for a daemon
+        // started with no `--mode`.
+        Ok(None) => {}
+        Err(e) => seat.mode_unreadable = Some(format!("its recorded point could not be read: {e}")),
+    }
+    if seat.mode.is_none()
+        && let Some(row) = project_row_for(store, workspace)
+    {
+        match letibot_tools::mode::Mode::parse(&row.mode) {
+            Ok(m) => {
+                seat.mode = Some(m.name.to_string());
+                seat.mode_from = Some("project".into());
+            }
+            Err(why) => {
+                seat.mode_unreadable = Some(format!("the folder's row says `{}`: {why}", row.mode));
+            }
+        }
+    }
+    if let Some(rec) = folder_record(workspace) {
+        seat.bash = rec.get("bash").and_then(|v| v.as_bool());
+        seat.grants_ro = rec
+            .get("grants")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|g| g.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // A point handed on the command line (`letibot --mode allow-all`) is written in no row: the
+        // record of what the daemon was started with is where it lives. Last, because a row is a
+        // decision about the session and this is only how a process was launched.
+        if seat.mode.is_none()
+            && let Some(row) = rec.get("mode").and_then(|v| v.as_str())
+            && !row.trim().is_empty()
+        {
+            match letibot_tools::mode::Mode::parse(row) {
+                Ok(m) => {
+                    seat.mode = Some(m.name.to_string());
+                    seat.mode_from = Some("record".into());
+                }
+                Err(why) => {
+                    seat.mode_unreadable =
+                        Some(format!("its daemon was started with `{row}`: {why}"));
+                }
+            }
+        }
+    }
+    seat
+}
+
+/// The folder's own point row, longest ancestor wins — the rule `harnessd`'s `ModeStore` uses, so
+/// the point read here is the point that daemon would have answered with for the same folder.
+fn project_row_for(
+    store: &Store,
+    workspace: &str,
+) -> Option<letibot_tokencore::store::ProjectMode> {
+    let root = std::fs::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    store
+        .project_modes()
+        .ok()?
+        .into_iter()
+        .filter(|row| root.starts_with(row.root.as_str()))
+        .max_by_key(|row| row.root.len())
+}
+
+/// The record `scripts/letibot` leaves beside its socket for a folder's daemon: what that daemon was
+/// STARTED with, which is the only place the shell and its grants are written down. Called on the
+/// box that holds the folder — the far verb runs it there — so `rundir` and the folder key are that
+/// box's own. A record that is missing or half-written is no record: the seat is then said to be
+/// unknown rather than guessed at.
+fn folder_record(workspace: &str) -> Option<serde_json::Value> {
+    let path =
+        bridge_daemon::rundir().join(format!("{}.json", bridge_daemon::key(Path::new(workspace))));
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The row `--describe-session` answers, read as [`Facts`] — the same reading the local path makes
+/// of its own store, so a move treats a host's session exactly as it treats this box's.
+fn facts_of(v: &serde_json::Value) -> Facts {
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Facts {
+        id: s("id"),
+        workspace: s("workspace_root"),
+        items: v.get("items").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+        model: s("model_id"),
+        provider: v
+            .get("provider_choice")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        role: v.get("role").and_then(|x| x.as_str()).map(String::from),
+        seat: seat_of_json(v),
+    }
+}
+
+/// The seat as `--describe-session` answers it. A box on an older build answers no `seat` object,
+/// which is [`Seat::default()`]: no point, no recorded shell — said in the output, not invented.
+fn seat_of_json(v: &serde_json::Value) -> Seat {
+    let Some(seat) = v.get("seat") else {
+        return Seat::default();
+    };
+    let word = |k: &str| seat.get(k).and_then(|x| x.as_str()).map(str::to_string);
+    Seat {
+        mode: word("mode"),
+        mode_from: word("mode_from"),
+        bash: seat.get("bash").and_then(|x| x.as_bool()),
+        grants_ro: seat
+            .get("grants_ro")
+            .and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|g| g.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        mode_unreadable: word("mode_unreadable"),
+    }
 }
 
 /// What a move landed: the checkout on the destination, and the branch in it.
@@ -943,10 +1109,10 @@ impl Move {
         // start - it is the folder's daemon, and starting one from here would be a second answer
         // to *which daemon does this folder have*.
         if !to.is_local() {
-            self.start_daemon(&landed, &to, say)?;
+            self.start_daemon(&landed, &facts, &to, say)?;
             self.forward(&to, &self.session, say)?;
         }
-        self.record(&landed, say)?;
+        self.record(&landed, &facts, say)?;
 
         // Exactly one copy is live, and both stores say which. The destination's copy is live
         // (`None`); the source's says where it went.
@@ -976,12 +1142,15 @@ impl Move {
                 .session(&self.session)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| self.nowhere(endpoint))?;
+            let seat = seat_of(&store, &row.workspace_root, &self.session);
             return Ok(Facts {
                 id: row.id,
                 workspace: row.workspace_root,
                 items: row.items,
                 model: row.model_id,
                 provider: row.provider_choice,
+                role: row.role,
+                seat,
             });
         }
         let json = self.far(
@@ -993,22 +1162,7 @@ impl Move {
         if v.is_null() {
             return Err(self.nowhere(endpoint));
         }
-        let s = |k: &str| {
-            v.get(k)
-                .and_then(|x| x.as_str())
-                .unwrap_or_default()
-                .to_string()
-        };
-        Ok(Facts {
-            id: s("id"),
-            workspace: s("workspace_root"),
-            items: v.get("items").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-            model: s("model_id"),
-            provider: v
-                .get("provider_choice")
-                .and_then(|x| x.as_str())
-                .map(String::from),
-        })
+        Ok(facts_of(&v))
     }
 
     fn nowhere(&self, endpoint: &Endpoint) -> String {
@@ -1972,33 +2126,36 @@ impl Move {
 
     /// The session's daemon on the host - the same session id, so a head that knows the id
     /// finds it wherever it is. `to` carries the resolved binaries: the host's installed
-    /// `harnessd` when it is this build, the one this move built otherwise.
+    /// `harnessd` when it is this build, the one this move built otherwise. It is handed the seat
+    /// the source recorded for the session ([`Seat`]), which is the whole of the point: a daemon
+    /// started with no `--mode` and no `--bash` opens a moved session at a point nobody chose, with
+    /// no shell in it.
     fn start_daemon(
         &self,
         landed: &Landed,
+        facts: &Facts,
         to: &Endpoint,
         say: &mut Say<'_>,
     ) -> Result<(), String> {
         let socket = to.daemon_socket(&self.session);
         let log = format!("{}/.letibot/{}.log", to.root, self.session);
-        let script = format!(
-            "set -e\n\
-             mkdir -p {dir}\n\
-             if [ -S {sock} ]; then echo running; exit 0; fi\n\
-             cd {ws}\n\
-             SETSID=$(command -v setsid 2>/dev/null || true)\n\
-             $SETSID nohup {bin}/harnessd --workspace {ws} --store {store} --socket {sock} \
-                --session {session} --idle-exit 0 --no-queue \
-                >>{log} 2>&1 </dev/null &\n\
-             echo started\n",
-            dir = sh_quote(&format!("{}/.letibot", to.root))?,
-            sock = sh_quote(&socket)?,
-            ws = sh_quote(&landed.workspace)?,
-            bin = sh_quote(&to.harness_dir())?,
-            store = sh_quote(&to.store)?,
-            session = sh_quote(&self.session)?,
-            log = sh_quote(&log)?,
-        );
+        // The door the session answers on, and only if that box's own file has it: a daemon handed
+        // a provider the box does not know refuses to start, and a session with no daemon at all is
+        // a worse outcome than one that opens on the box's default and is told why.
+        let door = self.destination_door(facts.provider.as_deref(), to, say)?;
+        let script = daemon_start_script(
+            &Launch {
+                dir: &format!("{}/.letibot", to.root),
+                socket: &socket,
+                log: &log,
+                workspace: &landed.workspace,
+                bin: &to.harness_dir(),
+                store: &to.store,
+                session: &self.session,
+            },
+            &facts.seat,
+            door.as_deref(),
+        )?;
         let out = to.run(&script)?;
         if !out.status.success() {
             return Err(format!(
@@ -2019,7 +2176,43 @@ impl Move {
             self.to.name,
             self.session,
         ));
+        say(&seat_line(
+            &facts.seat,
+            &self.from.name,
+            &to.name,
+            door.as_deref(),
+        ));
         Ok(())
+    }
+
+    /// The provider to hand the destination's daemon: the one the session's own row pins, when that
+    /// box declares the door. `None` is "it starts on what that box answers with", and the operator
+    /// hears which of the two it is.
+    fn destination_door(
+        &self,
+        provider: Option<&str>,
+        to: &Endpoint,
+        say: &mut Say<'_>,
+    ) -> Result<Option<String>, String> {
+        // `provider_choice` is `door` or `door/model`; the daemon is handed the door, and the
+        // session's own row picks the model off it at open, as a resume does here.
+        let Some(pinned) = provider.map(|p| p.split('/').next().unwrap_or(p).trim().to_string())
+        else {
+            return Ok(None);
+        };
+        if pinned.is_empty() {
+            return Ok(None);
+        }
+        if provider_doors(to).iter().any(|d| d == &pinned) {
+            return Ok(Some(pinned));
+        }
+        say(&format!(
+            "`{pinned}` is not a door in `{}`'s ~/.config/letibot/providers.toml, so its daemon \
+             starts on that box's own default. Put the `[{pinned}]` table there, or answer the \
+             chooser the session opens with, for it to answer on `{pinned}`",
+            to.name
+        ));
+        Ok(None)
     }
 
     /// The socket a head reaches that daemon on, forwarded to this box over `ssh -L`. A
@@ -2062,7 +2255,7 @@ impl Move {
     /// Where a moved session is recorded - beside the launcher's own daemon records, so a head
     /// finds it by looking in the rundir. Named by the SESSION, not by a workspace hash: a forward
     /// is not a folder's daemon, which may still be running for the sessions that stayed.
-    fn record(&self, landed: &Landed, say: &mut Say<'_>) -> Result<(), String> {
+    fn record(&self, landed: &Landed, facts: &Facts, say: &mut Say<'_>) -> Result<(), String> {
         let path = record_path(&self.session);
         // A session that came home has no forward to record: leaving the record behind would
         // send the next attach to a socket nothing listens on and re-establish against a host that
@@ -2087,11 +2280,17 @@ impl Move {
             "host": if self.to.is_local() { LOCAL } else { &self.to.name },
             "session": self.session,
             "branch": landed.branch,
-            "role": "",
-            "model": "",
-            "answers": "",
+            // The seat the host's daemon was handed, in the launcher's own shape. `--ls` and
+            // `--status` read these files, and a moved session with a shell listed as one without
+            // is a wrong answer about the session the operator is about to open.
+            "role": facts.role.as_deref().unwrap_or(""),
+            "model": facts.model,
+            "provider": facts.provider.as_deref().unwrap_or(""),
+            "mode": facts.seat.mode.as_deref().unwrap_or(""),
+            "answers": answers_word(facts),
             "dialect": "",
-            "bash": false,
+            "bash": facts.seat.bash_on(),
+            "grants": facts.seat.grants_ro,
             "started": now_ms().to_string(),
         });
         std::fs::write(
@@ -2127,12 +2326,8 @@ impl Move {
         )?;
         let v: serde_json::Value =
             serde_json::from_str(json.trim()).map_err(|e| format!("reading the row: {e}"))?;
-        let ws = v
-            .get("workspace_root")
-            .and_then(|x| x.as_str())
-            .unwrap_or_default()
-            .to_string();
-        if ws.is_empty() {
+        let facts = facts_of(&v);
+        if facts.workspace.is_empty() {
             return Err(format!(
                 "{} is not in `{}`'s store any more. Nothing was re-established — run \
                  `letibot session list` here to see where it went.",
@@ -2140,12 +2335,193 @@ impl Move {
             ));
         }
         let landed = Landed {
-            workspace: ws,
+            workspace: facts.workspace.clone(),
             branch: format!("remote/{}", short_id(&self.session)),
         };
-        self.start_daemon(&landed, &to, say)?;
+        self.start_daemon(&landed, &facts, &to, say)?;
         self.forward(&to, &self.session, say)?;
-        self.record(&landed, say)
+        self.record(&landed, &facts, say)
+    }
+}
+
+// -------------------------------------------------------------------------------------------
+// The daemon the move starts on the host
+// -------------------------------------------------------------------------------------------
+
+impl Seat {
+    /// Whether to hand the destination's daemon `--bash`. `harnessd`'s own default is NO shell
+    /// (`allow_bash` is false), so a source that recorded nothing gets `scripts/letibot`'s default
+    /// instead - a shell - and the line the operator reads says that is what happened rather than
+    /// that a fact was found.
+    fn bash_on(&self) -> bool {
+        self.bash.unwrap_or(true)
+    }
+}
+
+/// Where the daemon a move starts runs. Every field is a path on the HOST, where the script runs:
+/// the script builder takes this instead of seven separate strings.
+#[derive(Debug, Clone, Copy)]
+struct Launch<'a> {
+    dir: &'a str,
+    socket: &'a str,
+    log: &'a str,
+    workspace: &'a str,
+    bin: &'a str,
+    store: &'a str,
+    session: &'a str,
+}
+
+/// The script that starts a moved session's daemon. The flags the move decides on are written on
+/// the daemon's own line, so the ssh log reads as the argv it is; the grants ride in the positional
+/// parameters, because a path with a space in it survives `"$@"` and does not survive a `$VAR`.
+/// Each grant is checked for existence where it will be read, which is what the launcher does
+/// before passing one: a `--grant-ro` naming a directory that is not there is a daemon that refuses
+/// to start.
+fn daemon_start_script(
+    at: &Launch<'_>,
+    seat: &Seat,
+    provider: Option<&str>,
+) -> Result<String, String> {
+    let Launch {
+        dir,
+        socket,
+        log,
+        workspace,
+        bin,
+        store,
+        session,
+    } = *at;
+    let mut argv: Vec<&str> = vec![
+        "--workspace",
+        workspace,
+        "--store",
+        store,
+        "--socket",
+        socket,
+        "--session",
+        session,
+        // Never idle out: this daemon is the session's home on a box nobody is logged into, and a
+        // head reaches it over a forward that may sleep.
+        "--idle-exit",
+        "0",
+        // The merge queue belongs to the folder's daemon on the box the operator works from.
+        "--no-queue",
+    ];
+    // The point the session ran at. The destination's store has no row for a folder it has just
+    // been handed, so without this it opens wherever that box's default says.
+    if let Some(mode) = &seat.mode {
+        argv.extend(["--mode", mode]);
+    }
+    if let Some(door) = provider {
+        argv.extend(["--provider", door]);
+    }
+    // Without this the seat has NO shell (`allow_bash` is false in `harnessd`'s config), which is
+    // the bug; a source that recorded no shell is honoured, because a move is not where a seat is
+    // widened.
+    if seat.bash_on() {
+        argv.push("--bash");
+    }
+    let mut flags = String::new();
+    for word in &argv {
+        flags.push(' ');
+        // The NAMES are this file's own literals and go on unquoted; only what came from a store or
+        // a path is quoted. The ssh log then reads as the argv the daemon was handed.
+        if word.starts_with("--") {
+            flags.push_str(word);
+        } else {
+            flags.push_str(&sh_quote(word)?);
+        }
+    }
+    let mut script = format!(
+        "set -e\nmkdir -p {dir}\nif [ -S {sock} ]; then echo running; exit 0; fi\ncd {ws}\n\
+         SETSID=$(command -v setsid 2>/dev/null || true)\nset --\n",
+        dir = sh_quote(dir)?,
+        sock = sh_quote(socket)?,
+        ws = sh_quote(workspace)?,
+    );
+    for grant in &seat.grants_ro {
+        let grant = sh_quote(grant)?;
+        script.push_str(&format!(
+            "if [ -e {grant} ]; then set -- \"$@\" --grant-ro {grant}; fi\n"
+        ));
+    }
+    script.push_str(&format!(
+        "$SETSID nohup {bin}/harnessd{flags} \"$@\" >>{log} 2>&1 </dev/null &\necho started\n",
+        bin = sh_quote(bin)?,
+        log = sh_quote(log)?,
+    ));
+    Ok(script)
+}
+
+/// The doors a box's `providers.toml` declares, as its `[name]` tables: the same reading the
+/// launcher makes before it hands a `--provider` anywhere. One round trip, and only when there is a
+/// door to check for. A file that cannot be read answers with no doors, which is the same outcome
+/// as one with none in it: the daemon starts on the box's default and the operator is told.
+fn provider_doors(endpoint: &Endpoint) -> Vec<String> {
+    let script = "sed -n 's/^[[:space:]]*\\[\\([A-Za-z0-9_.-]*\\)\\].*/\\1/p' \
+         \"$HOME/.config/letibot/providers.toml\" 2>/dev/null";
+    endpoint
+        .read_step(script)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The line that says what the moved session opens WITH, and where each answer came from. The
+/// point, the shell and the grants are all read off a box the operator has just left, so a silent
+/// default is exactly what made a moved session useless with nothing in the output to say why.
+fn seat_line(seat: &Seat, from: &str, to: &str, door: Option<&str>) -> String {
+    let mut parts: Vec<String> = vec![match (&seat.mode, seat.mode_from.as_deref()) {
+        (Some(m), Some("session")) => {
+            format!("point `{m}`, from its own row, which travels with the session")
+        }
+        (Some(m), Some("project")) => format!(
+            "point `{m}`, from `{from}`'s row for that folder - the destination keeps no row for a \
+             folder it has just been handed"
+        ),
+        (Some(m), Some("record")) => {
+            format!("point `{m}`, from the record of how `{from}` started that folder's daemon")
+        }
+        (Some(m), Some(_)) => format!("point `{m}`, as the source recorded it"),
+        (Some(m), None) => format!("point `{m}`"),
+        (None, _) => format!(
+            "NO POINT: nothing at the source records one, so the daemon starts with no `--mode` and \
+             the session opens at `{to}`'s default for that folder. `/mode NAME` inside it chooses \
+             one, and the next move carries it"
+        ),
+    }];
+    parts.push(match seat.bash {
+        Some(true) => "shell on, as its folder's daemon record says".into(),
+        Some(false) => "shell OFF - its record says it ran without one".into(),
+        None => "shell on, the launcher's default: nothing at the source recorded one".into(),
+    });
+    parts.push(match seat.grants_ro.len() {
+        0 => "no read-only grants recorded - a build that needs `~/.cargo` in the view wants them \
+              granted on that box"
+            .into(),
+        1 => "1 read-only grant, where the destination has the directory".into(),
+        n => format!("{n} read-only grants, where the destination has the directories"),
+    });
+    if let Some(d) = door {
+        parts.push(format!(
+            "answering on `{d}`, the door the session chose and `{to}` has"
+        ));
+    }
+    if let Some(why) = &seat.mode_unreadable {
+        parts.push(format!("its recorded point was NOT passed: {why}"));
+    }
+    format!("its seat: {}", parts.join("; "))
+}
+
+/// The word for what answers the session's turns, in the shape the launcher's record uses: a cloud
+/// door (`door` or `door/model`), or the model the row carries when the session never switched.
+fn answers_word(facts: &Facts) -> String {
+    match facts.provider.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => p.to_string(),
+        _ => facts.model.clone(),
     }
 }
 
@@ -2601,18 +2977,31 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         let row = store.session(&id).map_err(|e| e.to_string())?;
         let body = match row {
             None => serde_json::Value::Null,
-            Some(s) => serde_json::json!({
-                "id": s.id,
-                "title": s.title,
-                "model_id": s.model_id,
-                "dialect_sha": s.dialect_sha,
-                "workspace_root": s.workspace_root,
-                "owner": s.owner,
-                "role": s.role,
-                "provider_choice": s.provider_choice,
-                "items": s.items,
-                "lives_on": s.lives_on,
-            }),
+            Some(s) => {
+                // How the session was RUN here, for the move that starts its daemon somewhere else:
+                // the point from the rows, the shell and grants from the record this box's launcher
+                // left beside its socket. A move reads them from here exactly as it reads its own.
+                let seat = seat_of(&store, &s.workspace_root, &id);
+                serde_json::json!({
+                    "id": s.id,
+                    "title": s.title,
+                    "model_id": s.model_id,
+                    "dialect_sha": s.dialect_sha,
+                    "workspace_root": s.workspace_root,
+                    "owner": s.owner,
+                    "role": s.role,
+                    "provider_choice": s.provider_choice,
+                    "items": s.items,
+                    "lives_on": s.lives_on,
+                    "seat": {
+                        "mode": seat.mode,
+                        "mode_from": seat.mode_from,
+                        "bash": seat.bash,
+                        "grants_ro": seat.grants_ro,
+                        "mode_unreadable": seat.mode_unreadable,
+                    },
+                })
+            }
         };
         println!(
             "{}",
@@ -3135,6 +3524,149 @@ letibot --reattach SESSION   re-establish a moved session's daemon and forwarded
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The script's arguments in the shape the tests read it by: the same call `start_daemon`
+    /// makes, with the host's paths.
+    fn script_for(seat: &Seat, provider: Option<&str>) -> String {
+        daemon_start_script(
+            &Launch {
+                dir: "/h/.letibot",
+                socket: "/h/.letibot/s-1789919514688401228.sock",
+                log: "/h/.letibot/s-1789919514688401228.log",
+                workspace: "/h/letibot-remote/letibot/123456789012",
+                bin: "/h/.letibot/bin",
+                store: "/h/.local/share/letibot",
+                session: "s-1789919514688401228",
+            },
+            seat,
+            provider,
+        )
+        .expect("a script from paths with no quote in them")
+    }
+
+    /// The daemon a move starts carries the seat the source RECORDED. `harnessd`'s own default is
+    /// no shell (`allow_bash` is false) and a destination's store has no point row for a folder it
+    /// has just been handed, so a script without these opens a session that cannot run a command -
+    /// which is what a session moved to arangodb1 came back saying (#4700).
+    #[test]
+    fn the_daemon_script_carries_the_recorded_point_the_shell_and_the_grants() {
+        let seat = Seat {
+            mode: Some("writes allowed".into()),
+            mode_from: Some("session".into()),
+            bash: Some(true),
+            grants_ro: vec!["/home/dead/.cargo".into(), "/home/dead/.rustup".into()],
+            mode_unreadable: None,
+        };
+        let script = script_for(&seat, Some("kimi-code-global"));
+        for want in [
+            "--mode 'writes allowed'",
+            "--provider 'kimi-code-global'",
+            "--bash",
+            "--grant-ro '/home/dead/.cargo'",
+            "--grant-ro '/home/dead/.rustup'",
+            "--idle-exit '0'",
+            "--no-queue",
+        ] {
+            assert!(
+                script.contains(want),
+                "the daemon's argv lacks {want}:\n{script}"
+            );
+        }
+        // A grant is only handed where the box has it: the launcher checks before it passes one,
+        // and a `--grant-ro` for a missing directory is a daemon that refuses to start.
+        assert!(
+            script.contains("if [ -e '/home/dead/.cargo' ]; then"),
+            "a grant is passed unconditionally:\n{script}"
+        );
+    }
+
+    /// A source that recorded no shell is honoured: adding one would hand the session a tool the
+    /// operator had taken away, and a move is not the place to widen a seat.
+    #[test]
+    fn a_source_that_recorded_no_shell_is_started_with_none() {
+        let seat = Seat {
+            bash: Some(false),
+            ..Seat::default()
+        };
+        let script = script_for(&seat, None);
+        assert!(
+            !script.contains("--bash"),
+            "a shell was added to a seat without one:\n{script}"
+        );
+        assert!(
+            !script.contains("--mode"),
+            "nothing recorded a point: {script}"
+        );
+        assert!(
+            !script.contains("--provider"),
+            "nothing pinned a door: {script}"
+        );
+    }
+
+    /// A point this build cannot name is SAID and not passed: `harnessd` refuses a `--mode` it
+    /// cannot parse, and a session whose daemon will not start is worse than one that opens at the
+    /// box's default with the reason in the output.
+    #[test]
+    fn a_point_this_build_cannot_name_is_said_rather_than_passed() {
+        let seat = Seat {
+            mode_unreadable: Some("its own row says `hyperdrive`: no such point".into()),
+            ..Seat::default()
+        };
+        let script = script_for(&seat, None);
+        assert!(
+            !script.contains("--mode"),
+            "an unreadable point was passed on:\n{script}"
+        );
+        let line = seat_line(&seat, "lab2x1", "arangodb1", None);
+        assert!(line.contains("NO POINT"), "{line}");
+        assert!(line.contains("hyperdrive"), "{line}");
+    }
+
+    /// Where each answer came from is in the line, because all of them are read off a box the
+    /// operator has just left - and an unrecorded shell is the launcher's default, not a fact.
+    #[test]
+    fn the_seat_line_names_where_each_answer_came_from() {
+        let line = seat_line(
+            &Seat {
+                mode: Some("allow-all".into()),
+                mode_from: Some("project".into()),
+                bash: None,
+                grants_ro: vec!["/home/dead/.cargo".into()],
+                mode_unreadable: None,
+            },
+            "lab2x1",
+            "arangodb1",
+            Some("kimi-code-global"),
+        );
+        assert!(line.contains("`allow-all`"), "{line}");
+        assert!(line.contains("lab2x1"), "{line}");
+        assert!(line.contains("the launcher's default"), "{line}");
+        assert!(line.contains("1 read-only grant"), "{line}");
+        assert!(line.contains("kimi-code-global"), "{line}");
+    }
+
+    /// The far box answers the seat as an object; a box on an older build answers none, which reads
+    /// as "nothing recorded" rather than as a crash or a guess.
+    #[test]
+    fn a_far_answer_carries_the_seat_and_an_older_box_carries_none() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"id":"s-1","workspace_root":"/h/r/1234","items":3,"model_id":"m",
+                "provider_choice":"kimi-code-global/k3.1-pro",
+                "seat":{"mode":"allow-all","mode_from":"project","bash":false,
+                        "grants_ro":["/h/.cargo"],"mode_unreadable":null}}"#,
+        )
+        .unwrap();
+        let facts = facts_of(&v);
+        assert_eq!(facts.seat.mode.as_deref(), Some("allow-all"));
+        assert_eq!(facts.seat.mode_from.as_deref(), Some("project"));
+        assert_eq!(facts.seat.bash, Some(false));
+        assert_eq!(facts.seat.grants_ro, vec!["/h/.cargo".to_string()]);
+        assert_eq!(answers_word(&facts), "kimi-code-global/k3.1-pro");
+
+        let older: serde_json::Value =
+            serde_json::from_str(r#"{"id":"s-1","workspace_root":"/w"}"#).unwrap();
+        assert_eq!(facts_of(&older).seat, Seat::default());
+    }
 
     /// The file's grammar, and that a typo is refused rather than ignored - through the one
     /// reader this box has, `crates/tools`'s: a migration and a remote session

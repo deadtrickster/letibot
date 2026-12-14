@@ -664,6 +664,79 @@ fn a_move_to_a_host_carries_the_rows_the_tree_and_the_socket() {
     assert!(log.contains("ControlMaster=auto"), "{log}");
 }
 
+/// The daemon a move starts on the host carries the SEAT the source recorded: the point from the
+/// session's own row, and the shell and its read-only grants from the record `scripts/letibot` left
+/// beside its socket. Started without them the moved session had no `bash` and no `monitor` - `harnessd`
+/// defaults to no shell - and it opened at the destination's default point, because a box has no
+/// mode row for a folder it has just been handed. That is the report from arangodb1 (#4700).
+#[test]
+fn the_daemon_a_move_starts_carries_the_seat_the_source_recorded() {
+    let f = Fixture::new("seat");
+    // The launcher's record for the folder's daemon: it was started with a shell and the toolchain
+    // grant, and one grant the destination will not have.
+    let rundir = f.run.join("letibot");
+    std::fs::create_dir_all(&rundir).unwrap();
+    let cargo = f.home.join(".cargo");
+    std::fs::create_dir_all(&cargo).unwrap();
+    std::fs::write(
+        rundir.join(format!("{}.json", key12(&f.checkout))),
+        format!(
+            r#"{{"workspace": "{}", "socket": "/r/s.sock", "pid": 4242, "bash": true,
+                 "grants": ["{}", "{}"]}}"#,
+            f.checkout.display(),
+            cargo.display(),
+            f.home.join(".rustup-absent-here").display(),
+        ),
+    )
+    .unwrap();
+
+    let out = f.migrate(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(out.status.success(), "the move failed: {text}");
+
+    // The script travels inside `bash -lc '...'`, so every quote in it is doubled. Put them back
+    // once: what is left is the shell the host was handed, and these assertions are about that.
+    let log = f.ssh_log().replace("'\\''", "'");
+    let started = log
+        .lines()
+        .find(|line| line.contains("/harnessd --workspace"))
+        .expect("a daemon started over ssh");
+    assert!(
+        started.contains("--mode 'writes allowed'"),
+        "the point the source recorded (its row says `writes-allowed`) is not on the daemon: {started}"
+    );
+    assert!(
+        started.contains("--bash"),
+        "the shell the source's daemon was started with is not on this one: {started}"
+    );
+    // A grant is handed only where the box has the directory, so it goes in behind a test for it -
+    // the launcher's own rule, and a daemon that will not start over a missing path is worse.
+    assert!(
+        log.contains(&format!(
+            "if [ -e '{}' ]; then set -- \"$@\" --grant-ro '{}'; fi",
+            cargo.display(),
+            cargo.display()
+        )),
+        "the grant the box has is not carried behind its existence check:\n{log}"
+    );
+    assert!(
+        !started.contains(".rustup-absent-here"),
+        "a grant for a directory that is not there would stop the daemon from starting: {started}"
+    );
+
+    // The output says what was carried and where each answer was read from.
+    assert!(text.contains("its seat:"), "{text}");
+    assert!(text.contains("`writes allowed`"), "{text}");
+    assert!(text.contains("daemon record"), "{text}");
+
+    // And the record a head lists on this box tells the truth about the session's seat: it used to
+    // carry `"bash": false` whatever the daemon on the host had been started with.
+    let body = std::fs::read_to_string(f.record()).unwrap();
+    assert!(body.contains("\"bash\": true"), "{body}");
+    assert!(body.contains("\"mode\": \"writes allowed\""), "{body}");
+    assert!(body.contains("leticode"), "the role is the row's: {body}");
+}
+
 /// A host that ALREADY runs this build - the fleet deploy in `~/.local/bin` - is not given a
 /// second one: nothing is compiled, and the daemon that starts is the installed binary.
 #[test]

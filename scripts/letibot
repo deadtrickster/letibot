@@ -2012,13 +2012,18 @@ version_skew_or_continue() {
 record_write() {
   rundir
   # The model the daemon was HANDED, not the local vocab's default: a `--restart` opens the daemon
-  # it stopped, so what it was started with is what the record has to carry.
-  python3 - "$RECORD" "$WORKSPACE" "$SOCKET" "$1" "$ROLE" "${MODEL_OVERRIDE:-$MODEL}" "$DIALECT" "${BASH_ON:-}" "$(answers_now)" "$PROVIDER_NAME" <<'PY'
+  # it stopped, so what it was started with is what the record has to carry. The point and the
+  # grants are written down for the same reason, and one more user: `letibot --migrate` reads this
+  # file to hand a moved session's daemon the seat it ran with, and a session that moved without
+  # its shell or its point could not run a command on the box it landed on.
+  python3 - "$RECORD" "$WORKSPACE" "$SOCKET" "$1" "$ROLE" "${MODEL_OVERRIDE:-$MODEL}" "$DIALECT" "${BASH_ON:-}" "$(answers_now)" "$PROVIDER_NAME" "${MODE:-}" "${GRANTS_RO:-}" <<'PY'
 import json, sys, time
-rec, ws, sock, pid, role, model, dialect, bash, answers, provider = sys.argv[1:11]
+rec, ws, sock, pid, role, model, dialect, bash, answers, provider, mode, grants = sys.argv[1:13]
 json.dump({"workspace": ws, "socket": sock, "pid": int(pid), "role": role, "model": model,
            "provider": provider, "answers": answers,
-           "dialect": dialect, "bash": bool(bash), "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
+           "dialect": dialect, "bash": bool(bash), "mode": mode,
+           "grants": [g for g in grants.split() if g],
+           "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")},
           open(rec, "w"))
 PY
 }
