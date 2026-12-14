@@ -739,7 +739,9 @@ hooks are asked of the QUEUE session's stack, never a reviewer's or the reviewed
 for the queue session's own prompt (`sessions/gatekeeper.rs::prompt_with`), `review_verdict` at
 `verdict()` before anything reads the decision. An answer's `brief` REPLACES the host's policy body
 (`brief_add` is appended after it and `require` becomes its rules), composed by
-`tools/src/gatekeeper.rs::review_prompt_with`; `native_policy` - the old text, byte for byte - is
+`tools/src/gatekeeper.rs::review_prompt_with`; `native_policy` - the host's own policy body, the
+pre-plugin text with the diff's base in it (`ReviewRequest::diff_from`, so a red target's commands
+run from its own cut point rather than from an empty sha) - is
 the fallback, `review_prompt` is `review_prompt_with(&req, Door::Tool, None)`, and
 `red_target_prompt` takes the same shape. A layer's `brief` stands at the `Tool` door only: rules 4
 and 5 are the DOOR's, and a headless run told to call `review_verdict` judges nothing. The floor
