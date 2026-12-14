@@ -21,6 +21,7 @@ use crate::hub::{CommandKind, DAEMON_SUBMITTER, Hub, QueuedCommand, SessionStatu
 use crate::log::LogBounds;
 use crate::origin::SessionOrigin;
 use crate::protocol::REJECT_HELD_ELSEWHERE;
+use crate::stop::StopCause;
 use crate::view::ViewBounds;
 
 /// A wake shared by every session in a registry. Not a channel: a channel needs the hub to own a
@@ -44,7 +45,7 @@ struct BellInner {
     wakes: VecDeque<(String, Wake)>,
     /// Sessions something asked to be closed. A fourth queue because the session is already out of
     /// the registry by then, and the worker must still hear it.
-    closes: VecDeque<String>,
+    closes: VecDeque<(String, StopCause)>,
     /// Wakes served in a row while the caller's clock was already due. See
     /// [`WAKES_AHEAD_OF_A_DUE_CLOCK`].
     wakes_while_due: usize,
@@ -71,7 +72,9 @@ enum Ring {
     Open(String),
     Command(String),
     Woken(String),
-    Close(String),
+    /// Let go of a session, with the cause its children's rows keep: a person's close and the idle
+    /// reaper's are the same act on the session and not the same fact about its subtree.
+    Close(String, StopCause),
 }
 
 impl Bell {
@@ -135,11 +138,11 @@ impl Bell {
         self.cv.notify_all();
     }
 
-    /// Say that `session_id` is to be let go of - see [`BellInner::closes`].
-    pub fn ring_close(&self, session_id: &str) {
+    /// Say that `session_id` is to be let go of - see [`BellInner::closes`] - and by whom.
+    pub fn ring_close(&self, session_id: &str, by: StopCause) {
         {
             let mut g = self.lock();
-            g.closes.push_back(session_id.to_string());
+            g.closes.push_back((session_id.to_string(), by));
         }
         self.cv.notify_all();
     }
@@ -216,8 +219,8 @@ impl Bell {
         loop {
             // A close comes first: the session it is about no longer exists, so every other
             // queue's entry for it would be dropped and the harness stays held for ever.
-            if let Some(id) = g.closes.pop_front() {
-                return RingWait::Ring(Ring::Close(id));
+            if let Some((id, by)) = g.closes.pop_front() {
+                return RingWait::Ring(Ring::Close(id, by));
             }
             if let Some(id) = g.opens.pop_front() {
                 return RingWait::Ring(Ring::Open(id));
@@ -1250,8 +1253,9 @@ pub enum Work {
     /// rather than a synthetic command, because there is no frame to invent.
     Woken(String),
     /// Let go of this session's harness: `CloseSession`, served after the session itself is
-    /// already gone, so the worker still has something to do.
-    Close(String),
+    /// already gone, so the worker still has something to do. The cause is the door's - the reaper
+    /// closing an idle session is not a person closing one, and each child's row keeps the word.
+    Close(String, StopCause),
 }
 
 /// Why a session could not be created.
@@ -2800,7 +2804,10 @@ impl Registry {
     /// registry's roster is what a head draws and the row is what the next daemon's listing reads.
     /// Archiving CLOSES a live session first, and the warn is sent before the close so the heads
     /// attached to it read why instead of a bare `Bye`.
-    pub fn archive(&self, session_id: &str, reason: &str) -> Result<(), String> {
+    ///
+    /// `by` is the door's own cause, carried to the close: an archive is a head's act, so the work
+    /// under the session ends with it rather than coming back on a resume.
+    pub fn archive(&self, session_id: &str, reason: &str, by: StopCause) -> Result<(), String> {
         let Some(src) = self.source() else {
             return Err("this daemon has no store, so an archive would not survive it".into());
         };
@@ -2820,7 +2827,7 @@ impl Registry {
                     }
                 ),
             );
-            self.close_session(session_id);
+            self.close_session(session_id, by);
         }
         Ok(())
     }
@@ -3077,7 +3084,9 @@ impl Registry {
                 // Not filtered on the registry holding it, unlike the two arms below: the whole
                 // point of a close is that it does not any more, and dropping the ring here would
                 // drop the harness the worker still owns.
-                RingWait::Ring(Ring::Close(id)) => return WorkOrIdle::Work(Work::Close(id)),
+                RingWait::Ring(Ring::Close(id, by)) => {
+                    return WorkOrIdle::Work(Work::Close(id, by));
+                }
                 // A wake for a session this registry does not hold is dropped, the same way a command
                 // for one is, and it is SAID, because a ring dropped in silence looks like a stuck session.
                 RingWait::Ring(Ring::Woken(id)) => {
@@ -3103,9 +3112,13 @@ impl Registry {
 
     /// Close this session here and let go of it: the registry's half of `CloseSession`. Two acts
     /// in this order, and the order is the whole of it.
-    pub fn close_session(&self, session_id: &str) -> bool {
+    ///
+    /// `by` is the door's own cause, and it is what the session's children are stopped with: a
+    /// person closing a planner ends the work under it, while the idle reaper closing the same
+    /// session for its own reasons leaves every child resumable.
+    pub fn close_session(&self, session_id: &str, by: StopCause) -> bool {
         let held = self.remove(session_id).is_some();
-        self.bell.ring_close(session_id);
+        self.bell.ring_close(session_id, by);
         held
     }
 
@@ -3297,6 +3310,9 @@ impl Registry {
                         0,
                         CommandKind::Interrupt {
                             reason: STOPPING_TURN_REASON.to_string(),
+                            // The daemon's own going, so what this stops stays resumable: a stop
+                            // the daemon made for itself is not an act anybody asked for.
+                            by: StopCause::DaemonStop,
                         },
                     );
                 }

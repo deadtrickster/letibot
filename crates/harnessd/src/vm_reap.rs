@@ -444,6 +444,9 @@ pub fn pass(
                         0,
                         letibot_sessionlog::CommandKind::Interrupt {
                             reason: why.clone(),
+                            // The daemon's own reap, and it travels with the interrupt: the child
+                            // stops its own children on it rather than claiming a parent's act.
+                            by: letibot_sessionlog::stop::StopCause::DaemonVmReap,
                         },
                     );
                 }

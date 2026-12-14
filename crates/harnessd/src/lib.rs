@@ -154,6 +154,9 @@ pub mod slash;
 pub mod standing_notes;
 /// The daemon's own record of its start and of an early end.
 pub mod start_record;
+// WHO stopped a session: the hub's spelling of a cause and the runner's, converted in one place.
+// See the module: the actor is stated by the door and travels as a value.
+pub mod stop_cause;
 pub mod store_floor;
 pub mod subagent_record;
 pub mod sudo;

@@ -381,7 +381,7 @@ fn a_child_a_daemons_idle_close_stopped_is_resumable() {
             .is_some_and(|hub| hub.status().running)
     });
 
-    sessions.close(ROOT);
+    sessions.close(ROOT, letibot_tools::builtins::task::StopBy::DaemonClose);
 
     let run = store
         .subagent_run(&handle)
@@ -406,7 +406,7 @@ fn a_child_a_daemons_idle_close_stopped_is_resumable() {
     });
     // The child's own session goes the way a daemon's tree close takes it: the registry entry is
     // what makes a session "running in this daemon", and a running session is not resumable.
-    sessions.close(&handle);
+    sessions.close(&handle, letibot_tools::builtins::task::StopBy::DaemonClose);
     assert_eq!(
         store
             .subagent_run(&handle)
@@ -501,8 +501,8 @@ fn drive_worker(
             // A session something closed: the worker's half is letting the harness go. This driver
             // is about turns, and a close is the daemon's own teardown - served here so the fixture
             // drains the bell the way the daemon does.
-            WorkOrIdle::Work(Work::Close(id)) => {
-                let _ = sessions.close(&id);
+            WorkOrIdle::Work(Work::Close(id, by)) => {
+                let _ = sessions.close(&id, letibot_harnessd::stop_cause::into_stop_by(by));
             }
         }
     }
@@ -792,6 +792,7 @@ fn a_wake_or_a_message_to_a_closed_child_is_answered_gone() {
         0,
         CommandKind::Interrupt {
             reason: "the parent is done with it".into(),
+            by: letibot_sessionlog::stop::StopCause::Parent,
         },
     );
     wait_until("the stopped child to leave the registry", || {

@@ -1306,7 +1306,7 @@ mod probe_tests {
         assert_eq!(told, vec!["s".to_string()]);
         let mut reasons = Vec::new();
         while let Some(c) = hub.try_command() {
-            if let letibot_sessionlog::CommandKind::Interrupt { reason } = c.kind {
+            if let letibot_sessionlog::CommandKind::Interrupt { reason, .. } = c.kind {
                 reasons.push(reason);
             }
         }

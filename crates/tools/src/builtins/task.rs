@@ -1279,12 +1279,6 @@ impl StopBy {
     /// [`Self::ANCESTOR`] with the separator that introduces the handle.
     const ANCESTOR_PREFIX: &'static str = "ancestor:";
 
-    /// The head kinds whose own client-request id is a PERSON's hand: exactly the four names
-    /// `letibot_sessionlog::peer::Role::of` answers [`Role::Operator`] for. Spelled here because
-    /// this crate cannot depend on that one, and pinned by
-    /// `the_operator_heads_are_the_roles_an_operator_attaches_as` in the harness, which can see both.
-    pub const OPERATOR_HEADS: [&'static str; 4] = ["tui", "remote", "acp", "editor"];
-
     /// The word the column holds. An ancestor's carries its handle after a `:`, because a session
     /// id never holds one (they are minted as `s-<digits>`, `sub-<digits>`, `cc-<uuid>` and
     /// `s-room-<key>-<escaped tag>`, and the tag's escape is `[a-z0-9_-]`), so the split is exact.
@@ -1318,6 +1312,10 @@ impl StopBy {
         match word {
             Some("parent") => StopBy::Parent,
             Some("jobs-killed") => StopBy::JobsKilled,
+            // The word this build writes for a live stop nobody owned. Without this arm it fell to
+            // the person's default below, and an unsaid stop was written and read back as a
+            // person's - an actor invented for an act nobody took.
+            Some("unsaid") => StopBy::Unsaid,
             Some(w) if w.starts_with("daemon:") => match w {
                 "daemon:stop" => StopBy::DaemonStop,
                 "daemon:vm-reap" => StopBy::DaemonVmReap,
@@ -1360,75 +1358,21 @@ impl StopBy {
         }
     }
 
-    /// The id the interrupt goes out under, so the cause arrives at the far end with the act: the
-    /// tag and the child's short id, and for an ancestor's the ACTOR after a `:` at the end. A
-    /// session id is full of the `-` every reader of this id cuts on and holds no `:`, so the actor
-    /// is the part after the colon and nothing else can be. Read back by [`Self::from_tag`].
+    /// The id the interrupt goes out under, so the act arrives at the far end named: the tag and the
+    /// child's short id, and for an ancestor's the ACTOR after a `:` at the end. A session id holds
+    /// no `:`, so the actor is the part after the colon and nothing else can be.
+    ///
+    /// An ID is what a fixture and a parent's watcher match on - it is not how the cause is read
+    /// back. The cause is a value on the interrupt itself (`CommandKind::Interrupt`'s `by`), because
+    /// reading an actor off an id was three guesses: the tag said `parent` for a person's stop, a
+    /// head's real id is `h1-7` and named no door at all, and nobody owned the words for an id the
+    /// daemon did not write.
     pub fn interrupt_id(&self, child_short: &str) -> String {
         match self {
             StopBy::Ancestor(actor) if !actor.is_empty() => {
                 format!("{}-{child_short}:{actor}", Self::ANCESTOR)
             }
             by => format!("{}-{child_short}", by.tag()),
-        }
-    }
-
-    /// The cause an interrupt carries back: the tag [`StopBy::tag`] put on the front of its
-    /// client-request id. This is what lets a stopped session stop ITS children with the cause that
-    /// stopped it, instead of claiming a parent's act when a daemon closed the session under it - a
-    /// two-level subtree the idle reaper took mid-turn used to end with every grandchild's row
-    /// saying `parent`, which is final and resumes nothing.
-    ///
-    /// `job_kill` is the tag a stop of a child carries, and seen from that child's own seat its
-    /// children are stopped by their parent. Both are final, so nothing is made resumable by the
-    /// reading.
-    /// An id carrying `ancestor:<handle>` is that session's act on a child below its own, and the
-    /// handle travels with it: a stop run down a subtree says who ran it at every level, rather
-    /// than each level claiming an act it did not take.
-    ///
-    /// An id that names none of those came in over a head, and WHOSE hand that was is a fact this
-    /// function cannot read off the id: a head's client-request id is `<head id>-<n>`, and the hub
-    /// mints a head id as `h<n>`, so `h1-7` names no kind at all. [`Self::from_tag_of`] is this door
-    /// with the kind the caller does know; the hub answers it (`Hub::kind_of`), and every door that
-    /// stops a subtree holds the command it came on.
-    pub fn from_tag(id: &str) -> StopBy {
-        Self::from_tag_of(None, id)
-    }
-
-    /// [`Self::from_tag`] with the KIND of the head that sent the id, when the caller knows it.
-    ///
-    /// This is the reading `OPERATOR_HEADS` was written for and could never reach: the kind is not
-    /// in the id (`h1-7` is a `tui`'s Esc-Esc as readily as a `remote`'s stop), so keying on the id
-    /// alone made every head's interrupt "a door that did not say who" - the misattribution the
-    /// actor work was meant to remove, one word further on (R538, from the review of main's actor
-    /// commit). A kind that is an operator's IS a person's act.
-    pub fn from_tag_of(kind: Option<&str>, id: &str) -> StopBy {
-        let head = id.split('-').next().unwrap_or("");
-        // An ancestor's id carries the actor AFTER a `:` at its end (see [`Self::interrupt_id`]), so
-        // the handle is read from the whole id rather than from the head, which a handle full of `-`
-        // would cut in half. An id with no colon is a door that carried no handle: still an
-        // ancestor's stop, still final.
-        if head == Self::ANCESTOR {
-            return StopBy::Ancestor(
-                id.split_once(':')
-                    .map(|(_, actor)| actor.to_string())
-                    .unwrap_or_default(),
-            );
-        }
-        match head {
-            "daemon_close" => StopBy::DaemonClose,
-            "daemon_stop" => StopBy::DaemonStop,
-            "daemon_vm_reap" => StopBy::DaemonVmReap,
-            "jobs_killed" => StopBy::JobsKilled,
-            "job_kill" => StopBy::Parent,
-            // An id that spells a head kind itself: the shape a door may write and a test does.
-            head if Self::OPERATOR_HEADS.contains(&head) => StopBy::Person,
-            // No tag of ours and no kind spelled in the id: the caller's reading of the head is the
-            // only one left, and without it nobody said who stopped the child.
-            _ => match kind {
-                Some(kind) if Self::OPERATOR_HEADS.contains(&kind.trim()) => StopBy::Person,
-                _ => StopBy::Unsaid,
-            },
         }
     }
 

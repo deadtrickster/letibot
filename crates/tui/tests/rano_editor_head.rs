@@ -472,7 +472,7 @@ fn the_editor_head_attaches_prompts_streams_answers_and_interrupts() {
         .expect("the interrupt is on the session's queue");
     assert_eq!(queued.head_id, hello.head_id);
     assert!(
-        matches!(&queued.kind, CommandKind::Interrupt { reason } if reason == REASON),
+        matches!(&queued.kind, CommandKind::Interrupt { reason, .. } if reason == REASON),
         "the reason the operator gave is what the turn is stopped with: {:?}",
         queued.kind
     );

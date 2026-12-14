@@ -78,10 +78,19 @@ fn a_stop_closes_the_session_here_so_its_placement_can_settle() {
              no door to come home through"
         );
         match registry.next_work_until(Some(Instant::now() + Duration::from_millis(100))) {
-            WorkOrIdle::Work(Work::Close(id)) => {
+            WorkOrIdle::Work(Work::Close(id, by)) => {
                 assert_eq!(
                     id, SESSION,
                     "the close names the session the bridge stopped"
+                );
+                // A bridge's head is the operator's on the socket and NOT a person (R535): the stop
+                // it sends is nobody's act, which is still FINAL - what it ends stays ended rather
+                // than coming back on a resume - and does not name a hand that was not there. The
+                // daemon's own word (`daemon:close`) is what it would say if it were the reaper's.
+                assert_eq!(
+                    by,
+                    letibot_sessionlog::stop::StopCause::Unsaid,
+                    "a bridge's `leticode_stop` is a seat's act, neither a person's nor the daemon's"
                 );
                 break;
             }

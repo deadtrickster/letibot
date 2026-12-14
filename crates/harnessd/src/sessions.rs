@@ -3628,7 +3628,11 @@ impl<'a> Sessions<'a> {
 
     /// Close one session this worker holds: its harness, every per-session table and its registry entry.
     /// `None` for a session this worker does not hold, else where the work went - see [`Sessions::close_backends`].
-    pub fn close(&mut self, session_id: &str) -> Option<String> {
+    ///
+    /// `by` is WHO closed it, which is what its children are stopped with: a person closing a
+    /// session ends the work under it, while the idle reaper closing the same session for its own
+    /// reasons leaves every child resumable.
+    pub fn close(&mut self, session_id: &str, by: StopBy) -> Option<String> {
         // A closed session takes no turn, so the room notes queued for one are for nobody - but
         // they are still that session's record, so they are kept under its own logs instead of
         // going with the queue, which is memory.
@@ -3668,8 +3672,10 @@ impl<'a> Sessions<'a> {
             // model call answers only when that call ends - minutes, or never, and the whole daemon
             // (a new session's open, the idle exit, the stop) queues behind it.
             let closed = self.courts.get(session_id).and_then(|court| {
+                let id = id.clone();
+                let by = by.clone();
                 court.ask_within(CLOSE_PATIENCE, move |s: &mut Sessions<'static>| {
-                    s.close(&id)
+                    s.close(&id, by)
                 })
             });
             // The court's own close took the registry entry with it, which is what an answer
@@ -3711,9 +3717,10 @@ impl<'a> Sessions<'a> {
         }
         let said = match &held {
             Some(h) => {
-                // The daemon closing THIS session is not a person stopping these children: each row
-                // keeps the word, and a child closed this way stays resumable.
-                h.stop_children(StopBy::DaemonClose);
+                // The door's own cause, which the close carried: a person closing this session is
+                // not the daemon letting go of it, and each child's row keeps the word - a child a
+                // person closed is not brought back, while one the daemon closed is.
+                h.stop_children(by);
                 h.close_backend()
             }
             None => None,
@@ -3783,7 +3790,9 @@ impl<'a> Sessions<'a> {
                 _ => false,
             };
             if eligible {
-                self.close(&id);
+                // A child session the daemon parks: its own record's cause is the daemon's, so what
+                // this stops stays resumable - `closed_by_daemon` settles the row right below.
+                self.close(&id, StopBy::DaemonClose);
                 // The daemon's own close of a CHILD session settles that session's own record too:
                 // the row is the spawn's and a session held here has no slot to settle from, so
                 // without this it says `running` for ever and `task_resume` refuses a dead child.
@@ -4853,7 +4862,7 @@ impl<'a> Sessions<'a> {
                     }
                 }
             }
-            CommandKind::Interrupt { reason } => {
+            CommandKind::Interrupt { reason, by } => {
                 // A stop delivered to a session the daemon does not hold belongs to the thread that owns
                 // it.
                 if self.hand_back_to_the_owner(session_id, &hub, cmd) {
@@ -4863,16 +4872,26 @@ impl<'a> Sessions<'a> {
                 // whether or not a turn is running: the children are stopped before it, so nothing
                 // is left computing for nobody. Parents own their children's lifecycle.
                 if let Some(h) = self.open.get_mut(session_id) {
-                    // The cause rides the stop that reached this session: a daemon closing it interrupts
-                    // with `daemon_close` and its children are stopped by the daemon, while a stop that
-                    // came in over a head is this session's own act and its children go with it. WHOSE
-                    // head it was is the hub's to say: a head's request id is `h<n>-<seq>` and names no
-                    // kind, so the kind is read off the head the command came on (R538).
-                    let kind = hub.as_ref().and_then(|hub| hub.kind_of(&cmd.head_id));
-                    h.stop_children(StopBy::from_tag_of(kind.as_deref(), &cmd.client_request_id));
+                    // The cause is the one the DOOR stated and the interrupt carried: a daemon
+                    // closing it interrupts with `daemon:close` and its children are stopped by
+                    // the daemon, while a stop that came in over a person's head ends the work it
+                    // was running. Nothing here reads the request id.
+                    h.stop_children(crate::stop_cause::into_stop_by(by.clone()));
                     // A parked turn is still owed, so a stop between turns is the one way to
-                    // end it before the reset.
+                    // end it before the reset. And because a park ends no turn, nothing else says
+                    // this child's ending: without the line below, the row its parent counts by
+                    // keeps `running` - or the `stopping` a `job_kill` published over it - for the
+                    // rest of the daemon's life.
                     if let Some(said) = h.interrupt_a_park(reason) {
+                        if let Some(parent) = h.config().parent_session_id.clone() {
+                            crate::harness::a_parked_childs_turn_ended(
+                                &self.registry,
+                                &self.parts.trees,
+                                &parent,
+                                session_id,
+                                &said,
+                            );
+                        }
                         return Outcome::Failed(said);
                     }
                 }

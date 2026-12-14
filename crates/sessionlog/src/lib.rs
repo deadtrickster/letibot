@@ -73,6 +73,9 @@ pub mod question;
 pub mod registry;
 pub mod scrub;
 pub mod server;
+// Who is stopping a session, carried from the door that took the act to the row it is written on.
+// See [`stop`]: the actor is stated by the door, never inferred from an id or a slot.
+pub mod stop;
 pub mod suggest;
 pub mod testing;
 pub mod vault;

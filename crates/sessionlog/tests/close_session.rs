@@ -96,8 +96,16 @@ fn closing_one_session_leaves_the_others_and_rings_the_worker_to_let_go() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match registry.next_work_until(Some(deadline)) {
-            WorkOrIdle::Work(Work::Close(id)) => {
+            WorkOrIdle::Work(Work::Close(id, by)) => {
                 assert_eq!(id, "s-closed");
+                // WHO closed it travels with the close, decided at the door from the connection's
+                // role: a person's close ends the work under the session, and the reaper's own
+                // close of the same session leaves it resumable.
+                assert_eq!(
+                    by,
+                    letibot_sessionlog::stop::StopCause::Person,
+                    "a `tui` head closing a session is a person's act"
+                );
                 break;
             }
             WorkOrIdle::Work(Work::Open(_))

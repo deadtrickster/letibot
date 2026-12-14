@@ -139,6 +139,7 @@ fn a_session_stopped_at_the_wall_does_not_wedge_the_daemon() {
         0,
         CommandKind::Interrupt {
             reason: "the operator stopped this session".into(),
+            by: letibot_sessionlog::stop::StopCause::Person,
         },
     );
     assert!(
@@ -154,7 +155,7 @@ fn a_session_stopped_at_the_wall_does_not_wedge_the_daemon() {
     assert!(
         probe(Duration::from_secs(10), {
             let registry = registry.clone();
-            move || registry.close_session(SLOW)
+            move || registry.close_session(SLOW, letibot_sessionlog::stop::StopCause::DaemonClose)
         })
         .is_some(),
         "the close of the stopped session never returned"

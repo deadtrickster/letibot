@@ -3932,6 +3932,9 @@ fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
         StopBy::DaemonStop,
         StopBy::DaemonVmReap,
         StopBy::JobsKilled,
+        // The one an earlier build wrote and could not read back: `unsaid` fell through to the
+        // person's default, so every unsaid stop became a person's on the way to the row.
+        StopBy::Unsaid,
     ];
     let mut words: Vec<String> = Vec::new();
     for by in &all {
@@ -3962,118 +3965,64 @@ fn the_stop_cause_round_trips_and_its_two_defaults_are_the_safe_ones() {
         StopBy::Person,
         "a row from before the column"
     );
+    // A word this build does not know is still read as the final stop it looks like - but the one
+    // word it WRITES is not one of those, and it is read back as itself.
     assert_eq!(StopBy::from_word(Some("nonsense")), StopBy::Person);
-    // Only a person, its parent, a session above its parent or the jobs door ends the child for
-    // good; a daemon's word never does.
+    assert_eq!(StopBy::from_word(Some("unsaid")), StopBy::Unsaid);
+    assert!(
+        StopBy::from_word(Some("unsaid")).is_final(),
+        "an unsaid stop refuses a resume, which is the safe way to be wrong"
+    );
+    // Only a person, its parent, a session above its parent, the jobs door or a door that did not
+    // say who ends the child for good; a daemon's word never does.
     for by in &all {
         assert_eq!(
             by.is_final(),
             matches!(
                 by,
-                StopBy::Person | StopBy::Parent | StopBy::Ancestor(_) | StopBy::JobsKilled
+                StopBy::Person
+                    | StopBy::Parent
+                    | StopBy::Ancestor(_)
+                    | StopBy::JobsKilled
+                    | StopBy::Unsaid
             ),
             "finality is decided by who acted, not by the word: {by:?}"
         );
     }
-    // The tag is the interrupt's prefix on the wire, and a person's door keeps the old word.
+    // The tag is the interrupt's prefix, and a person's door keeps the old word.
     assert_eq!(StopBy::Person.tag(), "job_kill");
     assert_eq!(StopBy::Parent.tag(), "job_kill");
     assert_eq!(StopBy::DaemonClose.tag(), "daemon_close");
 }
 
-/// The cause rides the interrupt it came on: `from_tag` reads back what `tag` wrote, and the two
-/// readings that are NOT a round trip are the ones that matter - a stop of a child seen from that
-/// child's own seat stops ITS children as their parent, and an id with no tag of ours came in over
-/// a head, which is a person's act. Both are final, so no reading makes a child resumable that a
-/// person ended.
+/// The interrupt's ID names the act, and an ancestor's carries its handle: a session id is full of
+/// the `-` every reader of an id cuts on and holds no `:`, so the actor is the part after the colon
+/// and nothing else can be. The id is what a fixture and a parent's watcher match on; it is NOT how
+/// the cause comes back - that is a value on the interrupt itself (`crate::stop_cause`), because a
+/// head's real id is `h1-7` and names no door.
 #[test]
-fn the_cause_rides_the_interrupt_it_came_on() {
-    for by in [
-        StopBy::DaemonClose,
-        StopBy::DaemonStop,
-        StopBy::DaemonVmReap,
-        StopBy::JobsKilled,
-    ] {
-        let id = format!("{}-shortid", by.tag());
-        assert_eq!(StopBy::from_tag(&id), by, "the tag of {by:?}");
-    }
-    // The three closes are the daemon's own acts, and a child they stopped stays the parent's to
-    // bring back. A job the daemon killed is final, because somebody asked for that job to go.
-    assert!(!StopBy::from_tag("daemon_close-x").is_final());
-    assert!(!StopBy::from_tag("daemon_stop-x").is_final());
-    assert!(!StopBy::from_tag("daemon_vm_reap-x").is_final());
-    assert!(StopBy::from_tag("jobs_killed-x").is_final());
-    // `job_kill` is one tag for a person and a parent: from the stopped child's seat, its own
-    // children are stopped by their parent.
-    assert_eq!(StopBy::from_tag("job_kill-shortid"), StopBy::Parent);
-    // No tag of ours: a head's own id is `"<head kind>-<n>"`, and only the four kinds an operator
-    // attaches as are a PERSON's hand. Any other name is a door that did not say who acted.
-    assert_eq!(StopBy::from_tag("tui-42"), StopBy::Person);
-    assert_eq!(StopBy::from_tag("remote-7"), StopBy::Person);
-    assert_eq!(StopBy::from_tag("acp-1"), StopBy::Person);
-    assert_eq!(StopBy::from_tag("editor-900"), StopBy::Person);
-    assert_eq!(StopBy::from_tag("subagents-model"), StopBy::Unsaid);
-    assert_eq!(StopBy::from_tag(""), StopBy::Unsaid);
-    assert_eq!(StopBy::from_tag("a-heads-id"), StopBy::Unsaid);
-    assert_eq!(StopBy::from_tag("nothing-of-ours").as_word(), "unsaid");
-    assert!(StopBy::from_tag("job_kill-x").is_final());
-    assert!(
-        StopBy::from_tag("nothing-of-ours").is_final(),
-        "an unsaid stop refuses a resume, which is the safe way to be wrong"
-    );
-    // A REAL head request id names no kind at all - `Client::next_id` writes `{head_id}-{n}` and the
-    // hub mints the head id as `h<n>` - so the kind is the caller's, and the two readings differ
-    // exactly there: this door alone cannot tell a person's Esc-Esc from the bridge's stop.
+fn the_interrupts_id_names_the_act_and_carries_an_ancestors_handle() {
+    assert_eq!(StopBy::Person.interrupt_id("a1b2c3d4"), "job_kill-a1b2c3d4");
     assert_eq!(
-        StopBy::from_tag("h1-7"),
-        StopBy::Unsaid,
-        "an id with no tag of ours says nothing about whose hand it was"
+        StopBy::DaemonClose.interrupt_id("a1b2c3d4"),
+        "daemon_close-a1b2c3d4"
     );
-    assert_eq!(StopBy::from_tag_of(Some("tui"), "h1-7"), StopBy::Person);
-    assert_eq!(StopBy::from_tag_of(Some("acp"), "h2-1"), StopBy::Person);
-    assert_eq!(
-        StopBy::from_tag_of(Some("remote"), "h9-3"),
-        StopBy::Person,
-        "a `remote` head is one of the four an operator attaches as"
-    );
-    assert_eq!(
-        StopBy::from_tag_of(Some("probe"), "h4-2"),
-        StopBy::Unsaid,
-        "a head that is nobody's hand says so"
-    );
-    assert_eq!(
-        StopBy::from_tag_of(Some("tui"), "daemon_close-x"),
-        StopBy::DaemonClose,
-        "a tag of the daemon's is the stronger reading: the head cannot override it"
-    );
-    // An ancestor's id carries the actor after a `:` at its end (`interrupt_id`), because a session
-    // id is full of the `-` this reader cuts on. The round trip is the proof of the encoding, so it
-    // is run over the shapes a real handle comes in: a bare id, a subhandle, a bridge's uuid.
     for actor in [
         "s-parent",
         "s-1793291906601242000",
         "s-1793291906601242000-sub-1797179848929355000",
         "cc-1f2e3d4c-5b6a-7890-abcd-ef1234567890",
     ] {
-        let by = StopBy::Ancestor(actor.to_string());
-        let id = by.interrupt_id("a1b2c3d4");
-        assert_eq!(
-            StopBy::from_tag(&id),
-            by,
-            "the actor {actor} through the id {id}"
-        );
+        let id = StopBy::Ancestor(actor.to_string()).interrupt_id("a1b2c3d4");
+        assert_eq!(id, format!("ancestor-a1b2c3d4:{actor}"));
         assert!(
-            StopBy::from_tag(&id).is_final(),
-            "an ancestor's stop is final"
+            id.split_once(':').is_some_and(|(_, a)| a == actor),
+            "the handle {actor} is the whole part after the colon: {id}"
         );
     }
-    // A door that carried no handle still says a session above the parent acted, and it is still
-    // final: the word is not the handle.
-    let bare = StopBy::Ancestor(String::new()).interrupt_id("a1b2c3d4");
+    // A door that carried no handle still says a session above the parent acted.
     assert_eq!(
-        StopBy::from_tag(&bare),
-        StopBy::Ancestor(String::new()),
-        "{bare} is an ancestor's stop with no actor named"
+        StopBy::Ancestor(String::new()).interrupt_id("a1b2c3d4"),
+        "ancestor-a1b2c3d4"
     );
-    assert!(StopBy::from_tag(&bare).is_final());
 }

@@ -1356,6 +1356,7 @@ fn esc() -> letibot_sessionlog::hub::QueuedCommand {
         enqueued_ms: 0,
         kind: letibot_sessionlog::hub::CommandKind::Interrupt {
             reason: "esc".into(),
+            by: letibot_sessionlog::stop::StopCause::Person,
         },
     }
 }

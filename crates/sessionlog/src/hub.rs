@@ -151,6 +151,10 @@ pub enum CommandKind {
     },
     Interrupt {
         reason: String,
+        /// WHO asked for it, as the door that took the frame knew - see [`crate::stop::StopCause`].
+        /// Carried rather than inferred: the head's own client-request id is `h<n>-<m>` and names
+        /// no door, and a slot's memory of a stop is missing for a child nobody holds.
+        by: crate::stop::StopCause,
     },
     /// A parent speaking to one of its own subagents while that child is in flight: a live
     /// correction delivered into the turn already running.
@@ -188,16 +192,11 @@ pub enum CommandKind {
     },
     /// A person's answer to that ask, from the head the card was sent to: accepted only while
     /// the request is open and only from that head.
-    ModeConsent {
-        req_id: String,
-        yes: bool,
-    },
+    ModeConsent { req_id: String, yes: bool },
     /// The asker takes its own [`CommandKind::ModeConfirm`] back, by the `client_request_id` it
     /// sent that ask under, because it stopped waiting. A refusal: the ask is closed and nothing
     /// is applied. An ask still in this queue never reaches a card ([`Hub::submit`]).
-    ModeWithdraw {
-        ask: String,
-    },
+    ModeWithdraw { ask: String },
     /// An operator's own call, admitted before it runs. It carries what the daemon needs to write
     /// the admission as a person's act.
     OperatorCall {
@@ -256,15 +255,10 @@ pub enum CommandKind {
         spill: Option<ShellSpill>,
     },
     /// A slash command for the daemon: `flowy ...`, `models ...`.
-    Slash {
-        line: String,
-    },
+    Slash { line: String },
     /// Read a window of one background job's output, for a head's jobs pane. A command rather
     /// than a request-answered frame, because it reaches the worker that owns the exec host.
-    ReadJobOutput {
-        job: String,
-        offset: u64,
-    },
+    ReadJobOutput { job: String, offset: u64 },
     /// A head took its queued prompts back - the operator pulled the line into the composer to
     /// edit it. The running turn's steering poll drops the held text with it; between turns it
     /// is a no-op, because a prompt that got this far is about to run as its own turn.
@@ -283,10 +277,7 @@ pub enum CommandKind {
     /// A head settled an open request; which kind is [`Reply`]. One variant rather than two
     /// because every consumer that only cares that an answer arrived destructures with `..`,
     /// so a second variant would silently skip those arms.
-    Answer {
-        req_id: String,
-        reply: Reply,
-    },
+    Answer { req_id: String, reply: Reply },
     /// The operator answered the question a todo row waits on. Not an answer to a card: nothing
     /// is blocked on this one, the row simply becomes due.
     AnswerTodo {
@@ -2543,7 +2534,7 @@ impl Hub {
             // told as well, because the thread blocked inside a tool call is not draining that
             // queue and would otherwise sit out its whole deadline.
             let cancel = match (&kind, g.answers.clone()) {
-                (CommandKind::Interrupt { reason }, Some(sink)) => Some((sink, reason.clone())),
+                (CommandKind::Interrupt { reason, .. }, Some(sink)) => Some((sink, reason.clone())),
                 _ => None,
             };
             cancellation = cancel;
@@ -2954,28 +2945,17 @@ impl Hub {
     /// Take a queued stop, leaving every other command where it is - a wait a person ended must
     /// not eat the prompt they typed beside it. `None` when nobody asked for a stop.
     ///
-    /// The reason, the client-request id and the HEAD it came on come back together, because the id
-    /// carries who asked only as far as the daemon's own tags do (`daemon_close`, `job_kill`, an
-    /// ancestor's): a head's id is `<head id>-<n>` over this hub's own `h<n>` counter, so whose hand
-    /// it was is the KIND of that head - a fact this hub keeps and the id does not. A session that is
-    /// stopped has to stop its own children with that cause rather than its own.
-    ///
-    /// A stop the daemon submitted came on NO head: its submitter tag is the door's own mark and
-    /// not a connection, so it is answered as an empty head rather than passed on as one.
-    pub fn take_queued_interrupt(&self) -> Option<(String, String, String)> {
+    /// The reason and the CAUSE come back together, because a session that is stopped has to stop
+    /// its own children with the cause that stopped it rather than with a parent's act of its own.
+    /// The cause is the one the door stated (`CommandKind::Interrupt`'s `by`), not a reading of the
+    /// request id beside it.
+    pub fn take_queued_interrupt(&self) -> Option<(String, crate::stop::StopCause)> {
         let mut g = self.lock();
         let i = (0..g.commands.len())
             .find(|&i| matches!(g.commands[i].kind, CommandKind::Interrupt { .. }))?;
         let cmd = g.commands.remove(i)?;
         match cmd.kind {
-            CommandKind::Interrupt { reason } => {
-                let head = if cmd.head_id == DAEMON_SUBMITTER {
-                    String::new()
-                } else {
-                    cmd.head_id
-                };
-                Some((reason, cmd.client_request_id, head))
-            }
+            CommandKind::Interrupt { reason, by } => Some((reason, by)),
             _ => None,
         }
     }
@@ -3640,6 +3620,7 @@ mod mode_steering_tests {
             0,
             CommandKind::Interrupt {
                 reason: "esc".into(),
+                by: crate::stop::StopCause::Person,
             },
         );
         assert!(!hub.has_queued_prompt());
@@ -3691,6 +3672,7 @@ mod mode_steering_tests {
             0,
             CommandKind::Interrupt {
                 reason: "the parent asked for this turn to stop".into(),
+                by: crate::stop::StopCause::Parent,
             },
         );
         assert!(
@@ -3728,7 +3710,10 @@ mod mode_steering_tests {
             "nobody",
             "c3",
             0,
-            CommandKind::Interrupt { reason: "?".into() },
+            CommandKind::Interrupt {
+                reason: "?".into(),
+                by: crate::stop::StopCause::Unsaid,
+            },
         );
         match r {
             ServerFrame::Rejected { reason, .. } => assert_eq!(reason, "not attached"),

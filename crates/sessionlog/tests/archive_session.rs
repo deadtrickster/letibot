@@ -160,7 +160,11 @@ fn a_daemon_with_no_store_refuses_to_archive() {
         .create("s-1", "one", SessionWiring::default())
         .expect("a session");
     let why = registry
-        .archive("s-1", "because")
+        .archive(
+            "s-1",
+            "because",
+            letibot_sessionlog::stop::StopCause::Person,
+        )
         .expect_err("no store, no archive");
     assert!(why.contains("no store"), "{why}");
     assert!(

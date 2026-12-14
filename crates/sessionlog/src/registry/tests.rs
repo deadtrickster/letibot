@@ -566,7 +566,8 @@ fn a_stop_interrupts_the_turns_it_holds_and_starts_none() {
         Some(cmd) => assert_eq!(
             cmd.kind,
             CommandKind::Interrupt {
-                reason: STOPPING_TURN_REASON.to_string()
+                reason: STOPPING_TURN_REASON.to_string(),
+                by: crate::stop::StopCause::DaemonStop,
             },
             "the stop hands the turn the interrupt an Esc-Esc sends, and says why"
         ),
@@ -845,6 +846,7 @@ fn a_ring_whose_command_was_already_drained_does_not_return_an_empty_wake() {
         0,
         CommandKind::Interrupt {
             reason: "stop".into(),
+            by: crate::stop::StopCause::Person,
         },
     );
     assert!(a.try_command().is_some(), "the steering source took it");

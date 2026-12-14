@@ -683,6 +683,13 @@ pub fn recorded_status(run: &SubagentRun, instance: &str) -> TaskStatus {
                          brought back: {outcome}"
                     ),
                 },
+                // A door that did not say who acted. Its own arm and not the daemon's below it: the
+                // stop is FINAL (`StopBy::is_final`), so a sentence promising `task_resume` would
+                // offer a door that refuses.
+                StopBy::Unsaid => TaskStatus::Failed {
+                    why: "the door that stopped it did not say who, and it is not brought back"
+                        .into(),
+                },
                 by => TaskStatus::Failed {
                     why: format!(
                         "the daemon stopped it while it was working ({}), and nothing is running \
@@ -933,6 +940,15 @@ pub fn resumable(
                         "`{h}` ended its own turn with a job of its own still killed under it, so \
                          it is not brought back; start the work again with `task_start` if it is \
                          still wanted. Nothing was spawned."
+                    ));
+                }
+                // A door that did not say who acted: final like a person's, so no resume - and the
+                // sentence says nobody, because no person stood there.
+                StopBy::Unsaid => {
+                    return Err(format!(
+                        "`{h}` was stopped by a door that did not say who, so it is not brought \
+                         back; start the work again with `task_start` if it is still wanted. \
+                         Nothing was spawned."
                     ));
                 }
                 StopBy::Person => {

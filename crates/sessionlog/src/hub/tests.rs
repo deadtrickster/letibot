@@ -464,6 +464,7 @@ fn a_wake_handed_to_the_own_reader_is_taken_there_and_rings_nothing() {
         enqueued_ms: 0,
         kind: CommandKind::Interrupt {
             reason: "job_kill".into(),
+            by: crate::stop::StopCause::Parent,
         },
     };
     assert!(hub.give_back_to_its_own_reader(cmd));
@@ -670,6 +671,7 @@ fn a_slash_verb_never_waits_behind_a_prompt() {
             "stop",
             CommandKind::Interrupt {
                 reason: "enough".into(),
+                by: crate::stop::StopCause::Person,
             },
         ),
     ];
@@ -714,6 +716,7 @@ fn a_slash_verb_never_waits_behind_a_prompt() {
             "stop",
             CommandKind::Interrupt {
                 reason: "enough".into(),
+                by: crate::stop::StopCause::Person,
             },
         ),
         cmd("slash", verb()),
@@ -1598,28 +1601,32 @@ fn an_answer_to_an_expired_decision_is_refused_with_what_the_waiter_said() {
     );
 }
 
-/// A queued stop comes back with the id it was submitted under AND the head it came on, because the
-/// id carries who asked only as far as the daemon's own tags do: a head's id is `<head id>-<n>` and
-/// the head's KIND is the hub's own table, not a word in the id.
+/// A queued stop comes back with the CAUSE the door stated, not with a reading of the id it was
+/// submitted under: a session being stopped has to stop its own children with the act that stopped
+/// it, and an id is not a fact about who acted (a head's own id is `h1-7`, and `job_kill` is one tag
+/// for a person and a parent alike).
 #[test]
-fn a_queued_interrupt_comes_back_with_the_id_it_was_submitted_under() {
+fn a_queued_interrupt_comes_back_with_the_cause_the_door_stated() {
     let hub = Hub::new("s-stopped");
     assert!(hub.submit_daemon(
         "daemon",
         "daemon_close-shortid",
         CommandKind::Interrupt {
             reason: "the daemon closed your session".into(),
+            by: crate::stop::StopCause::DaemonClose,
         },
     ));
-    let (reason, id, head) = hub.take_queued_interrupt().expect("the stop is queued");
+    let (reason, by) = hub.take_queued_interrupt().expect("the stop is queued");
     assert_eq!(reason, "the daemon closed your session");
     assert_eq!(
-        id, "daemon_close-shortid",
-        "the tag the stopper put on the id is what its reader gets back"
+        by,
+        crate::stop::StopCause::DaemonClose,
+        "the cause travels with the interrupt, and it is what the stopped session's subtree is \
+         stopped with"
     );
-    assert_eq!(
-        head, "",
-        "a stop submitted by the daemon came on no head, and that is said rather than guessed"
-    );
+    // R541's finding, kept as a consequence rather than as a head: a stop the daemon submitted
+    // (`DAEMON_SUBMITTER`, the door's own mark and not a connection) used to come back with that
+    // sentinel where a head id was expected. There is no head in the take any more - the cause is
+    // the door's own word - so the sentinel cannot be mistaken for one.
     assert!(hub.take_queued_interrupt().is_none(), "a take is a take");
 }

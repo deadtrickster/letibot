@@ -100,8 +100,12 @@ fn read(heads: usize, state: u8) -> Priority {
 /// like), which is a person typing in an editor. Every other kind is a program's - the bridge's
 /// `remote` seat and the TUI's own one-shot commands, `flowy` - and a program's line is not a
 /// person waiting, whoever hands it the keyboard.
+///
+/// The LIST lives in `letibot_sessionlog::stop::a_persons_head`, because the door that decides a
+/// stop's cause reads it too (R535): one list, so what a person's head is cannot be one thing here
+/// and another where a stop is recorded.
 pub(crate) fn a_persons_head(kind: &str) -> bool {
-    matches!(kind.trim(), "tui" | "acp")
+    letibot_sessionlog::stop::a_persons_head(kind)
 }
 
 #[cfg(test)]

@@ -531,7 +531,7 @@ fn enter_on_a_child_the_daemon_closed_reopens_it_rather_than_saying_no_such_sess
     // The close. The head is told nothing, and nothing it does next asks for a list: the seating's
     // asks are behind it and the head asks for another a minute after an answer.
     assert!(
-        registry.close_session(CHILD),
+        registry.close_session(CHILD, letibot_sessionlog::stop::StopCause::DaemonClose),
         "the premise: the child's session was open here"
     );
     assert!(

@@ -1952,15 +1952,17 @@ pub(crate) fn serve_child_with(
             // stops it, and a stopped session that stayed would be the shape this change is against.
             ChildCommand::Stop => {
                 // The interrupt reached THIS child, so its own children go with it - and on the cause
-                // the interrupt carried, which its slot holds once a stop has marked it. A child whose
-                // slot carries no stop mark (or no slot at all, a reopened one) is leaving because its
-                // parent's line ended, which is the parent's act.
-                let by = turns
-                    .slot
-                    .as_ref()
-                    .filter(|s| s.was_killed())
-                    .map(|s| s.stop_cause())
-                    .unwrap_or(StopBy::Parent);
+                // the interrupt CARRIED, which is the door's own word for this whole subtree. It is
+                // not read off the slot: `kill_by` marks the slot only once the daemon said yes, so a
+                // child that took the stop first would claim a parent's act, and a reopened child has
+                // no slot at all - a two-level subtree then ended `parent` and nothing under it could
+                // be resumed, which is the incident this cause exists for.
+                let by = match &kind {
+                    letibot_sessionlog::CommandKind::Interrupt { by, .. } => {
+                        crate::stop_cause::into_stop_by(by.clone())
+                    }
+                    _ => unreachable!("`child_command` stops on an Interrupt and nothing else"),
+                };
                 sub.stop_children(by);
                 return ChildExit::Stopped;
             }
@@ -2356,6 +2358,28 @@ pub(crate) fn say_a_later_turns_ending(
         slot.an_ending_has_been_said();
     }
     say_a_childs_turn(registry, parent, child, state, &said, answer);
+}
+
+/// The ending a STOP gives a child whose turn was parked on a provider limit. There is no turn to
+/// end - a park leaves the turn owed and settles nothing - so no `a_child_turn_ended` reaches this
+/// child, and the row its parent counts by keeps the park's `running` (or the `stopping` a
+/// `job_kill` published over it) for the rest of the daemon's life. The stop's own sentence ends it.
+///
+/// `trees` is the PARENT's tree: this is called from the daemon's worker, which holds the child's
+/// harness and not its slot.
+pub(crate) fn a_parked_childs_turn_ended(
+    registry: &letibot_sessionlog::registry::Registry,
+    trees: &super::trees::Trees,
+    parent: &str,
+    child: &str,
+    said: &str,
+) {
+    // The slot may be gone (a child this daemon has no place for); the ROW is the parent's and is
+    // still worth saying, because a head draws it from the hub and not from the slot.
+    if let Some(slot) = trees.of(parent).and_then(|t| t.slot(child)) {
+        slot.an_ending_has_been_said();
+    }
+    say_a_childs_turn(registry, parent, child, "failed", said, None);
 }
 
 /// A turn of a child after its first: `run_turn`, with the child's record moved to `running` for its
@@ -5038,26 +5062,41 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
 
     /// The `job_kill` tool's door, where nobody named a cause. Whoever holds this runner is the one
     /// asking, so the child's own parent records a parent's stop; a stop that reaches a child through
-    /// a runner that is NOT its parent is an act by THIS session on a child below its line, and the
-    /// row names this session - `ancestor:<handle>`. It is not a person's act, and saying so was the
-    /// defect: a grandparent's `job_kill` on a grandchild recorded `person`, a sentence nobody in the
-    /// tree can check and a cause that cannot be traced back to the session that ran it. A door that
-    /// knows a PERSON acted says so with [`Self::kill_by`] instead of leaving it to be inferred here.
+    /// a runner that is NOT its parent is that session's act on a child BELOW its line -
+    /// `ancestor:<handle>` - and only when the child really is below it.
+    ///
+    /// The relation is WALKED, not assumed. The slot list is the whole tree's, so a child can name
+    /// its own parent, and a sibling can name a sibling; filing either as an ancestor was a false
+    /// sentence a reader cannot check (and a FINAL one, so a sibling's mistake refused a resume of a
+    /// child nobody above it had stopped). Anything that is not below the caller is refused here
+    /// rather than written down: whose stop it was is not a thing to guess.
     fn kill(&self, handle: &str) -> Result<String, String> {
-        let mine = self
-            .slots
-            .lock()
-            .expect("task slots")
-            .iter()
-            .any(|(h, s)| h == handle && s.owner == self.base.session_id);
-        self.kill_by(
-            handle,
-            if mine {
-                StopBy::Parent
-            } else {
-                StopBy::Ancestor(self.base.session_id.clone())
-            },
-        )
+        let me = &self.base.session_id;
+        // The cause is chosen under the lock and used OUTSIDE it: `kill_by` takes the same table
+        // itself, and a `std::sync::Mutex` held across that is a deadlock, not a wait (measured:
+        // `restart_restore::a_child_whose_record_was_never_written_is_still_listed_and_readable`
+        // hung on a child with no slot at all).
+        let by = {
+            let slots = self.slots.lock().expect("task slots");
+            match slots.iter().find(|(h, _)| h == handle) {
+                Some((_, slot)) if &slot.owner == me => StopBy::Parent,
+                Some((_, slot)) => {
+                    if below(&slots, &slot.owner, me) {
+                        StopBy::Ancestor(me.clone())
+                    } else {
+                        return Err(format!(
+                            "`{handle}` was not stopped: it is not below `{me}` in this tree, so \
+                             stopping it is not this session's act. Only the session that started \
+                             a child, or one above it, may stop it. Nothing was stopped."
+                        ));
+                    }
+                }
+                // No slot for it: the "nothing is running" refusal is `kill_by`'s, which knows how
+                // to tell a recorded child with no thread from a handle that is not a child at all.
+                None => StopBy::Parent,
+            }
+        };
+        self.kill_by(handle, by)
     }
 
     /// Stop a subagent by interrupting the turn it is running: the child spends its life inside `submit`, and
@@ -5141,6 +5180,10 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             0,
             letibot_sessionlog::CommandKind::Interrupt {
                 reason: by.stop_words(),
+                // The cause travels WITH the interrupt, so the child knows who stopped it without
+                // reading its own slot (a race: the mark lands after the daemon said yes) or its own
+                // id (which names no door), and so does a child this daemon has no slot for.
+                by: crate::stop_cause::from_stop_by(by.clone()),
             },
         );
         match &f {
@@ -5968,6 +6011,28 @@ pub(crate) fn stoppable_children(slots: &[(String, Arc<TaskSlot>)], me: &str) ->
         .filter(|(_, slot)| slot.owner == me && !slot.has_exited())
         .map(|(handle, _)| handle.clone())
         .collect()
+}
+
+/// Whether `start` is below `me` in this tree: the walk up the ownership edges, one level per
+/// session, because a slot names only the session that started it. `false` for a sibling, for the
+/// caller's own parent, and for anything the list does not reach - which is what makes `kill` refuse
+/// instead of recording an act that did not happen.
+///
+/// The hop cap is a guard against a table that was written wrong, not a real tree's depth: a cycle
+/// here would otherwise hang the daemon's worker.
+pub(crate) fn below(slots: &[(String, Arc<TaskSlot>)], start: &str, me: &str) -> bool {
+    let mut cur = start.to_string();
+    for _ in 0..64 {
+        if cur == me {
+            return true;
+        }
+        match slots.iter().find(|(h, _)| h == &cur) {
+            Some((_, slot)) => cur = slot.owner.clone(),
+            // A root, or a session this tree never held: nothing above it is in the list.
+            None => return false,
+        }
+    }
+    false
 }
 
 /// Where a subagent's ask goes: the tree's ROOT, and the answers that settle it. One function, because which

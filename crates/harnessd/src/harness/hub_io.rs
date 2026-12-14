@@ -445,25 +445,19 @@ impl SteeringSource for HubSteering {
                         None => Some(words),
                     }
                 }
-                CommandKind::Interrupt { reason } => {
+                CommandKind::Interrupt { reason, by } => {
                     // The children first, then this session: the one door an interrupt reaches a turn in
                     // flight through. Nothing here waits for the children, because a stop that blocked on
                     // its subtree would hold the turn it is stopping open.
                     //
-                    // The cause is the interrupt's own, not this session's. A daemon closing a session
-                    // interrupts it with `daemon_close`, and the children it takes down with it are
-                    // stopped by the DAEMON - final words here (`parent`) left a two-level subtree with
-                    // nothing resumable after the idle close, which is the incident this change is for.
-                    // And whose HEAD stopped it is the hub's to say: the request id is `h<n>-<seq>` and
-                    // carries no kind, so the command's own head does (R538).
-                    let by_kind = self.hub.kind_of(&cmd.head_id);
+                    // The cause is the interrupt's own, carried from the door that took it: a daemon
+                    // closing a session interrupts it with `daemon:close`, and the children it takes
+                    // down with it are stopped by the DAEMON. None of that is read off the request id
+                    // beside it - a head's own id is `h1-7` and names no door.
                     stop_children_first(
                         self.subagents.as_ref(),
                         &self.hub,
-                        letibot_tools::builtins::task::StopBy::from_tag_of(
-                            by_kind.as_deref(),
-                            &crid,
-                        ),
+                        crate::stop_cause::into_stop_by(by),
                     );
                     // And the turn's ending is told: a session the operator stopped must not ring a wake
                     // for the results it held, which is a turn nobody asked for.

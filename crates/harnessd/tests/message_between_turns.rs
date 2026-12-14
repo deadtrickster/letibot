@@ -988,6 +988,7 @@ fn a_message_to_a_child_that_is_gone_is_refused_by_name() {
         0,
         CommandKind::Interrupt {
             reason: "the test stopped this child".into(),
+            by: letibot_sessionlog::stop::StopCause::Parent,
         },
     );
     assert!(

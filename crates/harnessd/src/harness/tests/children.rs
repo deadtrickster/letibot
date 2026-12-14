@@ -1,6 +1,7 @@
 //! Subagents: spawning, worktrees, titles, stopping, and what a child hands back.
 
 use super::*;
+use crate::harness::children::below;
 
 /// A child that ran out of room says so, and not in token numbers: the wall's own Display is a
 /// page about ledgers and compaction that the parent can neither read nor act on.
@@ -1467,28 +1468,23 @@ fn a_child_its_parent_job_killed_refuses_and_names_the_parent() {
 }
 
 /// The word `person` is written by a door, not by a fixture. The door a person reaches is a head's
-/// stop of the session: the court's interrupt arm calls `stop_children`, which is
-/// `stop_all(StopBy::from_tag(&cmd.client_request_id))`, and an id carrying none of the daemon's own
-/// tags - one a head submitted - reads as the person's act. This is that call, over the runner that
-/// owns the queued child, so the row is written the way the daemon writes it. A parent asking for
-/// that child back is refused the same way, and the sentence says a person stopped it.
+/// stop of the session: the interrupt that head's connection submits carries `StopCause::Person`
+/// (decided at ATTACH from the role), and the court's arm hands it to `stop_children`. This is that
+/// cause, over the runner that owns the queued child, so the row is written the way the daemon
+/// writes it. A parent asking for that child back is refused the same way, and the sentence says a
+/// person stopped it.
 #[test]
 fn a_child_a_person_job_killed_refuses_and_says_a_person() {
-    use letibot_tools::builtins::task::{StopBy, TaskRunner as _};
+    use letibot_sessionlog::peer::Role;
+    use letibot_sessionlog::stop::StopCause;
+    use letibot_tools::builtins::task::TaskRunner as _;
     let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-person-kill");
-    // The cause the court's arm makes from a head's command, read back the way it reads it there:
-    // the request id is the hub's own (`h1-7`) and names no kind, so the head's KIND is the fact
-    // that says whose hand it was (R538; `StopBy::from_tag` alone has no kind to go on).
-    let by = StopBy::from_tag_of(Some("tui"), "h1-7");
+    // The cause the court's arm makes from the interrupt a person's own head submitted.
+    let by = crate::stop_cause::into_stop_by(StopCause::at_a_head(Role::Operator, "tui"));
     assert_eq!(
         by,
-        StopBy::Person,
-        "a person's head is the act, and neither the id nor its tag says so on its own"
-    );
-    assert_eq!(
-        StopBy::from_tag("h1-7"),
-        StopBy::Unsaid,
-        "without the kind, a head's id is a door that did not say who"
+        letibot_tools::builtins::task::StopBy::Person,
+        "a person's connection is a person's stop"
     );
     let stopped = runner.stop_all(by);
     assert_eq!(stopped.len(), 1, "the runner stops the child it owns");
@@ -1515,15 +1511,20 @@ fn a_child_a_person_job_killed_refuses_and_says_a_person() {
 
 /// A session ABOVE the parent stopped the child: a grandparent's `job_kill` reaching a grandchild.
 /// The runner that answers is the ACTOR's - it is not the child's parent, and it can see the slot
-/// only because the tree shares one place. The base decided who acted from slot ownership, so a
-/// runner that did not own the child wrote `person`: a sentence no reader in the tree can check, and
-/// a cause that cannot be traced back to the session that ran the door. The row names the actor, and
-/// the refusal says whose stop it was.
+/// only because the tree shares one place. The row names the actor, and the refusal says whose stop
+/// it was. The chain is a real one: the child's slot names its parent, and the parent's slot names
+/// the grandparent, which is the fact that makes `ancestor` true rather than assumed.
 #[test]
 fn a_grandparents_stop_names_the_actor_and_not_a_person() {
     use letibot_tools::builtins::task::{StopBy, TaskRunner as _};
     let (runner, handle, slot, store, dir) =
         a_parent_with_a_queued_child("stop-cause-ancestor-kill");
+    // The chain: the parent is itself a child of the session that will act.
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push(("s-parent".into(), Arc::new(TaskSlot::new("s-grandparent"))));
     // The actor's own runner: the same store and the same tree's slots, a different session behind
     // the door. This is what `job_kill` reaches when a session above the parent asks for a child
     // below its line.
@@ -1566,6 +1567,123 @@ fn a_grandparents_stop_names_the_actor_and_not_a_person() {
     assert!(
         !why.contains("by a person"),
         "and it does not claim a person did the thing: {why}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stop by a session that is NOT above the child is refused, and nothing is written. The slot list
+/// is the whole tree's, so a child can name its own parent and a sibling can name a sibling; filing
+/// either as an ancestor was a false sentence ("a session above its parent", which it was not) and a
+/// FINAL one, so the child's row said somebody above it had ended it when nobody had.
+#[test]
+fn a_session_that_is_not_above_the_child_stops_nothing() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-sibling");
+    // The shape: two children of one parent, and the caller is the other one. Its own slot names the
+    // parent, so the walk goes child B -> parent, which is not the caller.
+    runner.slots.lock().expect("task slots").push((
+        "s-parent-sub-sibling".into(),
+        Arc::new(TaskSlot::new("s-parent")),
+    ));
+    let mut meta = Config::for_this_box(&dir);
+    at_always_ask(&mut meta);
+    meta.session_id = "s-parent-sub-sibling".into();
+    meta.store = Some(dir.join("sessions.db"));
+    let parts = Parts::load(&meta).expect("the byte vocabulary needs no file");
+    let mut sibling =
+        HarnessTaskRunner::for_enqueue(&parts, meta, runner.registry.clone(), Vec::new());
+    sibling.slots = runner.slots.clone();
+    let why = sibling
+        .kill(&handle)
+        .expect_err("a sibling is not above its brother");
+    assert!(why.contains("not below"), "{why}");
+    assert!(why.contains("Nothing was stopped"), "{why}");
+    assert!(
+        !slot.was_killed(),
+        "a refusal that marked the slot would be the same false act, one field over"
+    );
+    assert_eq!(
+        the_rows_cause(&store, &handle).1,
+        None,
+        "and no cause was written for a stop that did not happen"
+    );
+    // The caller's own parent is the other direction, and it is just as false.
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push(("s-parent".into(), Arc::new(TaskSlot::new("s-parent"))));
+    let mut child = Config::for_this_box(&dir);
+    at_always_ask(&mut child);
+    child.session_id = handle.clone();
+    let parts = Parts::load(&child).expect("the byte vocabulary needs no file");
+    let mut upward =
+        HarnessTaskRunner::for_enqueue(&parts, child, runner.registry.clone(), Vec::new());
+    upward.slots = runner.slots.clone();
+    let why = upward
+        .kill("s-parent")
+        .expect_err("a child does not stop its parent");
+    assert!(why.contains("not below"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The walk itself, as a value: a grandchild is below its grandparent through the parent's own
+/// row, a sibling is nobody's ancestor, and a session the list has never heard of is above nothing.
+#[test]
+fn the_ownership_walk_answers_who_is_above_whom() {
+    let slots = vec![
+        // `s-mid` is a child of `s-root`, and `s-mid-sub-1` a child of `s-mid`.
+        ("s-mid".to_string(), Arc::new(TaskSlot::new("s-root"))),
+        ("s-mid-sub-1".to_string(), Arc::new(TaskSlot::new("s-mid"))),
+        (
+            "s-root-sub-2".to_string(),
+            Arc::new(TaskSlot::new("s-root")),
+        ),
+    ];
+    assert!(
+        below(&slots, "s-mid", "s-root"),
+        "a child is below its parent"
+    );
+    assert!(
+        below(&slots, "s-mid-sub-1", "s-root"),
+        "a grandchild is below its grandparent, through the parent's row"
+    );
+    assert!(
+        !below(&slots, "s-root-sub-2", "s-mid"),
+        "a sibling is not below its brother"
+    );
+    assert!(
+        !below(&slots, "s-mid", "s-mid-sub-1"),
+        "a parent is not below its child"
+    );
+    assert!(
+        !below(&slots, "s-mid", "s-stranger"),
+        "a stranger is above nothing"
+    );
+    assert!(
+        !below(&slots, "s-nobody", "s-root"),
+        "an unknown handle is above nothing"
+    );
+    // An ordinary top of a tree: the walk reaches a session the list has no entry for and stops.
+    assert!(!below(&slots, "s-mid", "s-nothing-above"));
+}
+
+/// A handle with no slot of its own is ANSWERED, not hung on. `kill` chooses the cause under the
+/// slot table's lock and `kill_by` takes that same table; a `std::sync::Mutex` is not reentrant, so
+/// holding it across the call was a deadlock on exactly the child that has no slot - one whose
+/// record was never written, which is a child a parent still asks `job_kill` about (measured:
+/// `restart_restore::a_child_whose_record_was_never_written_is_still_listed_and_readable` sat in
+/// `Mutex::lock_contended` under `--features local`).
+#[test]
+fn a_handle_with_no_slot_is_answered_and_not_hung_on() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, _hub, dir) = a_parent_with_a_hub("stop-cause-no-slot");
+    let why = runner
+        .kill("s-parent-sub-never-written")
+        .expect_err("a handle nothing is running is refused");
+    assert!(
+        why.contains("no subagent") || why.contains("nothing is running"),
+        "the refusal names the handle and says nothing is running: {why}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2204,6 +2322,7 @@ fn a_stop_takes_the_sessions_children_before_it_takes_the_session() {
             0,
             letibot_sessionlog::CommandKind::Interrupt {
                 reason: "`job_kill` stopped this subagent".into(),
+                by: letibot_sessionlog::stop::StopCause::Parent,
             },
         );
         assert!(
@@ -2325,7 +2444,8 @@ fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
     assert_eq!(
         child_command(
             &K::Interrupt {
-                reason: "esc".into()
+                reason: "esc".into(),
+                by: letibot_sessionlog::stop::StopCause::Person,
             },
             &person
         ),
@@ -2729,6 +2849,7 @@ fn a_handed_back_message_comes_out_of_the_next_poll_still_the_operators() {
         0,
         letibot_sessionlog::CommandKind::Interrupt {
             reason: "ABORT".into(),
+            by: letibot_sessionlog::stop::StopCause::Person,
         },
     );
     assert!(
@@ -5166,6 +5287,73 @@ fn a_name_a_running_child_answers_to_is_refused_before_anything_spawns() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A parked child's turn ends with the park's word on its parent's row, and a STOP that ends the
+/// park has to say that ending itself: a park runs no turn and settles nothing, so no
+/// `a_child_turn_ended` ever reaches this child. Left to the park's own word, the row a head counts
+/// by keeps `running` (or the `stopping` a `job_kill` published over it) for the rest of the
+/// daemon's life - and the parent's top edge counts a child that has not existed for hours.
+#[test]
+fn a_parked_childs_stop_says_the_ending_its_park_never_would() {
+    let (runner, hub, dir) = a_parent_with_a_hub("parked-child-stopped");
+    let handle = "s-parent-sub-parked";
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("parked"));
+    // The park's own row, as the spawn's later turn left it: `running`, and the clause saying why.
+    slot.settle(letibot_tools::builtins::task::TaskStatus::Done {
+        answer: "before the park".into(),
+        child: None,
+    });
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), slot.clone()));
+    runner.trees.register(
+        "s-parent",
+        crate::harness::trees::Tree {
+            watch: crate::jobwatch::JobWatchers::watching_tasks(&hub, None),
+            slots: runner.slots.clone(),
+            point: runner.point.clone(),
+        },
+    );
+    crate::harness::say_a_childs_turn(
+        &runner.registry,
+        "s-parent",
+        handle,
+        crate::harness::children::LIMIT_PARK_STATE,
+        "parked on a provider limit, resumes on its own: the reset is at 21:02",
+        None,
+    );
+    let parked = the_childs_rows(&hub, handle);
+    assert_eq!(
+        parked.last().map(|(s, _)| s.as_str()),
+        Some(crate::harness::children::LIMIT_PARK_STATE),
+        "the premise: a park leaves the row as work still running: {parked:?}"
+    );
+
+    // The stop: the worker's interrupt arm has the park's sentence and nothing else.
+    let said = "the turn was interrupted while it was parked on the model's usage limit (reset \
+                21:02). The turn ends here and nothing more was sent; what it did is kept.";
+    crate::harness::a_parked_childs_turn_ended(
+        &runner.registry,
+        &runner.trees,
+        "s-parent",
+        handle,
+        said,
+    );
+    let rows = the_childs_rows(&hub, handle);
+    assert_eq!(
+        rows.last(),
+        Some(&("failed".to_string(), said.to_string())),
+        "the row a head counts by says the stop, in the stop's own words: {rows:?}"
+    );
+    assert!(
+        slot.has_settled() || !slot.stopping(),
+        "a row settled by a stop still reads as a child that is stopping: {:?}",
+        slot.status()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// R519. A child stopped while it was opening says `stopping` to every reader, and it is not a
 /// running subagent any more. The opening is aborted rather than waited out: the slot's flag is the
 /// question every placement step asks, which is the whole of what this side has to get right.
@@ -5299,28 +5487,35 @@ fn a_later_turn_that_parks_on_a_provider_limit_settles_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The mirror `crates/tools` has to spell: `StopBy::OPERATOR_HEADS` is the four head kinds whose
-/// own client-request id is a person's hand, and `Role::of` is the tree's answer for which kinds an
-/// operator attaches as. Tools cannot depend on sessionlog, so the two lists are written twice and
-/// this is the assertion that makes them agree - a fifth kind added to either side fails HERE, and
-/// the failure names both sides.
+/// A stop nobody owned is written as itself and read back as itself: `unsaid` is a cause this build
+/// WRITES, so it must not come back as a person's on the way out of the row. The row is what a
+/// restart and the resume door read, and the sentence says nobody rather than naming a hand that
+/// was not there.
 #[test]
-fn the_operator_heads_are_the_roles_an_operator_attaches_as() {
-    use letibot_sessionlog::peer::Role;
-    use letibot_tools::builtins::task::StopBy;
-    for head in StopBy::OPERATOR_HEADS {
-        assert!(
-            Role::of(head).is_operator(),
-            "`{head}` is an operator head in tools and not one to Role::of"
-        );
-    }
-    // And the list is not simply "everything": a daemon's own name is not a person's hand, which is
-    // exactly why an untagged stop from one reads `unsaid` rather than a person.
-    for other in ["subagents-model", "room", "gatekeeper", "tui"] {
-        assert_eq!(
-            Role::of(other).is_operator(),
-            StopBy::OPERATOR_HEADS.contains(&other),
-            "`{other}`: the two lists disagree"
-        );
-    }
+fn an_unsaid_stop_survives_the_row_and_refuses_a_resume() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (runner, handle, slot, store, dir) = a_parent_with_a_queued_child("stop-cause-unsaid");
+    let stopped = runner.stop_all(crate::stop_cause::into_stop_by(
+        letibot_sessionlog::stop::StopCause::Unsaid,
+    ));
+    assert!(
+        stopped[0].1.is_ok(),
+        "the stop went through: {:?}",
+        stopped[0].1
+    );
+    assert!(
+        slot.wait_until_exited(std::time::Duration::from_secs(20)),
+        "the child's thread ended"
+    );
+    assert_eq!(
+        the_rows_cause(&store, &handle),
+        ("killed".to_string(), Some("unsaid".to_string())),
+        "an unsaid stop is written as itself, not as a person's"
+    );
+    let why = runner
+        .resume(&handle)
+        .expect_err("an unsaid stop is final too");
+    assert!(why.contains("did not say who"), "{why}");
+    assert!(!why.contains("a person"), "no person stood there: {why}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

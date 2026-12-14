@@ -131,6 +131,7 @@ fn a_stop_during_a_retry_wait_stops_the_children_first() {
                 0,
                 CommandKind::Interrupt {
                     reason: "the operator stopped this turn".into(),
+                    by: letibot_sessionlog::stop::StopCause::Person,
                 },
             );
             assert!(

@@ -54,6 +54,7 @@ fn a_fallback_continuation_is_taken_once_and_never_over_a_stop() {
         0,
         letibot_sessionlog::hub::CommandKind::Interrupt {
             reason: "the operator stopped this turn".into(),
+            by: letibot_sessionlog::stop::StopCause::Person,
         },
     );
     assert!(

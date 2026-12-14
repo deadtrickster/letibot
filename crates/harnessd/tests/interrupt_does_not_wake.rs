@@ -351,6 +351,7 @@ fn while_the_turn_streams(
             0,
             CommandKind::Interrupt {
                 reason: "the operator stopped this turn".into(),
+                by: letibot_sessionlog::stop::StopCause::Person,
             },
         );
         assert!(

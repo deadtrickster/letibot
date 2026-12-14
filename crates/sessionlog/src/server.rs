@@ -1066,6 +1066,12 @@ pub fn serve_conn_on(
         crate::peer::Role::Operator => crate::peer::Role::of(&kind),
         crate::peer::Role::Peer => crate::peer::Role::Peer,
     };
+    // And WHO the acts arriving on this connection are, decided with it: the two causes a frame
+    // from here can carry. A request id cannot say this (`Client::next_id` mints `h1-7`, so the
+    // head's own id names no door), the frame's `from` is a claim and not a fact, and the SOCKET's
+    // role alone is not enough either: a bridge's head is the operator's on the socket and still
+    // not a person (R535's rule, [`crate::stop::a_persons_head`]).
+    let by_this_head = crate::stop::StopCause::at_a_head(role, &kind);
 
     // Below the oldest head `compat` translates for, the Hello itself would fail the head's
     // decoder, so the refusal is said instead, naming both builds.
@@ -1791,7 +1797,7 @@ pub fn serve_conn_on(
                 session_id,
                 reason,
             }) => {
-                let f = match registry.archive(&session_id, &reason) {
+                let f = match registry.archive(&session_id, &reason, by_this_head.clone()) {
                     Err(e) => ServerFrame::Rejected {
                         client_request_id,
                         reason: format!("not archived: {e}"),
@@ -2430,7 +2436,11 @@ pub fn serve_conn_on(
                 // Closed before it is acked: `--migrate` copies the session the moment it reads
                 // `Accepted`, so the answer has to mean the rows are already written.
                 let seq = seat.hub.head_seq();
-                let held = registry.close_session(&session);
+                // WHO closed it, from the role the socket decided at ATTACH: a person's close ends
+                // the work under the session, while the reaper's own close is asked for by nobody
+                // and leaves its children resumable. `Role::of` admits the bridge's `remote` head
+                // as an operator's, so a seat's `leticode_stop` is a person's act.
+                let held = registry.close_session(&session, by_this_head.clone());
                 // And then whatever the close left that the worker may never reach: a turn inside a
                 // tool call holds the harness, and the VM that tool was using goes with this answer
                 // rather than with a `Work::Close` the worker cannot serve while it is stuck.
@@ -2496,15 +2506,19 @@ pub fn serve_conn_on(
                 reason,
             }) => {
                 // The launcher interrupts every turn before its SIGTERM: the stop starts here, or
-                // the children it stops read as stopped by a person.
-                if identity == crate::registry::STOP_FORCE_OPENER {
+                // the children it stops read as stopped by a hand nobody stood behind. Its cause
+                // is the daemon's own going, so what it stops stays resumable.
+                let by = if identity == crate::registry::STOP_FORCE_OPENER {
                     registry.begin_stop();
-                }
+                    crate::stop::StopCause::DaemonStop
+                } else {
+                    by_this_head.clone()
+                };
                 let f = seat.hub.submit(
                     &seat.head_id,
                     client_request_id,
                     expected_seq,
-                    CommandKind::Interrupt { reason },
+                    CommandKind::Interrupt { reason, by },
                 );
                 writer.lock().unwrap().write(&f)?;
             }

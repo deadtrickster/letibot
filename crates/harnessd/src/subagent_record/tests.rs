@@ -545,6 +545,36 @@ fn a_stop_of_the_jobs_door_names_the_job_and_not_a_person() {
     assert!(!why.contains("a person"), "{why}");
 }
 
+/// The store's SQL writes `stopped_by` only when the row carries no cause or a daemon's own, and it
+/// has to recognise the daemon's words without the tools enum (tokencore cannot depend on it). Its
+/// test is `stopped_by LIKE 'daemon:%'`, so that is what finality has to BE: every non-final cause
+/// starts with `daemon:` and every final one does not. A new arm on either side reddens here before
+/// it silently makes a person's stop resumable or a daemon's final.
+#[test]
+fn finality_is_exactly_the_words_that_do_not_start_with_daemon() {
+    use letibot_tools::builtins::task::StopBy;
+    for by in [
+        StopBy::Person,
+        StopBy::Parent,
+        StopBy::Ancestor("s-1".into()),
+        StopBy::Ancestor(String::new()),
+        StopBy::DaemonClose,
+        StopBy::DaemonStop,
+        StopBy::DaemonVmReap,
+        StopBy::JobsKilled,
+        StopBy::Unsaid,
+    ] {
+        let word = by.as_word();
+        assert_eq!(
+            by.is_final(),
+            !word.starts_with("daemon:"),
+            "`{word}`: the row's SQL and `is_final` disagree about finality"
+        );
+        // And the round trip through the row keeps the answer.
+        assert_eq!(StopBy::from_word(Some(&word)).is_final(), by.is_final());
+    }
+}
+
 #[test]
 fn a_child_that_keeps_crashing_the_daemon_is_given_up_on() {
     let mut r = run("running");

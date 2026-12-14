@@ -167,7 +167,7 @@ fn a_closed_session_says_where_its_branch_went() {
     let back = format!("remote/fake/{SHORT}");
 
     let said = sessions
-        .close(SESSION)
+        .close(SESSION, letibot_tools::builtins::task::StopBy::DaemonClose)
         .expect("the session was held here, and its close says where the work went");
     assert!(
         said.contains(&back),

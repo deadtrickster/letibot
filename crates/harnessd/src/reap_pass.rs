@@ -95,7 +95,8 @@ fn sweep(
                     hub.warn("idle_closed", act.said.clone());
                 }
                 if let Some(registry) = registry
-                    && registry.close_session(&act.owner)
+                    && registry
+                        .close_session(&act.owner, letibot_sessionlog::stop::StopCause::DaemonClose)
                 {
                     // This daemon held the session, so this close is its own act: the closed
                     // session's own record must stop saying `running`, and `daemon:close` is the

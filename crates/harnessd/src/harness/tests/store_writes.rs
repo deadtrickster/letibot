@@ -420,6 +420,7 @@ fn a_stop_ends_the_wait_on_a_busy_store() {
         0,
         letibot_sessionlog::hub::CommandKind::Interrupt {
             reason: "esc".into(),
+            by: letibot_sessionlog::stop::StopCause::Person,
         },
     );
     let began = std::time::Instant::now();
@@ -986,6 +987,7 @@ fn an_interrupt_ends_a_real_store_wait_within_a_second() {
                 0,
                 letibot_sessionlog::hub::CommandKind::Interrupt {
                     reason: "esc".into(),
+                    by: letibot_sessionlog::stop::StopCause::Person,
                 },
             );
             std::time::Instant::now()
@@ -1088,6 +1090,7 @@ fn esc_during_busy_store_wait_does_not_mark_batch_stored() {
                 0,
                 letibot_sessionlog::hub::CommandKind::Interrupt {
                     reason: "esc".into(),
+                    by: letibot_sessionlog::stop::StopCause::Person,
                 },
             );
         })
@@ -1130,6 +1133,7 @@ fn an_idle_pass_stores_the_rows_a_stopped_turn_left() {
                 0,
                 letibot_sessionlog::hub::CommandKind::Interrupt {
                     reason: "esc".into(),
+                    by: letibot_sessionlog::stop::StopCause::Person,
                 },
             );
         })

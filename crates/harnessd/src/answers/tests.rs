@@ -1135,6 +1135,7 @@ fn an_interrupt_ends_a_wait_the_worker_could_not_have_drained() {
                     0,
                     letibot_sessionlog::hub::CommandKind::Interrupt {
                         reason: "operator pressed esc twice".into(),
+                        by: letibot_sessionlog::stop::StopCause::Person,
                     },
                 );
                 return true;

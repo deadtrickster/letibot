@@ -90,7 +90,7 @@ fn a_head_runs_the_queue_verbs_and_the_daemon_answers_them() {
                     let _ = sessions.open(&id);
                 }
                 letibot_sessionlog::registry::Work::Woken(_) => {}
-                letibot_sessionlog::registry::Work::Close(_) => {}
+                letibot_sessionlog::registry::Work::Close(..) => {}
                 letibot_sessionlog::registry::Work::Command(id, cmd) => {
                     let _ = sessions.dispatch(&id, &cmd);
                     break;
