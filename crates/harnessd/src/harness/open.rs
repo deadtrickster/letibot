@@ -4169,6 +4169,11 @@ impl Harness {
         }
         let runtime = ToolRuntime::new(registry, backend)
             .with_spiller(spiller)
+            // The lines this session was shown, kept beside its other records (R529): a resumed
+            // session, a restored child and a daemon reopened all come back holding them, so an
+            // `edit` after a restart is not an edit of a file nobody read. A fold needs nothing
+            // here: it replaces the conversation, and the runtime is not the conversation.
+            .with_shown_journal(cfg.daemon_logs().join(letibot_tools::files::JOURNAL_FILE))
             .with_recall(recall.clone())
             .with_gate(gate)
             // A seat whose tools run in a VM keeps ONE door home: `host` runs a command here, and

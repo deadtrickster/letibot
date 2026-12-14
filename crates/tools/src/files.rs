@@ -1,21 +1,38 @@
 //! The lines this session was shown of each file, and what it may therefore change.
 //! An `edit` may only replace lines a tool displayed, never their neighbours. One fingerprint per
 //! shown line, not an mtime (a `touch` moves it) and not a whole-file digest.
+//!
+//! The fact belongs to the SESSION and not to the process (R529): a session resumed after a daemon
+//! restart, a child restored by `task_resume`, a folded conversation - each still holds what it was
+//! shown, so the ledger is written to a journal in the session's own log directory and read back
+//! when the session opens. A fold needs nothing of its own: it replaces the conversation, and the
+//! runtime the ledger lives on is not the conversation.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::Hasher;
 use std::sync::Mutex;
 
 use crate::edit::display_lines;
 
-/// One line's fingerprint. `DefaultHasher::new()` is keyed the same way for the
-/// life of the process, which is as long as this ledger lives.
+/// The name a ledger's journal has in the session's own log directory
+/// ([`crate::files::FileLedger::with_journal`]), beside the other records that outlive a process.
+pub const JOURNAL_FILE: &str = "shown-lines.json";
+
+/// The journal's format version. A file another build wrote is IGNORED rather than misread: the
+/// fingerprints are this build's own hash, and a file that cannot be read must leave the ledger
+/// empty, which refuses an edit rather than licensing one.
+const JOURNAL_VERSION: u32 = 1;
+
+/// One line's fingerprint: FNV-1a, written out here rather than taken from `DefaultHasher` because
+/// it is PERSISTED. `DefaultHasher::new()` is only promised for the life of a process, so a
+/// toolchain upgrade would turn every recorded line into "changed since this session was shown".
 fn fp_line(line: &str) -> u64 {
-    let mut h = DefaultHasher::new();
-    h.write(line.as_bytes());
-    h.finish()
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in line.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// What the session was shown of one path, line by line: `table[n - 1]` is line `n`, `Some(fp)` when a
@@ -373,6 +390,86 @@ pub struct FileLedger {
     /// to. `None` keys every path exactly as it was written (R512).
     root: Option<String>,
     home: Option<String>,
+    /// Where the ledger is kept BETWEEN processes (R529), and whether anything has moved since it
+    /// was last written there. `None` is a ledger that lives as long as its runtime, which is a
+    /// fixture's.
+    journal: Option<std::path::PathBuf>,
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+/// The journal as it is written: every path's record, and the format it was written in.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OnDisk {
+    version: u32,
+    files: BTreeMap<String, DiskSeen>,
+}
+
+/// One line shown in part, as the journal holds it: the line, its fingerprint, and the byte ranges
+/// of it that were displayed.
+type DiskPart = (usize, u64, Vec<(usize, usize)>);
+
+/// One path's record as the journal holds it: the table as its NON-EMPTY rows, so a file the session
+/// saw three lines of costs three entries rather than one per line of the file.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct DiskSeen {
+    #[serde(default)]
+    digest: String,
+    #[serde(default)]
+    bytes: usize,
+    /// `(line, fingerprint)`, one-based: the lines shown whole.
+    #[serde(default)]
+    rows: Vec<(usize, u64)>,
+    /// The lines shown in part, and which bytes of them.
+    #[serde(default)]
+    parts: Vec<DiskPart>,
+    /// The lines whose last showing was a search hit.
+    #[serde(default)]
+    hits: Vec<usize>,
+}
+
+impl From<&Seen> for DiskSeen {
+    fn from(s: &Seen) -> Self {
+        DiskSeen {
+            digest: s.digest.clone(),
+            bytes: s.bytes,
+            rows: s
+                .table
+                .iter()
+                .enumerate()
+                .filter_map(|(i, slot)| slot.map(|fp| (i + 1, fp)))
+                .collect(),
+            parts: s
+                .parts
+                .iter()
+                .map(|(n, (fp, ranges))| (*n, *fp, ranges.clone()))
+                .collect(),
+            hits: s.shown_by_hit.iter().copied().collect(),
+        }
+    }
+}
+
+impl From<DiskSeen> for Seen {
+    fn from(d: DiskSeen) -> Self {
+        let mut table: Vec<Option<u64>> = Vec::new();
+        for (n, fp) in d.rows {
+            if n >= 1 {
+                table.resize(table.len().max(n), None);
+                table[n - 1] = Some(fp);
+            }
+        }
+        Seen {
+            digest: d.digest,
+            bytes: d.bytes,
+            table,
+            parts: d
+                .parts
+                .into_iter()
+                .filter(|(n, _, _)| *n >= 1)
+                .map(|(n, fp, ranges)| (n, (fp, ranges)))
+                .collect(),
+            shown_by_hit: d.hits.into_iter().filter(|n| *n >= 1).collect(),
+        }
+    }
 }
 
 impl FileLedger {
@@ -390,7 +487,71 @@ impl FileLedger {
             seen: Mutex::new(BTreeMap::new()),
             root: root.filter(|r| !r.is_empty()),
             home: home.filter(|h| !h.is_empty()),
+            journal: None,
+            dirty: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Keep this ledger in `path` across processes (R529): the file is read here, once, and written
+    /// by [`FileLedger::flush`] at the end of every call that showed or changed a line. A session
+    /// resumed after a restart, a child restored, or a daemon reopened then holds what it was shown
+    /// rather than nothing.
+    ///
+    /// A file this build cannot read leaves the ledger EMPTY, which refuses an edit rather than
+    /// licensing one: that is the direction a cache of facts may fail in.
+    pub fn with_journal(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        let path = path.into();
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Ok(disk) = serde_json::from_str::<OnDisk>(&text)
+            && disk.version == JOURNAL_VERSION
+        {
+            let restored = disk
+                .files
+                .into_iter()
+                .map(|(k, v)| (k, Seen::from(v)))
+                .collect();
+            *self.entry() = restored;
+        }
+        self.journal = Some(path);
+        self
+    }
+
+    /// Write the ledger to its journal if anything changed since the last write, and forget that it
+    /// changed. One call per tool call is the whole of the cost, and a ledger with no journal - every
+    /// fixture's - does nothing at all.
+    pub fn flush(&self) {
+        let Some(path) = self.journal.as_ref() else {
+            return;
+        };
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let g = self.entry();
+        let files = g
+            .iter()
+            .map(|(k, s)| (k.clone(), DiskSeen::from(s)))
+            .collect();
+        drop(g);
+        let Ok(text) = serde_json::to_string(&OnDisk {
+            version: JOURNAL_VERSION,
+            files,
+        }) else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // Written beside and renamed onto: a reader sees the whole of one write or none of it, and a
+        // ledger that cannot be written is merely incomplete, which is the safe direction.
+        let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+        if std::fs::write(&temp, text.as_bytes()).is_ok() && std::fs::rename(&temp, path).is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+    }
+
+    /// This call showed or changed a line: the journal is now behind the ledger.
+    fn touched(&self) {
+        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The one key every spelling of a file is filed under: `~` expanded as the backend expands it
@@ -426,6 +587,7 @@ impl FileLedger {
         s.parts.clear();
         s.shown_by_hit.clear();
         s.mark(&lines, 1, lines.len());
+        self.touched();
     }
 
     /// A partial read: mark the lines it displayed, in full. A line `read`
@@ -441,6 +603,7 @@ impl FileLedger {
         for &n in shown {
             s.mark(&lines, n, n);
         }
+        self.touched();
     }
 
     /// A line too long to show whole was shown as bytes `from..to` of it: the door a search uses,
@@ -450,6 +613,7 @@ impl FileLedger {
         let s = g.entry(self.key(path)).or_default();
         s.mark_line_part(n, line, from, to);
         s.shown_by_hit.insert(n);
+        self.touched();
     }
 
     /// Part of line `n` was displayed: bytes `from..to` of it. The digest is recorded as in
@@ -463,6 +627,7 @@ impl FileLedger {
         s.bytes = content.len();
         s.shown_by_hit.remove(&n);
         s.mark_part(&lines, n, from, to);
+        self.touched();
     }
 
     /// Search hits, with any context the same call displayed. No digest: a
@@ -482,6 +647,7 @@ impl FileLedger {
                 s.shown_by_hit.insert(n);
             }
         }
+        self.touched();
     }
 
     /// This session's own edit landed: reseat the table across the change and mark the region the result
@@ -502,6 +668,7 @@ impl FileLedger {
         s.bytes = on_disk.len();
         s.reseat(before, after);
         s.mark(&lines, mark_from, mark_to);
+        self.touched();
     }
 
     /// May an edit replace lines `first..=last` of `path`? `lines` are the
@@ -652,6 +819,145 @@ mod tests {
             "a re-spelling of a shown path is the same file"
         );
         assert_eq!(l.paths(), vec!["src/lib.rs".to_string()]);
+    }
+
+    /// A scratch directory that removes itself, and the journal's path inside it.
+    struct Journal(std::path::PathBuf);
+
+    impl Journal {
+        fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "shown-lines-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&p).unwrap();
+            Journal(p.join(JOURNAL_FILE))
+        }
+    }
+
+    impl Drop for Journal {
+        fn drop(&mut self) {
+            if let Some(dir) = self.0.parent() {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+
+    /// The fact outlives the process (R529): a ledger written to its journal answers the same
+    /// question when another ledger - the one a resumed session opens - reads it back.
+    #[test]
+    fn a_journal_hands_the_shown_lines_to_the_next_process() {
+        let j = Journal::new("round-trip");
+        {
+            let l = FileLedger::under(Some("/w".into()), None).with_journal(&j.0);
+            l.mark_read("a.rs", b"one\ntwo\nthree\n", &[1, 2, 3]);
+            // A line shown in part, and a line a search found: both are facts a resume needs.
+            l.mark_hits("b.rs", &[(7, "hit")]);
+            l.flush();
+        }
+        let next = FileLedger::under(Some("/w".into()), None).with_journal(&j.0);
+        assert_eq!(
+            next.check("a.rs", &["one", "two", "three"], 2, 3),
+            Cover::Covered,
+            "the resumed ledger holds the lines the read showed"
+        );
+        assert_eq!(
+            next.check("a.rs", &["one", "two", "three"], 1, 1),
+            Cover::Covered
+        );
+        assert!(
+            next.last_shown_by_hit("b.rs", 7, 7),
+            "a search's line is still a search's line after the round trip"
+        );
+        // And the key is the resolved one, so the next process answers under either spelling.
+        next.mark_whole("src/lib.rs", b"hello");
+        assert_eq!(
+            next.check("/w/src/lib.rs", &["hello"], 1, 1),
+            Cover::Covered
+        );
+    }
+
+    /// Restoring is not licensing: a line whose bytes moved since the journal was written is
+    /// `Stale`, exactly as one that moved inside the process.
+    #[test]
+    fn a_restored_line_that_moved_is_stale_and_not_covered() {
+        let j = Journal::new("stale");
+        {
+            let l = FileLedger::new().with_journal(&j.0);
+            l.mark_whole("a.rs", b"one\ntwo\nthree\n");
+            l.flush();
+        }
+        let next = FileLedger::new().with_journal(&j.0);
+        assert_eq!(
+            next.check("a.rs", &["one", "2", "three"], 2, 2),
+            Cover::Stale,
+            "the bytes are not the bytes that were shown"
+        );
+    }
+
+    /// A journal another build wrote - its version, or bytes that are not the format - leaves the
+    /// ledger empty. The direction matters: an unreadable cache must refuse an edit, never license it.
+    #[test]
+    fn a_journal_this_build_cannot_read_leaves_the_ledger_empty() {
+        let j = Journal::new("version");
+        std::fs::write(&j.0, r#"{"version":99,"files":{"a.rs":{"rows":[[1,1]]}}}"#).unwrap();
+        let l = FileLedger::new().with_journal(&j.0);
+        assert_eq!(
+            l.check("a.rs", &["one"], 1, 1),
+            Cover::Never,
+            "a version this build does not know is not a fact it may use"
+        );
+        std::fs::write(&j.0, b"not json at all").unwrap();
+        let l = FileLedger::new().with_journal(&j.0);
+        assert_eq!(l.check("a.rs", &["one"], 1, 1), Cover::Never);
+    }
+
+    /// A ledger with no journal is a ledger that writes nothing anywhere: every fixture's, and the
+    /// one a test harness opens.
+    #[test]
+    fn a_ledger_with_no_journal_writes_no_file() {
+        let j = Journal::new("none");
+        let l = FileLedger::new();
+        l.mark_whole("a.rs", b"one\n");
+        l.flush();
+        assert!(
+            !j.0.exists(),
+            "nothing was asked to be kept, and nothing was"
+        );
+    }
+
+    /// The journal is rewritten whole, so a change that removes a fact (a line read again with new
+    /// bytes) is the file's own answer and not a merge of two.
+    #[test]
+    fn a_second_flush_replaces_the_first() {
+        let j = Journal::new("rewrite");
+        {
+            let l = FileLedger::new().with_journal(&j.0);
+            l.mark_whole("a.rs", b"one\ntwo\n");
+            l.flush();
+            l.mark_whole("a.rs", b"two\n");
+            l.flush();
+        }
+        let next = FileLedger::new().with_journal(&j.0);
+        assert_eq!(
+            next.describe("a.rs", 1),
+            "lines 1",
+            "the second read replaced the first: the file has one line now"
+        );
+        assert_eq!(
+            next.check("a.rs", &["two"], 1, 1),
+            Cover::Covered,
+            "and its line is the one that was shown"
+        );
+        assert_eq!(
+            next.check("a.rs", &["one", "two"], 1, 1),
+            Cover::Stale,
+            "the text the first read showed is not there any more"
+        );
     }
 
     #[test]

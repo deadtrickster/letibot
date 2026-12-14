@@ -2354,6 +2354,15 @@ impl ToolRuntime {
         self
     }
 
+    /// Keep the shown-lines ledger in `path` across processes (R529): the file is read here, at the
+    /// open, and written at the end of every call that showed or changed a line. A session resumed
+    /// after a restart, a child restored or a daemon reopened then holds what it was shown, as its
+    /// own memory of the file does.
+    pub fn with_shown_journal(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.files = std::mem::take(&mut self.files).with_journal(path);
+        self
+    }
+
     /// The most bytes this call's output may occupy inline — the same policy [`Spiller::apply`]
     /// spends at the spill, asked again by a caller that amends the payload AFTER it has been
     /// spilled (`on_tool_result`), so a layer cannot grow what the budget had already bounded.
@@ -2872,10 +2881,15 @@ impl ToolRuntime {
         let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.run_inner(turn_id, call, sink, gated, actor)
         }));
-        match answered {
+        let r = match answered {
             Ok(r) => r,
             Err(p) => self.panicked(turn_id, call, sink, p),
-        }
+        };
+        // The one place a call ends, so the one place the shown-lines ledger is made durable (R529):
+        // a session that is resumed has to hold the lines it read, and a mark made inside a call that
+        // then failed still happened.
+        self.files.flush();
+        r
     }
 
     /// That failure, said in the tool's own name. The panic's location went to stderr with the
