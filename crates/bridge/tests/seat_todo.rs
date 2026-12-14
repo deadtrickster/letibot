@@ -943,3 +943,62 @@ fn a_wait_on_another_projects_row_or_an_unknown_one_is_refused_by_name() {
         "nothing was written"
     );
 }
+
+/// The seat's `todo_write` is the SESSION's tool (R518, R529): the schema `tools/list` publishes is
+/// `TodoWriteTool`'s own, so a wait the session's door takes is a key this seat's model is told
+/// about - in the top-level argument and in the `wait_on` an entry carries, which are one object.
+/// `monitor` is the key that was missing before R518, and this is the door a Claude Code seat reads.
+#[test]
+fn a_seats_todo_write_schema_offers_every_wait_the_door_takes() {
+    seat_handle();
+    let (_dir, store, folder) = scratch("seat-schema");
+    let bridge = bridge(&store, &folder);
+    let listed = tools::list_with(&bridge);
+    let tools = listed["tools"].as_array().expect("a tool list");
+    let write = tools
+        .iter()
+        .find(|t| t["name"] == json!("todo_write"))
+        .expect("the seat writes a board");
+    // MCP spells a tool's parameters `inputSchema`; the schema itself is the session tool's.
+    let params = &write["inputSchema"];
+    let top = &params["properties"]["wait_on"]["items"]["properties"];
+    let inner =
+        &params["properties"]["todos"]["items"]["properties"]["wait_on"]["items"]["properties"];
+    for key in [
+        "monitor", "queue", "job", "child", "pid", "todo", "operator",
+    ] {
+        assert!(
+            top.get(key).is_some(),
+            "the seat's `wait_on` does not offer `{key}`: {top}"
+        );
+        assert!(
+            inner.get(key).is_some(),
+            "and an entry's `wait_on` does not either: {inner}"
+        );
+    }
+}
+
+/// And the door takes what it advertises, on this seat: a monitor wait written inside an entry's own
+/// `wait_on` lands on the row. Nothing has to be armed for the edge to be carried (a name that is not
+/// watching IS a monitor that ended), which is why only the row is asserted here.
+#[test]
+fn a_seat_may_wait_on_a_monitor() {
+    seat_handle();
+    let (_dir, store, folder) = scratch("seat-monitor");
+    let bridge = bridge(&store, &folder);
+    call(
+        &bridge,
+        "todo_write",
+        json!({"todos": [{"content": "soak the parity run", "status": "in_progress",
+                "wait_on": {"monitor": "soak-reminder"}}]}),
+    )
+    .expect("a monitor is a wait this door takes");
+    let needs = rows(&bridge).remove(0).needs;
+    assert_eq!(
+        needs,
+        vec![TodoNeed::Monitor {
+            name: "soak-reminder".into()
+        }],
+        "the monitor is the edge the row carries"
+    );
+}

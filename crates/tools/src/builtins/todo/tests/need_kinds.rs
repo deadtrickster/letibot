@@ -388,3 +388,59 @@ fn every_kind_of_need_names_the_door_that_writes_it() {
         );
     }
 }
+
+/// The THIRD door onto a board: a row written onto a CHILD's board (`target`). A `wait_on` cannot
+/// ride with it - a wait is an edge on THIS board's rows and `target` writes a child's - but the
+/// row's own `needs` does, and `monitor` has been a `needs` kind since the board had one, so this
+/// door never refused it by name. What it DOES refuse, it refuses as a rule about boards and names
+/// no field, so a `wait_on` there can never read as an unknown wait.
+#[test]
+fn a_monitor_need_reaches_a_childs_board_and_the_wait_on_door_names_no_field() {
+    let own = Arc::new(TodoBoard::new(Vec::new()));
+    let child = Arc::new(TodoBoard::new(Vec::new()));
+    let tool = TodoWriteTool::with_children(
+        own.clone(),
+        Arc::new(FakeChildren {
+            board: child.clone(),
+        }),
+    );
+    let r = tool.write(
+        &json!({"target": "s-1-sub-2",
+                "todos": [{"content": "soak the parity run", "status": "pending",
+                           "needs": [{"kind": "monitor", "name": "soak-reminder"}]}]}),
+        Some(&running()),
+    );
+    assert!(ok(&r), "{}", said(&r));
+    let row = child.snapshot().into_iter().next().expect("the row landed");
+    assert_eq!(
+        row.needs,
+        vec![TodoNeed::Monitor {
+            name: "soak-reminder".into()
+        }],
+        "the monitor is the edge the child's row carries"
+    );
+    assert!(own.snapshot().is_empty(), "and this board was not written");
+
+    // The other spelling on this door is refused for what it is - one call, one board - and the
+    // sentence names no key, so no wait can be read as unknown here.
+    let r = tool.write(
+        &json!({"target": "s-1-sub-2",
+                "wait_on": [{"content": "soak the parity run", "monitor": "soak-reminder"}]}),
+        Some(&running()),
+    );
+    assert!(
+        !ok(&r),
+        "a wait may not ride onto a child's board: {}",
+        said(&r)
+    );
+    assert!(
+        said(&r).contains("one call, one board"),
+        "the refusal is the board rule: {}",
+        said(&r)
+    );
+    assert!(
+        !said(&r).contains("unknown field"),
+        "a key this build takes is never named as unknown: {}",
+        said(&r)
+    );
+}
