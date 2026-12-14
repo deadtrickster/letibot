@@ -159,12 +159,29 @@ fn a_restore_resolves_stale_waits_on_ended_and_missing_jobs() {
     let parts = Parts::load(&config(&path, &id)).expect("the vocabulary must load");
     let (sessions, _registry) = opened(&parts, &path, &id);
 
+    // A handle the store has never heard of KEEPS its wait, and nothing is said about it: no row is
+    // no ending, and a note would be the sweep speaking for a job it cannot see (977157427, and
+    // `lost_job_waits::a_handle_the_store_never_heard_of_keeps_its_wait` pins the same fact). R301
+    // freed it with "not in this session's job table"; that decision was reversed, and this test is
+    // the one that did not catch up (R538).
     for (content, needs) in job_needs(&sessions, &id) {
         assert!(
-            needs.iter().all(|n| !matches!(n, TodoNeed::Job { .. })),
-            "`{content}` still waits on {needs:?}"
+            needs
+                .iter()
+                .all(|n| !matches!(n, TodoNeed::Job { handle } if handle != "j99999")),
+            "`{content}` still waits on a job that ENDED: {needs:?}"
         );
     }
+    assert!(
+        job_needs(&sessions, &id).iter().any(|(content, needs)| {
+            content == "K6 land the records"
+                && needs
+                    .iter()
+                    .any(|n| matches!(n, TodoNeed::Job { handle } if handle == "j99999"))
+        }),
+        "the one handle nobody has heard of must still be waited on: {:?}",
+        job_needs(&sessions, &id)
+    );
     let said = notes(&sessions, &id);
     assert!(said.contains("j86131 ended (exit 0) at "), "{said}");
     assert!(
@@ -180,15 +197,17 @@ fn a_restore_resolves_stale_waits_on_ended_and_missing_jobs() {
         "{said}"
     );
     assert!(
-        said.contains("j99999 is not in this session's job table"),
-        "{said}"
+        !said.contains("j99999"),
+        "nothing may be said about a job the store cannot see: {said}"
     );
-    // Persisted, so the next daemon does not resolve them a second time.
+    // Persisted, so the next daemon does not resolve them a second time - and the one edge that
+    // stands is still there to be resolved when the job it names does report.
     let stored = Store::open(&path).unwrap().todos(&id).unwrap();
     assert!(
-        stored
-            .iter()
-            .all(|t| t.needs.iter().all(|n| !matches!(n, TodoNeed::Job { .. }))),
+        stored.iter().all(|t| t.needs.iter().all(|n| match n {
+            TodoNeed::Job { handle } => handle == "j99999",
+            _ => true,
+        })),
         "{stored:?}"
     );
 }
