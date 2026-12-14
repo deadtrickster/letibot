@@ -17,7 +17,16 @@ impl Scratch {
             letibot_sessionlog::registry::now_ms()
         ));
         std::fs::create_dir_all(&p).unwrap();
-        Scratch(p)
+        // The REAL path, because these tests hand absolute paths to a JOB - and a job under a wide
+        // seat runs in a view whose project is bound at its canonical path. `confine::prepared`
+        // makes every path the view names real precisely because bwrap cannot create a destination
+        // under a link whose target is not in the view; and `scratch_root()` answers the ALIAS
+        // `/tmp/lbt-<pid>` whenever `$TMPDIR` is longer than `SHORT_ROOT`. So a fixture spelled
+        // through the alias names a file the job never sees, and the job spins for ever on a
+        // `let-go` that is right there (R540: `the job's own process never ended`, deterministic
+        // under gate-env, whose `TMPDIR=/var/tmp/letibot-gate/checkwt` is 28 bytes).
+        let real = std::fs::canonicalize(&p).unwrap_or(p);
+        Scratch(real)
     }
 }
 
